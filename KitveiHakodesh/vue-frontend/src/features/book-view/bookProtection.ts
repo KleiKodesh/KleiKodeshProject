@@ -1,4 +1,3 @@
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import type { BookProtection } from '@/webview-host/queries.types'
@@ -8,12 +7,6 @@ import type { BookProtection } from '@/webview-host/queries.types'
  * `book_protection` table) and the catalog carries them. This file only reads and enforces
  * them; the rules themselves (which level allows what, the 40-line limits) live in Core.
  */
-
-/** The book's limits, or null when it has none (or is not a library book). */
-export function bookProtectionOf(bookId: number | null | undefined): BookProtection | null {
-  if (bookId == null) return null
-  return useBooksDataStore().allBooksMap.get(bookId)?.protection ?? null
-}
 
 /** For output that combines books: the strictest one (Core's Strictest - the highest level). */
 export function strictestBookProtection(protections: Iterable<BookProtection | null | undefined>): BookProtection | null {
@@ -39,7 +32,11 @@ export function ensureCopyAllowed(protection: BookProtection | null, lineCount: 
  * are counted separately, and the largest count is checked against the strictest limit -
  * Otzaria's buildCommentaryCopyGuard.
  */
-export function ensureMultiBookCopyAllowed(selectedLines: Iterable<{ bookId: number; lineId: number }>): boolean {
+export function ensureMultiBookCopyAllowed(
+  selectedLines: Iterable<{ bookId: number; lineId: number }>,
+  /** A book's limits as Core sent them with the list (the commentary groups); null = none. */
+  bookProtectionOf: (bookId: number) => BookProtection | null,
+): boolean {
   const linesByBook = new Map<number, Set<number>>()
   const protections: BookProtection[] = []
   for (const { bookId, lineId } of selectedLines) {

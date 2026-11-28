@@ -68,7 +68,26 @@ function loadedFilePaths(node: CategoryNode): string[] {
 function computerFolderIds(node: CategoryNode): number[] {
   return node.files === undefined ? [] : [node.id, ...node.children.flatMap(computerFolderIds)]
 }
+/** A catalog folder and its loaded catalog subfolders. */
+function catalogFolderIds(node: CategoryNode): number[] {
+  return node.files !== undefined ? [] : [node.id, ...node.children.flatMap(catalogFolderIds)]
+}
+// Catalog folders load when opened (only opened folders' books are known), so an unchecked
+// catalog folder is remembered by id: books and subfolders arriving in it come unchecked.
+const uncheckedCatalogIds = ref(new Set<number>())
+// The books of the loaded catalog folders.
 const allBookIds = computed(() => [...new Set(ROOT.value.children.flatMap(subtreeBookIds))])
+// The panel's own-state set: unchecked computer folders and unchecked catalog folders (ids never clash).
+const uncheckedPanelFolderIds = computed(() => new Set([...uncheckedFolderIds.value, ...uncheckedCatalogIds.value]))
+const bookCategoryById = computed(() => {
+  const map = new Map<number, number>()
+  const walk = (node: CategoryNode) => {
+    for (const b of node.books) map.set(b.id, node.id)
+    node.children.forEach(walk)
+  }
+  ROOT.value.children.forEach(walk)
+  return map
+})
 // ROOT is rebuilt whenever a folder's contents arrive, so these follow every load.
 const allFilePaths = computed(() => loadedFilePaths(ROOT.value))
 const checkedFilePaths = computed(() => new Set(allFilePaths.value.filter((p) => !uncheckedFilePaths.value.has(p))))
@@ -77,16 +96,18 @@ function checkAll() {
   checkedBookIds.value = new Set(allBookIds.value)
   uncheckedFilePaths.value = new Set()
   uncheckedFolderIds.value = new Set()
+  uncheckedCatalogIds.value = new Set()
 }
 function uncheckAll() {
   checkedBookIds.value = new Set()
   uncheckedFilePaths.value = new Set(allFilePaths.value)
   uncheckedFolderIds.value = new Set(ROOT.value.children.flatMap(computerFolderIds))
+  uncheckedCatalogIds.value = new Set(ROOT.value.children.flatMap(catalogFolderIds))
 }
 const selectAllState = computed(() => {
   const total = allBookIds.value.length + allFilePaths.value.length
   const checked = checkedBookIds.value.size + checkedFilePaths.value.size
-  const foldersOff = uncheckedFolderIds.value.size > 0
+  const foldersOff = uncheckedFolderIds.value.size > 0 || uncheckedCatalogIds.value.size > 0
   return { checked: total > 0 && checked === total && !foldersOff, indet: (checked > 0 && checked < total) || (checked > 0 && foldersOff) }
 })
 
@@ -107,6 +128,9 @@ function onToggleCategory(node: CategoryNode, on: boolean) {
   for (const id of subtreeBookIds(node)) on ? books.add(id) : books.delete(id)
   for (const path of loadedFilePaths(node)) on ? files.delete(path) : files.add(path)
   for (const id of computerFolderIds(node)) on ? folders.delete(id) : folders.add(id)
+  const categories = new Set(uncheckedCatalogIds.value)
+  for (const id of catalogFolderIds(node)) on ? categories.delete(id) : categories.add(id)
+  uncheckedCatalogIds.value = categories
   checkedBookIds.value = books
   uncheckedFilePaths.value = files
   uncheckedFolderIds.value = folders
@@ -116,6 +140,8 @@ function onToggleCategory(node: CategoryNode, on: boolean) {
 // unchecked folder everything arrives unchecked, subfolders included.
 async function onExpandNode(node: CategoryNode) {
   await ensureLoaded(node)
+  if (uncheckedCatalogIds.value.has(node.id))
+    uncheckedCatalogIds.value = new Set([...uncheckedCatalogIds.value, ...node.children.map((c) => c.id)])
   if (!uncheckedFolderIds.value.has(node.id)) return
   uncheckedFilePaths.value = new Set([...uncheckedFilePaths.value, ...(node.files ?? []).map((f) => f.path)])
   uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...node.children.flatMap(computerFolderIds)])
@@ -124,9 +150,11 @@ function onCollapseNode(node: CategoryNode) {
   unload(node)
 }
 
-// Books of roots added or removed while the page is open follow the roots.
+// Books of roots added or removed, and of catalog folders loaded, follow: new ones arrive
+// checked unless their folder was unchecked.
 watch(allBookIds, (ids, before) => {
-  const added = ids.filter((id) => !before?.includes(id))
+  const prev = new Set(before ?? [])
+  const added = ids.filter((id) => !prev.has(id) && !uncheckedCatalogIds.value.has(bookCategoryById.value.get(id) ?? NaN))
   const kept = new Set(ids)
   checkedBookIds.value = new Set([...[...checkedBookIds.value].filter((id) => kept.has(id)), ...added])
 })
@@ -207,7 +235,7 @@ onMounted(async () => {
         :nodes="ROOT.children"
         :checked-book-ids="checkedBookIds"
         :checked-file-paths="checkedFilePaths"
-        :unchecked-folder-ids="uncheckedFolderIds"
+        :unchecked-folder-ids="uncheckedPanelFolderIds"
         :select-all-state="selectAllState"
         :book-title-search="false"
         :result-counts="noResultCounts"

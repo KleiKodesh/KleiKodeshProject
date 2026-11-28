@@ -1,30 +1,66 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { computed, shallowRef } from 'vue'
-import { storeToRefs } from 'pinia'
+import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { IconArrowRight20Regular, IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
-import { useBooksDataStore } from '@/stores/booksDataStore'
+import { getCategoryContents } from '@/webview-host/seforimApi'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
+import { t } from '@/i18n'
 
 const hostWindow = useHostWindow()
 
 // Walks the catalog's folders - the same shelves the catalog page browses - and hands back
 // the one the user picks. Folders only: a user-space root is a folder, never a book.
+// Each folder's subfolders load from Core when it is entered (GetCategoryContents).
 const emit = defineEmits<{ pick: [CategoryNode]; pickAll: []; cancel: [] }>()
 
-const { ROOT } = storeToRefs(useBooksDataStore())
-const browseRoot = computed<CategoryNode>(() => ROOT.value)
+const browseRoot = reactive<CategoryNode>({ id: -1, parentId: null, title: '', level: -1, children: [], books: [] }) as CategoryNode
+const loadedIds = new Set<number>()
+const busy = ref(false)
+/** Why the last folder could not be read; cleared on the next try. */
+const loadError = ref<string | null>(null)
+/** The folder whose read failed, for the retry. */
+const failedNode = shallowRef<CategoryNode | null>(null)
+
+async function loadFolder(node: CategoryNode): Promise<boolean> {
+  if (loadedIds.has(node.id)) return true
+  busy.value = true
+  loadError.value = null
+  try {
+    const top = node === browseRoot
+    const contents = await getCategoryContents(top ? null : node.id)
+    node.children = contents.folders.map(
+      (f) => reactive<CategoryNode>({ id: f.id, parentId: top ? null : node.id, title: f.title, level: node.level + 1, bookCount: f.bookCount, children: [], books: [] }) as CategoryNode,
+    )
+    loadedIds.add(node.id)
+    return true
+  } catch (e) {
+    loadError.value = (e instanceof Error && e.message) || t('stores.loadError')
+    failedNode.value = node
+    return false
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(() => void loadFolder(browseRoot))
 
 /** The folders entered so far, below the root. */
 const trail = shallowRef<CategoryNode[]>([])
-const current = computed(() => trail.value[trail.value.length - 1] ?? browseRoot.value)
+const current = computed(() => trail.value[trail.value.length - 1] ?? browseRoot)
 
-function enter(node: CategoryNode) {
-  trail.value = [...trail.value, node]
+async function enter(node: CategoryNode) {
+  if (busy.value) return
+  if (await loadFolder(node)) trail.value = [...trail.value, node]
 }
 function back() {
   trail.value = trail.value.slice(0, -1)
+  loadError.value = null
+}
+/** The error line retries what failed: the top level, or the folder that could not be entered. */
+function retry() {
+  if (busy.value) return
+  if (failedNode.value === browseRoot) void loadFolder(browseRoot)
+  else if (failedNode.value) void enter(failedNode.value)
 }
 
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
@@ -47,7 +83,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           <span class="picker-path-text">{{ trail.map((n) => n.title).join(' / ') }}</span>
         </div>
         <div class="picker-list">
-          <p v-if="!current.children.length" class="picker-empty">{{ $t('userSpace.picker.noSubfolders') }}</p>
+          <button v-if="loadError" class="picker-empty picker-error" :title="$t('bookCatalog.retry')" @click="retry">{{ loadError }}</button>
+          <p v-else-if="!current.children.length && !busy && !loadError" class="picker-empty">{{ $t('userSpace.picker.noSubfolders') }}</p>
           <button v-for="node in current.children" :key="node.id" class="picker-row" @click="enter(node)">
             <IconFolder20Filled class="picker-folder-icon" />
             <span class="picker-row-title">{{ node.title }}</span>
@@ -123,6 +160,11 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   font-size: 13px;
   color: var(--text-secondary);
   text-align: center;
+}
+.picker-error {
+  width: 100%;
+  cursor: pointer;
+  color: var(--status-error, var(--text-secondary));
 }
 .picker-row {
   display: flex;

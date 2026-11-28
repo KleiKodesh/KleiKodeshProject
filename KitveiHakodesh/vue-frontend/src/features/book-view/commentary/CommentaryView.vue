@@ -796,7 +796,8 @@ useScopedCopy(
   () => visibleGroups.value.flatMap((g) => g.lines.map((l) => l.content)),
   isSelectAll,
   buildCommentaryFormattedHtml,
-  () => ensureMultiBookCopyAllowed(selectedCommentaryLines()),
+  () => ensureMultiBookCopyAllowed(selectedCommentaryLines(), (bookId) =>
+    shownGroups.value.find((g) => g.bookId === bookId)?.protection ?? null),
 )
 
 function onScroll() {

@@ -1431,6 +1431,26 @@ namespace KitveiHakodesh.Core.SeforimDb
             return r.Read() ? r.GetInt32(0) : null;
         }
 
+        /// <summary>The stored protection level of each given book that has one (library schema 7+;
+        /// an older library has no table and answers empty).</summary>
+        internal Dictionary<int, int> ReadBookProtectionLevels(List<int> bookIds)
+        {
+            var levels = new Dictionary<int, int>();
+            if (bookIds.Count == 0) return levels;
+            using var conn = Open();
+            if (!HasColumns(conn, "book_protection", "bookId", "level")) return levels;
+            foreach (var part in bookIds.Distinct().Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookProtectionLevels(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) if (!r.IsDBNull(1)) levels[r.GetInt32(0)] = r.GetInt32(1);
+            }
+            return levels;
+        }
+
         /// <summary>Whether some book has no category row.</summary>
         internal bool ReadHasOrphanBooks()
         {

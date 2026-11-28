@@ -1,6 +1,6 @@
 import { computed, nextTick, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { getCommentaryFilterGroups, getCommentaryList, getLineContents } from '@/webview-host/seforimApi'
-import type { BookLineRange } from '@/webview-host/queries.types'
+import type { BookLineRange, BookProtection } from '@/webview-host/queries.types'
 import { isCommentaryItemVisible } from '../bookViewTypes'
 import type { CommentaryVisibilityItem } from '../bookViewTypes'
 import { isCommentaryBookUnchecked } from './uncheckedCommentaryBooks'
@@ -26,6 +26,8 @@ export interface CommentaryGroup {
   subSectionLabel?: string
   /** The chapter path beside the title in the group's header, resolved by Core with the list. */
   tocPath?: string
+  /** The publisher's limits on the book (the multi-book copy check reads them); null = none. */
+  protection?: BookProtection | null
 }
 
 /**
@@ -360,6 +362,7 @@ export function useCommentary(
         sectionLabel: group.sectionLabel,
         ...(group.subSectionLabel != null ? { subSectionLabel: group.subSectionLabel } : {}),
         ...(group.tocPath ? { tocPath: group.tocPath } : {}),
+        protection: group.protection ?? null,
       }))
 
       // The structure (which commentators, which lines) is all the panel needs to

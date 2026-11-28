@@ -1,6 +1,6 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { refDebounced } from '@vueuse/core'
-import { useBooksDataStore } from '@/stores/booksDataStore'
+import { getCategoryContents } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
 import type { UserSpaceRoot } from '@/stores/userSpaceStore'
 import { userSpaceSearch, type UserSpaceSearchHit, type UserSpaceSearchRoot } from '@/webview-host/bridge'
@@ -18,7 +18,27 @@ const INDEX_NOT_READY_RETRY_MS = 1200
  * the catalog search (useBookCatalogSearch).
  */
 export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpaceRoot[]>) {
-  const store = useBooksDataStore()
+  // The catalog's top-level shelf ids (Core GetCategoryContents(null)), asked for once a
+  // whole-catalog root is there. Null until they arrive.
+  const topCategoryIds = ref<number[] | null>(null)
+  let topRequested = false
+  let disposed = false
+  onScopeDispose(() => { disposed = true })
+  const wantsTopIds = () => topCategoryIds.value === null && roots.value.some((r) => r.kind === 'catalogAll')
+  // Asked while a whole-catalog root needs them; a failed read is asked again shortly, and on
+  // every new search while still missing.
+  function fetchTopIds() {
+    if (disposed || topRequested || !wantsTopIds()) return
+    topRequested = true
+    getCategoryContents(null).then(
+      (c) => { topCategoryIds.value = c.folders.map((f) => f.id) },
+      () => {
+        topRequested = false
+        setTimeout(fetchTopIds, INDEX_NOT_READY_RETRY_MS)
+      },
+    )
+  }
+  watch([roots, () => searchQuery.value], fetchTopIds, { immediate: true })
   const debouncedQuery = refDebounced(searchQuery, 150)
   const results = ref<SearchFsItem[]>([])
   const searching = ref(false)
@@ -30,7 +50,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
   // every catalog book sits under one of them.
   const searchRoots = computed((): UserSpaceSearchRoot[] =>
     roots.value.flatMap((r): UserSpaceSearchRoot[] => {
-      if (r.kind === 'catalogAll') return store.ROOT.children.map((c) => ({ categoryId: c.id }))
+      if (r.kind === 'catalogAll') return (topCategoryIds.value ?? []).map((id) => ({ categoryId: id }))
       return [r.kind === 'catalog' ? { categoryId: r.categoryId } : { folder: r.path }]
     }),
   )

@@ -21,7 +21,6 @@ import { useUserSpace } from './useUserSpace'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore, type BooksView } from '@/stores/settingsStore'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { pickFolder, restoreLocalFile, checkUserSpaceFolder } from '@/webview-host/bridge'
@@ -35,7 +34,6 @@ import { t } from '@/i18n'
 const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
 const userSpaceStore = useUserSpaceStore()
-const { loading: catalogLoading } = storeToRefs(useBooksDataStore())
 const { loaded: rootsLoaded, roots } = storeToRefs(userSpaceStore)
 const { ROOT, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
   useUserSpace()
@@ -317,7 +315,7 @@ function confirmRemove() {
     />
     <MessageBanner v-if="notice" class="notice" :message="notice" @dismiss="notice = null" />
     <div ref="contentRef" class="user-space-content">
-      <LoadingAnimation v-if="catalogLoading || !rootsLoaded" />
+      <LoadingAnimation v-if="!rootsLoaded" />
       <p v-else-if="isEmpty" class="empty">{{ $t('userSpace.empty') }}</p>
       <template v-else>
         <MessageBanner

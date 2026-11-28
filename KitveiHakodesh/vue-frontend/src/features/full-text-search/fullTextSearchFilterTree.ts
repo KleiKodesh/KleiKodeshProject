@@ -45,7 +45,8 @@ export interface CategoryCheckState {
 /**
  * The tri-state box of every category: its subtree's books plus its own computer files
  * (a computer folder's files count only once it has been opened). A computer folder not
- * opened yet has nothing to count: its own checked state stands.
+ * opened yet has nothing to count: its own checked state stands (any unloaded folder when
+ * `uncheckedFolderIds` is passed).
  */
 export function categoryCheckStates(
   roots: readonly CategoryNode[],
@@ -68,7 +69,10 @@ export function categoryCheckStates(
     const files = node.files ?? []
     items += files.length
     for (const file of files) if (checkedFilePaths?.has(file.path)) checkedItems++
-    if (node.files !== undefined && items === 0) {
+    // With uncheckedFolderIds given (UserSpace, whose catalog folders also load when opened),
+    // any folder with nothing loaded keeps its own state; without it (the catalog FTS page)
+    // only computer folders do.
+    if ((node.files !== undefined || uncheckedFolderIds !== undefined) && items === 0) {
       const checked = !uncheckedFolderIds?.has(node.id)
       states.set(node.id, { checked, indet: false })
       return { items: 1, checkedItems: checked ? 1 : 0 }

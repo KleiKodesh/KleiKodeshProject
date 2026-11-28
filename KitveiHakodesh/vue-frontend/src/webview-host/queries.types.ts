@@ -239,6 +239,8 @@ export interface CommentaryListGroup {
   subSectionLabel: string | null
   /** The chapter path beside the title in the group's header ('' when none); Core resolves it. */
   tocPath: string
+  /** The publisher's limits on the book (copy limit); null = none. */
+  protection?: BookProtection | null
 }
 
 /** Per-word link anchor (schema v2+ `link_anchor` table; absent in current v1 DBs). */

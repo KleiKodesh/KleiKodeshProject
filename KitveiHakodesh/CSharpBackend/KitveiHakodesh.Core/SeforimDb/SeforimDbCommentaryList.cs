@@ -45,7 +45,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             // section that encloses its lines; a single line names that line's own path.
             bool sectionMode = lineIds is { Count: > 1 } || (lineIds is not { Count: > 0 } && bookId > 0 && toIndex > fromIndex);
             AttachTocPaths(groups, sectionMode);
+            AttachProtection(groups);
             return new CommentaryList { Groups = groups };
+        }
+
+        /// <summary>Each group's book limits (the panel's multi-book copy check reads them).</summary>
+        private void AttachProtection(List<CommentaryListGroup> groups)
+        {
+            var levels = ReadBookProtectionLevels(groups.Select(g => g.BookId).ToList());
+            foreach (var group in groups)
+                if (levels.TryGetValue(group.BookId, out int level) && level > 0)
+                    group.Protection = BookProtection.ForLevel(level);
         }
 
         /// <summary>

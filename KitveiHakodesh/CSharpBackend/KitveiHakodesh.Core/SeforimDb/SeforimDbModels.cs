@@ -486,6 +486,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// the group's first line, or - for a whole section - of the section enclosing the group's lines.
         /// "" when the book has none.</summary>
         public string TocPath { get; set; } = "";
+        /// <summary>The publisher's limits on the book (copy limit); null = none.</summary>
+        public BookProtection? Protection { get; set; }
     }
 
     /// <summary>The commentary panel's whole structure for the tapped line(s), in display order -

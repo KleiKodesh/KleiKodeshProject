@@ -754,6 +754,10 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string GetBookProtectionLevel = "SELECT level FROM book_protection WHERE bookId = @bookId";
 
+        /// <summary>The stored protection level of each of the given books that has one.</summary>
+        public static string GetBookProtectionLevels(int count) =>
+            $"SELECT bookId, level FROM book_protection WHERE bookId IN ({InPlaceholders("p", count)})";
+
         /// <summary>The book's banner text and its own title (the text may hold a {title} placeholder).</summary>
         public const string GetBookBannerOf =
             "SELECT b.title, n.text FROM book_banner bb JOIN banner n ON n.id = bb.bannerId JOIN book b ON b.id = bb.bookId WHERE bb.bookId = @bookId";
