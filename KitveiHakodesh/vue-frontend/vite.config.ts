@@ -944,7 +944,6 @@ export default defineConfig({
         './src/stores/tabStore.ts',
         './src/stores/settingsStore.ts',
         './src/stores/bookViewStore.ts',
-        './src/stores/booksDataStore.ts',
         './src/stores/workspaceStore.ts',
         './src/theme/themeStore.ts',
         './src/utils/persistence.ts',
