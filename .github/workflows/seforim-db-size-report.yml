@@ -151,4 +151,6 @@ jobs:
           dotnet run -c Release --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests --             --daily-learning-parity --db 'C:/dlwork/seforim.db' --groups "$GITHUB_WORKSPACE/daily-learning-groups.json"             ${{ inputs.all_titles && '--all-titles' || '' }} | tee daily-learning-parity-${{ matrix.lib }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: daily-learning-parity-${{ matrix.lib }}, path: daily-learning-parity-*.txt }
+        with:
+          name: daily-learning-parity-${{ matrix.lib }}
+          path: daily-learning-parity-*.txt
