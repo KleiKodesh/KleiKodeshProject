@@ -79,7 +79,7 @@ FtsLib (generic full-text engine) · DocConvertLib (Word→HTML) · SQLite
 - `KitveiHakodesh.Core.Portable` — אותם קבצי Core מקומפלים ל-net10.0 נקי (macOS/Linux), לכלי השוואה/מדידה.
 - `KitveiHakodeshService.Tests` — בדיקות השירות.
 
-פירוט: [`KitveiHakodesh/CSharpBackend/README.md`](KitveiHakodesh/CSharpBackend/README.md), [`KitveiHakodesh.Core/README.md`](KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/README.md), `KitveiHakodesh/.kiro/steering/`.
+פירוט: [`KitveiHakodesh/CSharpBackend/README.md`](KitveiHakodesh/CSharpBackend/README.md), [`KitveiHakodesh.Core/README.md`](KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/README.md).
 
 ## בנייה
 
@@ -96,7 +96,7 @@ Build\build-menu.bat     # תפריט בנייה אינטראקטיבי
 
 - מתקין **אחד** (AnyCPU, `Release|AnyCPU` בלבד) — `KleiKodeshSetup-vX.Y.Z.exe` + `KitveiHakodeshPortable-vX.Y.Z.zip`.
 - שחרור גרסה רגיל רץ ב-GitHub Actions (`.github/workflows/release.yml`), שמריץ את אותו `Build/scripts/build-installer.ps1`.
-- **מקור אמת לגרסה**: `Build/Installer/Helpers/AddinInstaller.cs` → `const string Version = "vX.Y.Z"` (ראה `.kiro/steering/version-management.md`).
+- **מקור אמת לגרסה**: `Build/Installer/Helpers/AddinInstaller.cs` → `const string Version = "vX.Y.Z"`.
 
 פיתוח:
 
@@ -110,11 +110,9 @@ npm run dev
 
 ## קידוד ודרכי עבודה
 
-- **WPF**: `.kiro/steering/wpf/wpf-best-practices.md`
 - **תוסף VSTO**: [`KleiKodeshVsto/README.md`](KleiKodeshVsto/README.md)
-- **KitveiHakodesh (Vue + C#)**: `KitveiHakodesh/.kiro/steering/` (canon), [`KitveiHakodesh/README.md`](KitveiHakodesh/README.md)
-- **קידוד קבצים**: רוב הקבצים מכילים עברית — UTF-8 ללא BOM; אין להשתמש ב-`Get-Content`/`Set-Content` של PowerShell להעתקת קבצים. ראה `.kiro/steering/file-encoding.md`.
-- תיאור מלא של הפרויקטים: [`project-overview.md`](.kiro/steering/project-overview.md)
+- **KitveiHakodesh (Vue + C#)**: [`KitveiHakodesh/README.md`](KitveiHakodesh/README.md)
+- **קידוד קבצים**: רוב הקבצים מכילים עברית — UTF-8 ללא BOM; אין להשתמש ב-`Get-Content`/`Set-Content` של PowerShell להעתקת קבצים.
 
 ## AI Agent Navigation Guide
 

@@ -1704,7 +1704,7 @@ exists after this.
 
 ## 12. Constraints to remember
 
-- **Encoding:** UTF-8 **without BOM** (`.kiro/steering/file-encoding.md`). Never use
+- **Encoding:** UTF-8 **without BOM**. Never use
   PowerShell `Get-Content`/`Set-Content` on source files. Note the three Service updater
   placeholders and `FtsLib.Net48/SegmentWriter.cs` currently carry a BOM.
 - **Corpus text:** several files are dense with Hebrew (Catalog: 1484 occurrences).

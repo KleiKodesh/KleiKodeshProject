@@ -60,7 +60,6 @@ Every folder under `src/` has its own `README.md` — read it before editing fil
 4. Add a navigation entry to both `HomePage.vue` and `AppTitleBarNavDropdown.vue` — these two lists must always be kept in sync.
 5. If it's a singleton route (only one tab allowed), use `tabStore.navigateToSingleton('/my-feature')` to navigate to it. Add it to the singleton list in `tabStore`.
 6. Add a `README.md` to the new folder.
-7. Update `architecture.md` in `.kiro/steering/` to include the new route and feature folder.
 
 ### Add a new setting
 
@@ -84,7 +83,7 @@ All database access goes through `vue-frontend/src/webview-host/db.ts`. Call `qu
 
 These are the constraints most likely to cause bugs if ignored.
 
-**RTL layout** — the app is strictly right-to-left. Physical right = reading start. `inline-start` = physical right. `inline-end` = physical left. When positioning elements, think in physical screen coordinates, not logical ones. Read `app.md` in `.kiro/steering/` for the full cheatsheet.
+**RTL layout** — the app is strictly right-to-left. Physical right = reading start. `inline-start` = physical right. `inline-end` = physical left. When positioning elements, think in physical screen coordinates, not logical ones.
 
 **All UI text must be Hebrew** — no English strings in templates, placeholders, tooltips, error messages, or any visible UI. This is a hard rule.
 
