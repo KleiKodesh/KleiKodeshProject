@@ -119,6 +119,38 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return value is long id ? id : 0L;
         }
 
+        /// <summary>
+        /// Runs several INSERT/UPDATE/DELETE statements in ONE transaction: all apply or none
+        /// do (any failure rolls back and rethrows). Returns each statement's last_insert_rowid,
+        /// in order, read on the same connection right after that statement.
+        /// </summary>
+        public List<long> ExecuteBatch(IReadOnlyList<(string Sql, IReadOnlyList<object?> Parameters)> statements)
+        {
+            foreach (var s in statements) UserAnnotationSqlGuard.Check(s.Sql, write: true);
+
+            var ids = new List<long>(statements.Count);
+            if (statements.Count == 0) return ids;
+
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var transaction = connection.BeginTransaction();
+            foreach (var s in statements)
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = SqlPlaceholders.ToNamed(s.Sql);
+                BindParameters(command, s.Parameters);
+                command.ExecuteNonQuery();
+
+                using var lastId = connection.CreateCommand();
+                lastId.Transaction = transaction;
+                lastId.CommandText = "SELECT last_insert_rowid()";
+                object? value = lastId.ExecuteScalar();
+                ids.Add(value is long id ? id : 0L);
+            }
+            transaction.Commit();
+            return ids;
+        }
+
         private static void BindParameters(SqliteCommand command, IReadOnlyList<object?> parameters)
         {
             if (parameters == null) return;

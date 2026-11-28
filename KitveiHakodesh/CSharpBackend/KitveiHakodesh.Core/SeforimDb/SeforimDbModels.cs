@@ -220,6 +220,24 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string? HeTitle { get; set; }
     }
 
+    /// <summary>A line found by (bookId, lineIndex) - GetLinesByBookIndexes.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class BookLineRow
+    {
+        public int Id { get; set; }
+        public int BookId { get; set; }
+        public int LineIndex { get; set; }
+        public string Content { get; set; } = "";
+    }
+
+    /// <summary>One alt-TOC structure of a book with all its entries (GetAltTocForBook).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AltTocStructureWithEntries
+    {
+        public AltTocStructureRow Structure { get; set; } = new();
+        public List<TocEntryRow> Entries { get; set; } = new();
+    }
+
     /// <summary>TOC-search row — matches TocRow { id, parentId, bookId, text, lineIndex }.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class TocTitleRow

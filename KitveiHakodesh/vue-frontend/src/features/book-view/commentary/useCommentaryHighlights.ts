@@ -15,7 +15,8 @@
  *   looking up which book owns the given lineId in the current groups
  */
 import { ref, watch } from 'vue'
-import { queryUserSettings, executeUserSettings } from '@/webview-host/userSettingsDb'
+import { queryUserSettings } from '@/webview-host/userSettingsDb'
+import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from '../lines/highlightEdits'
 import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { CommentaryGroup } from './useCommentary'
@@ -124,56 +125,13 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
     }
   }
 
-  // ── DB write helpers (same logic as useBookViewHighlights) ─────────────────
+  // ── Writes: one transaction per tick (see lines/highlightEdits.ts) ────────
 
-  async function _insertHighlight(
-    commentaryBookId: number,
-    lineId: number,
-    startOffset: number,
-    endOffset: number,
-    colorArgb: number,
-  ): Promise<Highlight> {
-    const createdAt = Date.now()
-    const insertedId = await executeUserSettings(USER_SETTINGS_SQL.INSERT_HIGHLIGHT, [
-      commentaryBookId,
-      lineId,
-      startOffset,
-      endOffset,
-      colorArgb,
-      createdAt,
-    ])
-    const highlight: Highlight = {
-      id: insertedId,
-      bookId: commentaryBookId,
-      lineId,
-      startOffset,
-      endOffset,
-      colorArgb,
-      createdAt,
-    }
-    _addToMap(highlight)
-    return highlight
-  }
-
-  async function _updateHighlight(
-    highlight: Highlight,
-    startOffset: number,
-    endOffset: number,
-    colorArgb: number,
-  ): Promise<void> {
-    await executeUserSettings(USER_SETTINGS_SQL.UPDATE_HIGHLIGHT, [
-      startOffset,
-      endOffset,
-      colorArgb,
-      highlight.id,
-    ])
-    _updateInMap({ ...highlight, startOffset, endOffset, colorArgb })
-  }
-
-  async function _deleteHighlight(highlight: Highlight): Promise<void> {
-    await executeUserSettings(USER_SETTINGS_SQL.DELETE_HIGHLIGHT, [highlight.id])
-    _removeFromMap(highlight)
-  }
+  const enqueueEdits = createHighlightBatchWriter({
+    add: _addToMap,
+    update: _updateInMap,
+    remove: _removeFromMap,
+  })
 
   // ── Apply highlight ────────────────────────────────────────────────────────
 
@@ -189,40 +147,12 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
     if (commentaryBookId == null) return
 
     try {
-      const existing = [...(highlightsByLine.value.get(lineId) ?? [])]
-      const overlapping = existing.filter(
-        (h) => h.startOffset < endOffset && h.endOffset > startOffset,
+      await enqueueEdits(lineId, () =>
+        planApplyHighlight(
+          [...(highlightsByLine.value.get(lineId) ?? [])],
+          commentaryBookId, lineId, startOffset, endOffset, colorArgb,
+        ),
       )
-
-      let mergedStart = startOffset
-      let mergedEnd = endOffset
-      const toDelete: Highlight[] = []
-
-      for (const h of overlapping) {
-        if (h.colorArgb === colorArgb) {
-          mergedStart = Math.min(mergedStart, h.startOffset)
-          mergedEnd = Math.max(mergedEnd, h.endOffset)
-          toDelete.push(h)
-        } else {
-          if (h.startOffset >= startOffset && h.endOffset <= endOffset) {
-            toDelete.push(h)
-          } else if (h.startOffset < startOffset && h.endOffset > endOffset) {
-            toDelete.push(h)
-            await _insertHighlight(commentaryBookId, lineId, h.startOffset, startOffset, h.colorArgb)
-            await _insertHighlight(commentaryBookId, lineId, endOffset, h.endOffset, h.colorArgb)
-          } else if (h.startOffset < startOffset) {
-            await _updateHighlight(h, h.startOffset, startOffset, h.colorArgb)
-          } else {
-            await _updateHighlight(h, endOffset, h.endOffset, h.colorArgb)
-          }
-        }
-      }
-
-      for (const h of toDelete) {
-        await _deleteHighlight(h)
-      }
-
-      await _insertHighlight(commentaryBookId, lineId, mergedStart, mergedEnd, colorArgb)
     } catch (err) {
       console.error('[commentary highlight] error:', err)
       throw err
@@ -241,24 +171,12 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
     const commentaryBookId = lineIdToBookId.get(lineId)
     if (commentaryBookId == null) return
 
-    const existing = [...(highlightsByLine.value.get(lineId) ?? [])]
-    const overlapping = existing.filter(
-      (h) => h.startOffset < endOffset && h.endOffset > startOffset,
+    await enqueueEdits(lineId, () =>
+      planClearHighlight(
+        [...(highlightsByLine.value.get(lineId) ?? [])],
+        commentaryBookId, lineId, startOffset, endOffset,
+      ),
     )
-
-    for (const h of overlapping) {
-      if (h.startOffset >= startOffset && h.endOffset <= endOffset) {
-        await _deleteHighlight(h)
-      } else if (h.startOffset < startOffset && h.endOffset > endOffset) {
-        await _deleteHighlight(h)
-        await _insertHighlight(commentaryBookId, lineId, h.startOffset, startOffset, h.colorArgb)
-        await _insertHighlight(commentaryBookId, lineId, endOffset, h.endOffset, h.colorArgb)
-      } else if (h.startOffset < startOffset) {
-        await _updateHighlight(h, h.startOffset, startOffset, h.colorArgb)
-      } else {
-        await _updateHighlight(h, endOffset, h.endOffset, h.colorArgb)
-      }
-    }
   }
 
   return {

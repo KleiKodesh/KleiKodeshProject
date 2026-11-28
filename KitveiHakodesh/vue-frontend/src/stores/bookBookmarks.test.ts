@@ -5,10 +5,8 @@ type Row = Record<string, unknown>
 const table: Row[] = []
 const calls: string[] = []
 
-vi.mock('@/webview-host/userSettingsDb', () => ({
-  queryUserSettings: vi.fn(async (_sql: string, params: unknown[]) =>
-    table.filter((r) => r.owner === params[0]).map(({ owner: _o, ...rest }) => ({ ...rest }))),
-  executeUserSettings: vi.fn(async (sql: string, p: unknown[]) => {
+vi.mock('@/webview-host/userSettingsDb', () => {
+  const executeUserSettings = async (sql: string, p: unknown[]) => {
     if (sql.includes('DELETE')) {
       calls.push('delete')
       const i = table.findIndex((r) => r.owner === p[0] && r.bookmarkId === p[1])
@@ -22,8 +20,18 @@ vi.mock('@/webview-host/userSettingsDb', () => ({
     if (i >= 0) table[i] = row
     else table.push(row)
     return table.length
-  }),
-}))
+  }
+  return {
+    queryUserSettings: vi.fn(async (_sql: string, params: unknown[]) =>
+      table.filter((r) => r.owner === params[0]).map(({ owner: _o, ...rest }) => ({ ...rest }))),
+    executeUserSettings: vi.fn(executeUserSettings),
+    executeUserSettingsBatch: vi.fn(async (statements: { sql: string, params: unknown[] }[]) => {
+      const ids: number[] = []
+      for (const s of statements) ids.push(await executeUserSettings(s.sql, s.params))
+      return ids
+    }),
+  }
+})
 
 const store = await import('./bookBookmarks')
 

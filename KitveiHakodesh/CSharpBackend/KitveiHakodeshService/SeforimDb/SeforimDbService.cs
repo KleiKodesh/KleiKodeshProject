@@ -143,6 +143,9 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<AltTocStructureRow> GetAltTocStructures(int bookId) =>
         Run(() => _queries.GetAltTocStructures(bookId), new List<AltTocStructureRow>(), "getAltTocStructures");
 
+    public List<AltTocStructureWithEntries> GetAltTocForBook(int bookId) =>
+        Run(() => _queries.GetAltTocForBook(bookId), new List<AltTocStructureWithEntries>(), "getAltTocForBook");
+
     public List<TocPrefixRow> GetTocEntryByTextPrefix(int bookId, string pattern) =>
         Run(() => _queries.GetTocEntryByTextPrefix(bookId, pattern), new List<TocPrefixRow>(), "getTocEntryByTextPrefix");
 
@@ -221,6 +224,11 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<CategoryChainStep> GetCategoryChain(int categoryId) =>
         Run(() => _queries.GetCategoryChain(categoryId), new List<CategoryChainStep>(), "getCategoryChain");
 
+    // A failure answers an empty chain per id, as N getCategoryChain calls would.
+    public List<List<CategoryChainStep>> GetCategoryChains(List<int> categoryIds) =>
+        Run(() => _queries.GetCategoryChains(categoryIds),
+            categoryIds.Select(_ => new List<CategoryChainStep>()).ToList(), "getCategoryChains");
+
     public CatalogPathMatch ResolveCatalogPath(List<string> titles) =>
         Run(() => _queries.ResolveCatalogPath(titles), new CatalogPathMatch(), "resolveCatalogPath");
 
@@ -263,6 +271,10 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
 
     public List<RawLineRow> GetLineByBookAndLineIndex(int bookId, int lineIndex) =>
         Run(() => _queries.GetLineByBookAndLineIndex(bookId, lineIndex), new List<RawLineRow>(), "getLineByBookAndLineIndex");
+
+    public List<BookLineRow> GetLinesByBookIndexes(List<BookLineIndexPair> pairs) =>
+        Run(() => _queries.GetLinesByBookIndexes(pairs.ConvertAll(p => (p.BookId, p.LineIndex))),
+            new List<BookLineRow>(), "getLinesByBookIndexes");
 
     public List<BookSourceNameRow> GetBookSourceName(int bookId) =>
         Run(() => _queries.GetBookSourceName(bookId), new List<BookSourceNameRow>(), "getBookSourceName");

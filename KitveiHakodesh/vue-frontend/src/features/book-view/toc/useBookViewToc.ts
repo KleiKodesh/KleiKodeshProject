@@ -1,6 +1,6 @@
 import { t, i18n } from '@/i18n'
 import { ref, shallowRef, markRaw, computed, watch, onScopeDispose } from 'vue'
-import { getAllTocEntries, getAltTocStructures, getAllAltTocEntries, getLineContents } from '@/webview-host/seforimApi'
+import { getAllTocEntries, getAltTocForBook, getLineContents } from '@/webview-host/seforimApi'
 import { sampleNumberedLeaves, printsOwnNumbering } from './altTocTextLabels'
 import { SearchableTree, stripTocTitleRoots } from './tocSearchUtils'
 import { sortByPreference } from './altTocPreference'
@@ -197,13 +197,10 @@ export function useToc(bookId: () => number | undefined, bookTitle?: () => strin
   async function loadAltTocSections(id: number) {
     const generation = ++altTocGeneration
     try {
-      const structures = await getAltTocStructures(id)
-      const sections = await Promise.all(
-        structures.map(async (s) => {
-          const entries = await getAllAltTocEntries(s.id)
-          return { structure: s, entries, searchTree: null }
-        }),
-      )
+      // One call: the structures and all their entries.
+      const sections = (await getAltTocForBook(id)).map(({ structure, entries }) => (
+        { structure, entries, searchTree: null }
+      ))
       if (generation !== altTocGeneration) return // the book changed mid-flight
       // Before the sections land, so labels of a numbering the book prints never flash.
       const printing = await findStructuresPrintingNumbers(sections).catch(() => new Set<number>())

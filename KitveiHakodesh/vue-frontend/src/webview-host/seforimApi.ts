@@ -282,6 +282,14 @@ export async function getAllAltTocEntries(structureId: number): Promise<TocEntry
   return tocEntriesFromColumns(await seforimOp<TocColumns>('getAllAltTocEntries', { structureId }))
 }
 
+/** The book's alt TOCs (as getAltTocStructures lists them), each with all its entries, in one call. */
+export async function getAltTocForBook(
+  bookId: number,
+): Promise<{ structure: AltTocStructure; entries: TocEntry[] }[]> {
+  const r = await seforimOp<{ structures: AltTocStructure[]; entries: TocColumns[] }>('getAltTocForBook', { bookId })
+  return (r?.structures ?? []).map((structure, i) => ({ structure, entries: tocEntriesFromColumns(r.entries[i]!) }))
+}
+
 /** Daf-yomi navigation: first TOC entry whose text matches the LIKE `pattern`. */
 export async function getTocEntryByTextPrefix(
   bookId: number,
@@ -560,6 +568,12 @@ export async function getCategoryChain(categoryId: number): Promise<CategoryChai
   return (await seforimOp<{ rows: CategoryChainStep[] }>('getCategoryChain', { categoryId })).rows
 }
 
+/** getCategoryChain for many ids in one call: result[i] is categoryIds[i]'s chain. */
+export async function getCategoryChains(categoryIds: number[]): Promise<CategoryChainStep[][]> {
+  if (categoryIds.length === 0) return []
+  return (await seforimOp<{ chains: CategoryChainStep[][] }>('getCategoryChains', { categoryIds })).chains
+}
+
 /**
  * How far a path of catalog titles walks the catalog (folders by exact title, then a book filed in
  * the folder reached). matchedDepth = titles consumed; bookId set = the walk ended on a book.
@@ -644,6 +658,17 @@ export async function getLineByBookAndLineIndex(
 ): Promise<{ id: number; lineIndex: number; content: string }[]> {
   return (await seforimOp<{ rows: { id: number; lineIndex: number; content: string }[] }>(
       'getLineByBookAndLineIndex', { bookId, lineIndex })).rows
+}
+
+export interface BookLine { id: number; bookId: number; lineIndex: number; content: string }
+
+/** Many lines by (bookId, lineIndex) in one call. Rows come in no particular order; a pair
+ *  with no line has no row. Empty input = no call. */
+export async function getLinesByBookIndexes(
+  pairs: { bookId: number; lineIndex: number }[],
+): Promise<BookLine[]> {
+  if (pairs.length === 0) return []
+  return (await seforimOp<{ rows: BookLine[] }>('getLinesByBookIndexes', { pairs })).rows ?? []
 }
 
 // ── Error-report provenance ──────────────────────────────────────────────────

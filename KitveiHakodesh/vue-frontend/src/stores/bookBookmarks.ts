@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { queryUserSettings, executeUserSettings } from '@/webview-host/userSettingsDb'
+import { queryUserSettings, executeUserSettingsBatch, type UserSettingsStatement } from '@/webview-host/userSettingsDb'
 import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
 
 /**
@@ -135,16 +135,19 @@ export function updateBookBookmarks(
     const sorted = sortBookmarks(change(stored))
     const owner = ownerColumn(bookId)
     const kept = new Set(sorted.map((b) => b.id))
+    const statements: UserSettingsStatement[] = []
     for (const id of before.keys())
-      if (!kept.has(id)) await executeUserSettings(USER_SETTINGS_SQL.DELETE_BOOKMARK, [owner, id])
+      if (!kept.has(id)) statements.push({ sql: USER_SETTINGS_SQL.DELETE_BOOKMARK, params: [owner, id] })
     for (const b of sorted) {
       const old = before.get(b.id)
       if (old && sameBookmark(old, b)) continue
-      await executeUserSettings(USER_SETTINGS_SQL.UPSERT_BOOKMARK, [
+      statements.push({ sql: USER_SETTINGS_SQL.UPSERT_BOOKMARK, params: [
         owner, b.id, b.lineId, b.lineIndex, b.letterOffset ?? null, b.selectionLetterCount ?? null,
         b.label, b.tocPath ?? null, b.snippet ?? null, b.pdfTop ?? null,
-      ])
+      ] })
     }
+    // One transaction: all rows change or none do.
+    await executeUserSettingsBatch(statements)
     loadedBookmarks.set(bookId, sorted)
     return sorted
   })

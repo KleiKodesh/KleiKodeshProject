@@ -987,6 +987,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new AltTocStructuresResult { Rows = seforim.GetAltTocStructures(a.BookId) }));
                 }
 
+                case "getAltTocForBook":
+                {
+                    var a = MsgPack.De<TocByBookArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.GetAltTocForBook(a.BookId))));
+                }
+
                 case "getAllAltTocEntries":
                 {
                     var a = MsgPack.De<TocByStructureArgs>(req.Args);
@@ -1155,6 +1161,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new CategoryChainResult { Rows = seforim.GetCategoryChain(a.CategoryId ?? 0) }));
                 }
 
+                case "getCategoryChains":
+                {
+                    var a = MsgPack.De<CategoryIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CategoryChainsResult { Chains = seforim.GetCategoryChains(a.CategoryIds ?? new()) }));
+                }
+
                 case "resolveCatalogPath":
                 {
                     var a = MsgPack.De<CatalogPathArgs>(req.Args);
@@ -1217,6 +1229,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new RawLinesResult { Rows = seforim.GetLineByBookAndLineIndex(a.BookId, a.LineIndex) }));
                 }
 
+                // Many lines by (bookId, lineIndex) in one call; rows in no particular order.
+                case "getLinesByBookIndexes":
+                {
+                    var a = MsgPack.De<BookLineIndexPairsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BookLinesResult { Rows = seforim.GetLinesByBookIndexes(a.Pairs ?? new()) }));
+                }
+
                 // ── Error-report provenance ────────────────────────────────────
                 case "getBookSourceName":
                 {
@@ -1245,6 +1264,14 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<RawSqlArgs>(req.Args);
                     long id = userSettings.Execute(a.Sql ?? "", a.Params ?? []);
                     return RpcResponse.Ok(MsgPack.Ser(new ExecuteResult { LastInsertId = id }));
+                }
+
+                // Several writes in ONE transaction: all apply or none (failure = error reply).
+                case "userSettingsExecuteBatch":
+                {
+                    var a = MsgPack.De<RawSqlBatchArgs>(req.Args);
+                    var ids = userSettings.ExecuteBatch(a.Statements ?? []);
+                    return RpcResponse.Ok(MsgPack.Ser(new ExecuteBatchResult { LastInsertIds = ids }));
                 }
 
                 // ── Full-text search (FtsLib) ──────────────────────────────────

@@ -220,6 +220,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE ae.structureId = @structureId
             ORDER BY ae.id";
 
+        /// <summary>GetAllAltTocEntries for several structures at once; column 7 = structureId.
+        /// Per structure the rows come in the same ae.id order.</summary>
+        public static string GetAllAltTocEntriesForStructures(int count) => $@"
+            SELECT ae.id, ae.parentId, ae.level, ae.lineId, ae.hasChildren,
+                   tt.text, l.lineIndex, ae.structureId
+            FROM alt_toc_entry ae
+            JOIN tocText tt ON tt.id = ae.textId
+            LEFT JOIN line l ON l.id = ae.lineId
+            WHERE ae.structureId IN ({InPlaceholders("p", count)})
+            ORDER BY ae.id";
+
         /// <summary>First TOC entry for a book whose text matches a LIKE pattern (daf-yomi nav).</summary>
         public const string GetTocEntryByTextPrefix = @"
             SELECT te.id, l.lineIndex

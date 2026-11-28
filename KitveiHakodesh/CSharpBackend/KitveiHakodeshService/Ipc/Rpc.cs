@@ -233,6 +233,28 @@ public sealed class RawRowsResult
     public List<Dictionary<string, object?>> Rows { get; set; } = [];
 }
 
+/// <summary>One statement of <c>userSettingsExecuteBatch</c>.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class RawSqlStatement
+{
+    public string? Sql { get; set; }
+    public List<object?>? Params { get; set; }
+}
+
+/// <summary>Args for <c>userSettingsExecuteBatch</c>: run all in one transaction.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class RawSqlBatchArgs
+{
+    public List<RawSqlStatement>? Statements { get; set; }
+}
+
+/// <summary>Batch execute result: per statement its last inserted rowid, in order.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExecuteBatchResult
+{
+    public List<long> LastInsertIds { get; set; } = [];
+}
+
 /// <summary>User-settings execute result.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ExecuteResult

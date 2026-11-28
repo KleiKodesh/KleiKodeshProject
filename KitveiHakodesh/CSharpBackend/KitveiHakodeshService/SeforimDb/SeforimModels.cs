@@ -188,6 +188,25 @@ public sealed class TocEntriesResult
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class AltTocStructuresResult { public List<AltTocStructureRow> Rows { get; set; } = new(); }
 
+/// <summary><c>getAltTocForBook</c>: Structures[i]'s entries are Entries[i] (columnar, as getAllAltTocEntries).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class AltTocForBookResult
+{
+    public List<AltTocStructureRow> Structures { get; set; } = new();
+    public List<TocEntriesResult> Entries { get; set; } = new();
+
+    public static AltTocForBookResult From(List<AltTocStructureWithEntries> rows)
+    {
+        var result = new AltTocForBookResult();
+        foreach (var r in rows)
+        {
+            result.Structures.Add(r.Structure);
+            result.Entries.Add(TocEntriesResult.From(r.Entries));
+        }
+        return result;
+    }
+}
+
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class TocTitlesArgs
 {
@@ -319,6 +338,22 @@ public sealed class CategoryIdArgs { public int? CategoryId { get; set; } }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CategoryChainResult { public List<CategoryChainStep> Rows { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookLineIndexPair { public int BookId { get; set; } public int LineIndex { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookLineIndexPairsArgs { public List<BookLineIndexPair> Pairs { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookLinesResult { public List<BookLineRow> Rows { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CategoryIdsArgs { public List<int> CategoryIds { get; set; } = new(); }
+
+/// <summary><c>getCategoryChains</c>: Chains[i] is CategoryIds[i]'s chain, root first.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CategoryChainsResult { public List<List<CategoryChainStep>> Chains { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CatalogPathArgs { public List<string> Titles { get; set; } = new(); }

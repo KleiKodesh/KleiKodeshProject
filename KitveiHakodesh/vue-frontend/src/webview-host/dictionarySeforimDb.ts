@@ -5,7 +5,7 @@
 // and only the pointed-to lines are fetched - no LIKE over seforim.db content, which matches
 // nothing on a zstd-compressed library.
 
-import { getBookIdByExactTitle, getLineByBookAndLineIndex } from './seforimApi'
+import { getBookIdByExactTitle, getLinesByBookIndexes, type BookLine } from './seforimApi'
 import { serviceCall } from './serviceClient'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -97,14 +97,32 @@ async function fetchPointedLines(pointers: HeadwordPointer[]): Promise<PointedLi
     seen.add(key)
     return true
   })
-  const lines = await Promise.all(unique.map(async (p): Promise<PointedLine | null> => {
-    const bookId = await resolveBookId(p.bookTitle)
-    if (bookId === null) return null
-    const line = (await getLineByBookAndLineIndex(bookId, p.lineIndex))[0]
+  const bookIds = await Promise.all(unique.map(p => resolveBookId(p.bookTitle)))
+  // All pointed lines in one call.
+  const found = await fetchLines(unique.flatMap((p, i) => {
+    const bookId = bookIds[i]
+    return bookId == null ? [] : [{ bookId, lineIndex: p.lineIndex }]
+  }))
+  const lines = unique.map((p, i): PointedLine | null => {
+    const bookId = bookIds[i]
+    if (bookId == null) return null
+    const line = found.get(lineKey(bookId, p.lineIndex))
     if (!line) return null
     return { bookTitle: p.bookTitle, bookId, lineId: line.id, lineIndex: line.lineIndex, content: line.content }
-  }))
+  })
   return lines.filter((l): l is PointedLine => l !== null)
+}
+
+const lineKey = (bookId: number, lineIndex: number) => `${bookId}::${lineIndex}`
+
+/** Lines by (bookId, lineIndex) in ONE call, keyed by lineKey (first row per pair). */
+async function fetchLines(pairs: { bookId: number; lineIndex: number }[]): Promise<Map<string, BookLine>> {
+  const byKey = new Map<string, BookLine>()
+  for (const line of await getLinesByBookIndexes(pairs)) {
+    const key = lineKey(line.bookId, line.lineIndex)
+    if (!byKey.has(key)) byKey.set(key, line)
+  }
+  return byKey
 }
 
 async function lookupLines(source: HeadwordSource, term: string, mode: HeadwordMode): Promise<PointedLine[]> {
@@ -199,15 +217,20 @@ export async function menchemLookup(term: string): Promise<MenchemRow[]> {
   // the early synonym/intro preamble is not dictionary content.
   const bigRows = await lookupLines('menachem', term, 'exact')
 
-  const results: MenchemRow[] = []
+  const matched: { row: PointedLine; word: string }[] = []
   for (const row of bigRows) {
     const word = parseBigWord(row.content)
     if (!word) continue
     const normalized = word.replace(/[.,;:״"]/g, '').trim()
     if (!normalized.includes(term)) continue
+    matched.push({ row, word })
+  }
 
-    const nextRows = await getLineByBookAndLineIndex(row.bookId, row.lineIndex + 1)
-    const nextLine = nextRows[0]
+  // Every definition line (the one after its headword) in one call.
+  const nextLines = await fetchLines(matched.map(({ row }) => ({ bookId: row.bookId, lineIndex: row.lineIndex + 1 })))
+  const results: MenchemRow[] = []
+  for (const { row, word } of matched) {
+    const nextLine = nextLines.get(lineKey(row.bookId, row.lineIndex + 1))
     if (!nextLine) continue
     results.push({
       word,
@@ -251,9 +274,10 @@ function extractGlossText(content: string): string {
  * lines after the header: the one carrying the `<b>הגדרה</b>` marker, and (when the
  * gloss sits on the following line) the next one.
  */
-async function resolveMicropediaGloss(bookId: number, headerLineIndex: number): Promise<string> {
-  const firstRows = await getLineByBookAndLineIndex(bookId, headerLineIndex + 1)
-  const first = firstRows[0]
+function resolveMicropediaGloss(
+  bodyLines: Map<string, BookLine>, bookId: number, headerLineIndex: number,
+): string {
+  const first = bodyLines.get(lineKey(bookId, headerLineIndex + 1))
   if (!first) return ''
 
   if (first.content.includes('הגדרה')) {
@@ -265,8 +289,7 @@ async function resolveMicropediaGloss(bookId: number, headerLineIndex: number): 
     if (gloss) return gloss
 
     // Gloss is on the next line.
-    const nextRows = await getLineByBookAndLineIndex(bookId, headerLineIndex + 2)
-    const next = nextRows[0]
+    const next = bodyLines.get(lineKey(bookId, headerLineIndex + 2))
     if (next && !next.content.trim().startsWith('<h')) return extractGlossText(next.content)
     return ''
   }
@@ -281,7 +304,7 @@ export async function micropediaLookup(term: string): Promise<MicropediaRow[]> {
   // comma-qualified entries ('TERM, ...'); the guard below keeps only those headed by TERM.
   const rows = await lookupLines('micropedia', term, 'exact')
 
-  const results: MicropediaRow[] = []
+  const matched: { row: PointedLine; word: string }[] = []
   const seen = new Set<string>()
   for (const row of rows) {
     const match = row.content.match(/<h2>([^<]+)<\/h2>/)
@@ -291,8 +314,17 @@ export async function micropediaLookup(term: string): Promise<MicropediaRow[]> {
     if (headBeforeComma !== term && word !== term) continue
     if (seen.has(word)) continue
     seen.add(word)
+    matched.push({ row, word })
+  }
 
-    const text = await resolveMicropediaGloss(row.bookId, row.lineIndex)
+  // The two body lines after every matched header, in one call.
+  const bodyLines = await fetchLines(matched.flatMap(({ row }) => [
+    { bookId: row.bookId, lineIndex: row.lineIndex + 1 },
+    { bookId: row.bookId, lineIndex: row.lineIndex + 2 },
+  ]))
+  const results: MicropediaRow[] = []
+  for (const { row, word } of matched) {
+    const text = resolveMicropediaGloss(bodyLines, row.bookId, row.lineIndex)
     if (!text) continue
 
     results.push({ word, text, bookId: row.bookId, lineId: row.lineId, lineIndex: row.lineIndex })

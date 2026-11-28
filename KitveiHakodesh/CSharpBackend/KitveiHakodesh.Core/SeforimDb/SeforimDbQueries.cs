@@ -349,6 +349,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
+        /// <summary><see cref="ForEachLineByBookIndexes"/> as rows; no particular order.</summary>
+        public List<BookLineRow> GetLinesByBookIndexes(IReadOnlyList<(int BookId, int LineIndex)> lines)
+        {
+            var list = new List<BookLineRow>();
+            ForEachLineByBookIndexes(lines, (id, bookId, lineIndex, content) =>
+                list.Add(new BookLineRow { Id = (int)id, BookId = bookId, LineIndex = lineIndex, Content = content }));
+            return list;
+        }
+
         public void ForEachLineByIndexes(int bookId, IReadOnlyList<int> lineIndexes, int versionId, Action<int, int, string> onLine)
         {
             const int Batch = 900;
@@ -450,6 +459,39 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public List<TocEntryRow> GetAllAltTocEntries(int structureId) =>
             ReadTocEntries(SeforimDbSqlStrings.GetAllAltTocEntries, ("@structureId", structureId));
+
+        /// <summary>The alt entries of several structures, read in one query: per structure id its
+        /// rows in id order (a structure with no rows is absent).</summary>
+        internal Dictionary<int, List<TocEntryRow>> ReadAltTocEntriesForStructures(List<int> structureIds)
+        {
+            var byStructure = new Dictionary<int, List<TocEntryRow>>();
+            if (structureIds.Count == 0) return byStructure;
+            using var conn = Open();
+            foreach (var part in structureIds.Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetAllAltTocEntriesForStructures(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    int structureId = r.GetInt32(7);
+                    if (!byStructure.TryGetValue(structureId, out var list)) byStructure[structureId] = list = new List<TocEntryRow>();
+                    list.Add(new TocEntryRow
+                    {
+                        Id = r.GetInt32(0),
+                        ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
+                        Level = r.IsDBNull(2) ? 0 : r.GetInt32(2),
+                        LineId = r.IsDBNull(3) ? null : r.GetInt32(3),
+                        HasChildren = r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                        Text = r.IsDBNull(5) ? "" : r.GetString(5),
+                        LineIndex = r.IsDBNull(6) ? null : r.GetInt32(6),
+                    });
+                }
+            }
+            return byStructure;
+        }
 
         private List<TocEntryRow> ReadTocEntries(string sql, params (string, object)[] ps)
         {
@@ -1508,6 +1550,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             using var r = cmd.ExecuteReader();
             while (r.Read()) list.Add(new CategoryChainStep { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1) });
             return list;
+        }
+
+        /// <summary>Per category id, its chain as <see cref="ReadCategoryChain"/> reads it, all on ONE
+        /// connection; same order as the ids.</summary>
+        internal List<List<CategoryChainStep>> ReadCategoryChains(IReadOnlyList<int> categoryIds)
+        {
+            var chains = new List<List<CategoryChainStep>>(categoryIds.Count);
+            if (categoryIds.Count == 0) return chains;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCategoryChain;
+            var p = cmd.Parameters.Add("@categoryId", SqliteType.Integer);
+            foreach (int categoryId in categoryIds)
+            {
+                p.Value = categoryId;
+                var list = new List<CategoryChainStep>();
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read()) list.Add(new CategoryChainStep { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1) });
+                chains.Add(list);
+            }
+            return chains;
         }
 
         /// <summary>Raw rows (id, title) of the books whose title contains the text, in stored tree

@@ -23,3 +23,18 @@ export async function executeUserSettings(
 ): Promise<number> {
   return (await serviceCall<{ lastInsertId: number }>('userSettingsExecute', { sql, params })).lastInsertId
 }
+
+export interface UserSettingsStatement {
+  sql: string
+  params: unknown[]
+}
+
+/**
+ * Runs all statements in ONE transaction: all apply or none (throws on failure, nothing
+ * changed). Returns each statement's last inserted rowid, in order. Empty list = no call.
+ */
+export async function executeUserSettingsBatch(statements: UserSettingsStatement[]): Promise<number[]> {
+  if (statements.length === 0) return []
+  const r = await serviceCall<{ lastInsertIds: number[] }>('userSettingsExecuteBatch', { statements })
+  return r?.lastInsertIds ?? []
+}

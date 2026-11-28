@@ -1,5 +1,6 @@
 using KitveiHakodesh.Core.UserAnnotations;
 using KitveiHakodesh.Core.UserEditions;
+using KitveiHakodeshService.Ipc;
 
 namespace KitveiHakodeshService.UserSettings;
 
@@ -52,6 +53,17 @@ public sealed class UserSettingsService
         if (_annotations is null) return 0;
         EnsureInitialized();
         return _annotations.Execute(sql, ToParameters(parameters));
+    }
+
+    /// <summary>Runs write statements in one transaction (all or nothing); per statement its
+    /// last inserted rowid.</summary>
+    public List<long> ExecuteBatch(IReadOnlyList<RawSqlStatement> statements)
+    {
+        if (_annotations is null) return [];
+        EnsureInitialized();
+        var list = new List<(string, IReadOnlyList<object?>)>(statements.Count);
+        foreach (var s in statements) list.Add((s.Sql ?? "", ToParameters(s.Params ?? [])));
+        return _annotations.ExecuteBatch(list);
     }
 
     /// <summary>The user's scanned editions of a book, newest first. Empty with no library.</summary>

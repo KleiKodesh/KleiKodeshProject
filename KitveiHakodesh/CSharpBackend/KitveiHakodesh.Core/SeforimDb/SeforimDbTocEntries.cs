@@ -41,6 +41,19 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>The book's alt TOCs (as GetAltTocStructures lists them) each with all its
+        /// entries (as GetAllAltTocEntries reads them), in one call.</summary>
+        public List<AltTocStructureWithEntries> GetAltTocForBook(int bookId)
+        {
+            var structures = GetAltTocStructures(bookId);
+            var entries = ReadAltTocEntriesForStructures(structures.ConvertAll(s => s.Id));
+            return structures.ConvertAll(s => new AltTocStructureWithEntries
+            {
+                Structure = s,
+                Entries = entries.TryGetValue(s.Id, out var rows) ? rows : new List<TocEntryRow>(),
+            });
+        }
+
         public List<TocTitleRow> GetTocTitlesForBooks(List<int> bookIds, string? filterWord)
         {
             if (bookIds is null || bookIds.Count == 0) return new List<TocTitleRow>();

@@ -1,5 +1,5 @@
 import { reactive, shallowRef } from 'vue'
-import { getBookCategoryChains, getCategoryChain, getCategoryContents, type BookSelectionRule } from '@/webview-host/seforimApi'
+import { getBookCategoryChains, getCategoryChains, getCategoryContents, type BookSelectionRule, type CategoryChainStep } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import type { BookRow } from '@/webview-host/queries.types'
@@ -365,7 +365,7 @@ export function useCatalogFilter() {
   }
   /**
    * Restores saved rules. Saved chains are not trusted (the library may have changed): each
-   * category's chain is read again from Core (getCategoryChain), each book's too
+   * category's chain is read again from Core (getCategoryChains, one call), each book's too
    * (getBookCategoryChains); rules whose ids no longer exist are dropped; then each chain
    * is normalized.
    */
@@ -375,17 +375,27 @@ export function useCatalogFilter() {
       const bookIds = entries.filter(([key]) => key[0] === 'b').map(([key]) => Number(key.slice(1)))
       await requestChains(bookIds)
       const next = new Map<string, FilterRule>()
-      const categoryChains = await Promise.all(entries.map(async ([key]) => {
-        if (key[0] !== 'c' || key === LIBRARY_KEY) return null
-        const id = Number(key.slice(1))
-        try {
-          const steps = id === -999999 ? [{ id }] : await getCategoryChain(id)
-          // The steps end with the category itself; its rule's chain is its ancestors.
-          return steps.length && steps[steps.length - 1]!.id === id ? steps.slice(0, -1).map((s) => s.id) : undefined
-        } catch {
-          return undefined
-        }
-      }))
+      // Every category's chain in one call (the orphan folder needs none).
+      const categoryIdOf = (key: string): number | null =>
+        key[0] !== 'c' || key === LIBRARY_KEY ? null : Number(key.slice(1))
+      const toRead = [...new Set(entries
+        .map(([key]) => categoryIdOf(key))
+        .filter((id): id is number => id !== null && id !== -999999))]
+      let readChains: (CategoryChainStep[] | undefined)[] = []
+      try {
+        readChains = await getCategoryChains(toRead)
+      } catch {
+        readChains = []
+      }
+      const stepsById = new Map(toRead.map((id, i) => [id, readChains[i]]))
+      const categoryChains = entries.map(([key]) => {
+        const id = categoryIdOf(key)
+        if (id === null) return null
+        const steps = id === -999999 ? [{ id }] : stepsById.get(id)
+        if (!steps) return undefined
+        // The steps end with the category itself; its rule's chain is its ancestors.
+        return steps.length && steps[steps.length - 1]!.id === id ? steps.slice(0, -1).map((s) => s.id) : undefined
+      })
       const toNormalize: number[][] = []
       entries.forEach(([key, checked], i) => {
         if (key === LIBRARY_KEY) { next.set(key, { checked: !!checked, chain: [] }); return }

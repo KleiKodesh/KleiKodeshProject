@@ -40,5 +40,21 @@ namespace KitveiHakodesh.Core.SeforimDb
             categoryId == OrphanCategoryId
                 ? new List<CategoryChainStep> { new() { Id = OrphanCategoryId, Title = OrphanFolderTitle } }
                 : ReadCategoryChain(categoryId);
+
+        /// <summary>Per id, its chain exactly as <see cref="GetCategoryChain"/> answers it, in one
+        /// call; same order as the ids.</summary>
+        public List<List<CategoryChainStep>> GetCategoryChains(IReadOnlyList<int> categoryIds)
+        {
+            var chains = new List<List<CategoryChainStep>>(categoryIds.Count);
+            var real = new List<int>();
+            foreach (int id in categoryIds) if (id != OrphanCategoryId) real.Add(id);
+            var read = ReadCategoryChains(real);
+            int next = 0;
+            foreach (int id in categoryIds)
+                chains.Add(id == OrphanCategoryId
+                    ? new List<CategoryChainStep> { new() { Id = OrphanCategoryId, Title = OrphanFolderTitle } }
+                    : read[next++]);
+            return chains;
+        }
     }
 }
