@@ -370,7 +370,10 @@ namespace OfficePaneChrome
                 Background = PixelAt(2, s.Height / 2);
                 var inked = new bool[s.Width];
                 int strongest = 0;
-                for (int x = 0; x < s.Width; x++)
+                // Not the outermost columns: the dark (Black) theme draws a 1 px border line at the strip's edge, which
+                // would count as a third mark next to Office's X and arrow (measured: runs 24-39, 82-102 and 509-509).
+                int edge = (int)Math.Ceiling(3 * Scale);
+                for (int x = edge; x < s.Width - edge; x++)
                 {
                     if ((x >= _popOut.Left && x < _popOut.Right) || (x >= _hide.Left && x < _hide.Right) || (x >= _selector.Left && x < _selector.Right)) continue;   // ours
                     foreach (int pct in SampleRows)
