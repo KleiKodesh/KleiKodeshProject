@@ -1125,6 +1125,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BookSummariesResult { Rows = seforim.GetBookSummaries(a.BookIds) }));
                 }
 
+                case "findCatalogBooks":
+                {
+                    var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.FindCatalogBooks(a.Query, a.Limit) }));
+                }
+
+                case "resolveCatalogBook":
+                {
+                    var a = MsgPack.De<ResolveCatalogBookArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBookResult { Book = seforim.ResolveCatalogBook(a.BookId, a.Title) }));
+                }
+
+                case "getCatalogTree":
+                {
+                    var a = MsgPack.De<CatalogTreeArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogTreeResult { Tree = seforim.GetCatalogTree(a.Path, a.IncludeBooks) }));
+                }
+
                 case "orderBooks":
                 {
                     var a = MsgPack.De<OrderBooksArgs>(req.Args);

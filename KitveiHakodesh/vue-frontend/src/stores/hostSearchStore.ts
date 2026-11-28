@@ -1,11 +1,11 @@
 import { defineStore } from 'pinia'
 import { useTabStore } from './tabStore'
-import { useBooksDataStore } from './booksDataStore'
 import { until } from '@vueuse/core'
 import { dbReady, onWebviewEvent } from '@/webview-host/seforimDb'
 import { dailyLearningTab } from '@/features/home/useHomeDailyLearning'
 import { dateFromLocalKey, type DailyLearningCycle } from '@/utils/dailyLearningLink'
-import { getAllTocEntries, getBookIdByExactTitle, getLineIndexFromLineId } from '@/webview-host/seforimApi'
+import { getAllTocEntries, getBookSummaries, getLineIndexFromLineId, resolveCatalogBook } from '@/webview-host/seforimApi'
+import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
 import type { ParsedBookLink } from '@/utils/appDeepLink'
 import { t } from '@/i18n'
 
@@ -112,9 +112,6 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
    */
   async function openBookLink(link: Omit<ParsedBookLink, 'scheme'> & { scheme: string }): Promise<boolean> {
     if (link.otherLibrary) return false
-    const booksData = useBooksDataStore()
-    try { await booksData.ensureLoaded() } catch { /* resolved below as far as possible */ }
-
     let bookId = link.bookId
     let lineIndex = link.index
     if (link.lineId != null) {
@@ -126,9 +123,13 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
     }
     if (bookId == null && link.title) bookId = await bookIdByTitle(link.title)
     if (bookId == null) return false
-    const book = booksData.allBooksMap.get(bookId)
-    // The catalogue is loaded and does not hold this id: not in this library.
-    if (!book && booksData.allBooksMap.size > 0) return false
+    // The library does not have this id (or it is on the never-shown about shelf): not in this
+    // library. A failed lookup still opens it.
+    let book: { title: string } | undefined
+    try {
+      book = (await resolveCatalogBook(bookId, null)) ?? undefined
+      if (!book) return false
+    } catch { /* open it untitled */ }
 
     if (lineIndex == null && link.headings?.length) lineIndex = await lineIndexOfHeadings(bookId, link.headings)
     tabStore.openTab({
@@ -142,16 +143,22 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
     return true
   }
 
-  /** A book by title: exact, then ignoring case, spacing, '_' for space and niqqud; then the DB's exact-title lookup. */
+  /**
+   * A book by title: the library's exact title, then one ignoring case, spacing, '_' for space and
+   * niqqud - among the title index's candidates for it (never the whole catalogue).
+   */
   async function bookIdByTitle(title: string): Promise<number | undefined> {
-    const books = [...useBooksDataStore().allBooksMap.values()]
-    const exact = books.find((book) => book.title === title)
-    if (exact) return exact.id
-    const wanted = normalizeTitle(title)
-    const loose = books.find((book) => normalizeTitle(book.title) === wanted)
-    if (loose) return loose.id
     try {
-      return (await getBookIdByExactTitle(title))[0]?.id
+      // The first book with this exact title in catalog order (as the old catalogue scan).
+      const exact = (await resolveCatalogBook(null, title))?.id
+      if (exact != null) return exact
+    } catch { /* try the loose match */ }
+    try {
+      const candidates = (await searchBookTitleIds(normalizeTitle(title))) ?? []
+      if (!candidates.length) return undefined
+      const wanted = normalizeTitle(title)
+      const byId = new Map((await getBookSummaries(candidates)).map((b) => [b.id, b]))
+      return candidates.find((id) => { const b = byId.get(id); return b != null && normalizeTitle(b.title) === wanted })
     } catch {
       return undefined
     }

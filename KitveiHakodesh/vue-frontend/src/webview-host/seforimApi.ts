@@ -599,6 +599,26 @@ export async function getBookSummaries(bookIds: number[]): Promise<BookSummary[]
   return (await seforimOp<{ rows: BookSummary[] }>('getBookSummaries', { bookIds })).rows
 }
 
+/** Catalog books whose title contains `query` (exact, case-sensitive; '' = all), in catalog tree order, at most `limit` (<= 200). Hidden shelf excluded. */
+export async function findCatalogBooks(query: string, limit: number): Promise<{ id: number; title: string }[]> {
+  return (await seforimOp<{ rows: { id: number; title: string }[] }>('findCatalogBooks', { query, limit })).rows
+}
+
+/** One catalog book by id, or else by exact title (first in catalog tree order); null when missing or on the hidden shelf. */
+export async function resolveCatalogBook(bookId: number | null, title: string | null): Promise<BookSummary | null> {
+  return (await seforimOp<{ book?: BookSummary | null }>('resolveCatalogBook', { bookId, title })).book ?? null
+}
+
+/** A book in the nested catalog tree (Otzaria add-in getTree shape); author null when it has none. */
+export interface CatalogTreeBook { id: number; bookId: string; title: string; type: string; author?: string | null }
+/** One folder of the nested catalog tree; path is the '/'-joined titles from the top ('' = the whole library). */
+export interface CatalogTreeNode { title: string; path: string; categories: CatalogTreeNode[]; books: CatalogTreeBook[] }
+
+/** The nested catalog tree: the whole library (path '') or the subtree at `path`; null when no folder has that path. */
+export async function getCatalogTree(path: string, includeBooks: boolean): Promise<CatalogTreeNode | null> {
+  return (await seforimOp<{ tree?: CatalogTreeNode | null }>('getCatalogTree', { path, includeBooks })).tree ?? null
+}
+
 export async function getBookIdsForLines(lineIds: number[]): Promise<{ lineId: number; bookId: number }[]> {
   return (await seforimOp<{ rows: { lineId: number; bookId: number }[] }>('getBookIdsForLines', { lineIds })).rows
 }

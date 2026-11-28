@@ -507,6 +507,37 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Authors { get; set; } = "";
     }
 
+    /// <summary>A catalog book found by title: its id and title.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CatalogBookRow
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = "";
+    }
+
+    /// <summary>One folder of the nested catalog tree (GetCatalogTree), in the Otzaria plugin API's
+    /// getTree shape: Path is the '/'-joined titles from the top ("" for the whole library).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CatalogTreeNode
+    {
+        public string Title { get; set; } = "";
+        public string Path { get; set; } = "";
+        public List<CatalogTreeNode> Categories { get; set; } = new();
+        public List<CatalogTreeBook> Books { get; set; } = new();
+    }
+
+    /// <summary>A book in a CatalogTreeNode: BookId is the title (the Otzaria API's book key),
+    /// Type is always "text", Author the ', '-joined authors or null when it has none.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CatalogTreeBook
+    {
+        public int Id { get; set; }
+        public string BookId { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Type { get; set; } = "text";
+        public string? Author { get; set; }
+    }
+
     /// <summary>A subcategory in a folder's list: just what the list shows.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class CategoryFolderRow

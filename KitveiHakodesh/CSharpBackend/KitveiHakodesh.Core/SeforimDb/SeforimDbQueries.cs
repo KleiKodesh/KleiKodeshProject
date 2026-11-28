@@ -1453,6 +1453,85 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>Raw rows (id, title) of the books whose title contains the text, in stored tree
+        /// order, at most limit, minus books under the excluded root categories. Needs the companion attached.</summary>
+        internal List<CatalogBookRow> ReadCatalogBooksByTitleText(string text, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var list = new List<CatalogBookRow>();
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogBooksByTitleText(excluded.Count);
+            cmd.Parameters.AddWithValue("@query", text);
+            cmd.Parameters.AddWithValue("@limit", limit);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(new CatalogBookRow { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1) });
+            return list;
+        }
+
+        /// <summary>Raw id of the first book in stored tree order titled exactly so, minus books under the
+        /// excluded root categories; null when none. Needs the companion attached.</summary>
+        internal int? ReadCatalogBookIdByExactTitle(string title, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogBookIdByExactTitle(excluded.Count);
+            cmd.Parameters.AddWithValue("@title", title);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? r.GetInt32(0) : null;
+        }
+
+        /// <summary>Raw category rows (id, parentId, title) in load order: level, then sibling order.</summary>
+        internal List<(int Id, int? ParentId, string Title)> ReadCatalogTreeCategories()
+        {
+            var list = new List<(int, int?, string)>();
+            using var conn = Open();
+            bool hasOrder = ColumnExists(conn, "category", "orderIndex");
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(hasOrder);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
+            return list;
+        }
+
+        /// <summary>Raw rows (id, categoryId, title, authors or "") of the books filed directly in the
+        /// given categories, in book order within each category.</summary>
+        internal List<(int Id, int CategoryId, string Title, string Authors)> ReadCatalogTreeBooks(List<int> categoryIds)
+        {
+            var list = new List<(int, int, string, string)>();
+            if (categoryIds.Count == 0) return list;
+            using var conn = Open();
+            foreach (var part in categoryIds.Distinct().Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetCatalogTreeBooks(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) list.Add(ReadCatalogTreeBook(r));
+            }
+            return list;
+        }
+
+        /// <summary>Raw rows of the books whose category row is missing, in book order.</summary>
+        internal List<(int Id, int CategoryId, string Title, string Authors)> ReadCatalogTreeOrphanBooks()
+        {
+            var list = new List<(int, int, string, string)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCatalogTreeOrphanBooks;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(ReadCatalogTreeBook(r));
+            return list;
+        }
+
+        private static (int, int, string, string) ReadCatalogTreeBook(SqliteDataReader r) =>
+            (r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(3) ? "" : r.GetString(3));
+
         /// <summary>A category's titles from the root down to it - its own chain only.</summary>
         private static List<string> CategoryPathOf(SqliteConnection conn, int categoryId)
         {

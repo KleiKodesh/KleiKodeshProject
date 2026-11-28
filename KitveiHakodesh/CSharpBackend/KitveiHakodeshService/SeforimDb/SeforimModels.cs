@@ -343,6 +343,24 @@ public sealed class FilterBooksBySelectionArgs { public List<int> BookIds { get;
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookSummariesResult { public List<BookSummaryRow> Rows { get; set; } = new(); }
 
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FindCatalogBooksArgs { public string Query { get; set; } = ""; public int Limit { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogBooksResult { public List<CatalogBookRow> Rows { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ResolveCatalogBookArgs { public int? BookId { get; set; } public string? Title { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogBookResult { public BookSummaryRow? Book { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogTreeArgs { public string? Path { get; set; } public bool IncludeBooks { get; set; } = true; }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogTreeResult { public CatalogTreeNode? Tree { get; set; } }
+
 /// <summary>The lines whose commentary panel is wanted: their ids, or - when LineIds is empty -
 /// the lines of BookId with lineIndex in [FromIndex, ToIndex). BookId is the book the lines
 /// belong to (0 = unknown). The result is Core's CommentaryList as-is.</summary>

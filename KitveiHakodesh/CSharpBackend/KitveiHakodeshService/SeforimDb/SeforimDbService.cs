@@ -239,6 +239,15 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<BookSummaryRow> GetBookSummaries(List<int> bookIds) =>
         Run(() => _queries.GetBookSummaries(bookIds), new List<BookSummaryRow>(), "getBookSummaries");
 
+    public List<CatalogBookRow> FindCatalogBooks(string query, int limit) =>
+        Run(() => _queries.FindCatalogBooks(query, limit), new List<CatalogBookRow>(), "findCatalogBooks");
+
+    public BookSummaryRow? ResolveCatalogBook(int? bookId, string? title) =>
+        Run(() => _queries.ResolveCatalogBook(bookId, title), (BookSummaryRow?)null, "resolveCatalogBook");
+
+    public CatalogTreeNode? GetCatalogTree(string? path, bool includeBooks) =>
+        Run(() => _queries.GetCatalogTree(path, includeBooks), (CatalogTreeNode?)null, "getCatalogTree");
+
     public CommentaryList GetCommentaryList(List<int> lineIds, int bookId, int fromIndex, int toIndex) =>
         Run(() => _queries.GetCommentaryList(lineIds, bookId, fromIndex, toIndex), new CommentaryList(), "getCommentaryList");
 

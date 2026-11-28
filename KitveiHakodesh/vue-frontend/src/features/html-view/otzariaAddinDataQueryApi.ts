@@ -21,11 +21,16 @@
  * title, `id` is our numeric database id, book content is a plain-text string.
  */
 
-import { getBookById, getAllTocEntries, getLinesPaged } from '@/webview-host/seforimApi'
+import {
+  getBookById,
+  getAllTocEntries,
+  getLinesPaged,
+  findCatalogBooks,
+  resolveCatalogBook,
+  getCatalogTree,
+} from '@/webview-host/seforimApi'
+import type { BookSummary, CatalogTreeNode } from '@/webview-host/seforimApi'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useBooksDataStore } from '@/stores/booksDataStore'
-import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
-import type { BookRow } from '@/webview-host/queries.types'
 import {
   addinStorageGet,
   addinStorageSet,
@@ -129,55 +134,16 @@ function readSafeSetting(key: string): unknown {
 }
 
 // ── Book resolution ───────────────────────────────────────────────────────────
-
-/**
- * The loaded catalog, read from the books data store (one load per session, shared with
- * the whole app) instead of a fresh getAllBooks/getAllCategories round-trip per addin call.
- * The title map and the category map are built once per catalog instance and reused;
- * the store reassigns `allBooks` when the catalog changes, which invalidates them.
- */
-interface AddinCatalog {
-  books: BookRow[]
-  booksById: Map<number, BookRow>
-  booksByTitle: Map<string, BookRow>
-  categoriesById: Map<number, CategoryNode>
-  root: CategoryNode
-}
-
-let addinCatalog: AddinCatalog | null = null
-
-async function loadAddinCatalog(): Promise<AddinCatalog> {
-  const store = useBooksDataStore()
-  await store.ensureLoaded()
-  if (!store.loaded) throw new OtzariaBridgeError('INTERNAL', store.error ?? 'library not loaded')
-  if (addinCatalog && addinCatalog.books === store.allBooks) return addinCatalog
-  const booksByTitle = new Map<string, BookRow>()
-  // First title wins, matching the old `find` over the list.
-  for (const book of store.allBooks) if (!booksByTitle.has(book.title)) booksByTitle.set(book.title, book)
-  const categoriesById = new Map<number, CategoryNode>()
-  const collect = (nodes: CategoryNode[]) => {
-    for (const node of nodes) {
-      categoriesById.set(node.id, node)
-      collect(node.children)
-    }
-  }
-  collect(store.ROOT.children)
-  addinCatalog = {
-    books: store.allBooks,
-    booksById: store.allBooksMap,
-    booksByTitle,
-    categoriesById,
-    root: store.ROOT,
-  }
-  return addinCatalog
-}
+//
+// Every lookup is one Core command (findCatalogBooks / resolveCatalogBook / getCatalogTree):
+// catalog order, the hidden shelf and the tree are Core's; nothing of the catalog is held here.
 
 function toBookMeta(row: { id: number; title: string }) {
   return { id: row.id, bookId: row.title, title: row.title, type: 'text', source: 'library' }
 }
 
-/** Resolves { bookId } (title string, or a numeric id for legacy callers) / { id } to a book row. */
-async function resolveBook(payload: Record<string, unknown>): Promise<BookRow> {
+/** Resolves { bookId } (title string, or a numeric id for legacy callers) / { id } to a catalog book. */
+async function resolveBook(payload: Record<string, unknown>): Promise<BookSummary> {
   const numericId =
     typeof payload.id === 'number' ? payload.id
     : typeof payload.bookId === 'number' ? payload.bookId
@@ -186,23 +152,9 @@ async function resolveBook(payload: Record<string, unknown>): Promise<BookRow> {
   if (numericId === null && !bookTitle)
     throw new OtzariaBridgeError('INVALID_PARAMS', 'bookId (title) or id is required')
 
-  const catalog = await loadAddinCatalog()
-  const book = numericId !== null
-    ? catalog.booksById.get(numericId)
-    : catalog.booksByTitle.get(bookTitle)
+  const book = await resolveCatalogBook(numericId, numericId !== null ? null : bookTitle)
   if (!book) throw new OtzariaBridgeError('NOT_FOUND', 'book not found')
   return book
-}
-
-function buildCategoryPath(catalog: AddinCatalog, categoryId: number | null): string {
-  if (categoryId == null) return ''
-  const titles: string[] = []
-  let current = catalog.categoriesById.get(categoryId)
-  while (current) {
-    titles.unshift(current.title)
-    current = current.parentId != null ? catalog.categoriesById.get(current.parentId) : undefined
-  }
-  return titles.join('/')
 }
 
 // ── Library methods ───────────────────────────────────────────────────────────
@@ -210,21 +162,17 @@ function buildCategoryPath(catalog: AddinCatalog, categoryId: number | null): st
 async function findBooks(payload: Record<string, unknown>) {
   const searchText = typeof payload.query === 'string' ? payload.query.trim() : ''
   const limit = Math.min(Number(payload.limit) || 20, 200)
-  const { books } = await loadAddinCatalog()
-  const matches: BookRow[] = []
-  for (const row of books) {
-    if (matches.length >= limit) break
-    if (!searchText || row.title.includes(searchText)) matches.push(row)
-  }
-  return matches.map(toBookMeta)
+  // A fractional limit took ceil(limit) books in the old loop; a negative one took none.
+  const books = await findCatalogBooks(searchText, Math.max(0, Math.ceil(limit)))
+  return books.map(toBookMeta)
 }
 
 async function getBookMetadata(payload: Record<string, unknown>) {
   const book = await resolveBook(payload)
-  const [catalog, bookInfo] = await Promise.all([loadAddinCatalog(), getBookById(book.id)])
+  const bookInfo = await getBookById(book.id)
   return {
     ...toBookMeta(book),
-    categoryPath: buildCategoryPath(catalog, book.categoryId),
+    categoryPath: book.categoryPath.join('/'),
     totalLines: bookInfo?.totalLines ?? null,
     ...(book.authors ? { author: book.authors } : {}),
   }
@@ -245,53 +193,18 @@ async function getBookContent(payload: Record<string, unknown>) {
   return text.length > characterLimit ? text.slice(0, characterLimit) : text
 }
 
-interface TreeNode {
-  title: string
-  path: string
-  categories: TreeNode[]
-  books: { id: number; bookId: string; title: string; type: string; author?: string }[]
-}
-
-function toTreeBook(book: BookRow) {
-  return {
-    id: book.id,
-    bookId: book.title,
-    title: book.title,
-    type: 'text',
-    ...(book.authors ? { author: book.authors } : {}),
-  }
-}
-
-/** Walks the catalog tree once, building the addin shape; stops at the requested path when given. */
-function buildTreeNode(node: CategoryNode, path: string, includeBooks: boolean): TreeNode {
-  return {
-    title: node.title,
-    path,
-    categories: node.children.map((child) =>
-      buildTreeNode(child, path ? `${path}/${child.title}` : child.title, includeBooks),
-    ),
-    books: includeBooks ? node.books.map(toTreeBook) : [],
-  }
-}
-
-function findCategoryByPath(nodes: CategoryNode[], parentPath: string, wanted: string): [CategoryNode, string] | null {
-  for (const node of nodes) {
-    const path = parentPath ? `${parentPath}/${node.title}` : node.title
-    if (path === wanted) return [node, path]
-    const found = findCategoryByPath(node.children, path, wanted)
-    if (found) return found
-  }
-  return null
+/** The official shape omits `author` for a book without one; the wire carries it as null. */
+function dropEmptyAuthors(node: CatalogTreeNode): CatalogTreeNode {
+  for (const book of node.books) if (!book.author) delete book.author
+  for (const child of node.categories) dropEmptyAuthors(child)
+  return node
 }
 
 async function getTree(payload: Record<string, unknown>) {
   const includeBooks = payload.includeBooks !== false
-  const { root } = await loadAddinCatalog()
-
   const requestedPath = typeof payload.path === 'string' ? payload.path : ''
-  if (!requestedPath) return buildTreeNode(root, '', includeBooks)
-  const found = findCategoryByPath(root.children, '', requestedPath)
-  return found ? buildTreeNode(found[0], found[1], includeBooks) : null
+  const tree = await getCatalogTree(requestedPath, includeBooks)
+  return tree ? dropEmptyAuthors(tree) : null
 }
 
 // ── Routing ───────────────────────────────────────────────────────────────────

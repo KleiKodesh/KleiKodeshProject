@@ -837,6 +837,50 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE (categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category)) AND title = @title
             ORDER BY orderIndex, id LIMIT 1";
 
+        // ── Catalog books by title / the catalog tree (SeforimDbCatalogBookFind.cs, SeforimDbCatalogTree.cs) ──
+
+        /// <summary>" AND ..." leaving out every book under the given (hidden) root categories, bound
+        /// as @h0..; books with no category row stay in. "" for none.</summary>
+        private static string ExcludedCategorySubtrees(int count) =>
+            count == 0 ? "" : $@" AND (b.categoryId IS NULL OR b.categoryId NOT IN
+                (SELECT descendantId FROM category_closure WHERE ancestorId IN ({InPlaceholders("h", count)})))";
+
+        /// <summary>Books whose title contains @query (instr: exact, case-sensitive; an empty @query
+        /// matches every book) in stored tree order (companion.book_tree_order), at most @limit.</summary>
+        public static string FindCatalogBooksByTitleText(int excludedCount) => $@"
+            SELECT b.id, b.title
+            FROM book b JOIN companion.book_tree_order t ON t.bookId = b.id
+            WHERE (@query = '' OR instr(b.title, @query) > 0){ExcludedCategorySubtrees(excludedCount)}
+            ORDER BY t.treeOrder
+            LIMIT @limit";
+
+        /// <summary>The first book in stored tree order whose title is exactly @title.</summary>
+        public static string FindCatalogBookIdByExactTitle(int excludedCount) => $@"
+            SELECT b.id
+            FROM book b JOIN companion.book_tree_order t ON t.bookId = b.id
+            WHERE b.title = @title{ExcludedCategorySubtrees(excludedCount)}
+            ORDER BY t.treeOrder
+            LIMIT 1";
+
+        /// <summary>The books filed directly in the given categories with their ', '-joined authors,
+        /// in book order (the order the old page tree listed a folder's books in).</summary>
+        public static string GetCatalogTreeBooks(int categoryCount) => $@"
+            SELECT b.id, b.categoryId, b.title,
+                   (SELECT group_concat(a.name, ', ') FROM book_author ba JOIN author a ON a.id = ba.authorId
+                    WHERE ba.bookId = b.id) AS authors
+            FROM book b
+            WHERE b.categoryId IN ({InPlaceholders("p", categoryCount)})
+            ORDER BY b.orderIndex, b.id";
+
+        /// <summary>The books whose category row is missing, with authors, in book order.</summary>
+        public const string GetCatalogTreeOrphanBooks = @"
+            SELECT b.id, b.categoryId, b.title,
+                   (SELECT group_concat(a.name, ', ') FROM book_author ba JOIN author a ON a.id = ba.authorId
+                    WHERE ba.bookId = b.id) AS authors
+            FROM book b
+            WHERE b.categoryId IS NULL OR b.categoryId NOT IN (SELECT id FROM category)
+            ORDER BY b.orderIndex, b.id";
+
         /// <summary>A category's ancestors and itself, root first, with ids (category_closure).</summary>
         public const string GetCategoryChain = @"
             SELECT c.id, c.title
