@@ -50,6 +50,9 @@ The UI displays; it never builds queried data (grouping, ordering, joining) - th
 - Derived data (tree order etc.) goes in the companion DB `seforim-db-companion.db` (schema
   `companion`), never DDL in seforim.db (it would move the schema version and rebuild indexes).
 - Small DBs (dictionary, HebrewBooks catalog) may keep SQL consts atop their queries file.
+- **One strings file and one queries file PER DATABASE, never mixed** (user 2026-11-29): the seforim
+  files hold only seforim.db SQL (its companion sidecar included). Other databases (dictionary,
+  HebrewBooks catalog, user notes/annotations, local-files index) keep their own SQL files.
 - Known violations to clean up: [LAYER-AUDIT.md](LAYER-AUDIT.md).
 
 ## 6. Naming
