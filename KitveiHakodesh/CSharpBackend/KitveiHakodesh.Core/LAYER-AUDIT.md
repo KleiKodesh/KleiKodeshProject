@@ -15,7 +15,7 @@ Multi-step thinking (related-books click, TOC sections, base texts, library id m
 - Still in `SeforimDbQueries.cs` (not part of the 2026-11-28 cleanup): per-instance schema-flag caches
   (`_bookHasDependenceType`, `_lineHasCharCount`, `_linkHasTargetLineIndex`, ...) and the column/table checks
   that pick a statement (`ReadAllCategories`, `ReadBookInfo`, `ReadBookTreeOrderState`, `ReadBookFactsData`).
-- Whole-catalog in memory: `SeforimDbBookByName.cs` (folded-title index), `GetAllCategories/GetAllBooks`.
+- Whole-catalog in memory: `GetAllCategories/GetAllBooks` (`SeforimDbBookByName.cs` no longer uses them: candidate SQL per name).
 - Outside `SeforimDb/` but part of the wrapper: the FTS corpus reader `SeforimDbFullTextSearch/SeforimDbFtsCorpus.cs`
   and the catalog indexer's readers (the Lucene engines themselves are a separate library).
 - Public surface that is not CLI-like: raw intermediate data (`GetAllCategories/Books`, `GetReverseLineData`,

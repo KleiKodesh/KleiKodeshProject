@@ -12,13 +12,28 @@ on:
         type: choice
         options: [both, otzaria, zayit]
         default: both
+      job:
+        description: "size-report = table/index sizes; daily-learning-parity = old vs new findBooksByName on every daily-learning name group"
+        type: choice
+        options: [size-report, daily-learning-parity]
+        default: size-report
+      all_titles:
+        description: "daily-learning-parity: also look up every book's own title (bare, in its root, in its full path)"
+        type: boolean
+        default: true
+      from:
+        description: "daily-learning-parity: first day of the range"
+        default: "2020-01-01"
+      to:
+        description: "daily-learning-parity: last day of the range"
+        default: "2030-12-31"
 
 permissions:
   contents: read
 
 jobs:
   otzaria:
-    if: inputs.which == 'both' || inputs.which == 'otzaria'
+    if: inputs.job == 'size-report' && (inputs.which == 'both' || inputs.which == 'otzaria')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -44,7 +59,7 @@ jobs:
         with: { name: otzaria-size-report, path: "otzaria-size.*" }
 
   zayit:
-    if: inputs.which == 'both' || inputs.which == 'zayit'
+    if: inputs.job == 'size-report' && (inputs.which == 'both' || inputs.which == 'zayit')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -70,3 +85,70 @@ jobs:
           python3 .github/scripts/seforim_db_size_report.py /mnt/work/seforim.db zayit "$(cat /mnt/work/tag.txt)" | tee zayit-size.txt
       - uses: actions/upload-artifact@v4
         with: { name: zayit-size-report, path: "zayit-size.*" }
+
+  # ── Daily-learning parity (KitveiHakodeshService.Tests --daily-learning-parity) ──
+  # The name groups come from the real frontend code (hebcal + homeDailyLearningItems.ts) for
+  # every day of the range; then, per library, Core's old whole-catalog lookup and the new
+  # candidate-SQL lookup must give the same book for every group. Fails on any mismatch.
+  daily-learning-groups:
+    if: inputs.job == 'daily-learning-parity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Generate name groups
+        working-directory: KitveiHakodesh/vue-frontend
+        env:
+          DAILY_LEARNING_GROUPS_OUT: ${{ github.workspace }}/daily-learning-groups.json
+          DAILY_LEARNING_FROM: ${{ inputs.from }}
+          DAILY_LEARNING_TO: ${{ inputs.to }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run --config vitest.config.ts src/features/home/homeDailyLearningGroups.fixture.test.ts
+          ls -l "$DAILY_LEARNING_GROUPS_OUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: daily-learning-groups, path: daily-learning-groups.json }
+
+  daily-learning-parity:
+    needs: daily-learning-groups
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: ${{ fromJSON(inputs.which == 'both' && '["otzaria","zayit"]' || format('["{0}"]', inputs.which)) }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: daily-learning-groups }
+      - name: Download ${{ matrix.lib }} seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          if [ "${{ matrix.lib }}" = otzaria ]; then
+            tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          else
+            tag=$(gh api "repos/kdroidFilter/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim_bundle.tar.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/kdroidFilter/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim_bundle.tar.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            cd /c/dlwork
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q | tar -x --wildcards '*seforim.db'
+            found=$(find . -name seforim.db | head -1); [ "$found" = ./seforim.db ] || mv "$found" /c/dlwork/seforim.db
+          fi
+          echo "${{ matrix.lib }} release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Parity (old vs new findBooksByName)
+        run: |
+          set -o pipefail
+          dotnet run -c Release --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests --             --daily-learning-parity --db 'C:/dlwork/seforim.db' --groups "$GITHUB_WORKSPACE/daily-learning-groups.json"             ${{ inputs.all_titles && '--all-titles' || '' }} | tee daily-learning-parity-${{ matrix.lib }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: daily-learning-parity-${{ matrix.lib }}, path: daily-learning-parity-*.txt }

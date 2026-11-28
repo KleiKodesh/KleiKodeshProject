@@ -40,6 +40,13 @@ string? goldenDir = null, goldenTag = null, goldenCold = null, goldenExplain = n
 int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
 // Chronology rules (Core SeforimDbChronology): pure, no database needed.
 if (args.Length > 0 && args[0] == "--chronology") return KitveiHakodeshService.Tests.ChronologyCheck.Run();
+// Daily-learning findBooksByName: old whole-catalog lookup vs new candidate-SQL lookup.
+// --daily-learning-parity --db <seforim.db> --groups <groups.json> [--all-titles]
+if (args.Length > 0 && args[0] == "--daily-learning-parity")
+{
+    string ArgAfter(string name) { int at = Array.IndexOf(args, name); return at >= 0 && at + 1 < args.Length ? args[at + 1] : ""; }
+    return KitveiHakodeshService.Tests.DailyLearningParity.Run(ArgAfter("--db"), ArgAfter("--groups"), args.Contains("--all-titles"));
+}
 
 for (int i = 0; i < args.Length; i++)
 {

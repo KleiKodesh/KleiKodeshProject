@@ -1361,6 +1361,40 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>Books whose title contains every one of <paramref name="characters"/>, in book
+        /// order (id, title or "", categoryId or 0).</summary>
+        internal List<(int Id, string Title, int CategoryId)> ReadBooksWithTitleCharacters(List<string> characters)
+        {
+            var list = new List<(int, string, int)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBooksWithTitleCharacters(characters.Count);
+            for (int i = 0; i < characters.Count; i++) cmd.Parameters.AddWithValue("@c" + i, characters[i]);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? 0 : r.GetInt32(2)));
+            return list;
+        }
+
+        /// <summary>The given category rows (id, parentId, title or ""); missing ids are absent.</summary>
+        internal List<(int Id, int? ParentId, string Title)> ReadCategoryRowsByIds(List<int> categoryIds)
+        {
+            var list = new List<(int, int?, string)>();
+            if (categoryIds.Count == 0) return list;
+            using var conn = Open();
+            foreach (var part in categoryIds.Distinct().Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetCategoryRowsByIds(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
+            }
+            return list;
+        }
+
         /// <summary>Raw ids of every book anywhere under the given categories.</summary>
         internal List<int> ReadBookIdsUnderCategories(List<int> categoryIds)
         {

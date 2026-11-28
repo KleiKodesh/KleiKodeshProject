@@ -806,6 +806,20 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
             WHERE cc.ancestorId IN ({InPlaceholders("p", count)})";
 
+        /// <summary>Candidates of a by-name lookup (SeforimDbBookByName.cs): id, title, categoryId of
+        /// every book whose title contains EACH of the bound characters @c0..@c{count-1}, in book
+        /// order. With count 0 every book (only for a name with no letters at all).</summary>
+        public static string GetBooksWithTitleCharacters(int count)
+        {
+            var sb = new System.Text.StringBuilder("SELECT id, title, categoryId FROM book WHERE 1 = 1");
+            for (int i = 0; i < count; i++) sb.Append(" AND instr(title, @c").Append(i).Append(") > 0");
+            return sb.Append(" ORDER BY orderIndex").ToString();
+        }
+
+        /// <summary>id, parentId, title of the given category rows.</summary>
+        public static string GetCategoryRowsByIds(int count) =>
+            $"SELECT id, parentId, title FROM category WHERE id IN ({InPlaceholders("p", count)})";
+
         /// <summary>The ids of the books filed directly in a category, in book order.</summary>
         public const string GetCategoryBookIds = @"
             SELECT id FROM book WHERE categoryId = @categoryId ORDER BY orderIndex, id";
