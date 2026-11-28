@@ -14,6 +14,7 @@ import { usePdfPageMemory } from './usePdfPageMemory'
 import { usePdfViewHistory } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
 import { linkPdfSearchIndex } from './pdfSearchIndexLink'
+import { PDF_RESOURCES_URL } from './pdfResources'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -57,7 +58,7 @@ function releasePdfWorker() {
 
 // PDF.js's decoder files (scanned books, Hebrew fonts, colour profiles), from the same pdfjs-dist
 // as the engine (vite.config.ts pdfjsResourcesPlugin). Without them those pages render blank.
-const RESOURCES = `${import.meta.env.BASE_URL}pdfjs-dist-res/`
+const RESOURCES = PDF_RESOURCES_URL
 
 /** PDF.js's named zoom presets. */
 export const SCALE_PRESETS = ['auto', 'page-actual', 'page-fit', 'page-width'] as const

@@ -1,3 +1,4 @@
+import { PDF_RESOURCES_URL } from '@/features/pdf-reader/pdfResources'
 import { getDocument, type PDFDocumentProxy, type PDFWorker } from 'pdfjs-dist'
 import { RANGE_CHUNK_BYTES, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
 import { sharedPdfWorkerInUse } from '@/features/pdf-reader/usePdfScroller'
@@ -122,7 +123,7 @@ export async function openPdfSource(source: { url: string } | { bytes: Uint8Arra
   const task = sameWorkerAs.loadingTask as unknown as { _usedWorker?: PDFWorker | null; _worker: PDFWorker | null }
   const worker = task._usedWorker ?? task._worker ?? sharedPdfWorkerInUse() ?? undefined
   // Same decoder files as the viewer (usePdfScroller): scanned pages and Hebrew fonts render blank without them.
-  const resources = `${import.meta.env.BASE_URL}pdfjs-dist-res/`
+  const resources = PDF_RESOURCES_URL
   const range = 'url' in source ? await rangeTransportFor(source.url) : null
   return getDocument({
     worker,
