@@ -18,22 +18,21 @@ namespace KitveiHakodeshLib
         //   http://kitveihakodesh-app/   — the main Vue app, the HebrewBooks PDF cache
         //                                       (/hebrewbooks-cache/), and converted Word files
         //                                       (/word-cache/) — all served from KitveiHakodesh\
-        //   http://kitvei-localfile-          — per-folder virtual hosts registered by LocalFileHandler
-        //                                       for local PDF, HTML, and converted Word files
-        //   http://kitvei-hb-local-           — per-folder virtual hosts registered by HebrewBooksHandler
-        //                                       for PDFs served from a user-configured local folder
+        //   http://kitvei-localfile-          — hosts of LocalFileHandler: per-folder virtual hosts for
+        //                                       local HTML and converted Word files, and the
+        //                                       intercepted host kitvei-localfile-open that serves
+        //                                       opened PDFs (HebrewBooks books too)
         //   https://download.hebrewbooks.org/ — the HebrewBooks download endpoint, for Save As ONLY:
         //                                       navigating here is what raises DownloadStarting, which
         //                                       is where the native Save dialog gets its file path.
-        //                                       Opening a book to READ does not come through here — it
-        //                                       is fetched over HttpClient in HebrewBooksHandler. The
+        //                                       Opening a book to READ does not come through here — the
+        //                                       service downloads it over HttpClient. The
         //                                       endpoint wants a UA header, not a real browser; it was
         //                                       navigation, not the server, that forced the old design.
         private static readonly string[] _allowedNavigationPrefixes = new[]
         {
             "http://kitveihakodesh-app/",
             "http://kitvei-localfile-",
-            "http://kitvei-hb-local-",
             "https://download.hebrewbooks.org/",
         };
 
