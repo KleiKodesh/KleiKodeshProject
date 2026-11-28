@@ -61,7 +61,9 @@ cache, download, snapshot, log and temp file goes in a subfolder beside the app.
 
 # Workflow - commit, pull, push
 
-- Normal work: commit your own files (`git commit -o <paths>`), `git pull`, `git push`.
+- Normal work in the main folder: commit your own files (`git commit -o <paths>`) only - no
+  `git pull` / `git push` (user, 2026-11-28). Pull/push only when working outside the main
+  tree (a separate worktree/folder), or when the user asks.
 - Work on master in the main folder by default, and commit each finished piece promptly:
   uncommitted edits left lying in the main folder block every other session's pull.
 - A separate branch / folder (`../KleiKodeshProject-work/<name>`) only when the user asks, or
