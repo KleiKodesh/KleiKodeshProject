@@ -4,6 +4,7 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "baseUrl": ".",
     "resolveJsonModule": true,
+    "lib": ["ES2020", "ES2021.WeakRef", "DOM", "DOM.Iterable"],
     "paths": {
       "@/*": ["./src/*"],
       "kleikodesh-zmanim": ["../kleikodesh-zmanim.js/src/index.ts"],

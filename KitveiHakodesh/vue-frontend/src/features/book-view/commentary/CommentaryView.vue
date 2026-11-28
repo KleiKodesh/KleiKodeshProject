@@ -522,11 +522,27 @@ async function openList() {
   // From here the list on screen is on its way out: navigation waits for the new one.
   listChanging()
   const items = flattenGroups(next)
-  staged = { items, headers: headerIndexesOf(items) }
-  const start = startRow(samePlace, props.pinnedGroup)
-  staged = null
-  await props.ensureLineContents(lineIdsIn(start.index - SWAP_ROWS_ABOVE, start.index + SWAP_ROWS_BELOW, items)).catch(() => {})
+  const stagedList = { items, headers: headerIndexesOf(items) }
+  /** The row the new list opens on, decided over the staged list with the pin as it is NOW. */
+  const decideStart = () => {
+    staged = stagedList
+    const row = startRow(samePlace, props.pinnedGroup)
+    staged = null
+    return row
+  }
+  const fetchAround = (row: CommentaryRow) =>
+    props.ensureLineContents(lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)).catch(() => {})
+  let start = decideStart()
+  await fetchAround(start)
   if (token !== openToken) return
+  // The pin can change while the text is coming (the reader picks another commentator): the
+  // list must open where that is now, with the text of that place already fetched.
+  const latestStart = decideStart()
+  if (latestStart.index !== start.index) {
+    start = latestStart
+    await fetchAround(start)
+    if (token !== openToken) return
+  }
   if (props.groups !== next) {
     // A filter or pin change rebuilt the groups while the text was coming: open the newer list.
     void openList()

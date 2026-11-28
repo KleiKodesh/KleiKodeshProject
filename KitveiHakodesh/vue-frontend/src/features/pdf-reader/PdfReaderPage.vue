@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import PdfReaderView from './PdfReaderView.vue'
+import TopProgressBar from '@/components/TopProgressBar.vue'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import './pdfReaderTheme.css'
 
@@ -53,51 +54,21 @@ const downloadPercent = computed(() => {
     :outline-target="outlineTarget"
   />
   <div v-else-if="preparing" class="pdf-reader-preparing">
-    <div
-      class="pdf-reader-progress"
-      :class="{ indeterminate: Number.isNaN(downloadPercent) }"
-      role="progressbar"
-      :aria-label="$t('pdfReader.load.progress')"
-      :aria-valuenow="Number.isNaN(downloadPercent) ? undefined : Math.round(downloadPercent)"
+    <TopProgressBar
+      :label="$t('pdfReader.load.progress')"
+      :percent="downloadPercent"
       :title="paneNavigation.activeTab.localFileDownloadProgress ?? undefined"
-    >
-      <div class="pdf-reader-progress-fill" :style="Number.isNaN(downloadPercent) ? undefined : { width: `${downloadPercent}%` }" />
-    </div>
+      :delay-ms="0"
+    />
   </div>
 </template>
 
 <style scoped>
-/* The pages area while the file is being prepared, with PdfReaderView's loading bar (same look). */
+/* The pages area while the file is being prepared, with the shared loading bar (TopProgressBar). */
 .pdf-reader-preparing {
   position: relative;
   width: 100%;
   height: 100%;
   background: var(--bg-secondary);
-}
-.pdf-reader-progress {
-  position: absolute;
-  top: 0;
-  inset-inline: 0;
-  height: 3px;
-  overflow: hidden;
-  pointer-events: none;
-}
-.pdf-reader-progress:dir(rtl) {
-  --slide-dir: -1; /* the bar runs from the right edge to the left */
-}
-.pdf-reader-progress-fill {
-  height: 100%;
-  width: 0;
-  background: var(--accent-color, #0078d4);
-  transition: width 150ms linear;
-}
-.pdf-reader-progress.indeterminate .pdf-reader-progress-fill {
-  width: 30%;
-  transition: none;
-  animation: pdf-reader-preparing-slide 1.2s ease-in-out infinite;
-}
-@keyframes pdf-reader-preparing-slide {
-  from { transform: translateX(calc(var(--slide-dir, 1) * -100%)); }
-  to { transform: translateX(calc(var(--slide-dir, 1) * 340%)); }
 }
 </style>

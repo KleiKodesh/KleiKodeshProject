@@ -176,6 +176,39 @@ export function useCommentary(
   // sit in two groups (one book linked under two connection types), and each copy
   // gets the text. Built once per load instead of scanning the groups per id.
   let linesById = new Map<number, CommentaryLine[]>()
+  // The list that was on screen before the current one: its rows stay mounted while the new
+  // list is staged (CommentaryView.openList), and a row scrolled into view in that time still
+  // has to get its text. Held WEAKLY: it serves exactly as long as the view still holds those
+  // line objects, and once the swap has dropped the old list the garbage collector frees it
+  // with all its text - nothing has to be told when the swap is done.
+  let previousLinesById: Map<number, WeakRef<CommentaryLine>[]> | null = null
+  function weakIndexOf(index: Map<number, CommentaryLine[]>): Map<number, WeakRef<CommentaryLine>[]> {
+    const weak = new Map<number, WeakRef<CommentaryLine>[]>()
+    for (const [id, lines] of index) weak.set(id, lines.map((line) => new WeakRef(line)))
+    return weak
+  }
+  /** The previous list's line objects with this id that are still alive. */
+  function previousLinesOf(id: number): CommentaryLine[] {
+    const alive: CommentaryLine[] = []
+    for (const ref of previousLinesById?.get(id) ?? []) {
+      const line = ref.deref()
+      if (line) alive.push(line)
+    }
+    return alive
+  }
+  /** True once the previous list has been collected: a sample of its entries holds no live line. */
+  function isPreviousListGone(): boolean {
+    if (!previousLinesById) return true
+    let sampled = 0
+    for (const id of previousLinesById.keys()) {
+      if (previousLinesOf(id).length > 0) return false
+      if (++sampled >= 8) break
+    }
+    return true
+  }
+  // Bumped each time a list is installed. A text fetch belongs to the generation it started in
+  // and may still write when that list has become the previous one, never when it is older.
+  let listGeneration = 0
 
   function indexLines(builtGroups: CommentaryGroup[]): Map<number, CommentaryLine[]> {
     const byId = new Map<number, CommentaryLine[]>()
@@ -209,17 +242,19 @@ export function useCommentary(
 
   /** Fetches content for one batch of lines and writes it into every line object with that id. */
   function fetchContentsInto(ids: number[]): Promise<void> {
-    const index = linesById
+    const generation = listGeneration
     const fetching = (async () => {
       const rows = await getLineContents(ids)
-      // A new load replaced the groups while this was in flight: its lines are gone,
-      // and marking the ids settled would leave the new load's rows without text.
-      if (linesById !== index) return
+      // Two lists were installed since this started: its lines are gone, and marking the ids
+      // settled would leave the newer rows without text. (One install is fine: the list it
+      // was fetched for is then the previous one, still on screen while the new list is staged.)
+      if (generation < listGeneration - 1) return
       const contentById = new Map(rows.map((row) => [row.id, row.content ?? '']))
       for (const id of ids) {
         const content = contentById.get(id)
         if (content === undefined) continue
         for (const line of linesById.get(id) ?? []) if (line.content === '') line.content = content
+        for (const line of previousLinesOf(id)) if (line.content === '') line.content = content
       }
       for (const id of ids) contentSettled.add(id)
       settledBatches.push(ids)
@@ -249,7 +284,9 @@ export function useCommentary(
    * one request per read-ahead run, not one per extension of the window.
    */
   async function ensureLineContents(lineIds: number[], readAheadLineIds: number[] = []): Promise<void> {
-    if (!linesById.size) return
+    if (previousLinesById && isPreviousListGone()) previousLinesById = null
+    if (!linesById.size && !previousLinesById?.size) return
+    const hasLine = (id: number) => linesById.has(id) || previousLinesOf(id).length > 0
     const waits: Promise<void>[] = []
     const wanted: number[] = []
     const seen = new Set<number>()
@@ -258,11 +295,11 @@ export function useCommentary(
       seen.add(id)
       const inFlight = contentFetches.get(id)
       if (inFlight) waits.push(inFlight)
-      else if (linesById.has(id)) wanted.push(id)
+      else if (hasLine(id)) wanted.push(id)
     }
     if (wanted.length) {
       for (const id of readAheadLineIds) {
-        if (id <= 0 || contentSettled.has(id) || seen.has(id) || contentFetches.has(id) || !linesById.has(id)) continue
+        if (id <= 0 || contentSettled.has(id) || seen.has(id) || contentFetches.has(id) || !hasLine(id)) continue
         seen.add(id)
         wanted.push(id)
       }
@@ -317,6 +354,7 @@ export function useCommentary(
     settledBatches = []
     settledCount = 0
     linesById = new Map()
+    listGeneration++
   }
 
   async function load(lineId: number) {
@@ -328,10 +366,10 @@ export function useCommentary(
     const range = bookId > 0 ? selectedLineRange() : null
     const isMulti = range != null || (multiIds != null && multiIds.length > 0)
     loadedIdsSignature = selectionSignature(lineId)
-    // The previous groups STAY: the panel keeps showing them until this line's list is
-    // ready and swaps it in (CommentaryView.openList). They are cleared below only when
-    // the answer is empty or failed - clearing here would blank the panel for the wait.
-    resetContents()
+    // The previous groups STAY, with their text bookkeeping: the panel keeps showing them until
+    // this line's list is ready and swaps it in (CommentaryView.openList). They are cleared
+    // below only when the answer is empty or failed - clearing here would blank the panel for
+    // the wait, and rows scrolled into view meanwhile would get no text.
     loading.value = true
     loadError.value = false
     try {
@@ -349,6 +387,8 @@ export function useCommentary(
       if (loadedForLineId !== lineId) return
       if (!list.length) {
         groups.value = []
+        resetContents()
+        previousLinesById = null
         return
       }
 
@@ -372,6 +412,9 @@ export function useCommentary(
       for (const group of built) {
         for (let index = 0; index < group.lines.length; index++) group.lines[index] = shallowReactive(group.lines[index]!)
       }
+      // Installed: the list that was on screen becomes the previous one (see previousLinesById).
+      previousLinesById = linesById.size ? weakIndexOf(linesById) : null
+      resetContents()
       groups.value = built
       linesById = indexLines(groups.value)
     } catch {
@@ -380,6 +423,8 @@ export function useCommentary(
       // stayed empty forever with no indication anything went wrong.
       if (loadedForLineId === lineId) {
         groups.value = []
+        resetContents()
+        previousLinesById = null
         loadError.value = true
       }
     } finally {
@@ -433,6 +478,7 @@ export function useCommentary(
         loadedIdsSignature = null
         groups.value = []
         resetContents()
+        previousLinesById = null
         loadError.value = false
         return
       }

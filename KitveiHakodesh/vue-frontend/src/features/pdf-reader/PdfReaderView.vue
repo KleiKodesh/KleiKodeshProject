@@ -24,6 +24,7 @@ import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import SidePanel from '@/components/SidePanel.vue'
+import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, disposeLocalFileHost, openUrlInSystemBrowser, printPdfFile, restoreLocalFile } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
@@ -788,9 +789,7 @@ function showSideMode(mode: PdfSideMode) {
         <div class="pdfViewer" />
       </div>
       <PdfReaderOcrBar :ocr="ocr" />
-      <div v-if="pdf.loading.value && !pdf.loadFailure.value" class="pdf-reader-progress" :class="{ indeterminate: Number.isNaN(pdf.loadProgress.value) }" role="progressbar" :aria-label="$t('pdfReader.load.progress')">
-        <div class="pdf-reader-progress-fill" :style="Number.isNaN(pdf.loadProgress.value) ? undefined : { width: `${pdf.loadProgress.value}%` }" />
-      </div>
+      <TopProgressBar v-if="pdf.loading.value && !pdf.loadFailure.value" :label="$t('pdfReader.load.progress')" :percent="pdf.loadProgress.value" :delay-ms="0" />
       <div v-if="pdf.loadFailure.value" class="pdf-reader-error" role="alert">
         <div class="pdf-reader-error-box">
           <p class="pdf-reader-error-text">{{ loadFailureText }}</p>
@@ -972,33 +971,5 @@ function showSideMode(mode: PdfSideMode) {
 }
 .pdf-reader-error-retry:hover {
   background: var(--control-bg-hover);
-}
-/* Loading progress: a thin bar at the top of the pages (indeterminate while the size is unknown). */
-.pdf-reader-progress {
-  position: absolute;
-  top: 0;
-  inset-inline: 0;
-  height: 3px;
-  overflow: hidden;
-  z-index: 5;
-  pointer-events: none;
-}
-.pdf-reader-progress:dir(rtl) {
-  --slide-dir: -1; /* the bar runs from the right edge to the left */
-}
-.pdf-reader-progress-fill {
-  height: 100%;
-  width: 0;
-  background: var(--accent-color, #0078d4);
-  transition: width 150ms linear;
-}
-.pdf-reader-progress.indeterminate .pdf-reader-progress-fill {
-  width: 30%;
-  transition: none;
-  animation: pdf-reader-progress-slide 1.2s ease-in-out infinite;
-}
-@keyframes pdf-reader-progress-slide {
-  from { transform: translateX(calc(var(--slide-dir, 1) * -100%)); }
-  to { transform: translateX(calc(var(--slide-dir, 1) * 340%)); }
 }
 </style>
