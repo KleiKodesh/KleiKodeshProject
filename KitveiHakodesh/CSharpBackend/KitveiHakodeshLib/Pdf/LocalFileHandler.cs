@@ -480,18 +480,49 @@ namespace KitveiHakodeshLib.LocalFile
             string password = root.TryGetProperty("password", out var pw) && pw.ValueKind == JsonValueKind.String ? pw.GetString() : null;
             if (string.IsNullOrEmpty(password)) password = null;
             var cts = _printCts = new CancellationTokenSource();
-            owner.BeginInvoke(new Action(async () =>
+            // This runs as an async void callback: a failing Reply must never end the host process.
+            void SafeReply(object result) { try { _bridge.Reply(id, result); } catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[PdfPrint] reply failed: " + ex.Message); } }
+            // The delegate may never run (host window closing before the message is pumped): then the
+            // slot is freed and the page told, by the window's own teardown.
+            bool started = false;
+            EventHandler onWindowGone = null;
+            onWindowGone = (_, __) =>
             {
-                try
+                if (started) return;
+                started = true;
+                owner.HandleDestroyed -= onWindowGone;
+                if (ReferenceEquals(_printCts, cts)) _printCts = null;
+                cts.Dispose();
+                SafeReply(new { cancelled = true });
+            };
+            try
+            {
+                owner.HandleDestroyed += onWindowGone;
+                owner.BeginInvoke(new Action(async () =>
                 {
-                    var outcome = await PdfFilePrinter.PrintAsync(owner, _webView.CoreWebView2.Environment, address, pageCount, cts.Token, password);
-                    _bridge.Reply(id, outcome == PdfFilePrinter.Outcome.Cancelled ? (object)new { cancelled = true } : new { ok = true });
-                }
-                catch (OperationCanceledException) { _bridge.Reply(id, new { cancelled = true }); }
-                catch (PdfLoadException ex) { _bridge.Reply(id, new { error = ex.Message, code = ex.Code == PdfLoadException.PasswordRequired ? "password" : ex.Code == PdfLoadException.WrongPassword ? "wrongpassword" : ex.Code }); }
-                catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
-                finally { _printCts = null; cts.Dispose(); }
-            }));
+                    if (started) return;
+                    started = true;
+                    owner.HandleDestroyed -= onWindowGone;
+                    try
+                    {
+                        var outcome = await PdfFilePrinter.PrintAsync(owner, _webView.CoreWebView2.Environment, address, pageCount, cts.Token, password);
+                        SafeReply(outcome == PdfFilePrinter.Outcome.Cancelled ? (object)new { cancelled = true } : new { ok = true });
+                    }
+                    catch (OperationCanceledException) { SafeReply(new { cancelled = true }); }
+                    catch (PdfLoadException ex) { SafeReply(new { error = ex.Message, code = ex.Code == PdfLoadException.PasswordRequired ? "password" : ex.Code == PdfLoadException.WrongPassword ? "wrongpassword" : ex.Code }); }
+                    catch (Exception ex) { SafeReply(new { error = ex.Message }); }
+                    finally { if (ReferenceEquals(_printCts, cts)) _printCts = null; cts.Dispose(); }
+                }));
+            }
+            catch (Exception ex)
+            {
+                // The window is gone: nothing will run, so free the slot and tell the page.
+                started = true;
+                owner.HandleDestroyed -= onWindowGone;
+                if (ReferenceEquals(_printCts, cts)) _printCts = null;
+                cts.Dispose();
+                SafeReply(new { error = ex.Message });
+            }
         }
 
         private CancellationTokenSource _printCts;

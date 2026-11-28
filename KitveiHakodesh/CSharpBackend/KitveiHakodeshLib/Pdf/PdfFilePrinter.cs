@@ -48,11 +48,13 @@ namespace KitveiHakodeshLib.Pdf
                             var settings = ToWebViewSettings(core.Environment, ps);
                             // Belt and braces after a verified wait: a failed print that is not a
                             // printer problem is tried again (bounded by attempts, not time).
+                            // (A print that failed after the spooler took part of the job could be
+                            // repeated; OtherError right after a verified-ready wait is rare.)
                             CoreWebView2PrintStatus status = CoreWebView2PrintStatus.OtherError;
                             for (int attempt = 0; attempt < MaxPrintAttempts && status == CoreWebView2PrintStatus.OtherError; attempt++)
                             {
                                 cts.Token.ThrowIfCancellationRequested();
-                                status = await core.PrintAsync(settings);
+                                status = await CountedPrint("print", () => core.PrintAsync(settings));
                             }
                             if (status != CoreWebView2PrintStatus.Succeeded)
                                 throw new InvalidOperationException("print failed: " + status);
@@ -65,7 +67,27 @@ namespace KitveiHakodeshLib.Pdf
         }
 
         private const int MaxPrintAttempts = 3;
-        private const int MaxProbeAttempts = 20;
+        private const int MaxProbeAttempts = 30;
+
+        // Test/diagnostic: how many prints (probe or real) run at once; must never exceed 1.
+        private static int _printsInFlight;
+#if DEBUG
+        // Test hook only (reflection, debug builds): the probe print never completes.
+        private static bool probeHangsForTests = false;
+#endif
+        private static async Task<T> CountedPrint<T>(string what, Func<Task<T>> print)
+        {
+            int now = System.Threading.Interlocked.Increment(ref _printsInFlight);
+            System.Diagnostics.Debug.WriteLine("[PdfPrint] " + what + " start, prints in flight: " + now + (now > 1 ? " OVERLAP" : ""));
+            try
+            {
+#if DEBUG
+                if (probeHangsForTests && what == "probe") await new TaskCompletionSource<bool>().Task;
+#endif
+                return await print();
+            }
+            finally { System.Diagnostics.Debug.WriteLine("[PdfPrint] " + what + " end, prints in flight: " + System.Threading.Interlocked.Decrement(ref _printsInFlight)); }
+        }
 
         /// <summary>
         /// The viewer internals could not be read (Edge changed them), so readiness is proven
@@ -82,7 +104,7 @@ namespace KitveiHakodeshLib.Pdf
                 int pages = 0;
                 try
                 {
-                    using (var stream = await core.PrintToPdfStreamAsync(LastPageSettings(core.Environment, expectedPages)))
+                    using (var stream = await CountedPrint("probe", () => core.PrintToPdfStreamAsync(LastPageSettings(core.Environment, expectedPages))))
                     {
                         if (stream != null)
                         {
@@ -96,6 +118,9 @@ namespace KitveiHakodeshLib.Pdf
                 catch (Exception ex) when (!(ex is OperationCanceledException)) { System.Diagnostics.Debug.WriteLine("[PdfPrint] probe " + attempt + " failed: " + ex.Message); }
                 System.Diagnostics.Debug.WriteLine("[PdfPrint] fallback probe " + attempt + ": last page " + expectedPages + " gave " + pages + " page(s)");
                 if (pages == 1) return;
+                // Early attempts fail fast: back off between them (probe cadence only; the
+                // readiness verdict itself is never a timeout).
+                await Task.Delay(Math.Min(250 * attempt, 2000), ct);
             }
             throw new TimeoutException("the PDF never became printable");
         }

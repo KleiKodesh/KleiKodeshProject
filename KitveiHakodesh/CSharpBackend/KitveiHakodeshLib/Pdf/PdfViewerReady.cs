@@ -75,6 +75,13 @@ namespace KitveiHakodeshLib.Pdf
  return await Promise.race([ld,pw,fl]);
 })()";
 
+#if DEBUG
+        // Test switch only (reflection, debug builds): ignore ContentLoading, to exercise cancel while waiting for it.
+        private static bool ignoreCommitForTests = false;
+#endif
+
+        private const string PasswordScreenScript = "!!document.getElementById('password-screen')";
+
         // Asked when the extension frame reports its network idle: is the viewer there?
         private static string HasViewerScript = "(()=>{const v=window.viewer;return !!(v&&v.loaded&&typeof v.loaded.then==='function');})()";
 
@@ -89,9 +96,11 @@ namespace KitveiHakodeshLib.Pdf
             var end = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
             var committed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             ulong navId = 0; bool navSeen = false;
-            string viewerTarget = null; Task probeTask = null;
+            string viewerTarget = null; Task probeTask = null; bool finished = false;
+            var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var probeToken = probeCts.Token;
             var sw = Stopwatch.StartNew();
-            void Fail(string signal, Exception ex) { log(signal + " @" + sw.ElapsedMilliseconds + "ms"); end.TrySetException(ex); }
+            void Fail(string signal, Exception ex) { log(signal + " @" + sw.ElapsedMilliseconds + "ms"); end.TrySetException(ex); committed.TrySetException(ex); }
 
             EventHandler<CoreWebView2NavigationStartingEventArgs> onStart = (_, e) =>
             {
@@ -100,6 +109,9 @@ namespace KitveiHakodeshLib.Pdf
             };
             EventHandler<CoreWebView2ContentLoadingEventArgs> onCommit = (_, e) =>
             {
+#if DEBUG
+                if (ignoreCommitForTests) return;
+#endif
                 if (navSeen && e.NavigationId == navId) committed.TrySetResult(true);
             };
             EventHandler<CoreWebView2NavigationCompletedEventArgs> onDone = (_, e) =>
@@ -130,49 +142,73 @@ namespace KitveiHakodeshLib.Pdf
                         Fail("viewer-target-gone", new PdfLoadException("closed", "the PDF viewer closed before the document loaded"));
                 }
             }
-            string session = null; bool viewerKnown = false;
+            string session = null; bool idleHandled = false;
             void OnLifecycle(object _, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
             {
-                if (session == null || e.SessionId != session || viewerKnown) return;
+                if (session == null || e.SessionId != session || idleHandled) return;
                 using (var json = JsonDocument.Parse(e.ParameterObjectAsJson))
                 {
                     string name = json.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null;
                     if (name != "networkIdle") return;
                 }
+                // Only the first idle event counts: one probe loop, never several at once.
+                idleHandled = true;
                 _ = CheckViewerExistsAsync();
             }
             // The extension page has loaded everything it ever fetches: if the viewer object is
             // still not there, Edge changed its internals - printing is then proven by output.
+            async Task<bool> EvalBoolAsync(string expression)
+            {
+                string reply = await core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate",
+                    JsonSerializer.Serialize(new { expression, returnByValue = true }));
+                using (var j = JsonDocument.Parse(reply))
+                    return j.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.True;
+            }
             async Task CheckViewerExistsAsync()
             {
-                try
-                {
-                    string reply = await core.CallDevToolsProtocolMethodForSessionAsync(session, "Runtime.evaluate",
-                        JsonSerializer.Serialize(new { expression = HasViewerScript, returnByValue = true }));
-                    using (var j = JsonDocument.Parse(reply))
-                    {
-                        bool has = j.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.True;
-                        if (has) { viewerKnown = true; return; }
-                    }
-                    // Not proof yet: on a big file the viewer object can appear after the idle event.
-                    // So the output probe runs alongside; whichever shows readiness first wins
-                    // (viewer.loaded is the stronger one and still ends the wait when it comes).
-                    log("viewer object not there at network idle @" + sw.ElapsedMilliseconds + "ms: probing by output");
-                    probeTask = ProbeAsync();
-                }
-                catch (Exception ex) { end.TrySetException(ex); }
+                // A failed check is soft (unknown = probe by output, which is safe).
+                bool has = false;
+                try { has = await EvalBoolAsync(HasViewerScript); }
+                catch (Exception ex) { log("viewer check failed: " + ex.Message); }
+                if (has) return;
+                // The wait may have ended while the check was in flight: no probe then.
+                if (finished || probeToken.IsCancellationRequested) return;
+                // Not proof yet: on a big file the viewer object can appear after the idle event.
+                // So the output probe runs alongside; whichever shows readiness first wins
+                // (viewer.loaded is the stronger one and still ends the wait when it comes).
+                log("viewer object not there at network idle @" + sw.ElapsedMilliseconds + "ms: probing by output");
+                probeTask = ProbeAsync();
             }
-            var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // A probe that fails only stops the probe. The print fails only when the viewer path is
+            // dead too: the viewer object still missing now (if it is there, viewer.loaded decides).
             async Task ProbeAsync()
             {
                 try
                 {
-                    await proveByOutput(probeCts.Token);
+                    await proveByOutput(probeToken);
+                    // A password prompt must never count as a document.
+                    bool prompt = false;
+                    try { prompt = await EvalBoolAsync(PasswordScreenScript); }
+                    catch (Exception ex) { log("password check failed (taken as no prompt): " + ex.Message); }
+                    if (prompt)
+                    {
+                        log("output probe ok but the viewer shows a password prompt @" + sw.ElapsedMilliseconds + "ms");
+                        end.TrySetException(new PdfLoadException(PdfLoadException.PasswordRequired, "the PDF is password protected"));
+                        return;
+                    }
                     log("output probe printed the last page @" + sw.ElapsedMilliseconds + "ms");
                     end.TrySetResult(Result.Unverified);
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception ex) { end.TrySetException(ex); }
+                catch (Exception ex)
+                {
+                    log("output probe gave up: " + ex.Message);
+                    try
+                    {
+                        if (!finished && !await EvalBoolAsync(HasViewerScript)) end.TrySetException(ex);
+                    }
+                    catch (Exception) { end.TrySetException(ex); }
+                }
             }
             async Task EvaluateAsync()
             {
@@ -222,19 +258,35 @@ namespace KitveiHakodeshLib.Pdf
                     Result result = await end.Task;
                     // Never print before the navigation has committed: a print then returns the
                     // previous (blank) page as if it were the document.
-                    await committed.Task;
+                    var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (ct.Register(() => cancelled.TrySetResult(true)))
+                    {
+                        if (await Task.WhenAny(committed.Task, cancelled.Task) == cancelled.Task) throw new OperationCanceledException(ct);
+                        await committed.Task;
+                    }
+                    // A real print follows: a probe print still running must not overlap it. Only
+                    // this path waits for the probe (a cancel still breaks the wait); every failure
+                    // or cancel path replies at once and leaves a stuck probe to the window's disposal.
+                    finished = true;
+                    probeCts.Cancel();
+                    if (probeTask != null)
+                    {
+                        var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        using (ct.Register(() => stop.TrySetResult(true)))
+                            if (await Task.WhenAny(probeTask, stop.Task) == stop.Task) throw new OperationCanceledException(ct);
+                    }
                     log("ready: " + result + " @" + sw.ElapsedMilliseconds + "ms");
                     return result;
                 }
                 finally
                 {
+                    finished = true;
                     probeCts.Cancel();
-                    // A probe print still running must not overlap the caller's print.
-                    if (probeTask != null) await probeTask;
                     core.NavigationStarting -= onStart; core.ContentLoading -= onCommit; core.NavigationCompleted -= onDone; core.ProcessFailed -= onProcess;
                     onCreated.DevToolsProtocolEventReceived -= OnTarget; onChanged.DevToolsProtocolEventReceived -= OnTarget;
                     onDestroyed.DevToolsProtocolEventReceived -= OnGone; onDetached.DevToolsProtocolEventReceived -= OnGone;
                     onLifecycle.DevToolsProtocolEventReceived -= OnLifecycle;
+                    probeCts.Dispose();
                 }
             }
         }
