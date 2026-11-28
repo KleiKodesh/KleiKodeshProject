@@ -33,15 +33,14 @@ namespace KitveiHakodeshLib.LocalFile
 
         private readonly WebBridge _bridge;
         private readonly WebView2 _webView;
-        private readonly Dictionary<string, FolderMapping> _hosts =
-            new Dictionary<string, FolderMapping>(StringComparer.OrdinalIgnoreCase);
+        // Answers the PDFs tabs have open (see OpenedFileServer).
+        private readonly OpenedFileServer _files = new OpenedFileServer();
         // Full paths of the non-HTML files tabs have open (ref-counted): the only files
         // writePdfFile accepts.
         private readonly Dictionary<string, int> _openedFiles =
             new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         // HTML folders are served by us rather than by SetVirtualHostNameToFolderMapping -
-        // see RegisterServedFolder. Separate from _hosts so the same folder can hold both a
-        // natively mapped host (opened .pdf) and a served host (opened .html).
+        // see RegisterServedFolder.
         private readonly Dictionary<string, FolderMapping> _servedHosts =
             new Dictionary<string, FolderMapping>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _servedFolderByHost =
@@ -55,6 +54,8 @@ namespace KitveiHakodeshLib.LocalFile
         {
             _bridge = bridge;
             _webView = webView;
+            // Before the page loads: the page's fetch() only sees interception set up by then.
+            _files.Attach(_webView.CoreWebView2);
         }
 
         /// <summary>
@@ -589,21 +590,14 @@ namespace KitveiHakodeshLib.LocalFile
                     else _servedHosts[folder] = s;
                 }
             }
-            else if (_hosts.TryGetValue(folder, out var m))
+            else
             {
                 string full = FullPathOrNull(filePath);
                 if (full != null && _openedFiles.TryGetValue(full, out int n))
                 {
                     if (n <= 1) _openedFiles.Remove(full); else _openedFiles[full] = n - 1;
                 }
-                m.RefCount--;
-                if (m.RefCount <= 0)
-                {
-                    _hosts.Remove(folder);
-                    foreach (var core in AllCores())
-                        try { core.ClearVirtualHostNameToFolderMapping(m.HostName); } catch { }
-                }
-                else _hosts[folder] = m;
+                _files.Release(filePath);
             }
             _bridge.Reply(id, new { ok = true });
         }
@@ -624,8 +618,7 @@ namespace KitveiHakodeshLib.LocalFile
         {
             if (core == null || _extraCores.Contains(core)) return;
             _extraCores.Add(core);
-            foreach (var m in _hosts.Values)
-                try { core.SetVirtualHostNameToFolderMapping(m.HostName, FolderOfHost(m.HostName), CoreWebView2HostResourceAccessKind.Allow); } catch { }
+            _files.Attach(core);
             if (_servedHandlerInstalled) core.WebResourceRequested += OnServedResourceRequested;
             foreach (string host in _servedFolderByHost.Keys)
                 core.AddWebResourceRequestedFilter("http://" + host + "/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
@@ -635,13 +628,8 @@ namespace KitveiHakodeshLib.LocalFile
         public void RemoveCore(CoreWebView2 core)
         {
             if (!_extraCores.Remove(core)) return;
+            _files.Detach(core);
             try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
-        }
-
-        private string FolderOfHost(string host)
-        {
-            foreach (var kvp in _hosts) if (kvp.Value.HostName == host) return kvp.Key;
-            return null;
         }
 
         /// <summary>
@@ -650,11 +638,7 @@ namespace KitveiHakodeshLib.LocalFile
         /// </summary>
         public void DisposeAllHosts()
         {
-            foreach (var kvp in _hosts)
-            {
-                foreach (var core in AllCores())
-                    try { core.ClearVirtualHostNameToFolderMapping(kvp.Value.HostName); } catch { }
-            }
+            _files.Clear();
             // Served hosts are backed by a WebResourceRequested handler rather than a folder
             // mapping, so clearing the dictionaries is not enough — the handler keeps this
             // instance rooted on the long-lived CoreWebView2. Reset the flag too, or a later
@@ -665,7 +649,6 @@ namespace KitveiHakodeshLib.LocalFile
                     try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
                 _servedHandlerInstalled = false;
             }
-            _hosts.Clear();
             _openedFiles.Clear();
             _servedHosts.Clear();
             _servedFolderByHost.Clear();
@@ -678,24 +661,13 @@ namespace KitveiHakodeshLib.LocalFile
                 ext.Equals(".htm", StringComparison.OrdinalIgnoreCase))
                 return RegisterServedFolder(filePath);
 
-            string folder = Path.GetDirectoryName(filePath);
-
-            if (!_hosts.TryGetValue(folder, out var m))
-            {
-                string host = "kitvei-localfile-" + (++_hostCounter);
-                foreach (var core in AllCores())
-                    core.SetVirtualHostNameToFolderMapping(host, folder, CoreWebView2HostResourceAccessKind.Allow);
-                m = new FolderMapping { HostName = host, RefCount = 0 };
-                _hosts[folder] = m;
-            }
-            m.RefCount++;
-            _hosts[folder] = m;
+            // PDFs are answered by OpenedFileServer (an intercepted host, opaque token per opened
+            // file), not by a folder mapping: the page can fetch() only hosts that existed when
+            // its document loaded, and a mapping per folder is made at open time - later.
             string fullFile = FullPathOrNull(filePath);
             if (fullFile != null)
                 _openedFiles[fullFile] = _openedFiles.TryGetValue(fullFile, out int c) ? c + 1 : 1;
-            
-            string filename = Path.GetFileName(filePath);
-            return "http://" + m.HostName + "/" + filename;
+            return _files.Register(filePath);
         }
 
         /// <summary>
@@ -819,5 +791,190 @@ namespace KitveiHakodeshLib.LocalFile
             }
             catch { return false; }
         }
+    }
+
+    /// <summary>
+    /// Serves the files tabs have open (PDFs) to the page at http://kitvei-localfile-open/&lt;token&gt;/&lt;name&gt;,
+    /// by request interception - not by a folder mapping. Why: the page's fetch() / XHR only reach a
+    /// virtual host that already existed when the page's document loaded; a host mapped later (every
+    /// folder opened at runtime) fails with ERR_NAME_NOT_RESOLVED, and a re-mapped host keeps serving
+    /// its first folder. An intercepted host whose filter is set before the page loads has no such limit.
+    ///
+    /// Access: only a file registered by an open tab, addressed by an unguessable token (no path in
+    /// the address), and CORS-allowed for the app's own origin only - a website frame cannot read it.
+    /// Range requests (206, suffix and open-ended, 416) stream from the file; nothing is read whole.
+    /// </summary>
+    internal sealed class OpenedFileServer
+    {
+        private const string Host = "kitvei-localfile-open";
+        private const string AppOrigin = "http://kitveihakodesh-app";
+
+        private sealed class Entry { public string Path; public string Token; public int Count; }
+        private readonly Dictionary<string, Entry> _byPath = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Entry> _byToken = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        private readonly Dictionary<CoreWebView2, CoreWebView2> _cores = new Dictionary<CoreWebView2, CoreWebView2>();
+
+        /// <summary>Answers requests of this view. Call before its page loads.</summary>
+        public void Attach(CoreWebView2 core)
+        {
+            if (core == null || _cores.ContainsKey(core)) return;
+            _cores[core] = core;
+            core.AddWebResourceRequestedFilter("http://" + Host + "/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += OnRequested;
+        }
+
+        public void Detach(CoreWebView2 core)
+        {
+            if (core == null || !_cores.Remove(core)) return;
+            try { core.WebResourceRequested -= OnRequested; } catch { }
+        }
+
+        /// <summary>The address of an opened file (the same one for the same file; counted per open).</summary>
+        public string Register(string filePath)
+        {
+            string full = Path.GetFullPath(filePath);
+            if (!_byPath.TryGetValue(full, out var entry))
+            {
+                entry = new Entry { Path = full, Token = Guid.NewGuid().ToString("N") };
+                _byPath[full] = entry;
+                _byToken[entry.Token] = entry;
+            }
+            entry.Count++;
+            return "http://" + Host + "/" + entry.Token + "/" + Uri.EscapeDataString(Path.GetFileName(full));
+        }
+
+        public void Release(string filePath)
+        {
+            string full;
+            try { full = Path.GetFullPath(filePath); } catch { return; }
+            if (!_byPath.TryGetValue(full, out var entry)) return;
+            if (--entry.Count > 0) return;
+            _byPath.Remove(full);
+            _byToken.Remove(entry.Token);
+        }
+
+        public void Clear() { _byPath.Clear(); _byToken.Clear(); }
+
+        private void OnRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out uri) || !uri.Host.Equals(Host, StringComparison.OrdinalIgnoreCase)) return;
+            var env = ((CoreWebView2)sender).Environment;
+            try { e.Response = Answer(env, e.Request, uri); }
+            catch { e.Response = Reply(env, 500, "Internal Server Error", ""); }
+        }
+
+        private static CoreWebView2WebResourceResponse Reply(CoreWebView2Environment env, int status, string reason, string headers, Stream body = null)
+            => env.CreateWebResourceResponse(body, status, reason, headers);
+
+        private CoreWebView2WebResourceResponse Answer(CoreWebView2Environment env, CoreWebView2WebResourceRequest request, Uri uri)
+        {
+            string origin = request.Headers.GetHeader("Origin");
+            // The Origin header is not always visible in the interception (a plain GET shows none), so
+            // the app's origin is always the one allowed: the browser blocks every other origin's read.
+            if (!string.IsNullOrEmpty(origin) && !origin.Equals(AppOrigin, StringComparison.OrdinalIgnoreCase)) return Reply(env, 403, "Forbidden", "");
+            string cors = "Access-Control-Allow-Origin: " + AppOrigin + "\r\n" +
+                          "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n" +
+                          "Vary: Origin\r\n";
+            string method = request.Method.ToUpperInvariant();
+            if (method == "OPTIONS")
+                return Reply(env, 204, "No Content", cors +
+                    "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nAccess-Control-Max-Age: 86400\r\n");
+            if (method != "GET" && method != "HEAD") return Reply(env, 405, "Method Not Allowed", cors + "Allow: GET, HEAD, OPTIONS\r\n");
+
+            string[] parts = uri.AbsolutePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 1 || !_byToken.TryGetValue(parts[0], out var entry)) return Reply(env, 404, "Not Found", cors);
+            FileInfo info = new FileInfo(entry.Path);
+            if (!info.Exists) return Reply(env, 404, "Not Found", cors);
+
+            long length = info.Length, start = 0, end = length - 1;
+            bool partial = false;
+            string range = request.Headers.GetHeader("Range");
+            if (!string.IsNullOrEmpty(range) && TryParseRange(range, length, out start, out end, out bool satisfiable))
+            {
+                if (!satisfiable) return Reply(env, 416, "Range Not Satisfiable", cors + "Accept-Ranges: bytes\r\nContent-Range: bytes */" + length + "\r\n");
+                partial = true;
+            }
+            long count = end - start + 1;
+            if (length == 0) count = 0;
+            string headers = cors + "Content-Type: application/pdf\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\nContent-Length: " + count + "\r\n" +
+                (partial ? "Content-Range: bytes " + start + "-" + end + "/" + length + "\r\n" : "");
+            Stream body = method == "HEAD" || count == 0 ? null : new FileRangeStream(entry.Path, start, count);
+            return Reply(env, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers, body);
+        }
+
+        // One range: bytes=a-b, a-, -n. Anything else (several ranges, junk) is ignored: the whole file.
+        private static bool TryParseRange(string header, long length, out long start, out long end, out bool satisfiable)
+        {
+            start = 0; end = length - 1; satisfiable = true;
+            header = header.Trim();
+            if (!header.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)) return false;
+            string spec = header.Substring(6).Trim();
+            if (spec.Contains(",")) return false;
+            int dash = spec.IndexOf('-');
+            if (dash < 0) return false;
+            string first = spec.Substring(0, dash).Trim(), last = spec.Substring(dash + 1).Trim();
+            if (first.Length == 0)
+            {
+                if (!long.TryParse(last, out long suffix) || suffix < 0) return false;
+                if (suffix == 0 || length == 0) { satisfiable = false; return true; }
+                start = Math.Max(0, length - suffix);
+                end = length - 1;
+                return true;
+            }
+            if (!long.TryParse(first, out start) || start < 0) return false;
+            if (last.Length == 0) end = length - 1;
+            else if (!long.TryParse(last, out end) || end < start) return false;
+            if (start >= length) { satisfiable = false; return true; }
+            if (end >= length) end = length - 1;
+            return true;
+        }
+    }
+
+    /// <summary>Read-only stream over a byte range of a file; disposing it closes the file.</summary>
+    internal sealed class FileRangeStream : Stream
+    {
+        private readonly FileStream _file;
+        private readonly long _length;
+        private long _remaining;
+        private bool _closed;
+
+        public FileRangeStream(string path, long start, long count)
+        {
+            // Shared with writers and deleters: a PDF open in another program stays readable.
+            _file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+            try { _file.Seek(start, SeekOrigin.Begin); } catch { _file.Dispose(); throw; }
+            _remaining = count;
+            _length = count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_closed || _remaining <= 0) { CloseFile(); return 0; }
+            int read = _file.Read(buffer, offset, (int)Math.Min(count, _remaining));
+            _remaining -= read;
+            // Done (or the file ended early): close the handle now instead of waiting for the runtime to
+            // dispose the stream - a cancelled or finished request must not hold the file.
+            if (read == 0 || _remaining <= 0) CloseFile();
+            return read;
+        }
+
+        private void CloseFile()
+        {
+            if (_closed) return;
+            _closed = true;
+            _file.Dispose();
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _length;
+        public override long Position { get => _length - _remaining; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) CloseFile(); base.Dispose(disposing); }
     }
 }
