@@ -85,39 +85,39 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Up to @limit lines from lineIndex @fromIndex on. A lineIndex range, not
         /// OFFSET: OFFSET walks every skipped row (72 ms deep in a big book, 1.7 ms this way).</summary>
         public static string GetLinesPaged(SeforimDbSchema schema) => $@"
-            SELECT l.id, l.lineIndex, {SeforimDbLineContentSql.ContentColumn(schema, "l")}
-            FROM line l{SeforimDbLineContentSql.ContentJoin(schema, "l")}
+            SELECT l.id, l.lineIndex, {ContentColumn(schema, "l")}
+            FROM line l{ContentJoin(schema, "l")}
             WHERE l.bookId = @bookId AND l.lineIndex >= @fromIndex
             ORDER BY l.lineIndex
             LIMIT @limit";
 
         /// <summary>The lines of a book with lineIndex in [@from, @to] — a search scan reads them.</summary>
         public static string GetLinesInIndexRange(SeforimDbSchema schema) => $@"
-            SELECT l.id, l.lineIndex, {SeforimDbLineContentSql.ContentColumn(schema, "l")}
-            FROM line l{SeforimDbLineContentSql.ContentJoin(schema, "l")}
+            SELECT l.id, l.lineIndex, {ContentColumn(schema, "l")}
+            FROM line l{ContentJoin(schema, "l")}
             WHERE l.bookId = @bookId AND l.lineIndex BETWEEN @from AND @to
             ORDER BY l.lineIndex";
 
         /// <summary>The lines of a book whose lineIndex is in the list — a sparse scan reads them.</summary>
         public static string GetLinesByIndexList(SeforimDbSchema schema, string indexList) => $@"
-            SELECT l.id, l.lineIndex, {SeforimDbLineContentSql.ContentColumn(schema, "l")}
-            FROM line l{SeforimDbLineContentSql.ContentJoin(schema, "l")}
+            SELECT l.id, l.lineIndex, {ContentColumn(schema, "l")}
+            FROM line l{ContentJoin(schema, "l")}
             WHERE l.bookId = @bookId AND l.lineIndex IN ({indexList})
             ORDER BY l.lineIndex";
 
         /// <summary>Lines by id, any books: (id, bookId, lineIndex, content). One statement for a
         /// whole candidate list - the in-book and commentary search's confirm step.</summary>
         public static string GetLinesByIdList(SeforimDbSchema schema, string idList) => $@"
-            SELECT l.id, l.bookId, l.lineIndex, {SeforimDbLineContentSql.ContentColumn(schema, "l")}
-            FROM line l{SeforimDbLineContentSql.ContentJoin(schema, "l")}
+            SELECT l.id, l.bookId, l.lineIndex, {ContentColumn(schema, "l")}
+            FROM line l{ContentJoin(schema, "l")}
             WHERE l.id IN ({idList})";
 
         /// <summary>Lines by (bookId, lineIndex) pairs, any books: (id, bookId, lineIndex, content).
         /// Each pair is one seek on idx_line_book_index.</summary>
         public static string GetLinesByBookIndexPairs(SeforimDbSchema schema, string pairList) => $@"
             WITH wanted(b, i) AS (VALUES {pairList})
-            SELECT l.id, l.bookId, l.lineIndex, {SeforimDbLineContentSql.ContentColumn(schema, "l")}
-            FROM wanted w JOIN line l ON l.bookId = w.b AND l.lineIndex = w.i{SeforimDbLineContentSql.ContentJoin(schema, "l")}";
+            SELECT l.id, l.bookId, l.lineIndex, {ContentColumn(schema, "l")}
+            FROM wanted w JOIN line l ON l.bookId = w.b AND l.lineIndex = w.i{ContentJoin(schema, "l")}";
 
         /// <summary>Like <see cref="GetVersionLinesPaged"/>, for lineIndex in a list.</summary>
         public static string GetVersionLinesByIndexList(SeforimDbSchema schema, string indexList) => $@"
@@ -405,8 +405,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Content backfill for a batch of line ids.</summary>
         public static string GetLineContents(SeforimDbSchema schema, int count) =>
-            $"SELECT l.id, {SeforimDbLineContentSql.ContentColumn(schema, "l")}" +
-            $" FROM line l{SeforimDbLineContentSql.ContentJoin(schema, "l")}" +
+            $"SELECT l.id, {ContentColumn(schema, "l")}" +
+            $" FROM line l{ContentJoin(schema, "l")}" +
             $" WHERE l.id IN ({InPlaceholders("p", count)})";
 
         /// <summary>Word-level link anchors (link_anchor, SeforimLibrary schema v2+) for a batch of
@@ -1306,20 +1306,349 @@ namespace KitveiHakodesh.Core.SeforimDb
             LEFT JOIN line l ON l.id = ae.lineId
             ORDER BY ae.structureId, ae.id";
 
-        // Shorthands for the two line-content fragments, so a statement built by string
-        // concatenation stays on one readable line. Same thing SeforimDbLineContentSql
-        // exposes; see there for why the SQL differs per schema.
+        // ── Schema probes (SeforimDbSchema, SeforimDbConnection.cs, the codec) ──────────────
+
+        /// <summary>One table's existence, bound as $name (SeforimDbSchema's probe).</summary>
+        internal const string TableExistsByDollarName =
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1";
+
+        /// <summary>One table's existence, bound as @t (the queries' own probe).</summary>
+        internal const string TableExistsByAtName =
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
+
+        /// <summary>A table's columns. PRAGMA takes no parameters; <paramref name="table"/> is
+        /// always one of our own literals, never caller input.</summary>
+        internal static string TableInfo(string table) => "PRAGMA table_info(" + table + ")";
+
+        /// <summary>Every zstd dictionary the database ships (SeforimDbLineContentCodec).</summary>
+        internal const string ZstdDictionaries = "SELECT dict FROM zstd_dict";
+
+        /// <summary>The maxima the notes-book id encoding must hold (SeforimDbNoteIds).</summary>
+        internal const string NoteIdMaxima =
+            "SELECT (SELECT max(id) FROM line), (SELECT max(id) FROM book)," +
+            " (SELECT max(lineId) FROM line_note), (SELECT min(noteIndex) FROM line_note), (SELECT max(noteIndex) FROM line_note)";
+
+        // ── Content fingerprint (SeforimDbContentFingerprint) ────────────────────────────
+
+        internal const string PragmaSchemaVersion = "PRAGMA schema_version";
+
+        /// <summary>MIN/MAX over an INTEGER PRIMARY KEY: index seeks. <paramref name="table"/>
+        /// is a literal of ours only, never caller input.</summary>
+        internal static string IdRange(string table) => "SELECT MIN(id), MAX(id) FROM " + table;
+
+        /// <summary>The STORED length of one line's content, bound as $id.</summary>
+        internal static string StoredLineContentLength(bool hasSplitLineContent) => hasSplitLineContent
+            ? "SELECT length(content) FROM line_content WHERE id = $id"
+            : "SELECT length(content) FROM line WHERE id = $id";
+
+        internal const string SchemaMetaTableExists = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'";
+        internal const string SchemaMetaDbVersion = "SELECT value FROM schema_meta WHERE key = 'db_version'";
+
+        // ── Book protection tables (Otzaria schema 7+, SeforimDbBookProtectionTables.cs) ──
+
+        internal const string SelectBookProtectionLevels = "SELECT bookId, level FROM book_protection";
+        internal const string SelectBookBanners =
+            "SELECT bb.bookId, b.title, n.text FROM book_banner bb" +
+            " JOIN banner n ON n.id = bb.bannerId JOIN book b ON b.id = bb.bookId";
+
+        // ── Talmud Bavli PDFs (TalmudBavliPdfLocator) ────────────────────────────────────
+
+        /// <summary>The book's title with its folder chain from category_closure, root first
+        /// (category.level ascending), bound as @b.</summary>
+        internal const string BookTitleWithFolderChainRootFirst = @"
+                    SELECT b.title, c.title
+                    FROM book b
+                    JOIN category_closure cc ON cc.descendantId = b.categoryId
+                    JOIN category c ON c.id = cc.ancestorId
+                    WHERE b.id = @b
+                    ORDER BY c.level";
+
+        // ── Library id map (UserAnnotations/LibraryIdMap) ────────────────────────────────
+
+        internal const string IdMapLineIndexOfLine = "SELECT lineIndex FROM line WHERE id = @a AND bookId = @b";
+        internal const string IdMapLineIdAt = "SELECT id FROM line WHERE bookId = @a AND lineIndex = @b";
+        internal const string IdMapBookTitle = "SELECT title FROM book WHERE id = @a";
+        internal const string IdMapBookCountByTitle = "SELECT count(*) FROM book WHERE title = @a";
+        internal const string IdMapBookIdByTitle = "SELECT id FROM book WHERE title = @a";
+
+        // ── Related books: connection types, forward rows (SeforimDbRelatedBooks.cs) ─────
+
+        internal const string ConnectionTypeNames = "SELECT id, name FROM connection_type";
+        internal const string CommentaryConnectionTypeId = "SELECT id FROM connection_type WHERE name = 'COMMENTARY'";
+
+        /// <summary>What depends on a book, one row per (book, type) in the order the links were
+        /// first stored - the order getStaticFilterBooks' DISTINCT scan returned them in, which
+        /// decides the order of equal-ranked categories.</summary>
+        private const string StaticForwardSql = @"
+            SELECT l.targetBookId, l.connectionTypeId
+            FROM link l
+            WHERE l.sourceBookId = @bookId
+              AND l.connectionTypeId IN ({0})
+            GROUP BY l.targetBookId, l.connectionTypeId
+            ORDER BY MIN(l.id)";
+
+        internal static string StaticForwardBooks(int typeCount) =>
+            string.Format(StaticForwardSql, InPlaceholders("c", typeCount));
+
+        // ── Related books: the click target (SeforimDbRelatedBookTarget.cs) ────────────
+
+        internal const string RelatedLineIdAt = "SELECT id FROM line WHERE bookId = @b AND lineIndex = @i LIMIT 1";
+
+        /// <summary>Base-text links (stored base -> this book) of the lines in [@lo, @hi] of @from.
+        /// <paramref name="undeclaredOk"/> false: only DECLARED base links.</summary>
+        internal static string RelatedBaseLinksNear(SeforimDbSchema schema, int typeCount, bool undeclaredOk) => $@"
+                SELECT ln.lineIndex, l.sourceLineId, sl.lineIndex, l.connectionTypeId, l.id
+                FROM line ln
+                JOIN link l ON l.targetLineId = ln.id
+                JOIN line sl ON sl.id = l.sourceLineId
+                WHERE ln.bookId = @from AND ln.lineIndex BETWEEN @lo AND @hi
+                  AND l.connectionTypeId IN ({InPlaceholders("c", typeCount)})
+                  AND l.sourceBookId = @base
+                  {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
+
+        /// <summary>The nearest line of @fromBookId ahead of (or behind) @lineIndex with any link to
+        /// @targetBookId, probed by (sourceLineId, targetBookOrderIndex).</summary>
+        internal static string RelatedNearestLinkedLine(bool ahead) => $@"
+                SELECT ln.id FROM line ln
+                WHERE ln.bookId = @fromBookId AND ln.lineIndex {(ahead ? ">" : "<")} @lineIndex
+                  AND EXISTS (SELECT 1 FROM link lk
+                              WHERE lk.sourceLineId = ln.id
+                                AND lk.targetBookOrderIndex = (SELECT orderIndex FROM book WHERE id = @targetBookId)
+                                AND lk.targetBookId = @targetBookId)
+                ORDER BY ln.lineIndex {(ahead ? "ASC" : "DESC")} LIMIT 1";
+
+        /// <summary>getLinesPaged's positional OFFSET, as the frontend paged it.</summary>
+        internal const string RelatedLineIdsByPosition = "SELECT id FROM line WHERE bookId = @b ORDER BY lineIndex LIMIT @n OFFSET @o";
+
+        /// <summary>The reader's book linking INTO the given lines (GetReverseLineData's rules).</summary>
+        internal static string RelatedReverseLinksIntoLines(SeforimDbSchema schema, string lineIdList, string typeIdList, bool undeclaredOk) => $@"
+                    SELECT sl.lineIndex FROM link l JOIN line sl ON sl.id = l.sourceLineId
+                    WHERE l.targetLineId IN ({lineIdList})
+                      AND l.connectionTypeId IN ({typeIdList})
+                      AND l.sourceBookId = @reader
+                      {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
+
+        /// <summary>The given lines' own links into @reader's book.</summary>
+        internal static string RelatedForwardLinksIntoBook(string lineIdList) => $@"
+                    SELECT lk.sourceLineId, lk.connectionTypeId, ln.lineIndex
+                    FROM link lk JOIN line ln ON ln.id = lk.targetLineId
+                    WHERE lk.sourceLineId IN ({lineIdList}) AND lk.targetBookId = @reader";
+
+        // ── Related books: TOC sections (SeforimDbTocSectionLookup.cs) ────────────────
+
+        internal const string TocSectionSeifimStructureId = "SELECT id FROM alt_toc_structure WHERE bookId = @b AND key = 'Seifim' LIMIT 1";
+
+        /// <summary>Lean rows (no text) of a main TOC (@k = bookId) or an alt structure (@k = structureId).</summary>
+        internal static string TocSectionLeanRows(bool alt) => alt
+            ? @"SELECT a.id, a.parentId, a.lineId, a.textId, a.hasChildren, a.level, l.lineIndex
+                FROM alt_toc_entry a LEFT JOIN line l ON l.id = a.lineId WHERE a.structureId = @k"
+            : @"SELECT e.id, e.parentId, e.lineId, e.textId, e.hasChildren, e.level, l.lineIndex
+                FROM tocEntry e LEFT JOIN line l ON l.id = e.lineId WHERE e.bookId = @k";
+
+        // Seif rows of a merged structure: (seif id, siman id, seif lineIndex, text).
+        private const string TocSectionSeifSelect = @"
+            SELECT k.id, k.parentId, kl.lineIndex, kt.text
+            FROM alt_toc_entry k
+            JOIN tocText kt ON kt.id = k.textId
+            LEFT JOIN line kl ON kl.id = k.lineId
+            WHERE k.structureId = @s AND k.parentId IS NOT NULL";
+
+        private static string TocSectionEntrySelect(bool alt) => !alt
+            ? @"SELECT te.id, te.parentId, te.level, ln.lineIndex, tt.text
+                FROM tocEntry te JOIN tocText tt ON tt.id = te.textId LEFT JOIN line ln ON ln.id = te.lineId
+                WHERE te.bookId = @b"
+            : @"SELECT te.id, te.parentId, te.level, ln.lineIndex, tt.text
+                FROM alt_toc_entry te JOIN tocText tt ON tt.id = te.textId LEFT JOIN line ln ON ln.id = te.lineId
+                WHERE te.structureId = @s";
+
+        /// <summary>Every entry on the last line at or before @L that opens one.</summary>
+        internal static string TocSectionEntriesAtHeading(bool alt)
+        {
+            string positioned = !alt
+                ? "FROM line ln JOIN tocEntry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.bookId = @b AND ln.lineIndex <= @L"
+                : "FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.structureId = @s AND ln.lineIndex <= @L";
+            return TocSectionEntrySelect(alt) + $" AND ln.lineIndex = (SELECT ln.lineIndex {positioned} ORDER BY ln.lineIndex DESC LIMIT 1)";
+        }
+
+        /// <summary>Every merged seif on the last line at or before @L that opens one.</summary>
+        internal static readonly string TocSectionSeifsAtHeading =
+            TocSectionSeifSelect + @" AND kl.lineIndex = (SELECT kl2.lineIndex FROM line kl2
+                        JOIN alt_toc_entry k2 ON k2.lineId = kl2.id
+                        WHERE kl2.bookId = @b AND k2.structureId = @s AND k2.parentId IS NOT NULL AND kl2.lineIndex <= @L
+                        ORDER BY kl2.lineIndex DESC LIMIT 1)";
+
+        internal static string TocSectionEntryById(bool alt) => TocSectionEntrySelect(alt) + " AND te.id = @id";
+
+        internal static readonly string TocSectionSeifById = TocSectionSeifSelect + " AND k.id = @id";
+
+        internal static string TocSectionEntriesByTextIds(bool alt, string textIdList) =>
+            TocSectionEntrySelect(alt) + $" AND te.textId IN ({textIdList})";
+
+        internal static string TocSectionSeifsByTextIds(string textIdList) =>
+            TocSectionSeifSelect + $" AND k.textId IN ({textIdList})";
+
+        /// <summary>The earliest positioned descendant's lineIndex of entry @id.</summary>
+        internal static string TocSectionEarliestDescendantLine(bool alt)
+        {
+            string table = alt ? "alt_toc_entry" : "tocEntry";
+            return $@"
+                    WITH RECURSIVE d(id) AS (
+                      SELECT id FROM {table} WHERE parentId = @id
+                      UNION ALL SELECT c.id FROM {table} c JOIN d ON c.parentId = d.id)
+                    SELECT MIN(ln.lineIndex) FROM d JOIN {table} e ON e.id = d.id JOIN line ln ON ln.id = e.lineId";
+        }
+
+        /// <summary>The first line after @start opening an entry at @level or shallower.</summary>
+        internal static string TocSectionNextHeadingLine(bool alt) => !alt
+            ? @"SELECT ln.lineIndex FROM line ln JOIN tocEntry te ON te.lineId = ln.id
+                        WHERE ln.bookId = @b AND te.bookId = @b AND ln.lineIndex > @start AND te.level <= @level
+                        ORDER BY ln.lineIndex LIMIT 1"
+            : @"SELECT ln.lineIndex FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id
+                        WHERE ln.bookId = @b AND te.structureId = @s AND ln.lineIndex > @start AND te.level <= @level
+                        ORDER BY ln.lineIndex LIMIT 1";
+
+        /// <summary>Merged seifs after @start (before @end when <paramref name="hasEnd"/>), in line order.</summary>
+        internal static string TocSectionSeifStartsAfter(bool hasEnd) => @"
+                    SELECT k.parentId, kl.lineIndex FROM line kl JOIN alt_toc_entry k ON k.lineId = kl.id
+                    WHERE kl.bookId = @b AND k.structureId = @s AND k.parentId IS NOT NULL
+                      AND kl.lineIndex > @start" + (hasEnd ? " AND kl.lineIndex < @end" : "") + @"
+                    ORDER BY kl.lineIndex";
+
+        /// <summary>tocText rows equal to @label or inside the ranges @lo{i}..@hi{i}.</summary>
+        internal static string TocTextsByLabel(int rangeCount)
+        {
+            var sql = new System.Text.StringBuilder("SELECT id, text FROM tocText WHERE text = @label");
+            for (int i = 0; i < rangeCount; i++) sql.Append($" OR (text >= @lo{i} AND text < @hi{i})");
+            return sql.ToString();
+        }
+
+        /// <summary>tocText rows that are empty or inside the ranges @lo{i}..@hi{i}.</summary>
+        internal static string TocTextsEmptyOrInRanges(int rangeCount)
+        {
+            var sql = new System.Text.StringBuilder("SELECT id, text FROM tocText WHERE text = ''");
+            for (int i = 0; i < rangeCount; i++) sql.Append($" OR (text >= @lo{i} AND text < @hi{i})");
+            return sql.ToString();
+        }
+
+        // ── Base texts of books (SeforimDbBaseTextLookup.cs) ─────────────────────────────
+
+        internal static string BookBaseTextRows(string bookIdList) =>
+            $"SELECT bookId, baseBookId FROM book_base_text WHERE bookId IN ({bookIdList}) AND baseBookId != bookId";
+
+        internal static string DeclaredBaseLinkBooks(SeforimDbSchema schema, string bookIdList, string typeIdList)
+        {
+            string bp = schema.DeclaredBaseExpr("l");
+            return $@"
+                    SELECT l.targetBookId, l.sourceBookId, MAX({bp})
+                    FROM link l
+                    WHERE l.targetBookId IN ({bookIdList})
+                      AND l.connectionTypeId IN ({typeIdList})
+                      AND {bp} > 0
+                      AND l.sourceBookId != l.targetBookId
+                    GROUP BY l.targetBookId, l.sourceBookId";
+        }
+
+        internal static string BooksBasedOn(string baseBookIdList) =>
+            $"SELECT DISTINCT bookId FROM book_base_text WHERE baseBookId IN ({baseBookIdList}) ORDER BY bookId";
+
+        internal static string BaseCoverageCounts(SeforimDbSchema schema, string targetIdList, string sourceIdList, string typeIdList)
+        {
+            string bp = schema.DeclaredBaseExpr("l");
+            return $@"
+                SELECT l.targetBookId, l.sourceBookId, COUNT(DISTINCT l.targetLineId),
+                       COUNT(DISTINCT CASE WHEN {bp} > 0 THEN l.targetLineId END)
+                FROM link l
+                WHERE l.targetBookId IN ({targetIdList})
+                  AND l.sourceBookId IN ({sourceIdList})
+                  AND l.connectionTypeId IN ({typeIdList})
+                GROUP BY l.targetBookId, l.sourceBookId";
+        }
+
+        internal static string BaseTextBookFacts(int count) => $@"
+                SELECT b.id, b.isBaseBook, b.orderIndex,
+                       (SELECT cc.ancestorId FROM category_closure cc
+                          JOIN category c ON c.id = cc.ancestorId AND c.level = 0
+                         WHERE cc.descendantId = b.categoryId)
+                FROM book b
+                WHERE b.id IN ({InPlaceholders("b", count)})";
+
+        // ── Line-content fragments ──────────────────────────────────────────────────────
+        // The SQL fragments that differ between a database whose line text sits in `line` and
+        // one whose line text sits in the `line_content` sidecar (SeforimLibrary schema 6+).
+        //
+        // WHY FRAGMENTS RATHER THAN TWO COPIES OF EVERY QUERY: more than thirty statements read
+        // line text, and the only thing that changes between the two shapes is where the column
+        // comes from. Writing each one twice would double the surface that has to stay in step
+        // with the other backend's copy, and the two copies would drift silently - nothing fails
+        // to compile when only one of them is edited. One fragment per shape, applied at the few
+        // points that need it, keeps each query readable as a single statement.
+        //
+        // Every query that selects line text therefore takes the schema and asks for
+        // ContentColumn (the expression that yields the text, aliased `content`) and
+        // ContentJoin (the JOIN that makes that expression resolvable). The alias is always
+        // `content`, on both shapes, so the readers are identical.
+
+        /// <summary>
+        /// The text expression for a line, aliased `content`. <paramref name="lineTableAlias"/>
+        /// is the alias the query gave the `line` table ("l", "ln", "m", "n"); the sidecar is
+        /// always joined as that alias + "_content" so a self-join (two line aliases in one
+        /// statement) gets a distinct sidecar alias for each side.
+        /// </summary>
+        internal static string ContentColumn(SeforimDbSchema schema, string lineTableAlias)
+            => schema.HasSplitLineContent
+                ? "COALESCE(" + SidecarAlias(lineTableAlias) + ".content, '') AS content"
+                : lineTableAlias + ".content";
+
+        /// <summary>The same expression without the alias, for a query that selects the text
+        /// alone (a scalar read) or wraps it in something else.</summary>
+        internal static string ContentExpression(SeforimDbSchema schema, string lineTableAlias)
+            => schema.HasSplitLineContent
+                ? "COALESCE(" + SidecarAlias(lineTableAlias) + ".content, '')"
+                : lineTableAlias + ".content";
+
+        /// <summary>The raw text expression, WITHOUT the empty-string fallback - for the places
+        /// that must tell a missing row from an empty one (version lines, see GetVersionLinesPaged).</summary>
+        internal static string RawContentExpression(SeforimDbSchema schema, string lineTableAlias)
+            => schema.HasSplitLineContent
+                ? SidecarAlias(lineTableAlias) + ".content"
+                : lineTableAlias + ".content";
+
+        /// <summary>
+        /// The JOIN that brings the text into scope, or an empty string when the text is already
+        /// a column of `line`. LEFT JOIN, not JOIN: a line with no sidecar row must still come
+        /// back, as an empty line rather than a vanished one. The join is on the sidecar's
+        /// INTEGER PRIMARY KEY (SQLite's rowid): a direct row lookup, ~0.02 ms for a page of lines.
+        /// </summary>
+        internal static string ContentJoin(SeforimDbSchema schema, string lineTableAlias)
+            => schema.HasSplitLineContent
+                ? " LEFT JOIN line_content " + SidecarAlias(lineTableAlias) +
+                  " ON " + SidecarAlias(lineTableAlias) + ".id = " + lineTableAlias + ".id"
+                : string.Empty;
+
+        /// <summary>
+        /// A LIKE predicate against line text. NOTE: on a compressed database this matches
+        /// against the COMPRESSED bytes and will find nothing; callers that search text must go
+        /// through the full-text index instead (SeforimDbSchema.HasCompressedContent).
+        /// </summary>
+        internal static string ContentLikePredicate(SeforimDbSchema schema, string lineTableAlias, string parameterName)
+            => RawContentExpression(schema, lineTableAlias) + " LIKE " + parameterName;
+
+        /// <summary>The sidecar alias paired with a given `line` alias.</summary>
+        private static string SidecarAlias(string lineTableAlias) => lineTableAlias + "_content";
+
+        // Shorthands for the line-content fragments above, so a statement built by string
+        // concatenation stays on one readable line.
         private static string C_ContentColumn(SeforimDbSchema schema, string lineAlias)
-            => SeforimDbLineContentSql.ContentColumn(schema, lineAlias);
+            => ContentColumn(schema, lineAlias);
 
         private static string C_ContentExpression(SeforimDbSchema schema, string lineAlias)
-            => SeforimDbLineContentSql.ContentExpression(schema, lineAlias);
+            => ContentExpression(schema, lineAlias);
 
         private static string C_ContentJoin(SeforimDbSchema schema, string lineAlias)
-            => SeforimDbLineContentSql.ContentJoin(schema, lineAlias);
+            => ContentJoin(schema, lineAlias);
 
         private static string C_RawContentExpression(SeforimDbSchema schema, string lineAlias)
-            => SeforimDbLineContentSql.RawContentExpression(schema, lineAlias);
+            => RawContentExpression(schema, lineAlias);
 
         internal static string InPlaceholders(string prefix, int count)
         {

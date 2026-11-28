@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using Microsoft.Data.Sqlite;
 using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimDb
@@ -153,44 +152,33 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             try
             {
-                using var connection = SqliteConnectionFactory.OpenCorpusProbe(databasePath);
-                using var command = connection.CreateCommand();
-
                 // schema_version moves on any DDL, so a rebuilt database that happens to share
-                // the same id ranges still mismatches.
-                command.CommandText = "PRAGMA schema_version";
-                object? schemaVersion = command.ExecuteScalar();
-
-                // Which layout this database uses - the content column moved in schema 6.
-                var schema = SeforimDbSchema.Probe(connection);
-
-                // MIN/MAX over an INTEGER PRIMARY KEY are index seeks, not scans.
-                var lines = ReadIdRange(command, "line");
-                var books = ReadIdRange(command, "book");
-
-                // Id ranges alone would miss a database swapped for one with the same ranges
-                // but different text; the last line's length pins the actual rows.
+                // the same id ranges still mismatches. MIN/MAX over an INTEGER PRIMARY KEY are
+                // index seeks, not scans.
                 //
-                // Read the STORED value's length rather than the decoded text: on a schema-6
-                // database that is the compressed frame's size, which changes with the text
-                // just as faithfully and costs no dictionary load on a path whose whole job is
-                // to touch the database as little as possible. The earlier build threw here
-                // rather than fingerprint a compressed database at all.
-                command.Parameters.Clear();
-                command.CommandText = schema.HasSplitLineContent
-                    ? "SELECT length(content) FROM line_content WHERE id = $id"
-                    : "SELECT length(content) FROM line WHERE id = $id";
-                command.Parameters.AddWithValue("$id", lines.Max);
-                object? lastLineLength = command.ExecuteScalar();
+                // Id ranges alone would miss a database swapped for one with the same ranges
+                // but different text; the last line's length pins the actual rows. It is the
+                // STORED value's length rather than the decoded text: on a schema-6 database
+                // that is the compressed frame's size, which changes with the text just as
+                // faithfully and costs no dictionary load on a path whose whole job is to touch
+                // the database as little as possible.
+                //
+                // schema_meta.db_version is probed for rather than its absence caught: a
+                // transient BUSY must not read as "no version" - that would change the stamp
+                // and wipe the index for nothing.
+                var parts = SeforimDbQueries.ReadContentFingerprintParts(databasePath);
+                var lines = parts.LineIds;
+                var books = parts.BookIds;
+                object? lastLineLength = parts.LastLineStoredLength;
                 long tail = lastLineLength is null || lastLineLength is DBNull
                     ? -1
                     : Convert.ToInt64(lastLineLength);
 
-                return "schema=" + schemaVersion
+                return "schema=" + parts.SchemaVersion
                      + "|line=" + lines.Min + ":" + lines.Max
                      + "|book=" + books.Min + ":" + books.Max
                      + "|tail=" + tail
-                     + "|dbv=" + ReadDbVersion(command);
+                     + "|dbv=" + (parts.DbVersion ?? "");
             }
             // Deliberately NOT caught: this catch exists for a database that cannot be read
             // (locked, corrupt, unexpected schema), where falling back is correct. Compressed
@@ -205,22 +193,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
-        /// <summary>
-        /// schema_meta.db_version — bumped by every library update Otzaria applies in place
-        /// (a delta replaces whole books in the middle of the database, which the id ranges and
-        /// the last line usually do not show), and the baseline Zayit's updater reads. Empty when
-        /// the database has no such row.
-        /// </summary>
-        private static string ReadDbVersion(SqliteCommand command)
-        {
-            // Probe for the table rather than catch its absence: a transient BUSY must not read
-            // as "no version" — that would change the stamp and wipe the index for nothing.
-            command.Parameters.Clear();
-            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'";
-            if (command.ExecuteScalar() == null) return "";
-            command.CommandText = "SELECT value FROM schema_meta WHERE key = 'db_version'";
-            return command.ExecuteScalar()?.ToString() ?? "";
-        }
 
         /// <summary>
         /// Zayit's release_info.txt beside the database: the release timestamp its reinstall
@@ -239,16 +211,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 return "";
             }
-        }
-
-        private static (long Min, long Max) ReadIdRange(SqliteCommand command, string table)
-        {
-            command.Parameters.Clear();
-            // `table` is a compile-time literal from this file only — never caller input.
-            command.CommandText = "SELECT MIN(id), MAX(id) FROM " + table;
-            using var reader = command.ExecuteReader();
-            if (reader.Read() && !reader.IsDBNull(0)) return (reader.GetInt64(0), reader.GetInt64(1));
-            return (0, 0);
         }
     }
 }

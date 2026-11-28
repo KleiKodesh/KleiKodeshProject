@@ -7,9 +7,10 @@ using KitveiHakodesh.Core.Settings;
 namespace KitveiHakodesh.Core.SeforimDb
 {
     /// <summary>
-    /// Finding, opening and schema-probing the seforim database — the plumbing every query in
-    /// <see cref="SeforimDbQueries"/> sits on. Same class, split across two files: this one is
-    /// how the queries reach the database, the other is what they ask it.
+    /// Finding and opening the seforim database, and forgetting what was learnt about a file
+    /// that changed — the plumbing every query in <see cref="SeforimDbQueries"/> sits on. Same
+    /// class, split across files: this one is how the queries reach the database, SeforimDbQueries.cs
+    /// is what they ask it (the table/column probes included). No SQL text here.
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
@@ -140,28 +141,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             using var conn = Open();
             return SchemaOf(conn);
-        }
-
-        /// <summary>True if <paramref name="table"/> has a column named <paramref name="column"/>.</summary>
-        private static bool ColumnExists(SqliteConnection connection, string table, string column)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"PRAGMA table_info({table})";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                if (string.Equals(reader.GetString(1), column, StringComparison.Ordinal)) return true;
-            return false;
-        }
-
-        /// <summary>True if the database has a table named <paramref name="table"/>. Whole
-        /// tables, not just columns, differ across seforim-DB schema versions — link_anchor
-        /// only exists from SeforimLibrary schema v2 on.</summary>
-        private static bool TableExists(SqliteConnection connection, string table)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
-            command.Parameters.AddWithValue("@t", table);
-            return command.ExecuteScalar() != null;
         }
     }
 }

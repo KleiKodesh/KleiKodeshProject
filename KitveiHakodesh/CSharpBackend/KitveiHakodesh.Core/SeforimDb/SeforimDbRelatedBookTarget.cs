@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -15,8 +14,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public int? ResolveRelatedTarget(int fromBookId, int topLineIndex, RelatedBook target)
         {
-            using var conn = Open();
-            return new RelatedBookTargetResolver(conn, SchemaOf(conn)).Resolve(fromBookId, topLineIndex, target);
+            using var session = OpenReadSession();
+            return new RelatedBookTargetResolver(session).Resolve(fromBookId, topLineIndex, target);
         }
     }
 
@@ -36,14 +35,14 @@ namespace KitveiHakodesh.Core.SeforimDb
     ///
     /// The same answers as the dropdown's former frontend code (resolveTargetLineIndex and
     /// what it called), from indexed queries rather than one RPC per probe line.
+    /// THINKING only: every read is a SeforimDbQueries.ReadSession reader.
     /// </summary>
     internal sealed class RelatedBookTargetResolver
     {
         private const int BaseLineProbeRadius = 30;
         private const int DivisionProbeLines = 3;
 
-        private readonly SqliteConnection _conn;
-        private readonly SeforimDbSchema _schema;
+        private readonly SeforimDbQueries.ReadSession _db;
         private readonly List<int> _dependantTypeIds;
         private readonly HashSet<int> _commentaryShapedTypeIds;
         private readonly BaseTextLookup _bases;
@@ -71,16 +70,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             public bool Contains(int lineIndex) => lineIndex >= Start && (End == null || lineIndex < End);
         }
 
-        public RelatedBookTargetResolver(SqliteConnection conn, SeforimDbSchema schema)
+        public RelatedBookTargetResolver(SeforimDbQueries.ReadSession db)
         {
-            _conn = conn;
-            _schema = schema;
-            var typeNames = SeforimDbQueries.ReadConnectionTypeNames(conn);
+            _db = db;
+            var typeNames = db.ReadConnectionTypeNames();
             _dependantTypeIds = SeforimDbQueries.DependantTypeIds(typeNames);
             _commentaryShapedTypeIds = new HashSet<int>(typeNames
                 .Where(kv => kv.Value is "COMMENTARY" or "SUPER_COMMENTARY" or "TARGUM").Select(kv => kv.Key));
-            _bases = new BaseTextLookup(conn, schema, _dependantTypeIds);
-            _toc = new TocSectionLookup(conn);
+            _bases = new BaseTextLookup(db, _dependantTypeIds);
+            _toc = new TocSectionLookup(db);
         }
 
         // -- Target line -----------------------------------------------------------
@@ -101,7 +99,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         private (int? Linked, List<Position> Positions) ResolveLinked(int fromBookId, int topLineIndex, RelatedBook book)
         {
             var top = new Position(fromBookId, topLineIndex);
-            int? topLineId = LineIdAt(fromBookId, topLineIndex);
+            int? topLineId = _db.ReadLineIdAt(fromBookId, topLineIndex);
             if (topLineId == null) return (null, new List<Position> { top });
 
             // A commentary of a base text has no link of its own: hop through the base's line,
@@ -134,15 +132,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return (direct?.LineIndex, new List<Position> { top });
         }
 
-        private int? LineIdAt(int bookId, int lineIndex)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = "SELECT id FROM line WHERE bookId = @b AND lineIndex = @i LIMIT 1";
-            cmd.Parameters.AddWithValue("@b", bookId);
-            cmd.Parameters.AddWithValue("@i", lineIndex);
-            return cmd.ExecuteScalar() is long id ? (int)id : null;
-        }
-
         // -- Base line: reverse links near the top line ------------------------------
 
         /// <summary>
@@ -157,34 +146,20 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             if (baseBookId == fromBookId || _dependantTypeIds.Count == 0) return null;
             bool undeclaredOk = _bases.PairAllowedUndeclared(baseBookId, fromBookId);
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = $@"
-                SELECT ln.lineIndex, l.sourceLineId, sl.lineIndex, l.connectionTypeId, l.id
-                FROM line ln
-                JOIN link l ON l.targetLineId = ln.id
-                JOIN line sl ON sl.id = l.sourceLineId
-                WHERE ln.bookId = @from AND ln.lineIndex BETWEEN @lo AND @hi
-                  AND l.connectionTypeId IN ({SeforimDbSqlStrings.InPlaceholders("c", _dependantTypeIds.Count)})
-                  AND l.sourceBookId = @base
-                  {(undeclaredOk ? "" : $"AND {_schema.DeclaredBaseExpr("l")} > 0")}";
-            cmd.Parameters.AddWithValue("@from", fromBookId);
-            cmd.Parameters.AddWithValue("@lo", topLineIndex - BaseLineProbeRadius);
-            cmd.Parameters.AddWithValue("@hi", topLineIndex + BaseLineProbeRadius);
-            cmd.Parameters.AddWithValue("@base", baseBookId);
-            for (int i = 0; i < _dependantTypeIds.Count; i++) cmd.Parameters.AddWithValue("@c" + i, _dependantTypeIds[i]);
+            var rows = _db.ReadBaseLinksNear(fromBookId, topLineIndex - BaseLineProbeRadius, topLineIndex + BaseLineProbeRadius,
+                baseBookId, _dependantTypeIds, undeclaredOk);
 
             (int Distance, int Side, int Type, long LinkId)? best = null;
             LinkedLine? found = null;
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            foreach (var row in rows)
             {
-                int probe = r.GetInt32(0);
+                int probe = row.ProbeLineIndex;
                 int distance = Math.Abs(probe - topLineIndex);
-                var key = (distance, probe >= topLineIndex ? 0 : 1, r.GetInt32(3), r.GetInt64(4));
+                var key = (distance, probe >= topLineIndex ? 0 : 1, row.TypeId, row.LinkId);
                 if (best == null || key.CompareTo(best.Value) < 0)
                 {
                     best = key;
-                    found = new LinkedLine(r.GetInt32(1), r.GetInt32(2));
+                    found = new LinkedLine(row.SourceLineId, row.SourceLineIndex);
                 }
             }
             return found;
@@ -196,7 +171,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             if (LinkTarget(from.LineId, targetBookId) is { } direct) return direct;
             foreach (bool ahead in new[] { true, false })
-                if (NearestLinkedLine(fromBookId, targetBookId, from.LineIndex, ahead) is int lineId
+                if (_db.ReadNearestLinkedLineId(fromBookId, targetBookId, from.LineIndex, ahead) is int lineId
                     && LinkTarget(lineId, targetBookId) is { } near)
                     return near;
             return null;
@@ -204,40 +179,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>GetLinkTargetForSourceLineAndBook: commentary-shaped links first, then the
         /// earliest target line.</summary>
-        private LinkedLine? LinkTarget(int sourceLineId, int targetBookId)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetLinkTargetForSourceLineAndBook;
-            cmd.Parameters.AddWithValue("@sourceLineId", sourceLineId);
-            cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
-            using var r = cmd.ExecuteReader();
-            return r.Read() ? new LinkedLine(r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1)) : null;
-        }
+        private LinkedLine? LinkTarget(int sourceLineId, int targetBookId) =>
+            _db.ReadLinkTarget(sourceLineId, targetBookId) is { } t ? new LinkedLine(t.LineId, t.LineIndex) : null;
 
-        /// <summary>
-        /// The nearest line of <paramref name="fromBookId"/> ahead of (or behind) the line that
-        /// has any link to <paramref name="targetBookId"/>. Walks the lines, probing each one's
-        /// links by (sourceLineId, targetBookOrderIndex) - an index seek to the target's links
-        /// only, instead of reading every link of every line passed (GetSectionWithCommentary).
-        /// Timed against that walk and against scanning the two books' link set: ~2x faster than
-        /// the first, 3-7x than the second.
-        /// </summary>
-        private int? NearestLinkedLine(int fromBookId, int targetBookId, int lineIndex, bool ahead)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = $@"
-                SELECT ln.id FROM line ln
-                WHERE ln.bookId = @fromBookId AND ln.lineIndex {(ahead ? ">" : "<")} @lineIndex
-                  AND EXISTS (SELECT 1 FROM link lk
-                              WHERE lk.sourceLineId = ln.id
-                                AND lk.targetBookOrderIndex = (SELECT orderIndex FROM book WHERE id = @targetBookId)
-                                AND lk.targetBookId = @targetBookId)
-                ORDER BY ln.lineIndex {(ahead ? "ASC" : "DESC")} LIMIT 1";
-            cmd.Parameters.AddWithValue("@fromBookId", fromBookId);
-            cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
-            cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
-            return cmd.ExecuteScalar() is long id ? (int)id : null;
-        }
+        // The nearest linked line (ReadNearestLinkedLineId) walks the lines, probing each one's
+        // links by (sourceLineId, targetBookOrderIndex) - an index seek to the target's links
+        // only, instead of reading every link of every line passed (GetSectionWithCommentary).
+        // Timed against that walk and against scanning the two books' link set: ~2x faster than
+        // the first, 3-7x than the second.
 
         // -- TOC section match -----------------------------------------------------
 
@@ -296,55 +245,26 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             int probeCount = section.End == null ? DivisionProbeLines : Math.Min(DivisionProbeLines, section.End.Value - section.Start);
             if (probeCount <= 0) return false;
-            var probeIds = new List<int>();
-            using (var cmd = _conn.CreateCommand())
-            {
-                // getLinesPaged's positional OFFSET, as the frontend paged it.
-                cmd.CommandText = "SELECT id FROM line WHERE bookId = @b ORDER BY lineIndex LIMIT @n OFFSET @o";
-                cmd.Parameters.AddWithValue("@b", targetBookId);
-                cmd.Parameters.AddWithValue("@n", probeCount);
-                cmd.Parameters.AddWithValue("@o", section.Start);
-                using var rd = cmd.ExecuteReader();
-                while (rd.Read()) probeIds.Add(rd.GetInt32(0));
-            }
+            // getLinesPaged's positional OFFSET, as the frontend paged it.
+            var probeIds = _db.ReadLineIdsByPosition(targetBookId, probeCount, section.Start);
             if (probeIds.Count == 0) return false;
-            string ids = string.Join(",", probeIds);
 
             // Reverse: the reader's book links INTO a probe line (GetReverseLineData's rules).
             if (position.BookId != targetBookId && _dependantTypeIds.Count > 0)
             {
                 bool undeclaredOk = _bases.PairAllowedUndeclared(position.BookId, targetBookId);
-                using var cmd = _conn.CreateCommand();
-                cmd.CommandText = $@"
-                    SELECT sl.lineIndex FROM link l JOIN line sl ON sl.id = l.sourceLineId
-                    WHERE l.targetLineId IN ({ids})
-                      AND l.connectionTypeId IN ({string.Join(",", _dependantTypeIds)})
-                      AND l.sourceBookId = @reader
-                      {(undeclaredOk ? "" : $"AND {_schema.DeclaredBaseExpr("l")} > 0")}";
-                cmd.Parameters.AddWithValue("@reader", position.BookId);
-                using var rd = cmd.ExecuteReader();
-                while (rd.Read())
-                    if (reader.Contains(rd.GetInt32(0))) return true;
+                foreach (int sourceLineIndex in _db.ReadReverseLinkSourceLineIndexes(probeIds, _dependantTypeIds, position.BookId, undeclaredOk))
+                    if (reader.Contains(sourceLineIndex)) return true;
             }
 
             // Forward: each probe line's own first link into the reader's book.
-            using (var cmd = _conn.CreateCommand())
+            var first = new Dictionary<int, (int Rank, int LineIndex)>();
+            foreach (var (lineId, typeId, lineIndex) in _db.ReadForwardLinksIntoBook(probeIds, position.BookId))
             {
-                cmd.CommandText = $@"
-                    SELECT lk.sourceLineId, lk.connectionTypeId, ln.lineIndex
-                    FROM link lk JOIN line ln ON ln.id = lk.targetLineId
-                    WHERE lk.sourceLineId IN ({ids}) AND lk.targetBookId = @reader";
-                cmd.Parameters.AddWithValue("@reader", position.BookId);
-                var first = new Dictionary<int, (int Rank, int LineIndex)>();
-                using var rd = cmd.ExecuteReader();
-                while (rd.Read())
-                {
-                    var key = (_commentaryShapedTypeIds.Contains(rd.GetInt32(1)) ? 0 : 1, rd.GetInt32(2));
-                    int lineId = rd.GetInt32(0);
-                    if (!first.TryGetValue(lineId, out var known) || key.CompareTo(known) < 0) first[lineId] = key;
-                }
-                return first.Values.Any(f => reader.Contains(f.LineIndex));
+                var key = (_commentaryShapedTypeIds.Contains(typeId) ? 0 : 1, lineIndex);
+                if (!first.TryGetValue(lineId, out var known) || key.CompareTo(known) < 0) first[lineId] = key;
             }
+            return first.Values.Any(f => reader.Contains(f.LineIndex));
         }
     }
 }

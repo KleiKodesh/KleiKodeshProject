@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.TalmudPdf
@@ -28,24 +28,11 @@ namespace KitveiHakodesh.Core.TalmudPdf
 
             string? title = null;
             var categories = new List<string>();   // root first
-            using (var connection = SqliteConnectionFactory.OpenCorpusRead(seforimDbPath!))
-            using (var command = connection.CreateCommand())
+            // The book's folder chain from category_closure, root first (category.level ascending).
+            foreach (var (bookTitle, folderTitle) in SeforimDbQueries.ReadBookTitleWithFolderChain(seforimDbPath!, bookId))
             {
-                // The book's folder chain from category_closure, root first (category.level ascending).
-                command.CommandText = @"
-                    SELECT b.title, c.title
-                    FROM book b
-                    JOIN category_closure cc ON cc.descendantId = b.categoryId
-                    JOIN category c ON c.id = cc.ancestorId
-                    WHERE b.id = @b
-                    ORDER BY c.level";
-                command.Parameters.AddWithValue("@b", bookId);
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
-                {
-                    if (title == null && !reader.IsDBNull(0)) title = reader.GetString(0);
-                    categories.Add(reader.IsDBNull(1) ? "" : reader.GetString(1).Trim());
-                }
+                if (title == null && bookTitle != null) title = bookTitle;
+                categories.Add(folderTitle == null ? "" : folderTitle.Trim());
             }
 
             if (string.IsNullOrWhiteSpace(title) || categories.Count == 0) return null;

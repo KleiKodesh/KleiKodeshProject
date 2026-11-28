@@ -303,19 +303,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             if (!SeforimDbSchema.TableExists(connection, "zstd_dict")) return Array.Empty<byte[]>();
 
-            var dictionaries = new List<byte[]>();
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText = "SELECT dict FROM zstd_dict";
-                using (var reader = command.ExecuteReader())
-                {
-                    while (reader.Read())
-                    {
-                        if (reader.IsDBNull(0)) continue;
-                        dictionaries.Add((byte[])reader.GetValue(0));
-                    }
-                }
-            }
+            var dictionaries = SeforimDbQueries.ReadZstdDictionaries(connection);
 
             // A `zstd_dict` table with no usable rows is a broken database, not a plain one:
             // the content column will still hold frames that nothing can decode.

@@ -114,7 +114,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             string companionPath = CompanionDatabasePath();
             Directory.CreateDirectory(Path.GetDirectoryName(companionPath)!);
-            WriteBookTreeOrder(ReadBookTreeOrderFromLibrary(), signature, companionPath);
+            var (categories, books) = ReadBookTreeOrderInputs();
+            WriteBookTreeOrder(SeforimDbBookTreeOrder.Compute(categories, books), signature, companionPath);
         }
 
         /// <summary>

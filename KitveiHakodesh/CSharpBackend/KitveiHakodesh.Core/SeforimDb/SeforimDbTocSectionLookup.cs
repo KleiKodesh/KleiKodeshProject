@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -15,6 +14,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// alt structure. Answers match what the frontend computed over the full entry list
     /// (findHeadingAt / tocEntryRange / tocLabelPair in BookViewRelatedBooksDropdown.vue).
     /// One instance per request: it remembers what it read for that request only.
+    /// THINKING only: every read is a SeforimDbQueries.ReadSession reader.
     /// </summary>
     internal sealed class TocSectionLookup
     {
@@ -42,7 +42,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             public override int GetHashCode() => HashCode.Combine(BookId, AltStructureId);
         }
 
-        private readonly SqliteConnection _conn;
+        private readonly SeforimDbQueries.ReadSession _db;
         private readonly Dictionary<int, MergedSeifim?> _merged = new();
         private readonly Dictionary<(Toc, int), Entry?> _headingAt = new();
         private readonly Dictionary<(Toc, int), Entry?> _byId = new();
@@ -50,7 +50,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         private readonly Dictionary<string, List<int>> _textIds = new();
         private List<(int Id, string Text)>? _leadingWhitespaceTexts;
 
-        public TocSectionLookup(SqliteConnection conn) { _conn = conn; }
+        public TocSectionLookup(SeforimDbQueries.ReadSession db) { _db = db; }
 
         // -- Merged seifim ---------------------------------------------------------
 
@@ -67,35 +67,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         private MergedSeifim? MergedOf(int bookId)
         {
             if (_merged.TryGetValue(bookId, out var known)) return known;
-            var mm = LoadMergedSeifim(_conn, bookId);
+            var mm = LoadMergedSeifim(_db, bookId);
             return _merged[bookId] = mm;
-        }
-
-        private sealed class LeanRow
-        {
-            public int Id, TextId, HasChildren, Level;
-            public int? ParentId, LineId, LineIndex;
-        }
-
-        private static List<LeanRow> ReadLean(SqliteConnection conn, string sql, int key)
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            cmd.Parameters.AddWithValue("@k", key);
-            using var r = cmd.ExecuteReader();
-            var list = new List<LeanRow>();
-            while (r.Read())
-                list.Add(new LeanRow
-                {
-                    Id = r.GetInt32(0),
-                    ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
-                    LineId = r.IsDBNull(2) ? null : r.GetInt32(2),
-                    TextId = r.GetInt32(3),
-                    HasChildren = r.GetInt32(4),
-                    Level = r.GetInt32(5),
-                    LineIndex = r.IsDBNull(6) ? null : r.GetInt32(6),
-                });
-            return list;
         }
 
         /// <summary>
@@ -104,20 +77,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// bail-out (a siman whose last-leaf twin carries another text). The SQL form of the
         /// check walks the main TOC once per siman - 200 ms on Mishna Berura.
         /// </summary>
-        internal static MergedSeifim? LoadMergedSeifim(SqliteConnection conn, int bookId)
+        internal static MergedSeifim? LoadMergedSeifim(SeforimDbQueries.ReadSession db, int bookId)
         {
-            int structureId;
-            using (var probe = conn.CreateCommand())
-            {
-                probe.CommandText = "SELECT id FROM alt_toc_structure WHERE bookId = @b AND key = 'Seifim' LIMIT 1";
-                probe.Parameters.AddWithValue("@b", bookId);
-                if (probe.ExecuteScalar() is not long id) return null;
-                structureId = (int)id;
-            }
-            var main = ReadLean(conn, @"SELECT e.id, e.parentId, e.lineId, e.textId, e.hasChildren, e.level, l.lineIndex
-                FROM tocEntry e LEFT JOIN line l ON l.id = e.lineId WHERE e.bookId = @k", bookId);
-            var alt = ReadLean(conn, @"SELECT a.id, a.parentId, a.lineId, a.textId, a.hasChildren, a.level, l.lineIndex
-                FROM alt_toc_entry a LEFT JOIN line l ON l.id = a.lineId WHERE a.structureId = @k", structureId);
+            if (db.ReadSeifimStructureIdOfBook(bookId) is not int structureId) return null;
+            var main = db.ReadTocLeanRows(alt: false, bookId);
+            var alt = db.ReadTocLeanRows(alt: true, structureId);
 
             // The main TOC by (lineIndex, id), NULLs first: each row's LEAD lineIndex.
             var byLine = main.OrderBy(m => m.LineIndex.HasValue ? 1 : 0).ThenBy(m => m.LineIndex ?? 0).ThenBy(m => m.Id).ToList();
@@ -139,7 +103,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
 
             // SeifimTocMerge: the twin is the last main leaf on the siman's line, with the same text.
-            var lastLeafByLine = new Dictionary<int, LeanRow>();
+            var lastLeafByLine = new Dictionary<int, TocLeanRow>();
             foreach (var m in main.OrderBy(m => m.Id))
                 if (m.HasChildren == 0 && m.LineId is int l) lastLeafByLine[l] = m;
             var merged = new MergedSeifim { StructureId = structureId };
@@ -154,60 +118,38 @@ namespace KitveiHakodesh.Core.SeforimDb
             return merged;
         }
 
-        // Seif rows of a merged structure: (seif id, siman id, seif lineIndex, text).
-        private const string SeifSelect = @"
-            SELECT k.id, k.parentId, kl.lineIndex, kt.text
-            FROM alt_toc_entry k
-            JOIN tocText kt ON kt.id = k.textId
-            LEFT JOIN line kl ON kl.id = k.lineId
-            WHERE k.structureId = @s AND k.parentId IS NOT NULL";
-
-        private static Func<SqliteDataReader, Entry> SeifEntry(MergedSeifim merged) => r =>
+        /// <summary>A merged seif as an entry of the main TOC: under its siman's twin, one level below.</summary>
+        private static Func<TocSeifRow, Entry> SeifEntry(MergedSeifim merged) => row =>
         {
-            var (twinId, twinLevel) = merged.TwinOfSiman[r.GetInt32(1)];
+            var (twinId, twinLevel) = merged.TwinOfSiman[row.SimanId];
             return new Entry
             {
-                Id = SeifimTocMerge.MergedAltEntryIdOffset + r.GetInt32(0),
+                Id = SeifimTocMerge.MergedAltEntryIdOffset + row.Id,
                 ParentId = twinId,
                 Level = twinLevel + 1,
-                LineIndex = r.IsDBNull(2) ? null : r.GetInt32(2),
-                Text = JsTrim(r.GetString(3)),
-                Order = (twinId, 1, r.GetInt32(0)),
+                LineIndex = row.LineIndex,
+                Text = JsTrim(row.Text),
+                Order = (twinId, 1, row.Id),
             };
         };
 
         // -- Plain entry rows ------------------------------------------------------
 
-        private static string EntrySelect(Toc toc) => toc.AltStructureId == null
-            ? @"SELECT te.id, te.parentId, te.level, ln.lineIndex, tt.text
-                FROM tocEntry te JOIN tocText tt ON tt.id = te.textId LEFT JOIN line ln ON ln.id = te.lineId
-                WHERE te.bookId = @b"
-            : @"SELECT te.id, te.parentId, te.level, ln.lineIndex, tt.text
-                FROM alt_toc_entry te JOIN tocText tt ON tt.id = te.textId LEFT JOIN line ln ON ln.id = te.lineId
-                WHERE te.structureId = @s";
-
-        private static Entry PlainEntry(SqliteDataReader r) => new()
+        private static Entry PlainEntry(TocEntrySectionRow row) => new()
         {
-            Id = r.GetInt32(0),
-            ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
-            Level = r.GetInt32(2),
-            LineIndex = r.IsDBNull(3) ? null : r.GetInt32(3),
-            Text = JsTrim(r.GetString(4)),
-            Order = (r.GetInt32(0), 0, 0),
+            Id = row.Id,
+            ParentId = row.ParentId,
+            Level = row.Level,
+            LineIndex = row.LineIndex,
+            Text = JsTrim(row.Text),
+            Order = (row.Id, 0, 0),
         };
 
-        private List<Entry> Read(Toc toc, string sql, Func<SqliteDataReader, Entry> map, Action<SqliteCommand>? bind = null)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = sql;
-            cmd.Parameters.AddWithValue("@b", toc.BookId);
-            cmd.Parameters.AddWithValue("@s", toc.AltStructureId ?? MergedOf(toc.BookId)?.StructureId ?? 0);
-            bind?.Invoke(cmd);
-            using var r = cmd.ExecuteReader();
-            var list = new List<Entry>();
-            while (r.Read()) list.Add(map(r));
-            return list;
-        }
+        private static bool IsAlt(Toc toc) => toc.AltStructureId != null;
+
+        /// <summary>The structure bound with every entry read: the alt structure, else the book's
+        /// merged Seifim structure (0 when none).</summary>
+        private int StructureOf(Toc toc) => toc.AltStructureId ?? MergedOf(toc.BookId)?.StructureId ?? 0;
 
         // -- Questions -------------------------------------------------------------
 
@@ -218,19 +160,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (_headingAt.TryGetValue((toc, lineIndex), out var known)) return known;
             var candidates = new List<Entry>();
             // The last line at or before lineIndex that opens an entry, then every entry there.
-            string positioned = toc.AltStructureId == null
-                ? "FROM line ln JOIN tocEntry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.bookId = @b AND ln.lineIndex <= @L"
-                : "FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.structureId = @s AND ln.lineIndex <= @L";
-            candidates.AddRange(Read(toc,
-                EntrySelect(toc) + $" AND ln.lineIndex = (SELECT ln.lineIndex {positioned} ORDER BY ln.lineIndex DESC LIMIT 1)",
-                PlainEntry, c => c.Parameters.AddWithValue("@L", lineIndex)));
+            candidates.AddRange(_db.ReadTocEntriesAtHeading(IsAlt(toc), toc.BookId, StructureOf(toc), lineIndex).Select(PlainEntry));
             if (toc.AltStructureId == null && MergedOf(toc.BookId) is { } mergedHere)
-                candidates.AddRange(Read(toc,
-                    SeifSelect + @" AND kl.lineIndex = (SELECT kl2.lineIndex FROM line kl2
-                        JOIN alt_toc_entry k2 ON k2.lineId = kl2.id
-                        WHERE kl2.bookId = @b AND k2.structureId = @s AND k2.parentId IS NOT NULL AND kl2.lineIndex <= @L
-                        ORDER BY kl2.lineIndex DESC LIMIT 1)",
-                    SeifEntry(mergedHere), c => c.Parameters.AddWithValue("@L", lineIndex)));
+                candidates.AddRange(_db.ReadTocSeifsAtHeading(toc.BookId, StructureOf(toc), lineIndex).Select(SeifEntry(mergedHere)));
 
             Entry? found = null;
             foreach (var e in candidates)
@@ -249,11 +181,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             Entry? entry;
             if (toc.AltStructureId == null && id >= SeifimTocMerge.MergedAltEntryIdOffset)
                 entry = MergedOf(toc.BookId) is not { } m ? null
-                    : Read(toc, SeifSelect + " AND k.id = @id", SeifEntry(m),
-                        c => c.Parameters.AddWithValue("@id", id - SeifimTocMerge.MergedAltEntryIdOffset)).FirstOrDefault();
+                    : _db.ReadTocSeifById(toc.BookId, StructureOf(toc), id - SeifimTocMerge.MergedAltEntryIdOffset)
+                        .Select(SeifEntry(m)).FirstOrDefault();
             else
-                entry = Read(toc, EntrySelect(toc) + " AND te.id = @id", PlainEntry,
-                    c => c.Parameters.AddWithValue("@id", id)).FirstOrDefault();
+                entry = _db.ReadTocEntryById(IsAlt(toc), toc.BookId, StructureOf(toc), id).Select(PlainEntry).FirstOrDefault();
             return _byId[(toc, id)] = entry;
         }
 
@@ -262,10 +193,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var textIds = TextIdsFor(label);
             if (textIds.Count == 0) return new List<Entry>();
-            string inList = string.Join(",", textIds);
-            var list = Read(toc, EntrySelect(toc) + $" AND te.textId IN ({inList})", PlainEntry);
+            var list = _db.ReadTocEntriesByTextIds(IsAlt(toc), toc.BookId, StructureOf(toc), textIds).Select(PlainEntry).ToList();
             if (toc.AltStructureId == null && MergedOf(toc.BookId) is { } m)
-                list.AddRange(Read(toc, SeifSelect + $" AND k.textId IN ({inList})", SeifEntry(m)));
+                list.AddRange(_db.ReadTocSeifsByTextIds(toc.BookId, StructureOf(toc), textIds).Select(SeifEntry(m)));
             foreach (var e in list) _byId[(toc, e.Id)] = e;
             list.Sort((a, b) => a.Order.CompareTo(b.Order));
             return list;
@@ -288,54 +218,18 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 // A merged seif never starts before its siman (the merge check proves it), so
                 // the main rows alone give the earliest descendant.
-                string table = toc.AltStructureId == null ? "tocEntry" : "alt_toc_entry";
-                using var cmd = _conn.CreateCommand();
-                cmd.CommandText = $@"
-                    WITH RECURSIVE d(id) AS (
-                      SELECT id FROM {table} WHERE parentId = @id
-                      UNION ALL SELECT c.id FROM {table} c JOIN d ON c.parentId = d.id)
-                    SELECT MIN(ln.lineIndex) FROM d JOIN {table} e ON e.id = d.id JOIN line ln ON ln.id = e.lineId";
-                cmd.Parameters.AddWithValue("@id", entry.Id);
-                if (cmd.ExecuteScalar() is long min) start = (int)min;
+                if (_db.ReadTocEarliestDescendantLineIndex(IsAlt(toc), entry.Id) is int min) start = min;
             }
             if (start == null) return _range[(toc, entry.Id)] = null;
 
-            int? end = null;
-            using (var cmd = _conn.CreateCommand())
-            {
-                cmd.CommandText = toc.AltStructureId == null
-                    ? @"SELECT ln.lineIndex FROM line ln JOIN tocEntry te ON te.lineId = ln.id
-                        WHERE ln.bookId = @b AND te.bookId = @b AND ln.lineIndex > @start AND te.level <= @level
-                        ORDER BY ln.lineIndex LIMIT 1"
-                    : @"SELECT ln.lineIndex FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id
-                        WHERE ln.bookId = @b AND te.structureId = @s AND ln.lineIndex > @start AND te.level <= @level
-                        ORDER BY ln.lineIndex LIMIT 1";
-                cmd.Parameters.AddWithValue("@b", toc.BookId);
-                cmd.Parameters.AddWithValue("@s", toc.AltStructureId ?? 0);
-                cmd.Parameters.AddWithValue("@start", start.Value);
-                cmd.Parameters.AddWithValue("@level", entry.Level);
-                if (cmd.ExecuteScalar() is long next) end = (int)next;
-            }
+            int? end = _db.ReadTocNextHeadingLineIndex(IsAlt(toc), toc.BookId, toc.AltStructureId ?? 0, start.Value, entry.Level);
             if (toc.AltStructureId == null && MergedOf(toc.BookId) is { } merged && entry.Level >= merged.MinSeifLevel)
             {
                 // Seifs after the start, in line order, until one sits at the entry's level or above.
-                using var cmd = _conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT k.parentId, kl.lineIndex FROM line kl JOIN alt_toc_entry k ON k.lineId = kl.id
-                    WHERE kl.bookId = @b AND k.structureId = @s AND k.parentId IS NOT NULL
-                      AND kl.lineIndex > @start" + (end != null ? " AND kl.lineIndex < @end" : "") + @"
-                    ORDER BY kl.lineIndex";
-                cmd.Parameters.AddWithValue("@b", toc.BookId);
-                cmd.Parameters.AddWithValue("@s", merged.StructureId);
-                cmd.Parameters.AddWithValue("@start", start.Value);
-                if (end != null) cmd.Parameters.AddWithValue("@end", end.Value);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                    if (merged.TwinOfSiman.TryGetValue(r.GetInt32(0), out var twin) && twin.TwinLevel + 1 <= entry.Level)
-                    {
-                        end = r.GetInt32(1);
-                        break;
-                    }
+                if (_db.ReadFirstSeifStartAfter(toc.BookId, merged.StructureId, start.Value, end,
+                        (simanId, _) => merged.TwinOfSiman.TryGetValue(simanId, out var twin) && twin.TwinLevel + 1 <= entry.Level)
+                    is int seifStart)
+                    end = seifStart;
             }
             return _range[(toc, entry.Id)] = (start.Value, end);
         }
@@ -344,16 +238,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// of the main TOC, not an alt one), by id: (id, key).</summary>
         public List<(int Id, string Key)> AltStructures(int bookId)
         {
-            var list = new List<(int, string)>();
-            using (var cmd = _conn.CreateCommand())
-            {
-                cmd.CommandText = SeforimDbSqlStrings.GetAltTocStructures;
-                cmd.Parameters.AddWithValue("@bookId", bookId);
-                using var r = cmd.ExecuteReader();
-                while (r.Read()) list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)));
-            }
-            if (list.Exists(s => s.Item2 == "Seifim") && MergedOf(bookId) is { } merged)
-                list.RemoveAll(s => s.Item1 == merged.StructureId);
+            var list = _db.ReadAltTocStructureKeys(bookId);
+            if (list.Exists(s => s.Key == "Seifim") && MergedOf(bookId) is { } merged)
+                list.RemoveAll(s => s.Id == merged.StructureId);
             return list;
         }
 
@@ -379,6 +266,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             (0x2028, 0x202A), (0x202F, 0x2030), (0x205F, 0x2060), (0x3000, 0x3001), (0xFEFF, 0xFF00),
         };
 
+        /// <summary>The whitespace ranges as text bounds after <paramref name="prefix"/>.</summary>
+        private static List<(string Lo, string Hi)> RangesAfter(string prefix) => WhitespaceRanges
+            .Select(r => (prefix + char.ConvertFromUtf32(r.From), prefix + char.ConvertFromUtf32(r.To)))
+            .ToList();
+
         /// <summary>
         /// The tocText ids whose trimmed text is <paramref name="label"/>: the exact text, the
         /// text followed by whitespace (index ranges right after the label), and any text that
@@ -388,42 +280,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             if (_textIds.TryGetValue(label, out var known)) return known;
             var ids = new List<int>();
-            using (var cmd = _conn.CreateCommand())
-            {
-                var sql = new System.Text.StringBuilder("SELECT id, text FROM tocText WHERE text = @label");
-                cmd.Parameters.AddWithValue("@label", label);
-                for (int i = 0; i < WhitespaceRanges.Length; i++)
-                {
-                    sql.Append($" OR (text >= @lo{i} AND text < @hi{i})");
-                    cmd.Parameters.AddWithValue("@lo" + i, label + char.ConvertFromUtf32(WhitespaceRanges[i].From));
-                    cmd.Parameters.AddWithValue("@hi" + i, label + char.ConvertFromUtf32(WhitespaceRanges[i].To));
-                }
-                cmd.CommandText = sql.ToString();
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                    if (JsTrim(r.GetString(1)) == label) ids.Add(r.GetInt32(0));
-            }
+            foreach (var (id, text) in _db.ReadTocTextsByLabel(label, RangesAfter(label)))
+                if (JsTrim(text) == label) ids.Add(id);
             foreach (var (id, text) in LeadingWhitespaceTexts())
                 if (JsTrim(text) == label && !ids.Contains(id)) ids.Add(id);
             return _textIds[label] = ids;
         }
 
-        private List<(int, string)> LeadingWhitespaceTexts()
-        {
-            if (_leadingWhitespaceTexts != null) return _leadingWhitespaceTexts;
-            var list = new List<(int, string)>();
-            using var cmd = _conn.CreateCommand();
-            var sql = new System.Text.StringBuilder("SELECT id, text FROM tocText WHERE text = ''");
-            for (int i = 0; i < WhitespaceRanges.Length; i++)
-            {
-                sql.Append($" OR (text >= @lo{i} AND text < @hi{i})");
-                cmd.Parameters.AddWithValue("@lo" + i, char.ConvertFromUtf32(WhitespaceRanges[i].From));
-                cmd.Parameters.AddWithValue("@hi" + i, char.ConvertFromUtf32(WhitespaceRanges[i].To));
-            }
-            cmd.CommandText = sql.ToString();
-            using var r = cmd.ExecuteReader();
-            while (r.Read()) list.Add((r.GetInt32(0), r.GetString(1)));
-            return _leadingWhitespaceTexts = list;
-        }
+        private List<(int Id, string Text)> LeadingWhitespaceTexts() =>
+            _leadingWhitespaceTexts ??= _db.ReadTocTextsEmptyOrInRanges(RangesAfter(""));
     }
 }

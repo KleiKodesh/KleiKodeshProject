@@ -201,39 +201,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Forgets every cached probe. For tests, and for a database swapped at runtime.</summary>
         public static void ClearCache() => SchemasByDatabasePath.Clear();
 
-        /// <summary>True if the database has a table with this name.</summary>
+        /// <summary>True if the database has a table with this name (read by SeforimDbQueries).</summary>
         public static bool TableExists(DbConnection connection, string tableName)
-        {
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText =
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1";
-                var parameter = command.CreateParameter();
-                parameter.ParameterName = "$name";
-                parameter.Value = tableName;
-                command.Parameters.Add(parameter);
-                return command.ExecuteScalar() != null;
-            }
-        }
+            => SeforimDbQueries.ReadTableExists(connection, tableName);
 
-        /// <summary>True if the named table has a column with this name.</summary>
+        /// <summary>True if the named table has a column with this name (read by SeforimDbQueries).
+        /// The table name is always one of our own literals, never caller input.</summary>
         public static bool ColumnExists(DbConnection connection, string tableName, string columnName)
-        {
-            using (var command = connection.CreateCommand())
-            {
-                // PRAGMA does not take parameters, and the table name here is always one of
-                // our own literals rather than anything a caller supplies.
-                command.CommandText = "PRAGMA table_info(" + tableName + ")";
-                using (var reader = command.ExecuteReader())
-                {
-                    while (reader.Read())
-                    {
-                        if (string.Equals(reader.GetString(1), columnName, StringComparison.Ordinal))
-                            return true;
-                    }
-                }
-            }
-            return false;
-        }
+            => SeforimDbQueries.ReadColumnExists(connection, tableName, columnName);
     }
 }

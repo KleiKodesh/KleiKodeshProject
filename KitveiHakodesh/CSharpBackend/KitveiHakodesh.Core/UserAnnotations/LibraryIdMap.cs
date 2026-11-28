@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Microsoft.Data.Sqlite;
-using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.UserAnnotations;
@@ -15,21 +13,14 @@ namespace KitveiHakodesh.Core.UserAnnotations;
 /// </summary>
 internal sealed class LibraryIdMap : IDisposable
 {
-    private readonly SqliteConnection? _from;
-    private readonly SqliteConnection? _to;
+    private readonly SeforimDbQueries.ReadSession? _from;
+    private readonly SeforimDbQueries.ReadSession? _to;
     private readonly Dictionary<long, long?> _books = new();
 
     public LibraryIdMap(string fromSeforimDbPath, string toSeforimDbPath)
     {
-        _from = TryOpen(fromSeforimDbPath);
-        _to = TryOpen(toSeforimDbPath);
-    }
-
-    private static SqliteConnection? TryOpen(string path)
-    {
-        if (!System.IO.File.Exists(path)) return null;
-        try { return SqliteConnectionFactory.OpenCorpusProbe(path); }
-        catch (SqliteException) { return null; }
+        _from = SeforimDbQueries.ReadSession.TryOpenProbe(fromSeforimDbPath);
+        _to = SeforimDbQueries.ReadSession.TryOpenProbe(toSeforimDbPath);
     }
 
     public bool TryMapBook(long fromBook, out long toBook)
@@ -52,8 +43,8 @@ internal sealed class LibraryIdMap : IDisposable
         long realBook = SeforimDbNoteIds.SourceBookOf(fromBook);
         long realToBook = SeforimDbNoteIds.SourceBookOf(toBook);
 
-        if (Scalar(_from, "SELECT lineIndex FROM line WHERE id = @a AND bookId = @b", realLine, realBook) is not long index) return false;
-        if (Scalar(_to, "SELECT id FROM line WHERE bookId = @a AND lineIndex = @b", realToBook, index) is not long mapped) return false;
+        if (_from?.ReadLineIndexOfLine(realLine, realBook) is not long index) return false;
+        if (_to?.ReadLineIdAtIndex(realToBook, index) is not long mapped) return false;
         toLine = note ? SeforimDbNoteIds.EncodeLine(mapped, noteIndex) : mapped;
         return true;
     }
@@ -64,7 +55,7 @@ internal sealed class LibraryIdMap : IDisposable
         toLine = 0;
         if (!TryMapBook(fromBook, out toBook)) return false;
         if (SeforimDbNoteIds.IsVirtual(toBook)) return false;   // bookmarks are on real books
-        if (Scalar(_to, "SELECT id FROM line WHERE bookId = @a AND lineIndex = @b", toBook, lineIndex) is not long mapped) return false;
+        if (_to?.ReadLineIdAtIndex(toBook, lineIndex) is not long mapped) return false;
         toLine = mapped;
         return true;
     }
@@ -73,33 +64,11 @@ internal sealed class LibraryIdMap : IDisposable
     {
         if (_books.TryGetValue(fromBook, out var cached)) return cached;
         long? result = null;
-        if (_from is not null && _to is not null && Text(_from, "SELECT title FROM book WHERE id = @a", fromBook) is string title
-            && Count(_from, title) == 1 && Count(_to, title) == 1)
-            result = Scalar(_to, "SELECT id FROM book WHERE title = @a", title, null) as long?;
+        if (_from is not null && _to is not null && _from.ReadBookTitleById(fromBook) is string title
+            && _from.ReadBookCountByTitle(title) == 1 && _to.ReadBookCountByTitle(title) == 1)
+            result = _to.ReadBookIdByTitle(title);
         _books[fromBook] = result;
         return result;
-    }
-
-    private static long Count(SqliteConnection c, string title) =>
-        Scalar(c, "SELECT count(*) FROM book WHERE title = @a", title, null) as long? ?? 0;
-
-    private static string? Text(SqliteConnection c, string sql, object a)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("@a", a);
-        return cmd.ExecuteScalar() as string;
-    }
-
-    private static object? Scalar(SqliteConnection? c, string sql, object a, object? b)
-    {
-        if (c is null) return null;
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.Parameters.AddWithValue("@a", a);
-        if (b is not null) cmd.Parameters.AddWithValue("@b", b);
-        object? v = cmd.ExecuteScalar();
-        return v is DBNull ? null : v;
     }
 
     public void Dispose()

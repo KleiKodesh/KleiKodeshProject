@@ -30,7 +30,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         public CommentaryList GetCommentaryList(List<int>? lineIds, int bookId, int fromIndex, int toIndex)
         {
             EnsureBookTreeOrder();   // before the read: it may write to the library file
-            var data = ReadCommentaryListData(lineIds, bookId, fromIndex, toIndex);
+            var knownVerdict = bookId > 0 ? CachedCatalogCommentaryBookIds(bookId) : null;
+            var data = ReadCommentaryListData(lineIds, bookId, fromIndex, toIndex, knownVerdict);
+            // The catalogue verdict is read only when the lines have links; keep it per book.
+            if (data != null && knownVerdict == null && bookId > 0
+                && (data.LinkGroups.Incoming.Count > 0 || data.LinkGroups.Rows.Count > 0))
+                RememberCatalogCommentaryBookIds(bookId, data.LinkGroups.CatalogCommentaryBookIds);
             // Nothing asked, or nothing linked to the lines: no list.
             if (data == null
                 || (data.LinkGroups.Rows.Count == 0 && data.LinkGroups.Incoming.Count == 0 && data.ReverseRows.Count == 0))

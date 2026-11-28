@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -59,17 +58,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             _ => "\u05E6\u05D9\u05D5\u05E0\u05D9\u05DD",
         };
 
-        /// <summary>Connection type ids and names, read per call (a handful of rows).</summary>
-        internal static Dictionary<int, string> ReadConnectionTypeNames(SqliteConnection conn)
-        {
-            var names = new Dictionary<int, string>();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT id, name FROM connection_type";
-            using var r = cmd.ExecuteReader();
-            while (r.Read()) names[r.GetInt32(0)] = r.GetString(1);
-            return names;
-        }
-
         internal static List<int> DependantTypeIds(Dictionary<int, string> typeNames) =>
             DependantConnectionTypeNames
                 .Select(name => typeNames.FirstOrDefault(kv => kv.Value == name))
@@ -82,17 +70,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         public RelatedBooksList GetRelatedBooks(int bookId)
         {
             EnsureBookTreeOrder();   // before the read: it may write to the library file
-            using var conn = Open();
-            var schema = SchemaOf(conn);
-            var typeNames = ReadConnectionTypeNames(conn);
+            using var db = OpenReadSession();
+            var typeNames = db.ReadConnectionTypeNames();
             var dependantTypeIds = DependantTypeIds(typeNames);
-            var facts = new CommentaryBookFacts(ids => ReadBookFactsData(conn, ids));
+            var facts = new CommentaryBookFacts(ids => db.ReadBookFactsData(ids));
 
-            var bases = new BaseTextLookup(conn, schema, dependantTypeIds);
+            var bases = new BaseTextLookup(db, dependantTypeIds);
 
             // The open book's own groups: what depends on it, and what it depends on.
             var ownGroups = BuildStaticGroups(
-                ReadStaticForward(conn, bookId, dependantTypeIds), bases.BasesOf(new[] { bookId })[bookId],
+                db.ReadStaticForward(bookId, dependantTypeIds), bases.BasesOf(new[] { bookId })[bookId],
                 typeNames, facts);
 
             // Its base texts, once each, in list order.
@@ -107,7 +94,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 // What depends on the base text by its links, plus every book the library lists
                 // as based on it or on one of those (a commentary on its commentary).
-                var forward = ReadStaticForward(conn, id, dependantTypeIds);
+                var forward = db.ReadStaticForward(id, dependantTypeIds);
                 var direct = bases.BooksBasedOn(new[] { id });
                 var listed = direct.Concat(bases.BooksBasedOn(direct)).Distinct();
                 var linked = new HashSet<int>(forward.Select(f => f.Item1));
@@ -305,43 +292,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             string shown = AlWord.Replace(title, " ", 1).Trim();
             return shown.Length > 0 ? shown : title;
-        }
-
-        // -- Forward rows (getStaticFilterBooks) -----------------------------------
-
-        /// <summary>What depends on a book, one row per (book, type) in the order the links were
-        /// first stored - the order getStaticFilterBooks' DISTINCT scan returned them in, which
-        /// decides the order of equal-ranked categories. Then the catalogue commentaries.</summary>
-        private const string StaticForwardSql = @"
-            SELECT l.targetBookId, l.connectionTypeId
-            FROM link l
-            WHERE l.sourceBookId = @bookId
-              AND l.connectionTypeId IN ({0})
-            GROUP BY l.targetBookId, l.connectionTypeId
-            ORDER BY MIN(l.id)";
-
-        private static List<(int, int)> ReadStaticForward(SqliteConnection conn, int bookId, List<int> typeIds)
-        {
-            var rows = new List<(int, int)>();
-            if (typeIds.Count == 0) return rows;
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.CommandText = string.Format(StaticForwardSql, SeforimDbSqlStrings.InPlaceholders("c", typeIds.Count));
-                cmd.Parameters.AddWithValue("@bookId", bookId);
-                BindList(cmd, "c", typeIds);
-                using var r = cmd.ExecuteReader();
-                while (r.Read()) rows.Add((r.GetInt32(0), r.GetInt32(1)));
-            }
-
-            using var typeCmd = conn.CreateCommand();
-            typeCmd.CommandText = "SELECT id FROM connection_type WHERE name = 'COMMENTARY'";
-            if (typeCmd.ExecuteScalar() is not long commentaryTypeId) return rows;
-            using var catalogCmd = conn.CreateCommand();
-            catalogCmd.CommandText = SeforimDbSqlStrings.GetLinkedCatalogCommentaryBooks;
-            catalogCmd.Parameters.AddWithValue("@bookId", bookId);
-            using var cr = catalogCmd.ExecuteReader();
-            while (cr.Read()) rows.Add((cr.GetInt32(0), (int)commentaryTypeId));
-            return rows;
         }
     }
 }

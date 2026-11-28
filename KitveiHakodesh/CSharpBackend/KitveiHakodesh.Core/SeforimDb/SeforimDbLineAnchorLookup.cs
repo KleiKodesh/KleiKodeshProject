@@ -23,37 +23,22 @@ namespace KitveiHakodesh.Core.SeforimDb
             for (int i = 0; i < values.Count; i++)
                 needles[i] = $"data-overlay=\"{overlay}\" data-value=\"{values[i]}\"";
 
-            using var conn = Open();
-            using var codec = CodecFor(conn);
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetLinesInIndexRange(SchemaOf(conn));
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue("@from", fromIndex);
-            cmd.Parameters.AddWithValue("@to", toIndex);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            bool HasMarker(string content)
             {
-                string content = codec.DecodeColumnOrEmpty(r, 2);
-                if (content.IndexOf("data-overlay=", StringComparison.Ordinal) < 0) continue;
+                if (content.IndexOf("data-overlay=", StringComparison.Ordinal) < 0) return false;
                 foreach (var needle in needles)
-                    if (content.Contains(needle, StringComparison.Ordinal))
-                        return r.IsDBNull(1) ? 0 : r.GetInt32(1);
+                    if (content.Contains(needle, StringComparison.Ordinal)) return true;
+                return false;
             }
-            return -1;
+            return ReadFirstLineIndexWhere(bookId, fromIndex, toIndex, HasMarker) ?? -1;
         }
 
         /// <summary>The first lineIndex of bookId whose heRef ends with <paramref name="suffix"/>; -1 when none.</summary>
         public int FindLineByHeRefSuffix(int bookId, string suffix)
         {
             if (string.IsNullOrEmpty(suffix)) return -1;
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.FindLineByHeRefSuffix;
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue("@suffix", suffix);
             // substr is exact; LIKE would fold ASCII case and treat % / _ in the suffix as wildcards.
-            var found = cmd.ExecuteScalar();
-            return found is null or DBNull ? -1 : Convert.ToInt32(found);
+            return ReadLineIndexByHeRefSuffix(bookId, suffix) ?? -1;
         }
     }
 }

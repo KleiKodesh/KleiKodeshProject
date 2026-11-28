@@ -101,14 +101,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// database's own maxima. Call only when <c>line_note</c> exists.</summary>
         public static void EnsureRepresentable(DbConnection connection)
         {
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "SELECT (SELECT max(id) FROM line), (SELECT max(id) FROM book)," +
-                " (SELECT max(lineId) FROM line_note), (SELECT min(noteIndex) FROM line_note), (SELECT max(noteIndex) FROM line_note)";
-            using var r = command.ExecuteReader();
-            r.Read();
-            long? At(int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
-            EnsureRepresentable(At(0), At(1), At(2), At(3), At(4));
+            var m = SeforimDbQueries.ReadNoteIdMaxima(connection);
+            EnsureRepresentable(m.MaxLineId, m.MaxBookId, m.MaxNoteLineId, m.MinNoteIndex, m.MaxNoteIndex);
         }
     }
 

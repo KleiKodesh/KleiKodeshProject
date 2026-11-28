@@ -39,29 +39,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         public readonly record struct BookInput(int Id, int CategoryId, string Title, bool IsBaseBook, bool IsDependent);
 
         /// <summary>bookId → tree order (0-based), read from the database.</summary>
+        /// <remarks>The connection is only handed through to the reader (SeforimDbQueries.ReadTreeOrderInputs).</remarks>
         public static Dictionary<int, int> Load(SqliteConnection connection)
         {
-            bool hasOrderIndex = SeforimDbSchema.ColumnExists(connection, "category", "orderIndex");
-            bool hasIsBaseBook = SeforimDbSchema.ColumnExists(connection, "book", "isBaseBook");
-            bool hasDependenceType = SeforimDbSchema.ColumnExists(connection, "book", "dependenceType");
-
-            var categories = new List<CategoryInput>();
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(hasOrderIndex);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                    categories.Add(new CategoryInput(r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
-            }
-
-            var books = new List<BookInput>();
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(hasIsBaseBook, hasDependenceType);
-                using var r = cmd.ExecuteReader();
-                while (r.Read()) books.Add(ReadBookInput(r));
-            }
-
+            var (categories, books) = SeforimDbQueries.ReadTreeOrderInputs(connection);
             return Compute(categories, books);
         }
 
@@ -72,28 +53,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public static Dictionary<int, int> LoadMainWork(SqliteConnection connection)
         {
-            bool hasIsBaseBook = SeforimDbSchema.ColumnExists(connection, "book", "isBaseBook");
-            bool hasDependenceType = SeforimDbSchema.ColumnExists(connection, "book", "dependenceType");
             var tiers = new Dictionary<int, int>();
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(hasIsBaseBook, hasDependenceType);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                var book = ReadBookInput(r);
+            foreach (var book in SeforimDbQueries.ReadTreeOrderBookInputs(connection))
                 tiers[book.Id] = book.IsBaseBook ? 2 : book.IsDependent ? 0 : 1;
-            }
             return tiers;
         }
-
-        /// <summary>Reads a <see cref="SeforimDbSqlStrings.CatalogIndexBooks"/> row's tree-order
-        /// columns (id, categoryId, title, authors, isBaseBook, dependenceType).</summary>
-        public static BookInput ReadBookInput(SqliteDataReader r) => new(
-            r.GetInt32(0),
-            r.IsDBNull(1) ? 0 : r.GetInt32(1),
-            r.IsDBNull(2) ? "" : r.GetString(2),
-            IsBaseBook: !r.IsDBNull(4) && r.GetInt32(4) != 0,
-            IsDependent: !r.IsDBNull(5) && r.GetString(5).Trim().Length > 0);
 
         /// <summary>bookId → tree order (0-based). Both lists in the frontend's load order.</summary>
         public static Dictionary<int, int> Compute(List<CategoryInput> categories, List<BookInput> books)

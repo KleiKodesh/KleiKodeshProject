@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -21,15 +20,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         public CommentaryFilterGroupList GetCommentaryFilterGroups(int bookId)
         {
             EnsureBookTreeOrder();   // before the read: it may write to the library file
-            using var conn = Open();
-            var typeNames = ReadConnectionTypeNames(conn);
+            using var db = OpenReadSession();
+            var typeNames = db.ReadConnectionTypeNames();
             var typeIds = DependantTypeIds(typeNames);
             var result = new CommentaryFilterGroupList();
             if (typeIds.Count == 0) return result;
 
-            var forward = ReadStaticFilterBooks(conn, bookId, typeIds).Select(r => (r.TargetBookId, r.ConnectionTypeId)).ToList();
-            var reverse = ReadReverseBooks(conn, SchemaOf(conn), bookId, typeIds);
-            var groups = BuildStaticGroups(forward, reverse, typeNames, new CommentaryBookFacts(ids => ReadBookFactsData(conn, ids)));
+            var forward = db.ReadStaticFilterBooks(bookId, typeIds).Select(r => (r.TargetBookId, r.ConnectionTypeId)).ToList();
+            var reverse = db.ReadReverseBooks(bookId, typeIds);
+            var groups = BuildStaticGroups(forward, reverse, typeNames, new CommentaryBookFacts(ids => db.ReadBookFactsData(ids)));
 
             foreach (var g in groups)
             {
@@ -47,19 +46,6 @@ namespace KitveiHakodesh.Core.SeforimDb
                 });
             }
             return result;
-        }
-
-        /// <summary>GetReverseBooks' rows (same SQL, same order) on an open connection.</summary>
-        private static List<int> ReadReverseBooks(SqliteConnection conn, SeforimDbSchema schema, int bookId, List<int> typeIds)
-        {
-            var rows = new List<int>();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetReverseBooks(schema, typeIds.Count);
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            BindList(cmd, "c", typeIds);
-            using var r = cmd.ExecuteReader();
-            while (r.Read()) rows.Add(r.GetInt32(0));
-            return rows;
         }
     }
 }

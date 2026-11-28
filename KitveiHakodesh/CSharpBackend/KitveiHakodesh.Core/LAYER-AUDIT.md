@@ -2,17 +2,19 @@
 
 Clean examples: `SeforimDbCommentaryList.cs`, `SeforimDbCommentaryBookFacts.cs`, `SeforimDbBookInfo.cs`, `SeforimDbWordLinkPreview.cs`.
 
-- SQL text AND calls mixed with rules, whole file: `SeforimDbRelatedBookTarget.cs`,
-  `SeforimDbTocSectionLookup.cs`, `SeforimDbBaseTextLookup.cs`, `SeforimDbRelatedBooks.cs`
-  (3 texts + 2 readers), `SeforimDbBookProtectionTables.cs`, `SeforimDbContentFingerprint.cs`.
-- A few lines each: `SeforimDbCommentaryFilterGroups.cs` (ReadReverseBooks), `SeforimDbBookTreeOrder.cs`
-  (Load readers), `SeforimDbLineAnchorLookup.cs`, `SeforimDbSchema.cs`, `SeforimDbConnection.cs`
-  (probes, staleness), `SeforimDbNoteIds.cs`, `SeforimDbLineContentCodec.cs` (zstd_dict read),
-  `SeforimDbLineContentSql.cs` (SQL fragments belong in SqlStrings), `TalmudPdf/TalmudBavliPdfLocator.cs`
-  (use GetBookSummaries), `UserAnnotations/LibraryIdMap.cs` (reads seforim.db).
-- Thinking inside `SeforimDbQueries.cs`: catalog caches + `GetAllBooks` (tree order, protection,
-  cache), the per-book commentary-id cache, the Seifim merge in `GetAllTocEntries`, LIKE rules in
-  `GetTocTitlesForBooks`.
+Multi-step thinking (related-books click, TOC sections, base texts, library id map) holds a
+`SeforimDbQueries.ReadSession` (one open connection + its readers, in `SeforimDbQueries.cs`), never a connection.
+
+- Connection only handed THROUGH (no SQL, no reads) where outside callers own the connection:
+  `SeforimDbBookTreeOrder.Load/LoadMainWork(SqliteConnection)` (catalog indexer, FTS corpus, tests),
+  `SeforimDbSchema.ForDatabase/Probe/TableExists/ColumnExists(DbConnection)`,
+  `SeforimDbNoteIds.EnsureRepresentable(DbConnection)`, `SeforimDbLineContentCodec.Create(connection)`
+  (the codec also decodes reader columns by design). Goes away with the outside-`SeforimDb/` bullet below.
+- Two readers take a stop predicate from thinking, to keep their early stop (no full read):
+  `ReadFirstLineIndexWhere` (page-marker scan), `ReadSession.ReadFirstSeifStartAfter` (seif range end).
+- Still in `SeforimDbQueries.cs` (not part of the 2026-11-28 cleanup): per-instance schema-flag caches
+  (`_bookHasDependenceType`, `_lineHasCharCount`, `_linkHasTargetLineIndex`, ...) and the column/table checks
+  that pick a statement (`ReadAllCategories`, `ReadBookInfo`, `ReadBookTreeOrderState`, `ReadBookFactsData`).
 - Whole-catalog in memory: `SeforimDbBookByName.cs` (folded-title index), `GetAllCategories/GetAllBooks`.
 - Outside `SeforimDb/` but part of the wrapper: the FTS corpus reader `SeforimDbFullTextSearch/SeforimDbFtsCorpus.cs`
   and the catalog indexer's readers (the Lucene engines themselves are a separate library).

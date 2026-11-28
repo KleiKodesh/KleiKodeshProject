@@ -57,7 +57,7 @@ internal static class RelatedBooksEquivalence
             foreach (int id in ids)
             {
                 bool viaCore = db.GetAllTocEntries(id).Any(e => e.AltStructureId != null);
-                bool viaLookup = TocSectionLookup.LoadMergedSeifim(conn, id) != null;
+                bool viaLookup = TocSectionLookup.LoadMergedSeifim(SeforimDbQueries.ReadSession.Over(conn), id) != null;
                 if (viaCore) mergedCount++;
                 if (viaCore != viaLookup) { bad++; Console.WriteLine($"MERGE MISMATCH book {id}: core {viaCore} lookup {viaLookup}"); }
             }
