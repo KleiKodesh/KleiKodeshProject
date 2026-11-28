@@ -33,6 +33,7 @@
     "hintHeading": "Click a heading line to show commentaries for the whole section",
     "hintRange": "Ctrl+click a line to start selecting a range of lines",
     "loadFailed": "Failed to load commentaries - the book database may be missing or outdated",
+    "loading": "Loading commentaries",
     "nextCommentary": "Next commentary",
     "nextSection": "Next section",
     "noneForLine": "No commentaries for this line",

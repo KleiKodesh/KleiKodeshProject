@@ -983,6 +983,9 @@ function showSideMode(mode: PdfSideMode) {
   z-index: 5;
   pointer-events: none;
 }
+.pdf-reader-progress:dir(rtl) {
+  --slide-dir: -1; /* the bar runs from the right edge to the left */
+}
 .pdf-reader-progress-fill {
   height: 100%;
   width: 0;
@@ -995,7 +998,7 @@ function showSideMode(mode: PdfSideMode) {
   animation: pdf-reader-progress-slide 1.2s ease-in-out infinite;
 }
 @keyframes pdf-reader-progress-slide {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(340%); }
+  from { transform: translateX(calc(var(--slide-dir, 1) * -100%)); }
+  to { transform: translateX(calc(var(--slide-dir, 1) * 340%)); }
 }
 </style>

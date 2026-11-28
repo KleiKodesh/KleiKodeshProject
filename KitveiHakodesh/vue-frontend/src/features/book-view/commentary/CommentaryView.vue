@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ensureMultiBookCopyAllowed } from '../bookProtection'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useTimeoutFn, useEventListener } from '@vueuse/core'
+import { useEventListener } from '@vueuse/core'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -22,7 +22,7 @@ import CommentaryHeader from './CommentaryHeader.vue'
 import CommentaryHeaderNav from './CommentaryHeaderNav.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
-import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { CommentaryGroup, CommentaryLine } from './useCommentary'
 import { commentaryGroupKey } from './useCommentary'
 import type { CommentarySlot, PinnedCommentaryGroup } from '../bookViewTypes'
@@ -208,13 +208,13 @@ useZoomHandler({ zoom: _commentaryZoom, target: scrollerEl, keyboard: true })
 // on its way: the old list then stays on screen until the new one's first rows have
 // their text, and is swapped for it in the same scroller (see openList) - no blank.
 const shownGroups = shallowRef<CommentaryGroup[]>(props.groups)
-/** A new list (another line's) was asked for and has not been swapped in yet. */
-let isNewListPending = false
-watch(() => props.loading, (busy) => { if (busy) isNewListPending = true }, { flush: 'sync', immediate: true })
+/** A new list (another line's) was asked for and has not been swapped in yet: the panel is loading, though the old list is still shown. */
+const isNewListPending = ref(false)
+watch(() => props.loading, (busy) => { if (busy) isNewListPending.value = true }, { flush: 'sync', immediate: true })
 watch(() => props.groups, (groups) => {
   // No scroller yet: nothing to keep on screen. A filter or a pin change of the
   // list on screen (no new list pending) applies at once, as always.
-  if (!isNewListPending || !scrollerStart.value) shownGroups.value = groups
+  if (!isNewListPending.value || !scrollerStart.value) shownGroups.value = groups
 }, { flush: 'sync' })
 
 const visibleGroups = computed(() => shownGroups.value)
@@ -483,7 +483,7 @@ watch(isListReady, (ready) => {
   // to show (no commentary on the line, an error, no line): the old list goes.
   if (!props.loading && !props.groups.length) {
     openToken++
-    isNewListPending = false
+    isNewListPending.value = false
     shownGroups.value = props.groups
     scrollerStart.value = null
   }
@@ -509,7 +509,7 @@ async function openList() {
     : null
 
   if (!scrollerStart.value || !windowedScroller.value) {
-    isNewListPending = false
+    isNewListPending.value = false
     shownGroups.value = next
     lastShownAnchor = anchor
     scrollerStart.value = startRow(samePlace, props.pinnedGroup)
@@ -533,7 +533,7 @@ async function openList() {
     return
   }
 
-  isNewListPending = false
+  isNewListPending.value = false
   lastShownAnchor = anchor
   shownGroups.value = next
   isScrollerMoving = true
@@ -837,22 +837,8 @@ const activeTocPath = computed(() =>
     : undefined,
 )
 
-// Delayed loading spinner — the panel's original LoadingAnimation, mounted only
-// after loading has been in flight for a while. Fast (warm-cache) loads finish
-// inside the delay and never render or flash it, so it costs nothing on the
-// common path; only genuinely slow loads show the animation.
-const LOADING_SPINNER_DELAY_MS = 300
-const showLoadingSpinner = ref(false)
-const spinnerDelay = useTimeoutFn(
-  () => { showLoadingSpinner.value = true },
-  LOADING_SPINNER_DELAY_MS,
-  { immediate: false },
-)
-watch(() => props.loading, (busy) => {
-  spinnerDelay.stop()
-  showLoadingSpinner.value = false
-  if (busy) spinnerDelay.start()
-}, { immediate: true })
+/** Loading is shown by the thin bar at the top, over whatever is on screen: the old list stays until the new one swaps in. */
+const isBusy = computed(() => props.loading || isNewListPending.value)
 
 // ── Word-level links (hover preview + click-through) ─────────────────────────
 
@@ -997,9 +983,11 @@ const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewSc
           @open-book="(bookId, lineIndex) => emit('open-book', bookId, lineIndex)"
           @close="emit('close')"
         />
-        <div v-if="props.loading && !flatItems.length" class="state-overlay">
-          <LoadingAnimation v-if="showLoadingSpinner" />
+        <!-- Zero height, directly under the header bar: the loading bar lies along its lower edge. -->
+        <div class="progress-anchor">
+          <TopProgressBar v-if="isBusy" :label="$t('bookView.commentary.loading')" />
         </div>
+        <div v-if="props.loading && !flatItems.length" class="state-overlay" />
         <div v-else-if="!flatItems.length" class="state-overlay">
           <div class="hint-container">
             <div class="hint-title">{{
@@ -1101,6 +1089,11 @@ const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewSc
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.progress-anchor {
+  position: relative;
+  flex-shrink: 0;
+  height: 0;
 }
 .sticky-nav {
   flex-shrink: 0;
