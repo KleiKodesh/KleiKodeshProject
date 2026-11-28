@@ -54,6 +54,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 _booksCache = null;
                 _catalogCommentaryBookIdsByBook.Clear();
             }
+            ForgetHiddenShelf();
         }
 
         public List<CategoryRow> GetAllCategories()
@@ -1345,6 +1346,36 @@ namespace KitveiHakodesh.Core.SeforimDb
                 while (r.Read()) bookIds.Add(r.GetInt32(0));
             }
             return (folders, bookIds);
+        }
+
+        /// <summary>Raw rows of every top-level category (id, title).</summary>
+        internal List<(int Id, string Title)> ReadTopLevelCategories()
+        {
+            var list = new List<(int, string)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetTopLevelCategories;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)));
+            return list;
+        }
+
+        /// <summary>Raw ids of every book anywhere under the given categories.</summary>
+        internal List<int> ReadBookIdsUnderCategories(List<int> categoryIds)
+        {
+            var list = new List<int>();
+            if (categoryIds.Count == 0) return list;
+            using var conn = Open();
+            foreach (var part in categoryIds.Distinct().Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookIdsUnderCategories(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) list.Add(r.GetInt32(0));
+            }
+            return list;
         }
 
         /// <summary>Raw category chains (ids, root first) of the given books; a book without a

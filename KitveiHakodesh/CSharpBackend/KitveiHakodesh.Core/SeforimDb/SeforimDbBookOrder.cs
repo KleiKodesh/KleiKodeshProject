@@ -15,7 +15,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// Hebrew letters that is alphabetical order.</summary>
         public List<int> OrderBooks(List<int> bookIds, string order)
         {
-            var ids = (bookIds ?? new List<int>()).Distinct().ToList();
+            var ids = WithoutHiddenBooks((bookIds ?? new List<int>()).Distinct());   // the hidden shelf is never listed
             if (ids.Count < 2) return ids;
 
             var summaries = new Dictionary<int, BookSummaryRow>();

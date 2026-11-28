@@ -27,7 +27,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<int> FilterBooksBySelection(List<int> bookIds, List<BookSelectionRule> rules)
         {
             if (bookIds is null || bookIds.Count == 0) return new List<int>();
-            if (rules is null || rules.Count == 0) return bookIds.ToList();
+            bookIds = WithoutHiddenBooks(bookIds);   // the hidden shelf is never selected
+            if (rules is null || rules.Count == 0) return bookIds;
             var chains = GetBookCategoryChains(bookIds).ToDictionary(c => c.BookId, c => c.CategoryIds);
             var bookRules = new Dictionary<int, bool>();
             var categoryRules = new Dictionary<int, bool>();

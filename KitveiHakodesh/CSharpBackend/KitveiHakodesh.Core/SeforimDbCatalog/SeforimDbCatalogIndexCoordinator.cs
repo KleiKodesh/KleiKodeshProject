@@ -115,7 +115,8 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         public SeforimDbCatalogIndexCoordinator(
             Func<string?> resolveDatabasePath,
             string indexPath,
-            Action<CatalogIndexLogLevel, string, Exception?> log)
+            Action<CatalogIndexLogLevel, string, Exception?> log,
+            Func<IReadOnlyCollection<int>>? hiddenCategoryIds = null)
         {
             if (resolveDatabasePath == null) throw new ArgumentNullException(nameof(resolveDatabasePath));
             if (string.IsNullOrWhiteSpace(indexPath))
@@ -125,6 +126,18 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             _resolveDatabasePath = resolveDatabasePath;
             _indexPath = indexPath;
             _log = log;
+            _hiddenCategoryIds = hiddenCategoryIds;
+        }
+
+        /// <summary>The hidden shelf's category ids (SeforimDbQueries.GetHiddenCategoryIds): every
+        /// search leaves their books out. Null = nothing hidden.</summary>
+        private readonly Func<IReadOnlyCollection<int>>? _hiddenCategoryIds;
+
+        /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
+        private IReadOnlyCollection<int>? HiddenCategoryIds()
+        {
+            try { return _hiddenCategoryIds?.Invoke(); }
+            catch (Exception) { return null; }
         }
 
         public bool IsReady => _isReady;
@@ -702,7 +715,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             {
                 // A reset racing in here disposes this index, which is the
                 // ObjectDisposedException the catch below turns into Superseded.
-                result.Results = index.Search(query, categoryIds, cts.Token);
+                result.Results = index.Search(query, categoryIds, HiddenCategoryIds(), cts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -752,7 +765,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             if (string.IsNullOrWhiteSpace(query)) return result;
             try
             {
-                result.BookIds = index.SearchTitles(query).ToArray();
+                result.BookIds = index.SearchTitles(query, HiddenCategoryIds()).ToArray();
             }
             catch (Exception ex) when (ex is ObjectDisposedException
                                           or DirectoryNotFoundException

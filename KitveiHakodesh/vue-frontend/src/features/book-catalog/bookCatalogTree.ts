@@ -81,10 +81,12 @@ export function buildTree(categories: CategoryRow[], books: BookRow[]): Category
  * own about/credits material rather than seforim, so it is noise in a shelf the
  * user is browsing for a book.
  *
- * Hidden from BROWSING only — see `withoutHiddenCategories`. The full tree still
- * reaches everything: catalog search, the full-text-search filter tree and the
- * book-view word links all read the unfiltered store, so a book in here stays
- * findable and stays openable by a link that already points at it.
+ * NEVER shown anywhere — neither the folder nor any book under it. Core owns the rule
+ * (SeforimDbHiddenShelf.cs) and filters browsing, catalog/title search, full-text
+ * search and book lists; this copy only keeps the shelf out of the booksDataStore
+ * tree, which is built from Core's raw getAllCategories/getAllBooks. A link that
+ * already points at one of its books still opens it (direct opens by id are not
+ * filtered).
  */
 const HIDDEN_ROOT_CATEGORY_PREFIX = 'אודות'
 

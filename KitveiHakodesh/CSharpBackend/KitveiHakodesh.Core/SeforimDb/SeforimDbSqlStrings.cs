@@ -792,6 +792,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE {(isRoot ? "c.parentId IS NULL" : "c.parentId = @categoryId")}
             ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}c.id";
 
+        /// <summary>Every top-level category (id, title).</summary>
+        public const string GetTopLevelCategories = @"
+            SELECT id, title FROM category WHERE parentId IS NULL";
+
+        /// <summary>The ids of every book anywhere under the given categories (category_closure).</summary>
+        public static string GetBookIdsUnderCategories(int count) => $@"
+            SELECT DISTINCT b.id
+            FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
+            WHERE cc.ancestorId IN ({InPlaceholders("p", count)})";
+
         /// <summary>The ids of the books filed directly in a category, in book order.</summary>
         public const string GetCategoryBookIds = @"
             SELECT id FROM book WHERE categoryId = @categoryId ORDER BY orderIndex, id";

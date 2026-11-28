@@ -6,7 +6,6 @@ import type { UserSpaceRoot } from '@/stores/userSpaceStore'
 import { userSpaceSearch, type UserSpaceSearchHit, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { SearchFsItem } from '@/features/book-catalog/useBookCatalogSearch'
-import { withoutHiddenCategories } from '@/features/book-catalog/bookCatalogTree'
 
 /** Poll interval while the catalog index is still building - same as the catalog search. */
 const INDEX_NOT_READY_RETRY_MS = 1200
@@ -31,7 +30,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
   // every catalog book sits under one of them.
   const searchRoots = computed((): UserSpaceSearchRoot[] =>
     roots.value.flatMap((r): UserSpaceSearchRoot[] => {
-      if (r.kind === 'catalogAll') return withoutHiddenCategories(store.ROOT.children).map((c) => ({ categoryId: c.id }))
+      if (r.kind === 'catalogAll') return store.ROOT.children.map((c) => ({ categoryId: c.id }))
       return [r.kind === 'catalog' ? { categoryId: r.categoryId } : { folder: r.path }]
     }),
   )

@@ -7,6 +7,7 @@ import {
   assignFullPaths,
   assignSubtreeBookIds,
   findCategoryMeta,
+  withoutHiddenCategories,
 } from '../features/book-catalog/bookCatalogTree'
 import type { CategoryNode } from '../features/book-catalog/bookCatalogTree'
 import type { CategoryRow, BookRow } from '@/webview-host/queries.types'
@@ -49,7 +50,9 @@ export const useBooksDataStore = defineStore('booksData', () => {
           if (!categories.length && !books.length) throw e
         }
 
-        const children = buildTree(categories, books)
+        // The hidden shelf and its books never enter the store: every view reading it
+        // (user space, address bar, add-in data API, search titles) is clean by construction.
+        const children = withoutHiddenCategories(buildTree(categories, books))
         assignSubtreeBookIds(children)
         const orderedBooks = assignFullPaths(children)
 

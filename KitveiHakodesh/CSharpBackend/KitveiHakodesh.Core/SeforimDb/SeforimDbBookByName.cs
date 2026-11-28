@@ -30,18 +30,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<int> FindBooksByName(List<List<BookNameQuery>> groups)
         {
             var index = FoldedTitleIndex();
+            var hidden = GetHiddenBookIds();   // the hidden shelf is never a match
             var result = new List<int>(groups.Count);
             foreach (var names in groups)
             {
                 int found = 0;
                 foreach (var name in names)
-                    if ((found = PickBook(index, name)) != 0) break;
+                    if ((found = PickBook(index, name, hidden)) != 0) break;
                 result.Add(found);
             }
             return result;
         }
 
-        private static int PickBook(Dictionary<string, List<NamedBook>> index, BookNameQuery name)
+        private static int PickBook(Dictionary<string, List<NamedBook>> index, BookNameQuery name, IReadOnlySet<int> hidden)
         {
             if (!index.TryGetValue(FoldTitle(name.Title), out var candidates)) return 0;
             string[] section = string.IsNullOrEmpty(name.Section) ? [] : FoldPath(name.Section);
@@ -49,6 +50,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             int bestId = 0, bestRank = int.MaxValue;
             foreach (var book in candidates)
             {
+                if (hidden.Contains(book.Id)) continue;
                 bool inSection = true;
                 for (int i = 0; i < section.Length && inSection; i++)
                     inSection = i < book.PathSegments.Length && book.PathSegments[i] == section[i];

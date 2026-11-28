@@ -84,6 +84,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// dropped when the file's size or last-write changes, so the next query probes the
         /// new file. A stat per open: microseconds. SeforimDbSchema keys its own cache the same way.
         /// </summary>
+        /// <summary>The same stat check Open() makes, for caches served without opening (the
+        /// hidden shelf): a changed file drops them first.</summary>
+        private void ForgetIfLibraryFileChanged()
+        {
+            if (string.IsNullOrWhiteSpace(_databasePath)) return;
+            var file = new FileInfo(_databasePath!);
+            if (file.Exists) ForgetShapeIfFileChanged(file);
+        }
+
         private void ForgetShapeIfFileChanged(FileInfo file)
         {
             var stamp = (file.Length, file.LastWriteTimeUtc.Ticks);

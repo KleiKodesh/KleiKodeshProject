@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useBooksDataStore } from '@/stores/booksDataStore'
 import { useUserSpaceStore, userSpaceRootKey, type UserSpaceRoot } from '@/stores/userSpaceStore'
-import { findCategoryChain, withoutHiddenCategories, type CategoryNode } from '@/features/book-catalog/bookCatalogTree'
+import { findCategoryChain, type CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import type { FsItem } from '@/features/book-catalog/useBookCatalog'
 import { listLocalFolder } from '@/webview-host/bridge'
 
@@ -126,7 +126,7 @@ export function useUserSpace() {
     }
     // The catalog's own shelves, as the catalog page browses them (hidden ones left out).
     if (root.kind === 'catalogAll')
-      return { ...CATALOG_ROOT.value, id: WHOLE_CATALOG_ID, title: root.title, level: 0, children: withoutHiddenCategories(CATALOG_ROOT.value.children) }
+      return { ...CATALOG_ROOT.value, id: WHOLE_CATALOG_ID, title: root.title, level: 0, children: CATALOG_ROOT.value.children }
     const chain = findCategoryChain(CATALOG_ROOT.value, root.categoryId)
     // A category the current database no longer has stays listed (empty) so it can be removed.
     return chain?.[chain.length - 1] ?? { id: root.categoryId, parentId: null, title: root.title, level: 0, children: [], books: [] }

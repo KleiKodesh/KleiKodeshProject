@@ -21,7 +21,7 @@ public sealed class CatalogTocSearchService
     private readonly ILogger<CatalogTocSearchService> _logger;
     private readonly CatalogIndexCoordinator _coordinator;
 
-    public CatalogTocSearchService(ILogger<CatalogTocSearchService> logger)
+    public CatalogTocSearchService(ILogger<CatalogTocSearchService> logger, SeforimDbService seforimDb)
     {
         _logger = logger;
 
@@ -41,7 +41,9 @@ public sealed class CatalogTocSearchService
                     case CatalogIndexLogLevel.Warning: logger.LogWarning(ex, "{Message}", message); break;
                     default: logger.LogInformation("{Message}", message); break;
                 }
-            });
+            },
+            // The hidden shelf never shows in any search (Core's one rule).
+            hiddenCategoryIds: () => seforimDb.Queries.GetHiddenCategoryIdsOrEmpty());
     }
 
     private static string ResolveIndexPath()

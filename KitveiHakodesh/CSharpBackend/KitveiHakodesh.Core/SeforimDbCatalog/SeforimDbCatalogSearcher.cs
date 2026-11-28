@@ -178,6 +178,13 @@ public sealed partial class SeforimDbCatalogIndex
     /// an empty set matches nothing. Scoped hits carry
     /// <see cref="CatalogTocHit.CategoryAncestors"/>.</summary>
     public List<CatalogTocHit> Search(string query, IReadOnlyCollection<int>? categoryIds, CancellationToken ct = default)
+        => Search(query, categoryIds, null, ct);
+
+    /// <summary>The scoped search, also leaving out every book under one of
+    /// <paramref name="excludedCategoryIds"/> (the hidden shelf, SeforimDbHiddenShelf.cs): a
+    /// query-time MUST_NOT on the category ancestors, no index change.</summary>
+    public List<CatalogTocHit> Search(string query, IReadOnlyCollection<int>? categoryIds,
+        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
     {
         if (categoryIds is { Count: 0 }) return [];
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -192,7 +199,7 @@ public sealed partial class SeforimDbCatalogIndex
         }
         try
         {
-            return SearchOnSearcher(searcher, new VariantLookup(searcher.IndexReader), tokens, query, CategoryFilter(categoryIds), ct);
+            return SearchOnSearcher(searcher, new VariantLookup(searcher.IndexReader), tokens, query, CategoryFilter(categoryIds), CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct);
         }
         finally
         {
@@ -218,7 +225,7 @@ public sealed partial class SeforimDbCatalogIndex
 
     private List<CatalogTocHit> SearchOnSearcher(
         IndexSearcher searcher, VariantLookup variants,
-        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, CancellationToken ct)
+        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, Query? exclude, CancellationToken ct)
     {
         // The query-side word sets every key is measured against, decided once per search.
         var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
@@ -243,10 +250,10 @@ public sealed partial class SeforimDbCatalogIndex
         // variant/fuzzy-only ones. To tag each hit, run the strict literal query (no
         // variants, no fuzzy) into a doc-ID set; a hit is literal iff it is in that set.
         var litCollector = new DocIdSetCollector(ct, searcher.IndexReader.MaxDoc);
-        searcher.Search(Scoped(BuildQuery(tokens, fuzzy: false, variants: null), scope), litCollector);
+        searcher.Search(Scoped(BuildQuery(tokens, fuzzy: false, variants: null), scope, exclude), litCollector);
         FixedBitSet? literalDocIds = litCollector.Ids;
 
-        var pass = new PassInputs(tokens, variants, literalDocIds, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope);
+        var pass = new PassInputs(tokens, variants, literalDocIds, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
 
         // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
         var hits = RunPass(searcher, pass, fuzzy: false, ct);
@@ -282,7 +289,7 @@ public sealed partial class SeforimDbCatalogIndex
     private sealed record PassInputs(
         List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, FixedBitSet? LiteralDocIds,
         Dictionary<int, CoveredTitle> CoveredTitles, HashSet<string> QueryWords, Dictionary<string, int> QueryCounts,
-        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, Query? Scope);
+        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, Query? Scope, Query? Exclude);
 
     /// <summary>
     /// One search pass: run the query (optionally fuzzy) through <see cref="RankCollector"/>,
@@ -299,7 +306,7 @@ public sealed partial class SeforimDbCatalogIndex
     {
         var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralDocIds, pass.CoveredTitles,
             pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
-        searcher.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope), collector);
+        searcher.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector);
         var entries = collector.Entries;
         if (entries.Count == 0) return [];
 
@@ -469,7 +476,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>The any-of category clause for a scoped search; null when unscoped.
     /// <see cref="CoveredTitles"/> stays unscoped on purpose: it only marks books the query
     /// names, and a book outside the scope never reaches the collector to be marked.</summary>
-    private static Query? CategoryFilter(IReadOnlyCollection<int>? categoryIds)
+    internal static Query? CategoryFilter(IReadOnlyCollection<int>? categoryIds)
     {
         if (categoryIds is null) return null;
         var anyOf = new BooleanQuery();
@@ -478,12 +485,15 @@ public sealed partial class SeforimDbCatalogIndex
         return anyOf;
     }
 
-    /// <summary>The words query AND the scope: the scope is a MUST that only filters — scores
-    /// are ignored by every collector here anyway.</summary>
-    private static Query Scoped(BooleanQuery query, Query? scope)
+    /// <summary>The words query AND the scope, minus the excluded categories: the scope is a
+    /// MUST and the exclusion a MUST_NOT that only filter — scores are ignored by every
+    /// collector here anyway.</summary>
+    internal static Query Scoped(Query query, Query? scope, Query? exclude = null)
     {
-        if (scope is null) return query;
-        var scoped = new BooleanQuery { { query, Occur.MUST }, { scope, Occur.MUST } };
+        if (scope is null && exclude is null) return query;
+        var scoped = new BooleanQuery { { query, Occur.MUST } };
+        if (scope is not null) scoped.Add(scope, Occur.MUST);
+        if (exclude is not null) scoped.Add(exclude, Occur.MUST_NOT);
         return scoped;
     }
 

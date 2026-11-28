@@ -28,8 +28,13 @@ public sealed partial class SeforimDbCatalogIndex
 
     /// <summary>Book ids in rank order; empty when nothing matched or no reader is open.
     /// Uncapped.</summary>
-    public List<int> SearchTitles(string query, CancellationToken ct = default)
+    public List<int> SearchTitles(string query, CancellationToken ct = default) => SearchTitles(query, null, ct);
+
+    /// <summary><see cref="SearchTitles(string, CancellationToken)"/> leaving out every book under
+    /// one of <paramref name="excludedCategoryIds"/> (the hidden shelf): a query-time MUST_NOT.</summary>
+    public List<int> SearchTitles(string query, IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
     {
+        var exclude = CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null);
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
         if (tokens.Count == 0) return [];
         if (!TryAcquireSearcher(out var shared))
@@ -52,7 +57,7 @@ public sealed partial class SeforimDbCatalogIndex
             // A partial last word that is also an abbreviation key "matches exactly" through its
             // expansion; that must not hide the books the word is the start of ("vayikr").
             bool lastIsKey = !tokens[^1].IsPlain && tokens[^1].PreferLiteral;
-            if (lastPrefix != null && (lastIsKey || !AnyMatch(searcher, matched)))
+            if (lastPrefix != null && (lastIsKey || !AnyMatch(searcher, Scoped(matched, null, exclude))))
             {
                 matched = BuildTitleQuery(tokens, variants, lastPrefix);
                 lastIsPrefixOnly = true;
@@ -72,7 +77,7 @@ public sealed partial class SeforimDbCatalogIndex
 
             var words = new List<string>();
             foreach (var t in tokens) words.AddRange(t.RankingWords);
-            return RankedBookIds(searcher, RankedTitleQuery(matched, words, lastIsPrefixOnly && tokens.Count == 1 ? query.Trim() : null), ct);
+            return RankedBookIds(searcher, RankedTitleQuery(Scoped(matched, null, exclude), words, lastIsPrefixOnly && tokens.Count == 1 ? query.Trim() : null), ct);
         }
         finally
         {

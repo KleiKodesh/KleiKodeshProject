@@ -15,7 +15,7 @@ public sealed class FullTextSearchService
 {
     private readonly SeforimDbFtsIndexCoordinator _coordinator;
 
-    public FullTextSearchService(ILogger<FullTextSearchService> logger, SearchExpansionService expansion)
+    public FullTextSearchService(ILogger<FullTextSearchService> logger, SearchExpansionService expansion, SeforimDbService seforimDb)
     {
         string? envIndexPath = Environment.GetEnvironmentVariable("FTS_INDEX_PATH");
         bool external = !string.IsNullOrWhiteSpace(envIndexPath);
@@ -33,7 +33,9 @@ public sealed class FullTextSearchService
                     default: logger.LogInformation(ex, "{Message}", message); break;
                 }
             },
-            relatedFormExpander: expansion.Expander);
+            relatedFormExpander: expansion.Expander,
+            // The hidden shelf never shows in search (Core's one rule).
+            hiddenBookIds: () => seforimDb.Queries.GetHiddenBookIdsOrEmpty());
     }
 
     /// <summary>The Core coordinator, for the DB change watcher's rebuild policy.</summary>

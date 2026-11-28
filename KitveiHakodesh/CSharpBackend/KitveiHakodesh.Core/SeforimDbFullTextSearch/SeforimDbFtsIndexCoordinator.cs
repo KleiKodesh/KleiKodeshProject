@@ -42,6 +42,16 @@ public sealed class SeforimDbFtsIndexCoordinator
     private readonly Action<FtsIndexLogLevel, string, Exception?> _log;
     /// <summary>The related-form query rewrite ('+' inflections, '=' synonyms). Null = queries pass through.</summary>
     private readonly SeforimDbFtsRelatedFormExpander? _expander;
+    /// <summary>The hidden shelf's books (SeforimDbQueries.GetHiddenBookIds): their hits, and
+    /// their notes' hits, are dropped from every search. Null = nothing hidden.</summary>
+    private readonly Func<IReadOnlySet<int>>? _hiddenBookIds;
+
+    /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
+    private IReadOnlySet<int>? HiddenBookIds()
+    {
+        try { return _hiddenBookIds?.Invoke(); }
+        catch (Exception) { return null; }
+    }
 
     /// <param name="databasePath">The seforim DB to index and search; null when none was found.</param>
     /// <param name="indexPath">Where the index lives.</param>
@@ -53,9 +63,11 @@ public sealed class SeforimDbFtsIndexCoordinator
     public SeforimDbFtsIndexCoordinator(
         string? databasePath, string indexPath, bool indexIsExternal,
         Action<FtsIndexLogLevel, string, Exception?> log,
-        SeforimDbFtsRelatedFormExpander? relatedFormExpander = null)
+        SeforimDbFtsRelatedFormExpander? relatedFormExpander = null,
+        Func<IReadOnlySet<int>>? hiddenBookIds = null)
     {
         _expander = relatedFormExpander;
+        _hiddenBookIds = hiddenBookIds;
         _dbPath = databasePath;
         _indexPath = indexPath;
         _external = indexIsExternal;
@@ -747,7 +759,7 @@ public sealed class SeforimDbFtsIndexCoordinator
             var unreadable = new SeforimDbFtsUnreadableRows();
             foreach (var batch in Searcher.SearchInBatches(
                          GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, unreadable: unreadable,
-                         matchMode: matchMode))
+                         matchMode: matchMode, hiddenBookIds: HiddenBookIds()))
             {
                 result.Results.AddRange(batch.Hits);
                 result.SnippetTexts.AddRange(batch.SnippetTexts);
@@ -986,7 +998,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         var terms = new FtsTermTable();
         foreach (var batch in Searcher.SearchInBatches(
                      GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, onStage, afterPosition, unreadable,
-                     matchMode))
+                     matchMode, HiddenBookIds()))
         {
             await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
         }

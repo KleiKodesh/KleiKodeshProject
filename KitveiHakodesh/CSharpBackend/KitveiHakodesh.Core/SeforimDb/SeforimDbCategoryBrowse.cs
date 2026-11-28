@@ -8,9 +8,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const int OrphanCategoryId = -999999;
 
         // Escapes keep this source ASCII.
-        /// <summary>Top-level shelf that is the collection's own about/credits material, not seforim:
-        /// hidden from browsing (first word of the title).</summary>
-        private const string HiddenRootFirstWord = "\u05D0\u05D5\u05D3\u05D5\u05EA";
         private const string OrphanFolderTitle = "\u05E1\u05E4\u05E8\u05D9\u05DD \u05E0\u05D5\u05E1\u05E4\u05D9\u05DD";
 
         /// <summary>One folder's contents. categoryId null = the top level (minus the hidden shelf,
@@ -22,12 +19,12 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             var (folders, bookIds) = ReadCategoryContents(categoryId, orphans: false);
             var contents = new CategoryContents();
+            // The hidden shelf (SeforimDbHiddenShelf.cs) is a top-level folder; deeper folders can't be it.
+            var hiddenCategories = categoryId == null ? GetHiddenCategoryIds() : null;
             foreach (var f in folders)
-            {
-                bool hidden = categoryId == null
-                    && f.Title.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == HiddenRootFirstWord;
-                if (!hidden) contents.Folders.Add(f);
-            }
+                if (hiddenCategories == null || !hiddenCategories.Contains(f.Id)) contents.Folders.Add(f);
+            if (categoryId != null && GetHiddenCategoryIds().Contains(categoryId.Value))
+                return new CategoryContents();
             if (categoryId == null)
             {
                 // At the top level the book ids read are the orphans'.

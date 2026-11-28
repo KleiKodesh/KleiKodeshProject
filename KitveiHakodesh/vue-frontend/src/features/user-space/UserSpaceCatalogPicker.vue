@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useEventListener } from '@vueuse/core'
 import { IconArrowRight20Regular, IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import { useBooksDataStore } from '@/stores/booksDataStore'
-import { withoutHiddenCategories, type CategoryNode } from '@/features/book-catalog/bookCatalogTree'
+import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 
 const hostWindow = useHostWindow()
 
@@ -14,10 +14,7 @@ const hostWindow = useHostWindow()
 const emit = defineEmits<{ pick: [CategoryNode]; pickAll: []; cancel: [] }>()
 
 const { ROOT } = storeToRefs(useBooksDataStore())
-const browseRoot = computed<CategoryNode>(() => ({
-  ...ROOT.value,
-  children: withoutHiddenCategories(ROOT.value.children),
-}))
+const browseRoot = computed<CategoryNode>(() => ROOT.value)
 
 /** The folders entered so far, below the root. */
 const trail = shallowRef<CategoryNode[]>([])

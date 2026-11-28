@@ -111,8 +111,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             Action<string>? onStage = null,
             long afterPosition = 0,
             SeforimDbFtsUnreadableRows? unreadable = null,
-            SnippetMatchMode matchMode = SnippetMatchMode.BestWindow)
+            SnippetMatchMode matchMode = SnippetMatchMode.BestWindow,
+            IReadOnlySet<int>? hiddenBookIds = null)
         {
+            if (hiddenBookIds is { Count: 0 }) hiddenBookIds = null;
             if (engine == null) throw new ArgumentNullException(nameof(engine));
             if (terms == null) throw new ArgumentNullException(nameof(terms));
             var index = engine.Index;
@@ -153,7 +155,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
                     SeforimDbFtsHitBatch built;
                     using (unreadable.Enter())
-                        built = BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode);
+                        built = BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds);
                     built.UnreadableLineIds = unreadable.TakeNew();
                     batch.Clear();
                     batchIndex++;
@@ -166,7 +168,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     SeforimDbFtsHitBatch built;
                     using (unreadable.Enter())
                         built = batch.Count > 0
-                            ? BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode)
+                            ? BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds)
                             : new SeforimDbFtsHitBatch(new List<FtsHit>(), new List<FtsSnippetText>());
                     built.UnreadableLineIds = unreadable.TakeNew();
                     if (built.Hits.Count > 0 || built.UnreadableLineIds.Count > 0) yield return built;
@@ -200,7 +202,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             int seedSnippetTextHitCount,
             CancellationToken cancellationToken,
             Action<string>? onStage = null,
-            SnippetMatchMode matchMode = SnippetMatchMode.BestWindow)
+            SnippetMatchMode matchMode = SnippetMatchMode.BestWindow,
+            IReadOnlySet<int>? hiddenBookIds = null)
         {
             onStage?.Invoke("snippets");   // before Parallel.For: never call onStage from a worker
             var built = new FtsHit?[results.Count];
@@ -213,6 +216,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
             onStage?.Invoke("enrich");
             FetchPassingBookIds(corpus, results, built);
+            // The hidden shelf (SeforimDbHiddenShelf.cs): a hit in one of its books, or in the
+            // notes of one, is dropped here, before anything is counted, seeded or sent.
+            if (hiddenBookIds != null)
+                for (int i = 0; i < built.Length; i++)
+                    if (built[i] is { } h && hiddenBookIds.Contains((int)h.SourceBookId)) built[i] = null;
 
             var passing = new List<FtsHit>(results.Count);
             var seeded = new List<int>();   // indexes into results of the hits to seed
