@@ -172,7 +172,8 @@ namespace OfficePaneChrome
             var side = CreateSidePane(from?.Window ?? Window());
             if (side == null) return;
             _current = side;
-            var entry = Ribbon?.Entries().FirstOrDefault(p => p.Id == from?.ActiveId) ?? Ribbon?.Entries().FirstOrDefault(p => !p.IsAction);
+            var entries = Ribbon?.Entries(withIcons: false);
+            var entry = entries?.FirstOrDefault(p => p.Id == from?.ActiveId) ?? entries?.FirstOrDefault(p => !p.IsAction);
             if (entry != null) OpenInto(side, entry);     // the ribbon's own onAction -> ShowView into the new side pane
             else Reveal(side);
         }
@@ -326,7 +327,7 @@ namespace OfficePaneChrome
                 var e = entry;
                 rows.Add(new PaneMenu.Row
                 {
-                    Text = e.Title, Image = e.Icon, Current = e.Id == side.ActiveId, Tip = e.Tip, SuperTip = e.SuperTip,
+                    Text = e.Title, Image = e.Icon, DisposeImage = e.OwnsIcon, Current = e.Id == side.ActiveId, Tip = e.Tip, SuperTip = e.SuperTip,
                     Click = () => { if (e.Id == side.ActiveId || side.Closing) return; _current = side; OpenInto(side, e); },
                 });
             }

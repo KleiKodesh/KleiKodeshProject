@@ -20,6 +20,8 @@ namespace OfficePaneChrome
             public string Text; public Image Image; public char Glyph; public bool Current; public Action Click;
             /// <summary>Tooltip title (default: the text) and description, as the ribbon's screentip / supertip.</summary>
             public string Tip, SuperTip;
+            /// <summary>The menu disposes <see cref="Image"/> when it closes (an image made fresh for this menu).</summary>
+            public bool DisposeImage;
             public static Row Separator => new Row();
             internal bool IsSeparator => Text == null;
         }
@@ -120,6 +122,7 @@ namespace OfficePaneChrome
             menu.Closed += (s, e) =>
             {
                 tip?.Dispose();
+                foreach (var row in rows) if (row.DisposeImage) row.Image?.Dispose();
                 try { closed?.Invoke(); } catch { }
                 menu.BeginInvoke((Action)menu.Dispose);
             };

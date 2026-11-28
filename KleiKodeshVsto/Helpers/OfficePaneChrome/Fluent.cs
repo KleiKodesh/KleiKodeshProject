@@ -33,18 +33,23 @@ namespace OfficePaneChrome
         /// <summary>Draws an icon-font glyph centred in <paramref name="r"/>.</summary>
         public static void Glyph(Graphics g, char glyph, Rectangle r, Color color, float px)
         {
-            using (var f = new Font(IconFont, px, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, glyph.ToString(), f, r, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, glyph.ToString(), IconFontAt(px), r, color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
         // ---- the selector: icon + title + chevron, reading from the right in RTL ----
 
         static int Px(double logical, float scale) => (int)Math.Round(logical * scale);
 
+        // Fonts by pixel size, made once: paints and layouts run on every hover and resize (a few sizes per DPI).
+        static readonly System.Collections.Generic.Dictionary<float, Font> IconFonts = new System.Collections.Generic.Dictionary<float, Font>();
+        static readonly System.Collections.Generic.Dictionary<float, Font> TitleFonts = new System.Collections.Generic.Dictionary<float, Font>();
+        static Font IconFontAt(float px) => IconFonts.TryGetValue(px, out var f) ? f : (IconFonts[px] = new Font(IconFont, px, GraphicsUnit.Pixel));
+        static Font TitleFontAt(float px) => TitleFonts.TryGetValue(px, out var f) ? f : (TitleFonts[px] = new Font("Segoe UI", px, GraphicsUnit.Pixel));
+
         /// <summary>Width the selector needs, so it hugs its content.</summary>
         public static int SelectorWidth(string title, Image icon, float scale)
         {
-            using (var f = new Font("Segoe UI", (float)Math.Round(14.5 * scale), GraphicsUnit.Pixel))
+            var f = TitleFontAt((float)Math.Round(14.5 * scale));
                 return Px(8, scale) * 2 + (icon != null ? Px(18, scale) + Px(6, scale) : 0) + TextRenderer.MeasureText(title ?? "", f).Width + Px(6, scale) + Px(12, scale);
         }
 
@@ -59,7 +64,7 @@ namespace OfficePaneChrome
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(icon, new Rectangle(Next(iconSize), line - iconSize / 2, iconSize, iconSize));
             }
-            using (var f = new Font("Segoe UI", (float)Math.Round(14.5 * scale), GraphicsUnit.Pixel))
+            var f = TitleFontAt((float)Math.Round(14.5 * scale));
             {
                 int room = Math.Max(0, (rtl ? x - r.Left : r.Right - x) - pad - chev - gap);
                 int tw = Math.Min(room, TextRenderer.MeasureText(title ?? "", f).Width);

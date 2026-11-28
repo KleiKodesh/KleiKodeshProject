@@ -44,6 +44,7 @@ namespace OfficePaneChrome
         readonly Native.SubclassProc _proc;
         IntPtr _bar, _workPane;
         TitleBar _control;
+        Rectangle _placed;
         Timer _retry;
         bool _failed, _disposed;
 
@@ -120,6 +121,8 @@ namespace OfficePaneChrome
         {
             if (_control == null || _control.IsDisposed || _bar == IntPtr.Zero) return;
             var s = StripRect();
+            if (s == _placed) return;                                   // Office sends many moves; only a real change matters
+            _placed = s;
             Native.SetWindowPos(_control.Handle, IntPtr.Zero, s.X, s.Y, s.Width, s.Height, 0x0004 | 0x0010 /*NOZORDER|NOACTIVATE*/);
             _control.Relayout();
             _control.Invalidate();
@@ -146,6 +149,7 @@ namespace OfficePaneChrome
                     // Office has just painted this strip: read its colour, then cover it with ours.
                     SampleColours(StripRect());
                     _control = new TitleBar(this, _bar);
+                    _placed = Rectangle.Empty;
                     Place();
                 }
                 else if (msg == Native.WM_SIZE || msg == 0x0047 /*WM_WINDOWPOSCHANGED*/) Place();

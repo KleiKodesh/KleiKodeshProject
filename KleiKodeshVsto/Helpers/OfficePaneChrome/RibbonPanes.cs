@@ -18,7 +18,7 @@ namespace OfficePaneChrome
     public sealed class RibbonPanes
     {
         /// <summary>A pane button: <see cref="Tip"/> / <see cref="SuperTip"/> are the ribbon's screentip and supertip.</summary>
-        public sealed class Entry { public string Id, Title, Tip, SuperTip; public Image Icon; public Action Open; public bool IsAction; }
+        public sealed class Entry { public string Id, Title, Tip, SuperTip; public Image Icon; public bool OwnsIcon; public Action Open; public bool IsAction; }   // OwnsIcon: the icon was made fresh for the receiver, which disposes it
 
         sealed class Button { public string Id, Label, GetLabel, GetImage, GetVisible, OnAction, Screentip, GetScreentip, Supertip, GetSupertip; public bool Hidden, IsAction; }
 
@@ -26,6 +26,7 @@ namespace OfficePaneChrome
         object _ribbon;
         List<Button> _buttons;
         readonly Dictionary<string, Image> _icons = new Dictionary<string, Image>();
+        readonly Dictionary<string, MethodInfo> _methods = new Dictionary<string, MethodInfo>();
 
         /// <param name="createRibbon">Returns a ribbon object: IRibbonExtensibility (for its XML) plus its callbacks.</param>
         public RibbonPanes(Func<object> createRibbon) { _create = createRibbon; }
@@ -55,13 +56,16 @@ namespace OfficePaneChrome
         {
             if (id == null) return null;
             var b = Buttons().FirstOrDefault(x => x.Id == id);
+            // An action's icon follows its state (e.g. an update's colour by age): asked fresh each time, and owned by
+            // the caller - a menu row disposes it when the menu closes (Entry.OwnsIcon).
             if (b != null && b.IsAction) return Invoke<Image>(b.GetImage, new Control(b.Id));
             if (_icons.TryGetValue(id, out var icon)) return icon;
             return _icons[id] = b == null ? null : Invoke<Image>(b.GetImage, new Control(b.Id));
         }
 
         /// <summary>Visible pane entries, in ribbon order, as the ribbon describes them right now.</summary>
-        public List<Entry> Entries()
+        /// <param name="withIcons">False when only ids / titles are needed: no icon is made (and none left to dispose).</param>
+        public List<Entry> Entries(bool withIcons = true)
         {
             var list = new List<Entry>();
             foreach (var b in Buttons())
@@ -74,7 +78,8 @@ namespace OfficePaneChrome
                     Title = Invoke<string>(b.GetLabel, control) ?? b.Label ?? b.Id,
                     Tip = Invoke<string>(b.GetScreentip, control) ?? b.Screentip,
                     SuperTip = Invoke<string>(b.GetSupertip, control) ?? b.Supertip,
-                    Icon = IconFor(b.Id),
+                    Icon = withIcons ? IconFor(b.Id) : null,
+                    OwnsIcon = withIcons && b.IsAction,
                     IsAction = b.IsAction,
                     Open = () => Invoke<object>(b.OnAction, control),
                 });
@@ -86,8 +91,10 @@ namespace OfficePaneChrome
         T Invoke<T>(string callback, Office.IRibbonControl control)
         {
             if (_ribbon == null || string.IsNullOrEmpty(callback)) return default(T);
-            var method = _ribbon.GetType().GetMethod(callback, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-                null, new[] { typeof(Office.IRibbonControl) }, null);
+            // Looked up once per callback name: a menu open calls several per entry.
+            if (!_methods.TryGetValue(callback, out var method))
+                _methods[callback] = method = _ribbon.GetType().GetMethod(callback, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                    null, new[] { typeof(Office.IRibbonControl) }, null);
             if (method == null) { SidePanes.Log("ribbon callback missing: " + callback); return default(T); }
             try { return method.Invoke(_ribbon, new object[] { control }) is T t ? t : default(T); }
             catch (TargetInvocationException ex) { SidePanes.Log(callback + " threw: " + ex.InnerException?.Message); return default(T); }
