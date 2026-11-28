@@ -114,7 +114,7 @@ internal static class DailyLearningParity
             if ((d + 1) % 365 == 0) Console.WriteLine($"progress (days): {d + 1}/{perDay.Count}");
         }
         if (calls > 0)
-            Console.WriteLine($"batched (one call per day, {perDay.Sum(x => x.Count) / Math.Max(1, perDay.Count(x => x.Count > 0)):F0} groups/call avg): " +
+            Console.WriteLine($"batched (one call per day, {perDay.Sum(x => x.Length) / (double)Math.Max(1, perDay.Where(x => x.Length > 0).Count()):F0} groups/call avg): " +
                 $"new avg {newDayMs / calls:F2} ms/call, max {newDayMaxMs:F1} ms; old avg {oldDayMs / calls:F2} ms/call (index warm); {calls} calls, {dayMismatches} mismatches");
         mismatches += dayMismatches;
         Console.WriteLine(mismatches == 0 && failures == 0 ? "PARITY OK" : $"PARITY FAILED: {mismatches} mismatches, {failures} errors");
