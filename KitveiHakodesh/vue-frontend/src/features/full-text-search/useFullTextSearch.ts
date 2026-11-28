@@ -18,8 +18,7 @@ import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useBooksDataStore } from '@/stores/booksDataStore'
-import { chronologicalKey } from './chronology'
+import { orderBooks } from '@/webview-host/seforimApi'
 import { seedSnippetTexts, setSnippetContextWords } from './fullTextSearchSnippets'
 import type { FtsSnippetText } from '@/webview-host/seforimApi'
 import { SNIPPET_MARK_STRIDE, matchedTermIdsOf } from './fullTextSearchTypes'
@@ -75,7 +74,6 @@ export const SEARCH_STAGE_LABELS: Record<string, string> = {
 export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string) {
   const cache = useSearchCacheStore()
   const settings = useSettingsStore()
-  const booksStore = useBooksDataStore()
   const { searchMaxWordDistance, searchRequireOrdered } = storeToRefs(settings)
 
   // Each option's persisted "all words" setting, keyed by option.
@@ -223,21 +221,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
   // breaks ties by it. Kept apart from `results`, which a re-sort reorders.
   let streamedOrder: FullTextSearchResult[] = []
 
-  /**
-   * A rank per DISTINCT book of the result set under `compare` (a book-level order:
-   * title collation, author, chronology). The distinct books — a few thousand at most —
-   * are sorted once with the string comparator; the hits then compare integer ranks,
-   * so the O(n log n) hit sort never calls localeCompare.
-   */
-  function bookRanks(compare: (a: number, b: number) => number): Map<number, number> {
-    const distinct = new Set<number>()
-    for (const r of streamedOrder) distinct.add(r.bookId)
-    const ids = [...distinct].sort(compare)
-    const ranks = new Map<number, number>()
-    ids.forEach((id, rank) => ranks.set(id, rank))
-    return ranks
-  }
-
   // Apply the current relevancy sort to the fully-collected result set. Called only
   // once the search has completed — sorting mid-stream would fight the incremental
   // append (results paint in catalog order as they arrive). Every order sorts a COPY of
@@ -248,21 +231,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
   async function finalizeSort() {
     if (streamedOrder.length < 2) return
 
-    // chronological/authorName need per-book metadata (period / authors) that
-    // booksDataStore derives from the catalog lazily. Load it before sorting; guard
-    // against a newer sort pick landing while we awaited.
-    if (sortOrder.value === 'chronological' || sortOrder.value === 'authorName') {
-      const picked = sortOrder.value
-      await booksStore.ensureCommentaryMetadataLoaded()
-      if (sortOrder.value !== picked) return
-    }
-
     const sorted = streamedOrder.slice()
-    const bookMap = booksStore.allBooksMap
-    const titleOf = (id: number) => bookMap.get(sourceBookOf(id))?.title ?? ''  // a notes book sorts with its source
-    const byTitle = (a: number, b: number) => titleOf(a).localeCompare(titleOf(b), 'he')
-    const byRank = (ranks: Map<number, number>) =>
-      (a: FullTextSearchResult, b: FullTextSearchResult) => ranks.get(a.bookId)! - ranks.get(b.bookId)!
     if (sortOrder.value === 'relevance') {
       // Sole relevancy key: minimum word distance (0 = query words adjacent → most relevant).
       // Ties keep their original streamed (catalog) order. We deliberately do NOT tiebreak on
@@ -272,52 +241,19 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
       // the wire — treat a missing distance as "closest" rather than sorting to NaN.
       const wd = (r: FullTextSearchResult) => r.wordDistance ?? 0
       sorted.sort((a, b) => wd(a) - wd(b))
-    } else if (sortOrder.value === 'bookName') {
-      // Alphabetical by book title (Hebrew collation), then streamed order so lines within the
-      // same book stay in document order.
-      sorted.sort(byRank(bookRanks(byTitle)))
-    } else if (sortOrder.value === 'authorName') {
-      // Alphabetical by author name (Hebrew collation), then book name, then streamed order.
-      // Authorless books (empty author string) sort last. book.authors is the comma-joined
-      // author list; we collate on it as-is (its natural first author leads the string).
-      const authorOf = (id: number) => bookMap.get(id)?.authors || ''
-      sorted.sort(byRank(bookRanks((a, b) => {
-        const aa = authorOf(a), ab = authorOf(b)
-        if (!aa !== !ab) return aa ? -1 : 1 // non-empty authors before authorless
-        return aa.localeCompare(ab, 'he') || byTitle(a, b)
-      })))
-    } else if (sortOrder.value === 'chronological') {
-      // Author death-year (primary) → precision tier (an exact author year leads an era
-      // estimate landing on the same year) → catalog tree order → book name → streamed order.
-      // Books with neither an author year nor one of the three trusted era categories carry
-      // year = Infinity and sort LAST — an honest "unknown" at the end rather than a
-      // fabricated position mid-list. Tree order keeps same-key books in their curated
-      // catalog sequence (Tanach in canonical book order, Mishna in seder order) instead of
-      // alphabetical. Keys are cached per book because the author-year lookup normalizes
-      // name strings.
-      const keyCache = new Map<number, { year: number; precision: number; treeOrder: number }>()
-      const keyOf = (id: number) => {
-        let key = keyCache.get(id)
-        if (!key) {
-          const book = bookMap.get(id)
-          const { year, precision } = chronologicalKey(book ?? { title: '' })
-          // Finite fallback, not Infinity — the comparator subtracts these and
-          // Infinity-Infinity is NaN (see YEAR_UNKNOWN in chronology/index.ts).
-          key = { year, precision, treeOrder: book?.treeOrder ?? Number.MAX_SAFE_INTEGER }
-          keyCache.set(id, key)
-        }
-        return key
-      }
-      sorted.sort(byRank(bookRanks((a, b) => {
-        const keyA = keyOf(a)
-        const keyB = keyOf(b)
-        return (
-          keyA.year - keyB.year ||
-          keyA.precision - keyB.precision ||
-          keyA.treeOrder - keyB.treeOrder ||
-          byTitle(a, b)
-        )
-      })))
+    } else if (sortOrder.value === 'bookName' || sortOrder.value === 'authorName' || sortOrder.value === 'chronological') {
+      // A book-level order: Core orders the result's distinct books (title, author, or
+      // chronology: author year -> work -> era folder -> library order) and the hits then sort by
+      // their book's rank, stable, so lines within a book stay in document order. A notes book
+      // sorts with its source. Guard against a newer pick landing while we awaited.
+      const picked = sortOrder.value
+      const distinct = [...new Set(streamedOrder.map((r) => sourceBookOf(r.bookId)))]
+      const ordered = await orderBooks(distinct, picked)
+      if (sortOrder.value !== picked) return
+      const ranks = new Map<number, number>()
+      ordered.forEach((id, rank) => ranks.set(id, rank))
+      const rankOf = (r: FullTextSearchResult) => ranks.get(sourceBookOf(r.bookId)) ?? Number.MAX_SAFE_INTEGER
+      sorted.sort((a, b) => rankOf(a) - rankOf(b))
     }
     // else 'catalogOrder': the streamed order itself. A no-op right after streaming, but
     // matters when the user switches back from another order on an already-sorted set.

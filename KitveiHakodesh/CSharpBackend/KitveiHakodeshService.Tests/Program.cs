@@ -38,6 +38,9 @@ string? treeOrderDump = null;
 string? exhaustiveOut = null;
 string? goldenDir = null, goldenTag = null, goldenCold = null, goldenExplain = null;
 int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
+// Chronology rules (Core SeforimDbChronology): pure, no database needed.
+if (args.Length > 0 && args[0] == "--chronology") return KitveiHakodeshService.Tests.ChronologyCheck.Run();
+
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])

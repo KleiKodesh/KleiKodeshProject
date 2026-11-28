@@ -59,6 +59,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             return TruncateAtAl(root ?? OtherCategory);
         }
 
+        /// <summary>The era/period folder a book's chain names (findCategoryMeta's period), or
+        /// null when it names none. Chain as in <see cref="Resolve"/>.</summary>
+        public static string? Period(IReadOnlyList<string> chainLeafFirst) => FindMeta(chainLeafFirst).Period;
+
         /// <summary>Category rank for section order; unknown categories rank with "other".</summary>
         public static int Rank(string category)
         {

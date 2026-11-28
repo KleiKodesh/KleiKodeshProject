@@ -217,6 +217,9 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
         Run(() => _queries.GetTocPathsForLines(lineIds), new TocPathsForLinesResult(), "getTocPathsForLines");
 
 
+    public List<int> OrderBooks(List<int> bookIds, string order) =>
+        Run(() => _queries.OrderBooks(bookIds, order), bookIds, "orderBooks");
+
     public CategoryContents GetCategoryContents(int? categoryId) =>
         Run(() => _queries.GetCategoryContents(categoryId), new CategoryContents(), "getCategoryContents");
 

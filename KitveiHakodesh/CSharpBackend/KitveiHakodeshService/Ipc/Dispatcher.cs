@@ -1125,6 +1125,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BookSummariesResult { Rows = seforim.GetBookSummaries(a.BookIds) }));
                 }
 
+                case "orderBooks":
+                {
+                    var a = MsgPack.De<OrderBooksArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.OrderBooks(a.BookIds, a.Order) }));
+                }
+
                 case "getCategoryContents":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);

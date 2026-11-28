@@ -550,6 +550,12 @@ export interface CategoryContents { folders: CategoryFolder[]; bookIds: number[]
 /** One step of a category's chain. */
 export interface CategoryChainStep { id: number; title: string }
 
+/** The given books in a list order computed by Core ('bookName' | 'authorName' | 'chronological'); ties keep the given order. */
+export async function orderBooks(bookIds: number[], order: 'bookName' | 'authorName' | 'chronological'): Promise<number[]> {
+  if (bookIds.length < 2) return bookIds
+  return (await seforimOp<{ bookIds: number[] }>('orderBooks', { bookIds, order })).bookIds
+}
+
 /** A folder's contents; categoryId null = the top level. */
 export function getCategoryContents(categoryId: number | null): Promise<CategoryContents> {
   return seforimOp<CategoryContents>('getCategoryContents', { categoryId })
