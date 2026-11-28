@@ -36,7 +36,7 @@ internal static class DailyLearningParity
         if (!File.Exists(groupsPath)) { Console.WriteLine($"no groups fixture: {groupsPath}"); return 2; }
         using (var p = Process.GetCurrentProcess()) p.PriorityClass = ProcessPriorityClass.BelowNormal;
 
-        var items = ReadItems(groupsPath, out string range);
+        var items = ReadItems(groupsPath, out string range, out var perDay);
         Console.WriteLine($"daily-learning parity: {items.Count} distinct groups ({range}), db {dbPath}");
 
         var oldDb = new SeforimDbQueries(dbPath);
@@ -86,12 +86,42 @@ internal static class DailyLearningParity
             Console.WriteLine($"{cycle,-24}{c.Groups,8}{c.DayItems,10}{c.Both,8}{c.Mismatch,10}{c.MissNew,9}{c.MissOld,9}{c.MissBoth,10}");
             mismatches += c.Mismatch;
         }
-        Console.WriteLine($"time: old {oldMs:F0} ms (incl. first index build), new {newMs:F0} ms, over {items.Count} groups");
+        Console.WriteLine($"time: old {oldMs:F0} ms (incl. first index build), new {newMs:F0} ms, over {items.Count} groups (one call per group)");
+
+        // The page's real shape: ONE call with all of a day's groups. Same answers per group, and the time per call.
+        int dayMismatches = 0, calls = 0;
+        double oldDayMs = 0, newDayMs = 0, newDayMaxMs = 0;
+        for (int d = 0; d < perDay.Count; d++)
+        {
+            var dayGroups = perDay[d].Select(i => items[i].Books).ToList();
+            if (dayGroups.Count == 0) continue;
+            var w = Stopwatch.StartNew();
+            var oldIds = reference.FindBooksByName(dayGroups);
+            oldDayMs += w.Elapsed.TotalMilliseconds;
+            w.Restart();
+            List<int> newIds;
+            try { newIds = newDb.FindBooksByName(dayGroups); }
+            catch (Exception e) { Console.WriteLine($"  THREW day {d}: {e.GetType().Name} {e.Message}"); failures++; continue; }
+            double ms = w.Elapsed.TotalMilliseconds;
+            newDayMs += ms; newDayMaxMs = Math.Max(newDayMaxMs, ms); calls++;
+            for (int g = 0; g < dayGroups.Count; g++)
+                if (oldIds[g] != newIds[g])
+                {
+                    dayMismatches++;
+                    var item = items[perDay[d][g]];
+                    Console.WriteLine($"  DAY MISMATCH day {d} {item.Cycle} old={oldIds[g]} new={newIds[g]} {Describe(item)}");
+                }
+            if ((d + 1) % 365 == 0) Console.WriteLine($"progress (days): {d + 1}/{perDay.Count}");
+        }
+        if (calls > 0)
+            Console.WriteLine($"batched (one call per day, {perDay.Sum(x => x.Count) / Math.Max(1, perDay.Count(x => x.Count > 0)):F0} groups/call avg): " +
+                $"new avg {newDayMs / calls:F2} ms/call, max {newDayMaxMs:F1} ms; old avg {oldDayMs / calls:F2} ms/call (index warm); {calls} calls, {dayMismatches} mismatches");
+        mismatches += dayMismatches;
         Console.WriteLine(mismatches == 0 && failures == 0 ? "PARITY OK" : $"PARITY FAILED: {mismatches} mismatches, {failures} errors");
         return mismatches == 0 && failures == 0 ? 0 : 1;
     }
 
-    private static List<Item> ReadItems(string path, out string range)
+    private static List<Item> ReadItems(string path, out string range, out List<int[]> perDay)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
         var root = doc.RootElement;
@@ -108,6 +138,10 @@ internal static class DailyLearningParity
                 });
             items.Add(new Item(e.GetProperty("cycle").GetString() ?? "", books, e.GetProperty("days").GetInt32(), e.GetProperty("firstDate").GetString() ?? ""));
         }
+        perDay = [];
+        if (root.TryGetProperty("perDay", out var days))
+            foreach (var day in days.EnumerateArray())
+                perDay.Add(day.EnumerateArray().Select(x => x.GetInt32()).ToArray());
         return items;
     }
 

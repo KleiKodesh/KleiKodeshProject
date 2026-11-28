@@ -1361,15 +1361,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        /// <summary>Books whose title contains every one of <paramref name="characters"/>, in book
-        /// order (id, title or "", categoryId or 0).</summary>
-        internal List<(int Id, string Title, int CategoryId)> ReadBooksWithTitleCharacters(List<string> characters)
+        /// <summary>Books whose title contains every character of at least one of
+        /// <paramref name="characterSets"/>, in book order (id, title or "", categoryId or 0). One statement.</summary>
+        internal List<(int Id, string Title, int CategoryId)> ReadBooksWithTitleCharacterSets(List<List<string>> characterSets)
         {
             var list = new List<(int, string, int)>();
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetBooksWithTitleCharacters(characters.Count);
-            for (int i = 0; i < characters.Count; i++) cmd.Parameters.AddWithValue("@c" + i, characters[i]);
+            cmd.CommandText = SeforimDbSqlStrings.GetBooksWithTitleCharacterSets(characterSets.ConvertAll(s => s.Count));
+            int p = 0;
+            foreach (var set in characterSets)
+                foreach (string c in set) cmd.Parameters.AddWithValue("@c" + p++, c);
             using var r = cmd.ExecuteReader();
             while (r.Read())
                 list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? 0 : r.GetInt32(2)));

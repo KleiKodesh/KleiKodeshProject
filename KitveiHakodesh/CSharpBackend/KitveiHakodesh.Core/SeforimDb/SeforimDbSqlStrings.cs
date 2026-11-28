@@ -807,12 +807,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE cc.ancestorId IN ({InPlaceholders("p", count)})";
 
         /// <summary>Candidates of a by-name lookup (SeforimDbBookByName.cs): id, title, categoryId of
-        /// every book whose title contains EACH of the bound characters @c0..@c{count-1}, in book
-        /// order. With count 0 every book (only for a name with no letters at all).</summary>
-        public static string GetBooksWithTitleCharacters(int count)
+        /// every book whose title contains EACH character of at least one set, in book order. One
+        /// block per set: (instr(title, @c0) > 0 AND instr(title, @c1) > 0 ...), the blocks OR-ed;
+        /// characters are bound @c0, @c1, ... across all sets in order. An empty set is "1 = 1"
+        /// (every book; only for a name with no letters at all).</summary>
+        public static string GetBooksWithTitleCharacterSets(IReadOnlyList<int> setSizes)
         {
-            var sb = new System.Text.StringBuilder("SELECT id, title, categoryId FROM book WHERE 1 = 1");
-            for (int i = 0; i < count; i++) sb.Append(" AND instr(title, @c").Append(i).Append(") > 0");
+            var sb = new System.Text.StringBuilder("SELECT id, title, categoryId FROM book WHERE ");
+            int p = 0;
+            for (int s = 0; s < setSizes.Count; s++)
+            {
+                if (s > 0) sb.Append(" OR ");
+                sb.Append('(');
+                if (setSizes[s] == 0) sb.Append("1 = 1");
+                for (int i = 0; i < setSizes[s]; i++)
+                {
+                    if (i > 0) sb.Append(" AND ");
+                    sb.Append("instr(title, @c").Append(p++).Append(") > 0");
+                }
+                sb.Append(')');
+            }
+            if (setSizes.Count == 0) sb.Append("0");
             return sb.Append(" ORDER BY orderIndex").ToString();
         }
 

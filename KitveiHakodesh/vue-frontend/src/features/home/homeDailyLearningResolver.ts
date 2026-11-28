@@ -24,11 +24,14 @@ export interface HomeDailyLearningResolvedTarget {
  * only when the book is not in the library (the card is hidden); a missing TOC entry still
  * opens the book at its start. Throws when the library or the service can't answer, so
  * callers can tell "not there" from "try again".
+ * `knownBookId`: the book when the caller already looked it up (one findBooksByName for all of
+ * a day's items, see findHomeDailyLearningBookIds); then only the TOC walk runs.
  */
 export async function resolveHomeDailyLearningTarget(
   target: HomeDailyLearningTarget,
+  knownBookId?: number,
 ): Promise<HomeDailyLearningResolvedTarget | null> {
-  const [bookId] = await findBooksByName([target.books])
+  const bookId = knownBookId ?? (await findBooksByName([target.books]))[0]
   if (!bookId) return null
   await requestBookTitles([bookId])
   const found = { bookId, bookTitle: bookTitle(bookId) }
@@ -53,6 +56,16 @@ export async function resolveHomeDailyLearningTarget(
     if (fallbackEntry) return { ...found, tocEntryId: fallbackEntry.id, tocLineIndex: fallbackEntry.lineIndex ?? undefined }
   }
   return withLineAnchor(found, target)
+}
+
+/**
+ * The book of each target in ONE service call (0 = not in the library), in the targets' order.
+ * Throws like findBooksByName when the library or the service can't answer.
+ */
+export async function findHomeDailyLearningBookIds(targets: readonly HomeDailyLearningTarget[]): Promise<number[]> {
+  if (!targets.length) return []
+  const ids = await findBooksByName(targets.map((target) => target.books))
+  return targets.map((_, index) => ids[index] ?? 0)
 }
 
 /**

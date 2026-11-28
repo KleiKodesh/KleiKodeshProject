@@ -4,7 +4,7 @@ import { useNow } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { dbReady } from '@/webview-host/seforimDb'
 import { computeHomeDailyLearningItems } from './homeDailyLearningItems'
-import { resolveHomeDailyLearningTarget, type HomeDailyLearningResolvedTarget } from './homeDailyLearningResolver'
+import { findHomeDailyLearningBookIds, resolveHomeDailyLearningTarget, type HomeDailyLearningResolvedTarget } from './homeDailyLearningResolver'
 import type { HomeDailyLearningItem } from './homeDailyLearningTypes'
 import type { HomeSuggestionCard } from './homeSuggestionCard'
 import { bookResumePath } from './homeResumePath'
@@ -97,12 +97,20 @@ function loadTodayItems(dateKey: string): Promise<DailyLearningItemWithTarget[]>
   const epoch = libraryEpoch
   const promise = (async () => {
     const items = await computeHomeDailyLearningItems(new Date())
-    // All cycles in parallel: each one is several service round-trips.
-    const withTargets = await Promise.all(
-      items.map(async (item) => ({
-        ...item,
-        resolved: await resolveHomeDailyLearningTarget(item.target).catch(() => 'failed' as const),
-      })),
+    // Every cycle's book in ONE lookup; null = it failed, so every item is 'failed' (retried on open).
+    const bookIds = await findHomeDailyLearningBookIds(items.map((item) => item.target)).catch(() => null)
+    // Then the TOC walks, all cycles in parallel: each one is a few service round-trips.
+    const withTargets: DailyLearningItemWithTarget[] = await Promise.all(
+      items.map(async (item, index) => {
+        const bookId = bookIds?.[index]
+        const resolved: DailyLearningItemWithTarget['resolved'] =
+          bookIds === null
+            ? 'failed'
+            : !bookId
+              ? null
+              : await resolveHomeDailyLearningTarget(item.target, bookId).catch(() => 'failed' as const)
+        return { ...item, resolved }
+      }),
     )
     // Cleared meanwhile (library went away): don't put the old library's ids back. A failed
     // lookup isn't "not in the library": leave today uncached so the next visit asks again.

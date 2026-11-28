@@ -19,52 +19,114 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// defective spellings meet), optionally inside a category path. The exact spelling beats a
     /// folded-only match, then the book nearest the section root, then library (tree) order.
     ///
-    /// Per name, only CANDIDATE books are read: those whose raw title contains every character of
-    /// the name's folded title (SeforimDbSqlStrings.GetBooksWithTitleCharacters). That is a superset
-    /// of every possible match: folding only DELETES characters (niqqud, geresh, punctuation, inner
-    /// vav/yod) or turns them into spaces, so each non-space character of a folded title is a
-    /// character of the raw title; a book whose folded title equals the name's therefore holds
-    /// all of those characters. The fold itself is then checked here, exactly. The category paths
-    /// of the matches are read row by row up to the root, and the tie order is the stored tree
-    /// order of the few matches - nothing of the whole catalog is loaded or kept.
+    /// ONE call reads only CANDIDATE books, for all its names at once: those whose raw title
+    /// contains every character of some name's folded title (SeforimDbSqlStrings.
+    /// GetBooksWithTitleCharacterSets: an OR of one instr-AND block per distinct folded title). That
+    /// is a superset of every possible match: folding only DELETES characters (niqqud, geresh,
+    /// punctuation, inner vav/yod) or turns them into spaces, so each non-space character of a
+    /// folded title is a character of the raw title; a book whose folded title equals a name's
+    /// therefore satisfies that name's block. The fold itself is then checked here, exactly. The
+    /// category paths of the candidates are read once per call, row by row up to the root, and the
+    /// tie order is the stored tree order of the few matches - nothing of the whole catalog is
+    /// loaded or kept.
     /// </summary>
     public sealed partial class SeforimDbQueries
     {
         private readonly record struct NamedBookMatch(int Id, int Rank);
 
+        /// <summary>Most bound characters per candidate read (under SQLite's old 999 limit); more
+        /// names than that are read in several statements, each name whole in one of them.</summary>
+        private const int MaxTitleCharactersPerRead = 900;
+
         /// <summary>For each group of names (tried in order), the first book found; 0 = none in the library.</summary>
         public List<int> FindBooksByName(List<List<BookNameQuery>> groups)
         {
             var hidden = GetHiddenBookIds();   // the hidden shelf is never a match
+
+            // Folded title -> its books (same fold, not hidden), in book order: ONE read for all names.
+            var keys = new List<string>();
+            foreach (var names in groups)
+                foreach (var name in names)
+                {
+                    string key = FoldTitle(name.Title);
+                    if (!keys.Contains(key)) keys.Add(key);
+                }
+            var booksByKey = ReadBooksByFoldedTitle(keys, hidden);
+
             var paths = new Dictionary<int, string[]>();   // category id -> folded path; this call only
+            var categoryIds = new List<int>();
+            foreach (var books in booksByKey.Values) foreach (var book in books) categoryIds.Add(book.CategoryId);
+            LoadCategoryPaths(categoryIds, paths);
+
+            // Every name's matches, then the tree order of every book that has to break a tie.
+            var matchesByName = new Dictionary<BookNameQuery, List<NamedBookMatch>>(ReferenceEqualityComparer.Instance);
+            var tieIds = new HashSet<int>();
+            foreach (var names in groups)
+                foreach (var name in names)
+                {
+                    if (matchesByName.ContainsKey(name)) continue;
+                    var matches = MatchesOf(name, booksByKey, paths);
+                    matchesByName[name] = matches;
+                    if (matches.Count > 1) foreach (var m in matches) tieIds.Add(m.Id);
+                }
+            var treeOrders = tieIds.Count == 0 ? new Dictionary<int, int>() : GetBookTreeOrders(new List<int>(tieIds));
+
             var result = new List<int>(groups.Count);
             foreach (var names in groups)
             {
                 int found = 0;
                 foreach (var name in names)
-                    if ((found = PickBook(name, hidden, paths)) != 0) break;
+                    if ((found = Best(matchesByName[name], treeOrders)) != 0) break;
                 result.Add(found);
             }
             return result;
         }
 
-        private int PickBook(BookNameQuery name, IReadOnlySet<int> hidden, Dictionary<int, string[]> paths)
+        /// <summary>The candidate read: for each folded title, the books whose own folded title is
+        /// exactly it (hidden ones left out), in book order. Each name's block is whole in one
+        /// statement, so its books come out of that statement in book order.</summary>
+        private Dictionary<string, List<(int Id, string Title, int CategoryId)>> ReadBooksByFoldedTitle(List<string> keys, IReadOnlySet<int> hidden)
         {
-            string key = FoldTitle(name.Title);
-            var characters = new List<string>();
-            foreach (char c in key)
-                if (c != ' ' && !characters.Contains(c.ToString())) characters.Add(c.ToString());
+            var booksByKey = new Dictionary<string, List<(int Id, string Title, int CategoryId)>>(System.StringComparer.Ordinal);
+            var chunkKeys = new HashSet<string>(System.StringComparer.Ordinal);
+            var chunkSets = new List<List<string>>();
+            int chunkCharacters = 0;
+            void ReadChunk()
+            {
+                if (chunkSets.Count == 0) return;
+                foreach (var book in ReadBooksWithTitleCharacterSets(chunkSets))   // book order
+                {
+                    string fold = FoldTitle(book.Title);
+                    if (!chunkKeys.Contains(fold) || hidden.Contains(book.Id)) continue;
+                    if (!booksByKey.TryGetValue(fold, out var list)) booksByKey[fold] = list = [];
+                    list.Add(book);
+                }
+                chunkKeys.Clear();
+                chunkSets = new List<List<string>>();
+                chunkCharacters = 0;
+            }
+            foreach (string key in keys)
+            {
+                var characters = new List<string>();
+                foreach (char c in key)
+                    if (c != ' ' && !characters.Contains(c.ToString())) characters.Add(c.ToString());
+                if (chunkCharacters + characters.Count > MaxTitleCharactersPerRead) ReadChunk();
+                chunkKeys.Add(key);
+                chunkSets.Add(characters);
+                chunkCharacters += characters.Count;
+            }
+            ReadChunk();
+            return booksByKey;
+        }
 
-            var sameFold = new List<(int Id, string Title, int CategoryId)>();
-            foreach (var book in ReadBooksWithTitleCharacters(characters))   // book order
-                if (!hidden.Contains(book.Id) && string.Equals(FoldTitle(book.Title), key, System.StringComparison.Ordinal))
-                    sameFold.Add(book);
-            if (sameFold.Count == 0) return 0;
-
-            LoadCategoryPaths(sameFold.ConvertAll(b => b.CategoryId), paths);
+        /// <summary>The books of one name inside its section, each with its rank (lower is better),
+        /// in book order.</summary>
+        private static List<NamedBookMatch> MatchesOf(BookNameQuery name, Dictionary<string, List<(int Id, string Title, int CategoryId)>> booksByKey, Dictionary<int, string[]> paths)
+        {
+            var matches = new List<NamedBookMatch>();
+            if (!booksByKey.TryGetValue(FoldTitle(name.Title), out var sameFold)) return matches;
             string[] section = string.IsNullOrEmpty(name.Section) ? [] : FoldPath(name.Section);
             string exact = NormalizeHeading(name.Title);
-            var matches = new List<NamedBookMatch>();
             foreach (var book in sameFold)
             {
                 string[] path = paths[book.CategoryId];
@@ -75,10 +137,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                 int rank = (string.Equals(NormalizeHeading(book.Title), exact, System.StringComparison.Ordinal) ? 0 : 1000) + path.Length;
                 matches.Add(new NamedBookMatch(book.Id, rank));
             }
-            if (matches.Count == 0) return 0;
+            return matches;
+        }
 
-            // Lowest rank wins; among equal ranks the first in library (tree) order, then book order.
-            var treeOrders = matches.Count == 1 ? new Dictionary<int, int>() : GetBookTreeOrders(matches.ConvertAll(m => m.Id));
+        /// <summary>Lowest rank wins; among equal ranks the first in library (tree) order, then book order. 0 = none.</summary>
+        private static int Best(List<NamedBookMatch> matches, Dictionary<int, int> treeOrders)
+        {
             int bestId = 0, bestRank = int.MaxValue, bestOrder = int.MaxValue;
             foreach (var match in matches)
             {
