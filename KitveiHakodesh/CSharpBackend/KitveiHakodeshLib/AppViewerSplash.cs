@@ -189,11 +189,6 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>
-        /// The loading splash is gone and the page shows. A host that draws around the viewer (e.g. the Word side
-        /// pane's title) redraws then: removing the splash moves focus into the page, and Office repaints its pane.
-        /// </summary>
-        public event EventHandler SplashHidden;
-        /// <summary>
         /// The page has restored its view and drawn it (its 'contentReady'): every window it opened at
         /// startup is up by now, and drawn. Windows shown early with the startup picture can show it.
         /// </summary>
@@ -235,16 +230,12 @@ namespace KitveiHakodeshLib
             splash.Disposed += (s, e) => ContentReady -= onReady;
         }
 
-        /// <summary>The loading splash is still up (<see cref="SplashHidden"/> not raised yet).</summary>
-        public bool IsSplashShowing => _splash != null;
-
         internal void _HideSplash()
         {
             if (_splash == null) return;
             if (InvokeRequired) { Invoke(new Action(_HideSplash)); return; }
             _splash.FadeOut();
             _splash = null;
-            SplashHidden?.Invoke(this, EventArgs.Empty);
         }
     }
 }

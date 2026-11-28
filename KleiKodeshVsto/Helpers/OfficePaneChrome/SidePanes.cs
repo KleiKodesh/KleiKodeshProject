@@ -49,6 +49,9 @@ namespace OfficePaneChrome
         public static Func<bool, string> PopOutTip = rtl => rtl ? "\u05E4\u05EA\u05D7 \u05D1\u05D7\u05DC\u05D5\u05DF \u05E0\u05E4\u05E8\u05D3" : "Open in its own window";
         public static Func<bool, string> HideTip = rtl => rtl ? "\u05D4\u05E1\u05EA\u05E8 \u05D7\u05DC\u05D5\u05E0\u05D9\u05EA" : "Hide pane";
         public static Func<bool, string> SelectorTip = rtl => rtl ? "\u05D4\u05D7\u05DC\u05E3 \u05D7\u05DC\u05D5\u05E0\u05D9\u05EA" : "Switch pane";
+        public static Func<bool, string> CloseTip = rtl => rtl ? "סגור" : "Close";
+        /// <summary>Office's UI reads right to left (its task-pane X sits at the left); default: this thread's UI culture.</summary>
+        public static Func<bool> OfficeRightToLeft = () => System.Globalization.CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft;
         public static Func<bool, string> PopInTip = rtl => rtl ? "\u05D4\u05D7\u05D6\u05E8 \u05DC\u05D7\u05DC\u05D5\u05E0\u05D9\u05EA \u05D4\u05E6\u05D3" : "Back to the side pane";
         /// <summary>The pop-out window's icon (Alt+Tab, system menu).</summary>
         public static Icon PopOutIcon;
@@ -208,17 +211,6 @@ namespace OfficePaneChrome
             if (side.Closing) return;
             if (!side.IsPoppedOut) PopOut(side);
             if (side.IsPoppedOut) side.PopOut.EnterFullScreen();       // it may have failed to pop out
-        }
-
-        /// <summary>
-        /// Redraws the title strip of the side pane holding <paramref name="view"/>, once Office has handled what is
-        /// in the queue - for a view that knows it just made Office repaint the pane (e.g. it finished loading).
-        /// </summary>
-        public static void RepaintTitle(Control view)
-        {
-            var side = All.FirstOrDefault(s => s.Views.ContainsValue(view));
-            if (side?.Strip == null || side.Closing || side.Host.IsDisposed || !side.Host.IsHandleCreated) return;
-            side.Host.BeginInvoke((Action)(() => { if (!side.Closing) side.Strip?.Repaint(); }));
         }
 
         /// <summary>Closes every side pane of the given document window for good (e.g. its document is closing).</summary>
@@ -442,14 +434,16 @@ namespace OfficePaneChrome
                 var strip = new OfficeTitleStrip(side.Host);
                 side.Strip = strip;
                 strip.Current = () => (side.ActiveTitle, side.ActiveIcon);
-                strip.TipFor = part => part == 1 ? PopOutTip(strip.RightToLeft) : part == 3 ? HideTip(strip.RightToLeft) : SelectorTip(strip.RightToLeft);
+                strip.RightToLeftUi = OfficeRightToLeft;
+                strip.TipFor = part => part == 1 ? PopOutTip(strip.RightToLeft) : part == 3 ? HideTip(strip.RightToLeft) : part == 4 ? CloseTip(strip.RightToLeft) : SelectorTip(strip.RightToLeft);
                 strip.SelectorClicked += () =>
                 {
                     strip.SetMenuOpen(true);
                     ShowMenu(side, strip.SelectorScreenRect(), strip.OwnerWindow, strip.Background, strip.RightToLeft, strip.Scale, () => strip.SetMenuOpen(false));
                 };
                 strip.PopOutClicked += () => TogglePopOut(side);
-                strip.HideClicked += () => { try { side.Pane.Visible = false; } catch { } };   // a code hide: views kept, unlike Office's X
+                strip.HideClicked += () => { try { side.Pane.Visible = false; } catch { } };   // a hide: views kept
+                strip.CloseClicked += () => { Log("X: closing side pane"); Close(side); };     // our X closes for real
 
                 EventHandler onVisible = null;
                 onVisible = (s, e) =>
@@ -464,9 +458,6 @@ namespace OfficePaneChrome
                             side.Host.BeginInvoke((Action)strip.Reattach);                                          // Office built a new frame
                             return;
                         }
-                        if (!strip.InOfficeClose) return;                    // not the X: stock hide
-                        Log("X: closing side pane");
-                        side.Host.BeginInvoke((Action)(() => { side.Pane.VisibleChanged -= onVisible; Close(side); }));
                     }
                     catch (Exception ex) { Log("VisibleChanged: " + ex.Message); }
                 };
