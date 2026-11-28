@@ -1,7 +1,5 @@
 # CSharpBackend
 
-Read `KitveiHakodesh/.kiro/steering/` first (canon).
-
 ## AOT traps — the demo/VSTO hosts run the native-AOT service exe; dev runs JIT and hides these
 
 - Every type sent over the wire (and every nested member type) needs `[MessagePackObject]`. `KitveiHakodeshService/Ipc/MsgPack.cs` ends in `StandardResolver`, whose reflection fallback makes an untagged type work in dev and fail silently in the hosts. A wire type in a new assembly also needs that assembly's `[GeneratedMessagePackResolver]` added to `MsgPack.Options`.
