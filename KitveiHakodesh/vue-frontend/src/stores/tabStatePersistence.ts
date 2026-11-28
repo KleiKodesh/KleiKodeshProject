@@ -20,7 +20,9 @@ const KEYS = {
 } as const
 
 export interface TabState {
-  searchCheckedBookIds?: number[] // absent/null means "all checked" (default)
+  searchCheckedBookIds?: number[] // OLD (pre-rules) saves only; no longer read
+  /** FTS filter selection rules [key 'c<id>'|'b<id>', checked, ancestor chain]; absent = all checked. */
+  searchFilterRules?: [string, boolean, number[]][]
   searchAtFilters?: string[]      // @ tokens from the search input, e.g. ["בראשית", "בבלי"]
   searchZoom?: number             // per-tab zoom level for the search results page (50–200)
   searchScrollIndex?: number      // virtual scroller item index for scroll restore

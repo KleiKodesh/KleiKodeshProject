@@ -72,7 +72,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
       :title="$t('fullTextSearch.filter.scrollToFirst')"
       @click.stop="emit('select', $event)"
     >
-      {{ row.text }}
+      {{ row.text || row.item.book.title }}
       <span v-if="count" class="count">({{ count }})</span>
     </button>
     <button class="checkbox-col" @click.stop="emit('check')">

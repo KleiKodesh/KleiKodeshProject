@@ -22,6 +22,8 @@ const props = defineProps<{
   resultCount: number
   totalResultCount: number
   filterCount: number
+  /** The filter narrows the books though no count is known (the catalog's rule-based selection). */
+  filterActive?: boolean
   atFilterCount: number
   isOptionsOpen: boolean
   isOptionsActive: boolean
@@ -184,7 +186,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
       <button
         ref="filterBtnRef"
         class="bar-btn"
-        :class="{ 'filter-active': filterCount > 0 || atFilterCount > 0 }"
+        :class="{ 'filter-active': filterActive || filterCount > 0 || atFilterCount > 0 }"
         :title="filterCount > 0 ? $t('fullTextSearch.bar.filterCount', { n: filterCount }) : $t('fullTextSearch.bar.filterResults')"
         @click.stop="$emit('toggleFilter')"
       >

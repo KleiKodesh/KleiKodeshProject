@@ -1347,6 +1347,30 @@ namespace KitveiHakodesh.Core.SeforimDb
             return (folders, bookIds);
         }
 
+        /// <summary>Raw category chains (ids, root first) of the given books; a book without a
+        /// category row maps to an empty list, a book the library lacks is absent.</summary>
+        internal Dictionary<int, List<int>> ReadBookCategoryChains(List<int> bookIds)
+        {
+            var chains = new Dictionary<int, List<int>>();
+            if (bookIds is null || bookIds.Count == 0) return chains;
+            using var conn = Open();
+            foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookCategoryChains(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    int bookId = r.GetInt32(0);
+                    if (!chains.TryGetValue(bookId, out var chain)) chains[bookId] = chain = new List<int>();
+                    if (!r.IsDBNull(1)) chain.Add(r.GetInt32(1));
+                }
+            }
+            return chains;
+        }
+
         /// <summary>A category's ancestors and itself, root first.</summary>
         internal List<CategoryChainStep> ReadCategoryChain(int categoryId)
         {

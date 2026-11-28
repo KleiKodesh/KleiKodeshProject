@@ -808,6 +808,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE cc.descendantId = @categoryId
             ORDER BY c.level";
 
+        /// <summary>For each given book: the ids of its category chain from category_closure, root
+        /// first (one row per category; one row with a NULL category for a book with none).</summary>
+        public static string GetBookCategoryChains(int count) => $@"
+            SELECT b.id, c.id
+            FROM book b
+            LEFT JOIN category_closure cc ON cc.descendantId = b.categoryId
+            LEFT JOIN category c ON c.id = cc.ancestorId
+            WHERE b.id IN ({InPlaceholders("p", count)})
+            ORDER BY b.id, c.level";
+
         /// <summary>A category's chain, root first, from category_closure (one indexed join;
         /// category.level orders it, root = 0).</summary>
         public const string GetCategoryPath = @"

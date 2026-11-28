@@ -566,6 +566,23 @@ export async function getCategoryChain(categoryId: number): Promise<CategoryChai
   return (await seforimOp<{ rows: CategoryChainStep[] }>('getCategoryChain', { categoryId })).rows
 }
 
+/** A book's category ids, root first (the orphan folder -999999 for a book without a category). */
+export interface BookCategoryChain { bookId: number; categoryIds: number[] }
+/** A selection rule: a category (-1 = the whole library) or a book set checked/unchecked. */
+export interface BookSelectionRule { categoryId?: number | null; bookId?: number | null; checked: boolean }
+
+/** The category chains of the given books; ids the library does not have are absent. */
+export async function getBookCategoryChains(bookIds: number[]): Promise<BookCategoryChain[]> {
+  if (!bookIds.length) return []
+  return (await seforimOp<{ rows: BookCategoryChain[] }>('getBookCategoryChains', { bookIds })).rows
+}
+
+/** The given books the rules keep (deepest rule wins: book, then deepest category, then library). */
+export async function filterBooksBySelection(bookIds: number[], rules: BookSelectionRule[]): Promise<number[]> {
+  if (!bookIds.length) return []
+  return (await seforimOp<{ bookIds: number[] }>('filterBooksBySelection', { bookIds, rules })).bookIds
+}
+
 /** Title and catalog path of the given books; ids the library does not have are absent. */
 export async function getBookSummaries(bookIds: number[]): Promise<BookSummary[]> {
   if (!bookIds.length) return []

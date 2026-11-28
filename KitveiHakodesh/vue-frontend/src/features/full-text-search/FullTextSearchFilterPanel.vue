@@ -7,8 +7,9 @@ import {
   IconChevronDoubleDown20Regular,
   IconChevronDoubleUp20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
+import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
+import type { CatalogFilter } from './useCatalogFilter'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import TreeView from '@/components/TreeView.vue'
 import type { TreeNodeItem } from '@/components/treeTypes'
@@ -19,18 +20,26 @@ import {
   categoryResultTotals,
   createFilterTreeRows,
   expandableCategoryRowIds,
+  type CategoryCheckState,
   type FilterTreeRow,
 } from './fullTextSearchFilterTree'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
-import type { BookRow } from '@/webview-host/queries.types'
 const props = withDefaults(defineProps<{
-  checkedBookIds: Set<number>
+  /** User space: its checked books (the catalog's selection is `catalog`'s rules). */
+  checkedBookIds?: Set<number>
   resultCounts: Map<number, number>
   hasSearched?: boolean
   atFilters: string[]
   /**
-   * The tree's top rows. Absent = the library catalog. User space passes its own roots,
-   * whose computer folders load when opened (`expandNode` / `collapseNode`).
+   * The library catalog: a lazy tree (a folder loads on expand), a rule-based selection and
+   * the result books' category chains. Absent = user space, which passes `nodes`.
+   */
+  catalog?: CatalogFilter
+  /** Catalog: hits per category, tallied by the page over its result books' chains. */
+  categoryTotals?: Map<number, number>
+  /**
+   * User space: the tree's top rows, whose computer folders load when opened
+   * (`expandNode` / `collapseNode`).
    */
   nodes?: CategoryNode[]
   /** User space: the checked computer files, by path. */
@@ -43,7 +52,8 @@ const props = withDefaults(defineProps<{
   bookTitleSearch?: boolean
 }>(), { bookTitleSearch: true })
 const emit = defineEmits<{
-  toggleBook: [number]
+  /** The book, and for a catalog tree row its category chain (root first). */
+  toggleBook: [number, number[]?]
   toggleFile: [string]
   expandNode: [CategoryNode]
   collapseNode: [CategoryNode]
@@ -56,33 +66,41 @@ const emit = defineEmits<{
   navigateToBook: [number]
 }>()
 
-const booksStore = useBooksDataStore()
-
 const bookListRef = ref<InstanceType<typeof FullTextSearchFilterBookList> | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const inputText = ref('')
-const filteredBooks = shallowRef<BookRow[]>(markRaw([]))
+const filteredBooks = shallowRef<SearchBook[]>(markRaw([]))
 
-onMounted(() => nextTick(() => searchInputRef.value?.focus()))
+onMounted(() => {
+  void props.catalog?.loadTop()
+  nextTick(() => searchInputRef.value?.focus())
+})
 
 // ── The tree ──────────────────────────────────────────────────────────────────
 // TreeView draws the rows through the windowed scroller: only the rows on screen are in
 // the DOM, so expanding everything is one list change, not thousands of mounted rows.
-// Totals and check states are worked out once per change for the whole tree.
+// User space: totals and check states are worked out once per change for its in-memory
+// tree. Catalog: the tree is lazy; totals come from the page, states from the rules.
 const treeViewRef = ref<InstanceType<typeof TreeView> | null>(null)
 const allExpanded = ref(false)
 
-const treeNodes = computed(() => props.nodes ?? booksStore.ROOT.children)
-// A tree that loads folders as they open has no whole to expand at once.
-const isLazyTree = computed(() => props.nodes !== undefined)
+const treeNodes = computed(() => props.nodes ?? props.catalog?.rootNode.children ?? [])
+const loading = computed(() => props.catalog?.loading.value ?? false)
+// A lazy tree has no whole to expand at once. The catalog can, after a search: only the
+// folders with hits, whose chains the page already holds.
+const canExpandAll = computed(() => (props.catalog ? !!props.hasSearched : props.nodes === undefined))
 
-const resultTotals = computed(() => categoryResultTotals(treeNodes.value, props.resultCounts))
+const resultTotals = computed(() =>
+  props.catalog ? (props.categoryTotals ?? new Map<number, number>()) : categoryResultTotals(treeNodes.value, props.resultCounts),
+)
 const checkStates = computed(() =>
-  categoryCheckStates(treeNodes.value, props.checkedBookIds, props.checkedFilePaths, props.uncheckedFolderIds),
+  props.catalog
+    ? new Map<number, CategoryCheckState>()
+    : categoryCheckStates(treeNodes.value, props.checkedBookIds ?? new Set(), props.checkedFilePaths, props.uncheckedFolderIds),
 )
 const buildRows = createFilterTreeRows()
 const treeRows = computed(() =>
-  buildRows(treeNodes.value, !!props.hasSearched, props.resultCounts, resultTotals.value),
+  buildRows(treeNodes.value, !!props.hasSearched, props.resultCounts, resultTotals.value, !props.catalog),
 )
 
 function rowCount(row: FilterTreeRow): number {
@@ -90,35 +108,47 @@ function rowCount(row: FilterTreeRow): number {
   if (item.kind === 'category') return resultTotals.value.get(item.category.id) ?? 0
   return item.kind === 'book' ? (props.resultCounts.get(item.book.id) ?? 0) : 0
 }
+function categoryBox(category: CategoryNode): CategoryCheckState {
+  if (props.catalog) return props.catalog.categoryState(category)
+  return checkStates.value.get(category.id) ?? { checked: false, indet: false }
+}
 function rowChecked(row: FilterTreeRow): boolean {
   const { item } = row
-  if (item.kind === 'category') return checkStates.value.get(item.category.id)?.checked ?? false
-  if (item.kind === 'book') return props.checkedBookIds.has(item.book.id)
+  if (item.kind === 'category') return categoryBox(item.category).checked
+  if (item.kind === 'book') {
+    return props.catalog
+      ? props.catalog.bookChecked(item.book.id, props.catalog.bookChainIn(item.parent))
+      : !!props.checkedBookIds?.has(item.book.id)
+  }
   return !!props.checkedFilePaths?.has(item.file.path)
 }
 function rowIndet(row: FilterTreeRow): boolean {
-  return row.item.kind === 'category' && (checkStates.value.get(row.item.category.id)?.indet ?? false)
+  return row.item.kind === 'category' && categoryBox(row.item.category).indet
 }
 
 function onRowToggled(node: TreeNodeItem, expanded: boolean) {
   const { item } = node as FilterTreeRow
   if (item.kind !== 'category') return
+  if (expanded && props.catalog) void props.catalog.loadFolder(item.category)
   if (expanded) emit('expandNode', item.category)
   else emit('collapseNode', item.category)
 }
 
 function onRowCheck(row: FilterTreeRow) {
   const { item } = row
-  if (item.kind === 'category') emit('toggleCategory', item.category, !rowChecked(row))
-  else if (item.kind === 'book') emit('toggleBook', item.book.id)
+  if (item.kind === 'category') {
+    // A catalog folder with no books has nothing to select: its box never changes.
+    if (props.catalog && item.category.bookCount === 0) return
+    emit('toggleCategory', item.category, !rowChecked(row))
+  }
+  else if (item.kind === 'book') emit('toggleBook', item.book.id, props.catalog?.bookChainIn(item.parent))
   else emit('toggleFile', item.file.path)
 }
 
-function firstNavigableBookId(cat: CategoryNode): number | null {
-  // Prefer a book that has results (when search has run), otherwise first book.
-  // Subcategories before own books — the catalog's order.
+/** User space (in memory): a book with results when searched, else the first; subfolders first. */
+function firstNavigableBookIdInMemory(cat: CategoryNode): number | null {
   for (const child of cat.children) {
-    const found = firstNavigableBookId(child)
+    const found = firstNavigableBookIdInMemory(child)
     if (found != null) return found
   }
   for (const book of cat.books) {
@@ -127,8 +157,29 @@ function firstNavigableBookId(cat: CategoryNode): number | null {
   return null
 }
 
+/**
+ * Catalog: after a search, the first result book (in result order) filed under the folder;
+ * without one, the folder's first book in catalog order (subfolders first), loading folders
+ * only until one is found.
+ */
+async function firstNavigableBookIdInCatalog(catalog: CatalogFilter, cat: CategoryNode): Promise<number | null> {
+  if (props.hasSearched) {
+    for (const bookId of props.resultCounts.keys()) {
+      if (catalog.heldChain(bookId)?.includes(cat.id)) return bookId
+    }
+    return null
+  }
+  if (!(await catalog.loadFolder(cat))) return null
+  for (const child of cat.children) {
+    if (child.bookCount === 0) continue
+    const found = await firstNavigableBookIdInCatalog(catalog, child)
+    if (found != null) return found
+  }
+  return cat.books[0]?.id ?? null
+}
+
 /** A title clicked, or Enter on the keyboard's row: go to its first result. Space checks the row. */
-function onRowSelect(node: TreeNodeItem, event?: MouseEvent | KeyboardEvent) {
+async function onRowSelect(node: TreeNodeItem, event?: MouseEvent | KeyboardEvent) {
   const row = node as FilterTreeRow
   if (event instanceof KeyboardEvent && event.code === 'Space') {
     onRowCheck(row)
@@ -137,13 +188,30 @@ function onRowSelect(node: TreeNodeItem, event?: MouseEvent | KeyboardEvent) {
   const { item } = row
   if (item.kind === 'book') emit('navigateToBook', item.book.id)
   else if (item.kind === 'category') {
-    const id = firstNavigableBookId(item.category)
+    const id = props.catalog
+      ? await firstNavigableBookIdInCatalog(props.catalog, item.category)
+      : firstNavigableBookIdInMemory(item.category)
     if (id != null) emit('navigateToBook', id)
   }
 }
 
-function toggleExpandAll() {
+async function toggleExpandAll() {
   allExpanded.value = !allExpanded.value
+  if (allExpanded.value && props.catalog) {
+    // Load the folders on the result books' chains (distinct chains, each folder once).
+    const catalog = props.catalog
+    const seen = new Set<string>()
+    for (const bookId of props.resultCounts.keys()) {
+      const chain = catalog.heldChain(bookId)
+      if (!chain) continue
+      const key = chain.join('/')
+      if (seen.has(key)) continue
+      seen.add(key)
+      await catalog.loadChain(chain)
+    }
+    if (!allExpanded.value) return
+    await nextTick()
+  }
   treeViewRef.value?.setExpanded(allExpanded.value ? expandableCategoryRowIds(treeRows.value) : [])
 }
 
@@ -181,13 +249,10 @@ watch([inputText, () => props.atFilters.length], ([text, count]) => {
   else resumeTyping()
 })
 
-const total = computed(() => booksStore.allBooks.length)
-const isAllChecked = computed(() => props.selectAllState
-  ? props.selectAllState.checked
-  : total.value > 0 && props.checkedBookIds.size === total.value)
-const isIndet = computed(() => props.selectAllState
-  ? props.selectAllState.indet
-  : props.checkedBookIds.size > 0 && props.checkedBookIds.size < total.value)
+// The catalog's box comes from its rules; user space passes its own.
+const selectAll = computed(() => props.selectAllState ?? props.catalog?.selectAllState() ?? { checked: false, indet: false })
+const isAllChecked = computed(() => selectAll.value.checked)
+const isIndet = computed(() => selectAll.value.indet)
 
 // Show book list when there are committed tokens OR the current input is long enough
 const activeQuery = computed(() => inputText.value.trim())
@@ -203,11 +268,12 @@ watch(isSearching, (searching) => {
 // Books matching any committed token or the current input (if long enough), in the title
 // search's rank order, token by token. Resolved async in the catalog index; the result-count
 // filter below is applied separately so streaming result counts never re-query the index.
-const matchedBooks = shallowRef<BookRow[]>(markRaw([]))
+const matchedBooks = shallowRef<SearchBook[]>(markRaw([]))
 // Bumped on every new resolution, BEFORE any early return, so a slower earlier one is dropped.
 let matchGeneration = 0
 
-async function computeFilteredBooks(tokens: string[], currentInput: string, isStale: () => boolean): Promise<BookRow[] | null> {
+// Rows are summaryBook objects: a title/path loads only when its row is drawn.
+async function computeFilteredBooks(tokens: string[], currentInput: string, isStale: () => boolean): Promise<SearchBook[] | null> {
   const allTokens = [
     ...tokens,
     ...(currentInput.trim().length >= 2 ? [currentInput.trim()] : []),
@@ -216,17 +282,21 @@ async function computeFilteredBooks(tokens: string[], currentInput: string, isSt
   const perToken = await Promise.all(allTokens.map((token) => searchBookTitleIds(token.trim(), isStale)))
   if (isStale()) return null
   const seen = new Set<number>()
-  const result: BookRow[] = []
+  const result: SearchBook[] = []
   for (const ids of perToken) {
     for (const id of ids ?? []) {
-      const book = booksStore.allBooksMap.get(id)
-      if (book && !seen.has(id)) {
+      if (!seen.has(id)) {
         seen.add(id)
-        result.push(book)
+        result.push(summaryBook(id))
       }
     }
   }
   return result
+}
+
+/** An @-list row's box (its chain is fetched for drawn rows only). */
+function isBookChecked(id: number): boolean | undefined {
+  return props.catalog ? props.catalog.listBookChecked(id) : !!props.checkedBookIds?.has(id)
 }
 
 function applyResultCountFilter() {
@@ -308,7 +378,7 @@ function onInputKeydown(e: KeyboardEvent) {
         <span class="panel-title">{{ $t('fullTextSearch.filter.selectAll') }}</span>
       </div>
       <button
-        v-if="!isSearching && !booksStore.loading && !isLazyTree"
+        v-if="!isSearching && !loading && canExpandAll"
         class="expand-all-btn c-pointer hover-bg"
         :title="allExpanded ? $t('fullTextSearch.filter.collapseAll') : $t('fullTextSearch.filter.expandAll')"
         @click.stop="toggleExpandAll"
@@ -322,13 +392,13 @@ function onInputKeydown(e: KeyboardEvent) {
     </div>
 
     <div class="panel-body">
-      <LoadingAnimation v-if="booksStore.loading" />
+      <LoadingAnimation v-if="loading" />
       <template v-else>
         <FullTextSearchFilterBookList
           v-if="isSearching"
           ref="bookListRef"
           :books="filteredBooks"
-          :checked-book-ids="checkedBookIds"
+          :is-checked="isBookChecked"
           :result-counts="resultCounts"
           :has-searched="hasSearched"
           :pending="matchPending"

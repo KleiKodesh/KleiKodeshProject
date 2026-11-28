@@ -4,10 +4,12 @@ import IconBookRtl20 from '@/components/IconBookRtl20.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
-import type { BookRow } from '@/webview-host/queries.types'
+import type { SearchBook } from '@/stores/bookSummaries'
 const props = defineProps<{
-  books: BookRow[]
-  checkedBookIds: Set<number>
+  /** summaryBook rows: a title/path loads only when its row is drawn. */
+  books: SearchBook[]
+  /** A book's box; undefined = not known yet (the row shows a neutral, disabled box). */
+  isChecked: (bookId: number) => boolean | undefined
   resultCounts: Map<number, number>
   hasSearched?: boolean
   /** The newest query has not answered yet: "no books" would be a guess, so show nothing. */
@@ -29,7 +31,7 @@ const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation(
   getCount: () => props.books.length,
   onActivate: (i) => {
     const book = props.books[i]
-    if (book) emit('toggleBook', book.id)
+    if (book && props.isChecked(book.id) !== undefined) emit('toggleBook', book.id)
   },
   scrollIntoView: (index) => windowedScroller.value?.revealIndex(index),
 })
@@ -43,7 +45,7 @@ watch(() => props.books, () => {
 function onBookRowCheckClick(index: number) {
   activeIndex.value = index
   const book = props.books[index]
-  if (book) emit('toggleBook', book.id)
+  if (book && props.isChecked(book.id) !== undefined) emit('toggleBook', book.id)
 }
 
 function onBookRowTitleClick(index: number) {
@@ -66,13 +68,13 @@ defineExpose({ onSearchInputKeydown })
           class="book-row"
           data-nav-item
           :class="{
-            checked: checkedBookIds.has(books[index]!.id),
+            checked: isChecked(books[index]!.id),
             focused: activeIndex === index,
           }"
         >
-          <button class="checkbox-col" @click.stop="onBookRowCheckClick(index)">
-            <span v-if="checkedBookIds.has(books[index]!.id)" class="check-mark">✓</span>
-            <IconBookRtl20 v-else class="book-icon" />
+          <button class="checkbox-col" :disabled="isChecked(books[index]!.id) === undefined" @click.stop="onBookRowCheckClick(index)">
+            <span v-if="isChecked(books[index]!.id)" class="check-mark">✓</span>
+            <IconBookRtl20 v-else-if="isChecked(books[index]!.id) === false" class="book-icon" />
           </button>
           <button class="book-title" :title="$t('fullTextSearch.filter.scrollToFirst')" @click.stop="onBookRowTitleClick(index)">
             <span class="title-line">

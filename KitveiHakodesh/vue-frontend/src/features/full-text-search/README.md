@@ -26,7 +26,7 @@ Full-text search using Category and book filters, virtual-scrolled results, inde
 
 **useFullTextSearchIndexingStatus.ts** — polls the C# backend for indexing progress. Use this to drive the overlay and any other indexing-dependent UI.
 
-**useFullTextSearchFilters.ts** — owns all filter state: `checkedBookIds`, `filterBookQuery`, `isFilterOpen`. The effective filter is the intersection of checked books and books whose title matches `filterBookQuery` — both must pass for a result to be shown. Modify filter behavior here, not in the components.
+**useFullTextSearchFilters.ts** — owns all filter state: the catalog selection (`useCatalogFilter.ts`: rules, lazy tree, result books' category chains - no catalog in memory), the @ tokens, `isFilterOpen`. A result is shown when Core's selection verdict for its book (FilterBooksBySelection, asked once per new result book) keeps it and, with @ tokens, its book matches one. Modify filter behavior here, not in the components.
 
 **fullTextSearchTypes.ts** — TypeScript types for the search feature.
 

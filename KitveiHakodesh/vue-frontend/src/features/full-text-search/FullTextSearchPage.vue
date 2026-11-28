@@ -12,7 +12,6 @@ import { useFullTextSearchIndexingStatus } from './useFullTextSearchIndexingStat
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { searchCachePinOwner } from '@/stores/tabStatePersistence'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
@@ -31,7 +30,6 @@ const paneNavigation = usePaneNavigation()
 // focused one (see the window handler below).
 const bookViewStore = useBookViewStore()
 const tabStore = useTabStore()
-const booksStore = useBooksDataStore()
 const settings = useSettingsStore()
 
 // Capture tabId at mount time — stable for this component's lifetime (/search is keyed by tabId)
@@ -98,15 +96,15 @@ const {
 const {
   searchQuery,
   isFilterOpen,
-  checkedBookIds,
+  catalog,
+  filterActive,
   atFilters,
   filteredResults,
   filteredVersion,
   filteredCount,
   filteredGeneration,
   resultCounts,
-  initCheckedBooks,
-  setCheckedBookIds,
+  categoryTotals,
   setAtFilters,
   toggleBook,
   toggleCategory,
@@ -401,14 +399,10 @@ async function saveFilterState(keepScrollCleared = false) {
     lastScrollIndex = captured.scrollIndex
     lastScrollOffset = captured.scrollOffset
   }
-  const allCount = booksStore.allBooks.length
-  const isAllChecked = allCount > 0 && checkedBookIds.value.size === allCount
-  // Persist an explicit book subset ONLY when it's a real, partial selection. An empty
-  // set (filter not yet initialized, or everything unchecked) must never be saved as [] —
-  // that restores as "no books" and hides every result. Fall back to "all" (undefined).
-  const persistSubset = allCount > 0 && checkedBookIds.value.size > 0 && !isAllChecked
+  // The selection is a few rules (absent = everything checked), never a list of book ids.
+  const rules = catalog.saveRules()
   const state = {
-    searchCheckedBookIds: persistSubset ? [...checkedBookIds.value] : undefined,
+    searchFilterRules: rules.length ? rules : undefined,
     searchAtFilters: atFilters.value.length ? [...atFilters.value] : undefined,
     searchScrollIndex: lastScrollIndex,
     searchScrollOffset: lastScrollOffset,
@@ -438,21 +432,10 @@ async function restoreFromTab() {
 }
 
 onMounted(async () => {
-  await booksStore.ensureLoaded()
-
   const saved = await tabStore.getTabViewState(tabId)
 
-  if (saved?.searchCheckedBookIds != null) {
-    const validIds = new Set(booksStore.allBooks.map((b) => b.id))
-    const restored = new Set(saved.searchCheckedBookIds.filter((id) => validIds.has(id)))
-    // An empty restored set means the saved filter is stale or degenerate (e.g. it was
-    // persisted before the book list loaded, or its ids no longer exist). Restoring it
-    // as-is would filter out EVERY result ("לא נמצאו תוצאות") — default to all books.
-    if (restored.size > 0) setCheckedBookIds(restored)
-    else initCheckedBooks()
-  } else {
-    initCheckedBooks()
-  }
+  // A tab saved with the old book-id list restores as "all" (no migration of persisted data).
+  if (saved?.searchFilterRules?.length) catalog.restoreRules(saved.searchFilterRules)
 
   if (saved?.searchPerWord) perWord.value = saved.searchPerWord
 
@@ -529,7 +512,8 @@ onBeforeUnmount(() => {
         :is-searching="isSearching"
         :result-count="filteredCount"
         :total-result-count="resultCount"
-        :filter-count="checkedBookIds.size"
+        :filter-count="0"
+        :filter-active="filterActive"
         :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
@@ -618,7 +602,8 @@ onBeforeUnmount(() => {
     <template #filter>
       <FullTextSearchFilterPanel
         ref="filterPanelRef"
-        :checked-book-ids="checkedBookIds"
+        :catalog="catalog"
+        :category-totals="categoryTotals"
         :result-counts="resultCounts"
         :has-searched="hasSearched"
         :at-filters="atFilters"

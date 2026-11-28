@@ -226,6 +226,13 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<CategoryChainStep> GetCategoryChain(int categoryId) =>
         Run(() => _queries.GetCategoryChain(categoryId), new List<CategoryChainStep>(), "getCategoryChain");
 
+    public List<BookCategoryChain> GetBookCategoryChains(List<int> bookIds) =>
+        Run(() => _queries.GetBookCategoryChains(bookIds), new List<BookCategoryChain>(), "getBookCategoryChains");
+
+    // Fails closed to the given ids: a filter that cannot be evaluated hides nothing.
+    public List<int> FilterBooksBySelection(List<int> bookIds, List<BookSelectionRule> rules) =>
+        Run(() => _queries.FilterBooksBySelection(bookIds, rules), bookIds, "filterBooksBySelection");
+
     public List<BookSummaryRow> GetBookSummaries(List<int> bookIds) =>
         Run(() => _queries.GetBookSummaries(bookIds), new List<BookSummaryRow>(), "getBookSummaries");
 

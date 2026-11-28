@@ -534,6 +534,25 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Title { get; set; } = "";
     }
 
+    /// <summary>A book's category ids, root first (thin). A book with no category row has the
+    /// orphan folder's id alone.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class BookCategoryChain
+    {
+        public int BookId { get; set; }
+        public List<int> CategoryIds { get; set; } = new();
+    }
+
+    /// <summary>One rule of a book selection: a category (CategoryId; -1 = the whole library) or a
+    /// book (BookId) set checked or unchecked. The deepest rule over a book wins; none = checked.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class BookSelectionRule
+    {
+        public int? CategoryId { get; set; }
+        public int? BookId { get; set; }
+        public bool Checked { get; set; }
+    }
+
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class LineBookRow { public int LineId { get; set; } public int BookId { get; set; } }
 

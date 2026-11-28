@@ -50,5 +50,17 @@ describe('fullTextSearchFilterTree', () => {
     // Same rows keep their objects, so TreeView sees the change as spans.
     expect(searched[0]).toBe(all[0])
     expect(searched[2]).toBe(all[2])
+    // A book row carries the folder it is filed in.
+    const b10 = all[2]!.item
+    expect(b10.kind === 'book' && b10.parent.id).toBe(2)
+  })
+
+  it('leaves lazily titled book rows without text, and opens folders known to hold books', () => {
+    const lazyFolder = { id: 4, title: 'c4', children: [], books: [], bookCount: 3 } as unknown as CategoryNode
+    const roots = [...tree(), lazyFolder]
+    const counts = new Map<number, number>()
+    const rows = createFilterTreeRows()(roots, false, counts, categoryResultTotals(roots, counts), false)
+    expect(rows.map((r) => r.text)).toEqual(['c1', 'c2', '', '', '', 'c3', '', 'c4'])
+    expect(rows[rows.length - 1]!.hasChildren).toBe(true)
   })
 })

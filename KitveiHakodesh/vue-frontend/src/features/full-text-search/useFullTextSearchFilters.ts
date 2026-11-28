@@ -1,9 +1,9 @@
 import { t } from '@/i18n'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { getLineIndexFromLineId } from '@/webview-host/seforimApi'
+import { filterBooksBySelection, getLineIndexFromLineId } from '@/webview-host/seforimApi'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { useTabStore } from '@/stores/tabStore'
+import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 import { snippetHtmlOf } from './fullTextSearchSnippets'
@@ -37,21 +37,20 @@ export function useFullTextSearchFilters(
   clearSearch: () => void,
 ) {
   const paneNavigation = usePaneNavigation()
-  const booksStore = useBooksDataStore()
   const tabStore = useTabStore()
 
   const searchQuery = ref('')
   const isFilterOpen = ref(false)
-  const checkedBookIds = ref<Set<number>>(new Set())
+  /** The catalog selection (rules, lazy tree, book chains) - no catalog in memory. */
+  const catalog = useCatalogFilter()
   // @ tokens — shared between the main search bar and the filter panel search input.
-  // Each token is matched against the full book catalog; results are unioned,
-  // then intersected with checkedBookIds to produce effectiveBookIds.
+  // Each token is matched against the catalog's title index; results are unioned,
+  // then intersected with the selection's per-book verdict.
   const atFilters = ref<string[]>([])
 
   // Plain refs — never computeds. filteredResults is a shallowRef grown incrementally
   // (see applyFilter): each streaming flush appends only the freshly-arrived tail, IN
   // PLACE, rather than re-filtering (or copying) the whole accumulated set.
-  const effectiveBookIds = ref<Set<number>>(new Set())
   const filteredResults = shallowRef<FullTextSearchResult[]>([])
   /** Bumped on every change to filteredResults, in-place appends included: what the
    *  count and the list react to (the array's identity only changes on a rebuild). */
@@ -72,7 +71,6 @@ export function useFullTextSearchFilters(
    *  incrementally: an append adds the new tail's books; a rebuild recounts. The ref is
    *  reassigned to a fresh Map on each update so the panel's watch sees a change. */
   const resultCounts = ref<Map<number, number>>(new Map())
-  const initialized = ref(false)
 
   // How many entries of the raw `results` array have already been folded into
   // `filteredResults` (and into resultCounts). Streaming only ever APPENDS to `results`,
@@ -87,49 +85,143 @@ export function useFullTextSearchFilters(
 
   // ── Core filter logic ────────────────────────────────────────────────────────
 
-  // The union of books matching any @ token, searched against the full catalog by the
-  // catalog index's title search (async). null = no tokens, no restriction. Resolved in the
-  // atFilters watch below; until a new set resolves, the previous one keeps filtering.
+  // The union of books matching any @ token, searched by the catalog index's title search
+  // (async). null = no restriction (no tokens, or a token too short to search - it matches
+  // every book). Resolved in the atFilters watch below; until a new set resolves, the
+  // previous one keeps filtering.
   let atFilterBookIds: Set<number> | null = null
   // Bumped on every atFilters change, BEFORE any early return, so a slower earlier
   // resolution can never overwrite a newer one.
   let atFilterGeneration = 0
 
-  /** Book ids matching one @ token, or null when stale / the index cannot answer. */
-  async function matchBookIds(q: string, isStale: () => boolean): Promise<number[] | null> {
+  /** Book ids matching one @ token ('all' for a token too short to search), or null when stale / unanswered. */
+  async function matchBookIds(q: string, isStale: () => boolean): Promise<number[] | null | 'all'> {
     const trimmed = q.trim()
-    if (trimmed.length < 2) return booksStore.allBooks.map((b) => b.id)
+    if (trimmed.length < 2) return 'all'
     return searchBookTitleIds(trimmed, isStale)
   }
 
-  /** Union of the books matching any of the @ tokens; null when stale. */
-  async function resolveAtFilterIds(tokens: string[], isStale: () => boolean): Promise<Set<number> | null> {
+  /** Union of the books matching any of the @ tokens (null = every book); undefined when stale. */
+  async function resolveAtFilterIds(tokens: string[], isStale: () => boolean): Promise<Set<number> | null | undefined> {
     const perToken = await Promise.all(tokens.map((token) => matchBookIds(token, isStale)))
-    if (isStale()) return null
+    if (isStale()) return undefined
+    if (perToken.includes('all')) return null
     const union = new Set<number>()
-    for (const ids of perToken) for (const id of ids ?? []) union.add(id)
+    for (const ids of perToken) for (const id of (ids as number[] | null) ?? []) union.add(id)
     return union
   }
 
-  /**
-   * Computes the final effective book ID set:
-   * 1. Start with checkedBookIds (user's manual checkbox selection)
-   * 2. Intersect with the union of all @ token matches (if any tokens present)
-   */
-  function computeEffectiveIds(checked: Set<number>): Set<number> {
-    const atIds = atFilterBookIds
-    if (!atIds) return checked
-    const result = new Set<number>()
-    for (const id of checked) if (atIds.has(id)) result.add(id)
-    return result
+  // The selection's verdict per (source) book of the results, from Core
+  // (FilterBooksBySelection), asked only for result books not seen yet. Cleared on every
+  // rules change. With no rules nothing is asked: every book is kept.
+  const verdicts = new Map<number, boolean>()
+  const pendingVerdicts = new Set<number>()
+  let verdictGeneration = 0
+  /** A criteria change (or a replaced raw set) waits for verdicts: the fold that runs then must rebuild. */
+  let needsRebuild = false
+
+  const hasRules = () => catalog.rules.value.size > 0
+  /** The selection has narrowed the library (the search bar's filter mark). */
+  const filterActive = computed(() => hasRules())
+
+  /** Distinct result books in raw[from..) whose verdict is not held - the ones still pending included. */
+  function booksWithoutVerdict(raw: FullTextSearchResult[], from: number): { missing: number[]; waiting: boolean } {
+    const missing = new Set<number>()
+    let waiting = false
+    for (let i = from; i < raw.length; i++) {
+      const book = sourceBookOf(raw[i]!.bookId)
+      if (verdicts.has(book)) continue
+      if (pendingVerdicts.has(book)) waiting = true
+      else missing.add(book)
+    }
+    return { missing: [...missing], waiting }
+  }
+
+  async function fetchVerdicts(ids: number[]) {
+    const generation = verdictGeneration
+    for (const id of ids) pendingVerdicts.add(id)
+    let kept: Set<number>
+    try {
+      kept = new Set(await filterBooksBySelection(ids, catalog.coreRules()))
+    } catch (err) {
+      // Fails open: a filter that cannot be evaluated hides nothing.
+      console.error('[useFullTextSearchFilters] selection filter failed:', err)
+      kept = new Set(ids)
+    }
+    if (generation !== verdictGeneration) return
+    for (const id of ids) { pendingVerdicts.delete(id); verdicts.set(id, kept.has(id)) }
+    if (pendingVerdicts.size === 0) foldResults()
   }
 
   /** Adds the hits in raw[from..) to the per-book tallies (a fresh Map, counts carried over). */
   function countInto(raw: FullTextSearchResult[], from: number) {
     const m = from === 0 ? new Map<number, number>() : new Map(resultCounts.value)
+    if (from === 0) resetTotals()
+    const fresh: number[] = []
+    const batch = new Map<number, number>()
     // A note hit counts toward its source book (the tree lists real books only).
-    for (let i = from; i < raw.length; i++) { const b = sourceBookOf(raw[i]!.bookId); m.set(b, (m.get(b) ?? 0) + 1) }
+    for (let i = from; i < raw.length; i++) {
+      const b = sourceBookOf(raw[i]!.bookId)
+      const n = m.get(b)
+      if (n === undefined) fresh.push(b)
+      m.set(b, (n ?? 0) + 1)
+      batch.set(b, (batch.get(b) ?? 0) + 1)
+    }
     resultCounts.value = m
+    addToTotals(batch)
+    // Category tallies need each new result book's chain (thin, only for these books).
+    if (fresh.length) {
+      const generation = totalsGeneration
+      void catalog.requestChains(fresh).then(() => { if (generation === totalsGeneration) tallyArrivedChains() })
+    }
+  }
+
+  // Hits per category, kept INCREMENTALLY: each counted batch adds its per-book counts into
+  // the categories of that book's chain; a book whose chain has not arrived yet waits in
+  // `untallied` and is added (with its count so far) when it does. Starts over only when the
+  // raw set is recounted from scratch.
+  const categoryTotals = shallowRef(new Map<number, number>())
+  const untallied = new Set<number>()
+  let totalsGeneration = 0
+
+  function resetTotals() {
+    totalsGeneration++
+    untallied.clear()
+    categoryTotals.value = new Map()
+  }
+
+  function addChain(totals: Map<number, number>, chain: readonly number[], n: number) {
+    for (const id of chain) totals.set(id, (totals.get(id) ?? 0) + n)
+  }
+
+  function addToTotals(batch: ReadonlyMap<number, number>) {
+    // A fresh Map per change (a copy of the categories with hits, not a re-sum): the panel takes it as a prop, so its identity must change.
+    const totals = new Map(categoryTotals.value)
+    let changed = false
+    for (const [book, n] of batch) {
+      if (untallied.has(book)) continue // added in full when its chain arrives
+      const chain = catalog.heldChain(book)
+      if (chain === undefined) { untallied.add(book); continue }
+      if (!chain) continue
+      addChain(totals, chain, n)
+      changed = true
+    }
+    if (changed) categoryTotals.value = totals
+  }
+
+  function tallyArrivedChains() {
+    // A fresh Map per change (a copy of the categories with hits, not a re-sum): the panel takes it as a prop, so its identity must change.
+    const totals = new Map(categoryTotals.value)
+    let changed = false
+    for (const book of [...untallied]) {
+      const chain = catalog.heldChain(book)
+      if (chain === undefined) continue
+      untallied.delete(book)
+      if (!chain) continue
+      addChain(totals, chain, resultCounts.value.get(book) ?? 0)
+      changed = true
+    }
+    if (changed) categoryTotals.value = totals
   }
 
   // How far into which raw array resultCounts has counted. The tallies are over the RAW
@@ -151,12 +243,27 @@ export function useFullTextSearchFilters(
   //   • append (streaming growth — the common hot path): filter only the newly-arrived
   //     tail and push it onto the SAME array, so a flush costs O(batch) regardless of
   //     how large the set is — no copy of what is already there.
-  // `filteredThrough` records how far into `results` we've already folded.
-  function applyFilter(ids: Set<number>, mode: 'rebuild' | 'append') {
+  // `filteredThrough` records how far into `results` we've already folded. With rules, a
+  // fold waits until every book in it has its verdict (asked once per new book).
+  function foldResults() {
     const raw = results()
-    const isEffectivelyAll = atFilters.value.length === 0 && ids.size === booksStore.allBooks.length
-    const keep = (r: FullTextSearchResult) => isEffectivelyAll || ids.has(r.bookId) || ids.has(sourceBookOf(r.bookId))
+    const mode = !needsRebuild && raw === foldedRaw && raw.length >= filteredThrough ? 'append' : 'rebuild'
+    if (mode === 'rebuild') needsRebuild = true
     const from = mode === 'append' ? filteredThrough : 0
+
+    if (hasRules()) {
+      const { missing, waiting } = booksWithoutVerdict(raw, from)
+      if (missing.length) void fetchVerdicts(missing)
+      if (missing.length || waiting) return
+    }
+
+    const atIds = atFilterBookIds
+    const isEffectivelyAll = !atIds && !hasRules()
+    const keep = (r: FullTextSearchResult) => {
+      const book = sourceBookOf(r.bookId)
+      if (hasRules() && !verdicts.get(book)) return false
+      return !atIds || atIds.has(book) || atIds.has(r.bookId)
+    }
 
     if (mode === 'append') {
       const list = filteredResults.value
@@ -165,6 +272,7 @@ export function useFullTextSearchFilters(
       filteredResults.value = isEffectivelyAll ? raw.slice() : raw.filter(keep)
       // A rebuild, not an append: every row index may now address a different result.
       filteredGeneration.value++
+      needsRebuild = false
     }
     filteredVersion.value++
     filteredThrough = raw.length
@@ -177,14 +285,20 @@ export function useFullTextSearchFilters(
     if (isFilterOpen.value) syncCounts(raw)
   }
 
-  function updateFilter(checked: Set<number>) {
-    const ids = computeEffectiveIds(checked)
-    effectiveBookIds.value = ids
-    applyFilter(ids, 'rebuild') // criteria changed → full rebuild
+  /** Criteria changed → full rebuild. */
+  function refilter() {
+    needsRebuild = true
+    foldResults()
   }
 
-  // Checkbox change → immediate
-  watch(checkedBookIds, (checked) => updateFilter(checked))
+  // A FINISHED selection change (once per job, after its normalize) → verdicts start over,
+  // then refilter. Not per rules assignment: normalize may assign several times.
+  watch(catalog.selectionVersion, () => {
+    verdictGeneration++
+    verdicts.clear()
+    pendingVerdicts.clear()
+    refilter()
+  })
 
   // @ tokens change → resolve their books in the catalog index, then refilter.
   watch(atFilters, async (tokens) => {
@@ -192,13 +306,13 @@ export function useFullTextSearchFilters(
     const isStale = () => generation !== atFilterGeneration
     if (!tokens.length) {
       atFilterBookIds = null
-      updateFilter(checkedBookIds.value)
+      refilter()
       return
     }
     const ids = await resolveAtFilterIds(tokens, isStale)
-    if (!ids) return
+    if (ids === undefined) return
     atFilterBookIds = ids
-    updateFilter(checkedBookIds.value)
+    refilter()
   })
 
   // Results changed. During streaming this is a pure append (the SAME array grew by a
@@ -206,67 +320,41 @@ export function useFullTextSearchFilters(
   // search or a cache restore — that can't be reconciled incrementally, so rebuild.
   watch(resultsVersion, () => {
     const raw = results()
-    const mode = raw === foldedRaw && raw.length >= filteredThrough ? 'append' : 'rebuild'
+    const replaced = !(raw === foldedRaw && raw.length >= filteredThrough)
     // The raw set was replaced or reset in place (a restarted search refills the same
     // array): the tallies start over too, even if it is counted only later, on open.
-    if (mode === 'rebuild') countedRaw = null
-    applyFilter(effectiveBookIds.value, mode)
+    if (replaced) { countedRaw = null; needsRebuild = true }
+    foldResults()
   })
 
-  // Panel opened → its per-book counts were skipped while it was closed (see applyFilter).
-  // Catch up on what arrived meanwhile; while it stays open, applyFilter keeps the
+  // Panel opened → its per-book counts were skipped while it was closed (see foldResults).
+  // Catch up on what arrived meanwhile; while it stays open, foldResults keeps the
   // tallies live, incrementally, on each flush.
   watch(isFilterOpen, (open) => {
-    if (open) syncCounts(results())
+    if (open) {
+      void catalog.loadTop()
+      syncCounts(results())
+    }
   })
 
   // ── Public mutations ─────────────────────────────────────────────────────────
-
-  function initCheckedBooks() {
-    if (initialized.value || !booksStore.allBooks.length) return
-    const all = new Set(booksStore.allBooks.map((b) => b.id))
-    checkedBookIds.value = all
-    effectiveBookIds.value = all
-    initialized.value = true
-  }
-
-  function setCheckedBookIds(ids: Set<number>) {
-    checkedBookIds.value = ids
-    effectiveBookIds.value = computeEffectiveIds(ids)
-    initialized.value = true
-  }
 
   function setAtFilters(tokens: string[]) {
     atFilters.value = tokens
   }
 
-  function toggleBook(bookId: number) {
-    const s = new Set(checkedBookIds.value)
-    s.has(bookId) ? s.delete(bookId) : s.add(bookId)
-    checkedBookIds.value = s
-  }
-
-  function allBookIds(cat: CategoryNode): number[] {
-    return [...cat.books.map((b) => b.id), ...cat.children.flatMap(allBookIds)]
+  /** A book's box: a tree row passes its folder's chain; an @-list row's chain is fetched. */
+  function toggleBook(bookId: number, chain?: number[]) {
+    void catalog.toggleBook(bookId, chain)
   }
 
   function toggleCategory(cat: CategoryNode, checked: boolean) {
-    const s = new Set(checkedBookIds.value)
-    for (const id of allBookIds(cat)) checked ? s.add(id) : s.delete(id)
-    checkedBookIds.value = s
+    catalog.setCategory(cat, checked)
   }
 
-  function checkAll() {
-    checkedBookIds.value = new Set(booksStore.allBooks.map((b) => b.id))
-  }
-  function uncheckAll() {
-    checkedBookIds.value = new Set()
-  }
-  function checkVisible(ids: number[]) {
-    const next = new Set(checkedBookIds.value)
-    for (const id of ids) next.add(id)
-    checkedBookIds.value = next
-  }
+  function checkAll() { catalog.checkAll() }
+  function uncheckAll() { catalog.uncheckAll() }
+  function checkVisible(ids: number[]) { void catalog.checkVisible(ids) }
 
   async function handleSearch(q: string) {
     paneNavigation.updateActiveTab({ title: t('fullTextSearch.tabTitleQuery', { q }) })
@@ -327,15 +415,15 @@ export function useFullTextSearchFilters(
   return {
     searchQuery,
     isFilterOpen,
-    checkedBookIds,
+    catalog,
+    filterActive,
     atFilters,
     filteredResults,
     filteredVersion,
     filteredCount,
     filteredGeneration,
     resultCounts,
-    initCheckedBooks,
-    setCheckedBookIds,
+    categoryTotals,
     setAtFilters,
     toggleBook,
     toggleCategory,

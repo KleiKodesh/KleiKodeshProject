@@ -13,7 +13,7 @@ type ComputerFile = NonNullable<CategoryNode['files']>[number]
 
 export type FilterTreeItem =
   | { kind: 'category'; category: CategoryNode }
-  | { kind: 'book'; book: BookRow }
+  | { kind: 'book'; book: BookRow; parent: CategoryNode }
   | { kind: 'file'; file: ComputerFile }
 
 /** A row of the filter tree. `item` is the live catalog object behind it. */
@@ -117,18 +117,20 @@ export function createFilterTreeRows() {
     hasSearched: boolean,
     resultCounts: ReadonlyMap<number, number>,
     totals: ReadonlyMap<number, number>,
+    /** False for lazily titled books (summaryBook rows): the row reads the title when drawn, so only drawn rows fetch it. */
+    bookTitlesInText = true,
   ): FilterTreeRow[] {
     const rows: FilterTreeRow[] = []
     const visit = (node: CategoryNode, parentId: number | null, level: number) => {
       if (hasSearched && !((totals.get(node.id) ?? 0) > 0)) return
       // `files` is set on every computer folder, loaded or not: it can always be opened.
-      const hasChildren = node.children.length > 0 || node.books.length > 0 || node.files !== undefined
+      const hasChildren = node.children.length > 0 || node.books.length > 0 || node.files !== undefined || (node.bookCount ?? 0) > 0
       const own = row(`c${node.id}`, parentId, level, hasChildren, node.title, { kind: 'category', category: node })
       rows.push(own)
       for (const child of node.children) visit(child, own.id, level + 1)
       for (const book of node.books) {
         if (hasSearched && !resultCounts.get(book.id)) continue
-        rows.push(row(`b${node.id}/${book.id}`, own.id, level + 1, false, book.title, { kind: 'book', book }))
+        rows.push(row(`b${node.id}/${book.id}`, own.id, level + 1, false, bookTitlesInText ? book.title : '', { kind: 'book', book, parent: node }))
       }
       for (const file of node.files ?? []) {
         rows.push(row(`f${node.id}/${file.path}`, own.id, level + 1, false, file.title || file.name, { kind: 'file', file }))

@@ -1143,6 +1143,18 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new CategoryChainResult { Rows = seforim.GetCategoryChain(a.CategoryId ?? 0) }));
                 }
 
+                case "getBookCategoryChains":
+                {
+                    var a = MsgPack.De<BookIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BookCategoryChainsResult { Rows = seforim.GetBookCategoryChains(a.BookIds) }));
+                }
+
+                case "filterBooksBySelection":
+                {
+                    var a = MsgPack.De<FilterBooksBySelectionArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.FilterBooksBySelection(a.BookIds, a.Rules) }));
+                }
+
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
