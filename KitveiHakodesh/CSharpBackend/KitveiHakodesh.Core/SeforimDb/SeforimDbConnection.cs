@@ -38,8 +38,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>
         /// Warms the cold paths so the user's first real query does not pay for them: loading
-        /// the SQLite native library, opening the first pooled connection, filling the catalog
-        /// cache, and running the hot read paths once.
+        /// the SQLite native library, opening the first pooled connection, and running the hot read
+        /// paths once (the catalog's top level - the page holds no catalog, it loads folders lazily).
         ///
         /// Runs SYNCHRONOUSLY and throws what it hits. Deciding to do this on a background
         /// thread, and what to do when it fails, is the host's call — the version this replaces
@@ -49,8 +49,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             if (!IsAvailable) return;
 
-            GetAllCategories();
-            GetAllBooks();
+            GetCategoryContents(null);
             EnsureBookTreeOrder();
             GetBookById(1);
             GetLinesPaged(1, 1, 0);

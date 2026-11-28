@@ -4,7 +4,7 @@
  * NUMBERS ONLY — every field is an int or a list of ints. A high-frequency word is hundreds
  * of thousands of hits held for the life of the result set and cached on disk, so nothing
  * per hit may be a string. What a row DISPLAYS is resolved on demand, by id, for rendered
- * rows only: the book title from `booksDataStore.allBooksMap` and the TOC path by line id
+ * rows only: the book title from the batched book summaries (stores/bookSummaries.ts) and the TOC path by line id
  * (fullTextSearchReferences.ts), the snippet from its line's text
  * (fullTextSearchSnippets.ts), the matched terms from the search's term table via the
  * term id of each `snippetMarks` triple (useFullTextSearch's matchedTermsOf).

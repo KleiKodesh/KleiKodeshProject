@@ -38,8 +38,8 @@ export interface BookRow {
   /**
    * The book's precedence in the library, computed ONCE by the service
    * (SeforimDbBookTreeOrder.cs) and shared with the catalog and full-text indexes, so every
-   * ranking here ties on the same order. Optional only for custom (negative-id) books, which
-   * the server never sees; `assignFullPaths` numbers those after the last server value.
+   * ranking here ties on the same order. Optional: rows that come without it (custom books)
+   * have no stored order.
    */
   treeOrder?: number
   /** The publisher's limits (Core BookProtection, from Otzaria's `book_protection`); null/absent = none. */

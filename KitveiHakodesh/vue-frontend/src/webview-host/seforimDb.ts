@@ -62,17 +62,6 @@ export let hasSplitLineContent = false
 let _schemaDetected = false
 let _schemaDetecting: Promise<void> | null = null
 
-/**
- * Kept as a no-op so callers need not care which runtime they are in.
- *
- * It used to run three PRAGMA table_info round-trips at startup to decide which spelling of
- * the hosted SQL to use — whether `category` has orderIndex, which column flags a declared
- * base text, whether line content moved to a sidecar. C# answers all three from its own
- * schema probe now, on both legs, so the page has nothing to detect.
- */
-export function ensureCategorySchema(): Promise<void> {
-  return Promise.resolve()
-}
 
 /**
  * After the service accepted a new seforim DB path (pick, typed, or reset to default).

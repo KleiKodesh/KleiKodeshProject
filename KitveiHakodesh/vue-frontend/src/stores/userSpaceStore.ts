@@ -1,7 +1,7 @@
 /**
  * UserSpace's root folders - the ONLY thing it stores. Each root is a catalog
  * category or a folder on the computer; everything under a root is read live when the
- * user opens it (the catalog from booksDataStore, the computer from the service), so a
+ * user opens it (the catalog folder by folder from Core, the computer from the service), so a
  * root never goes stale and the stored list stays a handful of tiny records.
  *
  * Only this store may access the `app-user-space` IDB database.

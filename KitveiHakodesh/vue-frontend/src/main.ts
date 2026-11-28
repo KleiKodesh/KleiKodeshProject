@@ -15,7 +15,7 @@ import { useSettingsStore } from './stores/settingsStore'
 import { useThemeStore } from './theme/themeStore'
 import { dbReady, emitWebviewEvent, hasHostBridge, probeDbReady } from './webview-host/seforimDb'
 import { initTabMirror } from './webview-host/tabMirror'
-import { useBooksDataStore } from './stores/booksDataStore'
+import { getCategoryContents } from './webview-host/seforimApi'
 import { restoreLocalFileTabsLazily } from './stores/localFileTabLazyRestore'
 import { useLocalFileStore } from './stores/localFileStore'
 import { useHostSearchStore } from './stores/hostSearchStore'
@@ -70,26 +70,17 @@ if (Array.isArray(startupEvents)) {
 
 app.mount('#app')
 
-// Warm the catalog as early as possible so it's already in the store when the user
-// opens it. The catalog load (ensureLoaded → getAllCategories/getAllBooks) IS the
-// service warm-up: it pays the one-time cold costs (SQLite native lib, first
-// connection to the 7GB DB, catalog cache, JIT of the read paths) AND its result
-// populates the Vue store — so a later catalog click is instant.
-//
-// Previously this fired a separate fire-and-forget `dbWarmup` at mount PLUS a
-// 500ms-delayed ensureLoaded. The two raced the same cold connection: the real
-// ensureLoaded queries fired (~500ms in) BEFORE dbWarmup had finished filling the
-// service cache (~800ms), so they paid full cold cost anyway — measured 437/482ms
-// instead of the warm ~5/50ms. Doing exactly ONE cold pass (ensureLoaded itself),
-// kicked off right after first paint, removes that wasted double-work.
+// Warm the service as early as possible: the first read pays the one-time cold costs (SQLite
+// native lib, first connection to the multi-GB DB, JIT of the read paths). The page holds no
+// catalog any more (folders load one at a time), so the warm-up is the cheapest real read the
+// catalog makes first anyway - its top level. One cold pass, kicked off right after first paint.
 //
 // requestAnimationFrame yields one frame so the initial render (and any restored
-// book-view tab's own line fetch) isn't blocked; the catalog load then runs in the
-// background alongside it — the service handles concurrent requests fine.
-function warmBooksDataInBackground() {
+// book-view tab's own line fetch) isn't blocked.
+function warmServiceInBackground() {
   if (!dbReady.value) return
   requestAnimationFrame(() => {
-    void useBooksDataStore().ensureLoaded()
+    void getCategoryContents(null).catch(() => { /* the page that needs it reports the error */ })
   })
 }
 // The service says whether the resolved DB exists; the catalog warm-up waits for that
@@ -99,8 +90,8 @@ function warmBooksDataInBackground() {
 // Warm the catalog only once the file is drawn.
 const launchedWithFile = Array.isArray(startupEvents) && startupEvents.length > 0
 void probeDbReady().then(() => {
-  if (launchedWithFile) void whenStartupContentDrawn().then(warmBooksDataInBackground)
-  else warmBooksDataInBackground()
+  if (launchedWithFile) void whenStartupContentDrawn().then(warmServiceInBackground)
+  else warmServiceInBackground()
   // The app may have moved to Otzaria's or Zayit's library on its own since our copy was
   // downloaded; if so, offer to free the space (asked once).
   if (dbReady.value) void import('./webview-host/ownLibraryOffer').then((m) => m.offerToFreeOwnLibraryAtStart())

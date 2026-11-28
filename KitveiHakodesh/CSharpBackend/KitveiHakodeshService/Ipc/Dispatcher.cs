@@ -912,12 +912,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new DictWordsResult { Words = dictionary.KetivVariants(Candidates(req.Args)) }));
 
                 // ── Seforim DB — catalog ───────────────────────────────────────
-                case "getAllCategories":
-                    return RpcResponse.Ok(MsgPack.Ser(new CategoriesResult { Rows = seforim.GetAllCategories() }));
-
-                case "getAllBooks":
-                    return RpcResponse.Ok(MsgPack.Ser(new BooksResult { Rows = seforim.GetAllBooks() }));
-
                 case "getBookById":
                 {
                     var a = MsgPack.De<BookByIdArgs>(req.Args);

@@ -196,9 +196,8 @@ export function useBookViewSessionRestore(
 
     if (restoredLineId != null) {
       selectedLineId.value = restoredLineId
-      // Deliberately NOT commentaryLineId: that would trigger a booksDataStore load
-      // (GET_ALL_CATEGORIES + GET_ALL_BOOKS) before line chunks have finished
-      // loading. Each panel sets it when it first becomes visible.
+      // Deliberately NOT commentaryLineId: that would load the commentary list
+      // before line chunks have finished loading. Each panel sets it when it first becomes visible.
     }
 
     if (openTocLineIndex == null) {

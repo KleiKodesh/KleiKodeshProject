@@ -2,7 +2,6 @@
 import { describe, it, expect, vi } from 'vitest'
 
 // useGlobalSearch pulls in stores/services; only the pure prefix parser is under test.
-vi.mock('@/stores/booksDataStore', () => ({ useBooksDataStore: () => ({}) }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({}) }))
 
 const { parseQueryPrefix } = await import('./useGlobalSearch')

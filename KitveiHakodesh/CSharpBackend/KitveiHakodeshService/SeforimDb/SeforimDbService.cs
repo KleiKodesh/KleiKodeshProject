@@ -102,11 +102,6 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     // Every one of these is a straight delegation. Core holds the SQL and the row reading;
     // Run supplies the "no database / failed" answer this transport wants.
 
-    public List<CategoryRow> GetAllCategories() =>
-        Run(() => _queries.GetAllCategories(), new List<CategoryRow>(), "getAllCategories");
-
-    public List<BookRow> GetAllBooks() =>
-        Run(() => _queries.GetAllBooks(), new List<BookRow>(), "getAllBooks");
 
     public BookInfo? GetBookById(int id) =>
         Run(() => _queries.GetBookById(id), null, "getBookById");

@@ -14,7 +14,7 @@ Home page: a unified quick-search bar above one collection of suggested cards.
 
 **useHomeSuggestionCards.ts** — the ONE card collection, in order: history (`useHomeHistoryCards.ts`: recent documents, then frequent folders), today's learning (`useHomeDailyLearning.ts`), then the navigation destinations (`useHomeNavCards.ts`). The destination list must be kept in sync with `AppTitleBarNavDropdown.vue`; neither is derived from the other.
 
-**Book card path = full resume path**: catalog category path (`booksDataStore` book `parentPath`) › book title › TOC breadcrumb of the saved position (`tocPath` on `tabStore.recentLocations` for the same document key). Built by `homeResumePath.ts`. Opening a book card applies that same recents location (`tabStore.locationPatch`), so it resumes where the path says.
+**Book card path = full resume path**: catalog category path (stored on the recents entry, `categoryPath`) › book title › TOC breadcrumb of the saved position (`tocPath` on `tabStore.recentLocations` for the same document key). Built by `homeResumePath.ts`. Opening a book card applies that same recents location (`tabStore.locationPatch`), so it resumes where the path says.
 
 **Popularity, not recency.** Both dynamic tile groups — the opened documents and the frequently-visited folders — rank by *time-decayed frequency*: each visit adds a point and accumulated points halve every 14 days, so what you open daily outranks what you glanced at an hour ago. The model lives in `stores/popularityScore.ts` and is shared by `recentlyOpenedStore` and `frequentFoldersStore`. Scores decay lazily (each entry records when its score was last computed), so there is no sweep and a long-closed app still comes back correctly aged.
 

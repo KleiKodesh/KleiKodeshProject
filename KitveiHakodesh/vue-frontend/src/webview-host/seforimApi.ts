@@ -11,7 +11,7 @@
 import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
 import type {
-  BookRow, CategoryRow, BookInfo, BookMetadataRow, TocEntry, AltTocStructure,
+  BookInfo, BookMetadataRow, TocEntry, AltTocStructure,
   LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, BookLineRange, CommentaryLinkRow, WordLinkAnchor, WordLinkTargetRow, LineNote,
   RelatedBook, RelatedBooksList, CommentaryFilterGroup, CommentaryListGroup,
 } from './queries.types'
@@ -23,13 +23,7 @@ function seforimOp<T>(op: string, args: object = {}): Promise<T> {
 
 // ── Catalog ─────────────────────────────────────────────────────────────────
 
-export async function getAllCategories(): Promise<CategoryRow[]> {
-  return (await seforimOp<{ rows: CategoryRow[] }>('getAllCategories')).rows
-}
 
-export async function getAllBooks(): Promise<BookRow[]> {
-  return (await seforimOp<{ rows: BookRow[] }>('getAllBooks')).rows
-}
 
 // ── Book + lines ──────────────────────────────────────────────────────────────
 

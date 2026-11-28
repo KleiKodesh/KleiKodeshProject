@@ -24,4 +24,4 @@ The views also render a third row kind, `file` (a computer file - `fsItemFileIco
 
 **bookTitleSearch.ts** - `searchBookTitleIds`: book ids matching a query by title, path or author, best first, via `catalogTitleSearch` on the same index. Waits while the index builds; resolves null when stale or when the index cannot answer (the shared index status says why). Used by the full-text-search @ filter, its filter panel, daf-yomi navigation and the home daily-learning resolver.
 
-**bookCatalogTree.ts** - builds the category tree from flat DB rows, assigns full category paths to books, and computes period and root-category metadata. Negative IDs on categories or books indicate user-defined custom entries; `buildTree` always sorts them after DB entries at every level of the tree.
+**bookCatalogTree.ts** - only the tree view-model types (`CategoryNode`, `LocalFileItem`). The page never holds the whole catalog: `useBookCatalog.ts` loads one folder at a time from Core (`getCategoryContents`), book details per rendered row (`stores/bookSummaries.ts`).

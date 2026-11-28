@@ -9,7 +9,6 @@ vi.mock('@/webview-host/bridge', () => ({
     return items.map((i) => (i.path.includes('Books') ? { title: 'T:' + i.path, path: 'P:' + i.path } : { title: '', path: '' }))
   },
 }))
-vi.mock('@/stores/booksDataStore', () => ({ useBooksDataStore: () => ({ allBooksMap: new Map() }) }))
 
 import { useLocalPathDisplayStore } from './localPathDisplayStore'
 import { catalogBookTitle } from './catalogBookTitle'

@@ -13,17 +13,6 @@ namespace KitveiHakodeshService.SeforimDb;
 // types live beside the SQL that produces them, so both sides of the wire point at the
 // same place. Keep the two files in step when a SELECT list changes.
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class CategoriesResult
-{
-    public List<CategoryRow> Rows { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BooksResult
-{
-    public List<BookRow> Rows { get; set; } = new();
-}
 
 // ── Book + lines ──────────────────────────────────────────────────────────────
 
