@@ -45,8 +45,6 @@ import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
 import { getHbPdfUrl, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import { useI18n } from 'vue-i18n'
-import { storeToRefs } from 'pinia'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { useAppNavigation } from '@/composables/useAppNavigation'
 import { asWebAddress, displayHost, loadWebsites, matchWebsites, websiteForUrl, websiteName, type Website } from '@/features/websites/websitesList'
 import { addressBarPath, locationPath, fileFromAddress, parseBookAddress, isDiskPath, looksLikeFile, normalizePastedPath, resolveCatalogPath } from './addressBarPath'
@@ -67,14 +65,17 @@ const hebrewBooksHistoryStore = useHebrewBooksHistoryStore()
 // Explorer behaviour: the field opens holding the full path of what the tab shows,
 // selected, so typing replaces it. While it still reads that path, the search sees
 // an empty query (the dropdown lists recents) and Enter just closes.
-const { ROOT: catalogRoot, allBooksMap } = storeToRefs(useBooksDataStore())
+// A book's path comes from the book-summary cache (Core), so it can read the tab title first
+// and the full path once the summary lands: the field follows it while still untouched.
 const appNavigation = useAppNavigation()
-const initialPath = addressBarPath(pane.activeTab.value, catalogRoot.value, allBooksMap.value)
+const openedTab = pane.activeTab.value
+const initialPathRef = computed(() => addressBarPath(openedTab))
 // The path without the TOC section: an edit that keeps it reopens just the book/file.
-const initialLocation = locationPath(pane.activeTab.value, catalogRoot.value, allBooksMap.value)
-const searchQuery = ref(initialPath)
+const initialLocationRef = computed(() => locationPath(openedTab))
+const searchQuery = ref(initialPathRef.value)
 const searchTerm = ref('')
-watch(searchQuery, (v) => { searchTerm.value = v === initialPath ? '' : v })
+watch(initialPathRef, (now, before) => { if (searchQuery.value === before) searchQuery.value = now })
+watch(searchQuery, (v) => { searchTerm.value = v === initialPathRef.value ? '' : v })
 const wrapperRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)
 const isDropdownOpen = ref(false)
@@ -335,7 +336,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.code === 'Enter') {
     e.preventDefault()
-    if (!openTypedPath()) launchFullTextSearch()
+    void openTypedPath().then((opened) => { if (!opened) launchFullTextSearch() })
     return
   }
   if (e.code === 'Escape') {
@@ -349,8 +350,11 @@ function onKeydown(e: KeyboardEvent) {
  * a catalog path opens the book or category. False when the text is not a path,
  * so the caller falls back to full-text search.
  */
-function openTypedPath(): boolean {
+async function openTypedPath(): Promise<boolean> {
+  const typed = searchQuery.value
   let text = normalizePastedPath(searchQuery.value)
+  const initialPath = initialPathRef.value
+  const initialLocation = initialLocationRef.value
   if (!text || text === initialPath) { close(); return true }
   if (initialLocation && text.startsWith(initialLocation + '\\')) text = initialLocation
   const bookLink = parseBookLink(text)
@@ -382,10 +386,14 @@ function openTypedPath(): boolean {
     }
     return true
   }
-  const target = resolveCatalogPath(text, catalogRoot.value)
+  // Core walks the catalog; a newer Enter or a closed bar makes this answer stale.
+  const asked = ++catalogWalk
+  const target = await resolveCatalogPath(text)
+  if (asked !== catalogWalk || searchQuery.value !== typed) return true
   if (!target) {
     // A copied book address with its TOC section: open the book (the section is a result row).
-    const address = parseBookAddress(text, catalogRoot.value)
+    const address = await parseBookAddress(text)
+    if (asked !== catalogWalk || searchQuery.value !== typed) return true
     if (!address) return false
     onSelectCatalogBook(address.book.id, address.book.title)
     return true
@@ -394,11 +402,14 @@ function openTypedPath(): boolean {
     onSelectCatalogBook(target.book.id, target.book.title)
   } else {
     pane.navigateToDestination('/books')
-    pane.updateActiveTab({ catalogCategoryId: target.node.id })
+    pane.updateActiveTab({ catalogCategoryId: target.categoryId })
     close()
   }
   return true
 }
+
+/** Bumped per catalog walk and on close: a late Core answer for an older one is dropped. */
+let catalogWalk = 0
 
 function launchFullTextSearch() {
   const query = searchQuery.value.trim()
@@ -408,6 +419,7 @@ function launchFullTextSearch() {
 }
 
 function close() {
+  catalogWalk++
   isDropdownOpen.value = false
   clearResults()
   searchQuery.value = ''

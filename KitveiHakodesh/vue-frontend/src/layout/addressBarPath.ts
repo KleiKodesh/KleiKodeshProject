@@ -1,7 +1,6 @@
 import type { Tab } from '@/stores/tabStore'
-import type { BookRow } from '@/webview-host/queries.types'
-import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
-import { findCategoryChain } from '@/features/book-catalog/bookCatalogTree'
+import { bookCategoryPath, bookTitle } from '@/stores/bookSummaries'
+import { resolveCatalogPath as resolveCatalogPathInCore } from '@/webview-host/seforimApi'
 
 /**
  * The address bar's Explorer-style full path. Catalog books live in a SQLite db,
@@ -11,22 +10,21 @@ import { findCategoryChain } from '@/features/book-catalog/bookCatalogTree'
 const SEPARATOR = '\\'
 const FILE_ROUTES = new Set<string>(['/pdf-view', '/html-view', '/fast-doc-view'])
 
-export function addressBarPath(tab: Tab | undefined, root: CategoryNode, books: Map<number, BookRow>): string {
-  const location = locationPath(tab, root, books)
+export function addressBarPath(tab: Tab | undefined): string {
+  const location = locationPath(tab)
   // The reader's current TOC section (book view, PDF, FastDocView publish it on the tab).
   const toc = tab?.tocPath?.trim()
   return location && toc ? `${location}${SEPARATOR}${toc}` : location
 }
 
-export function locationPath(tab: Tab | undefined, root: CategoryNode, books: Map<number, BookRow>): string {
+export function locationPath(tab: Tab | undefined): string {
   if (!tab) return ''
   // Navigating away leaves localFilePath on the tab, so only file routes may show it.
   if (FILE_ROUTES.has(tab.route)) return tab.localFilePath ?? ''
   if (tab.route !== '/book-view' || tab.bookId == null) return ''
-  const book = books.get(tab.bookId)
-  if (!book) return tab.title
-  const chain = findCategoryChain(root, book.categoryId) ?? []
-  return [...chain.map((c) => c.title), book.title].join(SEPARATOR)
+  const title = bookTitle(tab.bookId)
+  if (!title) return tab.title
+  return [...bookCategoryPath(tab.bookId), title].join(SEPARATOR)
 }
 
 /** A drive path (C:\…) or UNC share (\\server\…). */
@@ -57,24 +55,32 @@ export function looksLikeFile(path: string): boolean {
   return /\.[^.\s]{1,6}$/.test(last)
 }
 
-export type CatalogTarget = { kind: 'book'; book: BookRow } | { kind: 'category'; node: CategoryNode }
+/** A catalog book as an address names it (its title is the matched address segment). */
+export interface AddressBook { id: number; title: string }
+
+/** Core's walk; a failed call matches nothing (the caller falls back as for an unknown path). */
+async function walkCatalog(segments: string[]) {
+  try {
+    return await resolveCatalogPathInCore(segments)
+  } catch (err) {
+    console.error('[addressBarPath] resolveCatalogPath failed:', err)
+    return { matchedDepth: 0 } as Awaited<ReturnType<typeof resolveCatalogPathInCore>>
+  }
+}
+
+export type CatalogTarget = { kind: 'book'; book: AddressBook } | { kind: 'category'; categoryId: number }
 
 /**
- * Walks the catalog by '\' or '/' separated titles. The last segment may be a
- * book in the reached category. Null when any segment doesn't match.
+ * Walks the catalog by '\' or '/' separated titles (Core resolveCatalogPath). The last segment
+ * may be a book in the reached category. Null when any segment doesn't match.
  */
-export function resolveCatalogPath(text: string, root: CategoryNode): CatalogTarget | null {
+export async function resolveCatalogPath(text: string): Promise<CatalogTarget | null> {
   const segments = text.split(/[\\/]/).map((s) => s.trim()).filter(Boolean)
   if (segments.length === 0) return null
-  let node = root
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i]!
-    const child = node.children.find((c) => c.title === segment)
-    if (child) { node = child; continue }
-    const book = i === segments.length - 1 ? node.books.find((b) => b.title === segment) : undefined
-    return book ? { kind: 'book', book } : null
-  }
-  return { kind: 'category', node }
+  const match = await walkCatalog(segments)
+  if (match.matchedDepth !== segments.length) return null
+  if (match.bookId != null) return { kind: 'book', book: { id: match.bookId, title: segments[segments.length - 1]! } }
+  return match.categoryId != null ? { kind: 'category', categoryId: match.categoryId } : null
 }
 
 /**
@@ -82,19 +88,13 @@ export function resolveCatalogPath(text: string, root: CategoryNode): CatalogTar
  * then the current TOC section, all joined by '\'. Null when the text does not walk
  * the catalog down to a book. `tocPath` is '' when the address stops at the book.
  */
-export function parseBookAddress(text: string, root: CategoryNode): { book: BookRow; tocPath: string } | null {
+export async function parseBookAddress(text: string): Promise<{ book: AddressBook; tocPath: string } | null> {
   if (!text.includes(SEPARATOR)) return null
   const segments = text.split(SEPARATOR).map((s) => s.trim())
-  let node = root
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i]!
-    const child = node.children.find((c) => c.title === segment)
-    if (child) { node = child; continue }
-    const book = node.books.find((b) => b.title === segment)
-    if (!book) return null
-    return { book, tocPath: segments.slice(i + 1).filter(Boolean).join(SEPARATOR) }
-  }
-  return null
+  const match = await walkCatalog(segments)
+  if (match.bookId == null || match.matchedDepth < 1) return null
+  const i = match.matchedDepth - 1
+  return { book: { id: match.bookId, title: segments[i]! }, tocPath: segments.slice(i + 1).filter(Boolean).join(SEPARATOR) }
 }
 
 /**

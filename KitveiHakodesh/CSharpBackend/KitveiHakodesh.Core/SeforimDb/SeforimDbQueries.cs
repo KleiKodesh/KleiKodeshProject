@@ -1402,6 +1402,44 @@ namespace KitveiHakodesh.Core.SeforimDb
             return chains;
         }
 
+        /// <summary>Raw ids of a category's direct subcategories titled exactly so, in sibling order
+        /// (categoryId null = the top level).</summary>
+        internal List<int> ReadChildCategoryIdsByTitle(int? categoryId, string title)
+        {
+            var list = new List<int>();
+            using var conn = Open();
+            bool hasOrder = ColumnExists(conn, "category", "orderIndex");
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetChildCategoryIdsByTitle(hasOrder, categoryId == null);
+            if (categoryId != null) cmd.Parameters.AddWithValue("@categoryId", categoryId.Value);
+            cmd.Parameters.AddWithValue("@title", title);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetInt32(0));
+            return list;
+        }
+
+        /// <summary>Raw id of the first book titled exactly so filed directly in the category
+        /// (orphans = true: among the books without a category row); null when none.</summary>
+        internal int? ReadBookIdByTitleInCategory(int categoryId, bool orphans, string title)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = orphans ? SeforimDbSqlStrings.GetOrphanBookIdByTitle : SeforimDbSqlStrings.GetCategoryBookIdByTitle;
+            if (!orphans) cmd.Parameters.AddWithValue("@categoryId", categoryId);
+            cmd.Parameters.AddWithValue("@title", title);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? r.GetInt32(0) : null;
+        }
+
+        /// <summary>Whether some book has no category row.</summary>
+        internal bool ReadHasOrphanBooks()
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HasOrphanBooks;
+            return Convert.ToInt64(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) != 0;
+        }
+
         /// <summary>A category's ancestors and itself, root first.</summary>
         internal List<CategoryChainStep> ReadCategoryChain(int categoryId)
         {

@@ -526,6 +526,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<int> BookIds { get; set; } = new();
     }
 
+    /// <summary>How far a path of catalog titles walks the catalog. MatchedDepth = titles consumed
+    /// (folders, plus the book when BookId is set). BookId set: the walk ended on a book; else
+    /// CategoryId is the deepest folder reached (null = the top level).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class CatalogPathMatch
+    {
+        public int? CategoryId { get; set; }
+        public int? BookId { get; set; }
+        public int MatchedDepth { get; set; }
+    }
+
     /// <summary>One step of a category's chain, root first.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class CategoryChainStep

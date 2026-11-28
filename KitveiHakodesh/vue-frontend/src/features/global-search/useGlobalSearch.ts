@@ -45,11 +45,9 @@ import { refDebounced } from '@vueuse/core'
 import { searchHbCatalog, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { normalizeAddinQuery, queryTargetsAddins } from '@/features/local-file-search/otzariaAddins'
 import { catalogTocSearch, fileSystemSearch } from '@/webview-host/bridge'
-import { useBooksDataStore } from '@/stores/booksDataStore'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
-import { parseBookAddress } from '@/layout/addressBarPath'
+import { parseBookAddress, type AddressBook } from '@/layout/addressBarPath'
 import { useSettingsStore } from '@/stores/settingsStore'
-import type { BookRow } from '@/webview-host/queries.types'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import {
   reportCatalogTocSearchResponse,
@@ -192,7 +190,6 @@ export function parseQueryPrefix(rawQuery: string): ParsedQuery {
 // ─── Composable ───────────────────────────────────────────────────────────────
 
 export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
-  const booksDataStore = useBooksDataStore()
   const settingsStore = useSettingsStore()
 
   const catalogResults = ref<CatalogSearchResult[]>([])
@@ -267,7 +264,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
    * section whose path matches the address, lead. The book row is added when the
    * engine did not return it, so the address always shows its book.
    */
-  function addressHitsFirst(hits: CatalogTocServiceHit[], address: { book: BookRow; tocPath: string }): CatalogTocServiceHit[] {
+  function addressHitsFirst(hits: CatalogTocServiceHit[], address: { book: AddressBook; tocPath: string }): CatalogTocServiceHit[] {
     const flat = (path: string) => path.replace(/\s*[\\/]\s*/g, ' ').replace(/\s+/g, ' ').trim()
     const wantedToc = flat(address.tocPath)
     const ofBook = hits.filter((h) => h.bookId === address.book.id)
@@ -365,7 +362,8 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     isLoadingCatalogToc.value = true
     // A pasted address-bar address (categoriesook\section): search for the book and
     // section words, then put that book and that exact section first.
-    const address = parseBookAddress(effectiveQuery, booksDataStore.ROOT)
+    const address = await parseBookAddress(effectiveQuery)
+    if (generation !== catalogGeneration) return
     const engineQuery = address
       ? `${address.book.title} ${address.tocPath.replace(/[\\/]/g, ' ')}`.replace(/\s+/g, ' ').trim()
       : effectiveQuery

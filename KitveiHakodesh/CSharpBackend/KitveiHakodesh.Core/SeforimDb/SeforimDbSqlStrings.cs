@@ -789,12 +789,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                    (SELECT COUNT(*) FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
                     WHERE cc.ancestorId = c.id) AS bookCount
             FROM category c
-            WHERE {(isRoot ? "c.parentId IS NULL" : "c.parentId = @categoryId")}
+            WHERE {(isRoot ? TopLevelCategory : "c.parentId = @categoryId")}
             ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}c.id";
 
         /// <summary>Every top-level category (id, title).</summary>
         public const string GetTopLevelCategories = @"
-            SELECT id, title FROM category WHERE parentId IS NULL";
+            SELECT c.id, c.title FROM category c WHERE " + TopLevelCategory;
 
         /// <summary>The ids of every book anywhere under the given categories (category_closure).</summary>
         public static string GetBookIdsUnderCategories(int count) => $@"
@@ -807,9 +807,35 @@ namespace KitveiHakodesh.Core.SeforimDb
             SELECT id FROM book WHERE categoryId = @categoryId ORDER BY orderIndex, id";
 
         /// <summary>The ids of the books whose category row is missing, in book order.</summary>
+        /// <summary>A top-level category: no parent, or a parent row that is missing (the old
+        /// page tree put those at the top too). For a query aliasing category as c.</summary>
+        private const string TopLevelCategory = "(c.parentId IS NULL OR c.parentId NOT IN (SELECT id FROM category))";
+
+        /// <summary>1 when some book has no category row, else 0.</summary>
+        public const string HasOrphanBooks = @"
+            SELECT EXISTS (SELECT 1 FROM book WHERE categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category))";
+
         public const string GetOrphanBookIds = @"
             SELECT id FROM book WHERE categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category)
             ORDER BY orderIndex, id";
+
+        /// <summary>The ids of a category's direct subcategories with exactly this title (parent NULL =
+        /// the top level), in sibling order.</summary>
+        public static string GetChildCategoryIdsByTitle(bool hasOrderIndex, bool isRoot) => $@"
+            SELECT id FROM category
+            WHERE {(isRoot ? "(parentId IS NULL OR parentId NOT IN (SELECT id FROM category))" : "parentId = @categoryId")} AND title = @title
+            ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}id";
+
+        /// <summary>The first book filed directly in a category with exactly this title, in book order.</summary>
+        public const string GetCategoryBookIdByTitle = @"
+            SELECT id FROM book WHERE categoryId = @categoryId AND title = @title
+            ORDER BY orderIndex, id LIMIT 1";
+
+        /// <summary>The first book without a category row with exactly this title, in book order.</summary>
+        public const string GetOrphanBookIdByTitle = @"
+            SELECT id FROM book
+            WHERE (categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category)) AND title = @title
+            ORDER BY orderIndex, id LIMIT 1";
 
         /// <summary>A category's ancestors and itself, root first, with ids (category_closure).</summary>
         public const string GetCategoryChain = @"

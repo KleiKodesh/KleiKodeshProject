@@ -226,6 +226,9 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<CategoryChainStep> GetCategoryChain(int categoryId) =>
         Run(() => _queries.GetCategoryChain(categoryId), new List<CategoryChainStep>(), "getCategoryChain");
 
+    public CatalogPathMatch ResolveCatalogPath(List<string> titles) =>
+        Run(() => _queries.ResolveCatalogPath(titles), new CatalogPathMatch(), "resolveCatalogPath");
+
     public List<BookCategoryChain> GetBookCategoryChains(List<int> bookIds) =>
         Run(() => _queries.GetBookCategoryChains(bookIds), new List<BookCategoryChain>(), "getBookCategoryChains");
 

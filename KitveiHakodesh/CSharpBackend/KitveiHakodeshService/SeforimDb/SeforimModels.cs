@@ -332,6 +332,9 @@ public sealed class CategoryIdArgs { public int? CategoryId { get; set; } }
 public sealed class CategoryChainResult { public List<CategoryChainStep> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogPathArgs { public List<string> Titles { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookCategoryChainsResult { public List<BookCategoryChain> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

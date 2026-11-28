@@ -566,6 +566,16 @@ export async function getCategoryChain(categoryId: number): Promise<CategoryChai
   return (await seforimOp<{ rows: CategoryChainStep[] }>('getCategoryChain', { categoryId })).rows
 }
 
+/**
+ * How far a path of catalog titles walks the catalog (folders by exact title, then a book filed in
+ * the folder reached). matchedDepth = titles consumed; bookId set = the walk ended on a book.
+ */
+export interface CatalogPathMatch { categoryId?: number | null; bookId?: number | null; matchedDepth: number }
+
+export function resolveCatalogPath(titles: string[]): Promise<CatalogPathMatch> {
+  return seforimOp<CatalogPathMatch>('resolveCatalogPath', { titles })
+}
+
 /** A book's category ids, root first (the orphan folder -999999 for a book without a category). */
 export interface BookCategoryChain { bookId: number; categoryIds: number[] }
 /** A selection rule: a category (-1 = the whole library) or a book set checked/unchecked. */

@@ -1143,6 +1143,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new CategoryChainResult { Rows = seforim.GetCategoryChain(a.CategoryId ?? 0) }));
                 }
 
+                case "resolveCatalogPath":
+                {
+                    var a = MsgPack.De<CatalogPathArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.ResolveCatalogPath(a.Titles)));
+                }
+
                 case "getBookCategoryChains":
                 {
                     var a = MsgPack.De<BookIdsArgs>(req.Args);
