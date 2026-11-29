@@ -389,12 +389,12 @@ function toggleItem(item: CommentaryVisibilityItem) {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 2px 9px;
+  padding: 3px 8px;
   /* SidePanelSearchBar's look: button-hover fill, no outline. */
   border-radius: 8px;
   background: var(--hover-bg);
   border: 1px solid transparent;
-  min-height: 25px;
+  min-height: 26px;
   box-sizing: border-box;
   font-size: 12px;
   cursor: text;

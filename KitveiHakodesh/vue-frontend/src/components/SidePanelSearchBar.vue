@@ -19,20 +19,14 @@
 <style scoped>
 .side-panel-search-bar {
   flex-shrink: 0;
-  padding: 5px 8px;
-}
-/* Pill buttons: soft corners, like the pill's. */
-.slot-right :slotted(.pill-btn) {
-  width: 19px;
-  height: 19px;
-  border-radius: 5px;
+  padding: 6px 8px;
 }
 /* Shape/fill base: the global .search-inner rule (main.css). */
 .search-inner {
   gap: 6px;
-  height: 25px;
+  height: 26px;
   box-sizing: border-box;
-  padding: 0 3px 0 9px;
+  padding: 0 8px;
   border-radius: 8px;
   background: var(--hover-bg);
   border-color: transparent;
