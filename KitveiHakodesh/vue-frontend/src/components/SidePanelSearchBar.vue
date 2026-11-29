@@ -21,24 +21,24 @@
   flex-shrink: 0;
   padding: 5px 8px;
 }
-/* Pill buttons: round, to sit in the round pill. */
+/* Pill buttons: soft corners, like the pill's. */
 .slot-right :slotted(.pill-btn) {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
 }
 /* Shape/fill base: the global .search-inner rule (main.css). */
 .search-inner {
   gap: 6px;
-  height: 28px;
+  height: 25px;
   box-sizing: border-box;
-  padding: 0 5px 0 12px;
-  border-radius: 999px;
+  padding: 0 3px 0 9px;
+  border-radius: 8px;
   background: var(--hover-bg);
   border-color: transparent;
 }
 .search-inner :slotted(input) {
-  font-size: 13px;
+  font-size: 12px;
 }
 .slot-right {
   display: flex;
