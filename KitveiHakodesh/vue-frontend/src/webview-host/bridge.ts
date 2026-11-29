@@ -58,6 +58,15 @@ function action<T>(name: string, args?: object): Promise<T> {
   return window.__webviewAction(name, args) as Promise<T>
 }
 
+/**
+ * An op that needs the user's desktop (Word, the shell): the desktop app does it itself; in the
+ * dev browser the KitveiHakodesh service (running as the user) does. Same op name and args on
+ * both sides, so callers never branch on the mode.
+ */
+function desktopOp<T>(name: string, args: object = {}): Promise<T> {
+  return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args)
+}
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface LocalFileResult {
@@ -975,27 +984,17 @@ export function localFileIndexStatus(): Promise<LocalFileIndexStatus> {
  * Dev: the KitveiHakodesh service drives Word over raw COM/IDispatch instead (the PIA and
  * `dynamic` are unavailable under native AOT) — see AotWordConverter.ExportHtml.
  *
- * NOTE: guard on __webviewAction, NOT isHosted — isHosted is TRUE in dev while the bridge
- * channel is absent, so an isHosted check would send dev down the hosted path and reject.
+ * Which side does it: see desktopOp.
  */
 export async function exportToWord(
   html: string,
   title: string = '',
   requestId?: string,
 ): Promise<{ ok?: boolean; error?: string; cancelled?: boolean }> {
-  if (typeof window.__webviewAction !== 'function') {
-    try {
-      const r = await serviceCall<{ ok?: boolean; error?: string; cancelled?: boolean }>('exportToWord', { html, title, requestId })
-      return { ok: !!r?.ok, error: r?.error, cancelled: !!r?.cancelled }
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) }
-    }
-  }
-  // Same try/catch as pasteIntoWord: the hosted handler now awaits the real Word result
-  // instead of replying ok=true immediately, so this can reject where it previously always
-  // resolved. Callers get an { error } to inspect rather than an unhandled rejection.
+  // A failure comes back as { error } for the caller to inspect, never as a rejection.
   try {
-    return await action<{ ok?: boolean; error?: string; cancelled?: boolean }>('exportToWord', { html, title, requestId })
+    const r = await desktopOp<{ ok?: boolean; error?: string; cancelled?: boolean }>('exportToWord', { html, title, requestId })
+    return { ok: !!r?.ok, error: r?.error, cancelled: !!r?.cancelled }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }
@@ -1009,12 +1008,7 @@ export async function exportToWord(
  */
 export async function cancelWordExport(requestId: string): Promise<boolean> {
   try {
-    if (typeof window.__webviewAction !== 'function') {
-      const r = await serviceCall<{ ok?: boolean }>('cancelWordExport', { requestId })
-      return !!r?.ok
-    }
-    const r = await action<{ ok?: boolean }>('cancelWordExport', { requestId })
-    return !!r?.ok
+    return !!(await desktopOp<{ ok?: boolean }>('cancelWordExport', { requestId }))?.ok
   } catch {
     return false
   }
@@ -1032,9 +1026,7 @@ export async function cancelWordExport(requestId: string): Promise<boolean> {
  * The service runs on the same machine as the dev browser and shares its clipboard, so
  * the already-copied HTML is exactly what gets pasted.
  *
- * NOTE: guard on __webviewAction, NOT isHosted — isHosted is TRUE in dev while the
- * bridge channel is absent, so an isHosted check would send dev down the hosted path
- * and reject with 'bridge not available'.
+ * Which side does it: see desktopOp.
  */
 export async function pasteIntoWord(requestId?: string): Promise<{ ok?: boolean; error?: string; cancelled?: boolean }> {
   const result = await runPasteIntoWord(requestId)
@@ -1048,16 +1040,9 @@ export async function pasteIntoWord(requestId?: string): Promise<{ ok?: boolean;
 }
 
 async function runPasteIntoWord(requestId?: string): Promise<{ ok?: boolean; error?: string; cancelled?: boolean }> {
-  if (typeof window.__webviewAction !== 'function') {
-    try {
-      const r = await serviceCall<{ ok?: boolean; error?: string; cancelled?: boolean }>('pasteIntoWord', { requestId })
-      return { ok: !!r?.ok, error: r?.error, cancelled: !!r?.cancelled }
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) }
-    }
-  }
   try {
-    return await action<{ ok?: boolean; error?: string; cancelled?: boolean }>('pasteIntoWord', { requestId })
+    const r = await desktopOp<{ ok?: boolean; error?: string; cancelled?: boolean }>('pasteIntoWord', { requestId })
+    return { ok: !!r?.ok, error: r?.error, cancelled: !!r?.cancelled }
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) }
   }
