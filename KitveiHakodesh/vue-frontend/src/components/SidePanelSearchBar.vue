@@ -19,20 +19,26 @@
 <style scoped>
 .side-panel-search-bar {
   flex-shrink: 0;
-  padding: 6px 8px;
+  padding: 5px 8px;
+}
+/* Pill buttons: round, to sit in the round pill. */
+.slot-right :slotted(.pill-btn) {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
 }
 /* Shape/fill base: the global .search-inner rule (main.css). */
 .search-inner {
   gap: 6px;
-  height: 26px;
+  height: 22px;
   box-sizing: border-box;
-  padding: 0 8px;
-  border-radius: 8px;
+  padding: 0 4px 0 10px;
+  border-radius: 999px;
   background: var(--hover-bg);
   border-color: transparent;
 }
 .search-inner :slotted(input) {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .slot-right {
   display: flex;
