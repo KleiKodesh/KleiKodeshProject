@@ -130,6 +130,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 12px 14px 10px;
+  /* The body's scrollbar sits at the dialog's edge, not against the text (see .details-body). */
+  padding-inline-end: 4px;
   /* Its own width when there is room; on a narrow or short window it shrinks and gives up its
      margins down to the window's edges rather than cutting anything off. */
   width: 380px;
@@ -147,6 +149,9 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 .details-body {
   min-height: 0;
   overflow: auto;
+  /* Room between the text and the scrollbar; with the dialog's small end padding the bar
+     sits near the dialog's edge. */
+  padding-inline-end: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -232,6 +237,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   height: 16px;
 }
 .details-header {
+  /* Lines the close button up with the body's text, not with the scrollbar. */
+  padding-inline-end: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
