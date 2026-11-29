@@ -6,13 +6,13 @@ import { isNavSidePanelAvailable } from './useNavSidePanel'
 
 /**
  * Geometry the fit arithmetic mirrors from the rail's CSS (AppNavSidebar) - a 32px button
- * on a 6px gap, inside a panel that keeps 6px of padding for itself.
+ * on a 6px gap, inside a panel that keeps 2px of padding on top and 6px below for itself.
  * Change any of them there, change them here.
  */
 const NAV_BUTTON_HEIGHT = 32
 const NAV_ITEM_GAP = 6
 /**
- * What the panel spends on itself before any button gets a pixel: its 6px padding top and
+ * What the panel spends on itself before any button gets a pixel: its padding: 2px on top, 6px at the
  * bottom (it has no border). Subtracted from the measured border box to get the
  * room the buttons actually share.
  */
