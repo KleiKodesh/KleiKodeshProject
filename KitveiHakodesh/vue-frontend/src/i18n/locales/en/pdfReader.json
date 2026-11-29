@@ -238,6 +238,7 @@
     "noFile": "This document has no file to save into. Use Save as."
   },
   "saveAndPrint": "Save and print",
+  "cancelPrint": "Cancel printing",
   "pageOfCount": "({page} of {count})",
   "printNoFile": "This document is not saved as a file on this computer. Save it first, then print.",
   "load": {

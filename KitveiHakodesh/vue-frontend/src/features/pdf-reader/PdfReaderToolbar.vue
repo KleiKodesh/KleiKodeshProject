@@ -21,6 +21,7 @@ import {
   IconMoreHorizontal24Regular,
   IconGrid20Regular,
   IconPrint20Regular,
+  IconDismiss20Regular,
   IconSave20Regular,
   IconSaveEdit20Regular,
 } from '@iconify-prerendered/vue-fluent'
@@ -45,6 +46,7 @@ import IconPdfPresentation from './icons/IconPdfPresentation.vue'
 import IconPdfDocumentProperties from './icons/IconPdfDocumentProperties.vue'
 import IconPdfSelectTool from './icons/IconPdfSelectTool.vue'
 import IconPdfHandTool from './icons/IconPdfHandTool.vue'
+import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { choiceItems } from '@/composables/useToolbarMoreMenu'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
@@ -75,6 +77,8 @@ const props = defineProps<{
   canSave?: boolean
   /** The document has changes not saved in its file (the dot on the Save button). */
   dirty?: boolean
+  /** A print is being prepared (until its dialog is up): the print button is a turning X that cancels it. */
+  printing?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -99,6 +103,7 @@ const emit = defineEmits<{
   presentation: []
   properties: []
   print: []
+  cancelPrint: []
   addBookmark: []
   toggleOrganizer: []
   save: []
@@ -228,7 +233,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     if (items.length && overflowGroupStarts.value.has(key)) items.push({ type: 'separator' })
     if (key === 'save') {
       if (props.canSave) items.push({ icon: IconSave20Regular, label: t('pdfReader.saveDoc.save'), shortcut: K.save, action: () => emit('save') })
-    } else if (key === 'print') items.push({ icon: IconPrint20Regular, label: t('pdfReader.print'), shortcut: K.print, action: () => emit('print') })
+    } else if (key === 'print') items.push(props.printing
+      ? { icon: IconDismiss20Regular, label: t('pdfReader.cancelPrint'), action: () => emit('cancelPrint') }
+      : { icon: IconPrint20Regular, label: t('pdfReader.print'), shortcut: K.print, action: () => emit('print') })
     else if (key === 'bookmark') items.push({ icon: IconBookmarkAdd20Regular, label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), shortcut: K.addBookmark, action: () => emit('addBookmark') })
     else if (key === 'organize') items.push({ type: 'checkbox', label: withKey(t('pdfOrganizer.toggle'), K.organizer), icon: IconGrid20Regular, checked: !!props.organizerOpen, onChange: () => { emit('toggleOrganizer'); moreMenu.value?.hide() } })
     else if (key === 'presentation') items.push({ icon: IconPdfPresentation, label: t('pdfReader.presentation'), shortcut: K.presentation, action: () => emit('presentation') })
@@ -465,9 +472,15 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     <template v-if="shown('print')">
-    <button :title="withKey($t('pdfReader.print'), K.print)" @click="emit('print')">
+    <ConversionActionButton
+      :state="printing ? 'busy' : 'idle'"
+      :idle-title="withKey($t('pdfReader.print'), K.print)"
+      :busy-title="$t('pdfReader.cancelPrint')"
+      @start="emit('print')"
+      @cancel="emit('cancelPrint')"
+    >
       <IconPrint20Regular />
-    </button>
+    </ConversionActionButton>
     </template>
     </div>
 

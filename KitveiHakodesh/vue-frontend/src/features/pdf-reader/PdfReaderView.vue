@@ -535,6 +535,8 @@ async function printViaFrame(): Promise<boolean> {
   printFrame = frame
   return new Promise<boolean>((resolve) => {
     frame.addEventListener('load', () => {
+      // Cancelled (the toolbar's X) while the frame was loading: the frame is already gone.
+      if (printFrame !== frame) return resolve(true)
       // An error text instead of the PDF (the worker answers 404 / 502 as text): printing it would give a blank sheet.
       let loaded = ''
       try { loaded = frame.contentDocument?.contentType ?? '' } catch { /* not reachable */ }
@@ -543,33 +545,78 @@ async function printViaFrame(): Promise<boolean> {
         if (printFrame === frame) removePrintFrame()
         return resolve(false)
       }
+      let printReturnedAfter = 0
       try {
         frame.contentWindow?.focus()
+        const calledAt = performance.now()
         frame.contentWindow?.print()
+        printReturnedAfter = performance.now() - calledAt
       } catch (e) {
         console.error('[PdfReader] frame print failed', e)
         hostDiagLog('print', `frame print failed: ${(e as Error)?.name}: ${(e as Error)?.message}`)
         if (printFrame === frame) removePrintFrame()
         return resolve(false)
       }
-      hostDiagLog('print', 'print() called on the frame')
-      // Removed when the print is over (afterprint of the frame or of this window: cancelling the preview was measured NOT to
-      // reach the frame's own listener), else when the next print starts, the viewer closes or its tab is left.
-      const done = () => { if (printFrame === frame) removePrintFrame() }
+      // The frame holds the whole document (~1 GB on a big scan): it goes as soon as the preview is closed, printed or
+      // cancelled. print() that returned only after a while waited for the preview: it is closed, the frame goes now.
+      // Otherwise the preview is still up: the frame goes at afterprint (cancelling was measured NOT to reach the frame's
+      // own listener) or at the first input the window gets again (the preview covers the window while it is up).
+      if (printReturnedAfter > 300) {
+        hostDiagLog('print', `print() returned after ${Math.round(printReturnedAfter)} ms (the preview is closed): frame removed`)
+        if (printFrame === frame) removePrintFrame()
+        return resolve(true)
+      }
+      hostDiagLog('print', `print() returned after ${Math.round(printReturnedAfter)} ms: the frame goes when the preview closes`)
+      const events = ['afterprint', 'focus', 'pointerdown', 'keydown', 'wheel'] as const
+      const done = (e: Event) => {
+        hostDiagLog('print', `preview over (${e.type}): frame removed`)
+        for (const name of events) win.removeEventListener(name, done, true)
+        if (printFrame === frame) removePrintFrame()
+      }
       try { frame.contentWindow?.addEventListener('afterprint', done, { once: true }) } catch { /* not reachable */ }
-      win.addEventListener('afterprint', done, { once: true })
+      // Armed a moment later: the click that started the print must not count as "back from the preview". Focus leaves
+      // the frame first: measured, keys went into the focused frame and never reached this window's listeners.
+      win.setTimeout(() => {
+        if (printFrame !== frame) return
+        if (win.document.activeElement === frame) frame.blur()
+        win.focus()
+        for (const name of events) win.addEventListener(name, done, true)
+      }, 500)
       resolve(true)
     }, { once: true })
     win.document.body.appendChild(frame)
   })
 }
+/**
+ * True from the print click until the print dialog is up: the toolbar's print button is then a turning X
+ * (ConversionActionButton, as the export to Word) that cancels the preparation.
+ */
+const printing = ref(false)
+let printCancelled = false
+function cancelPrint() {
+  printCancelled = true
+  printing.value = false
+  removePrintFrame()
+  void cancelPrintPdfFile()
+}
 async function printFile() {
+  if (printing.value) return
+  printCancelled = false
+  printing.value = true
+  try {
+    await printFileNow()
+  } finally {
+    printing.value = false
+  }
+}
+async function printFileNow() {
   const doc = pdf.pdfDocument.value
   const url = props.url ?? null
   if (!doc || (!props.filePath && !url)) return showToast(t('pdfReader.printNoFile'))
   // The page's own frame first when the file has a same-origin address (dev, or the desktop app's service worker).
   // A password-protected file goes to the desktop host, which asks for the password.
   if (!pdf.openedPassword() && (await printViaFrame())) return
+  if (printCancelled) return
   // Preparing a big file can take a while: say so, and Esc ends it.
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') void cancelPrintPdfFile() }
   printHostWindow.addEventListener('keydown', onKey, true)
@@ -581,6 +628,7 @@ async function printFile() {
     printHostWindow.removeEventListener('keydown', onKey, true)
     dismissToast()
   }
+  if (printCancelled) return
   if (result === 'unsupported') {
     // No desktop host (the browser, dev) and the frame could not print it: nothing else to try.
     showToast(t('pdfReader.printFailed'))
@@ -751,7 +799,9 @@ function showSideMode(mode: PdfSideMode) {
       @set-spread-mode="pdf.setSpreadMode"
       @presentation="presentation.start"
       @properties="showProperties = true"
+      :printing="printing"
       @print="printDocument"
+      @cancel-print="cancelPrint"
       @add-bookmark="addBookmark"
       @toggle-edit="toggleEditBar"
       @add-note="onAddNoteButton"
