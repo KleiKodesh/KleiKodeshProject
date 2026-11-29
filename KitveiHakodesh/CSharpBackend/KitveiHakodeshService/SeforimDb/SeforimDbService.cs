@@ -77,7 +77,7 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     /// Client-triggered warm-up — called by an app when IT loads (never at service boot; boot
     /// stays idle by design). Pays the one-time cold costs in the background so the user's first
     /// real query does not: loading the SQLite native library, opening the first pooled
-    /// connection, filling the static catalog cache and JITting the hot read paths.
+    /// connection, running the hot read paths once (the catalog's top level) and JITting them.
     ///
     /// Fire-and-forget is the HOST's choice: Core's Warmup runs synchronously and throws what it
     /// hits, precisely so the caller decides where it runs and what a failure means. Here it

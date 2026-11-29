@@ -6,9 +6,9 @@ namespace KitveiHakodesh.Core.SeforimDb
 {
     /// <summary>
     /// Each book's PRECEDENCE in the library — one number per book, computed here and nowhere
-    /// else. The catalog index orders its hits by it, the full-text index stores lines in it,
-    /// and <see cref="SeforimDbQueries.GetAllBooks"/> ships it to the frontend as
-    /// <c>treeOrder</c>, so every consumer ranks by the same order and none can drift.
+    /// else. The catalog index orders its hits by it and the full-text index stores lines in it
+    /// (the companion database keeps it for the per-book reads), so every consumer ranks by the
+    /// same order and none can drift.
     ///
     /// It is NOT the browse order. The catalog view lists a folder's subfolders above its own
     /// books, which is right for browsing but wrong for ranking: in the shipped library a base

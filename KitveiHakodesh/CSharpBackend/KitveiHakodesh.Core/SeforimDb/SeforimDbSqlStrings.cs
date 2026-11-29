@@ -1271,14 +1271,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             ORDER BY te.id";
 
         /// <summary>Same order the frontend loads categories in (level, then the sibling order
-        /// above when the column exists) — the catalog tree-order computation depends on it.
-        /// Distinct from GetAllCategories above: different SELECT list, different reader.</summary>
+        /// above when the column exists) — the catalog tree-order computation depends on it.</summary>
         internal static string CatalogIndexCategories(bool hasOrderIndex) => hasOrderIndex
             ? "SELECT id, parentId, title FROM category ORDER BY level, " + CategorySiblingOrder
             : "SELECT id, parentId, title FROM category ORDER BY level";
 
-        /// <summary>Distinct from GetAllBooks above: no hasTeamim, and the index consumes the
-        /// columns positionally in this order. The last two columns feed the tree order
+        /// <summary>Every book; the index consumes the columns positionally in this order. The
+        /// last two columns feed the tree order
         /// (<see cref="SeforimDb.SeforimDbBookTreeOrder"/>): a library whose schema lacks them
         /// gets 0 / NULL, i.e. no base-text promotion.</summary>
         internal static string CatalogIndexBooks(bool hasIsBaseBook, bool hasDependenceType) => $@"
