@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue'
+import { computed } from 'vue'
+import { APP_PAGES } from './appPages'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { useAppWindowKey } from '@/composables/appWindow'
 
@@ -39,26 +40,7 @@ const pageKey = computed(() => {
   return undefined
 })
 
-const pages: Record<string, unknown> = {
-  '/': defineAsyncComponent(() => import('@/features/home/HomePage.vue')),
-  '/books': defineAsyncComponent(() => import('@/features/book-catalog/BookCatalogPage.vue')),
-  '/book-view': defineAsyncComponent(() => import('@/features/book-view/BookViewPage.vue')),
-  // PDF viewer (features/pdf-reader).
-  '/pdf-view': defineAsyncComponent(() => import('@/features/pdf-reader/PdfReaderPage.vue')),
-  '/html-view': defineAsyncComponent(() => import('@/features/html-view/HtmlViewPage.vue')),
-  '/fast-doc-view': defineAsyncComponent(() => import('@/features/fast-doc-view/FastDocViewPage.vue')),
-  '/settings': defineAsyncComponent(() => import('@/features/settings/SettingsPage.vue')),
-  '/hebrewbooks': defineAsyncComponent(
-    () => import('@/features/hebrewbooks/HebrewBooksPage.vue'),
-  ),
-  '/search': defineAsyncComponent(() => import('@/features/full-text-search/FullTextSearchPage.vue')),
-  '/websites': defineAsyncComponent(() => import('@/features/websites/WebsitesPage.vue')),
-  '/web-view': defineAsyncComponent(() => import('@/features/websites/WebViewPage.vue')),
-  '/file-search': defineAsyncComponent(() => import('@/features/local-file-search/LocalFileSearchPage.vue')),
-  '/user-space': defineAsyncComponent(() => import('@/features/user-space/UserSpacePage.vue')),
-  '/user-space-search': defineAsyncComponent(() => import('@/features/user-space/UserSpaceSearchPage.vue')),
-  '/widget': defineAsyncComponent(() => import('@/features/widgets/WidgetTabPage.vue')),
-}
+const pages = APP_PAGES
 </script>
 
 <template>

@@ -26,6 +26,12 @@ export interface PaneNavigation {
   navigateToDestination: (route: import('@/stores/tabStore').TabRoute, openInNewTab?: boolean) => void
   switchTab: (id: string) => void
   readonly activeTabId: string
+  /**
+   * The real tab a document opened in place from this page lands in. Usually the page's own
+   * tab (activeTabId); a page drawn on a stand-in tab (the rail's side panel, a widget
+   * window) has no real tab of its own, so here it is the shell's active tab.
+   */
+  readonly openTargetTabId: string
   readonly activeTab: Tab
   readonly tabs: Tab[]
 }
@@ -50,6 +56,7 @@ export function usePaneNavigation(): PaneNavigation {
     navigateToDestination: pane.navigateToDestination,
     switchTab: pane.switchTab,
     get activeTabId() { return pane.activeTabId.value },
+    get openTargetTabId() { return pane.activeTabId.value },
     get activeTab() { return pane.activeTab.value },
     get tabs() { return pane.tabs.value },
   }

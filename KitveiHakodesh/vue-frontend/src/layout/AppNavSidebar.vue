@@ -4,11 +4,14 @@ import { computed, inject, ref, watch } from 'vue'
 import {
   IconChevronDoubleRight20Regular,
   IconMoreHorizontal24Regular,
+  IconPanelRightContract24Regular,
+  IconPanelRightExpand24Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { APP_NAV_SETTINGS_ITEM } from './appNavItems'
 import { APP_NAV_UPDATE_KEY, useAppNavUpdateItem } from './appNavUpdateItem'
 import AppNavSidebarOverflowMenu from './AppNavSidebarOverflowMenu.vue'
 import { useAppNavSidebarOverflow } from './useAppNavSidebarOverflow'
+import { isNavSidePanelAvailable, useNavSidePanel } from './useNavSidePanel'
 import { useAppNavigation } from '@/composables/useAppNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useI18n } from 'vue-i18n'
@@ -21,6 +24,13 @@ const { t } = useI18n()
 // (settingsStore), so it survives a restart.
 const { navigateInNewTab } = useAppNavigation()
 const settingsStore = useSettingsStore()
+
+// The expand toggle: while the side panel is open, a destination that is a page shows in
+// the panel instead of opening a tab (useNavSidePanel); the rest (the file picker) stay actions.
+const sidePanel = useNavSidePanel()
+function openDestination(label: string) {
+  if (!sidePanel.tryShow(label)) void navigateInNewTab(label)
+}
 
 // Home and workspaces are both deliberately NOT on the rail: they live in the title bar,
 // side by side, and only there. The hamburger moves in here
@@ -61,7 +71,7 @@ const overflowButtonEl = ref<HTMLElement | null>(null)
 // keyed by its label, which IS the routing key.
 function onOverflowRowSelect(key: string) {
   if (key === APP_NAV_UPDATE_KEY) void installUpdate()
-  else navigateInNewTab(key)
+  else openDestination(key)
 }
 
 // A resize that gives the room back unmounts the more button - its flyout must not be
@@ -80,10 +90,11 @@ watch(hasNavOverflow, (has) => {
         v-for="item in visibleNavItems"
         :key="item.label"
         class="nav-btn"
+        :class="{ 'nav-btn--active': sidePanel.isShowing(item.label) }"
         tabindex="-1"
         :title="`${item.text}${item.shortcut ? ` (${item.shortcut})` : ''}
 ${item.description}`"
-        @click="navigateInNewTab(item.label)"
+        @click="openDestination(item.label)"
       >
         <component :is="item.icon" :style="item.color ? { color: item.color } : {}" />
         <UnreachableBadge v-if="item.unreachable" />
@@ -109,9 +120,10 @@ ${item.description}`"
       <button
         v-if="railButtonVisible(APP_NAV_SETTINGS_ITEM.label)"
         class="nav-btn"
+        :class="{ 'nav-btn--active': sidePanel.isShowing(APP_NAV_SETTINGS_ITEM.label) }"
         tabindex="-1"
         :title="`${APP_NAV_SETTINGS_ITEM.text} (${APP_NAV_SETTINGS_ITEM.shortcut})`"
-        @click="navigateInNewTab(APP_NAV_SETTINGS_ITEM.label)"
+        @click="openDestination(APP_NAV_SETTINGS_ITEM.label)"
       >
         <component :is="APP_NAV_SETTINGS_ITEM.icon" />
       </button>
@@ -137,6 +149,19 @@ ${updateItem.text}` : t('layout.moreItems')"
            be a rail no mouse could close. Ctrl+Shift+M closes it from the keyboard; that
            branch runs before toggleNavDropdown's rail-open guard, so unlike plain Ctrl+M
            it stays live while the rail is up. -->
+      <!-- Pinned like the hide button below it: it switches the rail between icons and the
+           side panel, so it must never fold away into the more flyout. -->
+      <button
+        v-if="isNavSidePanelAvailable"
+        class="nav-btn"
+        tabindex="-1"
+        :title="sidePanel.isOpen.value ? t('layout.collapseSidePanel') : t('layout.expandSidePanel')"
+        :aria-pressed="sidePanel.isOpen.value"
+        @click="sidePanel.toggle()"
+      >
+        <IconPanelRightContract24Regular v-if="sidePanel.isOpen.value" />
+        <IconPanelRightExpand24Regular v-else />
+      </button>
       <button
         class="nav-btn nav-btn-sm"
         tabindex="-1"
@@ -296,6 +321,19 @@ ${updateItem.text}` : t('layout.moreItems')"
 /* Held down while its submenu is up, so the rail says which button the panel belongs to. */
 .nav-btn--on {
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+/* The page the side panel shows - VS Code's activity bar mark: a 2px accent bar on the
+   rail's outer edge (the window edge: physical right, inline-start in RTL). */
+.nav-btn--active::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  inset-inline-start: calc(-1 * var(--nav-panel-inline-inset));
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-color);
 }
 
 /* The compact rail. A pane narrow enough that 44px of it is a real share of the reading

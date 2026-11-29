@@ -2,6 +2,7 @@ import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { computed, type ComputedRef, type Ref } from 'vue'
 import { APP_NAV_ITEMS, APP_NAV_SETTINGS_ITEM } from './appNavItems'
 import { APP_NAV_UPDATE_KEY } from './appNavUpdateItem'
+import { isNavSidePanelAvailable } from './useNavSidePanel'
 
 /**
  * Geometry the fit arithmetic mirrors from the rail's CSS (AppNavSidebar) - a 32px button
@@ -16,6 +17,12 @@ const NAV_ITEM_GAP = 6
  * room the buttons actually share.
  */
 const NAV_PANEL_VERTICAL_CHROME = 2 * 6
+
+/**
+ * Buttons pinned to the rail's floor that never collapse and have no key: the expand
+ * toggle (opens the side panel - folding it away would hide a whole mode) and hide-rail.
+ */
+const PINNED_BUTTON_COUNT = isNavSidePanelAvailable ? 2 : 1
 
 /**
  * Which of the rail's buttons fit its height, and which must collapse into its "more"
@@ -83,7 +90,7 @@ export function useAppNavSidebarOverflow(
    * two overflow instead, which is recoverable: the panel scrolls.
    */
   const railSlotCount = computed(() =>
-    Math.max(2, Math.floor(navPanelContentHeight.value / (NAV_BUTTON_HEIGHT + NAV_ITEM_GAP))),
+    Math.max(1 + PINNED_BUTTON_COUNT, Math.floor(navPanelContentHeight.value / (NAV_BUTTON_HEIGHT + NAV_ITEM_GAP))),
   )
 
   // The +1 is the pinned hide-rail button, which needs a slot but has no key.
@@ -91,14 +98,15 @@ export function useAppNavSidebarOverflow(
   // flashing a fully collapsed rail for a frame.
   const hasNavOverflow = computed(
     () =>
-      navPanelContentHeight.value > 0 && railSlotCount.value < railButtonKeys.value.length + 1,
+      navPanelContentHeight.value > 0 &&
+      railSlotCount.value < railButtonKeys.value.length + PINNED_BUTTON_COUNT,
   )
 
   // The more button and the pinned hide-rail button take the last two slots for
   // themselves; everything past the ones before them collapses.
   const visibleRailKeys = computed(() => {
     if (!hasNavOverflow.value) return railButtonKeys.value
-    return railButtonKeys.value.slice(0, Math.max(0, railSlotCount.value - 2))
+    return railButtonKeys.value.slice(0, Math.max(0, railSlotCount.value - 1 - PINNED_BUTTON_COUNT))
   })
 
   function railButtonVisible(key: string) {

@@ -77,6 +77,9 @@ const KEYS = {
   SETTINGS_ADDRESS_BAR_HINT_DONE: 'app.addressBarHintDone',
   SETTINGS_SCROLLBARS_HIDDEN: 'app.scrollbarsHidden',
   SETTINGS_NAV_SIDEBAR: 'app.navSidebar',
+  SETTINGS_NAV_SIDE_PANEL_OPEN: 'app.navSidePanelOpen',
+  SETTINGS_NAV_SIDE_PANEL_ROUTE: 'app.navSidePanelRoute',
+  SETTINGS_NAV_SIDE_PANEL_WIDTH: 'app.navSidePanelWidth',
   SETTINGS_HB_EDITION_IN_SIDE_PANEL: 'app.hbEditionInSidePanel',
   SETTINGS_HB_EDITION_SIDE: 'app.hbEditionSide',
   SETTINGS_SHOW_RECENTLY_OPENED: 'app.showRecentlyOpened',
@@ -407,6 +410,13 @@ export const useSettingsStore = defineStore('settings', () => {
   function setNavSidebarVisible(value: boolean): void {
     navSidebarVisible.value = value
   }
+  // The rail's expanded state (AppNavSidePanel): a toggle on the rail widens it into a panel
+  // that shows one destination page beside the main area. Which page, and how wide.
+  const navSidePanelOpen = ref(false)
+  /** The route the panel shows; '' = none picked yet (the panel opens on the catalog). */
+  const navSidePanelRoute = ref('')
+  /** Panel width in px; 0 = the default width. */
+  const navSidePanelWidth = ref(0)
   // Does picking a HebrewBooks edition in the book view show it in a side panel (the one
   // hbEditionSide names) (true) or open it in a new tab (false). Only honoured where the
   // side panel can host it - see useHebrewBooksEditionSidePanelAvailable.
@@ -631,6 +641,9 @@ export const useSettingsStore = defineStore('settings', () => {
     const storedAutoSelect = lsGet<boolean>(KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
     autoSelectTopLine.value = storedAutoSelect ?? defaultAutoSyncCommentary.value
     loadSetting(KEYS.SETTINGS_NAV_SIDEBAR, navSidebarVisible)
+    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN, navSidePanelOpen)
+    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE, navSidePanelRoute)
+    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH, navSidePanelWidth)
     loadSetting(KEYS.SETTINGS_HB_EDITION_IN_SIDE_PANEL, hbEditionInSidePanel)
     loadSetting(KEYS.SETTINGS_HB_EDITION_SIDE, hbEditionSide)
     loadSetting(KEYS.SETTINGS_SHOW_RECENTLY_OPENED, showRecentlyOpened)
@@ -714,6 +727,9 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
   persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
+  persistSetting(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
+  persistSetting(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
+  persistSetting(navSidePanelWidth, KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH)
   persistSetting(hbEditionInSidePanel, KEYS.SETTINGS_HB_EDITION_IN_SIDE_PANEL)
   persistSetting(hbEditionSide, KEYS.SETTINGS_HB_EDITION_SIDE)
   persistSetting(showRecentlyOpened, KEYS.SETTINGS_SHOW_RECENTLY_OPENED)
@@ -879,6 +895,9 @@ export const useSettingsStore = defineStore('settings', () => {
     // after the reload that follows it. Assigned after defaultAutoSyncCommentary above.
     autoSelectTopLine.value = defaultAutoSyncCommentary.value
     navSidebarVisible.value = DEFAULTS.navSidebarVisible
+    navSidePanelOpen.value = false
+    navSidePanelRoute.value = ''
+    navSidePanelWidth.value = 0
     hbEditionInSidePanel.value = false
     hbEditionSide.value = DEFAULTS.hbEditionSide
     showRecentlyOpened.value = DEFAULTS.showRecentlyOpened
@@ -926,6 +945,9 @@ export const useSettingsStore = defineStore('settings', () => {
     navSidebarVisible,
     getNavSidebarVisible,
     setNavSidebarVisible,
+    navSidePanelOpen,
+    navSidePanelRoute,
+    navSidePanelWidth,
     getHbEditionInSidePanel,
     setHbEditionInSidePanel,
     hbEditionSide,

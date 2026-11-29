@@ -66,6 +66,8 @@
   "searchContent": "חיפוש תוכן במאגר (Enter)",
   "moreItems": "פריטים נוספים",
   "hideSidebar": "הסתר סרגל צד (Ctrl+Shift+M)",
+  "expandSidePanel": "הצג דפים בחלונית הצד",
+  "collapseSidePanel": "סגור את חלונית הצד",
   "showSidebar": "הצג סרגל צד (Ctrl+Shift+M)",
   "sidebar": "סרגל צד",
   "openMenu": "פתח תפריט",

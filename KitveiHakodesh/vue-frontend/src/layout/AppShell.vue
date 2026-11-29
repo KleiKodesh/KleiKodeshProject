@@ -1,6 +1,8 @@
 ﻿<script setup lang="ts">
 import AppTitleBar from './AppTitleBar.vue'
 import AppNavSidebar from './AppNavSidebar.vue'
+import AppNavSidePanel from './AppNavSidePanel.vue'
+import { isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
 import { provide } from 'vue'
 import { useAppShellPane } from '@/composables/useAppShellPane'
@@ -30,6 +32,7 @@ provide(PANE_NAVIGATION_KEY, {
   navigateToDestination: pane.navigateToDestination,
   switchTab: pane.switchTab,
   get activeTabId() { return pane.activeTabId.value },
+  get openTargetTabId() { return pane.activeTabId.value },
   get activeTab() { return pane.activeTab.value },
   get tabs() { return pane.tabs.value },
 })
@@ -42,6 +45,8 @@ provide(PANE_NAVIGATION_KEY, {
     <AppTitleBar />
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
+      <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
+      <AppNavSidePanel v-if="settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen" />
       <main class="app-shell-content">
         <AppPageView />
       </main>

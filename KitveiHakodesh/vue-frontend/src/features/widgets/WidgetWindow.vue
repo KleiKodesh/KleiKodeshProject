@@ -37,6 +37,7 @@ const navigation: PaneNavigation = {
   navigateToDestination: pane.navigateToDestination,
   switchTab: pane.switchTab,
   get activeTabId() { return widgetTab.id },
+  get openTargetTabId() { return pane.activeTabId.value },
   get activeTab() { return widgetTab },
   get tabs() { return pane.tabs.value },
 }

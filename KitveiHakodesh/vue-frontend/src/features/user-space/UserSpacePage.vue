@@ -187,14 +187,13 @@ function onSelectToc(item: TocFsItem, openInNewTab = false) {
 
 // Same steps as the file-search page's open: FastDocView types open straight off the
 // path; the rest are authorized by the service first and routed by what it serves.
-const thisTabId = paneNavigation.activeTabId
 async function onSelectFile(file: LocalFileItem, openInNewTab = false) {
   const dot = file.name.lastIndexOf('.')
   const title = file.title || (dot > 0 ? file.name.substring(0, dot) : file.name)
   const ext = dot > 0 ? file.name.substring(dot).toLowerCase() : ''
   const route = opensInFastDocView(file.path) ? '/fast-doc-view' : ext === '.htm' || ext === '.html' ? '/html-view' : '/pdf-view'
   // Patched by id: the active tab may change while restoreLocalFile awaits.
-  const targetTabId = openInNewTab ? paneNavigation.openTab({ route, title }).id : thisTabId
+  const targetTabId = openInNewTab ? paneNavigation.openTab({ route, title }).id : paneNavigation.openTargetTabId
 
   if (route === '/fast-doc-view') {
     tabStore.updateTab(targetTabId, {

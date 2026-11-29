@@ -173,7 +173,7 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
     // the captured id. .txt has no async step but takes the same path for parity.
     const targetTabId = openInNewTab
       ? paneNavigation.openTab({ route, title: displayTitle }).id
-      : fileSearchTabId
+      : paneNavigation.openTargetTabId
 
     if (route === '/fast-doc-view') {
       tabStore.updateTab(targetTabId, {

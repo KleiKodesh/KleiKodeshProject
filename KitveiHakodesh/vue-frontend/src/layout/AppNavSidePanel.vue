@@ -1,0 +1,187 @@
+<script setup lang="ts">
+/**
+ * The rail, expanded: one destination page (catalog, search, settings...) drawn beside the
+ * main area. The rail's toggle opens and closes it; the rail's buttons pick its page
+ * (useNavSidePanel).
+ *
+ * The pages were written as tab pages: they read "their" tab and write its title and saved
+ * state. Here each gets a private stand-in tab, like a widget window's (WidgetWindow), so it
+ * never touches the reader's real tabs. Anything that opens somewhere else - a book from the
+ * catalog, a search hit - goes to the real tabs, so it lands in the main area beside the panel.
+ */
+import { computed, provide, reactive, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { PANE_NAVIGATION_KEY, type PaneNavigation } from '@/composables/usePaneNavigation'
+import { useAppShellPane } from '@/composables/useAppShellPane'
+import { useAppWindowKey } from '@/composables/appWindow'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useSettingsStore } from '@/stores/settingsStore'
+import type { Tab } from '@/stores/tabStore'
+import { APP_PAGES } from './appPages'
+import { useNavSidePanel } from './useNavSidePanel'
+
+const hostWindow = useHostWindow()
+const settings = useSettingsStore()
+const panel = useNavSidePanel()
+const pane = useAppShellPane()
+
+// ── The stand-in tab ──────────────────────────────────────────────────────────
+// A fresh one for every page the panel switches to, so one page's saved state (a search
+// query, a catalog folder) never leaks into the next.
+let tabSerial = 0
+function newPanelTab(): Tab {
+  return { id: `nav-side-panel:${++tabSerial}`, title: '', route: panel.route.value }
+}
+const panelTab = reactive<Tab>(newPanelTab())
+watch(panel.route, () => {
+  for (const key of Object.keys(panelTab)) delete (panelTab as Record<string, unknown>)[key]
+  Object.assign(panelTab, newPanelTab())
+})
+
+const navigation: PaneNavigation = {
+  // A patch that keeps the page is the page saving its own state: the stand-in takes it.
+  // One that changes the route opens something else (home's search box opening a book),
+  // and that belongs in the main area.
+  updateActiveTab: (patch) => {
+    if (patch.route && patch.route !== panelTab.route) pane.updateActiveTab(patch)
+    else Object.assign(panelTab, patch, { route: panelTab.route })
+  },
+  openTab: pane.openTab,
+  openOrUpdateActiveTab: (patch, openInNewTab) => pane.openOrUpdateActiveTab(patch, openInNewTab),
+  openBookTarget: pane.openBookTarget,
+  navigateToDestination: pane.navigateToDestination,
+  switchTab: pane.switchTab,
+  get activeTabId() { return panelTab.id },
+  get openTargetTabId() { return pane.activeTabId.value },
+  get activeTab() { return panelTab },
+  // The stand-in is listed too: pages look their own tab up in this list (the search page
+  // reads its saved query that way) - a tab missing from it reads as closed.
+  get tabs() { return [...pane.tabs.value, panelTab] },
+}
+provide(PANE_NAVIGATION_KEY, navigation)
+
+const page = computed(() => APP_PAGES[panelTab.route])
+
+// The desktop app's own window only hosts the page and is never shown (AppPageView draws
+// nothing there for the same reason): a panel page there would be a second, hidden copy.
+const windowKey = useAppWindowKey()
+const drawsNothing = computed(() => windowKey === '' && !!window.__khsPageHost && pane.tabs.value.length === 0)
+
+// ── Width ─────────────────────────────────────────────────────────────────────
+// The sash on the panel's far edge (physical left: the rail is docked on the right) drags
+// it wider or narrower. Never narrower than a page can lay out in, never so wide the main
+// area is squeezed out; the stored width is clamped again whenever the window shrinks.
+const DEFAULT_WIDTH = 360
+const MIN_WIDTH = 260
+const MAX_SHARE = 0.6
+
+const panelEl = ref<HTMLElement | null>(null)
+const isDragging = ref(false)
+
+function clampWidth(width: number): number {
+  const shell = panelEl.value?.parentElement
+  const max = Math.max(MIN_WIDTH, (shell?.clientWidth ?? hostWindow.innerWidth) * MAX_SHARE)
+  return Math.round(Math.min(max, Math.max(MIN_WIDTH, width)))
+}
+
+// Recomputed on a window resize so the clamp follows the window.
+const resizeTick = ref(0)
+useEventListener(hostWindow, 'resize', () => { resizeTick.value++ })
+const widthStyle = computed(() => {
+  void resizeTick.value
+  return { width: `${clampWidth(settings.navSidePanelWidth || DEFAULT_WIDTH)}px` }
+})
+
+function onSashPointerDown(event: PointerEvent) {
+  isDragging.value = true
+  ;(event.target as HTMLElement).setPointerCapture(event.pointerId)
+}
+function onSashPointerMove(event: PointerEvent) {
+  if (!isDragging.value || !panelEl.value) return
+  const right = panelEl.value.getBoundingClientRect().right
+  settings.navSidePanelWidth = clampWidth(right - event.clientX)
+}
+function onSashPointerUp() {
+  isDragging.value = false
+}
+/** Double-click on the sash: back to the default width. */
+function onSashDoubleClick() {
+  settings.navSidePanelWidth = 0
+}
+</script>
+
+<template>
+  <aside ref="panelEl" class="nav-side-panel" :style="widthStyle" :class="{ dragging: isDragging }">
+    <div
+      class="nav-side-panel-sash"
+      @pointerdown="onSashPointerDown"
+      @pointermove="onSashPointerMove"
+      @pointerup="onSashPointerUp"
+      @pointercancel="onSashPointerUp"
+      @dblclick="onSashDoubleClick"
+    />
+    <section class="nav-side-panel-body">
+      <component :is="page" v-if="!drawsNothing" :key="panelTab.id" />
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.nav-side-panel {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* Pages size their padding off the `app-shell` container (AppShell's content area);
+     inside the panel they must answer to the panel's width, not the main area's. */
+  container: app-shell / inline-size;
+  /* VS Code's side bar: the same chrome surface as the rail and the title bar, so rail and
+     panel read as one strip of the window frame and the main area stands out beside it.
+     The pages inside paint their surfaces with --bg-primary; inside the panel that IS the
+     chrome colour, so they sit flat on it instead of as a white sheet. */
+  background: var(--bg-secondary);
+  --bg-primary: var(--bg-secondary);
+}
+.nav-side-panel.dragging {
+  user-select: none;
+}
+.nav-side-panel-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.nav-side-panel-body > :deep(*) {
+  flex: 1;
+  min-height: 0;
+}
+/* PageCard frames a page by WINDOW width (@media); in a panel the frame is wasted room. */
+.nav-side-panel-body :deep(.page-card-outer) {
+  max-width: 100%;
+  padding: 0;
+}
+.nav-side-panel-body :deep(.page-card) {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+/* On the edge that faces the main area (inline-end: physical left in RTL). */
+.nav-side-panel-sash {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+.nav-side-panel-sash:hover,
+.nav-side-panel.dragging .nav-side-panel-sash {
+  background: color-mix(in srgb, var(--accent-color) 40%, transparent);
+}
+</style>

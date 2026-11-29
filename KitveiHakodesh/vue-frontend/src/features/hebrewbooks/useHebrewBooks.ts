@@ -100,7 +100,7 @@ export function useHebrewBooks() {
     // hand its id to the download so the result lands there instead of here.
     const tabId = openInNewTab
       ? paneNavigation.openTab({ route: '/pdf-view', title: book.title }).id
-      : paneNavigation.activeTabId
+      : paneNavigation.openTargetTabId
     startBookDownload(book, tabId)
   }
 

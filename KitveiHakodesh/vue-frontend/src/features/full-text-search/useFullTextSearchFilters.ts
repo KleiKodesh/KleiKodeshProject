@@ -373,7 +373,7 @@ export function useFullTextSearchFilters(
       // In place, the tab to navigate is the one active NOW: the lookup below awaits,
       // and the active tab may change during that await (same reasoning as AddressBar).
       const title = bookTitleOf({ ...result, bookId: sourceBookOf(result.bookId) })  // a note opens its source book
-      const tabIdAtClick = paneNavigation.activeTabId
+      const tabIdAtClick = paneNavigation.openTargetTabId
 
       // A footnote hit (issue #13) opens its SOURCE line, where the viewer shows the note.
       const rows = await getLineIndexFromLineId(sourceLineOf(result.lineId))

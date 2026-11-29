@@ -66,6 +66,8 @@
   "searchContent": "Search library text (Enter)",
   "moreItems": "More items",
   "hideSidebar": "Hide sidebar (Ctrl+Shift+M)",
+  "expandSidePanel": "Show pages in the side panel",
+  "collapseSidePanel": "Close the side panel",
   "showSidebar": "Show sidebar (Ctrl+Shift+M)",
   "sidebar": "Sidebar",
   "openMenu": "Open menu",
