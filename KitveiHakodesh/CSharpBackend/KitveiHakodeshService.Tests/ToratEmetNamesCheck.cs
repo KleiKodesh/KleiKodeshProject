@@ -84,6 +84,8 @@ internal static class ToratEmetNamesCheck
             Check(ToratEmetNames.FileTitle(install + @"\Books\001_TORA\01_BERESHIT\a01_Genesis.txt") == BereshitHe, "file a01_Genesis.txt");
             Check(ToratEmetNames.FileTitle((install + @"\books\001_tora\01_bereshit\A01_GENESIS.TXT")) == BereshitHe, "case-insensitive");
             Check(ToratEmetNames.FolderTitle(install + @"\Books") == null, "the Books folder itself has no title");
+            Check(ToratEmetNames.FileTitle(install + @"\Books\001_TORA\01_BERESHIT\z_Interleave.txt") == BereshitHe + " - \u05EA\u05E6\u05D5\u05D2\u05D4 \u05DE\u05E9\u05D5\u05DC\u05D1\u05EA",
+                  "interleave file: book title + view name");
         }
         foreach (string install in new[] { @"C:\Users\x\Documents\ToratEmetInstall", @"d:\apps\mytoratemet2" })
         {
