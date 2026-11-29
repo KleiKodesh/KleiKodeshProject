@@ -54,37 +54,5 @@ namespace KitveiHakodesh.Core.SeforimDb
             });
         }
 
-        public List<TocTitleRow> GetTocTitlesForBooks(List<int> bookIds, string? filterWord)
-        {
-            if (bookIds is null || bookIds.Count == 0) return new List<TocTitleRow>();
-
-            string word = (filterWord ?? "").ToLowerInvariant();
-            bool usePrefilter = word.Length > 0 && IsLikeSafe(word);
-            return ReadTocTitlesForBooks(bookIds, usePrefilter ? EscapeLikeWord(word) : null);
-        }
-
-        // Mirrors the frontend LIKE_SAFE_WORD_RE = /^[ -~֐-׿]+$/ and escapeLikeWord().
-        private static bool IsLikeSafe(string word)
-        {
-            if (word.Length == 0) return false;
-            foreach (char c in word)
-            {
-                bool ascii = c is >= ' ' and <= '~';
-                bool hebrew = c is >= '֐' and <= '׿'; // Hebrew block
-                if (!ascii && !hebrew) return false;
-            }
-            return true;
-        }
-
-        private static string EscapeLikeWord(string word)
-        {
-            var sb = new System.Text.StringBuilder(word.Length);
-            foreach (char c in word)
-            {
-                if (c is '\\' or '%' or '_') sb.Append('\\');
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
     }
 }

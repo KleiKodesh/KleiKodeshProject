@@ -59,12 +59,6 @@ public sealed class FullTextSearchService
 
     public void Shutdown() => _coordinator.Shutdown();
 
-    public FtsIndexStatus Status() => _coordinator.Status();
-
-    public FtsSearchResult Search(
-        string query, int cap, int maxWordDistance, bool requireOrdered, int contextWords) =>
-        _coordinator.Search(query, cap, maxWordDistance, requireOrdered, contextWords);
-
     public List<FtsSnippetText> SnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyList<long> shortLineIds) =>
         _coordinator.SnippetTexts(lineIds, shortLineIds);
 

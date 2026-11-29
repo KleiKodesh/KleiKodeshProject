@@ -52,7 +52,6 @@ global using TocEntryPathRow = KitveiHakodesh.Core.SeforimDb.TocEntryPathRow;
 global using TocPathsForLinesResult = KitveiHakodesh.Core.SeforimDb.TocPathsForLinesResult;
 global using TocPrefixRow = KitveiHakodesh.Core.SeforimDb.TocPrefixRow;
 global using TocSectionRow = KitveiHakodesh.Core.SeforimDb.TocSectionRow;
-global using TocTitleRow = KitveiHakodesh.Core.SeforimDb.TocTitleRow;
 global using WordLinkAnchorRow = KitveiHakodesh.Core.SeforimDb.WordLinkAnchorRow;
 global using WordLinkAnchorsResult = KitveiHakodesh.Core.SeforimDb.WordLinkAnchorsResult;
 global using LineNoteRow = KitveiHakodesh.Core.SeforimDb.LineNoteRow;

@@ -209,15 +209,7 @@ public sealed class AltTocForBookResult
     }
 }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TocTitlesArgs
-{
-    public List<int> BookIds { get; set; } = new();
-    public string? FilterWord { get; set; }
-}
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TocTitlesResult { public List<TocTitleRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class TocPrefixArgs { public int BookId { get; set; } public string Pattern { get; set; } = ""; }
@@ -404,16 +396,6 @@ public sealed class LineRefResult { public List<LineRefRow> Rows { get; set; } =
 
 // ── Full-text search (FtsLib) ──────────────────────────────────────────────────
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class FtsSearchArgs
-{
-    public string? Query { get; set; }
-    public int Cap { get; set; }
-    public int MaxWordDistance { get; set; } = 10;
-    public bool RequireOrdered { get; set; }
-    public int ContextWords { get; set; } = 8;
-    // Spelling variants / related forms are per word, in the query: '^' / '+'.
-}
 
 
 // ── Streaming FTS (ftsSearchStream) — the service PUSHES result frames continuously

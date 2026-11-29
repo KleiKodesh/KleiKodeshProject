@@ -227,37 +227,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             ORDER BY te.id ASC
             LIMIT 1";
 
-        /// <summary>TOC titles for a set of books (TOC-search fallback). Dynamic IN over book ids.</summary>
-        public static string GetTocTitlesForBooks(int count) => $@"
-            SELECT te.id, te.parentId, te.bookId, tt.text, l.lineIndex
-            FROM tocEntry te
-            JOIN tocText tt ON tt.id = te.textId
-            LEFT JOIN line l ON l.id = te.lineId
-            WHERE te.bookId IN ({InPlaceholders("b", count)})
-            ORDER BY te.id";
-
-        /// <summary>Prefiltered TOC titles: entries whose text contains @word plus all their
-        /// ancestors (so segment chains stay complete). Dynamic IN over book ids + @word.</summary>
-        public static string GetTocTitlesMatchingForBooks(int count) => $@"
-            WITH RECURSIVE matched(id, parentId) AS (
-              SELECT te.id, te.parentId
-              FROM tocEntry te
-              JOIN tocText tt ON tt.id = te.textId
-              WHERE te.bookId IN ({InPlaceholders("b", count)})
-                AND tt.text LIKE '%' || @word || '%' ESCAPE '\'
-            ),
-            anc(id) AS (
-              SELECT parentId FROM matched WHERE parentId IS NOT NULL
-              UNION
-              SELECT te.parentId FROM tocEntry te JOIN anc ON te.id = anc.id WHERE te.parentId IS NOT NULL
-            )
-            SELECT te.id, te.parentId, te.bookId, tt.text, l.lineIndex
-            FROM tocEntry te
-            JOIN tocText tt ON tt.id = te.textId
-            LEFT JOIN line l ON l.id = te.lineId
-            WHERE te.id IN (SELECT id FROM matched UNION SELECT id FROM anc)
-            ORDER BY te.id";
-
         // ── Commentary / links ─────────────────────────────────────────────────────
 
         /// <summary>Links-only (no content JOIN) for a range of source lines — group structure

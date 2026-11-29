@@ -208,16 +208,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<TocEntryRow> Entries { get; set; } = new();
     }
 
-    /// <summary>TOC-search row — matches TocRow { id, parentId, bookId, text, lineIndex }.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class TocTitleRow
-    {
-        public int Id { get; set; }
-        public int? ParentId { get; set; }
-        public int BookId { get; set; }
-        public string Text { get; set; } = "";
-        public int? LineIndex { get; set; }
-    }
 
     /// <summary>Daf-yomi prefix hit — matches { id, lineIndex }.</summary>
     [MessagePackObject(keyAsPropertyName: true)]

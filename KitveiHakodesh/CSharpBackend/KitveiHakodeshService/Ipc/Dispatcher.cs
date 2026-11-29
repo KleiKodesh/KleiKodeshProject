@@ -636,10 +636,6 @@ public sealed class Dispatcher(
                 // App-load warm-up: an app that just loaded is about to need the seforim
                 // DB — pay the service's one-time cold costs (native lib, first connection,
                 // catalog's top level, JIT) in the background now, not on the first book click.
-                case "dbWarmup":
-                    seforim.Warmup();
-                    return RpcResponse.Ok(MsgPack.Ser(new StartedResult()));
-
                 case "resetDocumentLocatorIndex":
                     await locator.ReindexAsync(ct);
                     return RpcResponse.Ok(MsgPack.Ser(new ResetResult()));
@@ -713,9 +709,6 @@ public sealed class Dispatcher(
                         ? new DbPathResult { InstanceId = InstanceId, Cancelled = true }
                         : new DbPathResult { InstanceId = InstanceId, Path = picked }));
                 }
-
-                case "seforimLibraryDownloadStatus":
-                    return RpcResponse.Ok(MsgPack.Ser(libraryDownload.Progress));
 
                 // The page moved to another library (Otzaria's, Zayit's, a picked file): it asks
                 // whether our own downloaded copy is on disk, and — if the user agrees — frees it.
@@ -1043,12 +1036,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.Queries.GetAllAltTocEntries(a.StructureId))));
                 }
 
-                case "getTocTitlesForBooks":
-                {
-                    var a = MsgPack.De<TocTitlesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new TocTitlesResult { Rows = seforim.Queries.GetTocTitlesForBooks(a.BookIds, a.FilterWord) }));
-                }
-
                 case "getTocEntryByTextPrefix":
                 {
                     var a = MsgPack.De<TocPrefixArgs>(req.Args);
@@ -1358,22 +1345,12 @@ public sealed class Dispatcher(
                 }
 
                 // ── Full-text search (FtsLib) ──────────────────────────────────
-                case "ftsSearch":
-                {
-                    var a = MsgPack.De<FtsSearchArgs>(req.Args);
-                    var res = fts.Search(a.Query ?? "", a.Cap, a.MaxWordDistance, a.RequireOrdered, a.ContextWords);
-                    return RpcResponse.Ok(MsgPack.Ser(res));
-                }
-
                 // Snippet texts for the rows a page shows (the hits already carry their descriptors).
                 case "ftsSnippetTexts":
                 {
                     var a = MsgPack.De<FtsSnippetTextsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fts.SnippetTexts(a.LineIds ?? new(), a.ShortLineIds ?? new())));
                 }
-
-                case "ftsIndexingStatus":
-                    return RpcResponse.Ok(MsgPack.Ser(fts.Status()));
 
                 case "ftsResetIndex":
                     fts.ResetIndex();

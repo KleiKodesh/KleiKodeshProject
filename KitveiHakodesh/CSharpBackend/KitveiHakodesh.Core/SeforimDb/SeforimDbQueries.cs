@@ -456,35 +456,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        /// <summary>The TOC titles of the given books; with <paramref name="escapedLikeWord"/>, only
-        /// those matching it (already LIKE-escaped by the caller).</summary>
-        internal List<TocTitleRow> ReadTocTitlesForBooks(List<int> bookIds, string? escapedLikeWord)
-        {
-            var list = new List<TocTitleRow>();
-            bool usePrefilter = escapedLikeWord != null;
-
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = usePrefilter
-                ? SeforimDbSqlStrings.GetTocTitlesMatchingForBooks(bookIds.Count)
-                : SeforimDbSqlStrings.GetTocTitlesForBooks(bookIds.Count);
-            for (int i = 0; i < bookIds.Count; i++) cmd.Parameters.AddWithValue("@b" + i, bookIds[i]);
-            if (usePrefilter) cmd.Parameters.AddWithValue("@word", escapedLikeWord);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                list.Add(new TocTitleRow
-                {
-                    Id = r.GetInt32(0),
-                    ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
-                    BookId = r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                    Text = r.IsDBNull(3) ? "" : r.GetString(3),
-                    LineIndex = r.IsDBNull(4) ? null : r.GetInt32(4),
-                });
-            }
-            return list;
-        }
-
         // ── Commentary / links ──────────────────────────────────────────────────────
 
         public List<CommentaryLinkRow> GetCommentaryLinksForSourceLineRange(List<int> lineIds)
