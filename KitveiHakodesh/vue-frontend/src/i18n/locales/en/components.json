@@ -59,6 +59,7 @@
     "delete": "Delete",
     "noBookmarks": "No bookmarks in this book yet",
     "searchBookmarks": "Search bookmarks",
-    "addBookmark": "Add a bookmark here"
+    "addBookmark": "Add a bookmark here",
+    "searchNotes": "Search notes"
   }
 }
