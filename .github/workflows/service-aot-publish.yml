@@ -10,11 +10,6 @@ name: Service AOT publish
 
 on:
   workflow_dispatch:
-    inputs:
-      seal_hb_mirror:
-        description: "Seal the HebrewBooks mirror settings in (as a release does); off = official handler only"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -28,8 +23,9 @@ jobs:
         with:
           submodules: recursive   # FastDocView and its submodules are compiled into the service
 
+      # The service's publish requires the HebrewBooks mirror settings (RequireHebrewBooksMirrorConfig),
+      # sealed in as a release does.
       - name: hb-mirror.json
-        if: inputs.seal_hb_mirror
         shell: pwsh
         env:
           HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
