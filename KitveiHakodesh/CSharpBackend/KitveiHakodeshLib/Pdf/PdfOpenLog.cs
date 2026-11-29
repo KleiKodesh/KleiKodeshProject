@@ -15,7 +15,7 @@ namespace KitveiHakodeshLib
     /// captured through the DevTools protocol so they are visible without opening DevTools.
     /// Never throws: a log must not break the thing it explains.
     /// </summary>
-    internal static class PdfOpenLog
+    public static class PdfOpenLog
     {
         private const long MaxBytes = 3L * 1024 * 1024;
         private static readonly object Gate = new object();

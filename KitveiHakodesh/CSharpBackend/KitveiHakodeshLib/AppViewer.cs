@@ -459,6 +459,8 @@ namespace KitveiHakodeshLib
             }
 
             e.Cancel = true;
+            PdfOpenLog.Log("close", "host close: reason " + e.CloseReason + ", page has unsaved PDF " + _pageHasUnsavedPdf +
+                ", page gone " + _pageGone + ", already approved " + _unsavedQuitApproved + ", check running " + _unsavedCheckRunning);
             // Unsaved PDF edits: the page asks (Save / Close without saving / Cancel) and the
             // window stays open; the user's answer closes it again (UnsavedQuitConfirmed).
             // Never for a forced end (task manager / app exit): nothing may hold those.
@@ -470,6 +472,7 @@ namespace KitveiHakodeshLib
                 QuitAnswer answer;
                 try { answer = await PageAskedAboutUnsavedPdfAsync(); }
                 finally { _unsavedCheckRunning = false; }
+                PdfOpenLog.Log("close", "host close: the page answered " + answer);
                 if (answer == QuitAnswer.PageAsked)
                 {
                     _unsavedQuitForm = form;

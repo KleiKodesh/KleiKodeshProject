@@ -36,17 +36,30 @@ namespace KitveiHakodeshDesktopApp
         // unsaved work first) and then the window. Its tabs are gone for good.
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            bool last = !PageOwner.IsDisposed && Program.IsLastOpenWindow(this);
+            PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " FormClosing: reason " + e.CloseReason +
+                ", ClosingByPage " + ClosingByPage + ", last open window " + last + ", cancel so far " + e.Cancel);
             if (!ClosingByPage && e.CloseReason == CloseReason.UserClosing && !PageOwner.IsDisposed
                 && (WindowKey != null || Program.IsLastOpenWindow(this)))
             {
                 e.Cancel = true;
                 // The last window of the app: closing it is quitting, and quitting keeps the
                 // tabs for the next start - the page's window closes, and this one with it.
+                PdfOpenLog.Log("close", "page window " + WindowKey + ": close cancelled, " + (last ? "the host form is asked to close" : "the page is asked to close the window"));
                 if (Program.IsLastOpenWindow(this)) PageOwner.Close();
                 else PageOwner.Viewer.CloseAppWindow(WindowKey);
                 return;
             }
             base.OnFormClosing(e);
+            PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " FormClosing goes on: cancel " + e.Cancel);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            // Who closed it: the call stack of the Close() that got here (a message-loop frame only, for a user's X).
+            PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " CLOSED: reason " + e.CloseReason +
+                ", ClosingByPage " + ClosingByPage + System.Environment.NewLine + new System.Diagnostics.StackTrace(true));
+            base.OnFormClosed(e);
         }
 
 

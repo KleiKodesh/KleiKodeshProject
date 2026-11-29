@@ -195,6 +195,7 @@ namespace KitveiHakodeshLib
                     form.Text = popupView.CoreWebView2.DocumentTitle;
                 popupView.CoreWebView2.WindowCloseRequested += (s, _) =>
                 {
+                    PdfOpenLog.Log("close", "popup '" + name + "': the PAGE asked to close it (window.close), no guard on this path");
                     closingByPage?.Invoke();
                     form.Close();
                 };
