@@ -93,7 +93,7 @@ const props = defineProps<{
    * Resolves once these lines have their text. The windowed scroller asks for a
    * range's lines before mounting it, so a line is never on screen without its text.
    */
-  ensureLineContents: (lineIds: number[]) => Promise<void>
+  ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
   /**
    * Releases the text of lines far from the window, keeping the ones `keep` names
    * (see useCommentary's bounded text cache). Called after the window moves.
@@ -314,9 +314,21 @@ function lineIdsIn(start: number, end: number, items: FlatItem[] = flatItems.val
   return ids
 }
 
-/** The scroller's row source: the text of exactly the range it is about to mount, fetched before it mounts. */
+// Rows on each side a miss may grow into (ensureLineContents stops at its own minimum).
+const GROW_ROWS = 360
+
+/**
+ * The scroller's row source: the text of the range it is about to mount, fetched before it
+ * mounts. On a miss the request grows toward the side the window is extending to first.
+ */
 function ensureRows(start: number, end: number): Promise<void> {
-  return props.ensureLineContents(lineIdsIn(start, end))
+  const mounted = windowedScroller.value?.renderedRange
+  const isGrowingUp = mounted != null && mounted.end > mounted.start && end <= mounted.start
+  const below = lineIdsIn(end, end + GROW_ROWS)
+  const above = lineIdsIn(start - GROW_ROWS, start).reverse()
+  return isGrowingUp
+    ? props.ensureLineContents(lineIdsIn(start, end), above, below)
+    : props.ensureLineContents(lineIdsIn(start, end), below, above)
 }
 
 /** Every real line id the panel shows, in reading order: the select-all copy scope. */

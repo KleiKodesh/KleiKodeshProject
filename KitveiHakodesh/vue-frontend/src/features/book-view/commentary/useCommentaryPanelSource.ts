@@ -27,7 +27,7 @@ export interface LiveCommentarySource {
   /** The lines the commentary covers when a whole section or a range is picked. */
   sectionLineIds: () => number[] | null
   sectionRange: () => SectionRange | null
-  ensureLineContents: (lineIds: number[]) => Promise<void>
+  ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
   trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
 }
 
@@ -93,8 +93,8 @@ export function useCommentaryPanelSource(
 
   onScopeDispose(releaseOwnSource)
 
-  function ensureLineContents(lineIds: number[]): Promise<void> {
-    return (own.value?.data ?? live).ensureLineContents(lineIds)
+  function ensureLineContents(lineIds: number[], growFirst?: number[], growThen?: number[]): Promise<void> {
+    return (own.value?.data ?? live).ensureLineContents(lineIds, growFirst, growThen)
   }
 
   function trimLineContents(panel: CommentarySlot, keep: ((lineId: number) => boolean) | null): void {

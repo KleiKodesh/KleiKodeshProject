@@ -272,6 +272,11 @@ export function useCommentary(
   // One request per this many lines (the service binds one parameter per id, under SQLite's
   // 999 limit): a select-all copy asks for every line at once.
   const FETCH_CHUNK = 500
+  // The fewest lines a request asks for once a range has a miss: 3x the scroller's largest
+  // extension step (MAX_EXTEND_ROWS = 120, vue-windowed-scroller useWindowedScrollerWindow.ts),
+  // i.e. 3 to 30 extensions per request. Far under TEXT_BUDGET, so a fresh request is never
+  // what a trim releases (and the newest batches are protected anyway).
+  const MIN_FETCH_LINES = 360
 
   // Lines asked for this tick and not sent yet, with the request that will bring them: every
   // ask in the same tick (both panels, a swap and the scroller) goes out as one request.
@@ -296,22 +301,45 @@ export function useCommentary(
    * Resolves once every one of these lines has its text (or is known to have
    * none): the windowed scroller's row source. It asks for exactly the range it is
    * about to mount, BEFORE mounting it, so a row is never on screen without its text
-   * and no text is fetched for rows it does not mount. Lines another fetch already
+   * and only a miss causes a request (grown as below). Lines another fetch already
    * has queued or in flight are awaited, not requested again. Rejects when a fetch
    * fails, so the scroller mounts nothing rather than empty rows.
+   *
+   * On a miss the request GROWS (as the lines view does, useBookViewLinesTable
+   * ensureRange) into the missing lines next to the range: `growFirst` (the side the
+   * scroller moves to, nearest first), then `growThen` (the other side), each only while
+   * its lines are contiguously missing, until MIN_FETCH_LINES are asked. A range with no
+   * miss causes no request, so scrolling costs one request per ~MIN_FETCH_LINES lines.
    */
-  async function ensureLineContents(lineIds: number[]): Promise<void> {
+  async function ensureLineContents(lineIds: number[], growFirst: number[] = [], growThen: number[] = []): Promise<void> {
     if (previousLinesById && isPreviousListGone()) previousLinesById = null
     if (!linesById.size && !previousLinesById?.size) return
     const hasLine = (id: number) => linesById.has(id) || previousLinesOf(id).length > 0
     const waits = new Set<Promise<void>>()
     const seen = new Set<number>()
+    let asked = 0
     for (const id of lineIds) {
       if (id <= 0 || contentSettled.has(id) || seen.has(id)) continue
       seen.add(id)
       const inFlight = contentFetches.get(id)
       if (inFlight) waits.add(inFlight)
-      else if (hasLine(id)) waits.add(queueFetch(id))
+      else if (hasLine(id)) {
+        waits.add(queueFetch(id))
+        asked++
+      }
+    }
+    if (asked > 0) {
+      for (const side of [growFirst, growThen]) {
+        for (const id of side) {
+          if (asked >= MIN_FETCH_LINES) break
+          if (seen.has(id)) continue
+          // Contiguous missing lines only: the first one held or on its way ends this side.
+          if (id <= 0 || contentSettled.has(id) || contentFetches.has(id) || !hasLine(id)) break
+          seen.add(id)
+          queueFetch(id)
+          asked++
+        }
+      }
     }
     if (waits.size) await Promise.all(waits)
   }
