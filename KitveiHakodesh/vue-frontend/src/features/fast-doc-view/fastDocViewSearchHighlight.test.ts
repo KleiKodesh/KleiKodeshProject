@@ -43,4 +43,13 @@ describe('highlightFastDocViewSearchMatches', () => {
     const html = highlightFastDocViewSearchMatches('<ruby>ab<rt>a</rt></ruby>', 'a')
     expect(html).toBe(`<ruby>${head(1)}a</mark>b<rt>${head(0)}a</mark></rt></ruby>`)
   })
+
+  it('marks web archive ::before / ::after text, which the library draws as real spans', () => {
+    // FastDocView MarkupBlockRenderer.GeneratedBox: <span data-wa-gb="rule ids">string</span> first in its element
+    const block = '<p><span data-wa-gb="3">Zebra </span>Paragraph 1<span data-wa-ga="4"> [A]</span></p>'
+    expect(highlightFastDocViewSearchMatches(block, 'zebra para'))
+      .toBe(`<p><span data-wa-gb="3">${head(0)}Zebra </mark></span>${part(0)}Para</mark>graph 1<span data-wa-ga="4"> [A]</span></p>`)
+    expect(highlightFastDocViewSearchMatches(block, '1 [a]'))
+      .toBe(`<p><span data-wa-gb="3">Zebra </span>Paragraph ${head(0)}1</mark><span data-wa-ga="4">${part(0)} [A]</mark></span></p>`)
+  })
 })
