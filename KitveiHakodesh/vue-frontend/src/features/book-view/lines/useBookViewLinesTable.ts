@@ -400,7 +400,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
       if (currentBookId !== id) return
       hebrewBooksEditions.value = result.editions
       hebrewBooksTalmudPdfPath.value = result.talmudPdfPath
-    })
+    }, (error) => console.error(`[book-view] book ${id}: reading the HebrewBooks editions failed`, error))
     try {
       const rows = await getBookVersions(id)
       if (currentBookId === id) versions.value = rows

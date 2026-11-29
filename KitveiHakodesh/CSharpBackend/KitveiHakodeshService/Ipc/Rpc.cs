@@ -403,27 +403,12 @@ public sealed class ListUserEditionsArgs
     public string? LocalFolder { get; set; }
 }
 
-/// <summary>One user-attached scanned edition. FileExists is meaningful for kind 'file',
-/// IsOnDisk for kind 'hb'.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class UserEditionDto
-{
-    public long Id { get; set; }
-    public int BookId { get; set; }
-    public string Kind { get; set; } = "";
-    public string? FilePath { get; set; }
-    public string? HbId { get; set; }
-    public string Title { get; set; } = "";
-    public long AddedAt { get; set; }
-    public bool FileExists { get; set; }
-    public bool IsOnDisk { get; set; }
-}
 
 /// <summary>Result of <c>listUserEditions</c>: newest first.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ListUserEditionsResult
 {
-    public List<UserEditionDto> Editions { get; set; } = new();
+    public List<global::KitveiHakodesh.Core.UserEditions.UserEditionState> Editions { get; set; } = new();
 }
 
 /// <summary>Args for <c>addUserEdition</c>: kind 'file' needs FilePath, 'hb' needs HbId.</summary>
@@ -442,7 +427,7 @@ public sealed class AddUserEditionArgs
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class AddUserEditionResult
 {
-    public UserEditionDto? Edition { get; set; }
+    public global::KitveiHakodesh.Core.UserEditions.UserEditionState? Edition { get; set; }
 }
 
 /// <summary>Args for <c>removeUserEdition</c>.</summary>
