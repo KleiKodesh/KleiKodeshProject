@@ -1,5 +1,6 @@
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { deletePdfDrafts, draftFromSection, readPdfDrafts, writePdfDraft, type PdfDraft } from './pdfDraft'
 import type { PdfSave } from './usePdfSave'
 
@@ -43,7 +44,14 @@ export function usePdfDraft(
     const draft = draftFromSection(path, section, sessionId)
     if (!draft) return
     writtenFor = path
-    await writePdfDraft(draft)
+    try {
+      await writePdfDraft(draft)
+    } catch (e) {
+      // The browser's store failed (measured after a hard kill: 'UnknownError: Internal error'): the draft is only a
+      // safety net, so this is logged and the next timer tries again - never an uncaught error.
+      hostDiagLog('draft', `could not write the recovery draft: ${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
     // A clear() that ran while this write was in flight deleted before the draft existed: delete again.
     if (started !== epoch) await deletePdfDrafts(path, (d) => d.sessionId === sessionId)
   }

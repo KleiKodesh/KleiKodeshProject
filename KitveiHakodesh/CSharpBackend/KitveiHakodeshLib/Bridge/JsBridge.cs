@@ -153,6 +153,10 @@ namespace KitveiHakodeshLib.Bridge
         return false;
     }
     window.addEventListener('wheel', function (e) {
+        // This script can sit twice in one frame (the popup's own registration and the host's): one wheel event,
+        // one message (measured: one event reached the page twice).
+        if (e.__khsForwarded) return;
+        e.__khsForwarded = true;
         if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 0.5 || inHScroller(e.target)) return;
         window.top.postMessage({ type: 'htmlViewWheel', deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode }, '*');
     }, { passive: true });
@@ -162,6 +166,8 @@ namespace KitveiHakodeshLib.Bridge
             ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
     }, { passive: true });
     window.addEventListener('touchend', function (e) {
+        if (e.__khsForwarded) return;
+        e.__khsForwarded = true;
         if (!touchStart || !e.changedTouches.length) return;
         var dx = e.changedTouches[0].clientX - touchStart.x, dy = e.changedTouches[0].clientY - touchStart.y;
         touchStart = null;
