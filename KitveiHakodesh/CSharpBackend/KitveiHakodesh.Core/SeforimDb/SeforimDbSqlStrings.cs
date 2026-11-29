@@ -24,22 +24,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// tree-order query so the catalog view and every ranking agree.</summary>
         private const string CategorySiblingOrder = "CASE WHEN orderIndex < 0 THEN 1 ELSE 0 END, orderIndex";
 
-        /// <summary>All categories flat — the frontend builds the tree in memory once.</summary>
-        public static string GetAllCategories(bool hasOrderIndex) => hasOrderIndex
-            ? "SELECT id, parentId, title, level FROM category ORDER BY level, " + CategorySiblingOrder
-            : "SELECT id, parentId, title, level FROM category ORDER BY level";
-
         // ── Books ────────────────────────────────────────────────────────────────────
-
-        /// <summary>All books flat, with aggregated author names — attached to tree nodes by categoryId.</summary>
-        public const string GetAllBooks = @"
-            SELECT b.id, b.categoryId, b.title, b.hasTeamim,
-                   group_concat(a.name, ', ') AS authors
-            FROM book b
-            LEFT JOIN book_author ba ON ba.bookId = b.id
-            LEFT JOIN author a ON a.id = ba.authorId
-            GROUP BY b.id
-            ORDER BY b.orderIndex";
 
         /// <summary>Single book by id — totalLines for virtual-scroll init + has* flags for the toolbar,
         /// and whether it is a commentary (clean text's heading rule). Older libraries lack
@@ -1379,13 +1364,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal const string SchemaMetaTableExists = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'";
         internal const string SchemaMetaDbVersion = "SELECT value FROM schema_meta WHERE key = 'db_version'";
-
-        // ── Book protection tables (Otzaria schema 7+, SeforimDbBookProtectionTables.cs) ──
-
-        internal const string SelectBookProtectionLevels = "SELECT bookId, level FROM book_protection";
-        internal const string SelectBookBanners =
-            "SELECT bb.bookId, b.title, n.text FROM book_banner bb" +
-            " JOIN banner n ON n.id = bb.bannerId JOIN book b ON b.id = bb.bookId";
 
         // ── Talmud Bavli PDFs (TalmudBavliPdfLocator) ────────────────────────────────────
 

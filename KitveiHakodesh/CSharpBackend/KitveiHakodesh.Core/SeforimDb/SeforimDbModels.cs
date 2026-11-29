@@ -132,37 +132,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Content { get; set; } = "";
     }
 
-    /// <summary>A category tree row — matches CategoryRow in webview-host/queries.types.ts.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CategoryRow
-    {
-        public int Id { get; set; }
-        public int? ParentId { get; set; }
-        public string Title { get; set; } = "";
-        public int Level { get; set; }
-    }
-
-    /// <summary>A catalog book row — matches BookRow in webview-host/queries.types.ts (query subset).</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class BookRow
-    {
-        public int Id { get; set; }
-        public int CategoryId { get; set; }
-        public string Title { get; set; } = "";
-        public int? HasTeamim { get; set; }
-        public string? Authors { get; set; }
-        /// <summary>The book's precedence in the library (<see cref="SeforimDbBookTreeOrder"/>):
-        /// the one order every ranking — catalog search, full-text results, commentary
-        /// panel — ties on. Rows are returned sorted by it.</summary>
-        public int TreeOrder { get; set; }
-        /// <summary>The publisher's limits (Otzaria `book_protection`, schema 7+); null = none.</summary>
-        public BookProtection? Protection { get; set; }
-        /// <summary>The publisher's credit line shown above the book's text (Otzaria `banner` +
-        /// `book_banner`, schema 7+), `{title}` already expanded; may hold `[label](url)` links.
-        /// Null = none.</summary>
-        public string? PublisherBanner { get; set; }
-    }
-
     /// <summary>Single-book metadata — matches BookInfo in webview-host/queries.types.ts.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class BookInfo
@@ -179,9 +148,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         public int HasOtherConnection { get; set; }
         /// <summary>1 when the library marks the book a commentary (book.dependenceType).</summary>
         public int IsCommentary { get; set; }
-        /// <summary>The publisher's limits (see <see cref="BookRow.Protection"/>). Null = none.</summary>
+        /// <summary>The publisher's limits (Otzaria `book_protection`, schema 7+). Null = none.</summary>
         public BookProtection? Protection { get; set; }
-        /// <summary>The publisher's credit line (see <see cref="BookRow.PublisherBanner"/>). Null = none.</summary>
+        /// <summary>The publisher's credit line shown above the book's text (Otzaria `banner` +
+        /// `book_banner`, schema 7+), `{title}` already expanded; may hold `[label](url)` links. Null = none.</summary>
         public string? PublisherBanner { get; set; }
     }
 
