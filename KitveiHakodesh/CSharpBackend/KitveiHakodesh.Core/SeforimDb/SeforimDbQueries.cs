@@ -2424,6 +2424,139 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Opens a <see cref="ScanSession"/> on the library at <paramref name="databasePath"/>.
         /// <paramref name="scanTuning"/>: a whole-library pass (the full-text corpus) - a bigger page
         /// cache and in-memory temp store for this connection, put back on dispose.</summary>
+        /// <summary>A library file opened for the update path (SeforimLibraryDownload): the patch
+        /// applier's writes, the content hash's row reads, the local version. One connection; every
+        /// statement from SeforimDbSqlStrings; plain values back. The update rules are the callers'.</summary>
+        internal static LibraryFileSession OpenLibraryForPatch(string databasePath) => new LibraryFileSession(SqliteConnectionFactory.OpenBundledWrite(databasePath));
+
+        /// <summary>Read-only, for the version probe and hashing a library that is not being changed.</summary>
+        internal static LibraryFileSession OpenLibraryForReading(string databasePath) => new LibraryFileSession(SqliteConnectionFactory.OpenCorpusProbe(databasePath));
+
+        internal sealed class LibraryFileSession : IDisposable
+        {
+            private readonly SqliteConnection _db;
+
+            internal LibraryFileSession(SqliteConnection connection) => _db = connection;
+
+            public void Dispose() => _db.Dispose();
+
+            private void Execute(string sql)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = sql;
+                command.CommandTimeout = 0;
+                command.ExecuteNonQuery();
+            }
+
+            public void ApplyPatchPragmas()
+            {
+                foreach (string pragma in SeforimDbSqlStrings.PatchPragmas) Execute(pragma);
+            }
+
+            /// <summary>A schema_meta value (main or patch), null when absent.</summary>
+            public object? ReadSchemaMeta(string key, string schema = "main")
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.SchemaMetaValue(schema);
+                command.Parameters.AddWithValue("$key", key);
+                return command.ExecuteScalar();
+            }
+
+            public void AttachPatch(string patchPath)
+            {
+                using var attach = _db.CreateCommand();
+                attach.CommandText = SeforimDbSqlStrings.AttachPatch;
+                attach.Parameters.AddWithValue("$path", patchPath);
+                attach.ExecuteNonQuery();
+            }
+
+            public void DetachPatch() => Execute(SeforimDbSqlStrings.DetachPatch);
+            public void BeginImmediate() => Execute(SeforimDbSqlStrings.BeginImmediate);
+            public void Commit() => Execute(SeforimDbSqlStrings.Commit);
+            public void Rollback() => Execute(SeforimDbSqlStrings.Rollback);
+            public void DeferForeignKeys() => Execute(SeforimDbSqlStrings.DeferForeignKeys);
+
+            public bool HasTable(string schema, string name)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.TableExistsIn(schema);
+                command.Parameters.AddWithValue("$name", name);
+                return command.ExecuteScalar() != null;
+            }
+
+            public object? ReadPatchMeta(string key)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.PatchMetaValue;
+                command.Parameters.AddWithValue("$key", key);
+                return command.ExecuteScalar();
+            }
+
+            /// <summary>The patch's migration statements, in version order (SQL the patch ships).</summary>
+            public List<string> ReadPatchMigrations()
+            {
+                var statements = new List<string>();
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.PatchMigrations;
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) statements.Add(reader.GetString(0));
+                return statements;
+            }
+
+            /// <summary>Runs one of the patch's own migration statements.</summary>
+            public void RunPatchMigration(string sql) => Execute(sql);
+
+            public List<string> ReadPatchTableColumns(string patchTable) => ReadColumnNames(SeforimDbSqlStrings.PatchTableInfo(patchTable));
+
+            /// <summary>The table's column names, or empty when it has none / does not exist.</summary>
+            public List<string> ReadTableColumns(string table) => ReadColumnNames(SeforimDbSqlStrings.QuotedTableInfo(table));
+
+            private List<string> ReadColumnNames(string pragma)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = pragma;
+                using var reader = command.ExecuteReader();
+                var names = new List<string>();
+                while (reader.Read()) names.Add(reader.GetString(1));
+                return names;
+            }
+
+            public bool PatchHasRows(string patchTable)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.PatchHasRows(patchTable);
+                return command.ExecuteScalar() != null;
+            }
+
+            public void Upsert(string table, string patchTable, IReadOnlyList<string> columns, IReadOnlyList<string> primaryKey, bool updatable) =>
+                Execute(SeforimDbSqlStrings.PatchUpsert(table, patchTable, columns, primaryKey, updatable));
+
+            public void Delete(string table, string patchTable, IReadOnlyList<string> primaryKey) =>
+                Execute(SeforimDbSqlStrings.PatchDelete(table, patchTable, primaryKey));
+
+            public void Analyze() => Execute(SeforimDbSqlStrings.AnalyzeSchema);
+            public void ClearStat1() => Execute(SeforimDbSqlStrings.ClearStat1);
+            public void ClearStat4() => Execute(SeforimDbSqlStrings.ClearStat4);
+            public void CopyStat1(string snapshotTable) => Execute(SeforimDbSqlStrings.CopyStat1(snapshotTable));
+
+            /// <summary>Streams the content-hash row read (SeforimDbSqlStrings.ContentHashRows) into
+            /// <paramref name="onRow"/>: one reused buffer per row, the blob masks first, then each
+            /// column (null for SQL NULL; text arrives as its raw bytes).</summary>
+            public void ReadContentHashRows(string table, IReadOnlyList<string> columns, IReadOnlyList<string> orderBy, int columnsPerMask, Action<object?[]> onRow)
+            {
+                using var command = _db.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.ContentHashRows(table, columns, orderBy, columnsPerMask);
+                command.CommandTimeout = 0;
+                using var reader = command.ExecuteReader();
+                var row = new object?[reader.FieldCount];
+                while (reader.Read())
+                {
+                    for (int i = 0; i < row.Length; i++) row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    onRow(row);
+                }
+            }
+        }
+
         internal static ScanSession OpenScanSession(string databasePath, bool scanTuning) => new ScanSession(databasePath, scanTuning);
 
         /// <summary>

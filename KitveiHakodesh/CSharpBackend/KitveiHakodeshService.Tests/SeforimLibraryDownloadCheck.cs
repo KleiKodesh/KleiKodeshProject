@@ -375,12 +375,8 @@ internal static class SeforimLibraryDownloadCheck
             cmd.ExecuteNonQuery();
             return path;
         }
-        Dictionary<string, string> Hashes(string path, int schema)
-        {
-            using var c = new SqliteConnection($"Data Source={path};Pooling=False");
-            c.Open();
-            return SeforimLibraryContentHasher.HashTables(c, SeforimLibraryPatchTables.HashOrder(schema), SeforimLibraryPatchTables.RowOrder(schema));
-        }
+        Dictionary<string, string> Hashes(string path, int schema) =>
+            SeforimLibraryContentHasher.HashTables(path, SeforimLibraryPatchTables.HashOrder(schema), SeforimLibraryPatchTables.RowOrder(schema));
         const string baseSql = "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE book(id INTEGER PRIMARY KEY, title TEXT);"
             + "INSERT INTO book VALUES(1,'a'),(2,'b');";
         const string bannerDdl = "CREATE TABLE banner(id INTEGER PRIMARY KEY, text TEXT)";
@@ -401,12 +397,7 @@ internal static class SeforimLibraryDownloadCheck
             FromTableContentHashes = from, ToTableContentHashes = to, ToContentHash = toWhole,
             PatchFiles = { new SeforimLibraryPatchFile { File = "patch.db.zst", Compression = "zstd" } },
         };
-        string whole;
-        using (var c = new SqliteConnection($"Data Source={expected};Pooling=False"))
-        {
-            c.Open();
-            whole = SeforimLibraryContentHasher.HashWhole(c, SeforimLibraryPatchTables.HashOrder(7), SeforimLibraryPatchTables.RowOrder(7));
-        }
+        string whole = SeforimLibraryContentHasher.HashWhole(expected, SeforimLibraryPatchTables.HashOrder(7), SeforimLibraryPatchTables.RowOrder(7));
         var fromHashes = Hashes(local, 6);
         var toHashes = Hashes(expected, 7);
         Check(fromHashes.Count == 39 && toHashes.Count == 45, $"hash orders: schema 6 = {fromHashes.Count} tables, schema 7 = {toHashes.Count}");
@@ -488,9 +479,7 @@ internal static class SeforimLibraryDownloadCheck
             "book", "book_topic", "book_author", "book_base_text", "book_acronym", "book_generation", "book_has_links",
             "alt_toc_structure", "default_commentator", "default_targum", "banner", "book_banner", "book_protection", "schema_meta",
         };
-        using var c = new SqliteConnection($"Data Source=file:{dbPath.Replace('\\', '/')}?mode=ro&immutable=1;Pooling=False");
-        c.Open();
-        var actual = SeforimLibraryContentHasher.HashTables(c, small, SeforimLibraryPatchTables.RowOrder(manifest.FromSchemaVersion));
+        var actual = SeforimLibraryContentHasher.HashTables(dbPath, small, SeforimLibraryPatchTables.RowOrder(manifest.FromSchemaVersion));
         int bad = 0;
         foreach (string t in small)
         {

@@ -1699,5 +1699,99 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             return sb.ToString();
         }
+
+        // ── Library update (SeforimLibraryDownload): patch, content hash, local version ─────────
+        // Identifiers come from the patch file's own tables and the known table list, so they are
+        // quoted here (QuoteIdentifier), never trusted raw.
+
+        internal static string QuoteIdentifier(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+
+        /// <summary>A key of schema_meta (db_version, db_schema_version) in <paramref name="schema"/>.</summary>
+        internal static string SchemaMetaValue(string schema) => $"SELECT value FROM {schema}.schema_meta WHERE key = $key LIMIT 1";
+
+        /// <summary>Applied once per patch run, in this order.</summary>
+        internal static readonly string[] PatchPragmas =
+        {
+            "PRAGMA foreign_keys = ON",
+            "PRAGMA cache_size = -262144",
+            "PRAGMA temp_store = FILE",
+        };
+
+        internal const string AttachPatch = "ATTACH DATABASE $path AS patch";
+        internal const string DetachPatch = "DETACH DATABASE patch";
+        // Raw BEGIN/COMMIT, not BeginTransaction(): the provider would then demand every command
+        // carry the transaction object.
+        internal const string BeginImmediate = "BEGIN IMMEDIATE";
+        internal const string Commit = "COMMIT";
+        internal const string Rollback = "ROLLBACK";
+        internal const string DeferForeignKeys = "PRAGMA defer_foreign_keys = ON";
+
+        internal static string TableExistsIn(string schema) =>
+            $"SELECT 1 FROM {schema}.sqlite_master WHERE type='table' AND name=$name LIMIT 1";
+
+        internal const string PatchMetaValue = "SELECT value FROM patch.patch_meta WHERE key = $key LIMIT 1";
+        internal const string PatchMigrations = "SELECT sql FROM patch.migrations ORDER BY version ASC";
+
+        internal static string PatchTableInfo(string table) => $"PRAGMA patch.table_info({QuoteIdentifier(table)})";
+        internal static string PatchHasRows(string table) => $"SELECT 1 FROM patch.{QuoteIdentifier(table)} LIMIT 1";
+
+        /// <summary>Insert-or-update of <paramref name="table"/> from the patch's <paramref name="patchTable"/>.
+        /// An update only touches rows that differ (not updatable / no non-key column: insert only).
+        /// "WHERE true" lets SQLite parse ON CONFLICT after a SELECT (the upsert-from-select ambiguity).</summary>
+        internal static string PatchUpsert(string table, string patchTable, IReadOnlyList<string> columns, IReadOnlyList<string> primaryKey, bool updatable)
+        {
+            string columnList = string.Join(",", columns.Select(QuoteIdentifier));
+            string keyList = string.Join(",", primaryKey.Select(QuoteIdentifier));
+            var nonKey = columns.Where(c => !primaryKey.Contains(c, StringComparer.Ordinal)).ToList();
+            string onConflict;
+            if (!updatable || nonKey.Count == 0)
+            {
+                onConflict = $"ON CONFLICT({keyList}) DO NOTHING";
+            }
+            else
+            {
+                string target = QuoteIdentifier(table);
+                string set = string.Join(",", nonKey.Select(c => $"{QuoteIdentifier(c)} = excluded.{QuoteIdentifier(c)}"));
+                string changed = string.Join(" OR ", nonKey.Select(c =>
+                    $"{target}.{QuoteIdentifier(c)} IS NOT excluded.{QuoteIdentifier(c)} COLLATE BINARY OR typeof({target}.{QuoteIdentifier(c)}) IS NOT typeof(excluded.{QuoteIdentifier(c)})"));
+                onConflict = $"ON CONFLICT({keyList}) DO UPDATE SET {set} WHERE {changed}";
+            }
+            return $"INSERT INTO {QuoteIdentifier(table)} ({columnList}) SELECT {columnList} FROM patch.{QuoteIdentifier(patchTable)} WHERE true {onConflict}";
+        }
+
+        internal static string PatchDelete(string table, string patchTable, IReadOnlyList<string> primaryKey)
+        {
+            string keys = string.Join(",", primaryKey.Select(QuoteIdentifier));
+            string target = primaryKey.Count == 1 ? keys : "(" + keys + ")";
+            return $"DELETE FROM {QuoteIdentifier(table)} WHERE {target} IN (SELECT {keys} FROM patch.{QuoteIdentifier(patchTable)})";
+        }
+
+        internal const string AnalyzeSchema = "ANALYZE main.sqlite_schema";
+        internal const string ClearStat1 = "DELETE FROM main.sqlite_stat1";
+        internal const string ClearStat4 = "DELETE FROM main.sqlite_stat4";
+        internal static string CopyStat1(string snapshotTable) =>
+            $"INSERT INTO main.sqlite_stat1 (tbl, idx, stat) SELECT tbl, idx, stat FROM patch.{QuoteIdentifier(snapshotTable)}";
+
+        internal static string QuotedTableInfo(string table) => $"PRAGMA table_info({QuoteIdentifier(table)})";
+
+        /// <summary>The content hash's row read of <paramref name="table"/>: first one blob-mask integer
+        /// per <paramref name="columnsPerMask"/> columns (bit i set = column i holds a blob), then every
+        /// column, text as its raw bytes (CAST AS BLOB: decoding would drop a leading U+FEFF and change
+        /// the hash), in <paramref name="orderBy"/> order.</summary>
+        internal static string ContentHashRows(string table, IReadOnlyList<string> columns, IReadOnlyList<string> orderBy, int columnsPerMask)
+        {
+            var parts = new List<string>();
+            for (int start = 0; start < columns.Count; start += columnsPerMask)
+            {
+                int end = Math.Min(start + columnsPerMask, columns.Count);
+                var bits = new List<string>();
+                for (int i = start; i < end; i++)
+                    bits.Add($"((typeof({QuoteIdentifier(columns[i])})='blob')<<{i - start})");
+                parts.Add(string.Join("|", bits));
+            }
+            foreach (string c in columns)
+                parts.Add($"CASE WHEN typeof({QuoteIdentifier(c)})='text' THEN CAST({QuoteIdentifier(c)} AS BLOB) ELSE {QuoteIdentifier(c)} END");
+            return $"SELECT {string.Join(",", parts)} FROM {QuoteIdentifier(table)} ORDER BY {string.Join(",", orderBy.Select(QuoteIdentifier))}";
+        }
     }
 }

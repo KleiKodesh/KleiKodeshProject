@@ -1,6 +1,6 @@
 using System.Globalization;
-using KitveiHakodesh.Core.Common;
 using Microsoft.Data.Sqlite;
+using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -17,9 +17,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         {
             try
             {
-                using var connection = SqliteConnectionFactory.OpenCorpusProbe(dbPath);
-                int? version = ReadInt(connection, "db_version");
-                return version == null ? null : new SeforimLibraryLocalVersion(version.Value, ReadInt(connection, "db_schema_version"));
+                using var db = SeforimDbQueries.OpenLibraryForReading(dbPath);
+                int? version = ReadInt(db, "db_version");
+                return version == null ? null : new SeforimLibraryLocalVersion(version.Value, ReadInt(db, "db_schema_version"));
             }
             catch (SqliteException)
             {
@@ -27,15 +27,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             }
         }
 
-        internal static int? ReadInt(SqliteConnection connection, string key, string schema = "main")
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT value FROM {schema}.schema_meta WHERE key = $key LIMIT 1";
-            command.Parameters.AddWithValue("$key", key);
-            object? value = command.ExecuteScalar();
-            return int.TryParse(System.Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
+        internal static int? ReadInt(SeforimDbQueries.LibraryFileSession db, string key, string schema = "main") =>
+            int.TryParse(System.Convert.ToString(db.ReadSchemaMeta(key, schema), CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
                 ? parsed
                 : null;
-        }
     }
 }
