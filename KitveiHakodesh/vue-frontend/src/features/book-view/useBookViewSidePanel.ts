@@ -10,7 +10,7 @@
 import { ref, computed } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 
-export type BookViewSideMode = 'toc' | 'search'
+export type BookViewSideMode = 'toc' | 'bookmarks' | 'search'
 
 type ToolbarInstance = { tocBtnRef: HTMLElement | null }
 

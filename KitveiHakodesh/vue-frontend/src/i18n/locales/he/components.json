@@ -53,6 +53,10 @@
     "resultCount": "{n} תוצאות",
     "searching": "מחפש...",
     "paragraph": "פסקה {n}",
-    "line": "שורה {n}"
+    "line": "שורה {n}",
+    "bookmarks": "סימניות",
+    "rename": "שינוי שם",
+    "delete": "מחיקה",
+    "noBookmarks": "אין עדיין סימניות בספר זה"
   }
 }

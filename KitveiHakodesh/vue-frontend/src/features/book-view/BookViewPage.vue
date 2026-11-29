@@ -15,8 +15,10 @@ import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
+import SideBarBookmarks from '@/components/sideBar/SideBarBookmarks.vue'
+import { bookmarkFromPoint } from './lines/bookmarkPoint'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
-import { IconTextBulletListTree16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconTextBulletListTree16Regular, IconBookmark16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
 import { useBookViewSearchResults } from './useBookViewSearchResults'
 import type { BookViewSideMode } from './useBookViewSidePanel'
 import BookViewTocTree from './toc/BookViewTocTree.vue'
@@ -138,9 +140,10 @@ const {
   () => tocTreeDockedRef.value ?? tocTreeOverlayRef.value ?? null,
 )
 
-// The side bar (the readers' shared one): the TOC tab and the in-book search results tab.
+// The side bar (the readers' shared one): the TOC, bookmarks and in-book search results tabs.
 const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
   { id: 'toc', icon: IconTextBulletListTree16Regular, label: 'components.sideBar.toc', iconClass: 'dir-icon-ltr', shortcut: 'Ctrl+K' },
+  { id: 'bookmarks', icon: IconBookmark16Regular, label: 'components.sideBar.bookmarks' },
   { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
 ]
 /** The search tab is on screen: the text shows the search's marks as with the bar open. */
@@ -228,6 +231,16 @@ function goToBookmark(bookmark: BookBookmark) {
   void linesContentRef.value?.scrollToBookmarkPoint(
     bookmark.lineId, bookmark.lineIndex, bookmark.letterOffset ?? 0, bookmark.selectionLetterCount ?? 0)
 }
+
+/** The side bar bookmarks tab's new bookmark: the selection, or the top of the view (as the
+ *  toolbar dropdown's). Null while the line there has no real id yet. */
+function sideBookmarkForNow(): BookBookmark | null {
+  const point = linesContentRef.value?.readBookmarkPoint() ?? null
+  const line = lines.value.at(point?.lineIndex ?? currentScrollLineIndex.value)
+  if (line == null || line.id <= 0) return null
+  return bookmarkFromPoint({ id: line.id, lineIndex: line.lineIndex }, point, bookmarkLabelForLine(line.lineIndex))
+}
+const sideBookmarkIsCurrent = (bookmark: BookBookmark) => bookmark.lineId === lines.value.at(currentScrollLineIndex.value)?.id
 
 /** The lines' context menu: the toolbar's bookmarks dropdown opens on the new bookmark. */
 function createBookmark() {
@@ -732,8 +745,16 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @select="onTocSelect"
                 @alt-select="onAltTocSelect"
               />
+              <SideBarBookmarks
+                v-else-if="mode === 'bookmarks' && bookId != null"
+                :owner="bookId"
+                :create="sideBookmarkForNow"
+                :is-current="sideBookmarkIsCurrent"
+                :empty-text="$t('components.sideBar.noBookmarks')"
+                @select="goToBookmark"
+              />
               <SideBarSearchResults
-                v-else
+                v-else-if="mode === 'search'"
                 ref="sideSearchRef"
                 :count="contentSearch.matchCount.value"
                 :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
@@ -938,8 +959,16 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @select="onTocSelect"
                 @alt-select="onAltTocSelect"
               />
+              <SideBarBookmarks
+                v-else-if="mode === 'bookmarks' && bookId != null"
+                :owner="bookId"
+                :create="sideBookmarkForNow"
+                :is-current="sideBookmarkIsCurrent"
+                :empty-text="$t('components.sideBar.noBookmarks')"
+                @select="goToBookmark"
+              />
               <SideBarSearchResults
-                v-else
+                v-else-if="mode === 'search'"
                 ref="sideSearchRef"
                 :count="contentSearch.matchCount.value"
                 :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"

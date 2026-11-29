@@ -53,6 +53,10 @@
     "resultCount": "{n} results",
     "searching": "Searching...",
     "paragraph": "Paragraph {n}",
-    "line": "Line {n}"
+    "line": "Line {n}",
+    "bookmarks": "Bookmarks",
+    "rename": "Rename",
+    "delete": "Delete",
+    "noBookmarks": "No bookmarks in this book yet"
   }
 }
