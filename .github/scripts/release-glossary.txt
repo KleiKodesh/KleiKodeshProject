@@ -29,6 +29,7 @@ Title bar menu = תפריט ראשי
 Theme = ערכת נושא
 Status bar (date bar at the bottom) = שורת התאריך
 Widgets & tools (title-bar tools button, floating widget windows) = ווידג'טים וכלים
+Biographies (widget: lives of the great sages) = ביוגרפיות
 Keyboard shortcuts = קיצורי מקשים
 Update / new version = עדכון / גרסה חדשה
 

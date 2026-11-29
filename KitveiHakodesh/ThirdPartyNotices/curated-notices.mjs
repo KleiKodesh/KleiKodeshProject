@@ -33,6 +33,19 @@ export const curatedGroups = [
         files: [L + 'SeforimLibrary-Zayit-Public-License-1.0.txt'],
       },
       {
+        name: 'Toldot Gedolei Yisrael (biographies)',
+        use: 'The biographies widget (Biographies.db, converted from the project release)',
+        copyright: 'Copyright (C) 2026 abaye. The biographies were edited by abaye ("הביוגרפיות נערכו ע"י abaye")',
+        license: 'GNU AGPL v3 with an attribution term (NOTICE); non-commercial, as entries draw on CC BY-NC-SA sources. ' +
+          'Sources: Hebrew Wikipedia (CC BY-SA 4.0), Wikidata (CC0), Seder HaDorot HaMekutzar by R. Yosef Chaim Shmuel Segron ' +
+          '(Torat Emet, CC BY-NC-SA 2.5), Toldot Tannaim veAmoraim by R. Aaron Hyman (Wikisource, CC BY-SA 4.0)',
+        url: 'https://github.com/abaye123/toldot-gedolei-yisrael',
+        files: [
+          'KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Biographies/NOTICE',
+          'KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Biographies/CREDITS.md',
+        ],
+      },
+      {
         name: 'Sefaria',
         use: 'Many of the library texts, and the lexicons (including Jastrow) used by search expansion',
         copyright: 'Sefaria, Inc. and the publishers of each text',

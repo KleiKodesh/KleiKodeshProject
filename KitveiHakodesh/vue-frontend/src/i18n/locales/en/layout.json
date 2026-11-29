@@ -91,6 +91,10 @@
     "htmlOnly": "Choose an HTML file (.html or .htm).",
     "fileMissing": "Could not open {path}",
     "windowBlocked": "The widget window could not be opened",
+    "biographies": {
+      "label": "Biographies",
+      "description": "Lives of the great sages: teachers, students and works"
+    },
     "worldClock": {
       "label": "World clock",
       "description": "The time in other cities"

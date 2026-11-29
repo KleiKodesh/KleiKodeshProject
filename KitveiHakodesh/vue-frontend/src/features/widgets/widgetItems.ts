@@ -1,6 +1,6 @@
 import { defineAsyncComponent, type Component } from 'vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
-import { IconClock24Filled, IconWeatherSunnyLow24Filled, IconBookClock24Filled, IconLightbulb24Filled, IconInfo24Filled } from '@iconify-prerendered/vue-fluent'
+import { IconClock24Filled, IconWeatherSunnyLow24Filled, IconBookClock24Filled, IconLightbulb24Filled, IconInfo24Filled, IconPersonNote24Filled } from '@iconify-prerendered/vue-fluent'
 import { documentIcon, type DocumentIconKey } from '@/utils/documentIcons'
 import { t } from '@/i18n'
 import type { TabRoute } from '@/stores/tabStore'
@@ -45,7 +45,7 @@ function pageWidget(
 }
 
 /** A widget born from the home date bar. */
-function barWidget(id: 'worldClock' | 'zmanim' | 'learning', icon: Component, color: string, shortcut: string, page: Component): WidgetItem {
+function barWidget(id: 'worldClock' | 'zmanim' | 'learning' | 'biographies', icon: Component, color: string, shortcut: string, page: Component): WidgetItem {
   return {
     id, route: '/', shortcut, page, icon, color,
     text: t(`layout.widgets.${id}.label`),
@@ -70,6 +70,7 @@ export const WIDGET_ITEMS: WidgetItem[] = [
     description: t('settings.keepScreenOn.hint'),
     page: lazyPage(() => import('./KeepScreenOnWidget.vue')),
   },
+  barWidget('biographies', IconPersonNote24Filled, '#8a5a2b', '', lazyPage(() => import('@/features/biographies/BiographiesPage.vue'))),
 ]
 
 /** Widgets opened from elsewhere (not in the widgets menu, no shortcut): About, from Settings. */
