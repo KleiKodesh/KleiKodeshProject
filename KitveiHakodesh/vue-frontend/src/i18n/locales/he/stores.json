@@ -19,6 +19,12 @@
   "bookNotDownloadable": "הספר המבוקש אינו זמין להורדה",
   "downloadFailedWith": "ההורדה נכשלה: {error}",
   "downloadFailed": "ההורדה נכשלה",
+  "downloadStalled": "ההורדה נתקעה: לא הגיע מידע במשך 30 שניות",
+  "downloadFailedTitle": "לא ניתן להוריד את הספר",
+  "downloadRetry": "נסה שוב",
+  "downloadClose": "סגירה",
+  "downloadCancel": "ביטול",
+  "downloading": "מוריד...",
   "defaultWorkspace": "ברירת מחדל",
   "workspace": "סביבת עבודה"
 }

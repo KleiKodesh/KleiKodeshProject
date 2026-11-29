@@ -25,6 +25,9 @@ function stripFileExtension(fileName: string): string {
   return lastDot > 0 ? fileName.substring(0, lastDot) : fileName
 }
 
+/** A HebrewBooks download that receives no new byte for this long is a hang (aborted, the reason shown). */
+const HB_STALL_MS = 30_000
+
 export const useLocalFileStore = defineStore('localFile', () => {
   const tabStore = useTabStore()
 
@@ -93,10 +96,23 @@ export const useLocalFileStore = defineStore('localFile', () => {
   function startHbProgressPoll(tabId: string, bookId: string) {
     stopHbProgressPoll(tabId)
     const fmtMb = (b: number) => (b / (1024 * 1024)).toFixed(1)
+    // A hang: no new byte for HB_STALL_MS (also a download that never starts). Only the time since the last
+    // byte counts, never the whole download's length, so a big book on a slow line is not a hang.
+    let lastReceived = -1
+    let lastChangeAt = Date.now()
     const timer = setInterval(async () => {
       // Stop if the tab is no longer downloading (finished / cancelled / navigated away).
       if (!_converting.has(tabId)) { stopHbProgressPoll(tabId); return }
       const p = await getHbDownloadProgress(bookId)
+      if (!_converting.has(tabId)) return
+      const received = p?.active ? p.received : -1
+      if (received !== lastReceived) { lastReceived = received; lastChangeAt = Date.now() }
+      else if (Date.now() - lastChangeAt > HB_STALL_MS) {
+        // Abort it in the service (its own "cancelled" answer is then ignored) and say why on the PDF page.
+        cancelHbDownloadInService(bookId)
+        failHbDownload(tabId, t('stores.downloadStalled'))
+        return
+      }
       if (!p || !p.active) return // not started yet, or briefly between poll and completion
       const text = p.total > 0
         ? `${fmtMb(p.received)} / ${fmtMb(p.total)} MB · ${Math.floor((p.received / p.total) * 100)}%`
@@ -313,6 +329,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
   /** Cancel an in-progress conversion or HB download — aborts the work in the service
    *  (real cancellation + cleanup, not just a UI dismiss) and resets the tab to home. */
   function cancelConversion(tabId: string) {
+    clearDownloadFailure(tabId)
     _converting.delete(tabId)
     const tab = tabStore.tabs.find((t) => t.id === tabId)
     // HebrewBooks download in flight → tell the service to abort it (deletes the partial file).
@@ -342,6 +359,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
    *  When a bookId is given (dev), start polling the service for live download progress so the
    *  loading text under the spinner shows MB / %. */
   function startHbDownload(bookTitle: string, tabId: string, bookId?: string) {
+    clearDownloadFailure(tabId)
     _converting.add(tabId)
     tabStore.updateTab(tabId, {
       route: '/pdf-view',
@@ -417,9 +435,42 @@ export const useLocalFileStore = defineStore('localFile', () => {
   ) {
     stopHbProgressPoll(tabId)
     _converting.delete(tabId)
-    // The user pressed ביטול. cancelConversion already reset this tab to home before asking the
-    // backend to abort, so the abort's own event must not then close that tab out from under them.
+    // The user pressed ביטול (or the hang check aborted it, and already said so). Either already set the tab,
+    // so the abort's own event must not change it again.
     if (cancelled) return
+    failHbDownload(tabId,
+      noInternet ? t('stores.noInternet')
+        : notFound ? t('stores.bookNotDownloadable')
+          : error ? t('stores.downloadFailedWith', { error }) : t('stores.downloadFailed'))
+  }
+
+  /** Why the download of each tab failed: the PDF page shows it in a popup (Try again / Close). */
+  const downloadFailures = ref<Record<string, string>>({})
+
+  /** A failed download stays on its PDF page, which shows why; nothing navigates away. */
+  function failHbDownload(tabId: string, reason: string) {
+    stopHbProgressPoll(tabId)
+    _converting.delete(tabId)
+    if (!tabStore.tabs.some((x) => x.id === tabId)) return
+    tabStore.updateTab(tabId, { localFileConverting: false, localFileDownloadProgress: undefined })
+    downloadFailures.value = { ...downloadFailures.value, [tabId]: reason }
+  }
+
+  function clearDownloadFailure(tabId: string) {
+    if (!(tabId in downloadFailures.value)) return
+    const { [tabId]: _, ...rest } = downloadFailures.value
+    downloadFailures.value = rest
+  }
+
+  /** Try again: the same book in the same tab (restoreTab: folder, cache, then a download). */
+  function retryHbDownload(tabId: string) {
+    clearDownloadFailure(tabId)
+    void restoreTab(tabId, true)
+  }
+
+  /** Close the popup: the tab goes back to the HebrewBooks page. */
+  function closeFailedDownload(tabId: string) {
+    clearDownloadFailure(tabId)
     tabStore.updateTab(tabId, {
       route: '/hebrewbooks',
       title: t('stores.tabTitle.hebrewbooks'),
@@ -427,9 +478,6 @@ export const useLocalFileStore = defineStore('localFile', () => {
       localFileVirtualUrl: undefined,
       localFileName: undefined,
     })
-    if (noInternet) downloadErrorMessage.value = t('stores.noInternet')
-    else if (notFound) downloadErrorMessage.value = t('stores.bookNotDownloadable')
-    else downloadErrorMessage.value = error ? t('stores.downloadFailedWith', { error }) : t('stores.downloadFailed')
   }
 
   /** Open a HebrewBooks PDF directly (used by session restore). */
@@ -614,6 +662,9 @@ export const useLocalFileStore = defineStore('localFile', () => {
     converting,
     loadingType,
     downloadErrorMessage,
+    downloadFailures,
+    retryHbDownload,
+    closeFailedDownload,
     startLocalFileConversion,
     finishLocalFileConversion,
     finalizeConvertingFromReply,

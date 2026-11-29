@@ -136,7 +136,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const loadFailure = shallowRef<PdfLoadFailure | null>(null)
   /** True from an open until its first page is drawn (the progress bar). */
   const loading = ref(false)
-  /** Percent loaded, or NaN while the total is unknown. */
+  /** Percent of the open's steps done (OPEN_STEP_PERCENT): 0 at the start, 100 at the first drawn page. */
   const loadProgress = ref(Number.NaN)
   /** A protected document waiting for its password (PdfPasswordDialog). */
   const passwordRequest = shallowRef<{ incorrect: boolean; submit: (password: string) => void; cancel: () => void } | null>(null)
@@ -217,6 +217,16 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
 
   /** Bumped by each open: a late result or failure of an earlier open is ignored. */
   let openGeneration = 0
+  /** How far each step of an open (step() names) brings the loading bar, up to the first drawn page. */
+  const OPEN_STEP_PERCENT: Record<string, number> = {
+    'worker ready': 10,
+    'range transport': 25,
+    'getDocument called': 30,
+    'first progress': 45,
+    'document loaded': 70,
+    pagesinit: 85,
+    'first page drawn': 100,
+  }
   /** Detaches the open document's search index (pdfSearchIndexLink.ts). */
   let unlinkSearchIndex: (() => void) | null = null
   /** The open document's range transport (file size, byte ranges); null when opened by url or bytes. */
@@ -239,7 +249,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     if (!keep) jumpHistory.reset()
     passwordRequest.value?.cancel()
     loading.value = true
-    loadProgress.value = Number.NaN
+    loadProgress.value = 0
     let passwordCancelled = false
     let password = keep ? openedPassword : null
     // Steps of this open go to the app's own log (logs\pdf-open.log), so a stuck open can be read afterwards.
@@ -247,6 +257,9 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     let stage = 'start'
     const step = (s: string, extra = '') => {
       stage = s
+      // The bar fills by the steps to the first drawn page; never backward.
+      const reached = OPEN_STEP_PERCENT[s]
+      if (reached != null && generation === openGeneration && !(loadProgress.value >= reached)) loadProgress.value = reached
       hostDiagLog('pdf', `#${generation} ${s} +${Math.round(performance.now() - openedAt)} ms${extra ? ' ' + extra : ''}`)
     }
     step('open', typeof source === 'string' ? source.slice(0, 100) : `bytes ${source.length}`)
@@ -328,7 +341,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       step('getDocument called')
       let firstProgress = true
       loadingTask.onProgress = ({ loaded, total }: { loaded: number; total: number }) => {
-        if (generation === openGeneration) loadProgress.value = total > 0 ? Math.min(100, (loaded / total) * 100) : Number.NaN
+        // Not loaded / total: only the needed ranges are read, so that share never reaches 100 %.
         if (firstProgress && generation === openGeneration) { firstProgress = false; step('first progress', `${loaded} of ${total}`) }
       }
       // Protected document: ask (PdfPasswordDialog); Cancel hands PDF.js an error, as its password_prompt.js.

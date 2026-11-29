@@ -51,7 +51,7 @@ All book files — both in the user's local folder and in the app cache — are 
 
 - `startHbDownload()` — shows the placeholder spinner (loadingType: 'downloading')
 - `finishHbDownload()` — pushed by C# `hbPdfReady` event; sets the final URL and clears the spinner
-- `cancelHbDownload()` — pushed by C# `hbPdfCancelled` event; navigates the tab back to the HebrewBooks page and shows the failure reason in the banner (a user cancel leaves the tab alone)
+- `cancelHbDownload()` — pushed by C# `hbPdfCancelled` event; the tab stays on its PDF page, which shows the failure reason in a popup (Try again / Close back to the HebrewBooks page); a user cancel leaves the tab alone. A download with no new byte for 30 s is a hang: aborted and shown the same way (`startHbProgressPoll`)
 - `restoreTab()` — on app init, restores cached/local books from persisted tab state
 
 ## Settings Integration

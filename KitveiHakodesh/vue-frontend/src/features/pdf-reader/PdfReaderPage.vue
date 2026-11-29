@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useIntervalFn, useTimeoutFn } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import PdfReaderView from './PdfReaderView.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { useLocalFileStore } from '@/stores/localFileStore'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import './pdfReaderTheme.css'
 
@@ -15,14 +18,17 @@ import './pdfReaderTheme.css'
 const paneNavigation = usePaneNavigation()
 const url = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
 const tabStore = useTabStore()
+const localFileStore = useLocalFileStore()
+/** Why this tab's HebrewBooks download failed (or hung): shown in a popup on this page, Try again / Close. */
+const downloadFailure = computed(() => (url.value ? null : localFileStore.downloadFailures[paneNavigation.activeTab.id] ?? null))
 
 // ONE loading bar for the whole opening: first while the file is prepared (a HebrewBooks download, a Word conversion),
 // then while the viewer loads the document (PdfReaderView says when it is done). It is the same element all along, at
-// the top of the pane, so it does not restart or jump when the viewer takes over. The viewer's own load progress is
-// not shown as a percentage: only the needed parts of the file are read, so it never reaches 100 % (it stalled at
-// 16-20 %); only a download's percentage is real.
+// the top of the pane, so it does not restart or jump when the viewer takes over. The viewer's part fills by its
+// steps to the first drawn page (not bytes of the file: only the needed parts are read, so that never reaches 100 %).
 const viewerLoading = ref(true)
-watch(() => [paneNavigation.activeTab.id, url.value] as const, () => { viewerLoading.value = true })
+const viewerPercent = ref(0)
+watch(() => [paneNavigation.activeTab.id, url.value] as const, () => { viewerLoading.value = true; viewerPercent.value = 0 })
 
 // One-shot outline jump (tab.pdfInitialOutlineTarget, set when a HebrewBooks edition is opened
 // from a text book): taken off the tab as soon as the view is about to show the file and handed
@@ -49,6 +55,46 @@ const downloadPercent = computed(() => {
   const m = /(\d+(?:\.\d+)?)\s*%/.exec(paneNavigation.activeTab.localFileDownloadProgress ?? '')
   return m ? Math.min(100, Number(m[1])) : NaN
 })
+
+// One bar for the whole opening: a download is its first 60 %, the viewer's steps the rest. Until the download
+// reports its first percentage (and for a Word conversion, which has none) the bar slides.
+const hadDownload = ref(false)
+watch(() => paneNavigation.activeTab.id, () => { hadDownload.value = false })
+watch(downloadPercent, (p) => { if (preparing.value && !Number.isNaN(p)) hadDownload.value = true })
+const DOWNLOAD_SHARE = 60
+/** The viewer's next step (usePdfScroller OPEN_STEP_PERCENT): the bar creeps toward it while the step runs. */
+const VIEWER_STEPS = [10, 25, 30, 45, 70, 85, 100]
+const preparingKnown = computed(() => preparing.value && !Number.isNaN(downloadPercent.value))
+const target = computed(() => {
+  if (preparing.value) return preparingKnown.value ? downloadPercent.value * DOWNLOAD_SHARE / 100 : NaN
+  return hadDownload.value ? DOWNLOAD_SHARE + viewerPercent.value * (100 - DOWNLOAD_SHARE) / 100 : viewerPercent.value
+})
+const ceiling = computed(() => {
+  if (preparing.value) return target.value
+  const next = VIEWER_STEPS.find((s) => s > viewerPercent.value) ?? 100
+  return hadDownload.value ? DOWNLOAD_SHARE + next * (100 - DOWNLOAD_SHARE) / 100 : next
+})
+// Shown value: jumps to each reached step, then creeps toward the next one (never reaching it) so the bar
+// moves steadily while a step takes its time.
+const shown = ref(NaN)
+watch(target, (t) => { if (Number.isNaN(t)) shown.value = NaN; else if (!(shown.value >= t)) shown.value = t }, { immediate: true })
+const loadingNow = computed(() => preparing.value || (!!url.value && viewerLoading.value))
+// When the load ends the bar first fills to 100 %, then goes (after its width transition has run).
+const finishing = ref(false)
+const { start: finishSoon, stop: cancelFinish } = useTimeoutFn(() => { finishing.value = false; shown.value = NaN }, 400, { immediate: false })
+watch(loadingNow, (on) => {
+  if (on) { cancelFinish(); finishing.value = false; return }
+  if (Number.isNaN(shown.value)) return
+  shown.value = 100
+  finishing.value = true
+  finishSoon()
+})
+const showBar = computed(() => loadingNow.value || finishing.value)
+useIntervalFn(() => {
+  if (!loadingNow.value || Number.isNaN(shown.value)) return
+  const room = ceiling.value - shown.value
+  if (room > 0.5) shown.value += room * 0.08
+}, 100)
 </script>
 
 <template>
@@ -62,12 +108,35 @@ const downloadPercent = computed(() => {
     :file-path="paneNavigation.activeTab.localFilePath ?? null"
     :outline-target="outlineTarget"
     @loading="viewerLoading = $event"
+    @progress="viewerPercent = $event"
   />
-  <div v-else-if="preparing" class="pdf-reader-preparing" />
+  <div v-else-if="preparing" class="pdf-reader-preparing">
+    <template v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'">
+      <div class="pdf-reader-prep-title">{{ paneNavigation.activeTab.localFileName ?? paneNavigation.activeTab.title }}</div>
+      <div class="pdf-reader-prep-progress">{{ $t('stores.downloading') }}<template v-if="paneNavigation.activeTab.localFileDownloadProgress"> {{ paneNavigation.activeTab.localFileDownloadProgress }}</template></div>
+    </template>
+    <button
+      v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'"
+      class="pdf-reader-cancel"
+      @click="localFileStore.cancelConversion(paneNavigation.activeTab.id)"
+    >{{ $t('stores.downloadCancel') }}</button>
+  </div>
+  <div v-else-if="downloadFailure" class="pdf-reader-preparing" />
+  <ConfirmDialog
+    v-if="downloadFailure"
+    :title="$t('stores.downloadFailedTitle')"
+    :desc="downloadFailure"
+    :extra-label="$t('stores.downloadRetry')"
+    :cancel-label="$t('stores.downloadClose')"
+    no-confirm
+    enter-action="extra"
+    @extra="localFileStore.retryHbDownload(paneNavigation.activeTab.id)"
+    @cancel="localFileStore.closeFailedDownload(paneNavigation.activeTab.id)"
+  />
   <TopProgressBar
-    v-if="preparing || (url && viewerLoading)"
+    v-if="showBar"
     :label="$t('pdfReader.load.progress')"
-    :percent="preparing ? downloadPercent : undefined"
+    :percent="shown"
     :title="preparing ? (paneNavigation.activeTab.localFileDownloadProgress ?? undefined) : undefined"
     :delay-ms="0"
   />
@@ -87,5 +156,38 @@ const downloadPercent = computed(() => {
   width: 100%;
   height: 100%;
   background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.pdf-reader-prep-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pdf-reader-prep-progress {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 6px;
+}
+.pdf-reader-cancel {
+  height: 30px;
+  padding: 0 16px;
+  font-size: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  border-radius: 4px;
+}
+.pdf-reader-cancel:hover {
+  background: var(--control-bg-hover);
 }
 </style>

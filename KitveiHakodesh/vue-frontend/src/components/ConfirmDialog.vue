@@ -19,6 +19,8 @@ const props = defineProps<{
    * 'extra' (its safe, blue action) so a stray Enter never throws the work away.
    */
   enterAction?: 'confirm' | 'extra' | 'cancel'
+  /** No red אישור button: a message with only the extra and cancel actions (e.g. "נסה שוב" / "סגירה"). */
+  noConfirm?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -33,7 +35,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     const answer = props.enterAction ?? 'confirm'
     if (answer === 'extra' && props.extraLabel) emit('extra')
     else if (answer === 'cancel') emit('cancel')
-    else emit('confirm')
+    else if (!props.noConfirm) emit('confirm')
   }
   if (e.key === 'Escape') {
     e.preventDefault()
@@ -50,7 +52,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
         <p v-if="desc" class="confirm-desc">{{ desc }}</p>
         <div class="confirm-actions">
           <button v-if="extraLabel" class="confirm-extra-btn" @click="emit('extra')">{{ extraLabel }}</button>
-          <button class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+          <button v-if="!noConfirm" class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
           <button class="confirm-cancel-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
         </div>
       </div>

@@ -80,10 +80,12 @@ const props = defineProps<{
 }>()
 
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
-const emit = defineEmits<{ loading: [loading: boolean] }>()
+const emit = defineEmits<{ loading: [loading: boolean]; progress: [percent: number] }>()
 
 const container = ref<HTMLDivElement | null>(null)
 const pdf = usePdfScroller(container)
+/** How far the open is (usePdfScroller's steps to the first drawn page), for PdfReaderPage's bar. */
+watch(() => pdf.loadProgress.value, (percent) => emit('progress', percent), { immediate: true })
 watch(() => pdf.loading.value && !pdf.loadFailure.value, (loading) => emit('loading', loading))
 // Page thumbnails (panel and organizer) share one engine per document: it renders behind this
 // view's pages and takes their drawn canvases; a closed document's thumbnails are freed.
