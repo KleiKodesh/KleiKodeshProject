@@ -420,7 +420,7 @@ input:focus { background: none !important; }
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 7px;
+  border-radius: 9px;
   background: none;
   color: var(--text-secondary);
   cursor: pointer;
