@@ -8,10 +8,7 @@
   `dotnet publish KitveiHakodeshService -c Release -r win-x64 -p:PublishAot=false -p:PublishDir=<own folder>`
   (JIT, needs the .NET runtime this PC has; as fast as the vite dev build). Use it to stand in for
   the installed service when testing (stop the service, keep a .bak of its folder's exe).
-- Never run `dotnet publish ... -r win-x64` with AOT on locally. Local app builds already follow
-  this: KitveiHakodeshLib's PublishKitveiHakodeshService publishes JIT into
-  bin\LibPayload\win-x64-jit; only GITHUB_ACTIONS=true (or -p:KhsPublishAot=true) publishes AOT
-  into bin\LibPayload\win-x64.
+- Never run `dotnet publish ... -r win-x64` with AOT on, nor publish into bin\LibPayload, locally.
 - Need a native-AOT service (an installed copy, an AOT-only bug, see below)? Run the
   `Service AOT publish` workflow (.github/workflows/service-aot-publish.yml) and download its artifact.
 
