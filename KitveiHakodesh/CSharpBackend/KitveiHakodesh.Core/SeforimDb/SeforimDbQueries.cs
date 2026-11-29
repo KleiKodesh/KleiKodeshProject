@@ -1294,25 +1294,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        /// <summary>The given category rows (id, parentId, title or ""); missing ids are absent.</summary>
-        internal List<(int Id, int? ParentId, string Title)> ReadCategoryRowsByIds(List<int> categoryIds)
-        {
-            var list = new List<(int, int?, string)>();
-            if (categoryIds.Count == 0) return list;
-            using var conn = Open();
-            foreach (var part in categoryIds.Distinct().Chunk(900))
-            {
-                var ids = part.ToList();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.GetCategoryRowsByIds(ids.Count);
-                BindList(cmd, "p", ids);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                    list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
-            }
-            return list;
-        }
-
         /// <summary>Raw ids of every book anywhere under the given categories.</summary>
         internal List<int> ReadBookIdsUnderCategories(List<int> categoryIds)
         {
@@ -1424,24 +1405,30 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        /// <summary>Per category id, its chain as <see cref="ReadCategoryChain"/> reads it, all on ONE
-        /// connection; same order as the ids.</summary>
+        /// <summary>Per category id, its chain as <see cref="ReadCategoryChain"/> reads it (root first),
+        /// in batched statements on ONE connection; same order as the ids.</summary>
         internal List<List<CategoryChainStep>> ReadCategoryChains(IReadOnlyList<int> categoryIds)
         {
             var chains = new List<List<CategoryChainStep>>(categoryIds.Count);
             if (categoryIds.Count == 0) return chains;
+            var byCategory = new Dictionary<int, List<CategoryChainStep>>();
             using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetCategoryChain;
-            var p = cmd.Parameters.Add("@categoryId", SqliteType.Integer);
-            foreach (int categoryId in categoryIds)
+            foreach (var part in categoryIds.Distinct().Chunk(900))
             {
-                p.Value = categoryId;
-                var list = new List<CategoryChainStep>();
-                using (var r = cmd.ExecuteReader())
-                    while (r.Read()) list.Add(new CategoryChainStep { Id = r.GetInt32(0), Title = r.IsDBNull(1) ? "" : r.GetString(1) });
-                chains.Add(list);
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetCategoryChainsRootFirst(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    int categoryId = r.GetInt32(0);
+                    if (!byCategory.TryGetValue(categoryId, out var list)) byCategory[categoryId] = list = new List<CategoryChainStep>();
+                    list.Add(new CategoryChainStep { Id = r.GetInt32(1), Title = r.IsDBNull(2) ? "" : r.GetString(2) });
+                }
             }
+            foreach (int categoryId in categoryIds)
+                chains.Add(byCategory.TryGetValue(categoryId, out var list) ? list : new List<CategoryChainStep>());
             return chains;
         }
 

@@ -827,10 +827,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return sb.Append(" ORDER BY orderIndex").ToString();
         }
 
-        /// <summary>id, parentId, title of the given category rows.</summary>
-        public static string GetCategoryRowsByIds(int count) =>
-            $"SELECT id, parentId, title FROM category WHERE id IN ({InPlaceholders("p", count)})";
-
         /// <summary>The ids of the books filed directly in a category, in book order.</summary>
         public const string GetCategoryBookIds = @"
             SELECT id FROM book WHERE categoryId = @categoryId ORDER BY orderIndex, id";
@@ -916,6 +912,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM category_closure cc JOIN category c ON c.id = cc.ancestorId
             WHERE cc.descendantId = @categoryId
             ORDER BY c.level";
+
+        /// <summary>For each given category: its ancestors and itself, root first, with ids (category_closure).</summary>
+        public static string GetCategoryChainsRootFirst(int count) => $@"
+            SELECT cc.descendantId, c.id, c.title
+            FROM category_closure cc JOIN category c ON c.id = cc.ancestorId
+            WHERE cc.descendantId IN ({InPlaceholders("p", count)})
+            ORDER BY cc.descendantId, c.level";
 
         /// <summary>For each given book: the ids of its category chain from category_closure, root
         /// first (one row per category; one row with a NULL category for a book with none).</summary>

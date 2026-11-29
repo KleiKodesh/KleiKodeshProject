@@ -156,37 +156,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Adds the folded path (root first) of each category not in <paramref name="paths"/>,
-        /// reading only those categories and their ancestors. A missing row ends the path, a loop is
-        /// cut where it repeats.</summary>
+        /// reading only those categories' chains (category_closure).</summary>
         private void LoadCategoryPaths(List<int> categoryIds, Dictionary<int, string[]> paths)
         {
             var wanted = new List<int>();
             foreach (int id in categoryIds) if (!paths.ContainsKey(id) && !wanted.Contains(id)) wanted.Add(id);
             if (wanted.Count == 0) return;
 
-            var rows = new Dictionary<int, (int? ParentId, string Title)>();
-            var asked = new HashSet<int>();
-            var next = new List<int>(wanted);
-            while (next.Count > 0)
-            {
-                foreach (int id in next) asked.Add(id);
-                var parents = new List<int>();
-                foreach (var row in ReadCategoryRowsByIds(next))
-                {
-                    rows[row.Id] = (row.ParentId, row.Title);
-                    if (row.ParentId is int parent && !asked.Contains(parent) && !parents.Contains(parent)) parents.Add(parent);
-                }
-                next = parents;
-            }
-
-            foreach (int categoryId in wanted)
-            {
-                var segments = new List<string>();
-                var seen = new HashSet<int>();
-                for (int? id = categoryId; id is int cid && seen.Add(cid) && rows.TryGetValue(cid, out var row); id = row.ParentId)
-                    segments.Insert(0, FoldTitle(row.Title));
-                paths[categoryId] = segments.ToArray();
-            }
+            // One batched category_closure read: every chain, root first.
+            var chains = ReadCategoryChains(wanted);
+            for (int i = 0; i < wanted.Count; i++)
+                paths[wanted[i]] = chains[i].Select(step => FoldTitle(step.Title)).ToArray();
         }
 
         private static readonly Regex Niqqud = new("[֑-ֽֿ-ׇ]", RegexOptions.CultureInvariant);
