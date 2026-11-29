@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
+import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import { useI18n } from 'vue-i18n'
 import type { PdfComment } from './usePdfComments'
 
-/** The document's comments grouped by page, with author and date when the file has them; click jumps there. */
+/** The document's comments grouped by page, with author and date when the file has them; click jumps there.
+ *  A search bar on top filters them (text / author, every word, diacritics ignored). */
 const props = defineProps<{
   comments: PdfComment[]
   loading: boolean
@@ -14,12 +17,23 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [comment: PdfComment] }>()
 const { locale } = useI18n()
 
+const filter = ref('')
+const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+const shown = computed(() => {
+  const words = normalize(filter.value).split(/\s+/).filter(Boolean)
+  if (!words.length) return props.comments
+  return props.comments.filter((c) => {
+    const text = normalize(`${c.text} ${c.author ?? ''}`)
+    return words.every((word) => text.includes(word))
+  })
+})
+
 /** One WindowedScroller row each: a page's heading before its first comment, then the comments. */
 type Row = { kind: 'page'; pageIndex: number } | { kind: 'comment'; comment: PdfComment }
 const rows = computed(() => {
   const out: Row[] = []
   let page = -1
-  for (const c of props.comments) {
+  for (const c of shown.value) {
     if (c.pageIndex !== page) out.push({ kind: 'page', pageIndex: (page = c.pageIndex) })
     out.push({ kind: 'comment', comment: c })
   }
@@ -31,7 +45,18 @@ const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateSt
 
 <template>
   <div class="pdf-comments">
-    <div v-if="rows.length === 0" class="empty">{{ loading ? $t('pdfReader.panel.loading') : $t('pdfReader.panel.noComments') }}</div>
+    <SidePanelSearchBar>
+      <input
+        v-model="filter"
+        type="search"
+        class="filter-input"
+        :dir="filter ? 'auto' : undefined"
+        :placeholder="$t('components.sideBar.searchNotes')"
+        :aria-label="$t('components.sideBar.searchNotes')"
+        @keydown.esc.stop="filter = ''"
+      />
+    </SidePanelSearchBar>
+    <div v-if="rows.length === 0" class="empty">{{ loading ? $t('pdfReader.panel.loading') : comments.length ? $t('components.sideBar.noResults') : $t('pdfReader.panel.noComments') }}</div>
     <WindowedScroller v-else class="comment-list" thin :count="rows.length" :row-source-version="rows">
       <template #row="{ index }">
         <template v-for="row in rows.slice(index, index + 1)" :key="index">
@@ -56,6 +81,12 @@ const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateSt
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.filter-input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  user-select: text;
 }
 .pdf-comments > .windowed-scroller {
   flex: 1;
