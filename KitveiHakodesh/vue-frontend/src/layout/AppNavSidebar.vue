@@ -90,7 +90,6 @@ watch(hasNavOverflow, (has) => {
         v-for="item in visibleNavItems"
         :key="item.label"
         class="nav-btn"
-        :class="{ 'nav-btn--active': sidePanel.isShowing(item.label) }"
         tabindex="-1"
         :title="`${item.text}${item.shortcut ? ` (${item.shortcut})` : ''}
 ${item.description}`"
@@ -120,7 +119,6 @@ ${item.description}`"
       <button
         v-if="railButtonVisible(APP_NAV_SETTINGS_ITEM.label)"
         class="nav-btn"
-        :class="{ 'nav-btn--active': sidePanel.isShowing(APP_NAV_SETTINGS_ITEM.label) }"
         tabindex="-1"
         :title="`${APP_NAV_SETTINGS_ITEM.text} (${APP_NAV_SETTINGS_ITEM.shortcut})`"
         @click="openDestination(APP_NAV_SETTINGS_ITEM.label)"
@@ -323,19 +321,6 @@ ${updateItem.text}` : t('layout.moreItems')"
 /* Held down while its submenu is up, so the rail says which button the panel belongs to. */
 .nav-btn--on {
   background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-}
-
-/* The page the side panel shows - VS Code's activity bar mark: a 2px accent bar on the
-   rail's outer edge (the window edge: physical right, inline-start in RTL). */
-.nav-btn--active::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  inset-inline-start: calc(-1 * var(--nav-panel-inline-inset));
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent-color);
 }
 
 /* The compact rail. A pane narrow enough that 44px of it is a real share of the reading

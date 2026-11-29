@@ -54,11 +54,6 @@ export function useNavSidePanel() {
     return NAV_SIDE_PANEL_ROUTES[label]
   }
 
-  /** Is `label` the page the open panel is showing (the rail marks its button). */
-  function isShowing(label: string): boolean {
-    return isOpen.value && routeOf(label) === route.value
-  }
-
   /** Shows `label` in the panel if the panel is open and the label is a page. Returns whether it did. */
   function tryShow(label: string): boolean {
     const target = routeOf(label)
@@ -72,5 +67,5 @@ export function useNavSidePanel() {
     [...APP_NAV_ITEMS.value, APP_NAV_SETTINGS_ITEM].find((i) => routeOf(i.label) === route.value),
   )
 
-  return { isOpen, route, item, toggle, isShowing, tryShow }
+  return { isOpen, route, item, toggle, tryShow }
 }
