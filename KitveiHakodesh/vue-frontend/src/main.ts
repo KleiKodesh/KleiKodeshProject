@@ -28,6 +28,7 @@ import { whenStartupContentDrawn } from './webview-host/serviceIdle'
 import { installTabMoveHost, markLocalFileRestoreReady } from './webview-host/tabMove'
 import { onNextHostFrame } from './composables/detachedWindow/hostWindow'
 import { hostDiagLog } from './webview-host/hostDiagLog'
+import { registerFileStreamWorker } from './webview-host/fileStreamWorker'
 
 // Synchronous localStorage check — zero cost on normal boots.
 // Only opens IDB if a reset was scheduled (rare safety net).
@@ -120,6 +121,8 @@ if (hasHostBridge) {
   installTabMoveHost()
   installUnsavedQuitGuard()
   installPdfSaveJournalNotice()
+  // A same-origin address for opened PDFs, so the page can print them through a frame (public/khs-file-sw.js).
+  registerFileStreamWorker()
   // The page host's window is hidden; whether its document counts as visible (frames, transitions) is worth a line in the log.
   setTimeout(() => {
     let frames = 'no frame in 2 s'

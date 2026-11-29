@@ -23,7 +23,6 @@ import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
-import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, disposeLocalFileHost, openUrlInSystemBrowser, printPdfFile, restoreLocalFile } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
@@ -66,6 +65,7 @@ import { usePdfSelectionActions } from './usePdfSelectionActions'
 import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
+import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -78,8 +78,12 @@ const props = defineProps<{
   tabId?: string | null
 }>()
 
+/** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
+const emit = defineEmits<{ loading: [loading: boolean] }>()
+
 const container = ref<HTMLDivElement | null>(null)
 const pdf = usePdfScroller(container)
+watch(() => pdf.loading.value && !pdf.loadFailure.value, (loading) => emit('loading', loading))
 // Page thumbnails (panel and organizer) share one engine per document: it renders behind this
 // view's pages and takes their drawn canvases; a closed document's thumbnails are freed.
 let detachThumbnails: (() => void) | null = null
@@ -495,57 +499,79 @@ const canPrintFile = () => !!pdf.pdfDocument.value
 // Captured during setup: the window this viewer is drawn in (a detached window opens its tab there).
 const printHostWindow = useHostWindow()
 /**
- * The fallback when there is no desktop host (a plain browser, dev): the file in a hidden frame,
- * printed by the frame's own window.print() once the frame has loaded.
- * The frame may only be printed from this page when its content is same-origin. In dev the file's
- * address already is (the dev server forwards /khs-file/... to the service), so the frame loads it
- * directly and nothing is copied into the page. An address on another origin cannot be printed
- * that way: then the whole file goes through a blob (same-origin by construction).
- * Measured: the browser's print waits for its PDF viewer by itself, so a 40 MB and a 172 MB scan
- * printed correctly (slowly) this way; a print started through DevTools at the frame's onload
- * came out blank, so never replace window.print() by a snapshot call. The desktop app does not take
- * this path: its host waits for the viewer itself (PdfViewerReady).
+ * Printing through a hidden frame of the page itself: the file in a frame, printed by the frame's own window.print().
+ * The browser's print preview opens in the window the frame lives in, so the frame is created in THIS viewer's window
+ * (printHostWindow), never in the hidden page host's own document (its preview would be invisible).
+ * A frame may only be printed from this page when its content is same-origin:
+ * - dev: the file's address already is (the dev server forwards /khs-file/... to the service);
+ * - desktop app: the opened file is served from another origin (http://kitvei-localfile-open), so its address goes
+ *   through the app's service worker (webview-host/fileStreamWorker.ts, public/khs-file-sw.js), which streams it from
+ *   the page's own origin in ranges, without holding the file;
+ * - no same-origin address (the worker is missing): nothing is printed here and the caller falls back to the desktop
+ *   host's print. The whole file is never copied into the page (no blob).
+ * Measured: the browser's print waits for its PDF viewer by itself (a 172 MB, 1827-page scan printed correctly), and a
+ * print started through DevTools at the frame's onload came out blank, so never replace window.print() by a snapshot
+ * call. Returns false when nothing could be printed this way, true once print() was called.
  */
-async function printViaFrame() {
+let printFrame: HTMLIFrameElement | null = null
+function removePrintFrame() {
+  printFrame?.remove()
+  printFrame = null
+}
+onBeforeUnmount(removePrintFrame)
+async function printViaFrame(): Promise<boolean> {
   const doc = pdf.pdfDocument.value
-  if (!doc) return showToast(t('pdfReader.printNoFile'))
+  if (!doc) { showToast(t('pdfReader.printNoFile')); return true }
   const win = printHostWindow
   const address = props.url ?? null
-  let sameOrigin = false
-  try { sameOrigin = address != null && new URL(address, win.location.href).origin === win.location.origin } catch { /* not an address */ }
-  let src: string
-  let release = () => {}
-  if (sameOrigin && address) {
-    src = address
-  } else {
-    const bytes = await doc.getData()
-    src = win.URL.createObjectURL(new win.Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }))
-    release = () => win.URL.revokeObjectURL(src)
-  }
+  let src: string | null = null
+  try {
+    if (address != null && new URL(address, win.location.href).origin === win.location.origin) src = address
+  } catch { /* not an address */ }
+  if (!src) src = await streamedAddressOf(address)
+  if (!src) return false
+  removePrintFrame()
   const frame = win.document.createElement('iframe')
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'
   frame.src = src
-  const cleanup = () => {
-    frame.remove()
-    release()
-  }
-  frame.addEventListener('load', () => {
-    try {
-      frame.contentWindow?.focus()
-      frame.contentWindow?.print()
-    } catch {
-      showToast(t('pdfReader.printFailed'))
-      return cleanup()
-    }
-    // Removed once the reader is back (the print dialog blocks until then).
-    win.addEventListener('focus', cleanup, { once: true })
-  }, { once: true })
-  win.document.body.appendChild(frame)
+  printFrame = frame
+  return new Promise<boolean>((resolve) => {
+    frame.addEventListener('load', () => {
+      // An error text instead of the PDF (the worker answers 404 / 502 as text): printing it would give a blank sheet.
+      let loaded = ''
+      try { loaded = frame.contentDocument?.contentType ?? '' } catch { /* not reachable */ }
+      if (loaded.startsWith('text/')) {
+        hostDiagLog('print', `the frame loaded ${loaded}, not a PDF`)
+        if (printFrame === frame) removePrintFrame()
+        return resolve(false)
+      }
+      try {
+        frame.contentWindow?.focus()
+        frame.contentWindow?.print()
+      } catch (e) {
+        console.error('[PdfReader] frame print failed', e)
+        hostDiagLog('print', `frame print failed: ${(e as Error)?.name}: ${(e as Error)?.message}`)
+        if (printFrame === frame) removePrintFrame()
+        return resolve(false)
+      }
+      hostDiagLog('print', 'print() called on the frame')
+      // Removed when the print is over (afterprint of the frame or of this window: cancelling the preview was measured NOT to
+      // reach the frame's own listener), else when the next print starts, the viewer closes or its tab is left.
+      const done = () => { if (printFrame === frame) removePrintFrame() }
+      try { frame.contentWindow?.addEventListener('afterprint', done, { once: true }) } catch { /* not reachable */ }
+      win.addEventListener('afterprint', done, { once: true })
+      resolve(true)
+    }, { once: true })
+    win.document.body.appendChild(frame)
+  })
 }
 async function printFile() {
   const doc = pdf.pdfDocument.value
   const url = props.url ?? null
   if (!doc || (!props.filePath && !url)) return showToast(t('pdfReader.printNoFile'))
+  // The page's own frame first when the file has a same-origin address (dev, or the desktop app's service worker).
+  // A password-protected file goes to the desktop host, which asks for the password.
+  if (!pdf.openedPassword() && (await printViaFrame())) return
   // Preparing a big file can take a while: say so, and Esc ends it.
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') void cancelPrintPdfFile() }
   printHostWindow.addEventListener('keydown', onKey, true)
@@ -558,13 +584,8 @@ async function printFile() {
     dismissToast()
   }
   if (result === 'unsupported') {
-    // No desktop host (the browser, dev): print through a hidden frame.
-    try {
-      await printViaFrame()
-    } catch (e) {
-      console.error('[PdfReader] print failed', e)
-      showToast(t('pdfReader.printFailed'))
-    }
+    // No desktop host (the browser, dev) and the frame could not print it: nothing else to try.
+    showToast(t('pdfReader.printFailed'))
   } else if (typeof result === 'object') {
     console.error('[PdfReader] print failed', result.error)
     showToast(t(result.code === 'password' ? 'pdfReader.printPasswordProtected' : result.code === 'wrongpassword' ? 'pdfReader.printWrongPassword' : 'pdfReader.printFailed'))
@@ -808,7 +829,6 @@ function showSideMode(mode: PdfSideMode) {
         <div class="pdfViewer" />
       </div>
       <PdfReaderOcrBar :ocr="ocr" />
-      <TopProgressBar v-if="pdf.loading.value && !pdf.loadFailure.value" :label="$t('pdfReader.load.progress')" :percent="pdf.loadProgress.value" :delay-ms="0" />
       <div v-if="pdf.loadFailure.value" class="pdf-reader-error" role="alert">
         <div class="pdf-reader-error-box">
           <p class="pdf-reader-error-text">{{ loadFailureText }}</p>

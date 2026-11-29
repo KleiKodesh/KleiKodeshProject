@@ -16,6 +16,14 @@ const paneNavigation = usePaneNavigation()
 const url = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
 const tabStore = useTabStore()
 
+// ONE loading bar for the whole opening: first while the file is prepared (a HebrewBooks download, a Word conversion),
+// then while the viewer loads the document (PdfReaderView says when it is done). It is the same element all along, at
+// the top of the pane, so it does not restart or jump when the viewer takes over. The viewer's own load progress is
+// not shown as a percentage: only the needed parts of the file are read, so it never reaches 100 % (it stalled at
+// 16-20 %); only a download's percentage is real.
+const viewerLoading = ref(true)
+watch(() => [paneNavigation.activeTab.id, url.value] as const, () => { viewerLoading.value = true })
+
 // One-shot outline jump (tab.pdfInitialOutlineTarget, set when a HebrewBooks edition is opened
 // from a text book): taken off the tab as soon as the view is about to show the file and handed
 // to the view, which jumps there once the document is in. Cleared from the tab so a reload or a
@@ -44,6 +52,7 @@ const downloadPercent = computed(() => {
 </script>
 
 <template>
+  <div class="pdf-reader-page">
   <PdfReaderView
     v-if="url"
     :key="paneNavigation.activeTab.id"
@@ -52,18 +61,26 @@ const downloadPercent = computed(() => {
     :file-name="paneNavigation.activeTab.localFileName ?? null"
     :file-path="paneNavigation.activeTab.localFilePath ?? null"
     :outline-target="outlineTarget"
+    @loading="viewerLoading = $event"
   />
-  <div v-else-if="preparing" class="pdf-reader-preparing">
-    <TopProgressBar
-      :label="$t('pdfReader.load.progress')"
-      :percent="downloadPercent"
-      :title="paneNavigation.activeTab.localFileDownloadProgress ?? undefined"
-      :delay-ms="0"
-    />
+  <div v-else-if="preparing" class="pdf-reader-preparing" />
+  <TopProgressBar
+    v-if="preparing || (url && viewerLoading)"
+    :label="$t('pdfReader.load.progress')"
+    :percent="preparing ? downloadPercent : undefined"
+    :title="preparing ? (paneNavigation.activeTab.localFileDownloadProgress ?? undefined) : undefined"
+    :delay-ms="0"
+  />
   </div>
 </template>
 
 <style scoped>
+.pdf-reader-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
 /* The pages area while the file is being prepared, with the shared loading bar (TopProgressBar). */
 .pdf-reader-preparing {
   position: relative;

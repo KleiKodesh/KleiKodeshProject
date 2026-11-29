@@ -905,12 +905,23 @@ namespace KitveiHakodeshLib.LocalFile
             catch { }
         }
 
+        /// <summary>
+        /// A request header, or "" when the request has none. CoreWebView2HttpRequestHeaders.GetHeader THROWS (COMException
+        /// 0x80070490 "Element not found") for a header that is absent: a plain GET (an iframe navigation, a non-CORS fetch)
+        /// carries neither Origin nor Range and used to be answered with a 500.
+        /// </summary>
+        private static string HeaderOrEmpty(CoreWebView2WebResourceRequest request, string name)
+        {
+            try { return request.Headers.GetHeader(name) ?? ""; }
+            catch (System.Runtime.InteropServices.COMException) { return ""; }
+        }
+
         private static CoreWebView2WebResourceResponse Reply(CoreWebView2Environment env, int status, string reason, string headers, Stream body = null)
             => env.CreateWebResourceResponse(body, status, reason, headers);
 
         private CoreWebView2WebResourceResponse Answer(CoreWebView2Environment env, CoreWebView2WebResourceRequest request, Uri uri)
         {
-            string origin = request.Headers.GetHeader("Origin");
+            string origin = HeaderOrEmpty(request, "Origin");
             // The Origin header is not always visible in the interception (a plain GET shows none), so
             // the app's origin is always the one allowed: the browser blocks every other origin's read.
             if (!string.IsNullOrEmpty(origin) && !origin.Equals(AppOrigin, StringComparison.OrdinalIgnoreCase)) return Reply(env, 403, "Forbidden", "");
@@ -930,7 +941,7 @@ namespace KitveiHakodeshLib.LocalFile
 
             long length = info.Length, start = 0, end = length - 1;
             bool partial = false;
-            string range = request.Headers.GetHeader("Range");
+            string range = HeaderOrEmpty(request, "Range");
             if (!string.IsNullOrEmpty(range) && TryParseRange(range, length, out start, out end, out bool satisfiable))
             {
                 if (!satisfiable) return Reply(env, 416, "Range Not Satisfiable", cors + "Accept-Ranges: bytes\r\nContent-Range: bytes */" + length + "\r\n");
