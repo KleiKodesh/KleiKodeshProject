@@ -1,9 +1,10 @@
-# Publishes KitveiHakodeshService as native AOT (win-x64) and keeps the publish folder as an
-# artifact - the ONLY place a native-AOT service is built besides the release itself
-# (KitveiHakodesh/CSharpBackend/CLAUDE.md: locally the service is published non-AOT).
-# Use it to put a current service into an installed copy, or to check an AOT-only bug:
+# Publishes KitveiHakodeshService as native AOT (win-x64) - besides the release, the one place a
+# Claude session gets a native-AOT service (KitveiHakodesh/CSharpBackend/CLAUDE.md: no long jobs
+# locally). The publish folder is kept as an artifact AND, zipped, on the pre-release "service-aot"
+# (a pre-release is never /releases/latest, so the app's update check ignores it): NetFree blocks
+# artifact downloads (Azure blob storage, HTTP 418) but lets release downloads through.
 #   gh workflow run service-aot-publish.yml --ref <branch or sha>
-#   gh run download <run id> -n kitveihakodesh-service-aot -D <own folder>
+#   gh release download service-aot -p KitveiHakodeshService-aot.zip -D <own folder> --clobber
 # Then stop the installed service (KitveiHakodeshSvc), keep a .bak of its exe, copy the files in.
 
 name: Service AOT publish
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the service-aot pre-release
 
 jobs:
   publish:
@@ -51,3 +52,20 @@ jobs:
           name: kitveihakodesh-service-aot
           path: ${{ steps.publish.outputs.out }}
           retention-days: 7
+
+      - name: Put it on the service-aot pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: ${{ steps.publish.outputs.out }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "KitveiHakodeshService-aot.zip"
+          Compress-Archive -Path (Join-Path $env:OUT "*") -DestinationPath $zip -Force
+          $notes = "Native-AOT KitveiHakodeshService (win-x64) of commit $env:GITHUB_SHA, from the Service AOT publish workflow. For testing an installed copy; not an app release."
+          gh release view service-aot --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create service-aot --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Service AOT build" --notes $notes
+          }
+          gh release upload service-aot $zip --repo $env:GITHUB_REPOSITORY --clobber
+          gh release edit service-aot --repo $env:GITHUB_REPOSITORY --prerelease --notes $notes
+          "Uploaded $([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB to service-aot"
