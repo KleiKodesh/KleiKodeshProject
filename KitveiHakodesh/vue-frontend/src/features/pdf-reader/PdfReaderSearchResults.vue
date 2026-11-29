@@ -161,14 +161,12 @@ watch(currentKey, (key) => {
   padding: 0 8px;
   font-size: 12px;
   color: var(--text-primary);
-  background: var(--input-bg, transparent);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
+  /* The catalog search bar's look (TopSearchBar .search-inner): button-hover fill, no outline. */
+  background: var(--hover-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
   outline: none;
   user-select: text;
-}
-.search-field:focus {
-  border-color: var(--accent-color);
 }
 .empty {
   padding: 10px;
