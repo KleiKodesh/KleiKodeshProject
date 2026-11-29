@@ -681,6 +681,80 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string InsertBookTreeOrder = "INSERT INTO book_tree_order (bookId, treeOrder) VALUES ($id, $order)";
         public const string InsertBookTreeOrderState = "INSERT INTO book_tree_order_state (signature) VALUES ($signature)";
 
+        // ── Headword index (companion.headword*, built by SeforimDbHeadwordIndex.cs) ─────────────
+        // Compressed libraries only: their text cannot be searched with LIKE, so the reference
+        // works' headwords are extracted once into the companion. Plain libraries are searched live.
+
+        public const string HeadwordTableName = "headword";
+        public const string HeadwordBookTableName = "headword_book";
+        public const string HeadwordStateTableName = "headword_state";
+
+        /// <summary>SELECT *: a table left by an older format may lack a column; the reader reads by name.</summary>
+        public const string StoredHeadwordState = "SELECT * FROM companion.headword_state LIMIT 1";
+        public const string StoredHeadwordBooks = "SELECT bookId, fingerprint FROM companion.headword_book";
+
+        /// <summary>The books of one reference work, by title (LIKE pattern or exact).</summary>
+        public static string HeadwordSourceBooks(bool titleIsPattern) =>
+            "SELECT id, title FROM book WHERE title " + (titleIsPattern ? "LIKE" : "=") + " @title";
+
+        /// <summary>Per book: line count and totals over the STORED line bytes (no unpacking;
+        /// length() of a blob reads only its header), weighted by lineIndex so moved lines count.</summary>
+        public static string HeadwordBookFingerprints(SeforimDbSchema schema, int count) =>
+            "SELECT l.bookId, COUNT(*), TOTAL(length(" + C_RawContentExpression(schema, "l") + ")), " +
+            "TOTAL((l.lineIndex + 1) * length(" + C_RawContentExpression(schema, "l") + "))" +
+            " FROM line l" + C_ContentJoin(schema, "l") +
+            " WHERE l.bookId IN (" + InPlaceholders("p", count) + ") GROUP BY l.bookId";
+
+        /// <summary>Every line of one book, in order (lineIndex, content).</summary>
+        public static string HeadwordBookLines(SeforimDbSchema schema) =>
+            "SELECT l.lineIndex, " + C_ContentColumn(schema, "l") +
+            " FROM line l" + C_ContentJoin(schema, "l") +
+            " WHERE l.bookId = @bookId ORDER BY l.lineIndex";
+
+        /// <summary>Run on the companion file's OWN connection: creates the tables when missing.</summary>
+        public const string CreateHeadwordTables = @"
+            CREATE TABLE IF NOT EXISTS headword (source TEXT NOT NULL, bookId INTEGER NOT NULL, lineIndex INTEGER NOT NULL, word TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS index_headword_source_word ON headword(source, word);
+            CREATE INDEX IF NOT EXISTS index_headword_book ON headword(bookId);
+            CREATE TABLE IF NOT EXISTS headword_book (bookId INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS headword_state (signature TEXT NOT NULL, libraryStamp TEXT NOT NULL);";
+
+        /// <summary>Companion connection: drops the headword tables (another library, or a new format - whose
+        /// tables may have another shape); <see cref="CreateHeadwordTables"/> then makes them anew.</summary>
+        public const string DropHeadwordTables = "DROP TABLE IF EXISTS headword; DROP TABLE IF EXISTS headword_book; DROP TABLE IF EXISTS headword_state;";
+        public const string DeleteHeadwordsOfBook = "DELETE FROM headword WHERE bookId = $bookId";
+        public const string DeleteHeadwordBook = "DELETE FROM headword_book WHERE bookId = $bookId";
+        public const string InsertHeadword = "INSERT INTO headword (source, bookId, lineIndex, word) VALUES ($source, $bookId, $lineIndex, $word)";
+        public const string UpsertHeadwordBook = "INSERT OR REPLACE INTO headword_book (bookId, fingerprint) VALUES ($bookId, $fingerprint)";
+        public const string ReplaceHeadwordState = "DELETE FROM headword_state; INSERT INTO headword_state (signature, libraryStamp) VALUES ($signature, $libraryStamp)";
+
+        private const string HeadwordLineSelect =
+            "SELECT h.word, b.title, l.id, l.bookId, l.lineIndex, ";
+
+        /// <summary>Indexed headword lines of one source at one tier (exact / prefix range / contains).</summary>
+        public static string HeadwordLines(SeforimDbSchema schema, string mode) =>
+            HeadwordLineSelect + C_ContentColumn(schema, "l") +
+            " FROM companion.headword h JOIN book b ON b.id = h.bookId" +
+            " JOIN line l ON l.bookId = h.bookId AND l.lineIndex = h.lineIndex" + C_ContentJoin(schema, "l") +
+            " WHERE h.source = @source AND " + mode switch
+            {
+                "prefix" => "h.word > @term AND h.word < @termEnd ORDER BY h.word, b.title, h.lineIndex",
+                "contains" => "h.word LIKE @contains ESCAPE '\\' AND h.word NOT LIKE @prefix ESCAPE '\\' ORDER BY h.word, b.title, h.lineIndex",
+                _ => "h.word = @term ORDER BY b.title, h.lineIndex",
+            } + " LIMIT 50";
+
+        /// <summary>Plain (uncompressed) library: lines of one source's books whose text holds the
+        /// term and looks like a headword line. The caller keeps those whose headword matches.</summary>
+        /// CROSS JOIN keeps the given books as the outer loop, so only their lines are read
+        /// (a plain join let the planner scan the whole line table: ~50 s on a full library).
+        public static string HeadwordLinesLive(SeforimDbSchema schema, int bookCount) =>
+            "SELECT '', b.title, l.id, l.bookId, l.lineIndex, " + C_ContentColumn(schema, "l") +
+            " FROM book b CROSS JOIN line l" + C_ContentJoin(schema, "l") +
+            " WHERE b.id IN (" + InPlaceholders("p", bookCount) + ") AND l.bookId = b.id" +
+            " AND " + C_RawContentExpression(schema, "l") + " LIKE @lineLike" +
+            " AND " + C_RawContentExpression(schema, "l") + " LIKE @contains ESCAPE '\\'" +
+            " ORDER BY b.title, l.lineIndex";
+
         // ── One book's own rows ──────────────────────────────────────────────────────────
 
         public const string GetBookTitle = "SELECT title FROM book WHERE id = @bookId";

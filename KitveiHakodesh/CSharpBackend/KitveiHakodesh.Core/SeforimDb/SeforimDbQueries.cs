@@ -1114,6 +1114,188 @@ namespace KitveiHakodesh.Core.SeforimDb
             tx.Commit();
         }
 
+        // ── Headword index (thinking in SeforimDbHeadwordIndex.cs) ─────────────────────────────
+
+        /// <summary>Whether the library's text is compressed, and what the companion's headword
+        /// index holds now: its signature and each indexed book's fingerprint.</summary>
+        internal (bool Compressed, string? Signature, string? LibraryStamp, Dictionary<int, string> Books) ReadHeadwordIndexState()
+        {
+            using var conn = Open();
+            bool compressed = SchemaOf(conn).HasCompressedContent;
+            var books = new Dictionary<int, string>();
+            string? signature = null, libraryStamp = null;
+            if (compressed && CompanionHasTable(conn, SeforimDbSqlStrings.HeadwordTableName)
+                && CompanionHasTable(conn, SeforimDbSqlStrings.HeadwordBookTableName)
+                && CompanionHasTable(conn, SeforimDbSqlStrings.HeadwordStateTableName))
+            {
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = SeforimDbSqlStrings.StoredHeadwordState;
+                    using var s = cmd.ExecuteReader();
+                    if (s.Read())
+                        for (int i = 0; i < s.FieldCount; i++)
+                        {
+                            string? value = s.IsDBNull(i) ? null : s.GetValue(i) as string;
+                            if (s.GetName(i) == "signature") signature = value;
+                            else if (s.GetName(i) == "libraryStamp") libraryStamp = value;
+                        }
+                }
+                using var read = conn.CreateCommand();
+                read.CommandText = SeforimDbSqlStrings.StoredHeadwordBooks;
+                using var r = read.ExecuteReader();
+                while (r.Read()) books[r.GetInt32(0)] = r.GetString(1);
+            }
+            return (compressed, signature, libraryStamp, books);
+        }
+
+        /// <summary>(id, title) of the books whose title matches.</summary>
+        internal List<(int Id, string Title)> ReadHeadwordSourceBooks(string title, bool titleIsPattern)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HeadwordSourceBooks(titleIsPattern);
+            cmd.Parameters.AddWithValue("@title", title);
+            using var r = cmd.ExecuteReader();
+            var list = new List<(int, string)>();
+            while (r.Read()) list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)));
+            return list;
+        }
+
+        /// <summary>bookId -> (line count, stored bytes, lineIndex-weighted bytes).</summary>
+        internal Dictionary<int, (long Lines, double Bytes, double Weighted)> ReadHeadwordBookFingerprints(IReadOnlyList<int> bookIds)
+        {
+            var result = new Dictionary<int, (long, double, double)>();
+            if (bookIds.Count == 0) return result;
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HeadwordBookFingerprints(SchemaOf(conn), bookIds.Count);
+            for (int i = 0; i < bookIds.Count; i++) cmd.Parameters.AddWithValue("@p" + i, bookIds[i]);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) result[r.GetInt32(0)] = (r.GetInt64(1), r.GetDouble(2), r.GetDouble(3));
+            return result;
+        }
+
+        /// <summary>Every line of one book, in order, unpacked: (lineIndex, content).</summary>
+        internal void ForEachHeadwordBookLine(int bookId, Action<int, string> onLine)
+        {
+            using var conn = Open();
+            using var codec = CodecFor(conn);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HeadwordBookLines(SchemaOf(conn));
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) onLine(r.IsDBNull(0) ? 0 : r.GetInt32(0), codec.DecodeColumnOrEmpty(r, 1));
+        }
+
+        /// <summary>Updates the companion's headword index in one writer transaction: wipes it
+        /// first when <paramref name="clearAll"/>, drops the given books' rows, writes the rebuilt
+        /// books' rows and fingerprints, and records the signature.</summary>
+        internal void WriteHeadwordIndex(string companionPath, bool clearAll, IReadOnlyCollection<int> dropBooks,
+            IReadOnlyList<(int BookId, string Fingerprint)> books, IReadOnlyList<(string Source, int BookId, int LineIndex, string Word)> rows, string signature, string libraryStamp)
+        {
+            using var write = SqliteConnectionFactory.OpenCompanionWrite(companionPath);
+            using var tx = write.BeginTransaction();
+            void Run(string sql)
+            {
+                using var c = write.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = sql;
+                c.ExecuteNonQuery();
+            }
+            if (clearAll) Run(SeforimDbSqlStrings.DropHeadwordTables);
+            Run(SeforimDbSqlStrings.CreateHeadwordTables);
+            using (var delRows = write.CreateCommand())
+            using (var delBook = write.CreateCommand())
+            {
+                delRows.Transaction = tx;
+                delBook.Transaction = tx;
+                delRows.CommandText = SeforimDbSqlStrings.DeleteHeadwordsOfBook;
+                delBook.CommandText = SeforimDbSqlStrings.DeleteHeadwordBook;
+                var p1 = delRows.Parameters.Add("$bookId", SqliteType.Integer);
+                var p2 = delBook.Parameters.Add("$bookId", SqliteType.Integer);
+                foreach (int id in dropBooks)
+                {
+                    p1.Value = id; delRows.ExecuteNonQuery();
+                    p2.Value = id; delBook.ExecuteNonQuery();
+                }
+            }
+            using (var insert = write.CreateCommand())
+            {
+                insert.Transaction = tx;
+                insert.CommandText = SeforimDbSqlStrings.InsertHeadword;
+                var source = insert.Parameters.Add("$source", SqliteType.Text);
+                var book = insert.Parameters.Add("$bookId", SqliteType.Integer);
+                var index = insert.Parameters.Add("$lineIndex", SqliteType.Integer);
+                var word = insert.Parameters.Add("$word", SqliteType.Text);
+                foreach (var row in rows)
+                {
+                    source.Value = row.Source; book.Value = row.BookId; index.Value = row.LineIndex; word.Value = row.Word;
+                    insert.ExecuteNonQuery();
+                }
+            }
+            using (var upsert = write.CreateCommand())
+            {
+                upsert.Transaction = tx;
+                upsert.CommandText = SeforimDbSqlStrings.UpsertHeadwordBook;
+                var book = upsert.Parameters.Add("$bookId", SqliteType.Integer);
+                var fp = upsert.Parameters.Add("$fingerprint", SqliteType.Text);
+                foreach (var (id, fingerprint) in books)
+                {
+                    book.Value = id; fp.Value = fingerprint;
+                    upsert.ExecuteNonQuery();
+                }
+            }
+            using (var state = write.CreateCommand())
+            {
+                state.Transaction = tx;
+                state.CommandText = SeforimDbSqlStrings.ReplaceHeadwordState;
+                state.Parameters.AddWithValue("$signature", signature);
+                state.Parameters.AddWithValue("$libraryStamp", libraryStamp);
+                state.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+
+        /// <summary>Indexed headword lines of one source at one tier (compressed library).
+        /// <paramref name="likeTerm"/> is the term with LIKE wildcards escaped.</summary>
+        internal List<SeforimDbHeadwordLine> ReadHeadwordLines(string source, string term, string likeTerm, string mode)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HeadwordLines(SchemaOf(conn), mode);
+            cmd.Parameters.AddWithValue("@source", source);
+            cmd.Parameters.AddWithValue("@term", term);
+            cmd.Parameters.AddWithValue("@termEnd", term + "￿");
+            cmd.Parameters.AddWithValue("@contains", "%" + likeTerm + "%");
+            cmd.Parameters.AddWithValue("@prefix", likeTerm + "%");
+            return ReadHeadwordLineRows(conn, cmd);
+        }
+
+        /// <summary>Plain library: candidate headword lines of one source's books holding the term.</summary>
+        internal List<SeforimDbHeadwordLine> ReadHeadwordLinesLive(IReadOnlyList<int> bookIds, string lineLike, string likeTerm)
+        {
+            if (bookIds.Count == 0) return new List<SeforimDbHeadwordLine>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.HeadwordLinesLive(SchemaOf(conn), bookIds.Count);
+            for (int i = 0; i < bookIds.Count; i++) cmd.Parameters.AddWithValue("@p" + i, bookIds[i]);
+            cmd.Parameters.AddWithValue("@lineLike", lineLike);
+            cmd.Parameters.AddWithValue("@contains", "%" + likeTerm + "%");
+            return ReadHeadwordLineRows(conn, cmd);
+        }
+
+        private static List<SeforimDbHeadwordLine> ReadHeadwordLineRows(SqliteConnection conn, SqliteCommand cmd)
+        {
+            using var codec = CodecFor(conn);
+            using var r = cmd.ExecuteReader();
+            var list = new List<SeforimDbHeadwordLine>();
+            while (r.Read())
+                list.Add(new SeforimDbHeadwordLine(
+                    r.IsDBNull(0) ? "" : r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1),
+                    r.GetInt32(2), r.GetInt32(3), r.IsDBNull(4) ? 0 : r.GetInt32(4), codec.DecodeColumnOrEmpty(r, 5)));
+            return list;
+        }
+
         /// <summary>The stored tree orders of the given books (the thinking file checks the stored
         /// order is current first); a book the library does not have is absent.</summary>
         internal Dictionary<int, int> ReadBookTreeOrders(List<int> bookIds)

@@ -8,21 +8,16 @@ namespace KitveiHakodesh.Core.Dictionary
 {
     /// <summary>
     /// The dictionary's entries from reference works inside seforim.db: מצודת ציון and מלבי"ם
-    /// (bold headword lines), מחברת מנחם, ספר הערוך and מיקרופדיה. The dictionary DB indexes
-    /// their headwords as (book title, lineIndex) pointers; this reads the pointed lines from
-    /// seforim.db and parses each work's own line layout into entries.
+    /// (bold headword lines), מחברת מנחם, ספר הערוך and מיקרופדיה. The library finds their
+    /// headword lines (SeforimDbQueries.FindHeadwordLines: live on a plain library, through the
+    /// companion's headword index on a compressed one); this parses each work's line layout into entries.
     /// </summary>
     public sealed class DictionaryReferenceWorks
     {
-        private readonly DictionaryDbQueries _dictionary;
         private readonly SeforimDbQueries _seforim;
-        // Title -> seforim.db book id (null = not in this library). Ids differ between libraries; titles do not.
-        private readonly Dictionary<string, int?> _bookIdByTitle = new(StringComparer.Ordinal);
-        private readonly object _gate = new();
 
-        public DictionaryReferenceWorks(DictionaryDbQueries dictionary, SeforimDbQueries seforim)
+        public DictionaryReferenceWorks(SeforimDbQueries seforim)
         {
-            _dictionary = dictionary;
             _seforim = seforim;
         }
 
@@ -115,9 +110,9 @@ namespace KitveiHakodesh.Core.Dictionary
             return results;
         }
 
-        // ── מיקרופדיה: <h2>HEADWORD</h2>, its הגדרה gloss on the next line or the one after ──
+        // ── מיקרופדיה: <h2>HEADWORD</h2> (Zayit) or <h3> (Otzaria), its הגדרה gloss on the next line or the one after ──
 
-        private static readonly Regex H2 = new("<h2>([^<]+)</h2>");
+        private static readonly Regex H2 = new("<h[23]>([^<]+)</h[23]>");
         private static readonly Regex BlockTag = new(@"<(?:h[3-6]|div|ul|ol|table)\b", RegexOptions.IgnoreCase);
         private static readonly Regex UpToGlossMarker = new(@"^[\s\S]*?הגדרה</b>");
         private static readonly Regex LeadingSmall = new(@"^\s*<small\b[^>]*>[^<]*</small>");
@@ -167,35 +162,11 @@ namespace KitveiHakodesh.Core.Dictionary
             return LeadingDash.Replace(StripAllHtml(before), "", 1).Trim();
         }
 
-        // ── Headword pointers -> seforim.db lines ────────────────────────────────
+        // ── Headword lines from the library ──────────────────────────────────────
 
-        private List<PointedLine> Lookup(string source, string term, string mode)
-        {
-            if (term.Length == 0) return new List<PointedLine>();
-            var unique = new List<SeforimHeadwordPointer>();
-            var seen = new HashSet<(string, int)>();
-            foreach (var p in _dictionary.SeforimHeadwords(source, term, mode))
-                if (seen.Add((p.BookTitle, p.LineIndex))) unique.Add(p);
-
-            var withIds = unique.Select(p => (Pointer: p, BookId: BookIdOf(p.BookTitle)))
-                .Where(x => x.BookId is not null).ToList();
-            var found = FetchLines(withIds.Select(x => (x.BookId!.Value, x.Pointer.LineIndex)));
-            var lines = new List<PointedLine>();
-            foreach (var (p, bookId) in withIds)
-                if (found.TryGetValue((bookId!.Value, p.LineIndex), out var line))
-                    lines.Add(new PointedLine(p.BookTitle, bookId.Value, line.Id, line.LineIndex, line.Content));
-            return lines;
-        }
-
-        private int? BookIdOf(string title)
-        {
-            lock (_gate)
-                if (_bookIdByTitle.TryGetValue(title, out var known)) return known;
-            var rows = _seforim.GetBookIdByExactTitle(title);
-            int? id = rows.Count > 0 ? rows[0].Id : null;
-            lock (_gate) _bookIdByTitle[title] = id;
-            return id;
-        }
+        private List<PointedLine> Lookup(string source, string term, string mode) =>
+            _seforim.FindHeadwordLines(source, term, mode)
+                .Select(l => new PointedLine(l.BookTitle, l.BookId, l.LineId, l.LineIndex, l.Content)).ToList();
 
         /// <summary>Lines by (bookId, lineIndex) in one query; the first row per pair.</summary>
         private Dictionary<(int, int), BookLineRow> FetchLines(IEnumerable<(int BookId, int LineIndex)> pairs)

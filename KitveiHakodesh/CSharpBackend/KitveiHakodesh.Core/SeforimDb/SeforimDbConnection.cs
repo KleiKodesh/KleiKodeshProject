@@ -52,6 +52,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             GetCategoryContents(null);
             EnsureBookTreeOrder();
+            EnsureHeadwordIndex();
             GetBookById(1);
             GetLinesPaged(1, 1, 0);
         }

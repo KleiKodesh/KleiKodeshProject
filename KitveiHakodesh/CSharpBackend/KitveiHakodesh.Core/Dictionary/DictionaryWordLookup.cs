@@ -32,7 +32,7 @@ namespace KitveiHakodesh.Core.Dictionary
         {
             _dictionary = dictionary;
             _seforim = seforim;
-            _works = new DictionaryReferenceWorks(dictionary, seforim);
+            _works = new DictionaryReferenceWorks(seforim);
         }
 
         public DictionaryWordPage Lookup(string word)

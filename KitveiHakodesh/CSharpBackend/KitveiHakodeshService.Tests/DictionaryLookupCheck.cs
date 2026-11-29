@@ -13,9 +13,15 @@ internal static class DictionaryLookupCheck
     {
         string? path = DictionaryDbQueries.Locate();
         if (path is null) { Console.Error.WriteLine("Dictionary.db not found"); return 1; }
-        var seforim = new SeforimDbQueries();
+        // `--dict-lookup --db <seforim.db> word...` picks the library; otherwise the configured one.
+        string? db = null;
+        if (words.Count > 1 && words[0] == "--db") { db = words[1]; words = words.Skip(2).ToArray(); }
+        var seforim = db is null ? new SeforimDbQueries() : new SeforimDbQueries(db);
         Console.WriteLine($"dictionary: {path}");
-        Console.WriteLine($"seforim.db available: {seforim.IsAvailable}");
+        Console.WriteLine($"seforim.db: {seforim.DatabasePath} available: {seforim.IsAvailable}");
+        var ensure = System.Diagnostics.Stopwatch.StartNew();
+        bool ready = seforim.EnsureHeadwordIndex();
+        Console.WriteLine($"headword index ready: {ready} {ensure.ElapsedMilliseconds} ms {seforim.HeadwordIndexUnavailableReason}");
         var lookup = new DictionaryWordLookup(new DictionaryDbQueries(path), seforim);
         foreach (string word in words)
         {
