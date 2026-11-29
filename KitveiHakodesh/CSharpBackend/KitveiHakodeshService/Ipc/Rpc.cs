@@ -676,76 +676,12 @@ public sealed class DictCandidatesArgs
     public List<string>? Candidates { get; set; }
 }
 
-/// <summary>A dictionary sense row, matching the Vue SenseRow shape exactly
-/// (note the snake_case <c>source_id</c> the frontend expects).</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class SenseRow
-{
-    public string Headword { get; set; } = "";
-    public string? Nikud { get; set; }
-    public string Text { get; set; } = "";
-    public string? Source { get; set; }
-    /// <summary>Reaches the app as <c>source_id</c>: serviceClient's decodeKey renames it.</summary>
-    public int? SourceId { get; set; }
-    /// <summary>Dicta's rank of the meaning (1 = likeliest); null when unranked.</summary>
-    public int? Rank { get; set; }
-}
-
-/// <summary>A related-word link (kind + target headword).</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictLink
-{
-    public string Kind { get; set; } = "";
-    public string Word { get; set; } = "";
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictSensesResult
-{
-    public List<SenseRow> Rows { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictExactResult
-{
-    public List<SenseRow> Rows { get; set; } = new();
-    public bool IsExact { get; set; }
-}
-
+/// <summary>The book-view abbreviation tooltip: the candidate that matched (null = none) and its senses.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DictAbbrevResult
 {
     public string? Matched { get; set; }
-    public List<SenseRow> Rows { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictWordsResult
-{
-    public List<string> Words { get; set; } = new();
-}
-
-/// <summary>Args for <c>dictSeforimHeadwords</c>: one seforim.db reference work
-/// (metzudat/malbim/menachem/aruch/micropedia), the term, and the tier
-/// ("exact" | "prefix" | "contains").</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictSeforimHeadwordArgs
-{
-    public string? Source { get; set; }
-    public string? Term { get; set; }
-    public string? Mode { get; set; }
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictSeforimHeadwordsResult
-{
-    public List<global::KitveiHakodesh.Core.Dictionary.SeforimHeadwordPointer> Rows { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class DictLinksResult
-{
-    public List<DictLink> Links { get; set; } = new();
+    public List<global::KitveiHakodesh.Core.Dictionary.DictionarySense> Rows { get; set; } = new();
 }
 
 /// <summary>Builds the MessagePack response envelope. Ok wraps the op's already-serialized

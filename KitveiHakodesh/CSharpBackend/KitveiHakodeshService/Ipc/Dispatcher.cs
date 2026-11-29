@@ -903,41 +903,12 @@ public sealed class Dispatcher(
                 }
 
                 // ── Dictionary (Dictionary.db) ──────────────────
-                case "dictExact":
-                    return RpcResponse.Ok(MsgPack.Ser(dictionary.Exact(Term(req.Args))));
-
-                case "dictPrefix":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictSensesResult { Rows = dictionary.Prefix(Term(req.Args)) }));
-
-                case "dictContains":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictSensesResult { Rows = dictionary.Contains(Term(req.Args)) }));
-
-                case "dictSeforimHeadwords":
-                {
-                    var a = MsgPack.De<DictSeforimHeadwordArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new DictSeforimHeadwordsResult
-                    {
-                        Rows = dictionary.SeforimHeadwords(a.Source ?? "", a.Term ?? "", a.Mode ?? "exact"),
-                    }));
-                }
-
-                case "dictLinks":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictLinksResult { Links = dictionary.Links(Term(req.Args)) }));
-
-                case "dictSynonyms":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictWordsResult { Words = dictionary.Synonyms(Term(req.Args)) }));
-
-                case "dictVariants":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictWordsResult { Words = dictionary.Variants(Term(req.Args)) }));
-
-                case "dictSpellCandidates":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictWordsResult { Words = dictionary.SpellCandidates(Term(req.Args)) }));
+                // The dictionary page's one lookup (Core DictionaryWordLookup).
+                case "dictLookup":
+                    return RpcResponse.Ok(MsgPack.Ser(dictionary.WordPage(Term(req.Args))));
 
                 case "dictAbbrevSenses":
                     return RpcResponse.Ok(MsgPack.Ser(dictionary.AbbrevSenses(Candidates(req.Args))));
-
-                case "dictKetivVariants":
-                    return RpcResponse.Ok(MsgPack.Ser(new DictWordsResult { Words = dictionary.KetivVariants(Candidates(req.Args)) }));
 
                 // ── Seforim DB — catalog ───────────────────────────────────────
                 case "getBookById":

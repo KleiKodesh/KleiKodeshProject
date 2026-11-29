@@ -4,7 +4,7 @@ Dictionary widget (features/widgets): opens in a floating window, not a tab. Que
 
 ## Files
 
-`DictionaryPage.vue` — page shell. Search input via `TopSearchBar`, debounces the query, calls `combinedLookup`, passes `WordPageData` to `DictionaryWordPage`. Handles spelling suggestions (see lookup scenarios below) when no exact match is found. Manages zoom state via `useZoomHandler` — zoom is stored globally in `settingsStore.dictionaryZoom` (persisted to localStorage) and passed as `fontPx` to `DictionaryWordPage`.
+`DictionaryPage.vue` — page shell. Search input via `TopSearchBar`, debounces the query, calls `dictLookup` (one service call), passes `WordPageData` to `DictionaryWordPage`. Shows the spelling suggestions Core returns when no exact match is found. Manages zoom state via `useZoomHandler` — zoom is stored globally in `settingsStore.dictionaryZoom` (persisted to localStorage) and passed as `fontPx` to `DictionaryWordPage`.
 
 `DictionaryWordPage.vue` — renders a looked-up word. Three sections stacked vertically:
 - מחברת מנחם results (scrollable, capped height) — shown directly under the title
@@ -19,13 +19,12 @@ Source labels for מצודת ציון and מלבי"ם are links — a plain clic
 
 ## Data flow
 
-`DictionaryPage.vue` calls `combinedLookup(term)` which runs all three tiered sources in parallel through a shared progression: exact → prefix → contains. All three exact queries fire together; if any source returns results at a tier, the lower tiers are skipped entirely. The result carries `dictRows`, `metzudatRows`, `malbimRows`, and `isExact`.
+The whole lookup is Core's (`CSharpBackend/KitveiHakodesh.Core/Dictionary/DictionaryWordLookup.cs`); the page sends the word once (`dictLookup`) and shows the answer. Word's thesaurus (desktop app only, `getWordSynonyms` in `bridge.ts`) adds synonyms on an exact hit.
 
-מחברת מנחם runs independently in parallel via `menchemLookup` — it is contains-only (no tier progression) and does not participate in the tier gating.
-
-Dictionary senses with `source_id = 7` (רד"ק) are split out into `radak` and grouped with the seforim sources in the display, not with the dictionary senses.
-
-Related words (synonyms, links, variants) are only fetched when `isExact` is true.
+- The dictionary, מצודת ציון and מלבי"ם go through shared tiers, exact → prefix → contains: the first tier where any of them answers is shown.
+- מחברת מנחם, ספר הערוך and מיקרופדיה are exact-only and always asked (`DictionaryReferenceWorks.cs` parses their lines from seforim.db).
+- Senses with `source_id = 7` (רד"ק) come back as `radak` and are shown with the seforim sources.
+- Related words (synonyms, links, variants) only on an exact hit.
 
 ## DB Schema (dictionary DB)
 
@@ -39,37 +38,21 @@ Related words (synonyms, links, variants) are only fetched when `isExact` is tru
 
 `link(word_id → word, target_id → word, kind_id → link_kind)` — composite PK on all three columns.
 
-## Seforim DB queries (מצודת ציון / מלבי"ם / מחברת מנחם)
+## Reference works in seforim.db
 
-All three sources are queried from the main seforim DB. Book IDs are looked up at runtime by title pattern and cached — never hardcoded.
-
-**מצודת ציון / מלבי"ם**: Lines are matched against the bold header tag only. The SQL pattern `<b>TERM...</b>%` ensures the term ends inside `<b>...</b>` and is never matched against the definition body. Each `MetzudatRow` carries `bookId`, `lineId`, and `lineIndex` for click navigation.
-
-**מחברת מנחם**: The book has two sections. The dictionary section uses `<strong><big>HEADWORD</big></strong>` lines — the term is matched inside the `<big>` tag (with and without trailing space), and the next line is returned as the definition. The synonym section uses lines where multiple `<b>WORD</b>` entries appear — the term is matched as the end of a bold word (`%<b>%TERM</b>%`) to prevent false positives from plain text between tags. The nearest preceding pure-bold line is returned as the section title. Both sections use contains matching inside the tag patterns.
+The dictionary DB indexes their headwords as (book title, lineIndex) pointers; Core resolves titles to book ids (never hardcoded) and reads the pointed lines in one query. Each entry carries `bookId`, `lineId` and `lineIndex` for click navigation.
 
 ## Lookup scenarios
 
-**Exact match** — `combinedLookup` finds the term at tier 1 (exact). `isExact: true` is returned. Related words (synonyms, links, כתיב variants) are fetched in a second parallel round. No suggestions shown.
+**Exact match** - `isExact: true`; related words are included. No suggestions.
 
-**Prefix / contains match** — `combinedLookup` falls through to tier 2 or tier 3. `isExact: false`. Results are shown as-is (e.g. typing a root prefix shows all words that start with it). No suggestions shown because there are results.
+**Prefix / contains match** - `isExact: false`; results shown as-is.
 
-**No results at all** — `combinedLookup` returns empty across all tiers and all sources. The no-results bar appears and suggestions are computed in two stages:
-
-1. **כתיב חסר expansion** (`expandKetivHaser` in `src/utils/hebrewKetivExpander.ts`) — strips all ו/י from the query to get the bare consonant skeleton, then enumerates every combination of reinserting ו, י, or nothing at each inter-consonant gap (up to 40 variants). All variants are checked in a single `WHERE headword IN (...)` query against the `word` table via `dictKetivVariants`. This catches the common case where the user typed a חסר spelling (e.g. ארוסין) but the DB headword is the מלא form (e.g. אירוסין).
-
-2. **Levenshtein fallback** — only runs if כתיב חסר expansion returned zero hits. Fetches candidate headwords that share the first 2–3 characters with the query (`dictSpellCandidates`), then ranks them by edit distance. Catches genuine typos and unrelated spelling differences.
-
-The two stages are sequential — כתיב חסר is tried first, Levenshtein only fires on a miss. Up to 8 suggestions are shown; clicking one sets it as the search query.
+**No results** - the no-results bar shows `suggestions`: first the כתיב מלא forms that exist as headwords (`DictionaryKetivExpander.cs`: ו / י inserted between the stem's consonants, up to 40 forms checked in one query), else up to 8 headwords nearest by edit distance among those sharing the first 2-3 letters.
 
 ## Query layer
 
-Three files handle all query logic:
-
-`src/webview-host/dictionaryDb.sql.ts` — all SQL strings for the dictionary DB. No inline SQL anywhere else in the dictionary layer.
-
-`src/webview-host/dictionaryDb.ts` — dictionary DB query functions (`dictLinks`, `dictSynonyms`, `dictVariants`, `dictSpellCandidates`, `abbrevLookup`, `dictAbbrevSenses`) and the main entry point `combinedLookup`. Routes through `__webviewDictQuery` (hosted — the C# host owns the SQL) or the KitveiHakodesh service's `dict*` ops (dev). Hosted does NOT go through the service. `dictAbbrevSenses` is the dictionary-only lookup (candidate list, all exacts → `%candidate%` LIKE fallbacks, no seforim DB) used by the book-view abbreviation tooltip.
-
-`src/webview-host/dictionarySeforimDb.ts` — seforim DB queries for מצודת ציון, מלבי"ם, and מחברת מנחם. Exports `boldExact`, `boldPrefix`, `boldContains`, `getMetzudatBookIds`, `getMalbimBookIds`, and `menchemLookup`. Uses the same seforim DB transport as the rest of the app.
+`src/webview-host/dictionaryDb.ts` - `dictLookup` (the page) and `dictAbbrevSenses` (the book-view abbreviation tooltip). No logic: Core does the work.
 
 ## Rebuild
 

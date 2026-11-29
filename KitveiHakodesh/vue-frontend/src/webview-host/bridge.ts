@@ -1081,6 +1081,20 @@ export function copyImageToClipboard(dataUrl: string): Promise<{ ok?: boolean; e
 }
 
 /**
+ * Word's thesaurus synonyms of a word (the desktop app drives Word for it). [] in the dev
+ * browser, which has no Word bridge, and on any failure.
+ */
+export async function getWordSynonyms(word: string): Promise<string[]> {
+  if (typeof window.__webviewAction !== 'function') return []
+  try {
+    const res = await action<{ groups?: string[][] }>('getWordSynonyms', { word })
+    return Array.isArray(res?.groups) ? res.groups.flat() : []
+  } catch {
+    return []
+  }
+}
+
+/**
  * Notify the C# host that the Vue theme has changed.
  * The host persists the preference and updates the WinForms title bar via DarkNet.
  * chromeColor is the theme's title-bar background (hex) — the native chrome tab

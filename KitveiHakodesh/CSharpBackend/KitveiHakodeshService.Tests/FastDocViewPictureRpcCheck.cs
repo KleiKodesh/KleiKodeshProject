@@ -37,7 +37,7 @@ public static class FastDocViewPictureRpcCheck
             string work = Path.Combine(Path.GetTempPath(), "khs-picture-rpc-" + Guid.NewGuid().ToString("N") + Path.GetExtension(source));
             File.Copy(source, work);
             var documents = new FastDocViewOpenDocuments();
-            var dispatcher = new Dispatcher(null!, null!, null!, null!, null!, null!, null!, null!, null!, documents,
+            var dispatcher = new Dispatcher(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, documents,
                 null!, null!, null!, null!, null!, null!, NullLogger<Dispatcher>.Instance);
             try
             {

@@ -66,4 +66,50 @@ namespace KitveiHakodesh.Core.Dictionary
         public int LineIndex { get; set; }
         public string Word { get; set; } = "";
     }
+
+    /// <summary>A מצודת ציון / מלבי"ם entry: the bold headword and its definition.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class DictionaryBoldEntry
+    {
+        public string Word { get; set; } = "";
+        public string Definition { get; set; } = "";
+        public string BookTitle { get; set; } = "";
+        public int BookId { get; set; }
+        public int LineId { get; set; }
+        public int LineIndex { get; set; }
+    }
+
+    /// <summary>An entry of מחברת מנחם, ספר הערוך or מיקרופדיה (Text is plain, HTML removed).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class DictionaryReferenceEntry
+    {
+        public string Word { get; set; } = "";
+        public string Text { get; set; } = "";
+        public int BookId { get; set; }
+        public int LineId { get; set; }
+        public int LineIndex { get; set; }
+    }
+
+    /// <summary>Everything the dictionary page shows for one word (<see cref="DictionaryWordLookup"/>).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class DictionaryWordPage
+    {
+        public string Headword { get; set; } = "";
+        /// <summary>The word itself was found (not only by prefix / contains).</summary>
+        public bool IsExact { get; set; }
+        public List<DictionarySense> Senses { get; set; } = new List<DictionarySense>();
+        public List<DictionarySense> Radak { get; set; } = new List<DictionarySense>();
+        public List<DictionaryBoldEntry> Metzudat { get; set; } = new List<DictionaryBoldEntry>();
+        public List<DictionaryBoldEntry> Malbim { get; set; } = new List<DictionaryBoldEntry>();
+        public List<DictionaryReferenceEntry> MenachemRows { get; set; } = new List<DictionaryReferenceEntry>();
+        public List<DictionaryReferenceEntry> MicropediaRows { get; set; } = new List<DictionaryReferenceEntry>();
+        public List<DictionaryReferenceEntry> AruchRows { get; set; } = new List<DictionaryReferenceEntry>();
+        public List<DictionaryLink> Links { get; set; } = new List<DictionaryLink>();
+        public List<string> Synonyms { get; set; } = new List<string>();
+        public List<string> Variants { get; set; } = new List<string>();
+        public List<string> KetivSuggestions { get; set; } = new List<string>();
+        public List<string> LevenshteinSuggestions { get; set; } = new List<string>();
+        /// <summary>For the no-results bar (only when not exact): the כתיב forms, else the nearest headwords.</summary>
+        public List<string> Suggestions { get; set; } = new List<string>();
+    }
 }

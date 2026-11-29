@@ -10,36 +10,9 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useZoomHandler } from '@/composables/useZoom'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { dictionaryCacheGet, dictionaryCacheSet, dictionaryCacheClear } from './dictionaryCache'
-import { dictLinks, dictSynonyms, dictVariants, dictSpellCandidates, dictKetivVariants, combinedLookup } from '@/webview-host/dictionaryDb'
-import { expandKetivHaser } from '@/utils/hebrewKetivExpander'
-import type { SenseRow, DictLink, MetzudatRow, MenchemRow, AruchRow } from '@/webview-host/dictionaryDb'
+import { dictLookup } from '@/webview-host/dictionaryDb'
+import { getWordSynonyms } from '@/webview-host/bridge'
 import type { WordPageData } from './dictionaryTypes'
-
-function levenshtein(a: string, b: string): number {
-  const m = a.length, n = b.length
-  const dp: number[] = Array.from({ length: n + 1 }, (_, i) => i)
-  for (let i = 1; i <= m; i++) {
-    let prev = dp[0]!; dp[0] = i
-    for (let j = 1; j <= n; j++) {
-      const tmp = dp[j]!
-      dp[j] = a[i-1] === b[j-1] ? prev : 1 + Math.min(prev, dp[j]!, dp[j-1]!)
-      prev = tmp
-    }
-  }
-  return dp[n]!
-}
-
-// Hosted-only: the thesaurus lives in the C# host's Word interop. Dev has no equivalent, so it
-// returns no synonyms rather than calling an action that would reject.
-// The typeof check (not just hasHostBridge) is what narrows __webviewAction for TypeScript.
-async function fetchThesaurus(word: string): Promise<string[]> {
-  if (typeof window.__webviewAction !== 'function') return []
-  try {
-    const res = await window.__webviewAction('getWordSynonyms', { word })
-    if (res && Array.isArray((res as any).groups)) return (res as any).groups.flat() as string[]
-  } catch { /* not available */ }
-  return []
-}
 
 const settingsStore = useSettingsStore()
 const paneNavigation = usePaneNavigation()
@@ -100,72 +73,39 @@ watch(debouncedQuery, async (q) => {
       return
     }
 
-    const [{ dictRows, metzudatRows, malbimRows, menchemRows, micropediaRows, aruchRows, isExact }] = await Promise.all([
-      combinedLookup(trimmed),
-    ])
+    // Core does the whole lookup; Word's thesaurus (desktop app only) adds synonyms on an exact hit.
+    const found = await dictLookup(trimmed)
+    const thesaurus = found.isExact ? await getWordSynonyms(trimmed) : []
+    if (mine !== lookupGeneration) return
 
-    // Split dictionary senses: Radak (source_id=7) groups with commentary sources
-    const RADAK_SOURCE_ID = 7
-    const dictSenses  = dictRows.filter(r => r.source_id !== RADAK_SOURCE_ID)
-    const radakSenses = dictRows.filter(r => r.source_id === RADAK_SOURCE_ID)
-
-    const [links, dbSynonyms, thesaurus, variants] = isExact
-      ? await Promise.all([
-          dictLinks(trimmed),
-          dictSynonyms(trimmed),
-          fetchThesaurus(trimmed),
-          dictVariants(trimmed),
-        ])
-      : [[], [], [], []]
-
-    const seen = new Set(dbSynonyms)
-    const synonyms = [...dbSynonyms]
+    const seen = new Set(found.synonyms)
+    const synonyms = [...found.synonyms]
     for (const w of thesaurus) {
       if (!seen.has(w)) { seen.add(w); synonyms.push(w) }
     }
+    suggestions.value = found.suggestions
 
-    // כתיב חסר and Levenshtein — always computed, shown in קשורים (or in the
-    // no-results bar when there are no results at all)
-    const ketivExpansions = expandKetivHaser(trimmed)
-    const [ketivSuggestions, spellCandidates] = await Promise.all([
-      dictKetivVariants(ketivExpansions),
-      dictSpellCandidates(trimmed),
-    ])
-    const maxDist = Math.max(2, Math.floor(trimmed.length / 2))
-    const levenshteinSuggestions = spellCandidates
-      .map(hw => ({ hw, d: levenshtein(trimmed, hw) }))
-      .filter(x => x.d <= maxDist && x.hw !== trimmed)
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 8)
-      .map(x => x.hw)
-
-    if (mine !== lookupGeneration) return
-    if (!isExact) {
-      // No-results bar: כתיב חסר first, Levenshtein only as fallback
-      if (ketivSuggestions.length > 0) {
-        suggestions.value = ketivSuggestions.slice(0, 8)
-      } else {
-        suggestions.value = levenshteinSuggestions.slice(0, 8)
-      }
-    }
-
-    if (!dictRows.length && !metzudatRows.length && !malbimRows.length && !menchemRows.length && !micropediaRows.length && !aruchRows.length && !synonyms.length) {
+    const hasResults = found.senses.length || found.radak.length || found.metzudat.length || found.malbim.length
+      || found.menachemRows.length || found.micropediaRows.length || found.aruchRows.length || synonyms.length
+    if (!hasResults) {
       pageData.value = null
       noResults.value = true
       paneNavigation.updateActiveTab({ title: t('dictionary.tabTitle') })
     } else {
       const result: WordPageData = {
-        headword:    trimmed,
-        senses:      dictSenses,
-        radak:       radakSenses,
-        metzudat:    metzudatRows,
-        malbim:      malbimRows,
-        menchemRows,
-        micropediaRows,
-        aruchRows,
-        links, synonyms, variants,
-        ketivSuggestions,
-        levenshteinSuggestions,
+        headword:       trimmed,
+        senses:         found.senses,
+        radak:          found.radak,
+        metzudat:       found.metzudat,
+        malbim:         found.malbim,
+        menchemRows:    found.menachemRows,
+        micropediaRows: found.micropediaRows,
+        aruchRows:      found.aruchRows,
+        links:          found.links,
+        synonyms,
+        variants:       found.variants,
+        ketivSuggestions:       found.ketivSuggestions,
+        levenshteinSuggestions: found.levenshteinSuggestions,
       }
       pageData.value = result
       dictionaryCacheSet(trimmed, result)

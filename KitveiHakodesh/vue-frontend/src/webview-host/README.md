@@ -13,11 +13,7 @@ Push event names in use: `dbPathPicked` (`seforimDb.ts`, setup wizard); the loca
 
 **seforimDb.ts** — seforim database access layer. Import `query<T>(sql, params)` to run SQL against the main seforim DB, `isHosted` to check if running inside the C# host, `dbReady` to reactively gate DB-dependent UI, and `onWebviewEvent(fn)` to subscribe to C# push events. Queries route through the C# host in production and the Vite dev middleware in development — callers do not need to know which.
 
-**dictionaryDb.ts** — dictionary database access layer. Import `queryDict<T>` for the Aramaic dictionary (KitveiHakodesh_dictionary.db). Never import from seforimDb — the separate file makes it impossible to accidentally query the wrong database.
-
-**dictionaryDb.sql.ts** — all SQL strings for the dictionary database. No inline SQL anywhere else in the dictionary query layer.
-
-**dictionarySeforimDb.ts** — seforim DB queries for the dictionary feature (מצודת ציון, מלבי"ם באור המילות, מחברת מנחם, ספר הערוך). Book IDs are looked up at runtime by title pattern and cached.
+**dictionaryDb.ts** — the dictionary: `dictLookup(term)` (everything the dictionary page shows, one call; Core DictionaryWordLookup) and `dictAbbrevSenses` (the book-view abbreviation tooltip).
 
 **userSettingsDb.ts** — the user's highlights, notes and bookmarks (user_settings.db) through the service's plain commands (`getUserHighlights`, `applyUserHighlightEdits`, `getUserNotes`, `addUserNote`, `updateUserNote`, `deleteUserNote`, `getUserBookmarks`, `applyUserBookmarkEdits`). Core owns every query; the page sends data only.
 
