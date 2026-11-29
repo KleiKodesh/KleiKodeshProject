@@ -28,8 +28,8 @@ on:
         description: "daily-learning-parity: last day of the range"
         default: "2030-12-31"
       base_ref:
-        description: "search-parity: the commit to compare the current one against"
-        default: "1626cae7"
+        description: "search-parity: the commit to compare the current one against (FULL sha)"
+        default: "1626cae7491dc6303fd01f7a1ce2175eedc014a1"
 
 permissions:
   contents: read
