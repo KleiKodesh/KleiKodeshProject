@@ -220,7 +220,6 @@ defineExpose({ view })
         :tree-state="panel.treeState"
         :scope-key="panel.scopeKey"
         :scroll-to-book="scrollToBook"
-        @close="panel.closeFilter()"
       />
     </div>
   </div>

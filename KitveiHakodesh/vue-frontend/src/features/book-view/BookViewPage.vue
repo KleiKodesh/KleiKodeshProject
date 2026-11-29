@@ -976,7 +976,6 @@ function getSideEditionOutlineTarget(): string | undefined {
               :tree-state="panels.bottom.treeState"
               :scope-key="panels.bottom.scopeKey"
               :scroll-to-book="scrollBottomTreeSelectionIntoView"
-              @close="panels.bottom.closeFilter()"
             />
           </div>
         </div><!-- end .content-area -->

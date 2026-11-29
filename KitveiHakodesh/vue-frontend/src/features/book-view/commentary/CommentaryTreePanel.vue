@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import CommentaryTreeSectionNode from './CommentaryTreeSectionNode.vue'
-// Dismiss12 removes a search token; Minimize20 closes the tree - the same icon the
-// commentary panel's own "close panel" button uses, so both closes read alike.
-import { IconDismiss12Regular, IconMinimize20Regular } from '@iconify-prerendered/vue-fluent'
+// Dismiss12 removes a search token.
+import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
 import { useIntervalFn } from '@vueuse/core'
 import type { CommentaryGroup } from './useCommentary'
 import type { CommentaryTreeState, CommentaryVisibilityItem } from '../bookViewTypes'
@@ -26,10 +25,6 @@ const props = defineProps<{
   scrollToBook: (bookId: number) => void
 }>()
 
-const emit = defineEmits<{ close: [] }>()
-
-/** "Close the commentator tree" */
-const closeTitle = t('bookView.commentary.closeTree')
 
 const searchInputRef = ref<HTMLInputElement | null>(null)
 onMounted(() => nextTick(() => searchInputRef.value?.focus({ preventScroll: true })))
@@ -161,14 +156,6 @@ function toggleItem(item: CommentaryVisibilityItem) {
           <span class="dash-mark">&#8211;</span>
         </span>
         <span class="row-label ui-chrome">{{ $t('bookView.commentary.showAll') }}</span>
-        <!-- click.stop: the whole row is a toggle-all target. -->
-        <button
-          class="close-btn c-pointer hover-bg"
-          :title="closeTitle"
-          @click.stop="emit('close')"
-        >
-          <IconMinimize20Regular />
-        </button>
       </div>
 
       <!-- Normal tree mode -->
@@ -233,7 +220,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
   flex-direction: column;
   height: 100%;
   width: fit-content;
-  min-width: 140px;
+  min-width: 180px;
   max-width: 100%;
   background: var(--tree-bg, var(--bg-secondary));
   direction: rtl;
@@ -254,9 +241,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
   gap: 4px;
   height: 28px;
   flex-shrink: 0;
-  /* No end padding: the close button sits flush at the row's edge, the way an
-     expander does in a tree row. The start inset matches the nav's. */
-  padding-inline-start: 6px;
+  padding-inline: 6px;
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
@@ -284,22 +269,6 @@ function toggleItem(item: CommentaryVisibilityItem) {
 .all-row.indeterminate .dash-mark  { display: block; }
 
 .row-label { flex: 1; white-space: nowrap; }
-
-/* Closes the whole tree, using the commentary header nav's button metrics
-   (CommentaryHeaderNav .btn): 24x24, 4px radius, primary text colour, 14px icon -
-   and the same icon, so the two closes match. It sits flush at the row's end edge
-   like a tree expander does, pushed there by .row-label's flex:1. */
-.close-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-  border-radius: 4px;
-  color: var(--text-primary);
-}
-.close-btn :deep(svg) { width: 14px; height: 14px; }
 
 .no-results {
   padding: 8px 10px;

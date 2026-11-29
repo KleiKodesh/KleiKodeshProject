@@ -27,4 +27,4 @@ The page draws every window: the main one, extra app windows, widget and comment
 - Type check: `npm run type-check` in `vue-frontend` (or `npm run build`, which is `vue-tsc --build && vite build`).
   NEVER a bare `npx vue-tsc --noEmit`: the root `tsconfig.json` has no files (references only), so it checks
   nothing and reports success. A "type check clean" that did not come from one of those two commands is not a check.
-- Check once when a batch of edits is done, not after each step.
+- Type check ONLY in the QA step right before a commit (or when the user asks) - never after each small change.
