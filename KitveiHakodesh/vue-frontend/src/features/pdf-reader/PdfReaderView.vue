@@ -905,10 +905,12 @@ function showSideMode(mode: PdfSideMode) {
       v-if="draft.offer.value"
       :title="t('pdfReader.draft.title')"
       :desc="draftOfferDesc"
-      :confirm-label="t('pdfReader.draft.saveCopy')"
-      :extra-label="t('pdfReader.draft.discard')"
-      @confirm="draft.restoreOfferAsCopy()"
-      @extra="draft.discardOffer()"
+      :confirm-label="t('pdfReader.draft.discard')"
+      :extra-label="t('pdfReader.draft.saveCopy')"
+      :cancel-label="t('pdfReader.draft.later')"
+      enter-action="extra"
+      @confirm="draft.discardOffer()"
+      @extra="draft.restoreOfferAsCopy()"
       @cancel="draft.postponeOffer()"
     />
     <PdfOrganizerWindow

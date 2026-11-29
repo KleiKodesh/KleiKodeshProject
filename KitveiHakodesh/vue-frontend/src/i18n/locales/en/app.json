@@ -1,5 +1,5 @@
 {
-  "unsavedDesc": "Changes{names} were not saved and will be lost if you close or leave the document.",
+  "unsavedDesc": "The changes were not saved and will be lost if you close.",
   "unsavedTitle": "Unsaved changes",
   "closeWithoutSaving": "Don't save",
   "save": "Save"

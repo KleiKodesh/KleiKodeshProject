@@ -4,13 +4,21 @@ import { useEventListener } from '@vueuse/core'
 
 const hostWindow = useHostWindow()
 
-defineProps<{
+const props = defineProps<{
   title: string
+  /** Several short lines are fine: a line break in the text is kept. */
   desc?: string
   /** Override the אישור button's label (e.g. "סגירה ללא שמירה"). */
   confirmLabel?: string
   /** When set, renders a third action button before אישור (e.g. "שמירה בשם..."). */
   extraLabel?: string
+  /** Override the ביטול button's label (e.g. "אחר כך" when cancelling only postpones). */
+  cancelLabel?: string
+  /**
+   * What the Enter key answers. 'confirm' (the default) is the red button; a dialog about losing work asks for
+   * 'extra' (its safe, blue action) so a stray Enter never throws the work away.
+   */
+  enterAction?: 'confirm' | 'extra' | 'cancel'
 }>()
 
 const emit = defineEmits<{
@@ -22,7 +30,10 @@ const emit = defineEmits<{
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
     e.preventDefault()
-    emit('confirm')
+    const answer = props.enterAction ?? 'confirm'
+    if (answer === 'extra' && props.extraLabel) emit('extra')
+    else if (answer === 'cancel') emit('cancel')
+    else emit('confirm')
   }
   if (e.key === 'Escape') {
     e.preventDefault()
@@ -40,7 +51,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
         <div class="confirm-actions">
           <button v-if="extraLabel" class="confirm-extra-btn" @click="emit('extra')">{{ extraLabel }}</button>
           <button class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
-          <button class="confirm-cancel-btn" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
+          <button class="confirm-cancel-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
         </div>
       </div>
     </div>
@@ -62,8 +73,10 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 320px;
+  padding: 20px 22px 14px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -80,13 +93,17 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.6;
-  text-align: justify;
+  line-height: 1.7;
+  /* One short line per thought (the text's own line breaks), not a justified block. */
+  white-space: pre-line;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 .confirm-actions {
   display: flex;
   flex-direction: row-reverse;
+  flex-wrap: wrap;
   justify-content: flex-start;
   gap: 8px;
   padding-top: 10px;

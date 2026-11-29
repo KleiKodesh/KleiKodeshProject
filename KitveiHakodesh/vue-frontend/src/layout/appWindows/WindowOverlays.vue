@@ -60,9 +60,9 @@ const closePromptKey = computed(() => {
 const showClosePrompt = computed(() => !!pdfClosePending.value && closePromptKey.value === windowKey)
 
 const pdfCloseDesc = computed(() => {
+  // Each document on a line of its own, then the one-sentence warning.
   const titles = (pdfClosePending.value?.tabTitles ?? []).filter(Boolean)
-  const names = titles.length ? ` (${titles.join(', ')})` : ''
-  return t('app.unsavedDesc', { names })
+  return [...titles.map((title) => `• ${title}`), t('app.unsavedDesc')].join('\n')
 })
 
 // Save from the unsaved-changes dialog: the tab's viewer is the mounted one (only a tab's
@@ -108,6 +108,7 @@ async function pdfCloseSave() {
     :desc="pdfCloseDesc"
     :confirm-label="t('app.closeWithoutSaving')"
     :extra-label="pdfClosePending.tabId ? t('app.save') : undefined"
+    enter-action="extra"
     @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
     @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
     @extra="pdfCloseSave"

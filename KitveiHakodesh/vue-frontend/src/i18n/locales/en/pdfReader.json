@@ -219,9 +219,10 @@
   },
   "draft": {
     "title": "Unsaved changes found",
-    "desc": "Unsaved changes to \"{name}\" ({time}) were found: the app closed before they were saved. Save them as a new copy? Your original file is not changed. Cancel keeps them for next time.",
-    "saveCopy": "Save recovered copy...",
-    "discard": "Delete the changes",
+    "desc": "The document \"{name}\"\nThe app closed before your changes were saved ({time}).\nThe original file will not change.",
+    "saveCopy": "Save as copy",
+    "discard": "Delete",
+      "later": "Later",
     "changed": "The file changed after these edits were kept, so they cannot be applied safely. Your file was not touched.",
     "suffix": "recovered"
   },
