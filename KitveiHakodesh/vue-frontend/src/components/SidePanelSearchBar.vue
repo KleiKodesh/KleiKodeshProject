@@ -24,7 +24,7 @@
 /* Shape/fill base: the global .search-inner rule (main.css). */
 .search-inner {
   gap: 6px;
-  height: 26px;
+  height: 24px;
   box-sizing: border-box;
   padding: 0 8px;
   border-radius: 8px;
@@ -32,7 +32,7 @@
   border-color: transparent;
 }
 .search-inner :slotted(input) {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .slot-right {
   display: flex;
