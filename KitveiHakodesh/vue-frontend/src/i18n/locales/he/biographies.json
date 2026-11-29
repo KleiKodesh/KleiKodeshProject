@@ -33,5 +33,23 @@
     "version": "גרסה",
     "notice": "הודעת זכויות",
     "sources": "הערכים נכתבו בתמצית על פי המקורות הבאים, בתנאי הרישיונות שלהם"
+  },
+  "booksInLibrary": "ספריו בספרייה ({count})",
+  "showAllBooks": "הצג את כל {count} הספרים",
+  "showFewerBooks": "הצג פחות ספרים",
+  "tabs": {
+    "people": "אישים",
+    "books": "ספרים"
+  },
+  "books": {
+    "searchPlaceholder": "חפש ספר לפי שם או מחבר...",
+    "count": "{count} ספרים",
+    "noResults": "לא נמצאו ספרים",
+    "author": "מחבר",
+    "place": "מקום הדפוס",
+    "year": "שנת הדפוס",
+    "open": "פתח ספר",
+    "aboutAuthor": "על המחבר",
+    "noAuthorFound": "לא נמצאה ביוגרפיה של המחבר"
   }
 }

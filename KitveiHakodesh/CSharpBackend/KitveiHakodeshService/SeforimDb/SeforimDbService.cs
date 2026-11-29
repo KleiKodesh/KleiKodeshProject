@@ -235,6 +235,12 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<BookSummaryRow> GetBookSummaries(List<int> bookIds) =>
         HasDb ? _queries.GetBookSummaries(bookIds) : throw new InvalidOperationException("seforim DB not available");
 
+    public List<int> SearchBibliography(string? query) =>
+        Run(() => _queries.SearchBibliography(query), new List<int>(), "searchBibliography");
+
+    public List<BookPublicationRow> GetBookPublications(List<int> bookIds) =>
+        Run(() => _queries.GetBookPublications(bookIds), new List<BookPublicationRow>(), "getBookPublications");
+
     public List<CatalogBookRow> FindCatalogBooks(string query, int limit) =>
         Run(() => _queries.FindCatalogBooks(query, limit), new List<CatalogBookRow>(), "findCatalogBooks");
 

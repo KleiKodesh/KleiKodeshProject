@@ -605,6 +605,26 @@ public sealed class BoolResult
     public bool Value { get; set; }
 }
 
+// ── Bibliography (seforim.db) ─────────────────────────────────────
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BibliographySearchArgs
+{
+    public string? Query { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BibliographyIdsResult
+{
+    public List<int> BookIds { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookPublicationsResult
+{
+    public List<global::KitveiHakodesh.Core.SeforimDb.BookPublicationRow> Rows { get; set; } = new();
+}
+
 // ── Biographies (Biographies.db) ─────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -637,6 +657,13 @@ public sealed class BiographiesCardsResult
 public sealed class BiographiesDetailsArgs
 {
     public int Id { get; set; }
+}
+
+/// <summary>The biography entry of a book's author; null when none is found for sure.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookBiographyResult
+{
+    public int? Id { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

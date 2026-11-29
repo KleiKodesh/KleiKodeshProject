@@ -1449,6 +1449,96 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>Raw ids of the books whose title or an author contains <paramref name="query"/>, best
+        /// first, minus books under the excluded root categories.</summary>
+        internal List<int> ReadBibliographyBookIds(string query, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var excluded = excludedRootCategoryIds.ToList();
+            var ids = new List<int>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.SearchBibliographyBookIds(excluded.Count);
+            cmd.Parameters.AddWithValue("@query", query);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
+        }
+
+        /// <summary>Raw (id, name) of every author.</summary>
+        internal List<(int Id, string Name)> ReadAllAuthors()
+        {
+            var list = new List<(int, string)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetAllAuthors;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) if (!r.IsDBNull(1)) list.Add((r.GetInt32(0), r.GetString(1)));
+            return list;
+        }
+
+        /// <summary>Raw ids of the books by the given authors, minus the excluded root categories.</summary>
+        internal List<int> ReadBookIdsByAuthors(List<int> authorIds, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var ids = new List<int>();
+            if (authorIds.Count == 0) return ids;
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBookIdsByAuthors(authorIds.Count, excluded.Count);
+            BindList(cmd, "p", authorIds);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
+        }
+
+        /// <summary>Raw (id, title) of the books titled one of <paramref name="titles"/> (or so plus a
+        /// " (...)" note), minus the excluded root categories.</summary>
+        internal List<(int Id, string Title)> ReadBooksByTitles(List<string> titles, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var list = new List<(int, string)>();
+            if (titles.Count == 0) return list;
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBooksByTitles(titles.Count, excluded.Count);
+            for (int i = 0; i < titles.Count; i++) cmd.Parameters.AddWithValue("@t" + i, titles[i]);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)));
+            return list;
+        }
+
+        /// <summary>Raw print places and dates of the given books (900 ids per statement); books
+        /// with neither are absent.</summary>
+        internal Dictionary<int, BookPublicationRow> ReadBookPublications(List<int> bookIds)
+        {
+            var byId = new Dictionary<int, BookPublicationRow>();
+            using var conn = Open();
+            foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                foreach (bool places in new[] { true, false })
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = places
+                        ? SeforimDbSqlStrings.GetBooksPublicationPlaces(ids.Count)
+                        : SeforimDbSqlStrings.GetBooksPublicationDates(ids.Count);
+                    BindList(cmd, "p", ids);
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        if (r.IsDBNull(1) || string.IsNullOrWhiteSpace(r.GetString(1))) continue;
+                        int id = r.GetInt32(0);
+                        if (!byId.TryGetValue(id, out var row)) byId[id] = row = new BookPublicationRow { Id = id };
+                        (places ? row.Places : row.Dates).Add(r.GetString(1));
+                    }
+                }
+            }
+            return byId;
+        }
+
         /// <summary>Raw id of the first book in stored tree order titled exactly so, minus books under the
         /// excluded root categories; null when none. Needs the companion attached.</summary>
         internal int? ReadCatalogBookIdByExactTitle(string title, IReadOnlyCollection<int> excludedRootCategoryIds)

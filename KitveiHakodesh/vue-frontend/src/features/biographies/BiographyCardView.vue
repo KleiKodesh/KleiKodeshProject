@@ -2,19 +2,38 @@
 /**
  * One biography card: name, era and generation, birth and death, other names and the
  * summary; "show more" reads the rest (places, roles, teachers, students, family, works,
- * sources) from the service. A linked person opens their own card (`openPerson`).
+ * sources) from the service, and the library's books by the person (Core BiographyBookLinks).
+ * A linked person opens their own card (`openPerson`); a book opens in the pane.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconCopy20Regular, IconChevronDown16Regular, IconChevronUp16Regular } from '@iconify-prerendered/vue-fluent'
 import {
-  getBiographyDetails, type BiographyCard, type BiographyDetails, type BiographyLifeEvent, type BiographyPerson,
+  getBiographyDetails, getBiographyBooks, type BiographyCard, type BiographyDetails, type BiographyLifeEvent, type BiographyPerson,
 } from '@/webview-host/biographiesApi'
 import { openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { requestBookTitles, bookTitle } from '@/stores/bookSummaries'
 
 const props = defineProps<{ card: BiographyCard }>()
-const emit = defineEmits<{ openPerson: [person: BiographyPerson] }>()
+const emit = defineEmits<{ openPerson: [id: number] }>()
+const paneNavigation = usePaneNavigation()
+
+/** Books shown before "show all". */
+const BOOKS_SHOWN = 12
+const books = ref<number[]>([])
+const showAllBooks = ref(false)
+const shownBooks = computed(() => (showAllBooks.value ? books.value : books.value.slice(0, BOOKS_SHOWN)))
+
+function toggleAllBooks() {
+  showAllBooks.value = !showAllBooks.value
+  if (showAllBooks.value) void requestBookTitles(books.value)
+}
+
+function openBook(bookId: number) {
+  paneNavigation.openTab({ title: bookTitle(bookId), route: '/book-view', bookId })
+}
 
 const { t } = useI18n()
 const expanded = ref(false)
@@ -66,7 +85,10 @@ async function toggle() {
   if (!expanded.value || details.value || loadingDetails.value) return
   loadingDetails.value = true
   try {
-    details.value = await getBiographyDetails(props.card.id)
+    const [read, bookIds] = await Promise.all([getBiographyDetails(props.card.id), getBiographyBooks(props.card.id)])
+    await requestBookTitles(bookIds.slice(0, BOOKS_SHOWN))
+    details.value = read
+    books.value = bookIds
   } catch (err) {
     console.error('[biographies] details failed:', err)
   } finally {
@@ -124,7 +146,7 @@ async function copyCard() {
           <h4>{{ group.label }}</h4>
           <ul class="people">
             <li v-for="(person, i) in group.people" :key="i">
-              <button v-if="person.ref" type="button" class="link" @click="emit('openPerson', person)">{{ personText(person) }}</button>
+              <button v-if="person.ref" type="button" class="link" @click="emit('openPerson', person.ref)">{{ personText(person) }}</button>
               <span v-else>{{ personText(person) }}</span>
             </li>
           </ul>
@@ -136,6 +158,17 @@ async function copyCard() {
               <span class="work-title">{{ work.title }}</span><template v-if="work.description"> - {{ work.description }}</template>
             </li>
           </ul>
+        </div>
+        <div v-if="books.length" class="bio-section">
+          <h4>{{ t('biographies.booksInLibrary', { count: books.length }) }}</h4>
+          <ul class="people">
+            <li v-for="bookId in shownBooks" :key="bookId">
+              <button type="button" class="link" @click="openBook(bookId)">{{ bookTitle(bookId) }}</button>
+            </li>
+          </ul>
+          <button v-if="books.length > BOOKS_SHOWN" type="button" class="link small" @click="toggleAllBooks">
+            {{ showAllBooks ? t('biographies.showFewerBooks') : t('biographies.showAllBooks', { count: books.length }) }}
+          </button>
         </div>
         <p v-if="details.remember" class="bio-remember">{{ details.remember }}</p>
         <div v-if="details.sources.length" class="bio-section">
@@ -243,6 +276,7 @@ async function copyCard() {
   cursor: pointer;
 }
 .link:hover { text-decoration: underline; }
+.link.small { margin-top: 4px; font-size: 0.9em; }
 .more-toggle {
   display: inline-flex;
   align-items: center;

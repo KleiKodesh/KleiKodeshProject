@@ -81,6 +81,16 @@ namespace KitveiHakodesh.Core.Biographies
         private const string SourcesSql =
             "SELECT c.name, s.title, s.url FROM source s JOIN credit c ON c.id = s.credit WHERE s.entry = @id ORDER BY s.seq";
 
+        private const string NamesOfEntrySql =
+            "SELECT name FROM entry WHERE id = @id UNION ALL SELECT name FROM alias WHERE entry = @id";
+
+        private const string WorkTitlesOfEntrySql = "SELECT title FROM work WHERE entry = @id ORDER BY seq";
+
+        private const string EntriesByNamesHead =
+            "SELECT name, id FROM entry INDEXED BY entry_name WHERE name IN {0} UNION SELECT name, entry FROM alias WHERE name IN {0}";
+
+        private const string EntriesByWorkTitleSql = "SELECT DISTINCT entry FROM work WHERE title = @title";
+
         private const int TeacherKind = 0;
         private const int StudentKind = 1;
 
@@ -251,6 +261,58 @@ namespace KitveiHakodesh.Core.Biographies
                 Url = r.GetString(2),
             }));
             return details;
+        }
+
+        /// <summary>An entry's name and its other names.</summary>
+        public List<string> NamesOf(int id)
+        {
+            using var connection = Open();
+            var names = new List<string>();
+            ReadEach(connection, NamesOfEntrySql, id, r => names.Add(r.GetString(0)));
+            return names;
+        }
+
+        /// <summary>The titles of an entry's works, in its order.</summary>
+        public List<string> WorkTitlesOf(int id)
+        {
+            using var connection = Open();
+            var titles = new List<string>();
+            ReadEach(connection, WorkTitlesOfEntrySql, id, r => titles.Add(r.GetString(0)));
+            return titles;
+        }
+
+        /// <summary>(name, entry id) of the entries whose name or another name is exactly one of
+        /// <paramref name="names"/>; a name several entries share comes once per entry.</summary>
+        public List<(string Name, int Entry)> EntriesByNames(IReadOnlyList<string> names)
+        {
+            var found = new List<(string, int)>();
+            if (names.Count == 0) return found;
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            var list = new StringBuilder("(");
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (i > 0) list.Append(", ");
+                list.Append("@n").Append(i);
+                command.Parameters.AddWithValue("@n" + i, names[i]);
+            }
+            command.CommandText = string.Format(System.Globalization.CultureInfo.InvariantCulture, EntriesByNamesHead, list.Append(')'));
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) found.Add((reader.GetString(0), reader.GetInt32(1)));
+            return found;
+        }
+
+        /// <summary>Ids of the entries listing a work titled exactly <paramref name="title"/>.</summary>
+        public List<int> EntriesByWorkTitle(string title)
+        {
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = EntriesByWorkTitleSql;
+            command.Parameters.AddWithValue("@title", title);
+            var ids = new List<int>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) ids.Add(reader.GetInt32(0));
+            return ids;
         }
 
         private SqliteConnection Open() => SqliteConnectionFactory.OpenCorpusRead(_databasePath);

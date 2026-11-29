@@ -33,5 +33,23 @@
     "version": "Version",
     "notice": "Notice",
     "sources": "The entries were written in brief from these sources, under their licenses"
+  },
+  "booksInLibrary": "Books in the library ({count})",
+  "showAllBooks": "Show all {count} books",
+  "showFewerBooks": "Show fewer books",
+  "tabs": {
+    "people": "People",
+    "books": "Books"
+  },
+  "books": {
+    "searchPlaceholder": "Search a book by title or author...",
+    "count": "{count} books",
+    "noResults": "No books found",
+    "author": "Author",
+    "place": "Printed in",
+    "year": "Printed",
+    "open": "Open book",
+    "aboutAuthor": "About the author",
+    "noAuthorFound": "No biography of the author was found"
   }
 }

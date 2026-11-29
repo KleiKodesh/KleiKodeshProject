@@ -891,6 +891,18 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BiographiesCardsResult { Cards = biographies.Cards(a.Ids) }));
                 }
 
+                case "biographyBooks":
+                {
+                    var a = MsgPack.De<BiographiesDetailsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BibliographyIdsResult { BookIds = biographies.BooksOf(a.Id) }));
+                }
+
+                case "bookBiography":
+                {
+                    var a = MsgPack.De<BiographiesDetailsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BookBiographyResult { Id = biographies.AuthorOf(a.Id) }));
+                }
+
                 case "biographiesDetails":
                 {
                     var a = MsgPack.De<BiographiesDetailsArgs>(req.Args);
@@ -1145,6 +1157,19 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<BookIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new BookSummariesResult { Rows = seforim.GetBookSummaries(a.BookIds) }));
+                }
+
+                // The bibliography: a thin ranked id list, then print places / dates per shown row.
+                case "searchBibliography":
+                {
+                    var a = MsgPack.De<BibliographySearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BibliographyIdsResult { BookIds = seforim.SearchBibliography(a.Query) }));
+                }
+
+                case "getBookPublications":
+                {
+                    var a = MsgPack.De<BookIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BookPublicationsResult { Rows = seforim.GetBookPublications(a.BookIds) }));
                 }
 
                 case "findCatalogBooks":

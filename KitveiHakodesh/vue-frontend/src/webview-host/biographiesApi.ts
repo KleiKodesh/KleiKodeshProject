@@ -97,3 +97,31 @@ export async function getBiographyCards(ids: number[]): Promise<BiographyCard[]>
 export async function getBiographyDetails(id: number): Promise<BiographyDetails | null> {
   return (await serviceCall<{ details: BiographyDetails | null }>('biographiesDetails', { id })).details
 }
+
+// ── Bibliography (the library's books, seforim.db) and the links to the biographies ──
+
+/** Where and when a book was printed, each as the library lists it. */
+export interface BookPublication {
+  id: number
+  places: string[]
+  dates: string[]
+}
+
+/** Ids of the books whose title or an author contains the query, best first; all books by title when empty. */
+export async function searchBibliography(query: string): Promise<number[]> {
+  return (await serviceCall<{ bookIds: number[] }>('searchBibliography', { query })).bookIds
+}
+
+export async function getBookPublications(bookIds: number[]): Promise<BookPublication[]> {
+  return (await serviceCall<{ rows: BookPublication[] }>('getBookPublications', { bookIds })).rows
+}
+
+/** The library's books by the person: by author first, then by work title. */
+export async function getBiographyBooks(id: number): Promise<number[]> {
+  return (await serviceCall<{ bookIds: number[] }>('biographyBooks', { id })).bookIds
+}
+
+/** The biography of the book's author, when found for sure. */
+export async function getBookBiography(bookId: number): Promise<number | null> {
+  return (await serviceCall<{ id: number | null }>('bookBiography', { id: bookId })).id ?? null
+}

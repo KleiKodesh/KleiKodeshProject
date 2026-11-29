@@ -497,6 +497,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Authors { get; set; } = "";
     }
 
+    /// <summary>Where and when a book was printed (book_pub_place / book_pub_date), each as listed.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class BookPublicationRow
+    {
+        public int Id { get; set; }
+        public List<string> Places { get; set; } = new();
+        public List<string> Dates { get; set; } = new();
+    }
+
     /// <summary>A catalog book found by title: its id and title.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class CatalogBookRow

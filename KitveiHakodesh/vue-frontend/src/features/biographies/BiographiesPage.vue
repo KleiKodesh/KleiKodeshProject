@@ -1,7 +1,12 @@
 <script setup lang="ts">
 /**
- * Biographies widget ("Toldot Gedolei Yisrael", Biographies.db): search by name or another
- * name, filter by era, read the cards. The list is windowed (useBiographyCards).
+ * Biographies widget, two tabs:
+ * - People ("Toldot Gedolei Yisrael", Biographies.db): search by name or another name, filter
+ *   by era, read the cards (useBiographyCards).
+ * - Books (the bibliography of the library, seforim.db): search by title or author, with where
+ *   and when each was printed (useBibliographyList).
+ * The two link up: a person's card lists their books in the library, a book opens its author's
+ * card (Core BiographyBookLinks). Both lists are windowed.
  *
  * LICENSE: the biographies are by abaye, AGPL-3.0 with an attribution term - the credit
  * line (`info.attribution`) must stay visible under the list, and the sources' credits are
@@ -17,34 +22,60 @@ import FilterPills, { type FilterPillItem } from '@/components/FilterPills.vue'
 import DetailsDialog, { type DetailsSection } from '@/components/DetailsDialog.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import BiographyCardView from './BiographyCardView.vue'
+import BookCardView from './BookCardView.vue'
 import { useBiographyCards } from './useBiographyCards'
+import { useBibliographyList } from './useBibliographyList'
 import {
-  getBiographiesInfo, getBiographyCards, type BiographiesInfo, type BiographyCard, type BiographyPerson,
+  getBiographiesInfo, getBiographyCards, type BiographiesInfo, type BiographyCard,
 } from '@/webview-host/biographiesApi'
 
 const { t } = useI18n()
 
 const info = shallowRef<BiographiesInfo | null>(null)
 const infoFailed = ref(false)
+type BiographiesTab = 'people' | 'books'
+const tab = ref<BiographiesTab>('people')
 const query = ref('')
-const selectedEras = ref<string[]>([])
-const eraId = computed(() => (selectedEras.value.length ? Number(selectedEras.value[selectedEras.value.length - 1]) : null))
+const booksQuery = ref('')
+/** The search box edits the open tab's own query. */
+const searchText = computed({
+  get: () => (tab.value === 'people' ? query.value : booksQuery.value),
+  set: (value: string) => {
+    if (tab.value === 'people') query.value = value
+    else booksQuery.value = value
+    openedCard.value = null
+  },
+})
+const books = useBibliographyList(booksQuery)
+
+/** The books pill's key in the filter row; every other key is an era id. */
+const BOOKS_PILL = 'books'
+const selectedPills = ref<string[]>([])
+const eraId = computed(() => {
+  const key = selectedPills.value[0]
+  return key && key !== BOOKS_PILL ? Number(key) : null
+})
 const list = useBiographyCards(query, eraId)
 
-const eraPills = computed<FilterPillItem[]>(() =>
-  (info.value?.eras ?? []).map((era) => ({ key: String(era.id), label: era.label, title: `${era.count}` })))
+/** One row: "all", the eras, then the books (the library's bibliography). */
+const filterPills = computed<FilterPillItem[]>(() => [
+  ...(info.value?.eras ?? []).map((era) => ({ key: String(era.id), label: era.label, title: `${era.count}` })),
+  { key: BOOKS_PILL, label: t('biographies.tabs.books') },
+])
 
-/** One era at a time: a new pick replaces the old one. */
-function onErasChanged(keys: string[]) {
-  selectedEras.value = keys.length > 1 ? [keys[keys.length - 1]!] : keys
+/** One pill at a time: a new pick replaces the old one. The books pill shows the books;
+ *  "all" or an era shows the people. */
+function onPillsChanged(keys: string[]) {
+  const picked = keys.length ? keys[keys.length - 1]! : null
+  selectedPills.value = picked ? [picked] : []
+  tab.value = picked === BOOKS_PILL ? 'books' : 'people'
 }
 
-// A linked teacher, student or relative opens on its own, with a way back to the list.
+// A linked teacher, student or relative, or a book's author, opens on its own, with a way back to the list.
 const openedCard = shallowRef<BiographyCard | null>(null)
-async function openPerson(person: BiographyPerson) {
-  if (!person.ref) return
+async function openPerson(id: number) {
   try {
-    openedCard.value = (await getBiographyCards([person.ref]))[0] ?? null
+    openedCard.value = (await getBiographyCards([id]))[0] ?? null
   } catch (err) {
     console.error('[biographies] open person failed:', err)
   }
@@ -93,11 +124,10 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
       <TopSearchBar>
         <template #left><IconSearch20Regular class="search-icon" /></template>
         <input
-          v-model="query"
+          v-model="searchText"
           type="search"
           class="search-input"
-          :placeholder="t('biographies.searchPlaceholder')"
-          @input="openedCard = null"
+          :placeholder="tab === 'people' ? t('biographies.searchPlaceholder') : t('biographies.books.searchPlaceholder')"
         />
       </TopSearchBar>
     </template>
@@ -105,8 +135,8 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
     <div v-if="unavailable" class="state">{{ t('biographies.unavailable') }}</div>
 
     <template v-else>
-      <div v-if="eraPills.length && !openedCard" class="bio-filters">
-        <FilterPills :model-value="selectedEras" :items="eraPills" :all-label="t('biographies.allEras')" @update:model-value="onErasChanged" />
+      <div v-if="info?.eras.length && !openedCard" class="bio-filters">
+        <FilterPills :model-value="selectedPills" :items="filterPills" :all-label="t('biographies.allEras')" @update:model-value="onPillsChanged" />
       </div>
 
       <div v-if="openedCard" class="bio-opened">
@@ -115,6 +145,32 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
         </button>
         <BiographyCardView :key="openedCard.id" :card="openedCard" @open-person="openPerson" />
       </div>
+
+      <template v-else-if="tab === 'books'">
+        <div class="bio-count">{{ t('biographies.books.count', { count: books.count.value }) }}</div>
+        <div class="bio-list">
+          <LoadingAnimation v-if="books.searching.value && !books.count.value" />
+          <div v-else-if="books.failed.value" class="state">{{ t('biographies.searchFailed') }}</div>
+          <div v-else-if="!books.count.value" class="state">{{ t('biographies.books.noResults') }}</div>
+          <WindowedScroller
+            v-else
+            :key="books.generation.value"
+            :count="books.count.value"
+            :ensure-rows="books.ensureRows"
+            thin
+          >
+            <template #row="{ index }">
+              <BookCardView
+                v-if="books.idAt(index) !== undefined"
+                :key="books.idAt(index)"
+                :book-id="books.idAt(index)!"
+                :publication="books.publicationOf(books.idAt(index)!)"
+                @open-person="openPerson"
+              />
+            </template>
+          </WindowedScroller>
+        </div>
+      </template>
 
       <template v-else>
         <div class="bio-count">{{ t('biographies.count', { count: list.count.value }) }}</div>

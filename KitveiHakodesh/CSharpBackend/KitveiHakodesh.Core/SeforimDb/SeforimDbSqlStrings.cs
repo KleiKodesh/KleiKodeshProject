@@ -862,6 +862,56 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE (categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category)) AND title = @title
             ORDER BY orderIndex, id LIMIT 1";
 
+        // ── Bibliography (SeforimDbBibliography.cs) ──
+
+        /// <summary>
+        /// Ids of the books whose title or an author's name contains @query (instr: exact; an empty
+        /// @query matches every book), minus the hidden root categories (@h0..). Best first: title
+        /// equal, title starts with, title contains, then an author only; ties by title.
+        /// </summary>
+        public static string SearchBibliographyBookIds(int excludedCount) => $@"
+            SELECT b.id
+            FROM book b
+            WHERE (@query = '' OR instr(b.title, @query) > 0
+                   OR EXISTS (SELECT 1 FROM book_author ba JOIN author a ON a.id = ba.authorId
+                              WHERE ba.bookId = b.id AND instr(a.name, @query) > 0)){ExcludedCategorySubtrees(excludedCount)}
+            ORDER BY CASE WHEN @query = '' OR b.title = @query THEN 0
+                          WHEN substr(b.title, 1, length(@query)) = @query THEN 1
+                          WHEN instr(b.title, @query) > 0 THEN 2 ELSE 3 END,
+                     b.title, b.id";
+
+        /// <summary>(bookId, place) of the given books (@p0..), in row order.</summary>
+        public static string GetBooksPublicationPlaces(int count) => $@"
+            SELECT bp.bookId, p.name FROM book_pub_place bp JOIN pub_place p ON p.id = bp.pubPlaceId
+            WHERE bp.bookId IN ({InPlaceholders("p", count)}) ORDER BY bp.bookId, bp.rowid";
+
+        /// <summary>(bookId, date) of the given books (@p0..). pub_date's value column is `date`.</summary>
+        public static string GetBooksPublicationDates(int count) => $@"
+            SELECT bd.bookId, d.date FROM book_pub_date bd JOIN pub_date d ON d.id = bd.pubDateId
+            WHERE bd.bookId IN ({InPlaceholders("p", count)}) ORDER BY bd.bookId, bd.rowid";
+
+        /// <summary>Every author row (id, name): about a thousand short names, read per link lookup.</summary>
+        public const string GetAllAuthors = "SELECT id, name FROM author";
+
+        /// <summary>Ids of the books by the given authors (@p0..), minus the hidden root categories (@h0..).</summary>
+        public static string GetBookIdsByAuthors(int count, int excludedCount) => $@"
+            SELECT DISTINCT b.id FROM book b JOIN book_author ba ON ba.bookId = b.id
+            WHERE ba.authorId IN ({InPlaceholders("p", count)}){ExcludedCategorySubtrees(excludedCount)}
+            ORDER BY b.title, b.id";
+
+        /// <summary>(id, title) of the books titled exactly one of @t0.., or so with a " (...)" edition
+        /// note after it, minus the hidden root categories (@h0..).</summary>
+        public static string GetBooksByTitles(int count, int excludedCount)
+        {
+            var terms = new System.Text.StringBuilder();
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0) terms.Append(" OR ");
+                terms.Append($"b.title = @t{i} OR b.title LIKE @t{i} || ' (%'");
+            }
+            return $@"SELECT b.id, b.title FROM book b WHERE ({terms}){ExcludedCategorySubtrees(excludedCount)} ORDER BY b.title, b.id";
+        }
+
         // ── Catalog books by title / the catalog tree (SeforimDbCatalogBookFind.cs, SeforimDbCatalogTree.cs) ──
 
         /// <summary>" AND ..." leaving out every book under the given (hidden) root categories, bound
