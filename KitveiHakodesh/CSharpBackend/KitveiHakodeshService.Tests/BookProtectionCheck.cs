@@ -54,19 +54,21 @@ internal static class BookProtectionCheck
 
     private static void NoTables(string dir)
     {
-        var books = new SeforimDbQueries(CreateDb(dir, "schema6", _ => { })).GetAllBooks();
-        Check(books.Count == 3 && books.All(b => b.Protection == null && b.PublisherBanner == null), "schema 6: every book unprotected, no banner");
+        var db = new SeforimDbQueries(CreateDb(dir, "schema6", _ => { }));
+        var books = new[] { 1, 2, 3 }.Select(db.GetBookById).ToList();
+        Check(books.All(b => b != null && b.Protection == null && b.PublisherBanner == null), "schema 6: every book unprotected, no banner");
     }
 
     private static void WithTables(string dir)
     {
-        var books = new SeforimDbQueries(CreateDb(dir, "schema7", c => Exec(c, @"
+        var db = new SeforimDbQueries(CreateDb(dir, "schema7", c => Exec(c, @"
             CREATE TABLE book_protection (bookId INTEGER PRIMARY KEY, level INTEGER NOT NULL);
             CREATE TABLE banner (id INTEGER PRIMARY KEY, text TEXT NOT NULL);
             CREATE TABLE book_banner (bookId INTEGER PRIMARY KEY, bannerId INTEGER NOT NULL);
             INSERT INTO book_protection VALUES (1, 0), (2, 1), (3, 5);
             INSERT INTO banner VALUES (1, 'By [the publisher](https://x.org/?b={title}) - {title}');
-            INSERT INTO book_banner VALUES (2, 1);"))).GetAllBooks().ToDictionary(b => b.Id);
+            INSERT INTO book_banner VALUES (2, 1);")));
+        var books = new[] { 1, 2, 3 }.ToDictionary(id => id, id => db.GetBookById(id)!);
         Check(books[1].Protection == null, "level 0 row: unprotected");
         Check(books[2].Protection?.Level == 1, "level 1 row");
         Check(books[3].Protection?.Level == 2 && books[3].Protection!.MaxPrintLines == 40, "level 5 row: treated as 2");
@@ -79,7 +81,7 @@ internal static class BookProtectionCheck
         string wire = MessagePack.MessagePackSerializer.ConvertToJson(MessagePack.MessagePackSerializer.Serialize(books[2], options));
         Check(wire.Contains("\"Protection\":{\"Level\":1,\"AllowsEditableExport\":false", StringComparison.Ordinal)
             && wire.Contains("\"MaxCopyLines\":40", StringComparison.Ordinal)
-            && wire.Contains("\"PublisherBanner\":\"By [the publisher]", StringComparison.Ordinal), "wire: protection + publisherBanner on the catalog row");
+            && wire.Contains("\"PublisherBanner\":\"By [the publisher]", StringComparison.Ordinal), "wire: protection + publisherBanner on the book info");
     }
 
     private static string CreateDb(string dir, string name, Action<SqliteConnection> fill)
@@ -89,11 +91,15 @@ internal static class BookProtectionCheck
         c.Open();
         Exec(c, @"
             CREATE TABLE category (id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT, level INTEGER, orderIndex INTEGER);
-            CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, hasTeamim INTEGER);
+            CREATE TABLE book (id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, orderIndex INTEGER, hasTeamim INTEGER,
+                totalLines INTEGER, hasTargumConnection INTEGER, hasReferenceConnection INTEGER, hasSourceConnection INTEGER,
+                hasCommentaryConnection INTEGER, hasOtherConnection INTEGER);
+            CREATE TABLE category_closure (ancestorId INTEGER, descendantId INTEGER);
+            INSERT INTO category_closure VALUES (1, 1);
             CREATE TABLE author (id INTEGER PRIMARY KEY, name TEXT);
             CREATE TABLE book_author (bookId INTEGER, authorId INTEGER);
             INSERT INTO category VALUES (1, NULL, 'root', 0, 0);
-            INSERT INTO book VALUES (1, 1, 'first', 1, 0), (2, 1, 'second book', 2, 0), (3, 1, 'third', 3, 0);");
+            INSERT INTO book (id, categoryId, title, orderIndex, hasTeamim) VALUES (1, 1, 'first', 1, 0), (2, 1, 'second book', 2, 0), (3, 1, 'third', 3, 0);");
         fill(c);
         return path;
     }

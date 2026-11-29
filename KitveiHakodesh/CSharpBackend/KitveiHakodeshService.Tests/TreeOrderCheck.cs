@@ -84,12 +84,7 @@ public static class TreeOrderCheck
 
     public static int Dump(string dbPath, string outPath)
     {
-        using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath, Mode = SqliteOpenMode.ReadOnly,
-        }.ConnectionString);
-        conn.Open();
-        var order = SeforimDbBookTreeOrder.Load(conn);
+        var order = TestCatalog.TreeOrderOf(new SeforimDbQueries(dbPath));
         using var w = new StreamWriter(outPath);
         foreach (var kv in order.OrderBy(kv => kv.Value))
             w.WriteLine($"{kv.Key}\t{kv.Value}");
