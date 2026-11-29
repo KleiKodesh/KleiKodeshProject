@@ -9,11 +9,19 @@
  *   --page-gutter       the content's side gutter (lists, grids, empty states)
  * The bar slot holds the page's TopSearchBar (or a bar built on it); the default slot is
  * the content, which keeps its own element (refs, scrolling) and takes the rest of the height.
+ *
+ * A click anywhere in the page focuses its search field (useFocusSearchOnClick), so the
+ * page's keyboard navigation works after a click.
  */
+import { ref } from 'vue'
+import { useFocusSearchOnClick } from '@/composables/useFocusSearchOnClick'
+
+const rootEl = ref<HTMLElement | null>(null)
+useFocusSearchOnClick(rootEl)
 </script>
 
 <template>
-  <div class="search-page-layout">
+  <div ref="rootEl" class="search-page-layout">
     <slot name="bar" />
     <slot />
   </div>

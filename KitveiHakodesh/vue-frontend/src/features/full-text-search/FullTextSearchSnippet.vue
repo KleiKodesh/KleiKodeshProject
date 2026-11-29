@@ -259,7 +259,9 @@ useHostResizeObserver(el, () => {
   text-align-last: right;
   user-select: text;
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  /* --snippet-lines: the side panel shows 3 (AppNavSidePanel). The centring below measures
+     the clamped box, so it follows whatever this is. */
+  -webkit-line-clamp: var(--snippet-lines, 4);
   -webkit-box-orient: vertical;
   overflow: hidden;
 }

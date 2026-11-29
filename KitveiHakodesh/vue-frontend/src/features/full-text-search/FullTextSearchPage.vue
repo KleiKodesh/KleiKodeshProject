@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useFocusSearchOnClick } from '@/composables/useFocusSearchOnClick'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { ref, computed, inject, watch, onMounted, onBeforeUnmount, onScopeDispose, nextTick } from 'vue'
@@ -43,7 +45,10 @@ const tabId = paneNavigation.activeTabId
 // so the mirror always holds the latest position; boot prefers it over the IDB value.
 const scrollMirrorKey = `search.scroll:${tabId}`
 
-const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
+// In the rail's side panel the results start smaller: a narrow companion column beside the
+// book. Still the reader's to change (Ctrl+wheel / Ctrl+±).
+const SIDE_PANEL_RESULTS_ZOOM = 85
+const zoom = ref<number>(useIsInNavSidePanel() ? SIDE_PANEL_RESULTS_ZOOM : ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/search')
 useZoomHandler({ zoom, enabled: isSearchActive })
 
@@ -124,6 +129,13 @@ const {
 )
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
+// A click anywhere in the page focuses the search field (silently: no recents popup), so the
+// results' keyboard navigation works after a click - in a tab and in the rail's side panel.
+const layoutRef = ref<{ $el: HTMLElement } | null>(null)
+useFocusSearchOnClick(
+  computed(() => layoutRef.value?.$el ?? null),
+  () => searchBarRef.value?.focus({ silent: true }),
+)
 const filterPanelRef = ref<HTMLElement | null>(null)
 const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null>(null)
 // The saved position is the row the results scroller is CREATED at (a windowed scroller
@@ -500,6 +512,7 @@ onBeforeUnmount(() => {
 
 <template>
   <FullTextSearchLayout
+    ref="layoutRef"
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
     :is-filter-open="isFilterOpen"

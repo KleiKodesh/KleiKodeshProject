@@ -154,6 +154,8 @@ function onSashDoubleClick() {
   --bg-primary: var(--bg-secondary);
   /* Compact pages (usePageDensity): the shared spacing tokens, tightened. */
   --page-gutter: 6px;
+  /* Search result snippets: 3 lines instead of 4 (FullTextSearchSnippet). */
+  --snippet-lines: 3;
   /* Level with the rail's first button beside it (32px, 2px from the top, AppNavSidebar):
      the 28px search pill sits centred on it. */
   --page-bar-padding: 4px 6px 6px;
