@@ -2,10 +2,10 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { IconArrowCounterclockwise20Regular } from '@iconify-prerendered/vue-fluent'
 import MessageBanner from './MessageBanner.vue'
-import TopSearchBar from './TopSearchBar.vue'
+import SidePanelSearchBar from './SidePanelSearchBar.vue'
 
 /**
- * The table-of-contents panel's frame: the app's search bar (TopSearchBar, compact) on top, the
+ * The table-of-contents panel's frame: the side panels' search bar (SidePanelSearchBar) on top, the
  * tree(s) in the default slot under it (type="search": its own clear X), and the loading / error states. The book view's TOC and
  * the FastDocView outline both use it, so they look the same by construction. `query` is the
  * search box's model; arrow keys / Tab in the box ask the page to focus the list (`focusList`).
@@ -36,7 +36,7 @@ watch(
       <MessageBanner :message="error" :dismissible="false" />
     </div>
     <template v-else>
-      <TopSearchBar compact class="toc-search">
+      <SidePanelSearchBar class="toc-search">
         <input
           ref="searchRef"
           v-model="query"
@@ -61,7 +61,7 @@ watch(
             <IconArrowCounterclockwise20Regular />
           </button>
         </template>
-      </TopSearchBar>
+      </SidePanelSearchBar>
       <slot />
     </template>
   </div>

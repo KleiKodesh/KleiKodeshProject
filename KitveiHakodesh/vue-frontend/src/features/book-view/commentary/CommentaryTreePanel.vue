@@ -376,7 +376,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
 
 .panel-search {
   flex-shrink: 0;
-  /* On top, like the app's search bar (TopSearchBar compact); not that component because
+  /* On top, like the side panels' search bar (SidePanelSearchBar); not that component because
      the token pills wrap the box onto more lines. */
   order: -1;
   padding: 6px 8px;
@@ -390,7 +390,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
   flex-wrap: wrap;
   gap: 4px;
   padding: 3px 8px;
-  /* TopSearchBar's look: button-hover fill, no outline. */
+  /* SidePanelSearchBar's look: button-hover fill, no outline. */
   border-radius: 8px;
   background: var(--hover-bg);
   border: 1px solid transparent;

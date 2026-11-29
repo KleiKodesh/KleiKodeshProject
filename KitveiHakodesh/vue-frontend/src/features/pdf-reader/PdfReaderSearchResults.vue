@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
-import TopSearchBar from '@/components/TopSearchBar.vue'
+import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import type { PdfSearchHit, PdfSearchSnippet } from './usePdfSearchResults'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
@@ -97,7 +97,7 @@ watch(currentKey, (key) => {
 
 <template>
   <div class="pdf-search-results">
-    <TopSearchBar compact>
+    <SidePanelSearchBar>
       <input
         type="search"
         class="search-field"
@@ -109,7 +109,7 @@ watch(currentKey, (key) => {
         @keydown="onBoxKeydown"
         @keydown.esc.stop
       />
-    </TopSearchBar>
+    </SidePanelSearchBar>
     <div v-if="!hasQuery" class="empty">{{ $t('pdfReader.panel.searchHint') }}</div>
     <template v-else>
       <div class="summary" aria-live="polite">
