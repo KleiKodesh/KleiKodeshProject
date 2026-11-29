@@ -605,6 +605,47 @@ public sealed class BoolResult
     public bool Value { get; set; }
 }
 
+// ── Biographies (Biographies.db) ─────────────────────────────────
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesSearchArgs
+{
+    public string? Query { get; set; }
+    /// <summary>Keep one era; null for all.</summary>
+    public int? EraId { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesIdsResult
+{
+    public List<int> Ids { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesCardsArgs
+{
+    public List<int>? Ids { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesCardsResult
+{
+    public List<global::KitveiHakodesh.Core.Biographies.BiographyCard> Cards { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesDetailsArgs
+{
+    public int Id { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BiographiesDetailsResult
+{
+    /// <summary>Null when there is no such entry.</summary>
+    public global::KitveiHakodesh.Core.Biographies.BiographyDetails? Details { get; set; }
+}
+
 // ── Dictionary (Dictionary.db) ──────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

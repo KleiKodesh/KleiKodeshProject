@@ -25,6 +25,7 @@ public sealed class Dispatcher(
     LocalFileIndexService locator,
     HebrewBooksService hebrewBooks,
     DictionaryService dictionary,
+    KitveiHakodeshService.Biographies.BiographiesService biographies,
     SeforimDbService seforim,
     FullTextSearchService fts,
     CatalogTocSearchService catalogToc,
@@ -872,6 +873,28 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<BoolArg>(req.Args);
                     AppSettingsRegistry.SetTurnOffLibraryUpdates(a.Value);
                     return RpcResponse.Ok(MsgPack.Ser(new BoolResult { Value = AppSettingsRegistry.GetTurnOffLibraryUpdates() }));
+                }
+
+                // ── Biographies (Biographies.db) ─────────────────
+                case "biographiesInfo":
+                    return RpcResponse.Ok(MsgPack.Ser(biographies.Info()));
+
+                case "biographiesSearch":
+                {
+                    var a = MsgPack.De<BiographiesSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BiographiesIdsResult { Ids = biographies.Search(a.Query, a.EraId) }));
+                }
+
+                case "biographiesCards":
+                {
+                    var a = MsgPack.De<BiographiesCardsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BiographiesCardsResult { Cards = biographies.Cards(a.Ids) }));
+                }
+
+                case "biographiesDetails":
+                {
+                    var a = MsgPack.De<BiographiesDetailsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new BiographiesDetailsResult { Details = biographies.Details(a.Id) }));
                 }
 
                 // ── Dictionary (Dictionary.db) ──────────────────

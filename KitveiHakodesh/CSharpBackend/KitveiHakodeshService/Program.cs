@@ -76,6 +76,7 @@ internal static partial class Program
         builder.Services.AddSingleton<LocalFileIndexService>();
         builder.Services.AddSingleton<HebrewBooksService>();
         builder.Services.AddSingleton<DictionaryService>();
+        builder.Services.AddSingleton<KitveiHakodeshService.Biographies.BiographiesService>();
         builder.Services.AddSingleton<SeforimDbService>();
         builder.Services.AddSingleton<SearchExpansionService>();
         builder.Services.AddSingleton<FullTextSearchService>();

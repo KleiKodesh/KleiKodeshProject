@@ -168,6 +168,10 @@ def fill(db, bundle):
         )
 
     entries = bundle["entries"]
+    # Search normalizes only the query's geresh / gershayim to ASCII ' and " (BiographiesDbQueries).
+    hebrew_marks = [n for e in entries for n in [e["name"], *e.get("known_as", [])] if "׳" in n or "״" in n]
+    if hebrew_marks:
+        raise SystemExit(f"Names with Hebrew geresh / gershayim; search expects ASCII: {hebrew_marks[:5]}")
     entry_ids = {e["id"]: i for i, e in enumerate(entries, 1)}
     lookup = Lookups()
     rows = {t: [] for t in ("entry", "alias", "entry_region", "entry_role", "link", "work", "source")}

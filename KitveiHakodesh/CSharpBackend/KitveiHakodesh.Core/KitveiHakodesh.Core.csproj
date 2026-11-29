@@ -78,6 +78,15 @@
     </Content>
   </ItemGroup>
 
+  <!-- The biographies ("Toldot Gedolei Yisrael" by abaye, AGPL-3.0 + attribution term). Flows into every
+       referencing project's output as Biographies\Biographies.db, its license files beside it.
+       Built by Biographies\build_biographies_db.py from the data repo's release. -->
+  <ItemGroup>
+    <Content Include="Biographies\Biographies.db;Biographies\LICENSE;Biographies\NOTICE;Biographies\CREDITS.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <!-- The HebrewBooks catalog. Flows into every referencing project's output as HebrewBooks\HebrewBooksCatalog.db. -->
   <ItemGroup>
     <Content Include="HebrewBooks\HebrewBooksCatalog.db">
