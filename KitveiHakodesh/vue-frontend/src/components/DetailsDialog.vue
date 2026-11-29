@@ -1,8 +1,12 @@
 <script setup lang="ts">
 /**
- * "Details" dialog: a real modal listing labelled facts about whatever is open (a book, a
- * Word document, a PDF). It knows nothing about any of them: each viewer hands it the rows,
- * already labelled and formatted. Drawn in the window it was opened from (hostWindow.ts).
+ * The app's info dialog: a real modal listing labelled facts in sections - details of whatever
+ * is open (a book, a Word document, a PDF), sources and rights of a data set, and the like. It
+ * knows nothing about any of them: each caller hands it the rows, already labelled and formatted.
+ * Drawn in the window it was opened from (hostWindow.ts). Use it for any new info dialog.
+ *
+ * Its size is its own: compact width, and at most MAX_HEIGHT tall however much it lists; the
+ * header stays put and only the body scrolls. On a small window it shrinks to the window.
  *
  * Close with the X button, Escape, Enter or a click on the backdrop (`close` event).
  */
@@ -67,6 +71,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
             <IconDismiss20Regular />
           </button>
         </div>
+        <div class="details-body">
         <div v-if="loading" class="details-message">{{ t('components.loading') }}</div>
         <div v-else-if="message" class="details-message">{{ message }}</div>
         <section
@@ -103,6 +108,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
             </template>
           </dl>
         </section>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -128,14 +134,22 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
      margins down to the window's edges rather than cutting anything off. */
   width: 380px;
   max-width: 100vw;
-  max-height: 100vh;
+  /* MAX_HEIGHT: a long list scrolls inside instead of the dialog growing to the window's height. */
+  max-height: min(480px, 100vh);
   box-sizing: border-box;
   min-width: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: start;
+}
+.details-body {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 /* The app sets user-select: none on every element (main.css): everything here can be selected and copied. */
 .details-dialog,
