@@ -311,8 +311,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(WindowsReminders.Delete(MsgPack.De<StringArg>(req.Args).Value ?? "")));
 
                 // Daily-learning log: a sorted CSV in a folder the user picks (Core DailyLearningLog).
-                case "dailyLearningDay":
-                    return RpcResponse.Ok(MsgPack.Ser(DailyLearningLog.Day(MsgPack.De<DailyLearningLogArgs>(req.Args).Date)));
+                case "dailyLearningDays":
+                    return RpcResponse.Ok(MsgPack.Ser(DailyLearningLog.Days(MsgPack.De<DailyLearningLogArgs>(req.Args).Dates ?? [])));
                 case "dailyLearningMark":
                 {
                     var a = MsgPack.De<DailyLearningLogArgs>(req.Args);
@@ -983,18 +983,7 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.Queries.GetAltTocForBook(a.BookId))));
                 }
 
-                case "getTocEntryByTextPrefix":
-                {
-                    var a = MsgPack.De<TocPrefixArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new TocPrefixResult { Rows = seforim.Queries.GetTocEntryByTextPrefix(a.BookId, a.Pattern) }));
-                }
-
                 // ── Seforim DB — commentary/links ──────────────────────────────
-                case "getCommentaryLinksForSourceLineRange":
-                {
-                    var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CommentaryLinksResult { Rows = seforim.Queries.GetCommentaryLinksForSourceLineRange(a.LineIds) }));
-                }
                 // The commentary panel's text batch plus the user's notes and highlights on it (Core).
                 case "getCommentaryLineContents":
                 {
@@ -1172,12 +1161,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
-                case "getBookIdsForLines":
-                {
-                    var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineBooksResult { Rows = seforim.Queries.GetBookIdsForLines(a.LineIds) }));
-                }
-
                 case "getLineIndexFromLineId":
                 {
                     var a = MsgPack.De<LineIdArgs>(req.Args);
@@ -1185,12 +1168,6 @@ public sealed class Dispatcher(
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
-                case "getBookIdsByTitlePattern":
-                {
-                    var a = MsgPack.De<TitlePatternArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.Queries.GetBookIdsByTitlePattern(a.Pattern) }));
-                }
-
                 // Library books by name (daily-learning cycles): per group, the first found; 0 = none.
                 // Daily-learning cards: each card's book and place, all cards in one call (Core).
                 case "resolveDailyLearning":
@@ -1206,18 +1183,6 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FindBooksByNameArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new FindBooksByNameResult { BookIds = seforim.Queries.FindBooksByName(a.Groups) }));
-                }
-
-                case "getBookIdByExactTitle":
-                {
-                    var a = MsgPack.De<ExactTitleArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.Queries.GetBookIdByExactTitle(a.Title) }));
-                }
-
-                case "getLineByBookAndLineIndex":
-                {
-                    var a = MsgPack.De<LineByIndexArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new RawLinesResult { Rows = seforim.Queries.GetLineByBookAndLineIndex(a.BookId, a.LineIndex) }));
                 }
 
                 // Many lines by (bookId, lineIndex) in one call; rows in no particular order.

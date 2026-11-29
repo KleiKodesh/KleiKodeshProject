@@ -197,11 +197,7 @@ public sealed class AltTocForBookResult
 
 
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TocPrefixArgs { public int BookId { get; set; } public string Pattern { get; set; } = ""; }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TocPrefixResult { public List<TocPrefixRow> Rows { get; set; } = new(); }
 
 // ── Commentary / links ────────────────────────────────────────────────────────
 
@@ -210,8 +206,6 @@ public sealed class LineIdsArgs { public List<int> LineIds { get; set; } = new()
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookIdArgs { public int BookId { get; set; } }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class CommentaryLinksResult { public List<CommentaryLinkRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineContentsResult { public List<LineContentRow> Rows { get; set; } = new(); }
@@ -269,8 +263,6 @@ public sealed class TocSectionResult { public List<TocSectionRow> Rows { get; se
 
 // ── TOC paths & line→book/index helpers ────────────────────────────────────────
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineBooksResult { public List<LineBookRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookIdsArgs { public List<int> BookIds { get; set; } = new(); }
@@ -353,19 +345,11 @@ public sealed class LineIndexResult { public List<LineIndexRow> Rows { get; set;
 
 // ── Dictionary sources in the seforim DB ───────────────────────────────────────
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TitlePatternArgs { public string Pattern { get; set; } = ""; }
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ExactTitleArgs { public string Title { get; set; } = ""; }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BookIdsResult { public List<BookIdRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineByIndexArgs { public int BookId { get; set; } public int LineIndex { get; set; } }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class RawLinesResult { public List<RawLineRow> Rows { get; set; } = new(); }
 
 // ── Error-report provenance ───────────────────────────────────────────────────
 // What a "report a mistake" stamps itself with: which corpus and which library build

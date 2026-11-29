@@ -442,44 +442,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        public List<TocPrefixRow> GetTocEntryByTextPrefix(int bookId, string pattern)
-        {
-            var list = new List<TocPrefixRow>();
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetTocEntryByTextPrefix;
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue("@pattern", pattern);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                list.Add(new TocPrefixRow { Id = r.GetInt32(0), LineIndex = r.IsDBNull(1) ? null : r.GetInt32(1) });
-            return list;
-        }
-
         // ── Commentary / links ──────────────────────────────────────────────────────
-
-        public List<CommentaryLinkRow> GetCommentaryLinksForSourceLineRange(List<int> lineIds)
-        {
-            var list = new List<CommentaryLinkRow>();
-            if (lineIds is null || lineIds.Count == 0) return list;
-            using var conn = Open();
-            var schema = SchemaOf(conn);
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinksForSourceLineRange(schema, lineIds.Count, schema.LinkHasTargetLineIndex);
-            BindList(cmd, "p", lineIds);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                list.Add(new CommentaryLinkRow
-                {
-                    TargetBookId = r.IsDBNull(0) ? 0 : r.GetInt32(0),
-                    TargetLineId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                    ConnectionTypeId = r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                    LineIndex = r.IsDBNull(3) ? 0 : r.GetInt32(3),
-                });
-            }
-            return list;
-        }
 
         /// <summary>The commentary links of a range of lines, de-duplicated and grouped per (target
         /// book, connection type), together with the links pointing AT the lines and the catalogue's
@@ -1583,20 +1546,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return path;
         }
 
-        public List<LineBookRow> GetBookIdsForLines(List<int> lineIds)
-        {
-            var list = new List<LineBookRow>();
-            if (lineIds is null || lineIds.Count == 0) return list;
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetBookIdsForLines(lineIds.Count);
-            BindList(cmd, "p", lineIds);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                list.Add(new LineBookRow { LineId = r.GetInt32(0), BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1) });
-            return list;
-        }
-
         public List<LineIndexRow> GetLineIndexFromLineId(int lineId)
         {
             var list = new List<LineIndexRow>();
@@ -1612,9 +1561,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Dictionary sources in the seforim DB ─────────────────────────────────────
 
-        public List<BookIdRow> GetBookIdsByTitlePattern(string pattern) =>
-            ReadBookIds(SeforimDbSqlStrings.GetBookIdsByTitlePattern, ("@pattern", pattern));
-
         public List<BookIdRow> GetBookIdByExactTitle(string title) =>
             ReadBookIds(SeforimDbSqlStrings.GetBookIdByExactTitle, ("@title", title));
 
@@ -1627,21 +1573,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
             using var r = cmd.ExecuteReader();
             while (r.Read()) list.Add(new BookIdRow { Id = r.GetInt32(0) });
-            return list;
-        }
-
-        public List<RawLineRow> GetLineByBookAndLineIndex(int bookId, int lineIndex)
-        {
-            var list = new List<RawLineRow>();
-            using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            using var codec = CodecFor(conn);
-            cmd.CommandText = SeforimDbSqlStrings.GetLineByBookAndLineIndex(SchemaOf(conn));
-            cmd.Parameters.AddWithValue("@bookId", bookId);
-            cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-                list.Add(new RawLineRow { Id = r.GetInt32(0), LineIndex = r.IsDBNull(1) ? 0 : r.GetInt32(1), Content = codec.DecodeColumnOrEmpty(r, 2) });
             return list;
         }
 

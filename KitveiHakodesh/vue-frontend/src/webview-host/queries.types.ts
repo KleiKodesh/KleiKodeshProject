@@ -214,14 +214,6 @@ export interface BookLineRange {
 
 // ── Links ─────────────────────────────────────────────────────────────────────
 
-export interface CommentaryLinkRow {
-  targetBookId: number
-  targetLineId: number
-  connectionTypeId: number
-  lineIndex: number
-  content?: string
-}
-
 /**
  * One row group of the commentary panel, as Core builds it (getCommentaryList): a book in one
  * section with the lines of the tapped line(s) it comments on. Lines are parallel arrays -

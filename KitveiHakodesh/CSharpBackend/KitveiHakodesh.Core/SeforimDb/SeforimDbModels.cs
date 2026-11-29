@@ -209,20 +209,6 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
 
-    /// <summary>Daf-yomi prefix hit — matches { id, lineIndex }.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class TocPrefixRow { public int Id { get; set; } public int? LineIndex { get; set; } }
-
-    /// <summary>Links-only commentary row — matches useCommentary's forward query shape.</summary>
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class CommentaryLinkRow
-    {
-        public int TargetBookId { get; set; }
-        public int TargetLineId { get; set; }
-        public int ConnectionTypeId { get; set; }
-        public int LineIndex { get; set; }
-    }
-
     /// <summary>Forward commentary links for a range of source lines, grouped by target book and
     /// connection type: one entry per (book, type) with its DISTINCT target line ids and their
     /// line indexes as parallel arrays. Ids and numbers only — a whole-book range (~55k links)
@@ -585,14 +571,9 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class LineBookRow { public int LineId { get; set; } public int BookId { get; set; } }
-
-    [MessagePackObject(keyAsPropertyName: true)]
     public sealed class LineIndexRow { public int LineIndex { get; set; } public int BookId { get; set; } }
 
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class BookIdRow { public int Id { get; set; } }
 
-    [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class RawLineRow { public int Id { get; set; } public int LineIndex { get; set; } public string Content { get; set; } = ""; }
 }

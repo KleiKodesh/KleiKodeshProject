@@ -34,16 +34,14 @@ export function useDailyLearningLog(days: Ref<string[]>) {
     showToast(t(error === 'locked' ? 'home.learningLog.locked' : error === 'exists' ? 'home.learningLog.exists' : 'home.learningLog.failed'), { variant: 'error' })
   }
 
-  /** Reads every needed date (one service call each; the file is halved per day, nothing else loaded). */
+  /** Reads every needed date in one service call (the file is halved per day, nothing else loaded). */
   async function readAll() {
     const mine = ++generation
     const dates = days.value
-    const results = await Promise.all(dates.map((date) =>
-      serviceCall<LogResult>('dailyLearningDay', { date }).catch(() => null)))
-    if (mine !== generation) return // the days changed meanwhile
+    const results = await serviceCall<{ days: LogResult[] }>('dailyLearningDays', { dates }).then((r) => r.days, () => null)
+    if (mine !== generation || !results) return // the days changed meanwhile, or the service did not answer
     const map = new Map<string, Map<string, number[]>>()
     results.forEach((r, i) => {
-      if (!r) return
       path.value = r.path
       if (!r.error) map.set(dates[i]!, toMap(r))
     })

@@ -216,39 +216,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE ae.structureId IN ({InPlaceholders("p", count)})
             ORDER BY ae.id";
 
-        /// <summary>First TOC entry for a book whose text matches a LIKE pattern (daf-yomi nav).</summary>
-        public const string GetTocEntryByTextPrefix = @"
-            SELECT te.id, l.lineIndex
-            FROM tocEntry te
-            JOIN tocText tt ON tt.id = te.textId
-            LEFT JOIN line l ON l.id = te.lineId
-            WHERE te.bookId = @bookId
-              AND tt.text LIKE @pattern
-            ORDER BY te.id ASC
-            LIMIT 1";
-
         // ── Commentary / links ─────────────────────────────────────────────────────
-
-        /// <summary>Links-only (no content JOIN) for a range of source lines — group structure
-        /// renders from this; content is backfilled via GetLineContents.
-        /// The Zayit DB denormalizes link.targetLineIndex (verified identical to line.lineIndex);
-        /// the Otzaria DB has no such column, so it needs a JOIN to line just for the index —
-        /// pass hasTargetLineIndex from a ColumnExists check on the open DB.
-        /// NOTE: schema difference verified 2026-07-19 against both real DBs; both DB projects
-        /// evolve independently — RE-VERIFY when either ships a new schema. The ColumnExists
-        /// probe adapts at runtime either way; only the perf reasoning can go stale.</summary>
-        public static string GetCommentaryLinksForSourceLineRange(SeforimDbSchema schema, int count, bool hasTargetLineIndex) => hasTargetLineIndex
-            ? $@"
-            SELECT l.targetBookId, l.targetLineId, l.connectionTypeId,
-                   l.targetLineIndex AS lineIndex
-            FROM link l
-            WHERE l.sourceLineId IN ({InPlaceholders("p", count)}){HiddenSideFilter(schema, LinkSide.Source)}"
-            : $@"
-            SELECT l.targetBookId, l.targetLineId, l.connectionTypeId,
-                   ln.lineIndex
-            FROM link l
-            JOIN line ln ON ln.id = l.targetLineId
-            WHERE l.sourceLineId IN ({InPlaceholders("p", count)}){HiddenSideFilter(schema, LinkSide.Source)}";
 
         /// <summary>Grouped/de-duplicated variant of GetCommentaryLinksForSourceLineRange for the lines
         /// <paramref name="lineSet"/> names - LineIdList or BookLineRangeIds: ordered so the reader can
@@ -967,24 +935,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE b.id IN ({InPlaceholders("p", count)})
             ORDER BY b.id, c.level";
 
-        public static string GetBookIdsForLines(int count) =>
-            $"SELECT id AS lineId, bookId FROM line WHERE id IN ({InPlaceholders("p", count)})";
-
         /// <summary>lineIndex + bookId for a single line id (open book at position after FTS).</summary>
         public const string GetLineIndexFromLineId =
             "SELECT lineIndex, bookId FROM line WHERE id = @id LIMIT 1";
 
         // ── Dictionary sources living in the seforim DB (מצודת ציון, מלבי״ם, מנחם, ערוך) ──
 
-        public const string GetBookIdsByTitlePattern = "SELECT id FROM book WHERE title LIKE @pattern";
-
         public const string GetBookIdByExactTitle = "SELECT id FROM book WHERE title = @title";
-
-        /// <summary>A single line from a book by its lineIndex.</summary>
-        public static string GetLineByBookAndLineIndex(SeforimDbSchema schema) =>
-            "SELECT l.id, l.lineIndex, " + C_ContentColumn(schema, "l")
-            + " FROM line l" + C_ContentJoin(schema, "l")
-            + " WHERE l.bookId = @bookId AND l.lineIndex = @lineIndex";
 
         /// <summary>
         /// A page of lines as a specific version reads them.

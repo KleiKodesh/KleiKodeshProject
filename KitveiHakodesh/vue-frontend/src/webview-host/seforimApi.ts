@@ -12,7 +12,7 @@ import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
 import type {
   BookInfo, BookMetadataRow, TocEntry, AltTocStructure,
-  LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, BookLineRange, CommentaryLinkRow, WordLinkAnchor, WordLinkTargetRow, LineNote,
+  LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, BookLineRange, WordLinkAnchor, WordLinkTargetRow, LineNote,
   RelatedBook, RelatedBooksList, CommentaryFilterGroup, CommentaryListGroup,
 } from './queries.types'
 
@@ -263,27 +263,12 @@ export async function getAltTocForBook(
   return (r?.structures ?? []).map((structure, i) => ({ structure, entries: tocEntriesFromColumns(r.entries[i]!) }))
 }
 
-/** Daf-yomi navigation: first TOC entry whose text matches the LIKE `pattern`. */
-export async function getTocEntryByTextPrefix(
-  bookId: number,
-  pattern: string,
-): Promise<{ id: number; lineIndex: number | null }[]> {
-  return (await seforimOp<{ rows: { id: number; lineIndex: number | null }[] }>(
-      'getTocEntryByTextPrefix', { bookId, pattern },
-    )).rows
-}
-
 // ── Commentary / links ────────────────────────────────────────────────────────
 
 // Which spelling of the commentary-link query to run — whether `link` carries a
 // targetLineIndex column, which Zayit has and Otzaria does not — is decided inside C# now,
 // from the same schema probe the rest of the queries use. The page used to ask separately
 // and pick between two SQL strings.
-
-/** Links-only forward commentary for a range of source lines (content backfilled separately). */
-export async function getCommentaryLinksForSourceLineRange(lineIds: number[]): Promise<CommentaryLinkRow[]> {
-  return (await seforimOp<{ rows: CommentaryLinkRow[] }>('getCommentaryLinksForSourceLineRange', { lineIds })).rows
-}
 
 // ── Word-level link anchors (link_anchor, SeforimLibrary schema v2+) ──────────
 
@@ -637,19 +622,11 @@ export async function getCatalogTree(path: string, includeBooks: boolean): Promi
   return (await seforimOp<{ tree?: CatalogTreeNode | null }>('getCatalogTree', { path, includeBooks })).tree ?? null
 }
 
-export async function getBookIdsForLines(lineIds: number[]): Promise<{ lineId: number; bookId: number }[]> {
-  return (await seforimOp<{ rows: { lineId: number; bookId: number }[] }>('getBookIdsForLines', { lineIds })).rows
-}
-
 export async function getLineIndexFromLineId(lineId: number): Promise<{ lineIndex: number; bookId: number }[]> {
   return (await seforimOp<{ rows: { lineIndex: number; bookId: number }[] }>('getLineIndexFromLineId', { lineId })).rows
 }
 
 // ── Dictionary sources in the seforim DB (מצודת ציון, מלבי״ם, מנחם, ערוך) ──────
-
-export async function getBookIdsByTitlePattern(pattern: string): Promise<{ id: number }[]> {
-  return (await seforimOp<{ rows: { id: number }[] }>('getBookIdsByTitlePattern', { pattern })).rows
-}
 
 /**
  * Library books by name, matched in the service (folded titles, optional category path).
@@ -657,17 +634,6 @@ export async function getBookIdsByTitlePattern(pattern: string): Promise<{ id: n
  */
 export async function findBooksByName(groups: Array<Array<{ title: string; section?: string }>>): Promise<number[]> {
   return (await seforimOp<{ bookIds: number[] }>('findBooksByName', { groups })).bookIds
-}
-
-export async function getBookIdByExactTitle(title: string): Promise<{ id: number }[]> {
-  return (await seforimOp<{ rows: { id: number }[] }>('getBookIdByExactTitle', { title })).rows
-}
-
-export async function getLineByBookAndLineIndex(
-  bookId: number, lineIndex: number,
-): Promise<{ id: number; lineIndex: number; content: string }[]> {
-  return (await seforimOp<{ rows: { id: number; lineIndex: number; content: string }[] }>(
-      'getLineByBookAndLineIndex', { bookId, lineIndex })).rows
 }
 
 export interface BookLine { id: number; bookId: number; lineIndex: number; content: string }

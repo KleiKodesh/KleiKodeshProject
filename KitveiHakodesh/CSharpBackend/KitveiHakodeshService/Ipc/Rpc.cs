@@ -717,7 +717,7 @@ internal static class RpcResponse
 }
 
 
-/// <summary>Args of the daily-learning log ops (<c>dailyLearningDay/Mark/Unmark</c>); date = yyyy-MM-dd.</summary>
+/// <summary>Args of the daily-learning log ops (<c>dailyLearningDays/Mark/Unmark</c>); date = yyyy-MM-dd.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DailyLearningLogArgs
 {
@@ -726,6 +726,8 @@ public sealed class DailyLearningLogArgs
     public string Place { get; set; } = "";
     /// <summary>0 = the portion itself; 1..4 = that review of it (counted on the portion's own day).</summary>
     public int Review { get; set; }
+    /// <summary>dailyLearningDays: the dates (yyyy-MM-dd) to read.</summary>
+    public List<string>? Dates { get; set; }
 }
 
 /// <summary>Args of <c>findBooksByName</c>: groups of names, each tried in order.</summary>

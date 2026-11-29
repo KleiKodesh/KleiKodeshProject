@@ -26,6 +26,13 @@ public sealed class DailyLearningLogResult
     public string? Error { get; set; }
 }
 
+/// <summary>Several days' marks (<see cref="DailyLearningLog.Days"/>), one result per date asked.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class DailyLearningDaysResult
+{
+    public List<DailyLearningLogResult> Days { get; set; } = [];
+}
+
 /// <summary>
 /// The daily-learning log: a CSV in a folder the user picks, kept so the user can EDIT it in Excel.
 /// It mirrors the widget, one row per learned cycle of a day:
@@ -94,6 +101,9 @@ public static class DailyLearningLog
         catch (UnauthorizedAccessException ex) { result.Error = ex.Message; }
         return result;
     }
+
+    /// <summary>The marks of several days, in the order asked (the widget's shown day and its review days).</summary>
+    public static DailyLearningDaysResult Days(IReadOnlyList<string> dates) => new() { Days = dates.Select(Day).ToList() };
 
     /// <summary>One more time learned - the portion itself (<paramref name="review"/> 0) or one of its
     /// reviews (1..4), on the portion's own day - and returns that day.</summary>
