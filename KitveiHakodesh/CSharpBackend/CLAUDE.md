@@ -12,6 +12,16 @@ Binds Claude sessions, not the user's own builds (leave the build files as they 
   - the native-AOT service: the `Service AOT publish` workflow (service-aot-publish.yml);
   - the whole app / installer: `release.yml` with `test: true` (builds everything, publishes nothing).
 
+## Debug vs Release service - build Debug unless Release is needed
+
+- Debug (app / add-in / KitveiHakodeshLib): the service is a JIT publish (seconds) into
+  `KitveiHakodeshService\bin\LibPayload\win-x64-debug-jit\`, run as the build's OWN copy on a private
+  pipe `KitveiHakodesh.debug`. It never uses or offers to install the installed service, so a stale
+  installed exe can't break it. `KHS_PIPE_NAME=KitveiHakodesh` points it at the installed one.
+- Release: native-AOT publish (minutes) into `win-x64\`; the installed service wins when it exists.
+- So build Debug for every check. Release only to test AOT / the installed-service path (and then
+  per the section above).
+
 ## AOT traps — the demo/VSTO hosts run the native-AOT service exe; dev runs JIT and hides these
 
 - Every type sent over the wire (and every nested member type) needs `[MessagePackObject]`. `KitveiHakodeshService/Ipc/MsgPack.cs` ends in `StandardResolver`, whose reflection fallback makes an untagged type work in dev and fail silently in the hosts. A wire type in a new assembly also needs that assembly's `[GeneratedMessagePackResolver]` added to `MsgPack.Options`.
