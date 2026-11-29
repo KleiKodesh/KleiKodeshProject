@@ -494,6 +494,7 @@ namespace KitveiHakodeshLib
             _form.MaximizeToolTip = HostText.Maximize;
             _form.RestoreToolTip = HostText.Restore;
             _form.CloseToolTip = HostText.Close;
+            _form.FullscreenToolTip = HostText.Fullscreen;
             _form.CloseTabMenuText = HostText.CloseTab;
             _form.CloseOtherTabsMenuText = HostText.CloseOtherTabs;
             _form.CloseTabsToTheLeftMenuText = HostText.CloseTabsToTheLeft;
