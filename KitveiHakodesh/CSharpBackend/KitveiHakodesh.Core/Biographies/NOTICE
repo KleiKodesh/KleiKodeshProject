@@ -1,0 +1,20 @@
+Toldot Gedolei Yisrael (תולדות גדולי ישראל)
+Copyright (C) 2026 abaye
+
+This program and the biographies it contains are free software: you can
+redistribute them and/or modify them under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, version 3
+(see LICENSE).
+
+Additional term under section 7(b) of the GNU Affero General Public License:
+
+  Any use, copy, distribution or adaptation of the biographies (the entries
+  in data/entries/ and the release bundle dist/biographies.json, in whole or
+  in part, in any form) must give credit to "abaye" as their author, in a
+  reasonable manner visible to the users of the work, for example:
+  "Biographies edited by abaye" / "הביוגרפיות נערכו ע"י abaye".
+  This notice and the credit must be preserved in all copies and adaptations.
+
+The raw source snapshots in data/raw/ are not covered by this license; each
+remains under its original license (see CREDITS.md), and their credits must
+be kept as well.
