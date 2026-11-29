@@ -243,6 +243,5 @@ defineExpose({ focus })
 mark {
   background: none;
   color: var(--accent-color);
-  font-weight: 600;
 }
 </style>
