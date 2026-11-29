@@ -9,6 +9,7 @@
  *
  * Only this store may access the `app-recently-opened` IDB database.
  */
+import { plainForStorage } from '@/utils/persistence'
 import { webOrigin } from '@/features/websites/websitesList'
 import { defineStore } from 'pinia'
 import type { TabRoute } from '@/stores/tabStore'
@@ -110,7 +111,7 @@ async function idbSaveList(list: RecentlyOpenedEntry[]): Promise<void> {
     const req = db
       .transaction(RECENTLY_OPENED_STORE, 'readwrite')
       .objectStore(RECENTLY_OPENED_STORE)
-      .put(list, LIST_KEY)
+      .put(plainForStorage(list), LIST_KEY)
     req.onsuccess = () => resolve()
     req.onerror = () => reject(req.error)
   })

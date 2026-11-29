@@ -229,7 +229,7 @@ export function sealDatabase(name: string): void {
  * cloned"), and callers hand in reactive state (refs' arrays, objects, Maps); toRaw unwraps each
  * level. Plain values pass through unchanged.
  */
-function plainForStorage<T>(value: T): T {
+export function plainForStorage<T>(value: T): T {
   const raw = toRaw(value) as unknown
   if (raw === null || typeof raw !== 'object') return raw as T
   if (Array.isArray(raw)) return raw.map(plainForStorage) as T

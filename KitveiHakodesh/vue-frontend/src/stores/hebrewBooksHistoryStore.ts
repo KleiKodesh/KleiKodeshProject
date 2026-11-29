@@ -7,6 +7,7 @@
  * All subsequent reads are synchronous from the in-memory cache.
  * IDB is only touched on the initial load and on every write.
  */
+import { plainForStorage } from '@/utils/persistence'
 import { defineStore } from 'pinia'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 
@@ -54,7 +55,7 @@ async function idbPut(entry: HbHistoryEntry): Promise<void> {
   const db = await openDb()
   const tx = db.transaction('history', 'readwrite')
   const store = tx.objectStore('history')
-  store.put(entry)
+  store.put(plainForStorage(entry))
   const countReq = store.count()
   countReq.onsuccess = () => {
     if (countReq.result > HB_HISTORY_MAX) {
