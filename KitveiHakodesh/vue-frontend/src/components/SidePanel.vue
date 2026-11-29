@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, useAttrs } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
+import { forwardCtrlWheel, forwardTouchPinch } from '@/utils/forwardZoomGestures'
 
 const props = defineProps<{
   toggleButtonEl?: HTMLElement | null
@@ -27,7 +28,14 @@ useDropdownClose(
 <template>
   <!-- Overlay mode: full-screen backdrop + floating panel -->
   <template v-if="isOverlay">
-    <div class="side-panel-shell" @click.self="emit('close')">
+    <!-- Ctrl+wheel / a trackpad or two-finger pinch on the backdrop zooms the viewer under it (its
+         own zoom, not the browser's). -->
+    <div class="side-panel-shell" @click.self="emit('close')" @wheel.self="forwardCtrlWheel($event, $event.currentTarget as Element)"
+      @touchstart.self="forwardTouchPinch($event, $event.currentTarget as Element)"
+      @touchmove="forwardTouchPinch($event, $event.currentTarget as Element)"
+      @touchend="forwardTouchPinch($event, $event.currentTarget as Element)"
+      @touchcancel="forwardTouchPinch($event, $event.currentTarget as Element)"
+    >
       <div ref="panelRef" class="side-panel side-panel-overlay">
         <slot />
       </div>

@@ -253,17 +253,12 @@ function goToPoint(pageNumber: number, left: number | null, top: number | null) 
   if (top == null) pdf.goToPage(pageNumber)
   else v.scrollPageIntoView({ pageNumber, destArray: [null, { name: 'XYZ' }, left, top, null] })
 }
-function closePanelIfOverlay() {
-  if (sidePanelIsOverlay.value) tocVisible.value = false
-}
 function onBookmarkSelect(bookmark: BookBookmark) {
   goToPoint(bookmark.lineId, null, bookmark.pdfTop ?? null)
-  closePanelIfOverlay()
 }
 async function onCommentSelect(c: PdfComment) {
   // A little above the annotation, so it is not flush against the top edge.
   goToPoint(c.pageIndex + 1, null, Math.max(c.rect[1] ?? 0, c.rect[3] ?? 0) + 20)
-  closePanelIfOverlay()
   // A note: its card, pinned, once its page is drawn.
   if (c.noteKey) return notes.pin(c.noteKey)
   // Then its popup, pinned (PDF.js's comment list): an editor's through PDF.js, a file
@@ -288,8 +283,8 @@ function toggleToc(toggleButton?: HTMLElement | null) {
   tocVisible.value = !tocVisible.value
 }
 function onOutlineSelect(node: PdfOutlineNode) {
-  if (!goToOutlineNode(node)) return
-  if (sidePanelIsOverlay.value) tocVisible.value = false
+  // The side panel stays open (as the book view's), floating or not: the reader closes it.
+  goToOutlineNode(node)
 }
 /** Shows an outline entry's place; false when it has none. */
 function goToOutlineNode(node: PdfOutlineNode): boolean {
