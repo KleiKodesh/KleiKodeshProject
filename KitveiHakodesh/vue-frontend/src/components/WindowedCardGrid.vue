@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePageGutterPx } from '@/composables/usePageDensity'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { computed, ref, watch } from 'vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
@@ -32,20 +33,23 @@ const props = withDefaults(
     /** Cards stretch to fill the whole width (the catalog's look) instead of stopping at their max width (home's). */
     stretch?: boolean
   }>(),
-  { listKey: undefined, maxWidth: Infinity, paddingInline: 12, stretch: false },
+  { listKey: undefined, maxWidth: Infinity, paddingInline: undefined, stretch: false },
 )
+// The page's gutter unless the caller set one (a compact page tightens it).
+const defaultGutter = usePageGutterPx()
+const paddingInline = computed(() => props.paddingInline ?? defaultGutter)
 
 const hostRef = ref<HTMLElement | null>(null)
 const { width: hostWidth } = useHostElementSize(hostRef)
 const layout = useCardGridLayout(
-  () => Math.max(0, hostWidth.value - 2 * props.paddingInline),
+  () => Math.max(0, hostWidth.value - 2 * paddingInline.value),
   () => props.view,
   props.maxWidth,
 )
 
 // Stretch keeps the column count but hands the cards the whole width.
 const gridWidth = computed(() =>
-  props.stretch ? Math.min(props.maxWidth, Math.max(0, hostWidth.value - 2 * props.paddingInline)) : layout.value.width,
+  props.stretch ? Math.min(props.maxWidth, Math.max(0, hostWidth.value - 2 * paddingInline.value)) : layout.value.width,
 )
 const columns = computed(() => (props.view === 'list' ? 1 : layout.value.columns))
 const rowCount = computed(() => Math.ceil(props.count / columns.value))

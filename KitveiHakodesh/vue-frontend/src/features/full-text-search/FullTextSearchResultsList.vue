@@ -721,7 +721,7 @@ defineExpose({
   outline: none;
 }
 .result-item {
-  padding: 8px 14px;
+  padding: 8px var(--page-gutter, 14px);
   /* Mirror the book view's text-column width cap (רוחב מקסימלי עבור עמודת הטקסט).
      Centering keeps the result block aligned under the same reading measure. */
   max-width: var(--lines-content-max-width, none);
@@ -748,7 +748,7 @@ defineExpose({
    reacts to the shell's width, not the viewport. */
 @container app-shell (min-width: 600px) {
   .result-item {
-    padding-inline: 24px;
+    padding-inline: var(--page-gutter, 24px);
   }
 }
 .result-header {

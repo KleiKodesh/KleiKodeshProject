@@ -13,6 +13,7 @@ import { showToast } from '@/composables/useToast'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { openFileInDefaultApp, revealFileInFolder } from '@/webview-host/bridge'
+import { copyTextToClipboard } from '@/utils/clipboard'
 import type { LocalFileSearchResult } from './useLocalFileSearch'
 
 const props = defineProps<{
@@ -71,12 +72,9 @@ function openFileLocation(item: LocalFileSearchResult, event: MouseEvent) {
 
 async function copyPath(item: LocalFileSearchResult, event: MouseEvent) {
   event.stopPropagation()
-  try {
-    await navigator.clipboard.writeText(item.fullPath)
-    showToast(t('localFileSearch.pathCopied'))
-  } catch {
-    showToast(t('localFileSearch.copyPathFailed'), { variant: 'error' })
-  }
+  // The shared helper: navigator.clipboard alone is refused in the desktop app (the page's own window is hidden, never focused).
+  if (await copyTextToClipboard(item.fullPath)) showToast(t('localFileSearch.pathCopied'))
+  else showToast(t('localFileSearch.copyPathFailed'), { variant: 'error' })
 }
 
 type FileIconInfo = { component: unknown; color: string }
@@ -191,7 +189,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 var(--page-gutter, 12px);
   min-height: 44px;
   cursor: pointer;
   box-sizing: border-box;

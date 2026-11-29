@@ -19,6 +19,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import type { Tab } from '@/stores/tabStore'
 import { APP_PAGES } from './appPages'
 import { IN_NAV_SIDE_PANEL_KEY, useNavSidePanel } from './useNavSidePanel'
+import { provideCompactPage } from '@/composables/usePageDensity'
 
 const hostWindow = useHostWindow()
 const settings = useSettingsStore()
@@ -60,6 +61,7 @@ const navigation: PaneNavigation = {
 }
 provide(PANE_NAVIGATION_KEY, navigation)
 provide(IN_NAV_SIDE_PANEL_KEY, true)
+provideCompactPage()
 
 const page = computed(() => APP_PAGES[panelTab.route])
 
@@ -143,6 +145,9 @@ function onSashDoubleClick() {
      chrome colour, so they sit flat on it instead of as a white sheet. */
   background: var(--bg-secondary);
   --bg-primary: var(--bg-secondary);
+  /* Compact pages (usePageDensity): the shared spacing tokens, tightened. */
+  --page-bar-padding: 4px 6px 4px;
+  --page-gutter: 6px;
 }
 .nav-side-panel.dragging {
   user-select: none;

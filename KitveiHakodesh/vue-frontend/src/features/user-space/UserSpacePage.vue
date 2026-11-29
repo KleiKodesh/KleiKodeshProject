@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import FilterPills from '@/components/FilterPills.vue'
@@ -269,39 +270,41 @@ function confirmRemove() {
 </script>
 
 <template>
-  <div class="user-space-page">
-    <BookCatalogTitleBar
-      :class="{ 'matches-grid': isCardsView }"
-      :view="view"
-      :path="path"
-      :show-search="showSearch"
-      @set-view="setView"
-      @navigate="onNavigate"
-      @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
-      @open-search="openSearch"
-      @go-home="onGoHome"
-    >
-      <template #search>
-        <input
-          ref="searchInputRef"
-          v-model="searchQuery"
-          type="search"
-          class="search-input"
-          :placeholder="$t('userSpace.searchPlaceholder')"
-          autocomplete="off"
-          @keydown="onSearchKeydown"
-          @blur="onSearchBlur"
-        />
-      </template>
-      <template #actions>
-        <button class="bar-btn pill-btn" :title="$t('userSpace.addCatalogFolder')" @mousedown.prevent @click="pickingFromCatalog = true">
-          <IconLibrary20Regular />
-        </button>
-        <button class="bar-btn pill-btn" :title="$t('userSpace.addComputerFolder')" @mousedown.prevent @click="addComputerFolder">
-          <IconFolderAdd20Regular />
-        </button>
-      </template>
-    </BookCatalogTitleBar>
+  <SearchPageLayout class="user-space-page">
+    <template #bar>
+      <BookCatalogTitleBar
+        :class="{ 'matches-grid': isCardsView }"
+        :view="view"
+        :path="path"
+        :show-search="showSearch"
+        @set-view="setView"
+        @navigate="onNavigate"
+        @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
+        @open-search="openSearch"
+        @go-home="onGoHome"
+      >
+        <template #search>
+          <input
+            ref="searchInputRef"
+            v-model="searchQuery"
+            type="search"
+            class="search-input"
+            :placeholder="$t('userSpace.searchPlaceholder')"
+            autocomplete="off"
+            @keydown="onSearchKeydown"
+            @blur="onSearchBlur"
+          />
+        </template>
+        <template #actions>
+          <button class="bar-btn pill-btn" :title="$t('userSpace.addCatalogFolder')" @mousedown.prevent @click="pickingFromCatalog = true">
+            <IconLibrary20Regular />
+          </button>
+          <button class="bar-btn pill-btn" :title="$t('userSpace.addComputerFolder')" @mousedown.prevent @click="addComputerFolder">
+            <IconFolderAdd20Regular />
+          </button>
+        </template>
+      </BookCatalogTitleBar>
+    </template>
     <!-- Shown while searching, with more than one root to choose between. -->
     <FilterPills
       v-if="isSearching && roots.length > 1"
@@ -366,18 +369,12 @@ function confirmRemove() {
       @confirm="confirmRemove"
       @cancel="removing = null"
     />
-  </div>
+  </SearchPageLayout>
 </template>
 
 <style scoped>
-.user-space-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--bg-primary);
-}
 .matches-grid {
-  padding-inline: 12px;
+  padding-inline: var(--page-gutter, 12px);
 }
 .user-space-content {
   flex: 1;
@@ -385,17 +382,17 @@ function confirmRemove() {
   position: relative;
 }
 .empty {
-  padding: 32px 16px;
+  padding: 32px var(--page-gutter, 16px);
   color: var(--text-secondary);
   font-size: 14px;
   text-align: center;
 }
 /* Root pills: shared .filter-pills look (main.css), in a row under the bar. */
 .root-pills {
-  padding: 6px 12px 2px;
+  padding: 6px var(--page-gutter, 12px) 2px;
 }
 .notice {
-  margin: 8px 12px 0;
+  margin: 8px var(--page-gutter, 12px) 0;
 }
 /* Same scale as the view menu beside them (BookCatalogTitleBar .pill-btn). */
 .pill-btn {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -102,19 +103,21 @@ function onBookClicked(
 </script>
 
 <template>
-  <div class="hb-page">
-    <TopSearchBar>
-      <template #left><IconSearch20Regular class="search-icon" /></template>
-      <input
-        ref="searchInputRef"
-        :value="searchTerm"
-        type="search"
-        :placeholder="$t('hebrewBooks.searchPlaceholder')"
-        class="search-input"
-        @input="search(($event.target as HTMLInputElement).value)"
-        @keydown="onSearchInputKeydown"
-      />
-    </TopSearchBar>
+  <SearchPageLayout class="hb-page">
+    <template #bar>
+      <TopSearchBar>
+        <template #left><IconSearch20Regular class="search-icon" /></template>
+        <input
+          ref="searchInputRef"
+          :value="searchTerm"
+          type="search"
+          :placeholder="$t('hebrewBooks.searchPlaceholder')"
+          class="search-input"
+          @input="search(($event.target as HTMLInputElement).value)"
+          @keydown="onSearchInputKeydown"
+        />
+      </TopSearchBar>
+    </template>
 
     <div class="hb-list">
       <LoadingAnimation v-if="isLoading" />
@@ -168,16 +171,10 @@ function onBookClicked(
       @extra="resolveDelete(false)"
       @cancel="resolveDelete(null)"
     />
-  </div>
+  </SearchPageLayout>
 </template>
 
 <style scoped>
-.hb-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--bg-primary);
-}
 
 .hb-list {
   flex: 1;
@@ -199,7 +196,7 @@ function onBookClicked(
   color: var(--text-secondary);
   font-size: 14px;
   text-align: center;
-  padding: 32px;
+  padding: 32px var(--page-gutter, 32px);
 }
 .state-icon {
   font-size: 40px;

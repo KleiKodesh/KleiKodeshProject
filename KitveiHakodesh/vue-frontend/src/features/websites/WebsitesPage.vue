@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SearchPageLayout from '@/components/SearchPageLayout.vue'
+import { usePageGutterPx } from '@/composables/usePageDensity'
 import { computed, h, onMounted, ref } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import { IconDocument20Regular } from '@iconify-prerendered/vue-fluent'
@@ -116,44 +118,41 @@ const allCards = computed(() => [...siteCards.value, ...addinCards.value, ...fil
 
 // A search can match thousands of HTML files: only the lines of cards near the viewport are in the DOM.
 const gridRef = ref<InstanceType<typeof WindowedCardGrid> | null>(null)
+const gutter = usePageGutterPx(16)
 </script>
 
 <template>
-  <div class="websites-page" :style="{ '--grid-width': `${gridRef?.width ?? 960}px` }">
-    <TopSearchBar class="websites-search">
-      <input v-model="query" type="search" :placeholder="$t('websites.searchPlaceholder')" autocomplete="off" @keydown.esc="query = ''" />
-      <template #right>
-        <ViewModeDropdown
-          v-model="settingsStore.websitesView"
-          class="websites-search__button"
-          tabindex="-1"
-          :labels="VIEW_LABELS"
-          :title="$t('home.viewMode.menu')"
-        />
-      </template>
-    </TopSearchBar>
-    <WindowedCardGrid ref="gridRef" class="websites-scroll" :count="allCards.length" :view="settingsStore.websitesView" :list-key="allCards" :max-width="960" :padding-inline="16">
+  <SearchPageLayout class="websites-page" :style="{ '--grid-width': `${gridRef?.width ?? 960}px` }">
+    <template #bar>
+      <TopSearchBar class="websites-search">
+        <input v-model="query" type="search" :placeholder="$t('websites.searchPlaceholder')" autocomplete="off" @keydown.esc="query = ''" />
+        <template #right>
+          <ViewModeDropdown
+            v-model="settingsStore.websitesView"
+            class="websites-search__button"
+            tabindex="-1"
+            :labels="VIEW_LABELS"
+            :title="$t('home.viewMode.menu')"
+          />
+        </template>
+      </TopSearchBar>
+    </template>
+    <WindowedCardGrid ref="gridRef" class="websites-scroll" :count="allCards.length" :view="settingsStore.websitesView" :list-key="allCards" :max-width="960" :padding-inline="gutter">
       <template #item="{ index }">
         <HomeSuggestionCard :card="allCards[index]!" :layout="settingsStore.websitesView" />
       </template>
     </WindowedCardGrid>
-  </div>
+  </SearchPageLayout>
 </template>
 
 <style scoped>
-.websites-page {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
 /* The pill lines up with the grid's edges, like the home page's (the bar adds 10px each side). */
 .websites-search {
   width: 100%;
   max-width: calc(var(--grid-width) + 20px);
   align-self: center;
   box-sizing: border-box;
-  padding-top: 12px;
+  padding-top: var(--page-gutter, 12px);
 }
 .websites-search input {
   flex: 1;

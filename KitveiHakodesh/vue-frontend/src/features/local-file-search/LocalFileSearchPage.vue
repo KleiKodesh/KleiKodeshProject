@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { t } from '@/i18n'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
@@ -213,54 +214,56 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
 </script>
 
 <template>
-  <div class="local-file-search-page">
-    <TopSearchBar>
-      <template #left>
-        <!-- Sort toggle button -->
-        <div ref="sortControlElement" class="sort-control">
-          <button
-            ref="sortToggleButtonElement"
-            class="sort-toggle-button"
-            :class="{ 'is-active': sortOrder !== 'relevance' }"
-            :title="$t('localFileSearch.sortTitle', { label: SORT_OPTIONS.find((o) => o.value === sortOrder)!.label })"
-            @click="toggleSortDropdown"
-          >
-            <IconArrowSort20Regular />
-          </button>
-
-          <!-- Sort dropdown -->
-          <div v-if="isSortDropdownOpen" class="sort-dropdown">
-            <div
-              v-for="option in SORT_OPTIONS"
-              :key="option.value"
-              role="option"
-              class="sort-dropdown__item"
-              :class="{ 'is-selected': sortOrder === option.value }"
-              @click="selectSortOrder(option.value)"
+  <SearchPageLayout class="local-file-search-page">
+    <template #bar>
+      <TopSearchBar>
+        <template #left>
+          <!-- Sort toggle button -->
+          <div ref="sortControlElement" class="sort-control">
+            <button
+              ref="sortToggleButtonElement"
+              class="sort-toggle-button"
+              :class="{ 'is-active': sortOrder !== 'relevance' }"
+              :title="$t('localFileSearch.sortTitle', { label: SORT_OPTIONS.find((o) => o.value === sortOrder)!.label })"
+              @click="toggleSortDropdown"
             >
-              <IconCheckmark20Regular
-                class="sort-dropdown__checkmark"
-                :class="{ 'is-visible': sortOrder === option.value }"
-              />
-              <span>{{ option.label }}</span>
+              <IconArrowSort20Regular />
+            </button>
+
+            <!-- Sort dropdown -->
+            <div v-if="isSortDropdownOpen" class="sort-dropdown">
+              <div
+                v-for="option in SORT_OPTIONS"
+                :key="option.value"
+                role="option"
+                class="sort-dropdown__item"
+                :class="{ 'is-selected': sortOrder === option.value }"
+                @click="selectSortOrder(option.value)"
+              >
+                <IconCheckmark20Regular
+                  class="sort-dropdown__checkmark"
+                  :class="{ 'is-visible': sortOrder === option.value }"
+                />
+                <span>{{ option.label }}</span>
+              </div>
             </div>
           </div>
-        </div>
-      </template>
-      <input
-        ref="searchInputElement"
-        v-model="searchQuery"
-        type="search"
-        class="search-input"
-        :placeholder="placeholder"
-        spellcheck="false"
-        autocomplete="off"
-        @keydown="onSearchKeydown"
-      />
-      <template #right>
-        <IconSearch20Regular class="search-icon" />
-      </template>
-    </TopSearchBar>
+        </template>
+        <input
+          ref="searchInputElement"
+          v-model="searchQuery"
+          type="search"
+          class="search-input"
+          :placeholder="placeholder"
+          spellcheck="false"
+          autocomplete="off"
+          @keydown="onSearchKeydown"
+        />
+        <template #right>
+          <IconSearch20Regular class="search-icon" />
+        </template>
+      </TopSearchBar>
+    </template>
 
     <div class="local-file-search-content">
       <!-- Results or empty state -->
@@ -302,16 +305,10 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
         </div>
       </div>
     </div>
-  </div>
+  </SearchPageLayout>
 </template>
 
 <style scoped>
-.local-file-search-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--bg-primary);
-}
 /* The sort dropdown drops out of the bar over the results below. Give the bar a layer
    of its own so that stays true: the results wrapper is positioned, and the moment it
    gains a z-index or anything else that forms a stacking context (it already holds a

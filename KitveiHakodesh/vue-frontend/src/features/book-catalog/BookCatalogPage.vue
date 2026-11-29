@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useBookCatalog } from './useBookCatalog'
@@ -336,32 +337,34 @@ function onSearchEnter() {
 
 <template>
   <!-- Never translated, always RTL in every UI language (user decision). -->
-  <div class="books-page" dir="rtl">
-    <BookCatalogTitleBar
-      :class="{ 'matches-grid': isCardsView }"
-      :view="view"
-      :path="path"
-      :show-search="showSearch"
-      @set-view="setView"
-      @navigate="onNavigate"
-      @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
-      @open-search="openSearch"
-      @go-home="onGoHome"
-    >
-      <template #search>
-        <input
-          ref="searchInputRef"
-          v-model="searchQuery"
-          type="search"
-          class="search-input"
-          :placeholder="placeholder"
-          spellcheck="true"
-          autocomplete="off"
-          @keydown="onSearchKeydown"
-          @blur="onSearchBlur"
-        />
-      </template>
-    </BookCatalogTitleBar>
+  <SearchPageLayout class="books-page" dir="rtl">
+    <template #bar>
+      <BookCatalogTitleBar
+        :class="{ 'matches-grid': isCardsView }"
+        :view="view"
+        :path="path"
+        :show-search="showSearch"
+        @set-view="setView"
+        @navigate="onNavigate"
+        @navigate-to-sibling="onNavigateToSibling($event.atIndex, $event.node)"
+        @open-search="openSearch"
+        @go-home="onGoHome"
+      >
+        <template #search>
+          <input
+            ref="searchInputRef"
+            v-model="searchQuery"
+            type="search"
+            class="search-input"
+            :placeholder="placeholder"
+            spellcheck="true"
+            autocomplete="off"
+            @keydown="onSearchKeydown"
+            @blur="onSearchBlur"
+          />
+        </template>
+      </BookCatalogTitleBar>
+    </template>
     <div ref="contentRef" class="books-content">
       <LoadingAnimation v-if="loading" />
       <div v-else-if="error" class="state error">
@@ -432,19 +435,13 @@ function onSearchEnter() {
         </template>
       </template>
     </div>
-  </div>
+  </SearchPageLayout>
 </template>
 
 <style scoped>
-.books-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--bg-primary);
-}
 /* The pill spans the card grid's width: the grid fills the page minus its 12px padding. */
 .matches-grid {
-  padding-inline: 12px;
+  padding-inline: var(--page-gutter, 12px);
 }
 .books-content {
   flex: 1;
@@ -452,7 +449,7 @@ function onSearchEnter() {
   position: relative;
 }
 .state.error {
-  padding: 32px 16px;
+  padding: 32px var(--page-gutter, 16px);
   text-align: center;
   font-size: 15px;
 }

@@ -21,7 +21,7 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
 .top-search-bar {
   /* The top padding is the roomier side: with no toolbar band behind it the pill
      would otherwise sit tight against the top edge of the page. */
-  padding: 8px 10px 6px;
+  padding: var(--page-bar-padding, 8px 10px 6px);
   /* No toolbar band and no divider: the bar sits directly on the page surface and
      the search field's own pill is the only chrome. */
   flex-shrink: 0;
