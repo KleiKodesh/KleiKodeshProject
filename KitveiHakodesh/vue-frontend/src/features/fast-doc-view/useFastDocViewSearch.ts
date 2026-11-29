@@ -244,6 +244,14 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     return currentMatchAsBlock()
   }
 
+  /** Match `index` made the current one (a side bar row clicked); later steps go on from it. Returns it. */
+  function select(index: number): FastDocViewMatch | undefined {
+    if (index < 0 || index >= matches.value.total) return undefined
+    isNavigationArmed = true
+    currentMatch.value = index
+    return currentMatchAsBlock()
+  }
+
   /** The current match as its block and occurrence. */
   function currentMatchAsBlock(): FastDocViewMatch | undefined {
     const match = matches.value.at(currentMatch.value)
@@ -265,5 +273,5 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     isNavigationArmed = false
   }
 
-  return { query, matches, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, onReaderScroll, clear }
+  return { query, matches, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
 }

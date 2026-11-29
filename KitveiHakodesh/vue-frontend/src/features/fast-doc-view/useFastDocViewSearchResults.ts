@@ -1,0 +1,120 @@
+import { computed, ref, watch, type Ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { FastDocViewApi } from '@/webview-host/fastDocViewApi'
+import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
+import { snippetFromMarkedHtml } from '@/utils/searchSnippet'
+import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
+import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
+import type { FastDocViewOutlineNode } from './fastDocViewOutline'
+
+/** Blocks kept for result rows - those near the list's window, never the document. */
+const CACHE_BLOCKS = 400
+
+/**
+ * FastDocView's side bar search tab, fed from its in-document search (useFastDocViewSearch):
+ * one row per match (`matches.at(k)`: block + occurrence), its place the heading the block
+ * is under (else "Paragraph n") and the text around the match, cut where the page marks it.
+ * Only the rows the list draws ask for their block, fetched in runs and kept in a small bounded
+ * cache of its own (the reader's block cache is left to the reader's window).
+ */
+export function useFastDocViewSearchResults(options: {
+  api: FastDocViewApi
+  documentId: () => string | null | undefined
+  matches: Readonly<Ref<SearchMatchIndex>>
+  query: () => string
+  outline: () => readonly FastDocViewOutlineNode[]
+  /** The page's clean-text step, as its blocks are drawn. */
+  clean: (html: string) => string
+}) {
+  const { t } = useI18n()
+  const cache = new Map<number, string>()
+  const pending = new Set<number>()
+  const requested = new Set<number>()
+  const version = ref(0)
+  let generation = 0
+  let flushScheduled = false
+
+  watch(options.documentId, () => {
+    generation++
+    cache.clear()
+    pending.clear()
+    requested.clear()
+    version.value++
+  })
+
+  async function flush() {
+    flushScheduled = false
+    const documentId = options.documentId()
+    const blocks = [...pending].sort((a, b) => a - b)
+    pending.clear()
+    if (!documentId || !blocks.length) return
+    const myGeneration = generation
+    // runs of adjacent blocks, one call each
+    const runs: [number, number][] = []
+    for (const block of blocks) {
+      const last = runs[runs.length - 1]
+      if (last && last[0] + last[1] === block) last[1]++
+      else runs.push([block, 1])
+    }
+    try {
+      const fetched = (await Promise.all(runs.map(([first, count]) => options.api.blocks(documentId, first, count)))).flat()
+      if (myGeneration !== generation) return
+      for (const block of fetched) cache.set(block.index, block.html)
+      for (const key of cache.keys()) {
+        if (cache.size <= CACHE_BLOCKS) break
+        cache.delete(key)
+        requested.delete(key)
+      }
+      version.value++
+    } catch {
+      for (const block of blocks) requested.delete(block)
+    }
+  }
+
+  function htmlOf(block: number): string | undefined {
+    const html = cache.get(block)
+    if (html !== undefined || requested.has(block)) return html
+    requested.add(block)
+    pending.add(block)
+    if (!flushScheduled) {
+      flushScheduled = true
+      queueMicrotask(() => void flush())
+    }
+    return undefined
+  }
+
+  /** The last heading at or before `block` (headings are in block order). */
+  function headingOf(block: number): string {
+    const nodes = options.outline()
+    let low = 0
+    let high = nodes.length - 1
+    let found = ''
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      if (nodes[middle]!.blockIndex <= block) { found = nodes[middle]!.text; low = middle + 1 } else high = middle - 1
+    }
+    return found
+  }
+
+  const matchAt = (index: number) => options.matches.value.at(index)
+
+  function keyOf(index: number): string {
+    const match = matchAt(index)
+    return match ? `${match.row}:${match.occurrence}` : ''
+  }
+  function locationOf(index: number): string {
+    const match = matchAt(index)
+    if (!match) return ''
+    return headingOf(match.row) || t('components.sideBar.paragraph', { n: match.row + 1 })
+  }
+  function snippetOf(index: number): ReaderSearchSnippet | null {
+    void version.value
+    const match = matchAt(index)
+    const html = match ? htmlOf(match.row) : undefined
+    if (!match || html === undefined) return null
+    return snippetFromMarkedHtml(highlightFastDocViewSearchMatches(options.clean(html), options.query()), match.occurrence)
+      ?? { before: '', match: '', after: '' }
+  }
+
+  return { keyOf, locationOf, snippetOf, rowsVersion: computed(() => version.value) }
+}

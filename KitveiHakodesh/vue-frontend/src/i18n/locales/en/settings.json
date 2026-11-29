@@ -422,7 +422,8 @@
     "readingModeHideShowAllBarsAndScrollbars": "Reading mode: hide / show all bars and scrollbars",
     "fullScreen": "Full screen",
     "caretBrowsingForNavigationAndSelection": "Caret browsing for navigation and selection",
-    "keepScreenOn": "Keep screen on (on/off)"
+    "keepScreenOn": "Keep screen on (on/off)",
+    "showSearchResultsPanel": "Side panel: search results"
   },
   "keepScreenOn": {
     "label": "Keep screen on",

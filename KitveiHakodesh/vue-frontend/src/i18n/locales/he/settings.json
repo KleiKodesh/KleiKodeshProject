@@ -422,7 +422,8 @@
     "readingModeHideShowAllBarsAndScrollbars": "מצב קריאה — הסתר / הצג את כל הסרגלים ופסי הגלילה",
     "fullScreen": "מסך מלא",
     "caretBrowsingForNavigationAndSelection": "הפעלת סמן טקסט לניווט ובחירה",
-    "keepScreenOn": "השאר מסך דלוק (הפעלה/כיבוי)"
+    "keepScreenOn": "השאר מסך דלוק (הפעלה/כיבוי)",
+    "showSearchResultsPanel": "חלונית צד: תוצאות חיפוש"
   },
   "keepScreenOn": {
     "label": "השאר מסך דלוק",

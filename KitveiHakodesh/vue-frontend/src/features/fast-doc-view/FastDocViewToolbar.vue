@@ -187,7 +187,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     switch (key) {
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
-        items.push({ type: 'checkbox', icon: IconTreeRtl, label: t('fastDocView.toc'), checked: props.tocVisible, disabled: !props.hasHeadings, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
+        items.push({ type: 'checkbox', icon: IconTreeRtl, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
         break
       case 'section-nav':
         items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection'), keepOpen: true })
@@ -254,7 +254,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <button
         v-bind="collapseAttrs('toc')"
         :class="{ active: tocVisible }"
-        :disabled="!hasHeadings"
         :title="$t('fastDocView.toc')"
         @click="onToggleToc"
       >

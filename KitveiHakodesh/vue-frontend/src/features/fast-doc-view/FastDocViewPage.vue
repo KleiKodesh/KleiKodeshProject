@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useDebounceFn, useEventListener, useLocalStorage, useStyleTag } from '@vueuse/core'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import SplitPane from '@/components/SplitPane.vue'
-import SidePanel from '@/components/SidePanel.vue'
+import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
+import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
+import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
+import { IconTextBulletListTree16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -34,6 +37,7 @@ import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
 import type { WindowedScrollerApi, WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/components/readingSearchModes'
 import { useFastDocViewSearch } from './useFastDocViewSearch'
+import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import ContextMenu from '@/components/ContextMenu.vue'
@@ -290,7 +294,7 @@ function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
   const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
-  const marked = search.query.value.trim() && searchVisible.value && !isNotesSearch.value ? highlightFastDocViewSearchMatches(html, search.query.value) : html
+  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value) : html
   return pictures.withPictureSources(marked)
 }
 
@@ -388,6 +392,56 @@ function toggleToc(toggleButton?: HTMLElement | null) {
   tocVisible.value = !tocVisible.value
 }
 
+// The side bar (the readers' shared one): the TOC tab and the in-document search results tab.
+// The tab shown is the last one used, shared by every document (and window), as the PDF view's.
+type FastDocViewSideMode = 'toc' | 'search'
+const SIDE_MODES: ReaderSideMode<FastDocViewSideMode>[] = [
+  { id: 'toc', icon: IconTextBulletListTree16Regular, label: 'components.sideBar.toc', iconClass: 'dir-icon-ltr', shortcut: 'Ctrl+K' },
+  { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
+]
+const sideMode = useLocalStorage<FastDocViewSideMode>('fastDocView.sidePanelMode', 'toc')
+// The TOC tab unmounts when the search tab is chosen: its state is kept, as on close.
+watch(sideMode, (mode, previous) => { if (previous === 'toc' && mode !== 'toc') snapshotTocState() }, { flush: 'sync' })
+const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
+/** The text's search marks show: the bar open on the text, or the side bar's search tab. */
+const contentSearchShown = computed(() => (searchVisible.value && !isNotesSearch.value) || sideSearchShown.value)
+const sideSearchResults = useFastDocViewSearchResults({
+  api: fastDocViewApi,
+  documentId: () => fastDocument.summary.value?.documentId,
+  matches: search.matches,
+  query: () => search.query.value,
+  outline: () => outline.value,
+  clean: (html) => cleanHebrewText(html, settingsStore.cleanTextFlags),
+})
+const sideSearchRef = ref<InstanceType<typeof SideBarSearchResults> | null>(null)
+/** Ctrl+Shift+K: the panel on its search tab (the caret in its box); again (already there) closes it. */
+function toggleSearchPanel() {
+  if (sideSearchShown.value) {
+    tocVisible.value = false
+    return
+  }
+  sideMode.value = 'search'
+  tocVisible.value = true
+  void nextTick(() => sideSearchRef.value?.focus())
+}
+/** The side bar's box and keys work on the text search: the bar is aimed there first (it keeps the query). */
+function aimSearchAtText() {
+  searchMode.value = 'content'
+}
+function onSideQueryChange(query: string) {
+  aimSearchAtText()
+  search.query.value = query
+}
+function onSideStep(previous: boolean) {
+  aimSearchAtText()
+  void onSearchStep(previous ? 'backward' : 'forward')
+}
+function onSideSearchSelect(index: number) {
+  aimSearchAtText()
+  const match = search.select(index)
+  if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
+}
+
 // The book view's app-level keys, routed to this page (useAppTitleBarShortcuts):
 // Ctrl+K table of contents, Ctrl+J notes pane, Ctrl+F search, Ctrl+B toolbar (the same
 // toolbar setting the book view uses).
@@ -399,6 +453,7 @@ useFastDocViewCommands({
   toggleToc: () => toggleToc(),
   toggleNotes: () => { if (hasNotes.value) notesVisible.value = !notesVisible.value },
   openSearch: () => openSearch(),
+  toggleSearchPanel: () => toggleSearchPanel(),
   toggleToolbar: () => bookViewStore.toggleToolbar(),
 })
 
@@ -858,16 +913,36 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @pointermove="onSidePanelResizePointerMove"
       @pointerup="onSidePanelResizePointerUp"
     >
-      <SidePanel
+      <ReaderSideBar
         v-if="tocVisible"
+        v-model:mode="sideMode"
+        :modes="SIDE_MODES"
         :toggle-button-el="tocToggleButton"
         :is-overlay="sidePanelIsOverlay"
         class="fast-doc-view-toc"
         :style="sidePanelIsOverlay ? undefined : sidePanelStyle"
         @close="tocVisible = false"
       >
-        <FastDocViewToc ref="tocRef" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
-      </SidePanel>
+        <template #default="{ mode }">
+          <FastDocViewToc v-if="mode === 'toc'" ref="tocRef" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
+          <SideBarSearchResults
+            v-else
+            ref="sideSearchRef"
+            :count="search.matchCount.value"
+            :searching="search.isSearching.value"
+            :has-query="!!search.query.value.trim()"
+            :current-index="search.matchCount.value ? search.currentMatch.value : -1"
+            :key-of="sideSearchResults.keyOf"
+            :location-of="sideSearchResults.locationOf"
+            :snippet-of="sideSearchResults.snippetOf"
+            :rows-version="[sideSearchResults.rowsVersion.value, search.matches.value, outline]"
+            :query="search.query.value"
+            @select="onSideSearchSelect"
+            @query-change="onSideQueryChange"
+            @next="onSideStep"
+          />
+        </template>
+      </ReaderSideBar>
       <div v-if="tocVisible && !sidePanelIsOverlay" class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
       <div class="fast-doc-view-main">
         <!-- the book view's floating search bar (same component, same behaviour) -->

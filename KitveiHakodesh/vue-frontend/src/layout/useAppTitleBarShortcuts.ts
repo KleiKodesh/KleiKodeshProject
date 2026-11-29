@@ -235,8 +235,11 @@ export function useAppTitleBarShortcuts(options: {
         }
         return true
       case 'KeyK':
-        if (isBookViewActive.value) bookViewStore.toggleTocPanel()
-        else if (isFastDocViewActive.value) sendFastDocViewCommand('toggleToc')
+        // Ctrl+Shift+K: the side panel on its search results tab.
+        if (isBookViewActive.value) {
+          if (e.shiftKey) bookViewStore.toggleSearchPanel()
+          else bookViewStore.toggleTocPanel()
+        } else if (isFastDocViewActive.value) sendFastDocViewCommand(e.shiftKey ? 'toggleSearchPanel' : 'toggleToc')
         return true
       case 'KeyU':
         // Ctrl+U — UserSpace in a new tab, same as Ctrl+6 (also keeps
