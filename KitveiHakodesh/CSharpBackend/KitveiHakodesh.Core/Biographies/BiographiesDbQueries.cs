@@ -40,14 +40,19 @@ namespace KitveiHakodesh.Core.Biographies
         /// name, ties by name. The name index keeps the scan off the long summary rows.
         /// Names hold ASCII ' and " only (the builder refuses Hebrew geresh / gershayim), so
         /// only the query is normalized; replace() on every name doubled the time.
+        /// One Hebrew prefix letter (ה ו ב ל מ ש כ) before the query does not lower an exact or
+        /// starts-with match: "הרמב"ם" is an exact match for "רמב"ם", so the Rambam ranks first.
+        /// Checked only on names that already contain the query - no measurable cost.
         /// </summary>
         private const string SearchSql =
             "WITH names(entry, name, alias) AS (" +
             "  SELECT id, name, 0 FROM entry INDEXED BY entry_name" +
             "  UNION ALL SELECT entry, name, 1 FROM alias" +
             "), ranked AS (" +
-            "  SELECT entry, min((CASE WHEN name = @exact THEN 0" +
-            "    WHEN name LIKE @prefix ESCAPE '\\' THEN 1" +
+            "  SELECT entry, min((CASE WHEN name = @exact" +
+            "      OR (substr(name, 1, 1) IN ('ה', 'ו', 'ב', 'ל', 'מ', 'ש', 'כ') AND substr(name, 2) = @exact) THEN 0" +
+            "    WHEN name LIKE @prefix ESCAPE '\\'" +
+            "      OR (substr(name, 1, 1) IN ('ה', 'ו', 'ב', 'ל', 'מ', 'ש', 'כ') AND substr(name, 2) LIKE @prefix ESCAPE '\\') THEN 1" +
             "    WHEN ' ' || name || ' ' LIKE @word ESCAPE '\\' THEN 2 ELSE 3 END) * 2 + alias) AS rank" +
             "  FROM names WHERE name LIKE @contains ESCAPE '\\' GROUP BY entry" +
             ") SELECT e.id FROM ranked r JOIN entry e ON e.id = r.entry" +
