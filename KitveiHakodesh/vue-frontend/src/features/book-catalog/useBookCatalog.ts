@@ -1,4 +1,4 @@
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch, watchEffect, type Ref } from 'vue'
 import { refDebounced } from '@vueuse/core'
 import { getCategoryContents, getCategoryChain } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
@@ -22,11 +22,26 @@ function browseBook(id: number, categoryId: number): BookRow {
 }
 
 /**
+ * Folders the catalog page shows beside the catalog's own top-level folders (the user's
+ * computer folders, useUserSpace). The catalog never reads them itself: it asks these hooks.
+ */
+export interface ExtraCatalogRoots {
+  nodes: Ref<CategoryNode[]>
+  owns: (node: CategoryNode) => boolean
+  /** Reads an owned folder's contents (afresh after `unload`). */
+  load: (node: CategoryNode) => Promise<void>
+  /** Drops an owned folder's contents: it is closed. */
+  unload: (node: CategoryNode) => void
+  /** False: the page runs its own search, so the catalog search stays idle. */
+  catalogSearchEnabled: Ref<boolean>
+}
+
+/**
  * The catalog the page BROWSES, one folder at a time: a folder's subfolders and book ids load
  * when it is opened (Core GetCategoryContents, thin), and book details load per rendered row.
  * Nothing but the folders the user has opened is held.
  */
-export function useBookCatalog() {
+export function useBookCatalog(extra?: ExtraCatalogRoots) {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -34,6 +49,11 @@ export function useBookCatalog() {
   const ROOT = shallowRef<CategoryNode>(rootNode)
 
   const folderLoads = new Map<number, Promise<void>>()
+  // The catalog's own top-level folders; the root shows them, then the extra roots.
+  const catalogTop = shallowRef<CategoryNode[]>([])
+  watch([catalogTop, () => extra?.nodes.value ?? []], ([top, own]) => {
+    rootNode.children = [...top, ...own]
+  }, { immediate: true })
 
   /** Fills a folder's subfolders and book ids once; the same promise answers every caller. */
   function fetchFolder(node: CategoryNode): Promise<void> {
@@ -41,7 +61,7 @@ export function useBookCatalog() {
     if (!load) {
       load = (async () => {
         const contents = await getCategoryContents(node.id === ROOT_ID ? null : node.id)
-        node.children = contents.folders.map((f) =>
+        const children = contents.folders.map((f) =>
           reactive<CategoryNode>({
             id: f.id,
             parentId: node.id === ROOT_ID ? null : node.id,
@@ -52,6 +72,8 @@ export function useBookCatalog() {
             books: [],
           }) as CategoryNode,
         )
+        if (node === rootNode) catalogTop.value = children
+        else node.children = children
         node.books = contents.bookIds.map((id) => browseBook(id, node.id))
       })()
       load.catch(() => folderLoads.delete(node.id))
@@ -62,6 +84,11 @@ export function useBookCatalog() {
 
   /** Loads a folder; a failure is shown as the page's error and answers false (never an unhandled rejection). */
   async function loadFolder(node: CategoryNode): Promise<boolean> {
+    // An extra root's folder: read by its owner; a read error shows on the folder itself.
+    if (extra?.owns(node)) {
+      await extra.load(node)
+      return true
+    }
     try {
       await fetchFolder(node)
       return true
@@ -83,6 +110,11 @@ export function useBookCatalog() {
   }
 
   const path = shallowRef<CategoryNode[]>([rootNode])
+  // An extra folder the path leaves is closed (its contents dropped, read afresh next time).
+  watch(path, (next, before) => {
+    if (!extra) return
+    for (const node of before) if (!next.includes(node) && extra.owns(node)) extra.unload(node)
+  })
 
   const searchQuery = ref('')
   const debouncedQuery = refDebounced(searchQuery, 300)
@@ -96,9 +128,15 @@ export function useBookCatalog() {
       node: n,
     })),
     ...currentNode.value.books.map((b) => ({ uid: `b-${b.id}`, kind: 'book' as const, book: b })),
+    ...(currentNode.value.files ?? []).map((f) => ({ uid: `p-${f.path}`, kind: 'file' as const, file: f })),
   ])
 
-  const { results: searchItems, searching: tocSearching } = useBookCatalogSearch(searchQuery)
+  // Idle (an empty query) while the page runs its own search over the extra roots too.
+  const catalogQuery = ref('')
+  watchEffect(() => {
+    catalogQuery.value = !extra || extra.catalogSearchEnabled.value ? searchQuery.value : ''
+  })
+  const { results: searchItems, searching: tocSearching } = useBookCatalogSearch(catalogQuery)
 
   const frequentFoldersStore = useFrequentFoldersStore()
 
@@ -114,6 +152,8 @@ export function useBookCatalog() {
   }
 
   async function enter(node: CategoryNode) {
+    // An extra folder is read afresh on every visit.
+    if (extra?.owns(node)) extra.unload(node)
     if (!(await loadFolder(node))) return
     path.value = [...path.value, node]
     searchQuery.value = ''
@@ -147,6 +187,7 @@ export function useBookCatalog() {
   }
   /** Navigate to a sibling of the node at `index`, replacing everything from that index onward. */
   async function navigateToSibling(index: number, node: CategoryNode) {
+    if (extra?.owns(node)) extra.unload(node)
     if (!(await loadFolder(node))) return
     path.value = [...path.value.slice(0, index), node]
     searchQuery.value = ''
@@ -155,6 +196,7 @@ export function useBookCatalog() {
 
   return {
     ROOT,
+    catalogTop,
     loading,
     error,
     path,

@@ -42,7 +42,6 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
   navItem('היברו-בוקס', 'hbooks', 'Ctrl+3'),
   navItem('פתח קובץ', 'folder', 'Ctrl+4'),
   navItem('חיפוש קבצים', 'fileSearch', 'Ctrl+5'),
-  navItem('אזור אישי', 'userSpace', 'Ctrl+6'),
   // In development: shown in dev builds only until the user-space index exists.
   ...(import.meta.env.DEV ? [navItem('חיפוש באזור האישי', 'userSpaceSearch', 'Ctrl+7')] : []),
   // Dictionary, calendar and halachic units are not destinations any more: they are

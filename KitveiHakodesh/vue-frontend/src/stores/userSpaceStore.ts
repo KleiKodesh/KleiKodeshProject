@@ -1,8 +1,8 @@
 /**
- * UserSpace's root folders - the ONLY thing it stores. Each root is a catalog
- * category or a folder on the computer; everything under a root is read live when the
- * user opens it (the catalog folder by folder from Core, the computer from the service), so a
- * root never goes stale and the stored list stays a handful of tiny records.
+ * The user's own computer folders (Torat Emet and any folder they add) - the ONLY thing it
+ * stores. The catalog page lists them beside its own top-level folders; everything under a
+ * root is read live from the service when the user opens it, so a root never goes stale and
+ * the stored list stays a handful of tiny records.
  *
  * Only this store may access the `app-user-space` IDB database.
  */
@@ -12,11 +12,7 @@ import { dbGet, dbSet } from '@/utils/persistence'
 import { folderDisplayName } from '@/utils/filePath'
 import { checkUserSpaceFolder, claimDefaultUserSpaceFolders, userSpaceRootTitles, type UserSpaceFolderReason } from '@/webview-host/bridge'
 
-export type UserSpaceRoot =
-  | { kind: 'catalog'; categoryId: number; title: string }
-  | { kind: 'computer'; path: string; title: string }
-  /** The whole catalog - every shelf the catalog page browses. */
-  | { kind: 'catalogAll'; title: string }
+export type UserSpaceRoot = { kind: 'computer'; path: string; title: string }
 
 const USER_SPACE_DB = 'app-user-space'
 const ROOTS_KEY = 'roots'
@@ -32,10 +28,9 @@ const DEFAULTS_ADDED_KEY = 'defaultsAdded'
  */
 const DEFAULTS_REMOVED_KEY = 'defaultsRemoved'
 
-/** A root's identity: no two roots point at the same category or the same folder. */
+/** A root's identity: no two roots point at the same folder. */
 export function userSpaceRootKey(root: UserSpaceRoot): string {
-  if (root.kind === 'catalogAll') return 'catalog:all'
-  return root.kind === 'catalog' ? `catalog:${root.categoryId}` : `computer:${root.path.toLowerCase()}`
+  return `computer:${root.path.toLowerCase()}`
 }
 
 export const useUserSpaceStore = defineStore('userSpace', () => {
@@ -57,7 +52,8 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
       dbGet<string[]>(USER_SPACE_DB, DEFAULTS_REMOVED_KEY).catch(() => null),
     ])
       .then(([stored, added, removed]) => {
-        roots.value = stored ?? []
+        // Catalog roots of the old separate page are left out: the catalog page shows the whole catalog.
+        roots.value = (stored ?? []).filter((r) => r.kind === 'computer')
         defaultsAdded = added ?? []
         removedFolders = removed ?? []
       })
@@ -78,7 +74,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
 
   /** Asks Core for the names of the computer roots it has not been asked about yet. Never throws. */
   async function resolveRootTitles(): Promise<void> {
-    const paths = roots.value.flatMap((r) => (r.kind === 'computer' && !(r.path.toLowerCase() in coreTitles.value) ? [r.path] : []))
+    const paths = roots.value.flatMap((r) => (!(r.path.toLowerCase() in coreTitles.value) ? [r.path] : []))
     if (!paths.length) return
     let titles: string[]
     try { titles = await userSpaceRootTitles(paths) } catch { return }   // service not ready: not remembered, asked again next time
@@ -92,7 +88,6 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
    * folder's own name (the root was renamed); every other root shows its stored title.
    */
   function rootTitle(root: UserSpaceRoot): string {
-    if (root.kind !== 'computer') return root.title
     const own = coreTitles.value[root.path.toLowerCase()]
     return own && root.title === folderDisplayName(root.path) ? own : root.title
   }
@@ -113,19 +108,9 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     if (roots.value.some((r) => userSpaceRootKey(r) === key)) return false
     roots.value = [...roots.value, root]
     persist()
-    if (root.kind === 'computer') {
-      forgetRemoval(root.path.toLowerCase())   // added again on purpose: no longer a removed folder
-      void resolveRootTitles()
-    }
+    forgetRemoval(root.path.toLowerCase())   // added again on purpose: no longer a removed folder
+    void resolveRootTitles()
     return true
-  }
-
-  function addCatalogCategory(categoryId: number, title: string): boolean {
-    return add({ kind: 'catalog', categoryId, title })
-  }
-
-  function addWholeCatalog(title: string): boolean {
-    return add({ kind: 'catalogAll', title })
   }
 
   function addComputerFolder(path: string): boolean {
@@ -153,7 +138,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     for (const folder of found) {
       const key = folder.toLowerCase()
       if (removedFolders.includes(key)) continue   // the user removed it on purpose
-      if (roots.value.some((r) => r.kind === 'computer' && r.path.toLowerCase() === key)) {
+      if (roots.value.some((r) => r.path.toLowerCase() === key)) {
         if (!defaultsAdded.includes(key)) { defaultsAdded = [...defaultsAdded, key]; changed = true }
         continue
       }
@@ -178,7 +163,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
 
   function remove(key: string) {
     const gone = roots.value.find((r) => userSpaceRootKey(r) === key)
-    if (gone?.kind === 'computer' && !removedFolders.includes(gone.path.toLowerCase())) {
+    if (gone && !removedFolders.includes(gone.path.toLowerCase())) {
       removedFolders = [...removedFolders, gone.path.toLowerCase()]
       dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(() => {})
     }
@@ -198,5 +183,5 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     persist()
   }
 
-  return { roots, loaded, ensureLoaded, rootTitle, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
+  return { roots, loaded, ensureLoaded, rootTitle, addComputerFolder, claimDefaultFolders, remove, move }
 })

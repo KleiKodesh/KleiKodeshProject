@@ -23,6 +23,13 @@ public static class LocalFolderListing
         public string? Error { get; set; }
     }
 
+    /// <summary>Torat Emet program folders that are not books (tools, groups, notebooks, its own "my books"), by their Hebrew
+    /// name (ToratEmetNames, known only under an install's Books folder): never listed.</summary>
+    private static readonly HashSet<string> HiddenToratEmetFolders = new(StringComparer.Ordinal)
+    {
+        "עזרים שונים", "קבוצות", "פנקסי ההערות שלי", "הספרים שלי",
+    };
+
     public static Listing List(string folder)
     {
         var result = new Listing();
@@ -47,6 +54,8 @@ public static class LocalFolderListing
             result.Error = ex.Message;
         }
         FillTitlesAndSort(folder, result.Folders, result.FolderTitles, isFolder: true);
+        for (int i = result.Folders.Count - 1; i >= 0; i--)
+            if (HiddenToratEmetFolders.Contains(result.FolderTitles[i])) { result.Folders.RemoveAt(i); result.FolderTitles.RemoveAt(i); }
         FillTitlesAndSort(folder, result.Files, result.FileTitles, isFolder: false);
         return result;
     }

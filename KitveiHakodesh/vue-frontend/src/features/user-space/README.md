@@ -1,15 +1,13 @@
 # user-space
 
-UserSpace (אזור אישי): the user's own catalog, built from folders they add - catalog categories and folders on the computer.
+The user's own computer folders (Torat Emet, added by default when installed, and any folder they add). There is no separate page: the catalog page (`features/book-catalog/BookCatalogPage.vue`) lists them after its own top-level folders, with add / remove / reorder, and its search covers them.
 
-**Only the roots are stored** (`stores/userSpaceStore.ts`, IDB `app-user-space`). Everything under a root is read when opened: a catalog root is filled one folder at a time from Core like the catalog page (`getCategoryContents`; a category root's title and count via `getCategoryChain`; book details per rendered row), never the whole catalog; a computer root is filled one level at a time from the service (`listLocalFolder` → Core `LocalFolderListing`, openable files only).
+**Only the roots are stored** (`stores/userSpaceStore.ts`, IDB `app-user-space`). Everything under a root is read when opened, one level at a time from the service (`listLocalFolder` → Core `LocalFolderListing`, openable files only).
 
-**UserSpacePage.vue** - the catalog page's shape: `BookCatalogTitleBar` and the four catalog views (list / cards / tiles / tree), with its own view setting (`settingsStore.userSpaceView`). Add buttons sit in the bar's `actions` slot; remove shows while the path is inside a root (flat views).
+**useUserSpace.ts** - the roots as catalog-shaped `CategoryNode`s (with `files`), lazy loading (`ensureLoaded` on open, `unload` on close). The catalog page hands them to `useBookCatalog` as `ExtraCatalogRoots`.
 
-**useUserSpace.ts** - builds the catalog-shaped tree (computer folders are `CategoryNode`s with `files`), the browse path, and lazy loading of catalog and computer folders alike (`ensureLoaded`, called on enter and on the tree's `expandFolder`). The picker (UserSpaceCatalogPicker) also loads each catalog folder when entered; a whole-catalog root searches as the top-level ids from `getCategoryContents(null)`.
+**useUserSpaceSearch.ts** - one `userSpaceSearch` call (Core UserSpaceSearch): the catalog index filtered to the given categories (the catalog page passes its top-level folders) and the file index filtered to the given folders, merged and ranked by the catalog search's own rules. The catalog page uses it while the user has computer folders, unless its pills narrow the search to the catalog alone (then the catalog's own search runs).
 
-**UserSpaceCatalogPicker.vue** - dialog that walks the catalog's folders and returns the chosen one.
-
-**useUserSpaceSearch.ts** - one `userSpaceSearch` call (Core UserSpaceSearch): the catalog index filtered to the root categories (category-ancestor field) and the file index filtered to the root folders (path prefix), merged and ranked by the catalog search's own rules - a file ranks like a book title, the user's root order is the last tiebreak. Results render in the catalog's own BookCatalogSearch.
+**UserSpaceSearchPage.vue** - full-text search over the computer folders (in development, dev builds only, route `/user-space-search`).
 
 Computer roots are limited to folders file search covers (`checkUserSpaceFolder`): local NTFS drives, not excluded, not a skipped system folder.

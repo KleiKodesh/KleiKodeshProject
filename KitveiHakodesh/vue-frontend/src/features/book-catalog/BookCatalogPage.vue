@@ -23,6 +23,16 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { tHe } from '@/i18n'
 import type { ComponentPublicInstance } from 'vue'
+import { IconFolderAdd20Regular } from '@iconify-prerendered/vue-fluent'
+import FilterPills from '@/components/FilterPills.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import type { LocalFileItem } from './bookCatalogTree'
+import { useUserSpace } from '@/features/user-space/useUserSpace'
+import { useUserSpaceSearch } from '@/features/user-space/useUserSpaceSearch'
+import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
+import { useLocalFileIndexBuildPolling } from '@/composables/useSearchIndexStatus'
+import { opensInFastDocView } from '@/utils/fastDocViewFiles'
+import { pickFolder, restoreLocalFile, checkUserSpaceFolder, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 
 const paneNavigation = usePaneNavigation()
 // While the catalog index builds, the search spinner says so (with progress); when the
@@ -30,6 +40,21 @@ const paneNavigation = usePaneNavigation()
 const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } =
   useSearchIndexStatus('catalogToc', tHe)
 const tabStore = useTabStore()
+
+// ── The user's computer folders (Torat Emet and folders they add) ────────────
+// Listed after the catalog's own top-level folders, read from disk when opened.
+const userSpaceStore = useUserSpaceStore()
+const { roots: userRoots } = storeToRefs(userSpaceStore)
+const userSpace = useUserSpace()
+const hasUserRoots = computed(() => userRoots.value.length > 0)
+// Search pills: the catalog plus each computer folder. None chosen = everything.
+const CATALOG_PILL = 'catalog'
+const selectedPillKeys = ref<string[]>([])
+// With computer folders, ONE search over the catalog and the folders (useUserSpaceSearch);
+// a search of the catalog alone stays the catalog's own search.
+const useMergedSearch = computed(
+  () => hasUserRoots.value && !(selectedPillKeys.value.length === 1 && selectedPillKeys.value[0] === CATALOG_PILL),
+)
 const {
   loading,
   error,
@@ -37,8 +62,8 @@ const {
   searchQuery,
   isSearching,
   treeItems,
-  searchItems,
-  tocSearching,
+  searchItems: catalogSearchItems,
+  tocSearching: catalogSearching,
   load,
   enter,
   openCategory,
@@ -46,7 +71,45 @@ const {
   navigateToSibling,
   loadFolder,
   ROOT,
-} = useBookCatalog()
+  catalogTop,
+} = useBookCatalog({
+  nodes: userSpace.rootNodes,
+  owns: userSpace.isComputerNode,
+  load: userSpace.ensureLoaded,
+  unload: userSpace.unload,
+  catalogSearchEnabled: computed(() => !useMergedSearch.value),
+})
+const pillItems = computed(() => [
+  { key: CATALOG_PILL, label: tHe('userSpace.wholeCatalog'), title: tHe('userSpace.wholeCatalog') },
+  ...userRoots.value.map((root) => ({ key: userSpaceRootKey(root), label: userSpaceStore.rootTitle(root), title: root.path })),
+])
+// A removed folder drops out of the selection, so it cannot leave the search narrowed to nothing.
+watch(userRoots, (list) => {
+  const keys = new Set([CATALOG_PILL, ...list.map(userSpaceRootKey)])
+  selectedPillKeys.value = selectedPillKeys.value.filter((k) => keys.has(k))
+})
+// The catalog searches as its top-level folders: the service filters by category, and every
+// catalog book sits under one of them.
+const mergedSearchRoots = computed((): UserSpaceSearchRoot[] => {
+  const picked = (key: string) => !selectedPillKeys.value.length || selectedPillKeys.value.includes(key)
+  return [
+    ...(picked(CATALOG_PILL) ? catalogTop.value.map((n) => ({ categoryId: n.id })) : []),
+    ...userRoots.value.filter((r) => picked(userSpaceRootKey(r))).map((r) => ({ folder: r.path })),
+  ]
+})
+const { results: mergedSearchItems, searching: mergedSearching } = useUserSpaceSearch(searchQuery, mergedSearchRoots, useMergedSearch)
+const searchItems = computed(() => (useMergedSearch.value ? mergedSearchItems.value : catalogSearchItems.value))
+const tocSearching = computed(() => (useMergedSearch.value ? mergedSearching.value : catalogSearching.value))
+// The merged search reads the same file index as the file search: it says the same
+// "index is being built (NN%)" while that index is not ready.
+const { status: fileIndexStatus, statusText: fileIndexStatusText } = useSearchIndexStatus('localFiles', tHe)
+useLocalFileIndexBuildPolling(mergedSearching)
+const indexStatusText = computed(
+  () =>
+    catalogIndexStatusText.value ??
+    (useMergedSearch.value && fileIndexStatus.value.kind === 'building' ? fileIndexStatusText.value : null),
+)
+const currentFolderError = computed(() => userSpace.errorOf(path.value[path.value.length - 1]!))
 
 // Persisted in settingsStore alongside every other display preference — it is
 // app-wide, not per-tab, so it needs no load-on-mount step.
@@ -295,6 +358,11 @@ watch(
 )
 
 onMounted(() => {
+  void userSpace.load()
+  void userSpaceStore.claimDefaultFolders().then((rejected) => {
+    // Same notice as a folder the user picked that file search cannot reach.
+    if (rejected.length > 0) notice.value = folderNotSupportedText(rejected[0]!.reason)
+  })
   load()
   // Already at a folder (a home folder card) — keep the path showing.
   if (path.value.length > 1) return
@@ -329,6 +397,77 @@ function onSelectToc(item: TocFsItem, openInNewTab = false) {
     openInNewTab,
   )
 }
+// Same steps as the file-search page's open: FastDocView types open straight off the
+// path; the rest are authorized by the service first and routed by what it serves.
+async function onSelectFile(file: LocalFileItem, openInNewTab = false) {
+  editingSearch.value = false
+  const dot = file.name.lastIndexOf('.')
+  const title = file.title || (dot > 0 ? file.name.substring(0, dot) : file.name)
+  const ext = dot > 0 ? file.name.substring(dot).toLowerCase() : ''
+  const route = opensInFastDocView(file.path) ? '/fast-doc-view' : ext === '.htm' || ext === '.html' ? '/html-view' : '/pdf-view'
+  // Patched by id: the active tab may change while restoreLocalFile awaits.
+  const targetTabId = openInNewTab ? paneNavigation.openTab({ route, title }).id : paneNavigation.openTargetTabId
+  if (route === '/fast-doc-view') {
+    tabStore.updateTab(targetTabId, { route, title, localFileName: file.name, localFilePath: file.path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
+    return
+  }
+  const restored = await restoreLocalFile(file.path)
+  if (!restored?.url) return
+  const servedRoute = restored.kind === 'html' ? '/html-view' : restored.kind === 'pdf' ? '/pdf-view' : route
+  tabStore.updateTab(targetTabId, {
+    route: servedRoute as '/html-view' | '/pdf-view',
+    title,
+    localFileName: file.name,
+    localFilePath: file.path,
+    localFileVirtualUrl: restored.url,
+    isOtzariaAddin: false,
+  })
+}
+
+// ── Adding, removing and ordering the computer folders ───────────────────────
+const notice = ref<string | null>(null)
+
+function folderNotSupportedText(reason: string) {
+  return tHe('userSpace.folderNotSupported') + ' ' + tHe('userSpace.folderReason.' + (reason || 'notIndexedDrive'))
+}
+
+// Only folders the file search covers can be added for now - the search could not reach the
+// rest. The message names the reason, so a refusal is never a mystery.
+async function addComputerFolder() {
+  const picked = await pickFolder(tHe('userSpace.addComputerFolder'))
+  focusSearchInput()
+  if (!picked) return
+  const check = await checkUserSpaceFolder(picked)
+  if (!check.covered) {
+    notice.value = folderNotSupportedText(check.reason)
+    return
+  }
+  if (!userSpaceStore.addComputerFolder(picked)) notice.value = tHe('userSpace.alreadyAdded')
+}
+
+// Remove: on a folder's own row/card, shown on hover or keyboard highlight; asks first.
+const removing = ref<{ key: string; title: string } | null>(null)
+const canRemove = (node: CategoryNode) => userSpace.rootKeyOf(node) !== null
+function onRemoveFolder(node: CategoryNode) {
+  const key = userSpace.rootKeyOf(node)
+  if (key) removing.value = { key, title: node.title }
+}
+function confirmRemove() {
+  if (removing.value) {
+    userSpaceStore.remove(removing.value.key)
+    navigateTo(0)
+  }
+  removing.value = null
+  focusSearchInput()
+}
+// Move: drag a computer folder by its handle onto another to change the order.
+function onMoveFolder(from: CategoryNode, to: CategoryNode) {
+  const fromKey = userSpace.rootKeyOf(from)
+  const toKey = userSpace.rootKeyOf(to)
+  if (fromKey && toKey) userSpaceStore.move(fromKey, toKey)
+  focusSearchInput()
+}
+
 function onSearchEnter() {
   const only = searchItems.value[0]
   if (isSearching.value && searchItems.value.length === 1 && only && only.kind !== 'file') onSelectBook(only.book)
@@ -363,8 +502,24 @@ function onSearchEnter() {
             @blur="onSearchBlur"
           />
         </template>
+        <template #actions>
+          <button class="bar-btn pill-btn" :title="tHe('userSpace.addComputerFolder')" @mousedown.prevent @click="addComputerFolder">
+            <IconFolderAdd20Regular />
+          </button>
+        </template>
       </BookCatalogTitleBar>
     </template>
+    <!-- Shown while searching with computer folders: narrow to the catalog or some folders. -->
+    <FilterPills
+      v-if="isSearching && hasUserRoots"
+      v-model="selectedPillKeys"
+      class="root-pills"
+      :aria-label="tHe('userSpace.rootPills')"
+      :items="pillItems"
+      :all-label="tHe('userSpace.allRoots')"
+      item-test-id="catalog-root-pill"
+    />
+    <MessageBanner v-if="notice" class="notice" :message="notice" @dismiss="notice = null" />
     <div ref="contentRef" class="books-content">
       <LoadingAnimation v-if="loading" />
       <div v-else-if="error" class="state error">
@@ -401,14 +556,25 @@ function onSearchEnter() {
         </template>
       </div>
       <template v-else>
+        <MessageBanner
+          v-if="currentFolderError && view !== 'tree' && !isSearching"
+          class="notice"
+          :message="tHe('userSpace.folderReadError', { error: currentFolderError })"
+          :dismissible="false"
+        />
         <component
           :is="activeViewComponent"
           ref="activeViewRef"
           v-show="!isSearching"
           v-bind="activeViewProps"
+          :can-remove="canRemove"
           @select-book="onSelectBook"
+          @select-file="onSelectFile"
           @enter-folder="onEnterFolder"
           @expand-folder="loadFolder"
+          @collapse-folder="userSpace.unload"
+          @remove-folder="onRemoveFolder"
+          @move-folder="onMoveFolder"
         />
         <!-- select-book/select-toc emit (item, openInNewTab) — the boolean is
              forwarded straight through to the pane-navigation helper. -->
@@ -421,7 +587,7 @@ function onSearchEnter() {
           />
           <LoadingAnimation
             v-else-if="tocSearching && !searchItems.length"
-            :text="catalogIndexStatusText ?? undefined"
+            :text="indexStatusText ?? undefined"
           />
           <BookCatalogSearch
             ref="searchResultsRef"
@@ -431,10 +597,18 @@ function onSearchEnter() {
             :searching="tocSearching"
             @select-book="onSelectBook"
             @select-toc="onSelectToc"
+            @select-file="onSelectFile"
           />
         </template>
       </template>
     </div>
+    <ConfirmDialog
+      v-if="removing"
+      :title="tHe('userSpace.removeConfirm', { title: removing.title })"
+      :desc="tHe('userSpace.removeConfirmDesc')"
+      @confirm="confirmRemove"
+      @cancel="removing = null"
+    />
   </SearchPageLayout>
 </template>
 
@@ -442,6 +616,19 @@ function onSearchEnter() {
 /* The pill spans the card grid's width: the grid fills the page minus its 12px padding. */
 .matches-grid {
   padding-inline: var(--page-gutter, 12px);
+}
+/* Folder pills: shared .filter-pills look (main.css), in a row under the bar. */
+.root-pills {
+  padding: 6px var(--page-gutter, 12px) 2px;
+}
+.notice {
+  margin: 8px var(--page-gutter, 12px) 0;
+}
+/* Same scale as the view menu beside it (BookCatalogTitleBar .pill-btn). */
+.pill-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
 }
 .books-content {
   flex: 1;

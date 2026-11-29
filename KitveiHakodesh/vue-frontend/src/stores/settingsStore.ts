@@ -101,7 +101,6 @@ const KEYS = {
 
   // Per-feature preferences
   SETTINGS_BOOKS_VIEW: 'books.view',
-  SETTINGS_USER_SPACE_VIEW: 'userSpace.view',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -210,8 +209,6 @@ const DEFAULTS = {
   dictionarySourceFilter: [] as string[],
   newTabPage: 'homepage' as NewTabPage,
   booksView: 'cards' as BooksView,
-  // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
-  userSpaceView: 'cards' as BooksView,
   homeView: 'cards' as HomeView,
   // The Websites page's own view, never linked to home's.
   websitesView: 'cards' as HomeView,
@@ -447,7 +444,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const errorReportSenderEmail = ref(DEFAULTS.errorReportSenderEmail)
   /** Which layout the book catalog page renders in. */
   const booksView = ref<BooksView>(DEFAULTS.booksView)
-  const userSpaceView = ref<BooksView>(DEFAULTS.userSpaceView)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -655,8 +651,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_ERROR_REPORT_EMAIL, errorReportSenderEmail)
     const storedBooksView = normalizeBooksView(lsGet<string>(KEYS.SETTINGS_BOOKS_VIEW))
     if (storedBooksView != null) booksView.value = storedBooksView
-    const storedUserSpaceView = normalizeBooksView(lsGet<string>(KEYS.SETTINGS_USER_SPACE_VIEW))
-    if (storedUserSpaceView != null) userSpaceView.value = storedUserSpaceView
     const storedHomeView = lsGet<HomeView>(KEYS.SETTINGS_HOME_VIEW)
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(KEYS.SETTINGS_WEBSITES_VIEW)
@@ -740,7 +734,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
   persistSetting(booksView, KEYS.SETTINGS_BOOKS_VIEW)
-  persistSetting(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
   persistSetting(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistSetting(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -911,7 +904,6 @@ export const useSettingsStore = defineStore('settings', () => {
     fileSearchSortOrder.value = DEFAULTS.fileSearchSortOrder
     errorReportSenderEmail.value = DEFAULTS.errorReportSenderEmail
     booksView.value = DEFAULTS.booksView
-    userSpaceView.value = DEFAULTS.userSpaceView
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -959,7 +951,6 @@ export const useSettingsStore = defineStore('settings', () => {
     fileSearchSortOrder,
     errorReportSenderEmail,
     booksView,
-    userSpaceView,
     homeView,
     websitesView,
     init, toggleCleanText, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

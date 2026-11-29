@@ -28,8 +28,6 @@ import {
   IconRuler24Filled,
   IconApps24Filled,
   IconFolder24Filled,
-  IconFolderPerson20Filled,
-  IconFolderPerson24Filled,
   IconDocumentSearch20Filled,
   IconDocumentSearch24Filled,
 } from '@iconify-prerendered/vue-fluent'
@@ -69,7 +67,6 @@ export type DocumentIconKey =
   | 'apps'
   | 'folder'
   | 'fileSearch'
-  | 'userSpace'
   | 'userSpaceSearch'
   | 'globe'
   | 'settings'
@@ -105,7 +102,6 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // Exactly what the tile uses. The CSS var resolves in the page; the rasterizer
   // resolves it against the live document before baking it into a PNG.
   folder:   { key: 'folder',   color: 'var(--status-warning)', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
-  userSpace: { key: 'userSpace', color: '#2b8a7e', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   // UserSpace's colour, so the two read as one family.
   userSpaceSearch: { key: 'userSpaceSearch', color: '#2b8a7e', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
   // Self-contained multi-colour icons: they carry their own fills (gradients for
@@ -161,8 +157,6 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'globe'
     case '/file-search':
       return 'fileSearch'
-    case '/user-space':
-      return 'userSpace'
     case '/user-space-search':
       return 'userSpaceSearch'
     case '/settings':

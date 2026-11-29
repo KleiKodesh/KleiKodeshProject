@@ -16,10 +16,6 @@
       "label": "Open file",
       "description": "Open a file or folder from this computer"
     },
-    "userSpace": {
-      "label": "UserSpace",
-      "description": "Your chosen books and folders, in one place"
-    },
     "userSpaceSearch": {
       "label": "UserSpace search",
       "description": "Search the text of your own books and files"
