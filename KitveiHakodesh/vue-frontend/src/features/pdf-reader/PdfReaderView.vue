@@ -171,9 +171,6 @@ watch(editing.mode, (mode) => {
 // The book view's toolbar setting: position, and shown / hidden (Ctrl+B, the title bar's toolbar button).
 // Toolbar shown/hidden follows the reading toolbars' toggle (Ctrl+B, F9); its EDGE is the PDF viewer's own.
 const { toolbarVisible } = storeToRefs(useBookViewStore())
-// With the toolbar hidden or on a side, the pages meet the title (address) bar: a line marks
-// that edge, only while the title bar shows (Ctrl+H hides it).
-const { titleBarVisible } = useUiChromeVisibility()
 const { pdfToolbarPosition: toolbarPosition } = storeToRefs(useSettingsStore())
 
 // Table of contents: the PDF's outline in the book view's TOC side panel (inline with a sash
@@ -653,7 +650,7 @@ function showSideMode(mode: PdfSideMode) {
 </script>
 
 <template>
-  <div ref="root" class="pdf-reader" :class="[`toolbar-at-${toolbarPosition}`, { 'title-bar-edge': titleBarVisible && (!toolbarVisible || toolbarPosition === 'left' || toolbarPosition === 'right') }]" data-local-history>
+  <div ref="root" class="pdf-reader" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
     <PdfReaderToolbar
       v-if="toolbarVisible"
       :page-number="pdf.pageNumber.value"
@@ -857,18 +854,6 @@ function showSideMode(mode: PdfSideMode) {
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
-}
-/* The line at the edge shared with the app's side bar (its start edge: right in Hebrew, left in
-   English). A top / bottom toolbar is left out: the line runs beside the pages only; with a
-   side toolbar the whole height is that edge. */
-.pdf-reader.toolbar-at-top .pdf-reader-row,
-.pdf-reader.toolbar-at-bottom .pdf-reader-row,
-.pdf-reader.toolbar-at-left,
-.pdf-reader.toolbar-at-right {
-  border-inline-start: 1px solid var(--border-color);
-}
-.pdf-reader.title-bar-edge {
-  border-top: 1px solid var(--border-color);
 }
 .pdf-reader.toolbar-at-bottom { flex-direction: column-reverse; }
 .pdf-reader.toolbar-at-right { flex-direction: row; }

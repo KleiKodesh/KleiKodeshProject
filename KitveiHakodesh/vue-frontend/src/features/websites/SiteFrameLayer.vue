@@ -156,8 +156,6 @@ onWebviewEvent((msg) => {
 .site-frame {
   position: fixed;
   box-sizing: border-box;
-  /* Separates the site from the app's title bar and nav rail. */
-  border: 1px solid var(--border-color);
   background: #fff;
   /* Above the page it covers, below menus, dialogs and the toast. */
   z-index: 1;
