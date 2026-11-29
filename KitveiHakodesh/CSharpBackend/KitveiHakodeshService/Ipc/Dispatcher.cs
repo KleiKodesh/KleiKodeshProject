@@ -950,7 +950,7 @@ public sealed class Dispatcher(
                 case "getBookById":
                 {
                     var a = MsgPack.De<BookByIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookByIdResult { Book = seforim.GetBookById(a.Id) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookByIdResult { Book = seforim.Queries.GetBookById(a.Id) }));
                 }
 
                 // A window of lines with everything drawn on them: text, library decorations,
@@ -965,7 +965,7 @@ public sealed class Dispatcher(
                 case "getLinesPaged":
                 {
                     var a = MsgPack.De<LinesPagedArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LinesResult { Rows = seforim.GetLinesPaged(a.BookId, a.Limit, a.Offset, a.VersionId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LinesResult { Rows = seforim.Queries.GetLinesPaged(a.BookId, a.Limit, a.Offset, a.VersionId) }));
                 }
 
                 // The in-book / commentary substring search, whole: index when it can, native scan otherwise (Core).
@@ -985,81 +985,81 @@ public sealed class Dispatcher(
                 case "getLineIds":
                 {
                     var a = MsgPack.De<LineIdsByRangeArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineIdsByRangeResult { Ids = seforim.GetLineIds(a.BookId, a.FromIndex, a.ToIndex) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineIdsByRangeResult { Ids = seforim.Queries.GetLineIds(a.BookId, a.FromIndex, a.ToIndex) }));
                 }
 
                 case "findLineByPageMarker":
                 {
                     var a = MsgPack.De<LineByPageMarkerArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.FindLineByPageMarker(a.BookId, a.Overlay, a.Values, a.FromIndex, a.ToIndex) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.Queries.FindLineByPageMarker(a.BookId, a.Overlay, a.Values, a.FromIndex, a.ToIndex) }));
                 }
 
                 case "findLineByHeRefSuffix":
                 {
                     var a = MsgPack.De<LineByHeRefSuffixArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.FindLineByHeRefSuffix(a.BookId, a.Suffix) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.Queries.FindLineByHeRefSuffix(a.BookId, a.Suffix) }));
                 }
 
                 case "getLineCharCounts":
                 {
                     var a = MsgPack.De<LineCharCountsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(LineCharCountsResult.Pack(seforim.GetLineCharCounts(a.BookId))));
+                    return RpcResponse.Ok(MsgPack.Ser(LineCharCountsResult.Pack(seforim.Queries.GetLineCharCounts(a.BookId))));
                 }
 
                 case "getBookMetadata":
                 {
                     var a = MsgPack.De<BookMetadataArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookMetadataResult { Metadata = seforim.GetBookMetadata(a.BookId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookMetadataResult { Metadata = seforim.Queries.GetBookMetadata(a.BookId) }));
                 }
 
                 case "getBookVersions":
                 {
                     var a = MsgPack.De<BookVersionsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookVersionsResult { Rows = seforim.GetBookVersions(a.BookId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookVersionsResult { Rows = seforim.Queries.GetBookVersions(a.BookId) }));
                 }
 
                 // ── Seforim DB — TOC ───────────────────────────────────────────
                 case "getAllTocEntries":
                 {
                     var a = MsgPack.De<TocByBookArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.GetAllTocEntries(a.BookId))));
+                    return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.Queries.GetAllTocEntries(a.BookId))));
                 }
 
                 case "getAltTocStructures":
                 {
                     var a = MsgPack.De<TocByBookArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new AltTocStructuresResult { Rows = seforim.GetAltTocStructures(a.BookId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new AltTocStructuresResult { Rows = seforim.Queries.GetAltTocStructures(a.BookId) }));
                 }
 
                 case "getAltTocForBook":
                 {
                     var a = MsgPack.De<TocByBookArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.GetAltTocForBook(a.BookId))));
+                    return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.Queries.GetAltTocForBook(a.BookId))));
                 }
 
                 case "getAllAltTocEntries":
                 {
                     var a = MsgPack.De<TocByStructureArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.GetAllAltTocEntries(a.StructureId))));
+                    return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.Queries.GetAllAltTocEntries(a.StructureId))));
                 }
 
                 case "getTocTitlesForBooks":
                 {
                     var a = MsgPack.De<TocTitlesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new TocTitlesResult { Rows = seforim.GetTocTitlesForBooks(a.BookIds, a.FilterWord) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new TocTitlesResult { Rows = seforim.Queries.GetTocTitlesForBooks(a.BookIds, a.FilterWord) }));
                 }
 
                 case "getTocEntryByTextPrefix":
                 {
                     var a = MsgPack.De<TocPrefixArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new TocPrefixResult { Rows = seforim.GetTocEntryByTextPrefix(a.BookId, a.Pattern) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new TocPrefixResult { Rows = seforim.Queries.GetTocEntryByTextPrefix(a.BookId, a.Pattern) }));
                 }
 
                 // ── Seforim DB — commentary/links ──────────────────────────────
                 case "getCommentaryLinksForSourceLineRange":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CommentaryLinksResult { Rows = seforim.GetCommentaryLinksForSourceLineRange(a.LineIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CommentaryLinksResult { Rows = seforim.Queries.GetCommentaryLinksForSourceLineRange(a.LineIds) }));
                 }
                 // The commentary panel's text batch plus the user's notes and highlights on it (Core).
                 case "getCommentaryLineContents":
@@ -1072,70 +1072,70 @@ public sealed class Dispatcher(
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.GetLineContents(a.LineIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.LineIds) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetWordLinkAnchorsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorsForLines(a.LineIds)));
                 }
 
                 case "getLineNotesForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetLineNotesForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineNotesForLines(a.LineIds)));
                 }
 
                 case "getLineDecorationsForLines":
                 {
                     var a = MsgPack.De<LineDecorationsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetLineDecorationsForLines(a.AnchorLineIds, a.NoteLineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineDecorationsForLines(a.AnchorLineIds, a.NoteLineIds)));
                 }
 
                 case "getWordLinkPreview":
                 {
                     var a = MsgPack.De<LineIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetWordLinkPreview(a.LineId)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkPreview(a.LineId)));
                 }
 
                 case "getWordLinkAnchorTargetsForBook":
                 {
                     var a = MsgPack.De<BookIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetWordLinkAnchorTargetsForBook(a.BookId)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorTargetsForBook(a.BookId)));
                 }
 
                 case "getAllConnectionTypes":
-                    return RpcResponse.Ok(MsgPack.Ser(new ConnectionTypesResult { Rows = seforim.GetAllConnectionTypes() }));
+                    return RpcResponse.Ok(MsgPack.Ser(new ConnectionTypesResult { Rows = seforim.Queries.GetAllConnectionTypes() }));
 
                 case "getDefaultCommentators":
                 {
                     var a = MsgPack.De<BookIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new DefaultCommentatorsResult { Rows = seforim.GetDefaultCommentators(a.BookId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new DefaultCommentatorsResult { Rows = seforim.Queries.GetDefaultCommentators(a.BookId) }));
                 }
 
                 case "getSectionWithCommentary":
                 {
                     var a = MsgPack.De<SectionNavArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new SectionNavResult { Rows = seforim.GetSectionWithCommentary(a.MainBookId, a.CommentaryBookId, a.LineIndex, a.Direction != "prev") }));
+                    return RpcResponse.Ok(MsgPack.Ser(new SectionNavResult { Rows = seforim.Queries.GetSectionWithCommentary(a.MainBookId, a.CommentaryBookId, a.LineIndex, a.Direction != "prev") }));
                 }
 
                 case "getTocSectionWithCommentary":
                 {
                     var a = MsgPack.De<TocSectionArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new TocSectionResult { Rows = seforim.GetTocSectionWithCommentary(a.MainBookId, a.CommentaryBookId, a.RangePairs, a.Direction != "prev") }));
+                    return RpcResponse.Ok(MsgPack.Ser(new TocSectionResult { Rows = seforim.Queries.GetTocSectionWithCommentary(a.MainBookId, a.CommentaryBookId, a.RangePairs, a.Direction != "prev") }));
                 }
 
                 case "getCommentaryFilterGroups":
                 {
                     var a = MsgPack.De<BookIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetCommentaryFilterGroups(a.BookId)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryFilterGroups(a.BookId)));
                 }
 
                 case "getRelatedBooks":
                 {
                     var a = MsgPack.De<RelatedBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetRelatedBooks(a.BookId)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetRelatedBooks(a.BookId)));
                 }
 
                 case "resolveRelatedTarget":
@@ -1143,160 +1143,160 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<RelatedTargetArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new RelatedTargetResult
                     {
-                        LineIndex = seforim.ResolveRelatedTarget(a.FromBookId, a.TopLineIndex, a.Target),
+                        LineIndex = seforim.Queries.ResolveRelatedTarget(a.FromBookId, a.TopLineIndex, a.Target),
                     }));
                 }
 
                 case "getTocPathsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetTocPathsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLines(a.LineIds)));
                 }
 
                 case "getBookSummaries":
                 {
                     var a = MsgPack.De<BookIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookSummariesResult { Rows = seforim.GetBookSummaries(a.BookIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookSummariesResult { Rows = seforim.Queries.GetBookSummaries(a.BookIds) }));
                 }
 
                 // The bibliography: a thin ranked id list, then print places / dates per shown row.
                 case "searchBibliography":
                 {
                     var a = MsgPack.De<BibliographySearchArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BibliographyIdsResult { BookIds = seforim.SearchBibliography(a.Query) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BibliographyIdsResult { BookIds = seforim.Queries.SearchBibliography(a.Query) }));
                 }
 
                 case "getBookPublications":
                 {
                     var a = MsgPack.De<BookIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookPublicationsResult { Rows = seforim.GetBookPublications(a.BookIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookPublicationsResult { Rows = seforim.Queries.GetBookPublications(a.BookIds) }));
                 }
 
                 case "findCatalogBooks":
                 {
                     var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.FindCatalogBooks(a.Query, a.Limit) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit) }));
                 }
 
                 case "resolveCatalogBook":
                 {
                     var a = MsgPack.De<ResolveCatalogBookArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBookResult { Book = seforim.ResolveCatalogBook(a.BookId, a.Title) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogBookResult { Book = seforim.Queries.ResolveCatalogBook(a.BookId, a.Title) }));
                 }
 
                 case "getCatalogTree":
                 {
                     var a = MsgPack.De<CatalogTreeArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CatalogTreeResult { Tree = seforim.GetCatalogTree(a.Path, a.IncludeBooks) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogTreeResult { Tree = seforim.Queries.GetCatalogTree(a.Path, a.IncludeBooks) }));
                 }
 
                 case "orderBooks":
                 {
                     var a = MsgPack.De<OrderBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.OrderBooks(a.BookIds, a.Order) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.OrderBooks(a.BookIds, a.Order) }));
                 }
 
                 case "getCategoryContents":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetCategoryContents(a.CategoryId)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCategoryContents(a.CategoryId)));
                 }
 
                 case "getCategoryChain":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CategoryChainResult { Rows = seforim.GetCategoryChain(a.CategoryId ?? 0) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CategoryChainResult { Rows = seforim.Queries.GetCategoryChain(a.CategoryId ?? 0) }));
                 }
 
                 case "getCategoryChains":
                 {
                     var a = MsgPack.De<CategoryIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new CategoryChainsResult { Chains = seforim.GetCategoryChains(a.CategoryIds ?? new()) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new CategoryChainsResult { Chains = seforim.Queries.GetCategoryChains(a.CategoryIds ?? new()) }));
                 }
 
                 case "resolveCatalogPath":
                 {
                     var a = MsgPack.De<CatalogPathArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.ResolveCatalogPath(a.Titles)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.ResolveCatalogPath(a.Titles)));
                 }
 
                 case "getBookCategoryChains":
                 {
                     var a = MsgPack.De<BookIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookCategoryChainsResult { Rows = seforim.GetBookCategoryChains(a.BookIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookCategoryChainsResult { Rows = seforim.Queries.GetBookCategoryChains(a.BookIds) }));
                 }
 
                 case "filterBooksBySelection":
                 {
                     var a = MsgPack.De<FilterBooksBySelectionArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.FilterBooksBySelection(a.BookIds, a.Rules) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.FilterBooksBySelection(a.BookIds, a.Rules) }));
                 }
 
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 case "getBookIdsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineBooksResult { Rows = seforim.GetBookIdsForLines(a.LineIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineBooksResult { Rows = seforim.Queries.GetBookIdsForLines(a.LineIds) }));
                 }
 
                 case "getLineIndexFromLineId":
                 {
                     var a = MsgPack.De<LineIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineIndexResult { Rows = seforim.GetLineIndexFromLineId(a.LineId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineIndexResult { Rows = seforim.Queries.GetLineIndexFromLineId(a.LineId) }));
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
                 case "getBookIdsByTitlePattern":
                 {
                     var a = MsgPack.De<TitlePatternArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.GetBookIdsByTitlePattern(a.Pattern) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.Queries.GetBookIdsByTitlePattern(a.Pattern) }));
                 }
 
                 // Library books by name (daily-learning cycles): per group, the first found; 0 = none.
                 case "findBooksByName":
                 {
                     var a = MsgPack.De<FindBooksByNameArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new FindBooksByNameResult { BookIds = seforim.FindBooksByName(a.Groups) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new FindBooksByNameResult { BookIds = seforim.Queries.FindBooksByName(a.Groups) }));
                 }
 
                 case "getBookIdByExactTitle":
                 {
                     var a = MsgPack.De<ExactTitleArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.GetBookIdByExactTitle(a.Title) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookIdsResult { Rows = seforim.Queries.GetBookIdByExactTitle(a.Title) }));
                 }
 
                 case "getLineByBookAndLineIndex":
                 {
                     var a = MsgPack.De<LineByIndexArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new RawLinesResult { Rows = seforim.GetLineByBookAndLineIndex(a.BookId, a.LineIndex) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new RawLinesResult { Rows = seforim.Queries.GetLineByBookAndLineIndex(a.BookId, a.LineIndex) }));
                 }
 
                 // Many lines by (bookId, lineIndex) in one call; rows in no particular order.
                 case "getLinesByBookIndexes":
                 {
                     var a = MsgPack.De<BookLineIndexPairsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookLinesResult { Rows = seforim.GetLinesByBookIndexes(a.Pairs ?? new()) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookLinesResult { Rows = seforim.Queries.GetLinesByBookIndexes((a.Pairs ?? new()).ConvertAll(p => (p.BookId, p.LineIndex))) }));
                 }
 
                 // ── Error-report provenance ────────────────────────────────────
                 case "getBookSourceName":
                 {
                     var a = MsgPack.De<BookIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookSourceNameResult { Rows = seforim.GetBookSourceName(a.BookId) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new BookSourceNameResult { Rows = seforim.Queries.GetBookSourceName(a.BookId) }));
                 }
 
                 case "getLibraryDbVersion":
-                    return RpcResponse.Ok(MsgPack.Ser(new SchemaMetaValueResult { Rows = seforim.GetLibraryDbVersion() }));
+                    return RpcResponse.Ok(MsgPack.Ser(new SchemaMetaValueResult { Rows = seforim.Queries.GetLibraryDbVersion() }));
 
                 case "getLineRefAndContent":
                 {
                     var a = MsgPack.De<LineByIndexArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineRefResult { Rows = seforim.GetLineRefAndContent(a.BookId, a.LineIndex) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineRefResult { Rows = seforim.Queries.GetLineRefAndContent(a.BookId, a.LineIndex) }));
                 }
 
                 // ── User settings (highlights/notes) — read + write ────────────
