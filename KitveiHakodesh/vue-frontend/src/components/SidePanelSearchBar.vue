@@ -23,22 +23,22 @@
 }
 /* Pill buttons: round, to sit in the round pill. */
 .slot-right :slotted(.pill-btn) {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
 }
 /* Shape/fill base: the global .search-inner rule (main.css). */
 .search-inner {
   gap: 6px;
-  height: 22px;
+  height: 28px;
   box-sizing: border-box;
-  padding: 0 4px 0 10px;
+  padding: 0 5px 0 12px;
   border-radius: 999px;
   background: var(--hover-bg);
   border-color: transparent;
 }
 .search-inner :slotted(input) {
-  font-size: 11.5px;
+  font-size: 13px;
 }
 .slot-right {
   display: flex;
