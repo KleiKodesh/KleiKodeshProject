@@ -223,7 +223,11 @@ namespace KitveiHakodeshLib.Service
         /// without the file index. The settings page shows an "install the service" row then.
         /// </summary>
         public static bool CanInstallService() =>
+#if DEBUG
+            false; // a Debug build runs its own copy on a private pipe, never the installed one
+#else
             InstalledExecutable() != null && !IsInstalledServiceRunning();
+#endif
 
         /// <summary>
         /// The settings page's "install the service": one UAC prompt, re-register from the

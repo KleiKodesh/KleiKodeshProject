@@ -286,7 +286,12 @@
   <PropertyGroup>
     <KhsCSharpBackend>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</KhsCSharpBackend>
     <KhsProject>$(KhsCSharpBackend)\KitveiHakodeshService\KitveiHakodeshService.csproj</KhsProject>
-    <KhsPublishDir>$(KhsCSharpBackend)\KitveiHakodeshService\bin\LibPayload\win-x64\</KhsPublishDir>
+    <!-- Release: native AOT. Debug: a JIT publish (seconds, not minutes), into its own folder
+         so the two never overwrite each other. -->
+    <KhsPublishDir Condition="'$(Configuration)' == 'Debug'">$(KhsCSharpBackend)\KitveiHakodeshService\bin\LibPayload\win-x64-debug-jit\</KhsPublishDir>
+    <KhsPublishDir Condition="'$(Configuration)' != 'Debug'">$(KhsCSharpBackend)\KitveiHakodeshService\bin\LibPayload\win-x64\</KhsPublishDir>
+    <KhsPublishArgs Condition="'$(Configuration)' == 'Debug'">-c Debug -r win-x64 --self-contained false -p:PublishAot=false</KhsPublishArgs>
+    <KhsPublishArgs Condition="'$(Configuration)' != 'Debug'">-c Release -r win-x64</KhsPublishArgs>
     <KhsPublishedExe>$(KhsPublishDir)KitveiHakodeshService.exe</KhsPublishedExe>
   </PropertyGroup>
   <ItemGroup>
@@ -308,8 +313,8 @@
        and a multi-minute AOT publish on every keystroke in a service file is not wanted. -->
   <Target Name="PublishKitveiHakodeshService" Inputs="@(KhsPublishInput)" Outputs="$(KhsPublishedExe)"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false'">
-    <Message Text="Publishing KitveiHakodeshService (native AOT, win-x64) into the library payload..." Importance="high" />
-    <Exec Command="set &quot;PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(KhsProject)&quot; -c Release -r win-x64 -p:PublishDir=&quot;$(KhsPublishDir.TrimEnd('\'))&quot; --nologo -v quiet" />
+    <Message Text="Publishing KitveiHakodeshService ($(Configuration): $(KhsPublishArgs)) into the library payload..." Importance="high" />
+    <Exec Command="set &quot;PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(KhsProject)&quot; $(KhsPublishArgs) -p:PublishDir=&quot;$(KhsPublishDir.TrimEnd('\'))&quot; --nologo -v quiet" />
     <Message Text="KitveiHakodeshService published." Importance="high" />
     <!-- dotnet publish may leave an unchanged exe's timestamp alone; touch it so the
          Inputs/Outputs check sees the publish as up to date. -->

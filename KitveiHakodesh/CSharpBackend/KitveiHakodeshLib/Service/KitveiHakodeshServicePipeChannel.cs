@@ -35,11 +35,22 @@ namespace KitveiHakodeshLib.Service
 
         public string PipeName => _pipeName;
 
-        /// <summary>Environment override first, the installed service's fixed name otherwise.</summary>
+        /// <summary>A Debug build's own pipe: a private name, so it never talks to the installed
+        /// service - the launcher spawns the build's own (JIT) copy on it, and the installed
+        /// service spares private-pipe copies ("KitveiHakodesh." prefix).</summary>
+        public const string DebugPipeName = DefaultPipeName + ".debug";
+
+        /// <summary>Environment override first; then a Debug build's own pipe, or the installed
+        /// service's fixed name in Release.</summary>
         public static string ResolvePipeName()
         {
             string fromEnvironment = Environment.GetEnvironmentVariable(PipeNameEnvironmentVariable);
-            return !string.IsNullOrEmpty(fromEnvironment) ? fromEnvironment : DefaultPipeName;
+            if (!string.IsNullOrEmpty(fromEnvironment)) return fromEnvironment;
+#if DEBUG
+            return DebugPipeName;
+#else
+            return DefaultPipeName;
+#endif
         }
 
         public async Task<byte[]> CallAsync(byte[] requestEnvelope, CancellationToken cancellationToken)
