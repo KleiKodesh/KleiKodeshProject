@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { effectScope, nextTick } from 'vue'
 
-// A fake book: line i has id 1000+i and text `v<version>:<i>`. Every getLinesPaged call is logged.
+// A fake book: line i has id 1000+i and text `v<version>:<i>`. Every page read (window or readLines) is logged.
 const TOTAL = 10000
 const calls: { offset: number; limit: number; version: number }[] = []
 let gate: Promise<void> | null = null
@@ -13,14 +13,18 @@ vi.mock('@/webview-host/seforimApi', () => ({
   getLineCharCounts: vi.fn(async () => null),
   getLineIds: vi.fn(async (_id: number, start: number, end: number) =>
     Array.from({ length: end - start }, (_, i) => 1000 + start + i)),
-  getLinesPaged: vi.fn(async (_id: number, limit: number, offset: number, version: number) => {
-    calls.push({ offset, limit, version })
-    if (gate) await gate
-    const rows = []
-    for (let i = offset; i < Math.min(TOTAL, offset + limit); i++) rows.push({ id: 1000 + i, lineIndex: i, content: `v${version}:${i}` })
-    return rows
-  }),
+  getLinesPaged: vi.fn((_id: number, limit: number, offset: number, version: number) => page(limit, offset, version)),
+  getBookLineWindow: vi.fn(async (_id: number, limit: number, offset: number, version: number) =>
+    ({ rows: await page(limit, offset, version), anchors: [], notes: [], userNotes: [], userHighlights: [] })),
 }))
+
+async function page(limit: number, offset: number, version: number) {
+  calls.push({ offset, limit, version })
+  if (gate) await gate
+  const rows = []
+  for (let i = offset; i < Math.min(TOTAL, offset + limit); i++) rows.push({ id: 1000 + i, lineIndex: i, content: `v${version}:${i}` })
+  return rows
+}
 
 // useLines reads the HebrewBooks folder setting; the real store needs a browser window.
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ hebrewBooksLocalFolder: '' }) }))

@@ -71,6 +71,20 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return new UserHighlightList { Highlights = _queries.ReadHighlights(bookIds ?? new()) };
         }
 
+        /// <summary>The highlights on the given lines of the given books (line ids are global).</summary>
+        public UserHighlightList GetHighlightsForLines(List<long> bookIds, List<long> lineIds)
+        {
+            EnsureCreated();
+            return new UserHighlightList { Highlights = _queries.ReadHighlightsForLines(bookIds ?? new(), lineIds ?? new()) };
+        }
+
+        /// <summary>The notes and the highlights on the given lines of the given books, read together.</summary>
+        public (List<UserNote> Notes, List<UserHighlight> Highlights) GetNotesAndHighlightsForLines(List<long> bookIds, List<long> lineIds)
+        {
+            EnsureCreated();
+            return _queries.ReadNotesAndHighlightsForLines(bookIds ?? new(), lineIds ?? new());
+        }
+
         /// <summary>Applies highlight edits in ONE transaction: all or none. Per edit, the new id
         /// of an insert, 0 otherwise.</summary>
         public List<long> ApplyHighlightEdits(List<UserHighlightEdit> edits)

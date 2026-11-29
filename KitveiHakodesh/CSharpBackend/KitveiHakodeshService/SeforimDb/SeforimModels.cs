@@ -30,6 +30,8 @@ public sealed class LinesPagedArgs
     public int Offset { get; set; }
     /// <summary>Read the page through this version's overlay. 0 = the merged text.</summary>
     public int VersionId { get; set; }
+    /// <summary><c>getBookLineWindow</c>: also the library's anchors and inline notes.</summary>
+    public bool WithDecorations { get; set; }
 }
 
 // ── Book metadata (info popover) ──────────────────────────────────────────────

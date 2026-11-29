@@ -418,6 +418,33 @@ export async function getLineDecorationsForLines(
   }
 }
 
+/** One window of a book's lines with everything drawn on them, in ONE call (Core BookLineWindow):
+ *  the text, the library's anchors and inline notes (when `withDecorations`), and the user's
+ *  notes and highlights on those lines. Decorations failing is `notes: Error`, as in
+ *  getLineDecorationsForLines. */
+export async function getBookLineWindow(
+  bookId: number, limit: number, fromLineIndex: number, versionId: number, withDecorations: boolean,
+): Promise<{
+  rows: LineRow[]
+  anchors: WordLinkAnchor[]
+  notes: LineNote[] | Error
+  userNotes: import('./userSettingsDb').UserNoteRow[]
+  userHighlights: import('./userSettingsDb').UserHighlightRow[]
+}> {
+  const res = await seforimOp<{
+    lines: LineRow[]
+    decorations: { anchors: { supported: boolean; rows: WordLinkAnchor[] }; notes: { supported: boolean; rows: LineNote[] } } | null
+    userNotes: import('./userSettingsDb').UserNoteRow[]
+    userHighlights: import('./userSettingsDb').UserHighlightRow[]
+  }>('getBookLineWindow', { bookId, limit, offset: fromLineIndex, versionId, withDecorations })
+  const d = res.decorations
+  if (withDecorations && d) {
+    setWordLinkSupport(d.anchors.supported)
+    _hasLineNotes = d.notes.supported
+  }
+  return { rows: res.lines, anchors: d?.anchors.rows ?? [], notes: d?.notes.rows ?? [], userNotes: res.userNotes, userHighlights: res.userHighlights }
+}
+
 /** A word-link target's hover preview, resolved by the service: see WordLinkPreviewResult. */
 export interface WordLinkPreview {
   bookId: number

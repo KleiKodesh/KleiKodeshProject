@@ -230,7 +230,7 @@ public sealed class UserHighlightEditsArgs { public List<global::KitveiHakodesh.
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserHighlightEditsResult { public List<long> Ids { get; set; } = []; }
 
-/// <summary>Args for <c>getUserNotes</c>: the lines (global ids) of the given books.</summary>
+/// <summary>Args for <c>getUserNotes</c> and <c>getUserHighlightsForLines</c>: the lines (global ids) of the given books.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserNotesArgs
 {

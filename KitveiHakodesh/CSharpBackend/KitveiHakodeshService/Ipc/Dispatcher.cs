@@ -941,6 +941,15 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new BookByIdResult { Book = seforim.GetBookById(a.Id) }));
                 }
 
+                // A window of lines with everything drawn on them: text, library decorations,
+                // the user's notes and highlights (Core BookLineWindow; one call per window).
+                case "getBookLineWindow":
+                {
+                    var a = MsgPack.De<LinesPagedArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.BookLineWindow.Read(
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.BookId, a.Limit, a.Offset, a.VersionId, a.WithDecorations)));
+                }
+
                 case "getLinesPaged":
                 {
                     var a = MsgPack.De<LinesPagedArgs>(req.Args);
@@ -1263,6 +1272,12 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<UserHighlightsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(userSettings.GetHighlights(a.BookIds ?? [])));
+                }
+
+                case "getUserHighlightsForLines":
+                {
+                    var a = MsgPack.De<UserNotesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetHighlightsForLines(a.BookIds ?? [], a.LineIds ?? [])));
                 }
 
                 case "applyUserHighlightEdits":

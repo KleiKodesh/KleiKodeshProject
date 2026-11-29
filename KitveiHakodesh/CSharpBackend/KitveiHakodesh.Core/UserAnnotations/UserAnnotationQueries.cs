@@ -57,6 +57,36 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return list;
         }
 
+        /// <summary>The highlights on the given lines of the given books (line ids are global).</summary>
+        public List<UserHighlight> ReadHighlightsForLines(IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds)
+        {
+            var list = new List<UserHighlight>();
+            if (bookIds.Count == 0 || lineIds.Count == 0) return list;
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            ReadHighlightsForLines(connection, bookIds, lineIds, list);
+            return list;
+        }
+
+        private static void ReadHighlightsForLines(SqliteConnection connection, IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds, List<UserHighlight> list)
+        {
+            var books = bookIds.Distinct().ToArray();
+            if (books.Length > IdsPerStatement) throw new ArgumentException("Too many books in one highlights read: " + books.Length);
+            foreach (var part in lineIds.Distinct().Chunk(IdsPerStatement))
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = S.HighlightsForBooksLines(books.Length, part.Length);
+                Bind(command, "b", books);
+                Bind(command, "l", part);
+                using var r = command.ExecuteReader();
+                while (r.Read())
+                    list.Add(new UserHighlight
+                    {
+                        Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                        StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4), ColorArgb = r.GetInt64(5), CreatedAt = r.GetInt64(6),
+                    });
+            }
+        }
+
         /// <summary>All edits in ONE transaction (all or none). Per edit, the new row id of an
         /// insert, 0 otherwise.</summary>
         public List<long> WriteHighlightEdits(IReadOnlyList<UserHighlightEdit> edits)
@@ -110,9 +140,27 @@ namespace KitveiHakodesh.Core.UserAnnotations
         {
             var list = new List<UserNote>();
             if (bookIds.Count == 0 || lineIds.Count == 0) return list;
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            ReadNotes(connection, bookIds, lineIds, list);
+            return list;
+        }
+
+        /// <summary>The notes and the highlights on the given lines, on ONE connection.</summary>
+        public (List<UserNote> Notes, List<UserHighlight> Highlights) ReadNotesAndHighlightsForLines(IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds)
+        {
+            var notes = new List<UserNote>();
+            var highlights = new List<UserHighlight>();
+            if (bookIds.Count == 0 || lineIds.Count == 0) return (notes, highlights);
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            ReadNotes(connection, bookIds, lineIds, notes);
+            ReadHighlightsForLines(connection, bookIds, lineIds, highlights);
+            return (notes, highlights);
+        }
+
+        private static void ReadNotes(SqliteConnection connection, IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds, List<UserNote> list)
+        {
             var books = bookIds.Distinct().ToArray();
             if (books.Length > IdsPerStatement) throw new ArgumentException("Too many books in one notes read: " + books.Length);
-            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
             foreach (var part in lineIds.Distinct().Chunk(IdsPerStatement))
             {
                 using var command = connection.CreateCommand();
@@ -128,7 +176,6 @@ namespace KitveiHakodesh.Core.UserAnnotations
                         Note = r.GetString(5), Quote = r.GetString(6), CreatedAt = r.GetInt64(7), UpdatedAt = r.GetInt64(8),
                     });
             }
-            return list;
         }
 
         public long InsertNote(UserNote note)

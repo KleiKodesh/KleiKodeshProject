@@ -33,8 +33,13 @@ public sealed class UserSettingsService
     /// annotations to live yet. Reads answer empty and writes fail.</summary>
     public bool Available => _annotations is not null;
 
+    /// <summary>The annotation store, or null with no library (for commands that read it
+    /// beside the library, like the book line window).</summary>
+    public UserAnnotationStore? AnnotationsOrNull => _annotations;
+
     // Reads answer empty with no library; writes fail (there is nowhere to keep them).
     public UserHighlightList GetHighlights(List<long> bookIds) => _annotations?.GetHighlights(bookIds) ?? new();
+    public UserHighlightList GetHighlightsForLines(List<long> bookIds, List<long> lineIds) => _annotations?.GetHighlightsForLines(bookIds, lineIds) ?? new();
     public List<long> ApplyHighlightEdits(List<UserHighlightEdit> edits) => Annotations.ApplyHighlightEdits(edits);
     public UserNoteList GetNotes(List<long> bookIds, List<long> lineIds) => _annotations?.GetNotes(bookIds, lineIds) ?? new();
     public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote) =>

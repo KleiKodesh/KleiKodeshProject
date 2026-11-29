@@ -1,6 +1,7 @@
 import { onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { getBookById, getBookVersions, getHebrewBooksEditions, getLineCharCounts, getLineDecorationsForLines, getLineIds, getLinesPaged } from '@/webview-host/seforimApi'
+import { getBookById, getBookLineWindow, getBookVersions, getHebrewBooksEditions, getLineCharCounts, getLineIds, getLinesPaged } from '@/webview-host/seforimApi'
+import type { UserHighlightRow, UserNoteRow } from '@/webview-host/userSettingsDb'
 import type { BookProtection, BookVersionRow, HebrewBooksEdition, LineNote, WordLinkAnchor } from '@/webview-host/queries.types'
 import { applyWordLinkTreatments, type WordLinkTreatmentsFor } from './useWordLinkAnchors'
 import { LinesTable } from './linesTable'
@@ -42,6 +43,8 @@ export interface UseLinesOptions {
 
 const NO_ANCHORS: WordLinkAnchor[] = []
 const NO_NOTES: LineNote[] = []
+const NO_USER_NOTES: UserNoteRow[] = []
+const NO_USER_HIGHLIGHTS: UserHighlightRow[] = []
 
 function groupByLine<T extends { lineId: number }>(rows: T[], into: Map<number, T[]>, lineIds: number[]) {
   for (const id of lineIds) into.delete(id)
@@ -52,10 +55,17 @@ function groupByLine<T extends { lineId: number }>(rows: T[], into: Map<number, 
   }
 }
 
-/** Read side of the anchors and notes that arrive with each window's text. */
+/** Read side of what arrives with each window's text: the library's anchors and inline notes,
+ *  and the user's own notes and highlights. All released with the text. */
 export interface LineDecorations {
   anchorsFor(lineId: number): WordLinkAnchor[]
   notesFor(lineId: number): LineNote[]
+  /** True once the line's text (and with it the user's notes and highlights) has landed. */
+  hasUserAnnotations(lineId: number): boolean
+  userNotesFor(lineId: number): UserNoteRow[]
+  userHighlightsFor(lineId: number): UserHighlightRow[]
+  /** A user note of a loaded line, by its id. */
+  userNoteById(noteId: number): UserNoteRow | undefined
 }
 
 export function useLines(bookId: () => number | undefined, options: UseLinesOptions = {}) {
@@ -108,18 +118,26 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   // written and released with the text (rows re-render on linesRevision).
   const anchorsByLine = new Map<number, WordLinkAnchor[]>()
   const notesByLine = new Map<number, LineNote[]>()
+  // The user's notes and highlights of the same lines, by line id (an entry per line with text,
+  // empty list = none): written and released with the text.
+  const userNotesByLine = new Map<number, UserNoteRow[]>()
+  const userHighlightsByLine = new Map<number, UserHighlightRow[]>()
 
-  /** The text's rows plus, when the view wants them, their anchors and notes - all landed. */
+  /** The text's rows plus, when the view wants them, their anchors and notes, and the user's
+   *  notes and highlights - one call, all landed. */
   async function fetchWindow(id: number, start: number, end: number, version: number | null) {
-    const rows = await getLinesPaged(id, end - start, start, version ?? 0)
     const treatmentsFor = options.wordLinkTreatments
-    if (!treatmentsFor) return { rows, anchors: null, notes: null, lineIds: null }
-    const lineIds = rows.map((row) => row.id).filter((lineId) => lineId > 0)
-    const [decorations] = await Promise.all([getLineDecorationsForLines(lineIds, lineIds), treatmentsFor(id)])
+    const [window] = await Promise.all([
+      getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor),
+      treatmentsFor?.(id),
+    ])
+    const lineIds = window.rows.map((row) => row.id).filter((lineId) => lineId > 0)
+    const user = { notes: window.userNotes, highlights: window.userHighlights }
+    if (!treatmentsFor) return { rows: window.rows, anchors: null, notes: null, lineIds, user }
     // Notes that failed reject the window: written without them, its rows would grow later.
-    if (decorations.notes instanceof Error) throw decorations.notes
-    await applyWordLinkTreatments(decorations.anchors, treatmentsFor)
-    return { rows, anchors: decorations.anchors, notes: decorations.notes, lineIds }
+    if (window.notes instanceof Error) throw window.notes
+    await applyWordLinkTreatments(window.anchors, treatmentsFor)
+    return { rows: window.rows, anchors: window.anchors, notes: window.notes, lineIds, user }
   }
 
   function fetchRun(id: number, start: number, end: number): Promise<void> {
@@ -129,11 +147,17 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     const runs = inFlight
     const entry = { start, end, done: Promise.resolve() }
     entry.done = fetchWindow(id, start, end, version)
-      .then(({ rows, anchors, notes, lineIds }) => {
+      .then(({ rows, anchors, notes, lineIds, user }) => {
         if (currentBookId !== id || activeVersionId.value !== version) return
-        if (anchors && notes && lineIds) {
+        if (anchors && notes) {
           groupByLine(anchors, anchorsByLine, lineIds)
           groupByLine(notes, notesByLine, lineIds)
+        }
+        groupByLine(user.notes, userNotesByLine, lineIds)
+        groupByLine(user.highlights, userHighlightsByLine, lineIds)
+        for (const lineId of lineIds) {
+          if (!userNotesByLine.has(lineId)) userNotesByLine.set(lineId, NO_USER_NOTES)
+          if (!userHighlightsByLine.has(lineId)) userHighlightsByLine.set(lineId, NO_USER_HIGHLIGHTS)
         }
         const table = lines.value
         let maxIndex = -1
@@ -178,6 +202,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     for (const lineId of released) {
       anchorsByLine.delete(lineId)
       notesByLine.delete(lineId)
+      userNotesByLine.delete(lineId)
+      userHighlightsByLine.delete(lineId)
     }
     options.onTextEvicted?.(released)
     linesWritten()
@@ -322,6 +348,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     inFlight = []
     anchorsByLine.clear()
     notesByLine.clear()
+    userNotesByLine.clear()
+    userHighlightsByLine.clear()
     // The marker treatments scan the whole book's links: ask now, alongside the first text.
     void options.wordLinkTreatments?.(id)
     versions.value = []
@@ -392,6 +420,13 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const lineDecorations: LineDecorations = {
     anchorsFor: (lineId) => anchorsByLine.get(lineId) ?? NO_ANCHORS,
     notesFor: (lineId) => notesByLine.get(lineId) ?? NO_NOTES,
+    hasUserAnnotations: (lineId) => userNotesByLine.has(lineId),
+    userNotesFor: (lineId) => userNotesByLine.get(lineId) ?? NO_USER_NOTES,
+    userHighlightsFor: (lineId) => userHighlightsByLine.get(lineId) ?? NO_USER_HIGHLIGHTS,
+    userNoteById: (noteId) => {
+      for (const list of userNotesByLine.values()) for (const note of list) if (note.id === noteId) return note
+      return undefined
+    },
   }
 
   return {

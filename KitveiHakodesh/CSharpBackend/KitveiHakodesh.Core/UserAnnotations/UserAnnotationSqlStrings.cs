@@ -66,6 +66,12 @@ namespace KitveiHakodesh.Core.UserAnnotations
             WHERE bookId IN ({In("b", bookCount)})
             ORDER BY lineId, startOffset";
 
+        internal static string HighlightsForBooksLines(int bookCount, int lineCount) => $@"
+            SELECT id, bookId, lineId, startOffset, endOffset, colorArgb, createdAt
+            FROM user_highlights
+            WHERE bookId IN ({In("b", bookCount)}) AND lineId IN ({In("l", lineCount)})
+            ORDER BY lineId, startOffset";
+
         internal const string InsertHighlight = @"
             INSERT INTO user_highlights (bookId, lineId, startOffset, endOffset, colorArgb, createdAt)
             VALUES (@bookId, @lineId, @startOffset, @endOffset, @colorArgb, @createdAt)";

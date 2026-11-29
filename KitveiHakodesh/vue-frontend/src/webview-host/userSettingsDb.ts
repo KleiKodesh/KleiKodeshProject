@@ -51,6 +51,12 @@ export async function getUserHighlights(bookIds: number[]): Promise<UserHighligh
   return (await serviceCall<{ highlights: UserHighlightRow[] }>('getUserHighlights', { bookIds })).highlights
 }
 
+/** The highlights on the given lines (global ids) of the given books. */
+export async function getUserHighlightsForLines(bookIds: number[], lineIds: number[]): Promise<UserHighlightRow[]> {
+  if (bookIds.length === 0 || lineIds.length === 0) return []
+  return (await serviceCall<{ highlights: UserHighlightRow[] }>('getUserHighlightsForLines', { bookIds, lineIds })).highlights
+}
+
 /** All edits in ONE transaction: all apply or none (throws, nothing changed). Per edit, the new
  *  id of an insert, 0 otherwise. Empty list = no call. */
 export async function applyUserHighlightEdits(edits: UserHighlightEdit[]): Promise<number[]> {

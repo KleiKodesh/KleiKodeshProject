@@ -84,8 +84,8 @@ const props = defineProps<
     linesRevision?: number
     /** Resolves once the lines of [start, end) have their text — the scroller's row source. */
     ensureLines: (start: number, end: number) => Promise<void>
-    /** The anchors and inline notes that arrive with each window's text (useLines). */
-    lineDecorations?: LineDecorations
+    /** What arrives with each window's text (useLines): anchors, inline notes, the user's notes and highlights. */
+    lineDecorations: LineDecorations
     /** Reads the lines of [start, end) for a copy or export, without keeping them. */
     readLines: (start: number, end: number) => Promise<LineItem[]>
     altTocLabelMap?: Map<number, AltTocLineLabels>
@@ -284,11 +284,12 @@ const {
   onClearHighlight,
   onAddNote,
   onMarkerClick,
+  forgetLines: forgetAnnotationLines,
 } = useBookViewAnnotations(
   bookId,
   scrollerEl,
   () => props.lines,
-  renderedLineIds,
+  props.lineDecorations,
   restoreSelectionFromPinnedRows,
   selectedRowIndexRange,
   // Measured in the annotation offset space — after the diacritics and censor
@@ -666,6 +667,7 @@ function onLinesTextEvicted(lineIds: number[]) {
   forgetRenderedLines(lineIds)
   evictWordLinkAnchorsForLines(lineIds)
   evictLineNotesForLines(lineIds)
+  forgetAnnotationLines(lineIds)
 }
 
 defineExpose({ scrollerElement: () => scrollerEl.value, scrollerApi: () => scroller(), pasteAllIntoWord, scrollToLine, scrollToLineId, readBookmarkPoint, scrollToBookmarkPoint, focusScroller, captureScrollPos, readCurrentPosition, retainedLineRanges, onLinesTextEvicted })

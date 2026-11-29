@@ -10,6 +10,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * - extractSelectionOnLine — converts a browser selection to per-line offset ranges
  * - onHighlight / onClearHighlight / onAddNote / onMarkerClick handlers
  */
+import type { LineDecorations } from './useBookViewLinesTable'
 import { ref, nextTick } from 'vue'
 import type { Ref } from 'vue'
 import { useBookViewHighlights } from './useBookViewHighlights'
@@ -41,8 +42,8 @@ export function useBookViewAnnotations(
   bookId: number,
   scrollerEl: Ref<HTMLElement | null>,
   lines: () => LinesTable,
-  /** Ids of the lines mounted in the scroller's window — what the lazy note loader watches. */
-  renderedLineIds: () => number[],
+  /** What arrives with each window's text (useLines): the user's notes and highlights among it. */
+  source: LineDecorations,
   /**
    * Re-creates the selection after an annotation re-renders the lines it landed on.
    * Applying a highlight or a note replaces those lines' markup, which destroys the
@@ -65,12 +66,12 @@ export function useBookViewAnnotations(
   const hostWindow = useHostWindow()
   // ── Highlights ──────────────────────────────────────────────────────────────
 
-  const { getHighlightsForLine, applyHighlight, clearHighlight } = useBookViewHighlights(bookId)
+  const { getHighlightsForLine, applyHighlight, clearHighlight, forgetLines: forgetHighlightLines } = useBookViewHighlights(bookId, source)
 
   // ── Notes ───────────────────────────────────────────────────────────────────
 
-  const { notesByLine, getNotesForLine, getNoteById, loadNotesForLines, createNote, updateNote, deleteNote } =
-    useBookViewNotes(bookId, renderedLineIds)
+  const { getNotesForLine, getNoteById, loadNotesForLines, forgetLines: forgetNoteLines, createNote, updateNote, deleteNote } =
+    useBookViewNotes(bookId, source)
 
   // ── Note bubble state ───────────────────────────────────────────────────────
 
@@ -254,7 +255,6 @@ export function useBookViewAnnotations(
     openNoteBubble,
     closeNoteBubble,
     // Notes
-    notesByLine,
     getNotesForLine,
     getNoteById,
     loadNotesForLines,
@@ -266,5 +266,7 @@ export function useBookViewAnnotations(
     onClearHighlight,
     onAddNote,
     onMarkerClick,
+    /** The text of these lines was released: drop our copies of their notes and highlights. */
+    forgetLines: (lineIds: number[]) => { forgetHighlightLines(lineIds); forgetNoteLines(lineIds) },
   }
 }

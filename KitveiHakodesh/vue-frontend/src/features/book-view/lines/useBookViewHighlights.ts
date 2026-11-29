@@ -2,8 +2,9 @@
  * Manages user highlights for the currently open book.
  *
  * Responsibilities:
- * - Load all highlights for the book on mount
- * - Provide per-line highlight lookup for the renderer
+ * - Per-line lookup for the renderer: the highlights that arrived WITH the line's text
+ *   (LineDecorations, one call per window, released with the text); a line edited here
+ *   keeps its own copy until its text is released
  * - Apply a highlight to a selection (handles overlaps: merge / recolor)
  * - Clear a highlight from a selection (handles partial overlap: trim / split)
  * - Persist all mutations to user_settings.db via userSettingsDb.ts
@@ -21,8 +22,9 @@
  *   - Existing highlight partially overlaps on left  → trim its end to newStart
  *   - Existing highlight partially overlaps on right → trim its start to newEnd
  */
-import { ref, watch } from 'vue'
-import { getUserHighlights } from '@/webview-host/userSettingsDb'
+import { ref } from 'vue'
+import { getUserHighlightsForLines } from '@/webview-host/userSettingsDb'
+import type { LineDecorations } from './useBookViewLinesTable'
 import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from './highlightEdits'
 
 export interface Highlight {
@@ -38,68 +40,72 @@ export interface Highlight {
 // Map from lineId → highlights on that line, sorted by startOffset
 type HighlightsByLine = Map<number, Highlight[]>
 
-export function useBookViewHighlights(bookId: number) {
+export function useBookViewHighlights(bookId: number, source: LineDecorations) {
+  // Lines edited here (or read for an edit before their text landed): their list is ours
+  // from then on, until the text is released. Every other line reads `source`.
   const highlightsByLine = ref<HighlightsByLine>(new Map())
-  const isLoaded = ref(false)
-
-  // ── Load ─────────────────────────────────────────────────────────────────
-
-  async function loadHighlights() {
-    isLoaded.value = false
-    try {
-      const rows = await getUserHighlights([bookId])
-
-      const map: HighlightsByLine = new Map()
-      for (const row of rows) {
-        const highlight: Highlight = {
-          id: row.id,
-          bookId: row.bookId,
-          lineId: row.lineId,
-          startOffset: Number(row.startOffset),
-          endOffset: Number(row.endOffset),
-          colorArgb: Number(row.colorArgb),
-          createdAt: Number(row.createdAt),
-        }
-        const existing = map.get(highlight.lineId) ?? []
-        existing.push(highlight)
-        map.set(highlight.lineId, existing)
-      }
-      highlightsByLine.value = map
-    } catch {
-      // DB not ready yet — silently skip, will retry when DB becomes available
-    } finally {
-      isLoaded.value = true
-    }
-  }
-
-  loadHighlights()
 
   // ── Per-line lookup (called by renderer for each visible line) ────────────
 
   function getHighlightsForLine(lineId: number): Highlight[] {
-    return highlightsByLine.value.get(lineId) ?? []
+    return highlightsByLine.value.get(lineId) ?? source.userHighlightsFor(lineId)
+  }
+
+  /** Before an edit plans against a line: its highlights must be known. A line whose text
+   *  never landed (a select-all over unloaded lines) is read first - every such line asked
+   *  in the same tick in ONE call. Null when nothing is missing, so the caller queues its
+   *  edit without an await and a multi-line selection stays one write (highlightEdits.ts). */
+  let pendingIds: number[] = []
+  let pendingRead: Promise<void> | null = null
+  function ensureKnown(lineId: number): Promise<void> | null {
+    if (highlightsByLine.value.has(lineId) || source.hasUserAnnotations(lineId)) return null
+    pendingIds.push(lineId)
+    pendingRead ??= Promise.resolve().then(async () => {
+      const ids = pendingIds
+      pendingIds = []
+      pendingRead = null
+      const rows = await getUserHighlightsForLines([bookId], ids)
+      for (const id of ids) if (!highlightsByLine.value.has(id)) highlightsByLine.value.set(id, [])
+      for (const row of rows) {
+        const list = highlightsByLine.value.get(row.lineId)!
+        if (!list.some((h) => h.id === row.id)) list.push({ ...row })
+      }
+      for (const id of ids) highlightsByLine.value.get(id)!.sort((x, y) => x.startOffset - y.startOffset)
+    })
+    return pendingRead
+  }
+
+  /** The line's list as OUR copy (taken from `source` on the first edit). */
+  function own(lineId: number): Highlight[] {
+    let list = highlightsByLine.value.get(lineId)
+    if (!list) {
+      list = source.userHighlightsFor(lineId).map((h) => ({ ...h }))
+      highlightsByLine.value.set(lineId, list)
+    }
+    return list
+  }
+
+  /** The text of these lines was released: so is our copy (the database has every edit). */
+  function forgetLines(lineIds: number[]) {
+    for (const id of lineIds) highlightsByLine.value.delete(id)
   }
 
   // ── Internal map mutation helpers ─────────────────────────────────────────
 
   function _removeFromMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId)
-    if (!list) return
+    const list = own(highlight.lineId)
     const index = list.findIndex((h) => h.id === highlight.id)
     if (index !== -1) list.splice(index, 1)
-    if (list.length === 0) highlightsByLine.value.delete(highlight.lineId)
   }
 
   function _addToMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId) ?? []
+    const list = own(highlight.lineId)
     list.push(highlight)
     list.sort((a, b) => a.startOffset - b.startOffset)
-    highlightsByLine.value.set(highlight.lineId, list)
   }
 
   function _updateInMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId)
-    if (!list) return
+    const list = own(highlight.lineId)
     const index = list.findIndex((h) => h.id === highlight.id)
     if (index !== -1) {
       list[index] = { ...highlight }
@@ -131,9 +137,11 @@ export function useBookViewHighlights(bookId: number) {
     if (startOffset >= endOffset) return
 
     try {
+      const known = ensureKnown(lineId)
+      if (known) await known
       await enqueueEdits(lineId, () =>
         planApplyHighlight(
-          [...(highlightsByLine.value.get(lineId) ?? [])],
+          [...getHighlightsForLine(lineId)],
           bookId, lineId, startOffset, endOffset, colorArgb,
         ),
       )
@@ -157,20 +165,20 @@ export function useBookViewHighlights(bookId: number) {
   ): Promise<void> {
     if (startOffset >= endOffset) return
 
+    const known = ensureKnown(lineId)
+    if (known) await known
     await enqueueEdits(lineId, () =>
       planClearHighlight(
-        [...(highlightsByLine.value.get(lineId) ?? [])],
+        [...getHighlightsForLine(lineId)],
         bookId, lineId, startOffset, endOffset,
       ),
     )
   }
 
   return {
-    highlightsByLine,
-    isLoaded,
     getHighlightsForLine,
     applyHighlight,
     clearHighlight,
-    reloadHighlights: loadHighlights,
+    forgetLines,
   }
 }
