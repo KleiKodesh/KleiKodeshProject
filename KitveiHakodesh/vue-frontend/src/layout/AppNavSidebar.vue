@@ -232,7 +232,9 @@ ${updateItem.text}` : t('layout.moreItems')"
   width: var(--nav-panel-width);
   display: flex;
   flex-direction: column;
-  padding: var(--nav-panel-inset) var(--nav-panel-inline-inset);
+  /* The first button sits right under the title bar (VS Code's activity bar): only 2px on
+     top. Mirrored as NAV_PANEL_VERTICAL_CHROME in useAppNavSidebarOverflow. */
+  padding: 2px var(--nav-panel-inline-inset) var(--nav-panel-inset);
   gap: var(--nav-panel-inset);
   /* The chrome surface, same as the title bar, so the two read as one continuous surface.
      A tinted strip (the address bar's tint) looked darker beside the white page. */

@@ -16,7 +16,7 @@ const NAV_ITEM_GAP = 6
  * bottom (it has no border). Subtracted from the measured border box to get the
  * room the buttons actually share.
  */
-const NAV_PANEL_VERTICAL_CHROME = 2 * 6
+const NAV_PANEL_VERTICAL_CHROME = 2 + 6
 
 /**
  * Buttons pinned to the rail's floor that never collapse and have no key: the expand
