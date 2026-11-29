@@ -37,7 +37,7 @@ const VIEW_LABELS = {
        cannot resize or reflow the bar.
 
        It IS the app's search bar (TopSearchBar), not a copy of it: the padding,
-       height, pill and inset shadow come from there, which is what keeps this and
+       height and pill come from there, which is what keeps this and
        the full-text-search bar the same control. `gap` is tightened because this
        one has a button at each end rather than an input filling it. -->
   <TopSearchBar gap="4px">
@@ -99,7 +99,7 @@ const VIEW_LABELS = {
 </template>
 
 <style scoped>
-/* The pill itself — padding, height, fill, border, inset shadow, and the slotted
+/* The pill itself — padding, height, fill, border, and the slotted
    input's type size — all come from TopSearchBar. What is left here is only what
    this bar adds: the swapping middle, and the buttons in its end slots.
 

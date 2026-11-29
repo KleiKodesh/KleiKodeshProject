@@ -365,6 +365,15 @@ function onContextWordsInput(event: Event) {
 .option-label {
   font-size: 12px;
   color: var(--text-primary);
+  /* The caption gives way when the row is narrow (the side panel): it shrinks to an ellipsis,
+     the controls beside it keep their size. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.option-row > :not(.option-label) {
   flex-shrink: 0;
 }
 .option-hint {

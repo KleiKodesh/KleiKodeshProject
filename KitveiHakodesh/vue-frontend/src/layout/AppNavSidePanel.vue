@@ -20,6 +20,7 @@ import type { Tab } from '@/stores/tabStore'
 import { APP_PAGES } from './appPages'
 import { IN_NAV_SIDE_PANEL_KEY, useNavSidePanel } from './useNavSidePanel'
 import { provideCompactPage } from '@/composables/usePageDensity'
+import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 
 const hostWindow = useHostWindow()
 const settings = useSettingsStore()
@@ -72,28 +73,34 @@ const drawsNothing = computed(() => windowKey === '' && !!window.__khsPageHost &
 
 // ── Width ─────────────────────────────────────────────────────────────────────
 // The sash on the panel's far edge (physical left: the rail is docked on the right) drags
-// it wider or narrower. Never narrower than a page can lay out in, never so wide the main
-// area is squeezed out; the stored width is clamped again whenever the window shrinks.
-const DEFAULT_WIDTH = 360
-const MIN_WIDTH = 260
-const MAX_SHARE = 0.6
+// it wider or narrower. Never narrower than a page can lay out in, never more than a third of
+// the width; the stored width is clamped again whenever the window shrinks.
+const DEFAULT_WIDTH = 300
+const MIN_WIDTH = 220
 
 const panelEl = ref<HTMLElement | null>(null)
 const isDragging = ref(false)
 
 function clampWidth(width: number): number {
+  // At most a third of the room the rail leaves: the main area stays the larger part.
   const shell = panelEl.value?.parentElement
-  const max = Math.max(MIN_WIDTH, (shell?.clientWidth ?? hostWindow.innerWidth) * MAX_SHARE)
+  const rail = panelEl.value?.previousElementSibling as HTMLElement | null | undefined
+  const room = (shell?.clientWidth ?? hostWindow.innerWidth) - (rail?.offsetWidth ?? 0)
+  const max = Math.max(MIN_WIDTH, room / 3)
   return Math.round(Math.min(max, Math.max(MIN_WIDTH, width)))
 }
 
 // Recomputed on a window resize so the clamp follows the window.
 const resizeTick = ref(0)
 useEventListener(hostWindow, 'resize', () => { resizeTick.value++ })
-const widthStyle = computed(() => {
+const panelWidth = computed(() => {
   void resizeTick.value
-  return { width: `${clampWidth(settings.navSidePanelWidth || DEFAULT_WIDTH)}px` }
+  return clampWidth(settings.navSidePanelWidth || DEFAULT_WIDTH)
 })
+const widthStyle = computed(() => ({ width: `${panelWidth.value}px` }))
+
+// The page zooms out as the panel narrows (usePageWidthZoom).
+const bodyStyle = computed(() => ({ zoom: pageZoomForWidth(panelWidth.value) }))
 
 function onSashPointerDown(event: PointerEvent) {
   isDragging.value = true
@@ -123,7 +130,7 @@ function onSashDoubleClick() {
       @pointercancel="onSashPointerUp"
       @dblclick="onSashDoubleClick"
     />
-    <section class="nav-side-panel-body">
+    <section class="nav-side-panel-body" :style="bodyStyle">
       <component :is="page" v-if="!drawsNothing" :key="panelTab.id" />
     </section>
   </aside>
@@ -146,17 +153,15 @@ function onSashDoubleClick() {
   background: var(--bg-secondary);
   --bg-primary: var(--bg-secondary);
   /* Compact pages (usePageDensity): the shared spacing tokens, tightened. */
-  --page-bar-padding: 4px 6px 4px;
   --page-gutter: 6px;
+  /* Level with the rail's first button beside it (32px, 2px from the top, AppNavSidebar):
+     the 28px search pill sits centred on it. */
+  --page-bar-padding: 4px 6px 6px;
 }
 .nav-side-panel.dragging {
   user-select: none;
 }
-/* Every page is drawn a size smaller in the panel: it is a companion beside the main area,
-   and a narrow column at full size fits too little. CSS zoom scales the whole page - text,
-   spacing, icons - and Chromium reports zoomed geometry to scrollers and measurements. */
 .nav-side-panel-body {
-  zoom: 0.85;
   flex: 1;
   min-width: 0;
   min-height: 0;

@@ -21,6 +21,11 @@ const NAV_SIDE_PANEL_ROUTES: Partial<Record<string, TabRoute>> = {
 
 const DEFAULT_ROUTE: TabRoute = '/books'
 
+/** Is `route` one of the navigation pages (the ones the side panel can show). */
+export function isNavPageRoute(route: string): boolean {
+  return (Object.values(NAV_SIDE_PANEL_ROUTES) as string[]).includes(route)
+}
+
 /** Provided (true) by AppNavSidePanel to the page it draws. */
 export const IN_NAV_SIDE_PANEL_KEY: InjectionKey<boolean> = Symbol('inNavSidePanel')
 

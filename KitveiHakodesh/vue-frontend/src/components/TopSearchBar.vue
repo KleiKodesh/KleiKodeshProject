@@ -19,9 +19,9 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
 
 <style scoped>
 .top-search-bar {
-  /* The top padding is the roomier side: with no toolbar band behind it the pill
-     would otherwise sit tight against the top edge of the page. */
-  padding: var(--page-bar-padding, 8px 10px 6px);
+  /* Spacing and border follow the PDF side panel's search box
+     (PdfReaderSearchResults .search-box / .search-field). */
+  padding: var(--page-bar-padding, 10px 12px 4px);
   /* No toolbar band and no divider: the bar sits directly on the page surface and
      the search field's own pill is the only chrome. */
   flex-shrink: 0;
@@ -29,26 +29,31 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
 /* The pill shape/fill/border come from the global `.search-inner` rule (main.css):
    the field keeps its standard --input-bg fill so it reads as a distinct control
    against the page behind it (theme-aware, matching the app's other search
-   fields), plus a subtle inset for depth. With the bar itself now transparent,
+   fields). With the bar itself now transparent,
    this pill is what makes the control visible. Scoped, so the other search bars
    (home, TOC, commentary, filters) are untouched. */
 .search-inner {
   /* gap comes from the `gap` prop (inline), so a caller can tighten it without
      restating any of the rest. */
-  padding: 0 12px;
-  box-shadow: inset 0 1px 1px color-mix(in srgb, var(--text-primary) 6%, transparent);
+  padding: 0 8px;
+  border-radius: 8px;
+  /* The fill of a hovered button (the rail's, main.css button:hover), not the input fill. */
+  background: var(--hover-bg);
+  /* Fill only, like the button: an outline made it read a size larger than the button beside it. */
+  border-color: transparent;
   /* The bar owns its height, so every page that uses it gets the same one. Without
      this the pill just took the height of its tallest child, which differs per page
      — a page with 20px icon buttons in its slots came out taller than one with only
      an input. Callers should not need to restate this. */
-  height: 30px;
+  /* --page-search-height / --page-search-font: a compact host (the side panel) shrinks the bar. */
+  height: var(--page-search-height, 28px);
 }
 /* Also the bar's, not the page's: the field's type size is part of the control.
    Fill/border/outline/placeholder colors come from the global `.search-inner input`
    rule in main.css, so a caller's slotted input needs no styling of its own beyond
    `flex: 1` and its text direction. */
 .search-inner :slotted(input) {
-  font-size: 13px;
+  font-size: var(--page-search-font, 13px);
 }
 .slot-left {
   display: flex;

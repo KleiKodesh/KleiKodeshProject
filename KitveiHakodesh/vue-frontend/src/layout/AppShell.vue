@@ -2,9 +2,11 @@
 import AppTitleBar from './AppTitleBar.vue'
 import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
-import { isNavSidePanelAvailable } from './useNavSidePanel'
+import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
-import { computed, provide } from 'vue'
+import { computed, provide, ref } from 'vue'
+import { useHostElementSize } from '@/composables/useHostResizeObserver'
+import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -19,6 +21,13 @@ const pane = useAppShellPane()
 watchFullTextSearchIndexStatus()
 const bookViewStore = useBookViewStore()
 const settingsStore = useSettingsStore()
+// A navigation page in the main area zooms out as the area narrows, the same rule as in the
+// side panel (usePageWidthZoom). Reading views (book, PDF...) keep their own zoom.
+const contentEl = ref<HTMLElement | null>(null)
+const { width: contentWidth } = useHostElementSize(contentEl)
+const contentStyle = computed(() =>
+  isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(contentWidth.value) } : undefined,
+)
 const sidePanelShown = computed(
   () => settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen,
 )
@@ -50,8 +59,12 @@ provide(PANE_NAVIGATION_KEY, {
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
       <AppNavSidePanel v-if="sidePanelShown" />
-      <main class="app-shell-content" :class="{ 'app-shell-content--inset': settingsStore.getNavSidebarVisible() }">
-        <AppPageView />
+      <main ref="contentEl" class="app-shell-content" :class="{ 'app-shell-content--inset': settingsStore.getNavSidebarVisible() }">
+        <!-- The zoom sits on this wrapper, never on <main>: <main> is what is measured, and a
+             zoomed element reports a zoom-dependent size, which fed back into the zoom (jitter). -->
+        <div class="app-shell-zoom" :style="contentStyle">
+          <AppPageView />
+        </div>
       </main>
     </div>
   </div>
@@ -92,6 +105,10 @@ provide(PANE_NAVIGATION_KEY, {
      for a shell that is only part of the window. */
   container: app-shell / inline-size;
   background: var(--bg-primary);
+}
+.app-shell-zoom {
+  width: 100%;
+  height: 100%;
 }
 /* With the rail up the chrome wraps the content on two sides (title bar above, the rail -
    and the side panel when open - beside it), so the content reads as a sheet set into the frame, like
