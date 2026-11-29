@@ -133,10 +133,6 @@ async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Prom
 const lowerFirst = (k: string) => (k ? k.charAt(0).toLowerCase() + k.slice(1) : k)
 const upperFirst = (k: string) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : k)
 
-// A few wire fields aren't plain PascalCase<->camelCase. SenseRow.SourceId reaches the
-// app as source_id - the name the dictionary consumers were written against.
-const decodeKey = (k: string) => (k === 'SourceId' ? 'source_id' : lowerFirst(k))
-
 /** Wire key -> app key, memoised: the same few dozen DTO keys recur across every row of
  *  every reply, so each key string is converted once per process rather than per object. */
 const decodedKeyByWireKey = new Map<string, string>()
@@ -145,7 +141,7 @@ function decodeMapKey(key: unknown): string | number {
   if (typeof key !== 'string') throw new Error(`service reply map key must be string or number, got ${typeof key}`)
   let out = decodedKeyByWireKey.get(key)
   if (out === undefined) {
-    out = decodeKey(key)
+    out = lowerFirst(key)
     decodedKeyByWireKey.set(key, out)
   }
   return out

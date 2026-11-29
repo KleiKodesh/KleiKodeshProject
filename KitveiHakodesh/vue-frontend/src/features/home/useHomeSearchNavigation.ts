@@ -6,7 +6,7 @@ import { useLocalFileStore } from '@/stores/localFileStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
 import { restoreLocalFile, triggerHbDownload } from '@/webview-host/bridge'
-import { getHbPdfUrl, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
+import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
@@ -60,7 +60,6 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
     triggerHbDownload(
       String(book.id),
       book.title,
-      getHbPdfUrl(book.id),
       tabId,
       settingsStore.hebrewBooksLocalFolder || undefined,
       navigator.onLine,

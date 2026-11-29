@@ -30,7 +30,7 @@ public static class WindowsServiceMode
     private static readonly HashSet<string> DesktopOnlyOps = new(StringComparer.Ordinal)
     {
         "pickLocalFile", "pickLocalPdf", "pickFolder", "pickSeforimDbPath",
-        "exportToWord", "pasteIntoWord", "openFileInDefaultApp", "revealFileInFolder",
+        "exportToWord", "pasteIntoWord", "openInDefaultApp", "revealInFolder",
     };
 
     public static bool IsDesktopOnlyOp(string op) => DesktopOnlyOps.Contains(op);

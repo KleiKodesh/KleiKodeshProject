@@ -20,7 +20,7 @@ Browse and download Hebrew books from the HebrewBooks.org catalog with support f
 1. `trackAccess(book)` — records the book in `hebrewBooksHistoryStore` (IDB LRU)
 2. Gets the current tab ID from `paneNavigation.activeTabId`
 3. `localFileStore.startHbDownload(book.title, tabId)` — sets download-in-progress state on the store, which shows a `/pdf-view` placeholder with a downloading spinner
-4. `triggerHbDownload(bookId, title, url, tabId, localFolder, onLine)` (`webview-host/bridge.ts`) — runs `fetchHbPdfUrl`, which calls the service and then emits `hbPdfReady` (or `hbPdfCancelled`) back to the store
+4. `triggerHbDownload(bookId, title, tabId, localFolder, onLine)` (`webview-host/bridge.ts`) — runs `fetchHbPdfUrl`, which calls the service and then emits `hbPdfReady` (or `hbPdfCancelled`) back to the store
 
 The `hbPdfReady` push event is handled in `localFileStore`, which navigates to `/pdf-view` with the cached file URL and the tab ID.
 

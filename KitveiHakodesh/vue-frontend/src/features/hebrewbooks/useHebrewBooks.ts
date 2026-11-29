@@ -138,7 +138,6 @@ export function useHebrewBooks() {
     triggerHbDownload(
       String(book.id),
       book.title,
-      getHbPdfUrl(book.id),
       tabId,
       settings.hebrewBooksLocalFolder || undefined,
       navigator.onLine,

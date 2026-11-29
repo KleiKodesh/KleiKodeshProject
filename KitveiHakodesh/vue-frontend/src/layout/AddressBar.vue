@@ -42,7 +42,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
 import { parseBookLink } from '@/utils/appDeepLink'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
-import { getHbPdfUrl, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
+import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import { useI18n } from 'vue-i18n'
 import { useAppNavigation } from '@/composables/useAppNavigation'
@@ -458,7 +458,6 @@ function onSelectHebrewBook(book: HebrewBook, openInNewTab = false) {
   triggerHbDownload(
     String(book.id),
     book.title,
-    getHbPdfUrl(book.id),
     tabId,
     settingsStore.hebrewBooksLocalFolder || undefined,
     navigator.onLine,

@@ -8,7 +8,7 @@ export interface SenseRow {
   nikud:     string | null
   text:      string
   source:    string | null
-  source_id: number | null
+  sourceId: number | null
   /** Dicta's rank of the meaning (1 = likeliest); absent / null when unranked. */
   rank?:     number | null
 }

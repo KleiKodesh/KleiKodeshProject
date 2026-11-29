@@ -48,7 +48,7 @@ const senseGroups = computed((): SenseGroup[] => {
   const rankOf = (s: { rank?: number | null }) => s.rank ?? Number.MAX_SAFE_INTEGER
   const sorted = [...props.data.senses].sort(
     (a, b) => rankOf(a) - rankOf(b) ||
-      (SOURCE_ORDER[a.source_id ?? 99] ?? 99) - (SOURCE_ORDER[b.source_id ?? 99] ?? 99)
+      (SOURCE_ORDER[a.sourceId ?? 99] ?? 99) - (SOURCE_ORDER[b.sourceId ?? 99] ?? 99)
   )
 
   // Group everything by the word form (nikud if available, else plain headword)

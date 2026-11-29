@@ -376,32 +376,32 @@ public sealed class Dispatcher(
                 }
 
                 // Hand a local file off to the OS's registered default program (shell-execute) —
-                // the dev-mode equivalent of the hosted app's "openInDefaultApp" bridge action.
+                // the same op name and args as the hosted app's bridge action.
                 // Token-gated like every /rpc op; the path is validated (absolute, canonical, no
                 // UNC/device, exists) but ANY extension is allowed since the user is deliberately
                 // launching the associated program. No bytes are served over HTTP as a result.
-                case "openFileInDefaultApp":
+                case "openInDefaultApp":
                 {
                     var a = MsgPack.De<OpenInDefaultAppArgs>(req.Args);
-                    if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
-                        return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Error = error }));
+                    if (!localFileGrants.TryValidateForShellOpen(a.FilePath, out string full, out string error))
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
                     string? openError = LocalFileOpenRules.OpenInDefaultApp(full);
                     return RpcResponse.Ok(MsgPack.Ser(openError is null
-                        ? new OpenInDefaultAppResult { Ok = true }
-                        : new OpenInDefaultAppResult { Error = openError }));
+                        ? new OkOrErrorResult { Ok = true }
+                        : new OkOrErrorResult { Error = openError }));
                 }
 
-                // Show a local file in Explorer (selected) — the dev-mode equivalent of the hosted
+                // Show a local file in Explorer (selected) — same name and args as the hosted
                 // "revealInFolder" bridge action. Same path checks as a shell-open.
-                case "revealFileInFolder":
+                case "revealInFolder":
                 {
                     var a = MsgPack.De<OpenInDefaultAppArgs>(req.Args);
-                    if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
-                        return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Error = error }));
+                    if (!localFileGrants.TryValidateForShellOpen(a.FilePath, out string full, out string error))
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
                     string? revealError = LocalFileOpenRules.RevealInFolder(full);
                     return RpcResponse.Ok(MsgPack.Ser(revealError is null
-                        ? new OpenInDefaultAppResult { Ok = true }
-                        : new OpenInDefaultAppResult { Error = revealError }));
+                        ? new OkOrErrorResult { Ok = true }
+                        : new OkOrErrorResult { Error = revealError }));
                 }
 
                 // PDF viewer TOC autosave — the dev-mode equivalent of the hosted "writePdfTail"
@@ -410,11 +410,11 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<WritePdfTailArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
-                        return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Error = error }));
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
                     string? writeError = PdfIncrementalSaveWriter.WriteTail(full, a.Offset, a.Tail, a.Anchor, a.Length);
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
-                        ? new OpenInDefaultAppResult { Ok = true }
-                        : new OpenInDefaultAppResult { Error = writeError }));
+                        ? new OkOrErrorResult { Ok = true }
+                        : new OkOrErrorResult { Error = writeError }));
                 }
 
                 // PDF viewer Save / page organizer save - the dev-mode equivalent of the hosted
@@ -423,11 +423,11 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<WritePdfFileArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
-                        return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Error = error }));
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
                     string? writeError = PdfFileWriter.Write(full, a.Bytes, mustExist: true);
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
-                        ? new OpenInDefaultAppResult { Ok = true }
-                        : new OpenInDefaultAppResult { Error = writeError }));
+                        ? new OkOrErrorResult { Ok = true }
+                        : new OkOrErrorResult { Error = writeError }));
                 }
 
                 // Open assembled HTML as a new Word document — the dev-mode equivalent of the
@@ -438,9 +438,9 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<ExportToWordArgs>(req.Args);
                     string? exportError = await WordDocumentExporter.ExportHtmlAsNewDocumentAsync(a.Html, a.Title, a.RequestId);
-                    return RpcResponse.Ok(MsgPack.Ser(exportError is null ? new ExportToWordResult { Ok = true }
-                        : exportError == WordDocumentExporter.CancelledResult ? new ExportToWordResult { Cancelled = true }
-                        : new ExportToWordResult { Error = exportError }));
+                    return RpcResponse.Ok(MsgPack.Ser(exportError is null ? new WordOpResult { Ok = true }
+                        : exportError == WordDocumentExporter.CancelledResult ? new WordOpResult { Cancelled = true }
+                        : new WordOpResult { Error = exportError }));
                 }
 
                 // Stop a running exportToWord / pasteIntoWord by its request id: a Word that call started
@@ -462,9 +462,9 @@ public sealed class Dispatcher(
                 {
                     var a = req.Args is { Length: > 0 } ? MsgPack.De<PasteIntoWordArgs>(req.Args) : new PasteIntoWordArgs();
                     string? error = await WordDocumentExporter.PasteClipboardAtCursorAsync(a.RequestId);
-                    return RpcResponse.Ok(MsgPack.Ser(error is null ? new PasteIntoWordResult { Ok = true }
-                        : error == WordDocumentExporter.CancelledResult ? new PasteIntoWordResult { Cancelled = true }
-                        : new PasteIntoWordResult { Error = error }));
+                    return RpcResponse.Ok(MsgPack.Ser(error is null ? new WordOpResult { Ok = true }
+                        : error == WordDocumentExporter.CancelledResult ? new WordOpResult { Cancelled = true }
+                        : new WordOpResult { Error = error }));
                 }
 
                 // Self-update, the user's decision: the app asks whether a downloaded update is ready,
@@ -503,11 +503,11 @@ public sealed class Dispatcher(
                 {
                     var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller();
                     if (ready is null)
-                        return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Ok = false, Error = "no update is ready" }));
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "no update is ready" }));
                     // No arguments, ever: the installer is a release of its own (a flag it does not
                     // know has wedged updates before). It asks to close Word and the app itself.
                     Hosting.UserSessionProcess.Launch(ready.Value.Path);
-                    return RpcResponse.Ok(MsgPack.Ser(new OpenInDefaultAppResult { Ok = true }));
+                    return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = true }));
                 }
 
                 // A host using this console instance says hello / goodbye (Http/OwnerWatcher). The
@@ -848,7 +848,7 @@ public sealed class Dispatcher(
 
                 // Automatic update of the library this app downloaded. true = turned OFF.
                 // THIRD-PARTY-NOTICES.txt shipped beside the service exe (or the app folder);
-                // "" when missing. Settings -> About opens it with openFileInDefaultApp.
+                // "" when missing. Settings -> About opens it with openInDefaultApp.
                 case "thirdPartyNoticesPath":
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult
                     {

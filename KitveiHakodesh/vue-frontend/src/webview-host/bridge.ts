@@ -301,25 +301,12 @@ export async function restoreLocalFile(filePath: string): Promise<LocalFileResto
  * the file in Explorer. Any file type is allowed (unlike the in-app viewer's allow-list):
  * the user is deliberately handing the file off to whatever program the OS associates with it.
  *
- * Hosted: the C# host shell-executes the path (`openInDefaultApp`).
- * Dev: the KitveiHakodesh service validates the path and shell-executes it on its machine
- * (`openFileInDefaultApp`) — the service runs on the same box as the dev browser.
+ * Op `openInDefaultApp` (desktopOp: the app in the desktop app, the service in dev).
  * Returns true when the launch was requested, false on any error/unavailable bridge.
  */
 export async function openFileInDefaultApp(filePath: string): Promise<boolean> {
-  if (typeof window.__webviewAction !== 'function') {
-    try {
-      const r = await serviceCall<{ ok?: boolean; error?: string }>('openFileInDefaultApp', {
-        path: filePath,
-      })
-      return !!r?.ok
-    } catch {
-      return false
-    }
-  }
   try {
-    const res = await action<{ ok?: boolean; error?: string }>('openInDefaultApp', { filePath })
-    return !!res?.ok
+    return !!(await desktopOp<{ ok?: boolean; error?: string }>('openInDefaultApp', { filePath }))?.ok
   } catch {
     return false
   }
@@ -327,19 +314,11 @@ export async function openFileInDefaultApp(filePath: string): Promise<boolean> {
 
 /**
  * Show a local file in Explorer with it selected ("Open file location").
- * Hosted: the C# host (`revealInFolder`). Dev: the service op (`revealFileInFolder`).
- * Returns true when requested, false on any error/unavailable bridge.
+ * Op `revealInFolder` (desktopOp). Returns true when requested, false on any error/unavailable bridge.
  */
 export async function revealFileInFolder(filePath: string): Promise<boolean> {
   try {
-    if (typeof window.__webviewAction !== 'function') {
-      const r = await serviceCall<{ ok?: boolean; error?: string }>('revealFileInFolder', {
-        path: filePath,
-      })
-      return !!r?.ok
-    }
-    const res = await action<{ ok?: boolean; error?: string }>('revealInFolder', { filePath })
-    return !!res?.ok
+    return !!(await desktopOp<{ ok?: boolean; error?: string }>('revealInFolder', { filePath }))?.ok
   } catch {
     return false
   }
@@ -531,7 +510,7 @@ export async function restoreHbPdf(
     const url = await servedPdfUrl(r)
     if (url) return { url }
     if (r?.redownload) {
-      triggerHbDownload(bookId, bookTitle, '', tabId, localFolder, navigator.onLine)
+      triggerHbDownload(bookId, bookTitle, tabId, localFolder, navigator.onLine)
       return { redownload: true }
     }
     console.error('[hb-download] restoreHbPdf: no PDF and no redownload', { bookId, reply: r })
@@ -1216,13 +1195,12 @@ ${r?.detail || r?.error || JSON.stringify(r)}`)
  * and its cache first, otherwise downloads the PDF ENTIRELY in C# (HttpClient) and answers
  * once it is on disk. The store's tab is finished through the hbPdfReady / hbPdfCancelled
  * events (emitWebviewEvent), so the listeners in localFileStore run the same way whatever
- * started the download. The `url` argument is unused: the service builds its own URL from
- * the book id.
+ * started the download.
+ * The service builds the download URL from the book id.
  */
 export function triggerHbDownload(
   bookId: string,
   bookTitle: string,
-  _url: string,
   tabId: string,
   localFolder?: string,
   isOnline?: boolean,
@@ -1346,10 +1324,10 @@ export function revealHbLocalFile(
 ): Promise<{ ok?: boolean; notFound?: boolean; error?: string }> {
   if (typeof window.__webviewAction !== 'function') {
     // Dev: no WinForms "reveal in Explorer" path. Hand the file to the OS default program via
-    // the service's openFileInDefaultApp (same op the "open in default program" button uses).
+    // the service's openInDefaultApp (same op the "open in default program" button uses).
     const sep = localFolder.endsWith('\\') || localFolder.endsWith('/') ? '' : '\\'
-    return serviceCall<{ ok?: boolean; error?: string }>('openFileInDefaultApp', {
-      path: `${localFolder}${sep}${bookId}.pdf`,
+    return serviceCall<{ ok?: boolean; error?: string }>('openInDefaultApp', {
+      filePath: `${localFolder}${sep}${bookId}.pdf`,
     }).catch(() => ({ error: 'failed' }))
   }
   return action<{ ok?: boolean; notFound?: boolean; error?: string }>('revealHbLocalFile', {

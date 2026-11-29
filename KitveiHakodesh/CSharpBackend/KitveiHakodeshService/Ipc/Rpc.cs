@@ -115,19 +115,19 @@ public sealed class ExcludedFoldersResult
     public string? Error { get; set; }
 }
 
-/// <summary>Args for <c>openFileInDefaultApp</c> — a local file path to hand off to the OS's
+/// <summary>Args for <c>openInDefaultApp</c> and <c>revealInFolder</c> — a local file path to hand off to the OS's
 /// registered default program (shell-execute). Unlike <c>openLocalFile</c>, this does not serve
 /// any bytes over HTTP; it only launches the associated program on the service's machine.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenInDefaultAppArgs
 {
-    public string? Path { get; set; }
+    public string? FilePath { get; set; }
 }
 
-/// <summary>Result of <c>openFileInDefaultApp</c>: <see cref="Ok"/> true when the launch was
-/// requested, or an <see cref="Error"/> message on validation/launch failure.</summary>
+/// <summary>Result of the simple desktop and file ops (open in default app, reveal in folder,
+/// PDF writes): <see cref="Ok"/> true when done, or an <see cref="Error"/> message on validation/launch failure.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class OpenInDefaultAppResult
+public sealed class OkOrErrorResult
 {
     public bool Ok { get; set; }
     public string? Error { get; set; }
@@ -135,7 +135,7 @@ public sealed class OpenInDefaultAppResult
 
 /// <summary>Args for <c>writePdfTail</c> — the PDF viewer's TOC autosave: an incremental-save
 /// tail written at <see cref="Offset"/>, guarded by <see cref="Anchor"/> (see
-/// PdfIncrementalSaveWriter). Replies with <see cref="OpenInDefaultAppResult"/>'s { ok, error }.</summary>
+/// PdfIncrementalSaveWriter). Replies with <see cref="OkOrErrorResult"/>'s { ok, error }.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class WritePdfTailArgs
 {
@@ -148,7 +148,7 @@ public sealed class WritePdfTailArgs
 }
 
 /// <summary>Args for <c>writePdfFile</c> - the PDF viewer's Save: the whole new file for
-/// <see cref="Path"/> (see PdfFileWriter). Replies with <see cref="OpenInDefaultAppResult"/>'s { ok, error }.</summary>
+/// <see cref="Path"/> (see PdfFileWriter). Replies with <see cref="OkOrErrorResult"/>'s { ok, error }.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class WritePdfFileArgs
 {
@@ -182,28 +182,15 @@ public sealed class CancelWordExportResult
     public bool Ok { get; set; }
 }
 
-/// <summary>Result of <c>exportToWord</c>: <see cref="Ok"/> true once Word opened the exported
+/// <summary>Result of <c>exportToWord</c> and <c>pasteIntoWord</c>: <see cref="Ok"/> true once Word opened the exported (or pasted)
 /// HTML, or an <see cref="Error"/> message. Mirrors the hosted bridge action's { ok, error }
 /// shape so the frontend caller is identical in dev and hosted.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ExportToWordResult
+public sealed class WordOpResult
 {
     public bool Ok { get; set; }
     public string? Error { get; set; }
     /// <summary>True when the export was stopped by <c>cancelWordExport</c> (Ok false, no Error).</summary>
-    public bool Cancelled { get; set; }
-}
-
-/// <summary>Result of <c>pasteIntoWord</c>: <see cref="Ok"/> true once the clipboard was pasted
-/// into Word at the cursor, or an <see cref="Error"/> message (Word not installed, COM failure).
-/// Mirrors the hosted bridge action's <c>{ ok, error }</c> shape so the frontend caller is
-/// identical in dev and hosted.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class PasteIntoWordResult
-{
-    public bool Ok { get; set; }
-    public string? Error { get; set; }
-    /// <summary>True when the paste was stopped by <c>cancelWordExport</c> (Ok false, no Error).</summary>
     public bool Cancelled { get; set; }
 }
 
