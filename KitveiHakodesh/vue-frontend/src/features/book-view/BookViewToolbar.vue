@@ -23,6 +23,7 @@ import {
   IconReadAloud20Regular,
   IconReadAloud20Filled,
   IconDismiss20Regular,
+  IconBookmarkAdd20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
@@ -338,6 +339,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.goToStart'), action: () => emit('goToStart') })
         items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.goToEnd'), action: () => emit('goToEnd') })
         break
+      case 'bookmark-add':
+        items.push({ icon: IconBookmarkAdd20Regular, label: t('bookView.bookmarks.add'), shortcut: 'Ctrl+Shift+D', disabled: props.bookId == null, action: () => void createBookmark() })
+        break
       case 'bookmarks':
         if (bookmarksDropdownRef.value) items.push(bookmarksDropdownRef.value.moreMenuRow())
         break
@@ -446,6 +450,17 @@ defineExpose({ tocBtnRef, createBookmark })
       @click="$emit('goToEnd')"
     >
       <IconPdfLastPage />
+    </button>
+    <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
+         top of the view (readBookmarkPoint) - the same as Ctrl+Shift+D. -->
+    <button
+      v-bind="collapseAttrs('bookmark-add')"
+      :disabled="bookId == null"
+      :title="`${$t('bookView.bookmarks.add')} (Ctrl+Shift+D)`"
+      @mousedown.prevent
+      @click="createBookmark()"
+    >
+      <IconBookmarkAdd20Regular />
     </button>
     <BookViewBookmarksDropdown
       ref="bookmarksDropdownRef"
