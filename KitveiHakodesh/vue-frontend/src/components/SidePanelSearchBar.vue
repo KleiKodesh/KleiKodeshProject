@@ -9,7 +9,7 @@
 
 <template>
   <div class="side-panel-search-bar">
-    <div class="search-inner">
+    <div class="search-inner" :class="{ 'has-right': $slots.right }">
       <slot />
       <div v-if="$slots.right" class="slot-right"><slot name="right" /></div>
     </div>
@@ -30,6 +30,10 @@
   border-radius: 8px;
   background: var(--hover-bg);
   border-color: transparent;
+}
+/* A button at the end sits near the edge: the pill's padding would add to its own empty space. */
+.search-inner.has-right {
+  padding-inline-end: 3px;
 }
 .search-inner :slotted(input) {
   font-size: 11.5px;
