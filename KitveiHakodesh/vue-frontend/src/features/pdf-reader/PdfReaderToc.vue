@@ -277,7 +277,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <TocTreeLayout v-model:query="query" :data-ctrlb-enabled="editable && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+  <TocTreeLayout v-model:query="query" class="pdf-toc-layout" :data-ctrlb-enabled="editable && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
     <TocTreeSection
       ref="sectionRef"
       class="pdf-reader-toc-section"
@@ -361,6 +361,21 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </template>
 
 <style scoped>
+/* The search box: the side bar search tab's look (PdfReaderSearchResults .search-box/.search-field). */
+.pdf-toc-layout :deep(.toc-search) {
+  padding: 6px 8px;
+}
+.pdf-toc-layout :deep(.search-inner) {
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  background: var(--input-bg, transparent);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.pdf-toc-layout :deep(.search-inner:focus-within) {
+  border-color: var(--accent-color);
+}
 .pdf-reader-toc-section {
   flex: 1;
   min-height: 0;
