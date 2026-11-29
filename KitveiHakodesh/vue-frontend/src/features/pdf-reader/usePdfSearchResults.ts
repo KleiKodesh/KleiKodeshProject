@@ -97,8 +97,11 @@ function copyItemsOf(page: PageText): boolean[] {
   return out
 }
 
-/** Characters of context on each side of a match. */
-const CONTEXT = 40
+/** Characters of context before a match / after it: the side bar row shows three lines (CSS
+ *  line clamp); the match early on the first line, and enough after it to fill all three even in
+ *  a wide panel (searchSnippet.ts keeps the same numbers). */
+const CONTEXT_BEFORE = 40
+const CONTEXT_AFTER = 300
 /** How many items back a copy of the same text drawn at the same place is looked for. */
 const COPY_LOOKBACK = 16
 
@@ -251,13 +254,13 @@ export function usePdfSearchResults(pdf: PdfScroller) {
       return clean(out)
     }
     // Context counted in CLEAN text: garbage and copies do not use it up, so read on past them
-    // (in steps) until there is CONTEXT shown characters on each side, or the page ends.
+    // (in steps) until there are CONTEXT_BEFORE / CONTEXT_AFTER shown characters, or the page ends.
     const STEP = 24
     const matchEnd = hit.pos + hit.len
     let start = hit.pos
-    while (start > 0 && flat(start, hit.pos).trim().length < CONTEXT) start = Math.max(0, start - STEP)
+    while (start > 0 && flat(start, hit.pos).trim().length < CONTEXT_BEFORE) start = Math.max(0, start - STEP)
     let end = matchEnd
-    while (end < text.length && flat(matchEnd, end).trim().length < CONTEXT) end = Math.min(text.length, end + STEP)
+    while (end < text.length && flat(matchEnd, end).trim().length < CONTEXT_AFTER) end = Math.min(text.length, end + STEP)
     // Whole words at the edges where there is room.
     if (start > 0) {
       const space = text.indexOf(' ', start)

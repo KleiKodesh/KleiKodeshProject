@@ -45,6 +45,12 @@ function stripRaw(source: string, from: number, to: number): string {
   return out
 }
 
+/** A whole raw line's plain text (tags and {X} markers stripped) - also the readers' side bar
+ *  search tab's neighbour context (useBookViewSearchResults). */
+export function plainTextOfRaw(source: string): string {
+  return stripRaw(source, 0, source.length)
+}
+
 /** Rebuilds the snippet window's HTML from its descriptor and the matched line's text. */
 export function buildSnippetHtml(source: string, hit: FullTextSearchResult): string {
   const snapStart = hit.snippetStart

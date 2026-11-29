@@ -1,8 +1,9 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getLinesByBookIndexes, getLinesPaged, getTocPathsForLines } from '@/webview-host/seforimApi'
+import { ftsSnippetTexts, getLinesByBookIndexes, getLinesPaged, getTocPathsForLines } from '@/webview-host/seforimApi'
+import { plainTextOfRaw } from '@/features/full-text-search/fullTextSearchSnippets'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
-import { snippetFromMarkedHtml } from '@/utils/searchSnippet'
+import { SNIPPET_SHORT_CHARS, snippetFromMarkedHtml } from '@/utils/searchSnippet'
 import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 
@@ -13,6 +14,9 @@ interface LineInfo {
   content: string
   /** The line's TOC path ('' when no entry covers it). */
   place: string
+  /** For a short line: its neighbour lines' plain text (the full-text search's short-snippet
+   *  context, ftsSnippetTexts), so the row still fills its three lines. */
+  context?: { before: string; after: string }
 }
 
 /**
@@ -58,9 +62,16 @@ export function useBookViewSearchResults(options: {
       const rows = versionId
         ? (await Promise.all(lineIndexes.map((lineIndex) => getLinesPaged(bookId, 1, lineIndex, versionId)))).flat()
         : await getLinesByBookIndexes(lineIndexes.map((lineIndex) => ({ bookId, lineIndex })))
-      const paths = await getTocPathsForLines(rows.map((row) => row.id)).catch(() => new Map<number, string>())
+      // Short lines (main text only: a version's line ids are not the library's) ask for their
+      // neighbours, in the same batch as the full-text search page does.
+      const shortIds = versionId ? [] : rows.filter((row) => plainTextOfRaw(row.content).length < SNIPPET_SHORT_CHARS).map((row) => row.id)
+      const [paths, neighbours] = await Promise.all([
+        getTocPathsForLines(rows.map((row) => row.id)).catch(() => new Map<number, string>()),
+        shortIds.length ? ftsSnippetTexts([], shortIds).catch(() => []) : Promise.resolve([]),
+      ])
       if (myGeneration !== generation) return
-      for (const row of rows) cache.set(row.lineIndex, { content: row.content, place: paths.get(row.id) ?? '' })
+      const contextById = new Map(neighbours.map((n) => [n.lineId, { before: plainTextOfRaw(n.before), after: plainTextOfRaw(n.after) }]))
+      for (const row of rows) cache.set(row.lineIndex, { content: row.content, place: paths.get(row.id) ?? '', context: contextById.get(row.id) })
       // Bounded: the oldest lines go first (a Map keeps insertion order).
       for (const key of cache.keys()) {
         if (cache.size <= CACHE_LINES) break
@@ -103,7 +114,7 @@ export function useBookViewSearchResults(options: {
     const match = matchAt(index)
     const info = match ? lineOf(match.row) : undefined
     if (!match || !info) return null
-    return snippetFromMarkedHtml(highlightSearchMatches(info.content, options.resultsQuery.value), match.occurrence)
+    return snippetFromMarkedHtml(highlightSearchMatches(info.content, options.resultsQuery.value), match.occurrence, info.context)
       ?? { before: '', match: '', after: '' }
   }
 

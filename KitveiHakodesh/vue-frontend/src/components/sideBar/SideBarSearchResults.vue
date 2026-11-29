@@ -227,6 +227,7 @@ defineExpose({ focus })
 }
 .snippet {
   font-size: 12px;
+  text-align: justify;
   line-height: 1.35;
   color: var(--text-primary);
   unicode-bidi: isolate;

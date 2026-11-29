@@ -2,7 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { FastDocViewApi } from '@/webview-host/fastDocViewApi'
 import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
-import { snippetFromMarkedHtml } from '@/utils/searchSnippet'
+import { SNIPPET_SHORT_CHARS, plainTextOfHtml, snippetFromMarkedHtml } from '@/utils/searchSnippet'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import type { FastDocViewOutlineNode } from './fastDocViewOutline'
@@ -60,6 +60,9 @@ export function useFastDocViewSearchResults(options: {
       const fetched = (await Promise.all(runs.map(([first, count]) => options.api.blocks(documentId, first, count)))).flat()
       if (myGeneration !== generation) return
       for (const block of fetched) cache.set(block.index, block.html)
+      // A block that did not come back (past the end) is empty, so a row waiting on it as
+      // context does not wait forever.
+      for (const block of blocks) if (!cache.has(block)) cache.set(block, '')
       for (const key of cache.keys()) {
         if (cache.size <= CACHE_BLOCKS) break
         cache.delete(key)
@@ -112,7 +115,17 @@ export function useFastDocViewSearchResults(options: {
     const match = matchAt(index)
     const html = match ? htmlOf(match.row) : undefined
     if (!match || html === undefined) return null
-    return snippetFromMarkedHtml(highlightFastDocViewSearchMatches(options.clean(html), options.query()), match.occurrence)
+    const cleaned = options.clean(html)
+    // A short block takes its neighbour blocks' text as context (the full-text search page's
+    // short-snippet rule), so the row still fills its three lines.
+    let context: { before: string; after: string } | undefined
+    if (plainTextOfHtml(cleaned).length < SNIPPET_SHORT_CHARS) {
+      const previous = match.row > 0 ? htmlOf(match.row - 1) : ''
+      const next = htmlOf(match.row + 1)
+      if (previous === undefined || next === undefined) return null
+      context = { before: previous ? plainTextOfHtml(options.clean(previous)) : '', after: next ? plainTextOfHtml(options.clean(next)) : '' }
+    }
+    return snippetFromMarkedHtml(highlightFastDocViewSearchMatches(cleaned, options.query()), match.occurrence, context)
       ?? { before: '', match: '', after: '' }
   }
 

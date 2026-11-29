@@ -1,8 +1,20 @@
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 
-/** Characters kept before the match / after it in a side bar's result row (it shows three lines at most). */
-const BEFORE_CHARS = 50
-const AFTER_CHARS = 140
+/** Characters kept before the match / after it in a side bar's result row: the row shows three
+ *  lines (CSS line clamp); the match early on the first line, and enough after it to fill all
+ *  three even in a wide panel (usePdfSearchResults keeps the same numbers). */
+const BEFORE_CHARS = 40
+const AFTER_CHARS = 300
+/** A line / block shorter than this (plain text) gets its neighbours' text as context, so its
+ *  row still fills three lines - the full-text search page's short-snippet rule. */
+export const SNIPPET_SHORT_CHARS = BEFORE_CHARS + AFTER_CHARS
+
+/** An HTML fragment's text as the reader sees it (no script / style / ruby text), spaces collapsed. */
+export function plainTextOfHtml(html: string): string {
+  const body = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').body
+  body.querySelectorAll('script, style, rt').forEach((element) => element.remove())
+  return collapse(body.textContent ?? '').trim()
+}
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ')
 
@@ -13,7 +25,12 @@ const collapse = (s: string) => s.replace(/\s+/g, ' ')
  * `search-match-continued`) - cut where the page marks it, so the row shows the same match the
  * text does. Null when the HTML holds no such match.
  */
-export function snippetFromMarkedHtml(markedHtml: string, occurrence: number): ReaderSearchSnippet | null {
+export function snippetFromMarkedHtml(
+  markedHtml: string,
+  occurrence: number,
+  /** Plain text of the neighbours (the line / block before and after), for a short one. */
+  context?: { before?: string; after?: string },
+): ReaderSearchSnippet | null {
   const doc = new DOMParser().parseFromString(`<body>${markedHtml}</body>`, 'text/html')
   const body = doc.body
   // Text the reader never sees as text.
@@ -42,6 +59,8 @@ export function snippetFromMarkedHtml(markedHtml: string, occurrence: number): R
       if (after.length > AFTER_CHARS * 2) break
     }
   }
+  if (context?.before) before = context.before + ' ' + before
+  if (context?.after) after = after + ' ' + context.after
   before = collapse(before).trimStart()
   after = collapse(after).trimEnd()
   if (before.length > BEFORE_CHARS) {
