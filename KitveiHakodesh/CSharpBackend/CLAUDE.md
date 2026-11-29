@@ -9,7 +9,8 @@
   (JIT, needs the .NET runtime this PC has; as fast as the vite dev build). Use it to stand in for
   the installed service when testing (stop the service, keep a .bak of its folder's exe).
 - Never run `dotnet publish ... -r win-x64` with AOT on, nor publish into bin\LibPayload, locally.
-- An AOT-only bug (see below) is checked in a GitHub Actions run, not with a local AOT publish.
+- Need a native-AOT service (an installed copy, an AOT-only bug, see below)? Run the
+  `Service AOT publish` workflow (.github/workflows/service-aot-publish.yml) and download its artifact.
 
 ## AOT traps — the demo/VSTO hosts run the native-AOT service exe; dev runs JIT and hides these
 

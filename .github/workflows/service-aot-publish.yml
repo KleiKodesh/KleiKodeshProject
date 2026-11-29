@@ -1,0 +1,57 @@
+# Publishes KitveiHakodeshService as native AOT (win-x64) and keeps the publish folder as an
+# artifact - the ONLY place a native-AOT service is built besides the release itself
+# (KitveiHakodesh/CSharpBackend/CLAUDE.md: locally the service is published non-AOT).
+# Use it to put a current service into an installed copy, or to check an AOT-only bug:
+#   gh workflow run service-aot-publish.yml --ref <branch or sha>
+#   gh run download <run id> -n kitveihakodesh-service-aot -D <own folder>
+# Then stop the installed service (KitveiHakodeshSvc), keep a .bak of its exe, copy the files in.
+
+name: Service AOT publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      seal_hb_mirror:
+        description: "Seal the HebrewBooks mirror settings in (as a release does); off = official handler only"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive   # FastDocView and its submodules are compiled into the service
+
+      - name: hb-mirror.json
+        if: inputs.seal_hb_mirror
+        shell: pwsh
+        env:
+          HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
+        run: ./Build/seal-hb-mirror.ps1
+
+      - name: Publish (native AOT, win-x64)
+        shell: pwsh
+        run: |
+          # vswhere (Visual Studio Installer) finds the native linker for the AOT compiler.
+          $env:PATH += ";C:\Program Files (x86)\Microsoft Visual Studio\Installer"
+          $out = Join-Path $env:RUNNER_TEMP "khs"
+          dotnet publish KitveiHakodesh/CSharpBackend/KitveiHakodeshService/KitveiHakodeshService.csproj `
+            -c Release -r win-x64 -p:PublishDir="$out" --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item (Join-Path $out "KitveiHakodeshService.exe")
+          "Published $($exe.FullName): $([math]::Round($exe.Length / 1MB, 1)) MB, commit $env:GITHUB_SHA"
+          Get-ChildItem $out -Directory | ForEach-Object { "  $($_.Name)\ ($((Get-ChildItem $_.FullName -Recurse -File | Measure-Object).Count) files)" }
+          "out=$out" >> $env:GITHUB_OUTPUT
+        id: publish
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kitveihakodesh-service-aot
+          path: ${{ steps.publish.outputs.out }}
+          retention-days: 7
