@@ -316,6 +316,12 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     setTimeout(() => void dumpStuckState('5 s'), 5000)
     setTimeout(() => void dumpStuckState('15 s'), 15000)
     try {
+      // Another file in this view: the old document is detached before it is destroyed (as on unmount). A reopen in
+      // place (keep, after a save) keeps showing it until the new one replaces it, so it is not detached.
+      if (loadingTask && !keep && pdfDocument.value) {
+        v.setDocument(null as never)
+        linkService.setDocument(null)
+      }
       void loadingTask?.destroy()
       if (!pdfWorker) pdfWorker = acquirePdfWorker()
       step('worker ready')
@@ -505,6 +511,10 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     void scriptingManager.setDocument(null)
     pageMemory.dispose()
     viewer.value?.cleanup()
+    // Detached before it is destroyed: else its page views still ask getPage of the destroyed document
+    // ("Unable to get page for page view: Transport destroyed", seen on every tab switch).
+    viewer.value?.setDocument(null as never)
+    linkService.setDocument(null)
     // The document first, then this view's hold on the shared worker.
     const task = loadingTask
     loadingTask = null
