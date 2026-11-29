@@ -1,0 +1,108 @@
+# Keeps KitveiHakodesh's Biographies.db in step with the "Toldot Gedolei Yisrael" releases
+# (https://github.com/abaye123/toldot-gedolei-yisrael, by abaye; AGPL-3.0 + attribution term).
+# Weekly, or by hand: when the latest release's tag differs from the one recorded in the DB
+# (meta.release), downloads its biographies-app.json.gz, rebuilds the DB with
+# build_biographies_db.py, refreshes NOTICE / CREDITS.md / LICENSE beside it and commits to master.
+# Nothing happens when the tag is the same. The data reaches users with the next app release.
+
+name: Biographies DB refresh
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even when the release tag is unchanged"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: biographies-db-refresh
+  cancel-in-progress: false
+
+env:
+  DATA_REPO: abaye123/toldot-gedolei-yisrael
+  BIO_DIR: KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Biographies
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Compare the latest release with the DB
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --repo "$DATA_REPO" --json tagName --jq .tagName)
+          current=$(python -I -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); r=db.execute(\"select value from meta where key='release'\").fetchone(); print(r[0] if r else '')" "$BIO_DIR/Biographies.db")
+          echo "Latest release: $latest; in the DB: ${current:-<none>}"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$latest" = "$current" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "Up to date; nothing to do."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the release and its license files
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.latest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bio"
+          gh release download "$TAG" --repo "$DATA_REPO" --pattern biographies-app.json.gz --dir "$RUNNER_TEMP/bio"
+          # The license texts must travel with the data (NOTICE: AGPL-3.0 section 7(b) attribution term).
+          for f in NOTICE CREDITS.md LICENSE; do
+            gh api "repos/$DATA_REPO/contents/$f?ref=$TAG" --jq .content | base64 -d > "$BIO_DIR/$f"
+          done
+
+      - name: Rebuild Biographies.db
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          python -I "$BIO_DIR/build_biographies_db.py" "$RUNNER_TEMP/bio/biographies-app.json.gz" --out "$BIO_DIR/Biographies.db"
+          python -I - "$BIO_DIR/Biographies.db" <<'PY'
+          import sqlite3, sys
+          db = sqlite3.connect(sys.argv[1])
+          meta = dict(db.execute("select key, value from meta"))
+          print(f"release {meta.get('release')}, built {meta.get('built')}, attribution: {meta.get('attribution')}")
+          for table in ("entry", "alias", "link", "work", "source", "credit"):
+              print(table, db.execute(f"select count(*) from {table}").fetchone()[0])
+          PY
+
+      - name: Commit to master
+        if: steps.check.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.check.outputs.latest }}
+        run: |
+          git add "$BIO_DIR"
+          if git diff --cached --quiet; then
+            echo "The rebuilt files are identical; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -F - <<EOF
+          Biographies.db: Toldot Gedolei Yisrael $TAG
+
+          Rebuilt by the biographies-db-refresh workflow from the $TAG release of
+          $DATA_REPO, with its NOTICE, CREDITS.md and LICENSE.
+
+          User-facing: improved - Biographies: The biographies are updated to the latest edition of Toldot Gedolei Yisrael.
+          User-facing-he: שופר - ביוגרפיות: הביוגרפיות עודכנו למהדורה האחרונה של תולדות גדולי ישראל.
+          EOF
+          git push origin HEAD:master
