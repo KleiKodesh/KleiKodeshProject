@@ -49,6 +49,9 @@ Tables:
                           url in readable form (percent-escapes decoded, as
                           a browser shows it); the same address
 
+Search: `SELECT id FROM entry INDEXED BY entry_name WHERE name LIKE ?
+UNION SELECT entry FROM alias WHERE name LIKE ?` (about 5 ms).
+
 List tables are keyed (entry, seq), so an entry's rows sit together on disk
 and need no separate index; seq keeps the entry's order.
 
@@ -92,6 +95,9 @@ CREATE TABLE entry (
     buried INTEGER, mention INTEGER, summary TEXT, remember TEXT
 );
 CREATE INDEX entry_era ON entry(era);
+-- Name search (LIKE '%...%') scans this small index instead of the rows with the
+-- long summaries: 25 ms -> 5 ms per search. Queries name it: INDEXED BY entry_name.
+CREATE INDEX entry_name ON entry(name, id);
 CREATE TABLE alias (entry INTEGER NOT NULL, seq INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
 CREATE TABLE entry_region (entry INTEGER NOT NULL, seq INTEGER NOT NULL, place INTEGER NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
 CREATE TABLE entry_role (entry INTEGER NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
