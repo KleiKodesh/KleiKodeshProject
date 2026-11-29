@@ -14,6 +14,7 @@ import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import FullTextSearchResultPreview from './FullTextSearchResultPreview.vue'
 import FullTextSearchSnippet, { shownSnippetHtml } from './FullTextSearchSnippet.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -235,6 +236,9 @@ onScopeDispose(() => { if (lookaheadTimer) clearTimeout(lookaheadTimer) })
 
 // "הצג עוד" — per-result windowed live preview (replaces the clamped snippet).
 const { previewOf, togglePreview, loadAbove, loadBelow, reseedPreview, clearPreviews } = useFullTextSearchPreview()
+// In the rail's side panel the book itself opens beside the results, so an inline preview
+// only repeats it: no preview toggle there.
+const inSidePanel = useIsInNavSidePanel()
 watch(
   () => props.searchQuery,
   (query, previousQuery) => {
@@ -433,7 +437,7 @@ function onNavigationKeydown(event: KeyboardEvent): boolean {
       return true
     }
   }
-  if (wantsPreviewToggle(event, activeIndex.value >= 0)) {
+  if (!inSidePanel && wantsPreviewToggle(event, activeIndex.value >= 0)) {
     const result = shownResults.value[activeIndex.value]
     if (!result) return false
     event.preventDefault()
@@ -646,6 +650,7 @@ defineExpose({
                 <IconArrowReset24Regular />
               </button>
               <button
+                v-if="!inSidePanel"
                 class="preview-toggle-btn"
                 :title="previewOf(shownResults[index]!) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
                 @click.stop="togglePreview(shownResults[index]!)"

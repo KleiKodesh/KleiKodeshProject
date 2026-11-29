@@ -18,7 +18,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { Tab } from '@/stores/tabStore'
 import { APP_PAGES } from './appPages'
-import { useNavSidePanel } from './useNavSidePanel'
+import { IN_NAV_SIDE_PANEL_KEY, useNavSidePanel } from './useNavSidePanel'
 
 const hostWindow = useHostWindow()
 const settings = useSettingsStore()
@@ -59,6 +59,7 @@ const navigation: PaneNavigation = {
   get tabs() { return [...pane.tabs.value, panelTab] },
 }
 provide(PANE_NAVIGATION_KEY, navigation)
+provide(IN_NAV_SIDE_PANEL_KEY, true)
 
 const page = computed(() => APP_PAGES[panelTab.route])
 

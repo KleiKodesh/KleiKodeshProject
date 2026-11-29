@@ -406,7 +406,10 @@ export function useFullTextSearchFilters(
       // again for the book — and stayed an empty tab for good when the lookup found
       // nothing.
       if (openInNewTab) paneNavigation.openTab(destination)
-      else tabStore.updateTab(tabIdAtClick, destination)
+      // The nonce remounts the book view when the target tab already shows THIS book (a
+      // result opened from the side panel beside it): same tab, same book id, so without it
+      // the view never re-reads the line to land on.
+      else tabStore.updateTab(tabIdAtClick, { ...destination, navNonce: tabStore.nextNavNonce() })
     } catch (err) {
       console.error('[useFullTextSearchFilters] failed to open result:', err)
     }

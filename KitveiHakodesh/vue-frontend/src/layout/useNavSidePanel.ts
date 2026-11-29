@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, inject, type InjectionKey } from 'vue'
 import type { TabRoute } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isVstoEnvironment } from '@/webview-host/bridge'
@@ -20,6 +20,14 @@ const NAV_SIDE_PANEL_ROUTES: Partial<Record<string, TabRoute>> = {
 }
 
 const DEFAULT_ROUTE: TabRoute = '/books'
+
+/** Provided (true) by AppNavSidePanel to the page it draws. */
+export const IN_NAV_SIDE_PANEL_KEY: InjectionKey<boolean> = Symbol('inNavSidePanel')
+
+/** Is this page drawn in the rail's side panel (beside the main area) rather than in a tab. */
+export function useIsInNavSidePanel(): boolean {
+  return inject(IN_NAV_SIDE_PANEL_KEY, false)
+}
 
 /** The desktop app and dev only: the Word task pane is too narrow for a panel beside the page. */
 export const isNavSidePanelAvailable = !isVstoEnvironment
