@@ -33,11 +33,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var list = new List<CategoryRow>();
             using var conn = Open();
-            // Detect the optional orderIndex column at query time (mirrors the
-            // frontend's ensureCategorySchema()).
-            bool hasOrder = ColumnExists(conn, "category", "orderIndex");
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetAllCategories(hasOrder);
+            cmd.CommandText = SeforimDbSqlStrings.GetAllCategories(SchemaOf(conn).CategoryHasOrderIndex);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -76,15 +73,15 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>
         /// The protection tables, read whole (Otzaria schema 7+: book_protection(bookId, level),
-        /// banner(id, text) + book_banner(bookId, bannerId)). Each table is read only when it AND
-        /// the columns it uses exist, so a DB whose tables have another shape reads like one
-        /// without them (empty). Rows with a NULL in a used column are skipped.
+        /// banner(id, text) + book_banner(bookId, bannerId)). Reads the levels / the banners only
+        /// when the caller says those tables exist (SeforimDbSchema). Rows with a NULL in a used
+        /// column are skipped.
         /// </summary>
-        internal (Dictionary<int, int> Levels, List<(int BookId, string Title, string Text)> Banners) ReadBookProtectionTables()
+        internal (Dictionary<int, int> Levels, List<(int BookId, string Title, string Text)> Banners) ReadBookProtectionTables(bool readLevels, bool readBanners)
         {
             using var conn = Open();
             var levels = new Dictionary<int, int>();
-            if (HasColumns(conn, "book_protection", "bookId", "level"))
+            if (readLevels)
             {
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = SeforimDbSqlStrings.SelectBookProtectionLevels;
@@ -94,7 +91,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
 
             var banners = new List<(int, string, string)>();
-            if (HasColumns(conn, "book_banner", "bookId", "bannerId") && HasColumns(conn, "banner", "id", "text"))
+            if (readBanners)
             {
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = SeforimDbSqlStrings.SelectBookBanners;
@@ -106,25 +103,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             return (levels, banners);
         }
 
-        private static bool HasColumns(SqliteConnection conn, string table, params string[] columns)
-        {
-            if (!TableExists(conn, table)) return false;
-            foreach (string column in columns)
-                if (!SeforimDbSchema.ColumnExists(conn, table, column)) return false;
-            return true;
-        }
-
         // ── Book + lines ──────────────────────────────────────────────────────────
 
         /// <summary>One book's own rows: its metadata row, its category chain, and the raw protection
-        /// level and banner text (SeforimDbBookInfo.cs turns those into the answer).</summary>
-        internal BookInfoData? ReadBookInfo(int id)
+        /// level and banner text (SeforimDbBookInfo.cs turns those into the answer). The level /
+        /// banner are read only when the caller says those tables exist (SeforimDbSchema).</summary>
+        internal BookInfoData? ReadBookInfo(int id, bool readProtectionLevel, bool readBanner)
         {
             BookInfo? book = null;
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            _bookHasDependenceType ??= ColumnExists(conn, "book", "dependenceType");
-            cmd.CommandText = SeforimDbSqlStrings.GetBookById(_bookHasDependenceType.Value);
+            cmd.CommandText = SeforimDbSqlStrings.GetBookById(SchemaOf(conn).BookHasDependenceType);
             cmd.Parameters.AddWithValue("@id", id);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -150,14 +139,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             // Library schema 7+: the publisher's copy limit and credit line; older libraries have neither.
             int? level = null;
             string? bannerText = null, bannerBookTitle = null;
-            if (HasColumns(conn, "book_protection", "bookId", "level"))
+            if (readProtectionLevel)
             {
                 using var levelCmd = conn.CreateCommand();
                 levelCmd.CommandText = SeforimDbSqlStrings.GetBookProtectionLevel;
                 levelCmd.Parameters.AddWithValue("@bookId", id);
                 if (levelCmd.ExecuteScalar() is long stored) level = (int)stored;
             }
-            if (HasColumns(conn, "book_banner", "bookId", "bannerId") && HasColumns(conn, "banner", "id", "text"))
+            if (readBanner)
             {
                 using var bannerCmd = conn.CreateCommand();
                 bannerCmd.CommandText = SeforimDbSqlStrings.GetBookBannerOf;
@@ -172,20 +161,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             return new BookInfoData(book, level, bannerText, bannerBookTitle);
         }
 
-        private bool? _bookHasDependenceType;
-
-        private bool? _lineHasCharCount;
-
-        /// <summary>
-        /// Every line's character count for one book, indexed by lineIndex, or null when
-        /// this library predates the <c>line.charCount</c> column. Feeds the reader's
-        /// scrollbar with a static per-line height estimate; no text is read.
-        /// </summary>
-        public int[]? GetLineCharCounts(int bookId)
+        /// <summary>Every line's character count for one book, indexed by lineIndex (needs
+        /// <c>line.charCount</c>; GetLineCharCounts checks).</summary>
+        internal int[] ReadLineCharCounts(int bookId)
         {
             using var conn = Open();
-            _lineHasCharCount ??= ColumnExists(conn, "line", "charCount");
-            if (!_lineHasCharCount.Value) return null;
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetLineCharCounts;
             cmd.Parameters.AddWithValue("@bookId", bookId);
@@ -584,18 +564,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Commentary / links ──────────────────────────────────────────────────────
 
-        // Whether link.targetLineIndex exists (Zayit: yes, Otzaria: no). Detected once —
-        // the seforim DB is static for the life of the process (see the catalog caches).
-        private bool? _linkHasTargetLineIndex;
-
         public List<CommentaryLinkRow> GetCommentaryLinksForSourceLineRange(List<int> lineIds)
         {
             var list = new List<CommentaryLinkRow>();
             if (lineIds is null || lineIds.Count == 0) return list;
             using var conn = Open();
-            _linkHasTargetLineIndex ??= ColumnExists(conn, "link", "targetLineIndex");
+            var schema = SchemaOf(conn);
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinksForSourceLineRange(SchemaOf(conn), lineIds.Count, _linkHasTargetLineIndex.Value);
+            cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinksForSourceLineRange(schema, lineIds.Count, schema.LinkHasTargetLineIndex);
             BindList(cmd, "p", lineIds);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -623,11 +599,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var result = new CommentaryLinkGroups();
             var schema = SchemaOf(conn);
-            _linkHasTargetLineIndex ??= ColumnExists(conn, "link", "targetLineIndex");
 
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinkGroupsForSourceLines(schema, lineSet("p"), _linkHasTargetLineIndex.Value);
+                cmd.CommandText = SeforimDbSqlStrings.GetCommentaryLinkGroupsForSourceLines(schema, lineSet("p"), schema.LinkHasTargetLineIndex);
                 bindLines(cmd, "p");
                 using var r = cmd.ExecuteReader();
                 ReadLinkGroups(r, (book, type, ids, indexes) => result.Rows.Add(new CommentaryLinkGroupRow
@@ -692,28 +667,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             Flush();
         }
 
-        // Whether the link_anchor table exists (SeforimLibrary schema v2+; neither current
-        // Zayit nor Otzaria v1 DB has it). Detected once — the seforim DB is static for the
-        // life of the process (see _linkHasTargetLineIndex).
-        private bool? _hasLinkAnchorTable;
-
-        /// <summary>Word-level link anchors for a batch of source lines. Returns Supported=false
-        /// (and no rows) on DBs whose schema predates link_anchor, so callers can stop asking.</summary>
-        public WordLinkAnchorsResult GetWordLinkAnchorsForLines(List<int> lineIds)
+        /// <summary>Word-level link anchors for a batch of source lines (needs link_anchor;
+        /// GetWordLinkAnchorsForLines checks). Supported = true.</summary>
+        internal WordLinkAnchorsResult ReadWordLinkAnchors(List<int> lineIds)
         {
-            var result = new WordLinkAnchorsResult();
-            if (lineIds is null || lineIds.Count == 0)
-            {
-                result.Supported = _hasLinkAnchorTable ?? true; // unknown yet — don't tell callers to stop
-                return result;
-            }
+            var result = new WordLinkAnchorsResult { Supported = true };
             using var conn = Open();
-            _hasLinkAnchorTable ??= TableExists(conn, "link_anchor");
-            result.Supported = _hasLinkAnchorTable.Value;
-            if (!result.Supported) return result;
-            _linkHasTargetLineIndex ??= ColumnExists(conn, "link", "targetLineIndex");
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(lineIds.Count, _linkHasTargetLineIndex.Value);
+            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(lineIds.Count, SchemaOf(conn).LinkHasTargetLineIndex);
             BindList(cmd, "p", lineIds);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -734,24 +695,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
-        // Whether the line_note table exists (Otzaria schema 7+; Zayit and older Otzaria DBs lack it).
-        private bool? _hasLineNoteTable;
-
         /// <summary>Inline notes (footnotes) for a batch of lines, one query. Bodies are stored like
         /// line text (zstd frames with the line_content dictionaries) and decoded with the same codec.
-        /// Returns Supported=false (and no rows) on DBs without line_note.</summary>
-        public LineNotesResult GetLineNotesForLines(List<int> lineIds)
+        /// Needs line_note (GetLineNotesForLines checks). Supported = true.</summary>
+        internal LineNotesResult ReadLineNotes(List<int> lineIds)
         {
-            var result = new LineNotesResult();
-            if (lineIds is null || lineIds.Count == 0)
-            {
-                result.Supported = _hasLineNoteTable ?? true;
-                return result;
-            }
+            var result = new LineNotesResult { Supported = true };
             using var conn = Open();
-            _hasLineNoteTable ??= TableExists(conn, "line_note");
-            result.Supported = _hasLineNoteTable.Value;
-            if (!result.Supported) return result;
             using var codec = CodecFor(conn);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetLineNotesForLines(lineIds.Count);
@@ -772,14 +722,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Distinct word-link targets (commentary book id + anchor label) for one source
-        /// book. Returns Supported=false (and no rows) on DBs whose schema predates link_anchor.</summary>
-        public WordLinkTargetsResult GetWordLinkAnchorTargetsForBook(int bookId)
+        /// book (needs link_anchor; GetWordLinkAnchorTargetsForBook checks). Supported = true.</summary>
+        internal WordLinkTargetsResult ReadWordLinkAnchorTargets(int bookId)
         {
-            var result = new WordLinkTargetsResult();
+            var result = new WordLinkTargetsResult { Supported = true };
             using var conn = Open();
-            _hasLinkAnchorTable ??= TableExists(conn, "link_anchor");
-            result.Supported = _hasLinkAnchorTable.Value;
-            if (!result.Supported) return result;
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorTargetsForBook;
             cmd.Parameters.AddWithValue("@bookId", bookId);
@@ -1157,14 +1104,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                 cmd.CommandText = SeforimDbSqlStrings.StoredBookTreeOrderSignature;
                 stored = cmd.ExecuteScalar() as string;
             }
-            bool hasCategoryOrder = ColumnExists(conn, "category", "orderIndex");
-            bool hasBookOrder = ColumnExists(conn, "book", "orderIndex");
-            bool hasBaseBook = ColumnExists(conn, "book", "isBaseBook");
+            var schema = SchemaOf(conn);
             return new BookTreeOrderState(
                 tablesExist,
                 stored,
-                ReadTotals(conn, SeforimDbSqlStrings.LibraryOrderTotalsOfCategories(hasCategoryOrder)),
-                ReadTotals(conn, SeforimDbSqlStrings.LibraryOrderTotalsOfBooks(hasBookOrder, hasBaseBook)));
+                ReadTotals(conn, SeforimDbSqlStrings.LibraryOrderTotalsOfCategories(schema.CategoryHasOrderIndex)),
+                ReadTotals(conn, SeforimDbSqlStrings.LibraryOrderTotalsOfBooks(schema.BookHasOrderIndex, schema.BookHasIsBaseBook)));
         }
 
         private static long[] ReadTotals(SqliteConnection conn, string sql)
@@ -1182,33 +1127,31 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadBookTreeOrderInputs()
         {
             using var conn = Open();
-            return ReadTreeOrderInputs(conn);
+            return ReadTreeOrderInputs(conn, SchemaOf(conn));
         }
 
         /// <summary>The tree-order walk's input rows (SeforimDbSqlStrings.CatalogIndexCategories /
-        /// CatalogIndexBooks) on an open connection, in load order.</summary>
-        internal static (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadTreeOrderInputs(SqliteConnection connection)
+        /// CatalogIndexBooks) on an open connection, in load order; <paramref name="schema"/> picks
+        /// the statement variants.</summary>
+        internal static (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadTreeOrderInputs(SqliteConnection connection, SeforimDbSchema schema)
         {
-            bool hasOrderIndex = SeforimDbSchema.ColumnExists(connection, "category", "orderIndex");
             var categories = new List<SeforimDbBookTreeOrder.CategoryInput>();
             using (var cmd = connection.CreateCommand())
             {
-                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(hasOrderIndex);
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(schema.CategoryHasOrderIndex);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                     categories.Add(new SeforimDbBookTreeOrder.CategoryInput(r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
             }
-            return (categories, ReadTreeOrderBookInputs(connection));
+            return (categories, ReadTreeOrderBookInputs(connection, schema));
         }
 
         /// <summary>Every book's tree-order columns (SeforimDbSqlStrings.CatalogIndexBooks), in load order.</summary>
-        internal static List<SeforimDbBookTreeOrder.BookInput> ReadTreeOrderBookInputs(SqliteConnection connection)
+        internal static List<SeforimDbBookTreeOrder.BookInput> ReadTreeOrderBookInputs(SqliteConnection connection, SeforimDbSchema schema)
         {
-            bool hasIsBaseBook = SeforimDbSchema.ColumnExists(connection, "book", "isBaseBook");
-            bool hasDependenceType = SeforimDbSchema.ColumnExists(connection, "book", "dependenceType");
             var books = new List<SeforimDbBookTreeOrder.BookInput>();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(hasIsBaseBook, hasDependenceType);
+            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(schema.BookHasIsBaseBook, schema.BookHasDependenceType);
             using var r = cmd.ExecuteReader();
             while (r.Read())
                 books.Add(new SeforimDbBookTreeOrder.BookInput(
@@ -1372,9 +1315,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             using var conn = Open();
             if (!orphans)
             {
-                bool hasOrder = ColumnExists(conn, "category", "orderIndex");
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.GetCategoryChildren(hasOrder, categoryId == null);
+                cmd.CommandText = SeforimDbSqlStrings.GetCategoryChildren(SchemaOf(conn).CategoryHasOrderIndex, categoryId == null);
                 if (categoryId != null) cmd.Parameters.AddWithValue("@categoryId", categoryId.Value);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
@@ -1487,9 +1429,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var list = new List<int>();
             using var conn = Open();
-            bool hasOrder = ColumnExists(conn, "category", "orderIndex");
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetChildCategoryIdsByTitle(hasOrder, categoryId == null);
+            cmd.CommandText = SeforimDbSqlStrings.GetChildCategoryIdsByTitle(SchemaOf(conn).CategoryHasOrderIndex, categoryId == null);
             if (categoryId != null) cmd.Parameters.AddWithValue("@categoryId", categoryId.Value);
             cmd.Parameters.AddWithValue("@title", title);
             using var r = cmd.ExecuteReader();
@@ -1510,14 +1451,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             return r.Read() ? r.GetInt32(0) : null;
         }
 
-        /// <summary>The stored protection level of each given book that has one (library schema 7+;
-        /// an older library has no table and answers empty).</summary>
+        /// <summary>The stored protection level of each given book that has one (needs
+        /// book_protection, library schema 7+; the caller checks).</summary>
         internal Dictionary<int, int> ReadBookProtectionLevels(List<int> bookIds)
         {
             var levels = new Dictionary<int, int>();
             if (bookIds.Count == 0) return levels;
             using var conn = Open();
-            if (!HasColumns(conn, "book_protection", "bookId", "level")) return levels;
             foreach (var part in bookIds.Distinct().Chunk(900))
             {
                 var ids = part.ToList();
@@ -1609,9 +1549,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var list = new List<(int, int?, string)>();
             using var conn = Open();
-            bool hasOrder = ColumnExists(conn, "category", "orderIndex");
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(hasOrder);
+            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(SchemaOf(conn).CategoryHasOrderIndex);
             using var r = cmd.ExecuteReader();
             while (r.Read())
                 list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
@@ -1728,24 +1667,12 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Book versions, provenance and schema stamp ───────────────────────────────
 
-        /// <summary>Whether this database has the version-overlay tables at all. Probed once:
-        /// they arrive in a later library schema and a book view asks on every open.</summary>
-        private bool? _hasBookVersionTables;
-
-
-        /// <summary>
-        /// The alternate text versions of a book, best first. Empty on a library whose schema
-        /// predates the version tables — that is a shape, not a failure, so the caller simply
-        /// shows no version picker.
-        /// </summary>
-        public List<BookVersionRow> GetBookVersions(int bookId)
+        /// <summary>The alternate text versions of a book, best first (needs the version tables;
+        /// GetBookVersions checks).</summary>
+        internal List<BookVersionRow> ReadBookVersions(int bookId)
         {
             var list = new List<BookVersionRow>();
             using var conn = Open();
-
-            _hasBookVersionTables ??= TableExists(conn, "book_version") && TableExists(conn, "version_line");
-            if (!_hasBookVersionTables.Value) return list;
-
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetBookVersions;
             cmd.Parameters.AddWithValue("@bookId", bookId);
@@ -1781,20 +1708,18 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>
         /// Everything the library records about a book, for the book view's info popover.
-        /// Null when the book does not exist. Both library schemas are probed per call rather
-        /// than cached: it runs once per click, and the user can swap databases under us.
+        /// Null when the book does not exist. The optional lists are read only when
+        /// <paramref name="lists"/> says their tables exist (GetBookMetadata decides).
         /// </summary>
-        public BookMetadataRow? GetBookMetadata(int bookId)
+        internal BookMetadataRow? ReadBookMetadata(int bookId, BookMetadataLists lists)
         {
             using var conn = Open();
-
-            string descriptionColumn = ColumnExists(conn, "book", "heDesc") ? "b.heDesc" : "NULL";
-            string collectiveTitleColumn = ColumnExists(conn, "book", "collectiveTitleHe") ? "b.collectiveTitleHe" : "NULL";
+            var schema = SchemaOf(conn);
 
             BookMetadataRow? metadata = null;
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = SeforimDbSqlStrings.GetBookMetadata(descriptionColumn, collectiveTitleColumn);
+                cmd.CommandText = SeforimDbSqlStrings.GetBookMetadata(schema.BookHasHeDesc, schema.BookHasCollectiveTitleHe);
                 cmd.Parameters.AddWithValue("@bookId", bookId);
                 using var r = cmd.ExecuteReader();
                 if (r.Read())
@@ -1813,22 +1738,21 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             if (metadata == null) return null;
 
-            if (TableExists(conn, "book_author") && TableExists(conn, "author"))
+            if ((lists & BookMetadataLists.Authors) != 0)
                 metadata.Authors = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataAuthors, bookId);
-            if (TableExists(conn, "book_pub_place") && TableExists(conn, "pub_place"))
+            if ((lists & BookMetadataLists.PublicationPlaces) != 0)
                 metadata.PublicationPlaces = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataPublicationPlaces, bookId);
-            if (TableExists(conn, "book_pub_date") && TableExists(conn, "pub_date"))
+            if ((lists & BookMetadataLists.PublicationDates) != 0)
                 metadata.PublicationDates = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataPublicationDates, bookId);
-            if (TableExists(conn, "book_topic") && TableExists(conn, "topic"))
+            if ((lists & BookMetadataLists.Topics) != 0)
                 metadata.Topics = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataTopics, bookId);
 
-            // The licence lives in a different place in each library schema.
-            if (TableExists(conn, "book_version") && ColumnExists(conn, "book_version", "license"))
+            if ((lists & BookMetadataLists.LicensesFromVersions) != 0)
             {
                 metadata.Licenses = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataLicensesFromVersions, bookId);
                 metadata.EditionSources = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataEditionSourcesFromVersions, bookId);
             }
-            else if (TableExists(conn, "book_edition") && TableExists(conn, "license") && TableExists(conn, "edition"))
+            else if ((lists & BookMetadataLists.LicensesFromEditions) != 0)
             {
                 metadata.Licenses = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataLicensesFromEditions, bookId);
                 metadata.EditionSources = ReadBookTextList(conn, SeforimDbSqlStrings.GetBookMetadataEditionSourcesFromEditions, bookId);
@@ -1864,17 +1788,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        /// <summary>
-        /// The library build number, for stamping a report. Empty on a library with no
-        /// schema_meta table — nothing depends on the number, so there is nothing to fail.
-        /// </summary>
-        public List<SchemaMetaValueRow> GetLibraryDbVersion()
+        /// <summary>The library build number rows (needs schema_meta; GetLibraryDbVersion checks).</summary>
+        internal List<SchemaMetaValueRow> ReadLibraryDbVersion()
         {
             var list = new List<SchemaMetaValueRow>();
             using var conn = Open();
-
-            if (!TableExists(conn, "schema_meta")) return list;
-
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetLibraryDbVersion;
             using var r = cmd.ExecuteReader();
@@ -1924,26 +1842,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Schema probes (tables and columns differ across seforim-DB schema versions) ──────
 
-        /// <summary>True if <paramref name="table"/> has a column named <paramref name="column"/>.</summary>
-        private static bool ColumnExists(SqliteConnection connection, string table, string column)
+        /// <summary>The probed shape of the open library (SeforimDbSchema caches it per file).</summary>
+        internal SeforimDbSchema ReadSchema()
         {
-            using var command = connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.TableInfo(table);
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                if (string.Equals(reader.GetString(1), column, StringComparison.Ordinal)) return true;
-            return false;
-        }
-
-        /// <summary>True if the database has a table named <paramref name="table"/>. Whole
-        /// tables, not just columns, differ across seforim-DB schema versions — link_anchor
-        /// only exists from SeforimLibrary schema v2 on.</summary>
-        private static bool TableExists(SqliteConnection connection, string table)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.TableExistsByAtName;
-            command.Parameters.AddWithValue("@t", table);
-            return command.ExecuteScalar() != null;
+            using var conn = Open();
+            return SchemaOf(conn);
         }
 
         /// <summary>True if the database has a table with this name (SeforimDbSchema's probe).</summary>

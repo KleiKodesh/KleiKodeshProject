@@ -42,7 +42,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <remarks>The connection is only handed through to the reader (SeforimDbQueries.ReadTreeOrderInputs).</remarks>
         public static Dictionary<int, int> Load(SqliteConnection connection)
         {
-            var (categories, books) = SeforimDbQueries.ReadTreeOrderInputs(connection);
+            var (categories, books) = SeforimDbQueries.ReadTreeOrderInputs(connection, SeforimDbSchema.ForDatabase(connection, connection.DataSource));
             return Compute(categories, books);
         }
 
@@ -54,7 +54,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static Dictionary<int, int> LoadMainWork(SqliteConnection connection)
         {
             var tiers = new Dictionary<int, int>();
-            foreach (var book in SeforimDbQueries.ReadTreeOrderBookInputs(connection))
+            foreach (var book in SeforimDbQueries.ReadTreeOrderBookInputs(connection, SeforimDbSchema.ForDatabase(connection, connection.DataSource)))
                 tiers[book.Id] = book.IsBaseBook ? 2 : book.IsDependent ? 0 : 1;
             return tiers;
         }

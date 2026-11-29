@@ -11,13 +11,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         // then every book is unprotected and has no banner. Protected/credited books are
         // few, so each table is read whole, once, with the catalog (and dropped with it when
         // the file changes - ForgetShapeIfFileChanged clears the catalog cache). The read
-        // (ReadBookProtectionTables) treats tables of another shape like missing ones.
+        // (SeforimDbSchema) treats tables of another shape like missing ones.
 
         /// <summary>Fills <see cref="BookRow.Protection"/> and <see cref="BookRow.PublisherBanner"/>
         /// on catalog rows. Leaves both null on a DB without the tables.</summary>
         private void AttachBookProtection(List<BookRow> books)
         {
-            var (levels, bannerRows) = ReadBookProtectionTables();
+            var schema = CurrentSchema();
+            var (levels, bannerRows) = ReadBookProtectionTables(schema.HasBookProtectionLevels, schema.HasBookBanners);
             var banners = new Dictionary<int, string>();
             foreach (var (bookId, title, text) in bannerRows)
                 banners[bookId] = ExpandBannerTitle(text, title);

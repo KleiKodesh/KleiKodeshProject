@@ -1073,8 +1073,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// collectiveTitleHe exist in only one library schema, so the caller passes NULL in
         /// their place where the column is missing.
         /// </summary>
-        public static string GetBookMetadata(string descriptionColumn, string collectiveTitleColumn) => $@"
-            SELECT b.title, b.heRef, b.heShortDesc, {descriptionColumn}, {collectiveTitleColumn},
+        public static string GetBookMetadata(bool hasHeDesc, bool hasCollectiveTitleHe) => $@"
+            SELECT b.title, b.heRef, b.heShortDesc, {(hasHeDesc ? "b.heDesc" : "NULL")}, {(hasCollectiveTitleHe ? "b.collectiveTitleHe" : "NULL")},
                    c.title, s.name
             FROM book b
             LEFT JOIN category c ON c.id = b.categoryId
@@ -1351,10 +1351,6 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>One table's existence, bound as $name (SeforimDbSchema's probe).</summary>
         internal const string TableExistsByDollarName =
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1";
-
-        /// <summary>One table's existence, bound as @t (the queries' own probe).</summary>
-        internal const string TableExistsByAtName =
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
 
         /// <summary>A table's columns. PRAGMA takes no parameters; <paramref name="table"/> is
         /// always one of our own literals, never caller input.</summary>

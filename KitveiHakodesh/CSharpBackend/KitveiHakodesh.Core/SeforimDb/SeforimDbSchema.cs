@@ -44,21 +44,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string DeclaredBaseColumnOtzaria = "baseProvenance";
         public const string DeclaredBaseColumnZayit = "isDeclaredBase";
 
-        private SeforimDbSchema(
-            bool hasSplitLineContent,
-            bool hasCompressedContent,
-            bool hasVersionLines,
-            bool hasLinkSuppressedSide,
-            string? declaredBaseColumn,
-            bool hasBookBaseText)
-        {
-            HasBookBaseText = hasBookBaseText;
-            HasSplitLineContent = hasSplitLineContent;
-            HasCompressedContent = hasCompressedContent;
-            HasVersionLines = hasVersionLines;
-            HasLinkSuppressedSide = hasLinkSuppressedSide;
-            DeclaredBaseColumn = declaredBaseColumn;
-        }
+        private SeforimDbSchema() { }
 
         /// <summary>
         /// The column this database uses for the declared-base flag (see
@@ -66,13 +52,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// older library. Queries test the flag through <see cref="DeclaredBaseExpr"/>, which
         /// reads 0 (nothing declared) then, so no statement names a missing column.
         /// </summary>
-        public string? DeclaredBaseColumn { get; }
+        public string? DeclaredBaseColumn { get; private init; }
 
         /// <summary>
         /// True when the library lists each book's base texts in <c>book_base_text(bookId,
         /// baseBookId)</c>. Decided by probing the table, never by which app built the file.
         /// </summary>
-        public bool HasBookBaseText { get; }
+        public bool HasBookBaseText { get; private init; }
 
         /// <summary>True when <c>link</c> carries a declared-base column (either name).</summary>
         public bool HasDeclaredBaseColumn => DeclaredBaseColumn != null;
@@ -90,7 +76,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// while `line` still carries the old column, and then the old queries are still the
         /// correct ones to run.
         /// </summary>
-        public bool HasSplitLineContent { get; }
+        public bool HasSplitLineContent { get; private init; }
 
         /// <summary>
         /// True when the database ships zstd dictionaries, meaning stored content is
@@ -98,14 +84,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <see cref="HasSplitLineContent"/>: the two travel together in today's releases,
         /// but nothing in the format ties them, and the codec copes with either alone.
         /// </summary>
-        public bool HasCompressedContent { get; }
+        public bool HasCompressedContent { get; private init; }
 
         /// <summary>
         /// True when the database has a `version_line` table, i.e. alternate editions of a
         /// book. Zayit databases have none, so every version-aware query must be guarded by
         /// this rather than assuming the table exists.
         /// </summary>
-        public bool HasVersionLines { get; }
+        public bool HasVersionLines { get; private init; }
 
         /// <summary>
         /// True when the database has a `link_suppressed_side` table (SeforimLibrary schema 3,
@@ -117,7 +103,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// only and no reader - Otzaria included - looks at it. Older databases (Zayit) store
         /// each direction as its own link row and have no such table.
         /// </summary>
-        public bool HasLinkSuppressedSide { get; }
+        public bool HasLinkSuppressedSide { get; private init; }
 
         /// <summary>
         /// The schema of the database behind <paramref name="connection"/>, probed once per
@@ -186,17 +172,95 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             bool hasLineContentTable = TableExists(connection, "line_content");
             bool lineStillHasContentColumn = ColumnExists(connection, "line", "content");
+            bool HasTables(params string[] tables)
+            {
+                foreach (string table in tables)
+                    if (!TableExists(connection, table)) return false;
+                return true;
+            }
+            bool HasColumns(string table, params string[] columns)
+            {
+                if (!TableExists(connection, table)) return false;
+                foreach (string column in columns)
+                    if (!ColumnExists(connection, table, column)) return false;
+                return true;
+            }
 
-            return new SeforimDbSchema(
-                hasSplitLineContent: hasLineContentTable && !lineStillHasContentColumn,
-                hasCompressedContent: TableExists(connection, "zstd_dict"),
-                hasVersionLines: TableExists(connection, "version_line"),
-                hasLinkSuppressedSide: TableExists(connection, "link_suppressed_side"),
-                declaredBaseColumn: ColumnExists(connection, "link", DeclaredBaseColumnOtzaria) ? DeclaredBaseColumnOtzaria
+            return new SeforimDbSchema
+            {
+                HasSplitLineContent = hasLineContentTable && !lineStillHasContentColumn,
+                HasCompressedContent = TableExists(connection, "zstd_dict"),
+                HasVersionLines = TableExists(connection, "version_line"),
+                HasLinkSuppressedSide = TableExists(connection, "link_suppressed_side"),
+                DeclaredBaseColumn = ColumnExists(connection, "link", DeclaredBaseColumnOtzaria) ? DeclaredBaseColumnOtzaria
                     : ColumnExists(connection, "link", DeclaredBaseColumnZayit) ? DeclaredBaseColumnZayit
                     : null,
-                hasBookBaseText: TableExists(connection, "book_base_text"));
+                HasBookBaseText = TableExists(connection, "book_base_text"),
+                CategoryHasOrderIndex = ColumnExists(connection, "category", "orderIndex"),
+                BookHasOrderIndex = ColumnExists(connection, "book", "orderIndex"),
+                BookHasIsBaseBook = ColumnExists(connection, "book", "isBaseBook"),
+                BookHasDependenceType = ColumnExists(connection, "book", "dependenceType"),
+                BookHasHeDesc = ColumnExists(connection, "book", "heDesc"),
+                BookHasCollectiveTitleHe = ColumnExists(connection, "book", "collectiveTitleHe"),
+                LineHasCharCount = ColumnExists(connection, "line", "charCount"),
+                LinkHasTargetLineIndex = ColumnExists(connection, "link", "targetLineIndex"),
+                HasLinkAnchorTable = TableExists(connection, "link_anchor"),
+                HasLineNoteTable = TableExists(connection, "line_note"),
+                HasBookVersionTables = HasTables("book_version", "version_line"),
+                HasSchemaMeta = TableExists(connection, "schema_meta"),
+                HasBookProtectionLevels = HasColumns("book_protection", "bookId", "level"),
+                HasBookBanners = HasColumns("book_banner", "bookId", "bannerId") && HasColumns("banner", "id", "text"),
+                HasBookAuthors = HasTables("book_author", "author"),
+                HasBookPublicationPlaces = HasTables("book_pub_place", "pub_place"),
+                HasBookPublicationDates = HasTables("book_pub_date", "pub_date"),
+                HasBookTopics = HasTables("book_topic", "topic"),
+                // The licence lives in a different place in each library schema.
+                LicenseSource = HasColumns("book_version", "license") ? SeforimDbLicenseSource.Versions
+                    : HasTables("book_edition", "license", "edition") ? SeforimDbLicenseSource.Editions
+                    : SeforimDbLicenseSource.None,
+            };
         }
+
+        // Optional columns and tables (each library schema has its own set), probed with the rest.
+
+        /// <summary><c>category.orderIndex</c> (sibling order) exists.</summary>
+        public bool CategoryHasOrderIndex { get; private init; }
+        /// <summary><c>book.orderIndex</c> exists.</summary>
+        public bool BookHasOrderIndex { get; private init; }
+        /// <summary><c>book.isBaseBook</c> exists.</summary>
+        public bool BookHasIsBaseBook { get; private init; }
+        /// <summary><c>book.dependenceType</c> exists.</summary>
+        public bool BookHasDependenceType { get; private init; }
+        /// <summary><c>book.heDesc</c> exists.</summary>
+        public bool BookHasHeDesc { get; private init; }
+        /// <summary><c>book.collectiveTitleHe</c> exists.</summary>
+        public bool BookHasCollectiveTitleHe { get; private init; }
+        /// <summary><c>line.charCount</c> exists.</summary>
+        public bool LineHasCharCount { get; private init; }
+        /// <summary><c>link.targetLineIndex</c> exists (Zayit: yes, Otzaria: no).</summary>
+        public bool LinkHasTargetLineIndex { get; private init; }
+        /// <summary><c>link_anchor</c> exists (SeforimLibrary schema v2+).</summary>
+        public bool HasLinkAnchorTable { get; private init; }
+        /// <summary><c>line_note</c> exists (Otzaria schema 7+).</summary>
+        public bool HasLineNoteTable { get; private init; }
+        /// <summary><c>book_version</c> and <c>version_line</c> both exist.</summary>
+        public bool HasBookVersionTables { get; private init; }
+        /// <summary><c>schema_meta</c> exists.</summary>
+        public bool HasSchemaMeta { get; private init; }
+        /// <summary><c>book_protection(bookId, level)</c> exists with those columns (schema 7+).</summary>
+        public bool HasBookProtectionLevels { get; private init; }
+        /// <summary><c>book_banner(bookId, bannerId)</c> and <c>banner(id, text)</c> exist with those columns.</summary>
+        public bool HasBookBanners { get; private init; }
+        /// <summary><c>book_author</c> + <c>author</c> exist.</summary>
+        public bool HasBookAuthors { get; private init; }
+        /// <summary><c>book_pub_place</c> + <c>pub_place</c> exist.</summary>
+        public bool HasBookPublicationPlaces { get; private init; }
+        /// <summary><c>book_pub_date</c> + <c>pub_date</c> exist.</summary>
+        public bool HasBookPublicationDates { get; private init; }
+        /// <summary><c>book_topic</c> + <c>topic</c> exist.</summary>
+        public bool HasBookTopics { get; private init; }
+        /// <summary>Where this schema keeps a book's licence and edition sources.</summary>
+        public SeforimDbLicenseSource LicenseSource { get; private init; }
 
         /// <summary>Forgets every cached probe. For tests, and for a database swapped at runtime.</summary>
         public static void ClearCache() => SchemasByDatabasePath.Clear();
@@ -209,5 +273,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// The table name is always one of our own literals, never caller input.</summary>
         public static bool ColumnExists(DbConnection connection, string tableName, string columnName)
             => SeforimDbQueries.ReadColumnExists(connection, tableName, columnName);
+    }
+
+    /// <summary>Where a library schema keeps book licences (<see cref="SeforimDbSchema.LicenseSource"/>).</summary>
+    public enum SeforimDbLicenseSource
+    {
+        None,
+        /// <summary><c>book_version.license</c>.</summary>
+        Versions,
+        /// <summary><c>book_edition</c> + <c>license</c> + <c>edition</c>.</summary>
+        Editions,
     }
 }

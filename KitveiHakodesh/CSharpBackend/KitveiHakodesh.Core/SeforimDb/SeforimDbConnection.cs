@@ -102,12 +102,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 bool firstOpen = _shapeFileStamp == default;
                 _shapeFileStamp = stamp;
                 if (firstOpen) return;
-                _bookHasDependenceType = null;
-                _lineHasCharCount = null;
-                _linkHasTargetLineIndex = null;
-                _hasLinkAnchorTable = null;
-                _hasLineNoteTable = null;
-                _hasBookVersionTables = null;
+                _schemaFacts = null;
             }
             ClearCatalogCache();
         }
@@ -137,10 +132,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             => SeforimDbLineContentCodec.Create(connection);
 
         /// <summary>The probed shape of this database (harness use).</summary>
-        internal SeforimDbSchema ProbeSchemaForTests()
-        {
-            using var conn = Open();
-            return SchemaOf(conn);
-        }
+        internal SeforimDbSchema ProbeSchemaForTests() => ReadSchema();
     }
 }

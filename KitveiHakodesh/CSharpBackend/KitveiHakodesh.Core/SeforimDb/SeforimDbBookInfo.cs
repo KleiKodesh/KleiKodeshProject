@@ -7,7 +7,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// has them). Null for a book the library does not have.</summary>
         public BookInfo? GetBookById(int id)
         {
-            var data = ReadBookInfo(id);
+            var schema = CurrentSchema();
+            var data = ReadBookInfo(id, schema.HasBookProtectionLevels, schema.HasBookBanners);
             if (data == null) return null;
 
             var book = data.Info;

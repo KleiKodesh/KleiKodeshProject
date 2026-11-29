@@ -57,6 +57,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Each group's book limits (the panel's multi-book copy check reads them).</summary>
         private void AttachProtection(List<CommentaryListGroup> groups)
         {
+            if (groups.Count == 0 || !CurrentSchema().HasBookProtectionLevels) return;
             var levels = ReadBookProtectionLevels(groups.Select(g => g.BookId).ToList());
             foreach (var group in groups)
                 if (levels.TryGetValue(group.BookId, out int level) && level > 0)
