@@ -3,7 +3,7 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import type { PdfScroller } from './usePdfScroller'
-import type { PdfSideMode } from './PdfReaderSideModes.vue'
+import type { PdfSideMode } from './pdfSideModes'
 import type { PdfFindOptionsModel } from './PdfFindOptions.vue'
 
 /**

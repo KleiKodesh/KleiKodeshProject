@@ -23,7 +23,6 @@ import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
-import SidePanel from '@/components/SidePanel.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, disposeLocalFileHost, openUrlInSystemBrowser, printPdfFile, restoreLocalFile } from '@/webview-host/bridge'
@@ -35,7 +34,8 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePdfPageEdits } from './usePdfPageEdits'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import PdfReaderToc from './PdfReaderToc.vue'
-import PdfReaderSideModes, { type PdfSideMode } from './PdfReaderSideModes.vue'
+import { PDF_SIDE_MODES, type PdfSideMode } from './pdfSideModes'
+import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import PdfReaderBookmarks from './PdfReaderBookmarks.vue'
 import PdfReaderComments from './PdfReaderComments.vue'
 import PdfReaderThumbnails from './PdfReaderThumbnails.vue'
@@ -718,16 +718,17 @@ function showSideMode(mode: PdfSideMode) {
       @pointermove="onSidePanelResizePointerMove"
       @pointerup="onSidePanelResizePointerUp"
     >
-    <SidePanel
+    <ReaderSideBar
       v-if="tocVisible"
+      v-model:mode="sideMode"
+      :modes="PDF_SIDE_MODES"
       :toggle-button-el="tocToggleButton"
       :is-overlay="sidePanelIsOverlay"
       class="pdf-reader-toc"
       :style="sidePanelIsOverlay ? undefined : sidePanelStyle"
+      @update:mode="onSideModeChosen"
       @close="tocVisible = false"
     >
-      <div class="pdf-side">
-        <PdfReaderSideModes v-model="sideMode" @update:model-value="onSideModeChosen" />
         <template v-if="sideMode === 'outline'">
           <PdfReaderToc v-if="hasOutline()" :outline="outline.nodes.value" :active-node-id="outline.activeNodeId.value" :edit="outlineEdit" @select="onOutlineSelect" />
           <div v-else class="pdf-side-empty">{{ $t('pdfReader.panel.noOutline') }}</div>
@@ -770,8 +771,7 @@ function showSideMode(mode: PdfSideMode) {
           :edits="pageEdits"
           @select="onThumbnailSelect"
         />
-      </div>
-    </SidePanel>
+    </ReaderSideBar>
     <div v-if="tocVisible && !sidePanelIsOverlay" class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
       <PdfEditToolbar v-if="editBarVisible" :editing="editing" @close="toggleEditBar" />
@@ -897,13 +897,6 @@ function showSideMode(mode: PdfSideMode) {
 }
 .pdf-reader-toc {
   min-width: 0;
-}
-.pdf-side {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  min-width: 170px;
 }
 .pdf-side-empty {
   padding: 10px;
