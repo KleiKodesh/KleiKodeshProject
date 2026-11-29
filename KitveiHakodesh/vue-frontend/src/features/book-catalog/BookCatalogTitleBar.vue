@@ -155,5 +155,13 @@ const VIEW_LABELS = {
   width: 20px;
   height: 20px;
   padding: 0;
+  /* The PDF TOC's add button look (PdfReaderToc .outline-add): soft corners, and a
+     hover darker than the pill's own hover-colored fill so it still shows on it. */
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.pill-btn:hover {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  color: var(--text-primary);
 }
 </style>
