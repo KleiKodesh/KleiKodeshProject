@@ -8,7 +8,7 @@ import { findHomeDailyLearningBookIds, resolveHomeDailyLearningTarget, type Home
 import type { HomeDailyLearningItem } from './homeDailyLearningTypes'
 import type { HomeSuggestionCard } from './homeSuggestionCard'
 import { bookResumePath } from './homeResumePath'
-import { bookCategoryPath } from '@/stores/bookSummaries'
+import { bookCategoryPath, bookTitle } from '@/stores/bookSummaries'
 import type { Tab } from '@/stores/tabStore'
 
 const DROPDOWN_ONLY_KEYS = new Set<HomeDailyLearningItem['key']>([
@@ -214,8 +214,10 @@ function useDailyLearningState() {
     resolvedItems.value.filter((item) => !DROPDOWN_ONLY_KEYS.has(item.key)).map((item) => ({
       key: `daily:${item.key}`,
       // Shown exactly like a history card: no cycle label, just book + path.
-      title: item.resolved.bookTitle,
-      path: bookResumePath(bookCategoryPath(item.resolved.bookId), item.resolved.bookTitle, item.location),
+      // Read live from the summary cache (not the title copied at resolve time), so a
+      // title that was not fetched yet then still fills in.
+      title: bookTitle(item.resolved.bookId),
+      path: bookResumePath(bookCategoryPath(item.resolved.bookId), bookTitle(item.resolved.bookId), item.location),
       icon: icon.icon24,
       color: icon.color,
       open: (openInNewTab) => open(item, openInNewTab),

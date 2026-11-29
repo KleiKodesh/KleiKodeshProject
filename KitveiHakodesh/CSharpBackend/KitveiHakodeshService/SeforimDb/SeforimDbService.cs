@@ -239,8 +239,10 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<int> FilterBooksBySelection(List<int> bookIds, List<BookSelectionRule> rules) =>
         Run(() => _queries.FilterBooksBySelection(bookIds, rules), bookIds, "filterBooksBySelection");
 
+    // Throws instead of answering empty: the page holds a missing row as "not in the library"
+    // for good, so a passing failure (DB not open yet) would blank those titles forever.
     public List<BookSummaryRow> GetBookSummaries(List<int> bookIds) =>
-        Run(() => _queries.GetBookSummaries(bookIds), new List<BookSummaryRow>(), "getBookSummaries");
+        HasDb ? _queries.GetBookSummaries(bookIds) : throw new InvalidOperationException("seforim DB not available");
 
     public List<CatalogBookRow> FindCatalogBooks(string query, int limit) =>
         Run(() => _queries.FindCatalogBooks(query, limit), new List<CatalogBookRow>(), "findCatalogBooks");
