@@ -376,8 +376,10 @@ function toggleItem(item: CommentaryVisibilityItem) {
 
 .panel-search {
   flex-shrink: 0;
-  border-top: 1px solid var(--border-color);
-  padding: 5px 6px 6px;
+  /* On top, like the app's search bar (TopSearchBar compact); not that component because
+     the token pills wrap the box onto more lines. */
+  order: -1;
+  padding: 6px 8px;
   box-sizing: border-box;
   background: var(--tree-bg, var(--bg-secondary));
 }
@@ -387,15 +389,16 @@ function toggleItem(item: CommentaryVisibilityItem) {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: var(--input-bg);
-  border: 1px solid var(--border-color);
+  padding: 3px 8px;
+  /* TopSearchBar's look: button-hover fill, no outline. */
+  border-radius: 8px;
+  background: var(--hover-bg);
+  border: 1px solid transparent;
   min-height: 26px;
+  box-sizing: border-box;
+  font-size: 12px;
   cursor: text;
 }
-
-.search-inner:focus-within { border-color: var(--accent-color); }
 
 .token-pill {
   display: inline-flex;

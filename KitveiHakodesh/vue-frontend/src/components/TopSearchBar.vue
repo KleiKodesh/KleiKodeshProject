@@ -4,11 +4,12 @@
 // in here carries a margin, so one value keeps the contents evenly spaced however
 // many controls a page slots in. Pages with a control at each end want it tighter
 // than the default.
-withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
+// `compact`: the side panels' size (book view / FastDocView / PDF TOC, PDF search tab) - same look, smaller.
+withDefaults(defineProps<{ gap?: string; compact?: boolean }>(), { gap: '6px', compact: false })
 </script>
 
 <template>
-  <div class="top-search-bar">
+  <div class="top-search-bar" :class="{ compact }">
     <div class="search-inner" :style="{ gap }">
       <div v-if="$slots.left" class="slot-left"><slot name="left" /></div>
       <slot />
@@ -54,6 +55,11 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
    `flex: 1` and its text direction. */
 .search-inner :slotted(input) {
   font-size: var(--page-search-font, 13px);
+}
+.compact {
+  --page-bar-padding: 6px 8px;
+  --page-search-height: 26px;
+  --page-search-font: 12px;
 }
 .slot-left {
   display: flex;

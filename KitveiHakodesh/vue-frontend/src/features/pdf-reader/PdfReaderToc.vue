@@ -277,7 +277,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <TocTreeLayout v-model:query="query" class="pdf-toc-layout" :data-ctrlb-enabled="editable && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+  <TocTreeLayout v-model:query="query" :data-ctrlb-enabled="editable && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
     <TocTreeSection
       ref="sectionRef"
       class="pdf-reader-toc-section"
@@ -343,7 +343,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     <template v-if="editable" #actions>
       <button
         type="button"
-        class="outline-add"
+        class="pill-btn"
         :title="$t('pdfReader.outline.add')"
         :aria-label="$t('pdfReader.outline.add')"
         @click="addEntry()"
@@ -361,22 +361,6 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </template>
 
 <style scoped>
-/* On top, like the search tab's box, with no separator line. */
-.pdf-toc-layout :deep(.toc-search) {
-  order: -1;
-  padding: 6px 8px;
-  border-top: none;
-  background: none;
-}
-/* The search pill: the catalog bar's look (TopSearchBar .search-inner): button-hover fill, no outline. */
-.pdf-toc-layout :deep(.search-inner) {
-  height: 26px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  background: var(--hover-bg);
-  border-color: transparent;
-  border-radius: 8px;
-}
 .pdf-reader-toc-section {
   flex: 1;
   min-height: 0;
@@ -430,28 +414,6 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   padding: 0 4px;
   line-height: calc(var(--rh, 28px) - 6px);
   outline: none;
-}
-.outline-add {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* The catalog bar's in-pill button (BookCatalogTitleBar .pill-btn): 20px, fits the 26px pill. */
-  width: 20px;
-  height: 20px;
-  margin-inline-start: 4px;
-  margin-inline-end: -4px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-/* Darker than the pill's own hover-colored fill, so the hover still shows on it. */
-.outline-add:hover {
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-  color: var(--text-primary);
 }
 .outline-drop-line {
   position: fixed;

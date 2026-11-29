@@ -148,20 +148,5 @@ const VIEW_LABELS = {
   height: 14px;
   color: var(--text-secondary);
 }
-/* The pill's buttons take its scale, not the title bar's — the same 20px the
-   full-text-search bar gives its own in-pill buttons, both sitting in a 30px
-   pill. No margins: the bar's gap is the only thing that positions them. */
-.pill-btn {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  /* The PDF TOC's add button look (PdfReaderToc .outline-add): soft corners, and a
-     hover darker than the pill's own hover-colored fill so it still shows on it. */
-  border-radius: 6px;
-  color: var(--text-secondary);
-}
-.pill-btn:hover {
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-  color: var(--text-primary);
-}
+/* .pill-btn (the in-pill button look) is global: main.css. */
 </style>

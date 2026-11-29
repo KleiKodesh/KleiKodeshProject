@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
+import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import type { PdfSearchHit, PdfSearchSnippet } from './usePdfSearchResults'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
@@ -96,7 +97,7 @@ watch(currentKey, (key) => {
 
 <template>
   <div class="pdf-search-results">
-    <div class="search-box">
+    <TopSearchBar compact>
       <input
         type="search"
         class="search-field"
@@ -108,7 +109,7 @@ watch(currentKey, (key) => {
         @keydown="onBoxKeydown"
         @keydown.esc.stop
       />
-    </div>
+    </TopSearchBar>
     <div v-if="!hasQuery" class="empty">{{ $t('pdfReader.panel.searchHint') }}</div>
     <template v-else>
       <div class="summary" aria-live="polite">
@@ -150,22 +151,10 @@ watch(currentKey, (key) => {
   flex: 1;
   min-height: 0;
 }
-.search-box {
-  flex-shrink: 0;
-  padding: 6px 8px;
-}
 .search-field {
-  width: 100%;
-  box-sizing: border-box;
-  height: 26px;
-  padding: 0 8px;
-  font-size: 12px;
-  color: var(--text-primary);
-  /* The catalog search bar's look (TopSearchBar .search-inner): button-hover fill, no outline. */
-  background: var(--hover-bg);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  outline: none;
+  flex: 1;
+  width: 0;
+  min-width: 0;
   user-select: text;
 }
 .empty {
