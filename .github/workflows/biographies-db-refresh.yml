@@ -3,7 +3,10 @@
 # Weekly, or by hand: when the latest release's tag differs from the one recorded in the DB
 # (meta.release), downloads its biographies-app.json.gz, rebuilds the DB with
 # build_biographies_db.py, refreshes NOTICE / CREDITS.md / LICENSE beside it and commits to master.
-# Nothing happens when the tag is the same. The data reaches users with the next app release.
+# It also publishes the DB, gzipped, on our own release tagged "biographies-db" (marked not-latest,
+# so the app's update check, which reads /releases/latest, never sees it), titled with the data's
+# release: installed apps download it in their weekly update pass (Core BiographiesDbUpdater), so
+# new data reaches users without waiting for an app release. Nothing happens when both are current.
 
 name: Biographies DB refresh
 
@@ -26,6 +29,7 @@ concurrency:
 
 env:
   DATA_REPO: abaye123/toldot-gedolei-yisrael
+  APP_RELEASE: biographies-db
   BIO_DIR: KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Biographies
   PYTHONIOENCODING: utf-8
 
@@ -52,10 +56,17 @@ jobs:
           echo "Latest release: $latest; in the DB: ${current:-<none>}"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
           if [ "$latest" = "$current" ] && [ "${{ inputs.force }}" != "true" ]; then
-            echo "Up to date; nothing to do."
+            echo "The DB is up to date."
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          published=$(gh release view "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" --json name --jq .name 2>/dev/null || true)
+          echo "Published for the apps: ${published:-<nothing>}"
+          if [ "$published" = "$latest" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Download the release and its license files
@@ -106,3 +117,24 @@ jobs:
           User-facing-he: שופר - ביוגרפיות: הביוגרפיות עודכנו למהדורה האחרונה של תולדות גדולי ישראל.
           EOF
           git push origin HEAD:master
+
+      # Runs after the commit (or with the DB as committed, when only publishing was behind).
+      - name: Publish for the apps' update check
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.latest }}
+        run: |
+          release=$(python -I -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(\"select value from meta where key='release'\").fetchone()[0])" "$BIO_DIR/Biographies.db")
+          if [ "$release" != "$TAG" ]; then
+            echo "::error::The DB holds $release, not $TAG; not publishing."
+            exit 1
+          fi
+          gzip -9 -n -c "$BIO_DIR/Biographies.db" > "$RUNNER_TEMP/Biographies.db.gz"
+          notes="Biographies.db for Kitvei Hakodesh, built from Toldot Gedolei Yisrael $TAG (https://github.com/$DATA_REPO) by abaye. AGPL-3.0 with an attribution term: \"הביוגרפיות נערכו ע\"י abaye\" - see NOTICE and CREDITS.md in KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Biographies. Not an app release."
+          if ! gh release view "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" --target master --latest=false --title "$TAG" --notes "$notes"
+          fi
+          gh release upload "$APP_RELEASE" "$RUNNER_TEMP/Biographies.db.gz" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$APP_RELEASE" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" --latest=false
+          echo "Published $TAG ($(wc -c < "$RUNNER_TEMP/Biographies.db.gz") bytes) on $APP_RELEASE"

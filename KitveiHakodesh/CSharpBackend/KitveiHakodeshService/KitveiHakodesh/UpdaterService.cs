@@ -20,7 +20,8 @@ namespace KitveiHakodeshService.KitveiHakodesh;
 /// not a timer: every start (and every few hours while running) compares it with now.
 /// Besides that, every app registration (registerOwner) checks at once.
 /// </summary>
-internal sealed class UpdaterService(Updater updater, ILogger<UpdaterService> logger) : BackgroundService
+internal sealed class UpdaterService(
+    Updater updater, KitveiHakodeshService.Biographies.BiographiesService biographies, ILogger<UpdaterService> logger) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromDays(7);
     private static readonly TimeSpan WakeInterval = TimeSpan.FromHours(6);
@@ -48,12 +49,41 @@ internal sealed class UpdaterService(Updater updater, ILogger<UpdaterService> lo
 
     private async Task RunPassAsync(CancellationToken ct)
     {
+        bool appChecked = await CheckAppAsync(ct);
+        bool dataChecked = await CheckBiographiesAsync(ct);
+        // Stamped only once every part that ran succeeded; a failed one retries at the next wake.
+        if (appChecked && dataChecked) WriteStamp();
+    }
+
+    /// <summary>
+    /// The biographies data (Biographies.db) between app releases, under the library-updates
+    /// switch (data, like the downloaded library). True when done or switched off.
+    /// </summary>
+    private async Task<bool> CheckBiographiesAsync(CancellationToken ct)
+    {
+        if (AppSettingsRegistry.GetTurnOffLibraryUpdates()) return true;
+        try
+        {
+            await biographies.UpdateAsync(ct);
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Biographies update failed");
+            return false;
+        }
+    }
+
+    /// <summary>The app's own update. False when it ran and failed (offline, GitHub down).</summary>
+    private async Task<bool> CheckAppAsync(CancellationToken ct)
+    {
         // The shared "turn off automatic updates" switch (the Word add-in and the settings page
         // write the same value). Not stamped: turning it back on checks at the next wake.
         if (AppSettingsRegistry.GetTurnOffUpdates())
         {
             logger.LogInformation("Update check skipped: automatic updates are turned off");
-            return;
+            return false;
         }
 
         try
@@ -64,14 +94,14 @@ internal sealed class UpdaterService(Updater updater, ILogger<UpdaterService> lo
             string? installer = await updater.FindOrDownloadNewerInstallerAsync(ct);
             if (installer is not null)
                 logger.LogInformation("Update ready to install: {Installer}", installer);
-            // Stamped only once the pass fully succeeded; a failed one retries at the next wake.
-            WriteStamp();
+            return true;
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { return false; }
         catch (Exception ex)
         {
             // Offline, GitHub down, a partial download: not stamped, so the next wake retries.
             logger.LogWarning(ex, "Update check failed");
+            return false;
         }
     }
 

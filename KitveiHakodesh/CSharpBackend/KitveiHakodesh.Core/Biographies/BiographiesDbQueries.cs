@@ -103,8 +103,69 @@ namespace KitveiHakodesh.Core.Biographies
             _databasePath = databasePath;
         }
 
-        /// <summary>Finds Biographies\Biographies.db in the output (Content of this project), or null.</summary>
-        public static string? Locate() => AppFileLocator.FindFile(Path.Combine("Biographies", "Biographies.db"));
+        /// <summary>The file these queries read.</summary>
+        public string DatabasePath => _databasePath;
+
+        /// <summary>The format this code reads (meta.format / meta.version, build_biographies_db.py).</summary>
+        public const string DbFormat = "biographies-db";
+        public const string DbVersion = "1";
+
+        private const string FormatSql = "SELECT key, value FROM meta WHERE key IN ('format', 'version', 'release')";
+
+        /// <summary>
+        /// The newest readable Biographies.db: the one shipped beside the app (Content of this
+        /// project) or one the update downloaded (<see cref="BiographiesDbUpdater"/>), whichever
+        /// carries the newer data release. Null when there is none.
+        /// </summary>
+        public static string? Locate()
+        {
+            string? best = null, bestRelease = null;
+            var candidates = new List<string>();
+            string? shipped = AppFileLocator.FindFile(Path.Combine("Biographies", "Biographies.db"));
+            if (shipped is not null) candidates.Add(shipped);
+            candidates.AddRange(BiographiesDbUpdater.DownloadedDatabases());
+            foreach (string path in candidates)
+            {
+                string? release = ReadRelease(path);
+                if (release is null) continue;
+                if (best is null || Updates.UpdateInstallers.CompareVersions(release, bestRelease) > 0)
+                    (best, bestRelease) = (path, release);
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// The data release (meta.release, e.g. "v0.3.1") of a Biographies.db this code can read;
+        /// null when the file is missing, unreadable or of another format.
+        /// The file is read with an unpooled connection and left closed, so it can be moved or
+        /// deleted right after: the updater renames a checked download and removes old ones.
+        /// </summary>
+        public static string? ReadRelease(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var builder = new SqliteConnectionStringBuilder
+                {
+                    DataSource = path,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                };
+                using var connection = new SqliteConnection(builder.ToString());
+                connection.Open();
+                var meta = new Dictionary<string, string>(StringComparer.Ordinal);
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = FormatSql;
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read()) meta[reader.GetString(0)] = reader.GetString(1);
+                }
+                return meta.GetValueOrDefault("format") == DbFormat && meta.GetValueOrDefault("version") == DbVersion
+                    ? meta.GetValueOrDefault("release") ?? ""
+                    : null;
+            }
+            catch (SqliteException) { return null; }
+        }
 
         public BiographiesInfo Info()
         {
