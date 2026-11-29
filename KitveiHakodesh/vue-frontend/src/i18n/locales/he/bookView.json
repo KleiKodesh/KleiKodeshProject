@@ -111,11 +111,7 @@
   "bookmarks": {
     "add": "צור סימניה",
     "addFailed": "לא ניתן להוסיף סימנייה",
-    "added": "נוספה סימנייה ב{title}",
-    "delete": "מחק סימניה",
-    "empty": "אין סימניות בספר זה",
-    "rename": "שנה שם סימניה",
-    "title": "סימניות"
+    "added": "נוספה סימנייה ב{title}"
   },
   "related": {
     "commentariesOf": "מפרשי {title}",

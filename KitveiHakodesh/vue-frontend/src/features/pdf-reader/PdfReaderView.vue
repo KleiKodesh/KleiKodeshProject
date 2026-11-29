@@ -35,7 +35,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import PdfReaderToc from './PdfReaderToc.vue'
 import { PDF_SIDE_MODES, type PdfSideMode } from './pdfSideModes'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
-import PdfReaderBookmarks from './PdfReaderBookmarks.vue'
+import SideBarBookmarks from '@/components/sideBar/SideBarBookmarks.vue'
 import PdfReaderComments from './PdfReaderComments.vue'
 import PdfReaderThumbnails from './PdfReaderThumbnails.vue'
 import PdfReaderSearchResults from './PdfReaderSearchResults.vue'
@@ -664,6 +664,7 @@ function onBookmarkNamed(name: string | null, keep: boolean) {
 }
 usePdfReaderShortcuts(root, container, pdf, {
   undoRedo: (redo) => {
+    // Deliberate page-host check: the global `document` here, not the host window's.
     const pdfJsHasKeys = editing.mode.value !== AnnotationEditorType.NONE && root.value?.ownerDocument === document
     if (pdfJsHasKeys) return false
     if (redo) editing.redo()
@@ -714,7 +715,6 @@ usePdfReaderShortcuts(root, container, pdf, {
 function cycle<V>(options: V[], current: V | null): V {
   return options[(options.indexOf(current as V) + 1) % options.length] as V
 }
-const bookmarksPanel = ref<InstanceType<typeof PdfReaderBookmarks> | null>(null)
 /** Open the side panel on a mode (Alt+1..4); the mode counts as the reader's choice. */
 function showSideMode(mode: PdfSideMode) {
   if (!pdf.pdfDocument.value) return
@@ -790,13 +790,10 @@ function showSideMode(mode: PdfSideMode) {
           <PdfReaderToc v-if="hasOutline()" :outline="outline.nodes.value" :active-node-id="outline.activeNodeId.value" :edit="outlineEdit" @select="onOutlineSelect" />
           <div v-else class="pdf-side-empty">{{ $t('pdfReader.panel.noOutline') }}</div>
         </template>
-        <PdfReaderBookmarks
+        <SideBarBookmarks
           v-else-if="sideMode === 'bookmarks'"
-          ref="bookmarksPanel"
           :owner="bookmarksOwner"
-          :page-number="pdf.pageNumber.value"
-          :read-location="readViewTop"
-          :label-of="pdf.pageLabel"
+          :empty-text="$t('pdfReader.panel.noBookmarks')"
           @select="onBookmarkSelect"
         />
         <PdfReaderComments

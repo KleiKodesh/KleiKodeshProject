@@ -8,7 +8,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
-import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
+import { matchesAllWords } from '@/components/sideBar/sideBarFilter'
+import { useInputDir } from '@/composables/useInputDir'
 import { getUserBookNotes, userNotesRevision, type UserNoteRow } from '@/webview-host/userSettingsDb'
 import { getLineIndexFromLineId, getTocPathsForLines } from '@/webview-host/seforimApi'
 
@@ -63,7 +64,7 @@ async function load() {
 watch([() => props.bookId, userNotesRevision], () => void load(), { immediate: true })
 
 const filter = ref('')
-const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+const filterDir = useInputDir(filter)
 /** The list's order (the sort button): position in the book (as the service returns them: line,
  *  then place in the line) - the default - or by date made. Remembered. */
 const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('bookView.notesTab.sort', 'position')
@@ -73,11 +74,7 @@ const sortOptions = computed(() => [
   { value: 'oldest' as const, label: t('components.sideBar.sortOldest') },
 ])
 const shown = computed(() => {
-  const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  const matching = !words.length ? notes.value : notes.value.filter((n) => {
-    const text = normalize(`${n.note} ${n.quote} ${locations.value.get(n.lineId) ?? ''}`)
-    return words.every((word) => text.includes(word))
-  })
+  const matching = notes.value.filter((n) => matchesAllWords(filter.value, n.note, n.quote, locations.value.get(n.lineId) ?? ''))
   if (sortOrder.value === 'position') return matching
   const sign = sortOrder.value === 'newest' ? -1 : 1
   return [...matching].sort((a, b) => sign * (a.createdAt - b.createdAt))
@@ -91,7 +88,7 @@ const shown = computed(() => {
         v-model="filter"
         type="search"
         class="filter-input"
-        :dir="filter ? 'auto' : undefined"
+        :dir="filterDir"
         :placeholder="$t('components.sideBar.searchNotes')"
         :aria-label="$t('components.sideBar.searchNotes')"
         @keydown.esc.stop="filter = ''"

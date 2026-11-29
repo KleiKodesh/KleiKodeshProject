@@ -284,7 +284,6 @@ const {
   deleteNote,
   activeBubbleNote,
   activeBubbleAnchorRect,
-  freshNoteId,
   openNoteBubble,
   closeNoteBubble,
   onHighlight,
@@ -880,7 +879,6 @@ defineExpose({ editNote, deleteNote: deleteNoteFromList, scrollerElement: () => 
       :anchor-rect="activeBubbleAnchorRect"
       :preview="noteBubbleHoverOpened"
       :backdrop-area="scrollerEl?.closest<HTMLElement>('.book-view') ?? null"
-      :fresh="freshNoteId === activeBubbleNote.id"
       :update-note="updateNote"
       :delete-note="deleteNote"
       @close="closeNoteBubble"

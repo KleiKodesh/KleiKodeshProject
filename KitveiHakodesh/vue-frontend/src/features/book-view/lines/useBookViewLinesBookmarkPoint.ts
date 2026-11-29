@@ -32,7 +32,7 @@ export type { BookViewLinesBookmarkPoint }
 function positionAtLetterCount(
   row: HTMLElement, letterCount: number, edge: 'start' | 'end',
 ): { node: Text; offset: number } | null {
-  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT)
   let remaining = letterCount
   let last: Text | null = null
   for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
@@ -67,13 +67,14 @@ function positionAtStrippedOffset(line: HTMLElement, offset: number): { node: Te
   return last ? { node: last, offset: last.textContent?.length ?? 0 } : null
 }
 
-function caretAt(x: number, y: number): { node: Node; offset: number } | null {
-  const withPosition = document as Document & {
+/** `doc`: the document the point is in (the row's - the window it is drawn in). */
+function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+  const withPosition = doc as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
   }
   const position = withPosition.caretPositionFromPoint?.(x, y)
   if (position) return { node: position.offsetNode, offset: position.offset }
-  const range = document.caretRangeFromPoint?.(x, y)
+  const range = doc.caretRangeFromPoint?.(x, y)
   return range ? { node: range.startContainer, offset: range.startOffset } : null
 }
 
@@ -116,7 +117,7 @@ export function useBookViewLinesBookmarkPoint(
     const rowRect = row.getBoundingClientRect()
     // The first text line showing below the top edge (or the search bar), probed mid-row.
     const y = Math.max(rowRect.top, scrollerRect.top + reserved + SCROLL_LANDING_GAP_PX) + 4
-    const caret = caretAt(rowRect.left + rowRect.width / 2, y)
+    const caret = caretAt(row.ownerDocument, rowRect.left + rowRect.width / 2, y)
     if (!caret || rowOf(caret.node, scrollerElement) !== row) return pointAt(0)
     // Back to the start of the word the caret landed in, so the point is a whole word.
     let wordStart = textBefore(row, caret.node, caret.offset).length

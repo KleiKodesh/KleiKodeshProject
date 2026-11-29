@@ -8,7 +8,8 @@ import { IconChevronDown12Regular, IconChevronUp12Regular } from '@iconify-prere
 import { useClampOverflow } from '@/components/sideBar/useClampOverflow'
 import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
-import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
+import { matchesAllWords } from '@/components/sideBar/sideBarFilter'
+import { useInputDir } from '@/composables/useInputDir'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import type { PdfComment } from './usePdfComments'
 
@@ -35,7 +36,7 @@ function toggleExpanded(c: PdfComment) {
   if (!next.delete(key)) next.add(key)
   expanded.value = next
 }
-const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+const filterDir = useInputDir(filter)
 /** The list's order (the sort button): position (page, then higher on it first) - the default - or
  *  by date (comments without one last). Remembered. */
 const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('pdfReader.commentsTab.sort', 'position')
@@ -45,11 +46,7 @@ const sortOptions = computed(() => [
   { value: 'oldest' as const, label: t('components.sideBar.sortOldest') },
 ])
 const shown = computed(() => {
-  const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  const matching = !words.length ? props.comments : props.comments.filter((c) => {
-    const text = normalize(`${c.text} ${c.author ?? ''}`)
-    return words.every((word) => text.includes(word))
-  })
+  const matching = props.comments.filter((c) => matchesAllWords(filter.value, c.text, c.author ?? ''))
   if (sortOrder.value === 'position') return [...matching].sort((a, b) => a.pageIndex - b.pageIndex || (b.rect[3] ?? 0) - (a.rect[3] ?? 0))
   const sign = sortOrder.value === 'newest' ? -1 : 1
   return [...matching].sort((a, b) => {
@@ -69,7 +66,7 @@ const rows = shown
         v-model="filter"
         type="search"
         class="filter-input"
-        :dir="filter ? 'auto' : undefined"
+        :dir="filterDir"
         :placeholder="$t('components.sideBar.searchNotes')"
         :aria-label="$t('components.sideBar.searchNotes')"
         @keydown.esc.stop="filter = ''"

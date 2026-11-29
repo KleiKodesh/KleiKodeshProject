@@ -4,6 +4,7 @@ import { useDebounceFn } from '@vueuse/core'
 import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
+import { useInputDir } from '@/composables/useInputDir'
 import type { ReaderSearchSnippet } from './readerSideBarTypes'
 
 /**
@@ -40,6 +41,7 @@ const emit = defineEmits<{ select: [index: number]; queryChange: [query: string]
 // pause first, as the bar), Enter / Shift+Enter go to the next / previous match.
 const draft = ref(props.query)
 watch(() => props.query, (q) => { if (q !== draft.value) draft.value = q })
+const draftDir = useInputDir(draft)
 const sendQuery = useDebounceFn((q: string) => emit('queryChange', q), 250)
 function onInput(e: Event) {
   draft.value = (e.target as HTMLInputElement).value
@@ -118,7 +120,7 @@ defineExpose({ focus })
         ref="box"
         type="search"
         class="search-field"
-        :dir="draft ? 'auto' : undefined"
+        :dir="draftDir"
         :value="draft"
         :placeholder="placeholder ?? $t('components.sideBar.searchPlaceholder')"
         :aria-label="placeholder ?? $t('components.sideBar.searchPlaceholder')"

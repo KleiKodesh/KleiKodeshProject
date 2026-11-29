@@ -77,12 +77,7 @@ export function useBookViewAnnotations(
 
   const activeBubbleNote = ref<Note | null>(null)
   const activeBubbleAnchorRect = ref<DOMRect | null>(null)
-  /** The note the toolbar's "add note" tool just dropped, while its editor is the first one open
-   *  on it: closed with no text, it is discarded (as the bookmark name bubble). */
-  const freshNoteId = ref<number | null>(null)
-
-  function openNoteBubble(note: Note, markerElement: HTMLElement, fresh = false) {
-    freshNoteId.value = fresh ? note.id : null
+  function openNoteBubble(note: Note, markerElement: HTMLElement) {
     activeBubbleNote.value = note
     activeBubbleAnchorRect.value = markerElement.getBoundingClientRect()
   }
@@ -221,9 +216,10 @@ export function useBookViewAnnotations(
     ).then(() => nextTick(restoreSelectionFromPinnedRows))
   }
 
-  /** A note on the selection, its editor opened. `fresh` (the toolbar's add-note tool): closed
-   *  with no text, the note is discarded. */
-  function onAddNote(fresh = false) {
+  /** A note on the selection, its editor opened (closed with no text, it is dropped, as every
+   *  empty note). `fromNoteTool` (the toolbar's add-note tool): the selection was only the note's
+   *  range - cleared and not put back. */
+  function onAddNote(fromNoteTool = false) {
     const selection = extractSelectionOnLine()
     if (!selection || selection.lines.length === 0) return
     const firstLine = selection.lines[0]!
@@ -231,17 +227,17 @@ export function useBookViewAnnotations(
     const quote = rawQuote.replace(/[\u0591-\u05C7]/g, '').trim()
     // The toolbar's tool: the selection was only the note's range - cleared now (read above), and
     // not put back after the save, so the selection menu does not come up over the editor.
-    if (fresh) hostWindow.getSelection()?.removeAllRanges()
+    if (fromNoteTool) hostWindow.getSelection()?.removeAllRanges()
     void createNote(firstLine.lineId, firstLine.startOffset, firstLine.endOffset, quote).then(
       (note) => {
         nextTick(() => {
-          if (!fresh) restoreSelectionFromPinnedRows()
+          if (!fromNoteTool) restoreSelectionFromPinnedRows()
           // The editor opens on the new note's marker, which shows once the line redraws (a frame or
           // so after the save) - so it is looked for over a few frames.
-          let framesLeft = fresh ? 10 : 1
+          let framesLeft = fromNoteTool ? 10 : 1
           const openWhenDrawn = () => {
             const markerElement = scrollerEl.value?.querySelector(`[data-note-id="${note.id}"]`) as HTMLElement | null
-            if (markerElement) return openNoteBubble(note, markerElement, fresh)
+            if (markerElement) return openNoteBubble(note, markerElement)
             if (--framesLeft > 0) return void hostWindow.requestAnimationFrame(openWhenDrawn)
           }
           openWhenDrawn()
@@ -265,7 +261,6 @@ export function useBookViewAnnotations(
   // ── Public API ──────────────────────────────────────────────────────────────
 
   return {
-    freshNoteId,
     // Highlights
     getHighlightsForLine,
     applyHighlight,

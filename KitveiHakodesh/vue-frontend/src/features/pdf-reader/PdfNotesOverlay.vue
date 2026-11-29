@@ -6,6 +6,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener, useTextareaAutosize } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useInputDir } from '@/composables/useInputDir'
 import type { PdfNotes } from './usePdfNotes'
 
 /**
@@ -23,8 +24,6 @@ const n = props.notes
 const hostWindow = useHostWindow()
 const { locale, t } = useI18n()
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
-/** The box's direction while empty: the app's language (Hebrew: right to left); typed text sets its own. */
-const uiDir = () => (locale.value.startsWith('he') ? 'rtl' : 'ltr')
 
 const ARROW = 7
 const MARGIN = 8
@@ -77,6 +76,7 @@ watch(cardNote, async () => {
 // ---- box ----
 const boxEl = ref<HTMLElement | null>(null)
 const { textarea: input, input: text } = useTextareaAutosize({ input: '' })
+const textDir = useInputDir(() => text.value ?? '')
 let boxLast: Place | null = null
 const BOX_WIDTH = 300
 const boxHeight = ref(90)
@@ -176,7 +176,7 @@ useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
         ref="input"
         v-model="text"
         class="note-textarea"
-        :dir="text ? 'auto' : uiDir()"
+        :dir="textDir"
         rows="2"
         :placeholder="$t('pdfReader.notes.placeholder')"
       />

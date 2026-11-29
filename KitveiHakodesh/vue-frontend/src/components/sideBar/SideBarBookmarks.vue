@@ -7,20 +7,19 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import { IconEdit16Regular, IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
 import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
-import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
+import { matchesAllWords } from './sideBarFilter'
+import { useInputDir } from '@/composables/useInputDir'
 import { loadBookBookmarks, loadedBookBookmarks, updateBookBookmarks, type BookBookmark } from '@/stores/bookBookmarks'
 
 /**
  * The readers' side bar bookmarks tab (PDF view, book view): the app's bookmarks store
  * (stores/bookBookmarks), keyed by `owner` (a book id, or `pdf:<path>`), so they last across
- * tabs and sessions. `add()` saves the viewer's `create()` (where the reader is now) and opens
- * the new row's name for typing; click jumps, pencil renames, bin deletes. On top: a search bar
- * that filters the list by name / TOC path, with the sort button (adding is the toolbar's).
+ * tabs and sessions. Click jumps, pencil (or double-click) renames, bin deletes. On top: a search
+ * bar that filters the list by name / TOC path, with the sort button. Bookmarks are added from
+ * the viewers' toolbars.
  */
 const props = defineProps<{
   owner: string | number
-  /** A bookmark for where the reader is now; null when there is nothing to mark yet. */
-  create: () => BookBookmark | null
   /** The text of an empty list. */
   emptyText: string
   /** Show each bookmark's place (its TOC path) even when it is its name too (the book view). */
@@ -33,7 +32,7 @@ watch(() => props.owner, (owner) => void loadBookBookmarks(owner).catch(() => {}
 const allBookmarks = computed(() => loadedBookBookmarks(props.owner) ?? [])
 /** The search box's text: the list shows the bookmarks whose name or TOC path holds it. */
 const filter = ref('')
-const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+const filterDir = useInputDir(filter)
 /** The list's order (the sort button): position (line / page, then place in it) - the default -
  *  or by date made (a bookmark's id is the time it was made). Remembered. */
 const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('sideBar.bookmarks.sort', 'position')
@@ -48,11 +47,7 @@ function byPosition(a: BookBookmark, b: BookBookmark) {
   return a.lineIndex - b.lineIndex || (a.letterOffset ?? 0) - (b.letterOffset ?? 0) || (b.pdfTop ?? 0) - (a.pdfTop ?? 0)
 }
 const bookmarks = computed(() => {
-  const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  const matching = !words.length ? allBookmarks.value : allBookmarks.value.filter((b) => {
-    const text = normalize(`${b.label} ${b.tocPath ?? ''}`)
-    return words.every((word) => text.includes(word))
-  })
+  const matching = allBookmarks.value.filter((b) => matchesAllWords(filter.value, b.label, b.tocPath ?? ''))
   if (sortOrder.value === 'position') return [...matching].sort(byPosition)
   const sign = sortOrder.value === 'newest' ? -1 : 1
   return [...matching].sort((a, b) => sign * (a.id - b.id))
@@ -63,16 +58,6 @@ function update(change: (stored: BookBookmark[]) => BookBookmark[]) {
     console.error('Saving bookmarks failed', error)
     return false
   })
-}
-
-/** Saves a bookmark (the given one - read by a caller before it opened the panel - else
- *  `create()`'s) and opens its name for typing. */
-async function add(ready?: BookBookmark | null) {
-  const bookmark = ready ?? props.create()
-  if (!bookmark) return
-  // The new row must be in the list to be named.
-  filter.value = ''
-  if (await update((stored) => [...stored, bookmark])) void startRename(bookmark, true)
 }
 
 const editingId = ref<number | null>(null)
@@ -91,13 +76,12 @@ function setRenameBox(el: unknown) {
     input.select()
   })
 }
-/** `fresh`: a bookmark just added - its name box starts empty, a placeholder asking for a name
- *  (left empty, it keeps its suggested name: the page / TOC path). */
-async function startRename(bookmark: BookBookmark, fresh = false) {
+/** Opens a bookmark's name for typing, starting from its name. */
+async function startRename(bookmark: BookBookmark) {
   editingId.value = bookmark.id
-  editingText.value = fresh ? '' : bookmark.label
+  editingText.value = bookmark.label
   focusRenameBox = true
-  // The row may be outside the scroller's window (a new bookmark at the end): land on it.
+  // The row may be outside the scroller's window: land on it.
   await nextTick()
   const index = bookmarks.value.findIndex((b) => b.id === bookmark.id)
   if (index >= 0 && scroller.value && !scroller.value.isRowFullyVisible(index)) void scroller.value.scrollToIndex(index, { align: 'end' })
@@ -113,8 +97,6 @@ function remove(bookmark: BookBookmark) {
   if (editingId.value === bookmark.id) editingId.value = null
   void update((stored) => stored.filter((b) => b.id !== bookmark.id))
 }
-
-defineExpose({ add })
 </script>
 
 <template>
@@ -124,7 +106,7 @@ defineExpose({ add })
         v-model="filter"
         type="search"
         class="filter-input"
-        :dir="filter ? 'auto' : undefined"
+        :dir="filterDir"
         :placeholder="$t('components.sideBar.searchBookmarks')"
         :aria-label="$t('components.sideBar.searchBookmarks')"
         @keydown.esc.stop="filter = ''"

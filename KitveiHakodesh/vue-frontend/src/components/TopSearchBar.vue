@@ -45,7 +45,7 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
      this the pill just took the height of its tallest child, which differs per page
      — a page with 20px icon buttons in its slots came out taller than one with only
      an input. Callers should not need to restate this. */
-  /* --page-search-height / --page-search-font: a compact host (the side panel) shrinks the bar. */
+  /* --page-search-height / --page-search-font: a host may set them to shrink the bar (none does now). */
   height: var(--page-search-height, 28px);
 }
 /* Also the bar's, not the page's: the field's type size is part of the control.

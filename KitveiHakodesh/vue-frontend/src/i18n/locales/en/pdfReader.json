@@ -208,9 +208,6 @@
     "search": "Search results",
     "searchHint": "Type a word to search the document; the results show here",
     "searchPlaceholder": "Search in the document",
-    "noResults": "No results found",
-    "resultCount": "{n} results",
-    "searching": "Searching...",
     "addBookmark": "Add a bookmark at the current place",
     "addBookmarkShort": "Add bookmark",
     "page": "Page {n}",
@@ -218,9 +215,7 @@
     "newBookmarkTitle": "New bookmark - {page}",
     "noComments": "No comments in this document",
     "noOutline": "This document has no table of contents",
-    "loading": "Loading...",
-    "rename": "Rename",
-    "delete": "Delete"
+    "loading": "Loading..."
   },
   "draft": {
     "title": "Unsaved changes found",

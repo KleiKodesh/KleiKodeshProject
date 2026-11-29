@@ -238,7 +238,8 @@ function goToBookmark(bookmark: BookBookmark) {
     bookmark.lineId, bookmark.lineIndex, bookmark.letterOffset ?? 0, bookmark.selectionLetterCount ?? 0)
 }
 
-/** The toolbar's "add note" tool: armed, the next click on a line drops a note (BookViewLinesContent). */
+/** The toolbar's "add note" tool: armed, selecting text within one line drops a note on it
+ *  (BookViewLinesContent onNoteDragEnd). */
 const noteToolArmed = ref(false)
 
 /** The side bar notes tab: lands the note's text and selects it. */
@@ -246,8 +247,8 @@ function goToNote(note: UserNoteRow) {
   void linesContentRef.value?.scrollToNoteRange(note.lineId, note.startOffset, note.endOffset)
 }
 
-/** The side bar bookmarks tab's new bookmark: the selection, or the top of the view (as the
- *  toolbar dropdown's). Null while the line there has no real id yet. */
+/** A new bookmark (createBookmark): the selection, or the top of the view. Null while the line
+ *  there has no real id yet. */
 function sideBookmarkForNow(): BookBookmark | null {
   const point = linesContentRef.value?.readBookmarkPoint() ?? null
   const line = lines.value.at(point?.lineIndex ?? currentScrollLineIndex.value)
@@ -260,9 +261,8 @@ function sideBookmarkForNow(): BookBookmark | null {
  * FIRST (anything opening moves focus off the selection). Then, as the PDF viewer's, the app's
  * dropdown (ContextMenu) opens under the toolbar's bookmark button - "New bookmark - <TOC path>",
  * a separator, the name box (BookmarkNameMenuRow): saved on Enter or with a name, dropped when
- * closed empty / Esc. The side panel is left as it is (its bookmarks tab has its own + button).
+ * closed empty / Esc. The side panel is left as it is.
  */
-const sideBookmarksRef = ref<InstanceType<typeof SideBarBookmarks> | null>(null)
 /** The bookmark the dropdown is naming (null: none). */
 const namingBookmark = ref<BookBookmark | null>(null)
 const bookmarkMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
@@ -336,9 +336,6 @@ const toolbarProps = computed(() => ({
   hebrewBooksEditions: hebrewBooksEditions.value,
   hebrewBooksTalmudPdfPath: hebrewBooksTalmudPdfPath.value,
   currentScrollLineIndex: currentScrollLineIndex.value,
-  lines: lines.value,
-  bookmarkLabelForLine,
-  readBookmarkPoint: () => linesContentRef.value?.readBookmarkPoint() ?? null,
   bottomCommentaryVisible: panels.bottom.visible.value,
   sideCommentaryVisible: sideCommentaryOpen.value || isDetached('side'),
   sideLeftCommentaryVisible: sideLeftCommentaryOpen.value || isDetached('side-left'),
@@ -799,9 +796,7 @@ function getSideEditionOutlineTarget(): string | undefined {
               />
               <SideBarBookmarks
                 v-else-if="mode === 'bookmarks' && bookId != null"
-                ref="sideBookmarksRef"
                 :owner="bookId"
-                :create="sideBookmarkForNow"
                 :empty-text="$t('components.sideBar.noBookmarks')"
                 always-show-place
                 @select="goToBookmark"
@@ -1023,9 +1018,7 @@ function getSideEditionOutlineTarget(): string | undefined {
               />
               <SideBarBookmarks
                 v-else-if="mode === 'bookmarks' && bookId != null"
-                ref="sideBookmarksRef"
                 :owner="bookId"
-                :create="sideBookmarkForNow"
                 :empty-text="$t('components.sideBar.noBookmarks')"
                 always-show-place
                 @select="goToBookmark"

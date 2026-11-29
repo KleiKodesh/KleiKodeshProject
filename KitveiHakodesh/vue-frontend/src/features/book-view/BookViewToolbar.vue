@@ -28,7 +28,6 @@ import {
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
-import type { BookViewLinesBookmarkPoint } from './lines/useBookViewLinesBookmarkPoint'
 import BookViewVersionsDropdown from './BookViewVersionsDropdown.vue'
 import BookViewHebrewBooksEditionsDropdown from './BookViewHebrewBooksEditionsDropdown.vue'
 import BookViewBookDetailsDialog from './BookViewBookDetailsDialog.vue'
@@ -47,7 +46,6 @@ import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionS
 import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import { COMMENTARY_SLOTS } from './bookViewTypes'
-import type { LinesTable } from './lines/linesTable'
 import type { BookVersionRow, HebrewBooksEdition } from '@/webview-host/queries.types'
 import { useI18n } from 'vue-i18n'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
@@ -80,11 +78,6 @@ const props = defineProps<{
   /** Otzaria's scanned tractate PDF on this computer (Talmud Bavli), or null. */
   hebrewBooksTalmudPdfPath: string | null
   currentScrollLineIndex: number
-  lines: LinesTable
-  /** The default name for a bookmark on a line - its TOC path. */
-  bookmarkLabelForLine?: (lineIndex: number) => string
-  /** Where a bookmark made now points - the lines pane reads the selection or top of view. */
-  readBookmarkPoint?: () => BookViewLinesBookmarkPoint | null
   bottomCommentaryVisible?: boolean
   sideCommentaryVisible?: boolean
   sideLeftCommentaryVisible?: boolean
@@ -93,7 +86,7 @@ const props = defineProps<{
   canUseSidePanel?: boolean
   /** Whether the read-aloud panel is open. */
   readAloudOpen?: boolean
-  /** The "add note" tool is armed: the next click on a line drops a note there. */
+  /** The "add note" tool is armed: selecting text within one line drops a note there. */
   noteToolArmed?: boolean
 }>()
 const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; navigateToNextSection: []; navigateToPreviousSection: []; goToStart: []; goToEnd: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
@@ -139,7 +132,7 @@ const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdo
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
 
 /** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
- *  opens the side panel's bookmarks tab on the new row (BookViewPage.createBookmark). */
+ *  opens the new-bookmark dropdown under this button (BookViewPage.createBookmark). */
 function createBookmark() {
   emit('addBookmark')
 }
@@ -553,7 +546,7 @@ defineExpose({ tocBtnRef, createBookmark })
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
     <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
-         top of the view (readBookmarkPoint) - the same as Ctrl+Shift+D. -->
+         top of the view - the same as Ctrl+Shift+D. -->
     <button
       data-book-bookmark-button
       v-bind="collapseAttrs('bookmark-add')"
@@ -564,8 +557,8 @@ defineExpose({ tocBtnRef, createBookmark })
     >
       <IconBookmarkAdd20Regular />
     </button>
-    <!-- Add a note: arms the tool (as the PDF reader's note mode); the next click on a line drops
-         a note on the sentence there and opens its editor. Esc or a second click disarms. -->
+    <!-- Add a note: arms the tool (as the PDF reader's note mode); selecting text within one
+         line drops a note on it and opens its editor. Esc or a second click disarms. -->
     <button
       v-bind="collapseAttrs('note-add')"
       :class="{ active: noteToolArmed }"

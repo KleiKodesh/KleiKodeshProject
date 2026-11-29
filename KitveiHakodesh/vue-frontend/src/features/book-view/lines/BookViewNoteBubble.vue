@@ -4,16 +4,19 @@ import ModalBackdrop from '@/components/ModalBackdrop.vue'
  * Editable note bubble, anchored to a note marker in the scroller.
  *
  * Positioning: the parent passes anchorRect (the marker's DOMRect relative to
- * the viewport). The bubble is Teleported to body and positioned with fixed
+ * the viewport). The bubble is Teleported to hostWindow.document.body and positioned with fixed
  * coordinates derived from anchorRect, flipped above the marker when too close
  * to the bottom. A small arrow points at the marker.
  *
  * Lifecycle:
  *   - Mounts and auto-focuses the text (cursor at the end).
  *   - The text area grows with its content (up to a cap, then scrolls).
- *   - Esc, Ctrl+Enter or the close button close the bubble.
- *   - Auto-saves (UPDATE_NOTE) on unmount — so closing the bubble for any
- *     reason (click-outside, scroll, navigation) persists the current text.
+ *   - Enter saves and closes; Shift+Enter is a new line; Esc cancels (closes
+ *     without saving what was typed).
+ *   - A click on the backdrop / outside closes it keeping the text: it is saved
+ *     (UPDATE_NOTE) on unmount.
+ *   - An empty note is always deleted when the bubble closes (a hover preview
+ *     never typed in is left alone).
  *   - Delete button calls deleteNote() and emits 'deleted' so the parent can
  *     remove the note from its composable before unmounting.
  */
@@ -21,7 +24,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useTextareaAutosize } from '@vueuse/core'
 import { IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
-import { useI18n } from 'vue-i18n'
+import { useInputDir } from '@/composables/useInputDir'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import type { Note } from './useBookViewNotes'
@@ -35,9 +38,6 @@ const props = defineProps<{
   preview?: boolean
   /** What the editing backdrop covers: the book view (not the whole app). */
   backdropArea?: HTMLElement | null
-  /** A note the "add note" tool just made: closed with no text (a click outside, Esc), it is
-   *  DELETED - as an emptied bookmark name bubble drops the bookmark. */
-  fresh?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -61,9 +61,7 @@ const placedAbove = ref(false)
 const arrowX = ref(0)
 
 const hostWindow = useHostWindow()
-/** The box's direction while empty: the app's language (Hebrew: right to left); typed text sets its own. */
-const { locale: uiLocale } = useI18n()
-const uiDir = () => (uiLocale.value.startsWith('he') ? 'rtl' : 'ltr')
+const noteDir = useInputDir(() => noteText.value ?? '')
 
 function computePosition() {
   const bubbleWidth = Math.min(MAX_WIDTH, hostWindow.innerWidth - MARGIN * 2)
@@ -205,7 +203,7 @@ async function onDelete() {
         ref="textareaRef"
         v-model="noteText"
         class="note-textarea"
-        :dir="noteText ? 'auto' : uiDir()"
+        :dir="noteDir"
         rows="2"
         :placeholder="$t('bookView.note.placeholder')"
       />

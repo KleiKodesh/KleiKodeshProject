@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useInputDir } from '@/composables/useInputDir'
 
 /**
  * A new bookmark's dropdown (one ContextMenu component row, under a toolbar's bookmark button - the
@@ -14,11 +15,11 @@ import { useI18n } from 'vue-i18n'
 const props = defineProps<{ title: string; done: (name: string | null, keep: boolean) => void }>()
 const emit = defineEmits<{ close: [] }>()
 
-/** The box's direction while empty: the app's language (Hebrew: right to left); typed text sets its own. */
+/** The row's direction: the app's language (Hebrew: right to left). */
 const { locale } = useI18n()
-const uiDir = () => (locale.value.startsWith('he') ? 'rtl' : 'ltr')
 
 const name = ref('')
+const nameDir = useInputDir(name)
 const input = ref<HTMLInputElement | null>(null)
 onMounted(() => void nextTick(() => input.value?.focus()))
 
@@ -44,7 +45,7 @@ onBeforeUnmount(() => finish('away'))
 </script>
 
 <template>
-  <div class="bookmark-new" :dir="uiDir()" @click.stop>
+  <div class="bookmark-new" :dir="locale.startsWith('he') ? 'rtl' : 'ltr'" @click.stop>
     <div class="title">{{ title }}</div>
     <div class="rule-h" />
     <div class="name-row">
@@ -52,7 +53,7 @@ onBeforeUnmount(() => finish('away'))
       ref="input"
       v-model="name"
       class="name-input"
-      :dir="name ? 'auto' : uiDir()"
+      :dir="nameDir"
       :placeholder="$t('components.sideBar.bookmarkNamePlaceholder')"
       :aria-label="$t('components.sideBar.bookmarkNamePlaceholder')"
       @keydown.enter.prevent.stop="onEnter"

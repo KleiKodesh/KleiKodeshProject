@@ -208,9 +208,6 @@
     "search": "\u05ea\u05d5\u05e6\u05d0\u05d5\u05ea \u05d7\u05d9\u05e4\u05d5\u05e9",
     "searchHint": "הקלידו מילה לחיפוש במסמך; התוצאות יופיעו כאן",
     "searchPlaceholder": "חיפוש במסמך",
-    "noResults": "\u05dc\u05d0 \u05e0\u05de\u05e6\u05d0\u05d5 \u05ea\u05d5\u05e6\u05d0\u05d5\u05ea",
-    "resultCount": "{n} \u05ea\u05d5\u05e6\u05d0\u05d5\u05ea",
-    "searching": "\u05de\u05d7\u05e4\u05e9...",
     "addBookmark": "\u05d4\u05d5\u05e1\u05e4\u05ea \u05e1\u05d9\u05de\u05e0\u05d9\u05d9\u05d4 \u05d1\u05de\u05e7\u05d5\u05dd \u05d4\u05e0\u05d5\u05db\u05d7\u05d9",
     "addBookmarkShort": "הוספת סימנייה",
     "page": "\u05e2\u05de\u05d5\u05d3 {n}",
@@ -218,9 +215,7 @@
     "newBookmarkTitle": "סימנייה חדשה - {page}",
     "noComments": "\u05d0\u05d9\u05df \u05d4\u05e2\u05e8\u05d5\u05ea \u05d1\u05de\u05e1\u05de\u05da \u05d6\u05d4",
     "noOutline": "\u05d0\u05d9\u05df \u05ea\u05d5\u05db\u05df \u05e2\u05e0\u05d9\u05d9\u05e0\u05d9\u05dd \u05d1\u05de\u05e1\u05de\u05da \u05d6\u05d4",
-    "loading": "\u05d8\u05d5\u05e2\u05df...",
-    "rename": "\u05e9\u05d9\u05e0\u05d5\u05d9 \u05e9\u05dd",
-    "delete": "\u05de\u05d7\u05d9\u05e7\u05d4"
+    "loading": "\u05d8\u05d5\u05e2\u05df..."
   },
   "draft": {
     "title": "\u05e0\u05de\u05e6\u05d0\u05d5 \u05e9\u05d9\u05e0\u05d5\u05d9\u05d9\u05dd \u05e9\u05dc\u05d0 \u05e0\u05e9\u05de\u05e8\u05d5",

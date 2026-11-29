@@ -59,7 +59,6 @@
     "delete": "Delete",
     "noBookmarks": "No bookmarks in this book yet",
     "searchBookmarks": "Search bookmarks",
-    "addBookmark": "Add a bookmark here",
     "bookmarkNamePlaceholder": "Type a name for the bookmark",
     "newBookmark": "New bookmark",
     "newBookmarkAt": "New bookmark - {place}",
