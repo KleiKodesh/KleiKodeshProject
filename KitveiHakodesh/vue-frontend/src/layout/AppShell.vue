@@ -4,7 +4,7 @@ import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
-import { provide } from 'vue'
+import { computed, provide } from 'vue'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -19,6 +19,9 @@ const pane = useAppShellPane()
 watchFullTextSearchIndexStatus()
 const bookViewStore = useBookViewStore()
 const settingsStore = useSettingsStore()
+const sidePanelShown = computed(
+  () => settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen,
+)
 
 
 
@@ -46,8 +49,8 @@ provide(PANE_NAVIGATION_KEY, {
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
-      <AppNavSidePanel v-if="settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen" />
-      <main class="app-shell-content">
+      <AppNavSidePanel v-if="sidePanelShown" />
+      <main class="app-shell-content" :class="{ 'app-shell-content--inset': sidePanelShown }">
         <AppPageView />
       </main>
     </div>
@@ -89,5 +92,14 @@ provide(PANE_NAVIGATION_KEY, {
      for a shell that is only part of the window. */
   container: app-shell / inline-size;
   background: var(--bg-primary);
+}
+/* With the side panel open the chrome wraps the content on two sides (title bar above,
+   rail + panel beside it), so the content reads as a sheet set into the frame, like
+   VS Code's editor: a hairline and a rounded corner where it meets the panel and the bar.
+   inline-start is the panel's side (the physical right in RTL). */
+.app-shell-content--inset {
+  border-start-start-radius: 8px;
+  border-top: 1px solid var(--border-color);
+  border-inline-start: 1px solid var(--border-color);
 }
 </style>
