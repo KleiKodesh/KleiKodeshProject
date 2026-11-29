@@ -116,7 +116,26 @@ public static class ToratEmetNames
     {
         var rest = SegmentsUnderInstallBooks(fullPath);
         if (rest == null || rest.Length == 0) return null;
-        return Data.Value.BookTitles.TryGetValue(string.Join("\\", rest), out var book) ? book.Title : null;
+        if (!Data.Value.BookTitles.TryGetValue(string.Join("\\", rest), out var book)) return null;
+        return IsInterleaveFile(rest[rest.Length - 1]) ? InterleaveTitle(book.Title, book.Forced) : book.Title;
+    }
+
+    /// <summary>A Torat Emet interleave ("combined view") file: name ends in "interleave" (+ an optional digit), e.g. z_Interleave2.txt.</summary>
+    internal static bool IsInterleaveFile(string fileName)
+    {
+        string name = System.IO.Path.GetFileNameWithoutExtension(fileName).TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return name.EndsWith("interleave", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The list name of an interleave file: its book title and its view name (ForcedBookName: "combined view", "with cantillation" ...),
+    /// so it never reads like the plain book of the same folder; the title alone when it already holds the view name.
+    /// </summary>
+    internal static string InterleaveTitle(string title, string forced)
+    {
+        string view = forced.Trim();
+        if (view.Length == 0 || title.IndexOf(view, StringComparison.Ordinal) >= 0) return title;
+        return title.Trim() + " - " + view;
     }
 
     /// <summary>The name to show for a folder or a file: the Hebrew name when there is one, else null.</summary>

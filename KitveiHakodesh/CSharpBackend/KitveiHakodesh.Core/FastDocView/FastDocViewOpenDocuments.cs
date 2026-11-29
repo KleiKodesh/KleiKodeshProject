@@ -75,7 +75,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                 HeadingCount = document.Headings.Count,
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
-                Title = (document as global::FastDocView.Markup.MarkupWindowedDocument)?.DocumentTitle,
+                Title = (document as global::FastDocView.IWordDocumentWithTitle)?.DocumentTitle,
                 Sections = SectionsOf(document),
             };
         });
