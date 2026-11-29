@@ -31,7 +31,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { onScopeDispose, ref, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { getLineIndexFromLineId, getWordLinkPreview, type WordLinkPreview } from '@/webview-host/seforimApi'
+import { getLinePosition, getWordLinkPreview, type WordLinkPreview } from '@/webview-host/seforimApi'
 import { hasActiveTextSelection } from '@/composables/useContextMenuLongPress'
 import {
   parseInlineRefLineId,
@@ -106,7 +106,7 @@ export function useWordLinkTooltip(
     if (el.hasAttribute('data-wl')) return parseWordLinkData(el.getAttribute('data-wl'))
     const lineId = parseInlineRefLineId(el.getAttribute('href'))
     if (lineId == null) return null
-    const row = (await getLineIndexFromLineId(lineId))[0]
+    const row = await getLinePosition(lineId)
     return row ? { bookId: row.bookId, lineIndex: row.lineIndex, lineId } : null
   }
 

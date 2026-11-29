@@ -11,7 +11,7 @@ import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { matchesAllWords } from '@/components/sideBar/sideBarFilter'
 import { useInputDir } from '@/composables/useInputDir'
 import { getUserBookNotes, userNotesRevision, type UserNoteRow } from '@/webview-host/userSettingsDb'
-import { getLineIndexFromLineId, getTocPathsForLines } from '@/webview-host/seforimApi'
+import { getLinePositions, getTocPathsForLines } from '@/webview-host/seforimApi'
 
 /**
  * The book view side bar's notes tab: every user note of this book (one call, in reading
@@ -53,12 +53,15 @@ async function load() {
   if (!lineIds.length) return
   const paths = await getTocPathsForLines(lineIds).catch(() => new Map<number, string>())
   const found = new Map(locations.value)
-  await Promise.all(lineIds.map(async (id) => {
+  // Lines outside any TOC entry are named by their number, all asked in one call.
+  const withoutPath = lineIds.filter((id) => !paths.get(id))
+  const positions = await getLinePositions(withoutPath).catch(() => new Map<number, { lineIndex: number }>())
+  for (const id of lineIds) {
     const path = paths.get(id)
-    if (path) { found.set(id, path); return }
-    const index = await getLineIndexFromLineId(id).then((r) => r[0]?.lineIndex, () => undefined)
-    if (index != null) found.set(id, t('components.sideBar.line', { n: index + 1 }))
-  }))
+    const index = positions.get(id)?.lineIndex
+    if (path) found.set(id, path)
+    else if (index != null) found.set(id, t('components.sideBar.line', { n: index + 1 }))
+  }
   if (token === loadToken) locations.value = found
 }
 watch([() => props.bookId, userNotesRevision], () => void load(), { immediate: true })

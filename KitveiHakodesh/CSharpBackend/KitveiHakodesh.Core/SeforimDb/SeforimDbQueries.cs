@@ -261,6 +261,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary><see cref="ForEachLineByIndexes"/> as rows; no particular order.</summary>
+        public List<LineRow> GetLinesByIndexes(int bookId, IReadOnlyList<int> lineIndexes, int versionId)
+        {
+            var list = new List<LineRow>(lineIndexes.Count);
+            if (lineIndexes.Count > 0)
+                ForEachLineByIndexes(bookId, lineIndexes, versionId, (id, lineIndex, content) =>
+                    list.Add(new LineRow { Id = id, LineIndex = lineIndex, Content = content }));
+            return list;
+        }
+
         public void ForEachLineByIndexes(int bookId, IReadOnlyList<int> lineIndexes, int versionId, Action<int, int, string> onLine)
         {
             const int Batch = 900;
@@ -1556,6 +1566,25 @@ namespace KitveiHakodesh.Core.SeforimDb
             using var r = cmd.ExecuteReader();
             while (r.Read())
                 list.Add(new LineIndexRow { LineIndex = r.IsDBNull(0) ? 0 : r.GetInt32(0), BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1) });
+            return list;
+        }
+
+        /// <summary>Book and lineIndex of each line id; an id with no line is absent. No particular order.</summary>
+        public List<LinePositionRow> GetLinePositions(List<int> lineIds)
+        {
+            var list = new List<LinePositionRow>(lineIds.Count);
+            if (lineIds.Count == 0) return list;
+            using var conn = Open();
+            foreach (var part in lineIds.Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetLinePositions(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add(new LinePositionRow { LineId = r.GetInt32(0), BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1), LineIndex = r.IsDBNull(2) ? 0 : r.GetInt32(2) });
+            }
             return list;
         }
 

@@ -47,6 +47,12 @@ export async function getLinesPaged(
   return (await seforimOp<{ rows: LineRow[] }>('getLinesPaged', { bookId, limit, offset: fromLineIndex, versionId })).rows
 }
 
+/** These line indexes of one book (no particular order); `versionId` reads through a version's overlay. */
+export async function getLinesByIndexes(bookId: number, lineIndexes: number[], versionId = 0): Promise<LineRow[]> {
+  if (!lineIndexes.length) return []
+  return (await seforimOp<{ rows: LineRow[] }>('getLinesByIndexes', { bookId, lineIndexes, versionId })).rows
+}
+
 /**
  * The in-book and commentary-panel search, whole, run by the service: every line inside the
  * (book, first lineIndex, last lineIndex) ranges that holds `query` as a substring — the
@@ -622,8 +628,16 @@ export async function getCatalogTree(path: string, includeBooks: boolean): Promi
   return (await seforimOp<{ tree?: CatalogTreeNode | null }>('getCatalogTree', { path, includeBooks })).tree ?? null
 }
 
-export async function getLineIndexFromLineId(lineId: number): Promise<{ lineIndex: number; bookId: number }[]> {
-  return (await seforimOp<{ rows: { lineIndex: number; bookId: number }[] }>('getLineIndexFromLineId', { lineId })).rows
+/** Where each line is (its book and lineIndex), in one call; an id with no line is absent. */
+export async function getLinePositions(lineIds: number[]): Promise<Map<number, { bookId: number; lineIndex: number }>> {
+  if (!lineIds.length) return new Map()
+  const { rows } = await seforimOp<{ rows: { lineId: number; bookId: number; lineIndex: number }[] }>('getLinePositions', { lineIds })
+  return new Map(rows.map((r) => [r.lineId, { bookId: r.bookId, lineIndex: r.lineIndex }]))
+}
+
+/** Where one line is; undefined when there is no such line. */
+export async function getLinePosition(lineId: number): Promise<{ bookId: number; lineIndex: number } | undefined> {
+  return (await getLinePositions([lineId])).get(lineId)
 }
 
 // ── Dictionary sources in the seforim DB (מצודת ציון, מלבי״ם, מנחם, ערוך) ──────
@@ -634,17 +648,6 @@ export async function getLineIndexFromLineId(lineId: number): Promise<{ lineInde
  */
 export async function findBooksByName(groups: Array<Array<{ title: string; section?: string }>>): Promise<number[]> {
   return (await seforimOp<{ bookIds: number[] }>('findBooksByName', { groups })).bookIds
-}
-
-export interface BookLine { id: number; bookId: number; lineIndex: number; content: string }
-
-/** Many lines by (bookId, lineIndex) in one call. Rows come in no particular order; a pair
- *  with no line has no row. Empty input = no call. */
-export async function getLinesByBookIndexes(
-  pairs: { bookId: number; lineIndex: number }[],
-): Promise<BookLine[]> {
-  if (pairs.length === 0) return []
-  return (await seforimOp<{ rows: BookLine[] }>('getLinesByBookIndexes', { pairs })).rows ?? []
 }
 
 // ── Error-report provenance ──────────────────────────────────────────────────

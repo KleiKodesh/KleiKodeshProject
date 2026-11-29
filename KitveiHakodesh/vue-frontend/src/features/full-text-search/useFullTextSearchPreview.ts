@@ -12,7 +12,7 @@
  * in the loaded lines.
  */
 import { reactive } from 'vue'
-import { getLineContents, getLineIndexFromLineId, getLineNotesForLines, getLinesPaged, getWordLinkAnchorsForLines } from '@/webview-host/seforimApi'
+import { getLineContents, getLinePosition, getLineNotesForLines, getLinesPaged, getWordLinkAnchorsForLines } from '@/webview-host/seforimApi'
 import { appendUnmarkedNotesMarker } from '@/features/book-view/lines/lineNotes'
 import type { LineNote } from '@/webview-host/queries.types'
 import type { WordLinkAnchor } from '@/webview-host/queries.types'
@@ -153,8 +153,7 @@ export function useFullTextSearchPreview() {
     })
     previews.set(result.lineId, st)
     try {
-      const idxRows = await getLineIndexFromLineId(sourceLineOf(result.lineId))
-      st.lineIndex = idxRows[0]?.lineIndex ?? -1
+      st.lineIndex = (await getLinePosition(sourceLineOf(result.lineId)))?.lineIndex ?? -1
       if (st.lineIndex >= 0) await seedWindow(st, result)
       if (!st.lines.length) {
         // Line not reachable through the line table (e.g. custom books) — fall

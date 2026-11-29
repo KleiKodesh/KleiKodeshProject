@@ -1161,10 +1161,11 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
-                case "getLineIndexFromLineId":
+                // Book and lineIndex of each line id, in one call.
+                case "getLinePositions":
                 {
-                    var a = MsgPack.De<LineIdArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineIndexResult { Rows = seforim.Queries.GetLineIndexFromLineId(a.LineId) }));
+                    var a = MsgPack.De<LineIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.LineIds ?? []) }));
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
@@ -1186,10 +1187,11 @@ public sealed class Dispatcher(
                 }
 
                 // Many lines by (bookId, lineIndex) in one call; rows in no particular order.
-                case "getLinesByBookIndexes":
+                // These line indexes of one book, through a version's overlay when versionId > 0.
+                case "getLinesByIndexes":
                 {
-                    var a = MsgPack.De<BookLineIndexPairsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new BookLinesResult { Rows = seforim.Queries.GetLinesByBookIndexes((a.Pairs ?? new()).ConvertAll(p => (p.BookId, p.LineIndex))) }));
+                    var a = MsgPack.De<LinesByIndexesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new LinesResult { Rows = seforim.Queries.GetLinesByIndexes(a.BookId, a.LineIndexes ?? [], a.VersionId) }));
                 }
 
                 // ── Error-report provenance ────────────────────────────────────

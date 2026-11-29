@@ -14,7 +14,7 @@
  *      nudge it into view.
  */
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
-import { getLineIndexFromLineId } from '@/webview-host/seforimApi'
+import { getLinePosition } from '@/webview-host/seforimApi'
 import type { LinesTable } from './linesTable'
 
 export { SCROLL_LANDING_GAP_PX, SEARCH_BAR_INSET_PX } from '@/composables/useWindowedRowLanding'
@@ -40,7 +40,7 @@ export function useBookViewLinesNavigation(
     const loaded = lines().indexOfId(lineId) ?? fallbackLineIndex
     if (loaded != null) return loaded
     try {
-      return (await getLineIndexFromLineId(lineId))[0]?.lineIndex
+      return (await getLinePosition(lineId))?.lineIndex
     } catch {
       return undefined
     }

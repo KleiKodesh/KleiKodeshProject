@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { filterBooksBySelection, getLineIndexFromLineId } from '@/webview-host/seforimApi'
+import { filterBooksBySelection, getLinePosition } from '@/webview-host/seforimApi'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
@@ -376,9 +376,9 @@ export function useFullTextSearchFilters(
       const tabIdAtClick = paneNavigation.openTargetTabId
 
       // A footnote hit (issue #13) opens its SOURCE line, where the viewer shows the note.
-      const rows = await getLineIndexFromLineId(sourceLineOf(result.lineId))
-      const lineIndex = rows[0]?.lineIndex
-      const bookId = rows[0]?.bookId
+      const position = await getLinePosition(sourceLineOf(result.lineId))
+      const lineIndex = position?.lineIndex
+      const bookId = position?.bookId
       // Nothing opens for a hit whose line cannot be found (a stale index entry).
       if (lineIndex == null || bookId == null) return
       const matchedTerms = matchedTermsOf(result)

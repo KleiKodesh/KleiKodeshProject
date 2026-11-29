@@ -573,6 +573,10 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class LineIndexRow { public int LineIndex { get; set; } public int BookId { get; set; } }
 
+    /// <summary>Where a line is: its book and lineIndex (GetLinePositions).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class LinePositionRow { public int LineId { get; set; } public int BookId { get; set; } public int LineIndex { get; set; } }
+
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class BookIdRow { public int Id { get; set; } }
 

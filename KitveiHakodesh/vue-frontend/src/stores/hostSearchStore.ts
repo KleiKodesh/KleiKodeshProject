@@ -4,7 +4,7 @@ import { until } from '@vueuse/core'
 import { dbReady, onWebviewEvent } from '@/webview-host/seforimDb'
 import { dailyLearningTab } from '@/features/home/useHomeDailyLearning'
 import { dateFromLocalKey, type DailyLearningCycle } from '@/utils/dailyLearningLink'
-import { getAllTocEntries, getBookSummaries, getLineIndexFromLineId, resolveCatalogBook } from '@/webview-host/seforimApi'
+import { getAllTocEntries, getBookSummaries, getLinePosition, resolveCatalogBook } from '@/webview-host/seforimApi'
 import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
 import type { ParsedBookLink } from '@/utils/appDeepLink'
 import { t } from '@/i18n'
@@ -28,7 +28,7 @@ import { t } from '@/i18n'
  *        index, lineId, mark, markText }
  *    Otzaria and kitveihakodeshapp (this app's own links, see @/utils/appDeepLink) both
  *    carry a positional line `index` used directly; Zayit carries a DB `lineId` we
- *    convert to a positional index via getLineIndexFromLineId. Branch on which of
+ *    convert to a positional index via getLinePosition. Branch on which of
  *    `index`/`lineId` is present, NOT on `scheme` — the two indexed schemes are
  *    handled identically and `scheme` is informational.
  *
@@ -116,7 +116,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
     let lineIndex = link.index
     if (link.lineId != null) {
       try {
-        const row = (await getLineIndexFromLineId(link.lineId))[0]
+        const row = await getLinePosition(link.lineId)
         // Trust the DB's book for the line over the one in the link.
         if (row) { lineIndex = row.lineIndex; bookId = row.bookId }
       } catch { /* open the book at its start */ }

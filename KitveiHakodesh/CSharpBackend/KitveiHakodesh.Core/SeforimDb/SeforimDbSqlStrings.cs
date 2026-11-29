@@ -939,6 +939,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string GetLineIndexFromLineId =
             "SELECT lineIndex, bookId FROM line WHERE id = @id LIMIT 1";
 
+        /// <summary>Book and lineIndex of each line id (GetLinePositions).</summary>
+        public static string GetLinePositions(int count) =>
+            $"SELECT id, bookId, lineIndex FROM line WHERE id IN ({InPlaceholders("p", count)})";
+
         // ── Dictionary sources living in the seforim DB (מצודת ציון, מלבי״ם, מנחם, ערוך) ──
 
         public const string GetBookIdByExactTitle = "SELECT id FROM book WHERE title = @title";

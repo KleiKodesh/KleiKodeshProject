@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ftsSnippetTexts, getLinesByBookIndexes, getLinesPaged, getTocPathsForLines } from '@/webview-host/seforimApi'
+import { ftsSnippetTexts, getLinesByIndexes, getTocPathsForLines } from '@/webview-host/seforimApi'
 import { plainTextOfRaw } from '@/features/full-text-search/fullTextSearchSnippets'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
 import { SNIPPET_SHORT_CHARS, plainTextOfHtml, snippetFromMarkedHtml } from '@/utils/searchSnippet'
@@ -59,9 +59,7 @@ export function useBookViewSearchResults(options: {
     const myGeneration = generation
     const versionId = options.activeVersionId() ?? 0
     try {
-      const rows = versionId
-        ? (await Promise.all(lineIndexes.map((lineIndex) => getLinesPaged(bookId, 1, lineIndex, versionId)))).flat()
-        : await getLinesByBookIndexes(lineIndexes.map((lineIndex) => ({ bookId, lineIndex })))
+      const rows = await getLinesByIndexes(bookId, lineIndexes, versionId)
       // Short lines (main text only: a version's line ids are not the library's) ask for their
       // neighbours, in the same batch as the full-text search page does.
       const shortIds = versionId ? [] : rows.filter((row) => plainTextOfRaw(row.content).length < SNIPPET_SHORT_CHARS).map((row) => row.id)

@@ -62,6 +62,15 @@ internal static class DailyLearningTocCheck
             if (places[0].BookId == 0 || places[0].LineIndex < 0) { failures++; Console.WriteLine("  FAIL: ברכות daf ה not found"); }
             if (places[1].BookId == 0 || places[1].LineIndex < 0) { failures++; Console.WriteLine("  FAIL: תהלים כג not found"); }
             if (places[3].BookId != 0) { failures++; Console.WriteLine("  FAIL: a missing book resolved"); }
+
+            // The batched line reads: lines by index, then their positions back by id.
+            int book = places[0].BookId, at = Math.Max(0, places[0].LineIndex);
+            var lines = queries.GetLinesByIndexes(book, [at, at + 1, at + 2], 0);
+            var positions = queries.GetLinePositions(lines.Select(l => l.Id).ToList());
+            bool sameBack = lines.Count == 3 && positions.Count == 3
+                && lines.All(l => positions.Any(p => p.LineId == l.Id && p.BookId == book && p.LineIndex == l.LineIndex));
+            Console.WriteLine($"  lines by index {lines.Count}, positions {positions.Count}: {(sameBack ? "ok" : "MISMATCH")}");
+            if (!sameBack) failures++;
         }
 
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} FAILURE(S)");

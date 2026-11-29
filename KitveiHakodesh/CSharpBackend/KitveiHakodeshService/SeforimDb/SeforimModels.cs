@@ -51,6 +51,9 @@ public sealed class BookVersionsArgs { public int BookId { get; set; } }
 public sealed class BookVersionsResult { public List<BookVersionRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class LinesByIndexesArgs { public int BookId { get; set; } public List<int>? LineIndexes { get; set; } public int VersionId { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LinesResult { public List<LineRow> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -280,15 +283,6 @@ public sealed class CategoryIdArgs { public int? CategoryId { get; set; } }
 public sealed class CategoryChainResult { public List<CategoryChainStep> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BookLineIndexPair { public int BookId { get; set; } public int LineIndex { get; set; } }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BookLineIndexPairsArgs { public List<BookLineIndexPair> Pairs { get; set; } = new(); }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BookLinesResult { public List<BookLineRow> Rows { get; set; } = new(); }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CategoryIdsArgs { public List<int> CategoryIds { get; set; } = new(); }
 
 /// <summary><c>getCategoryChains</c>: Chains[i] is CategoryIds[i]'s chain, root first.</summary>
@@ -341,7 +335,7 @@ public sealed class CommentaryListArgs
 public sealed class LineIdArgs { public int LineId { get; set; } }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineIndexResult { public List<LineIndexRow> Rows { get; set; } = new(); }
+public sealed class LinePositionsResult { public List<LinePositionRow> Rows { get; set; } = new(); }
 
 // ── Dictionary sources in the seforim DB ───────────────────────────────────────
 
