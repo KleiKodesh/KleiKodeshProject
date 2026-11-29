@@ -658,6 +658,27 @@ namespace KitveiHakodeshLib.LocalFile
             _servedFolderByHost.Clear();
         }
 
+        private readonly HashSet<string> _journalDoubtTold = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Tells the page when an unfinished save was undone, or could not be checked safely.</summary>
+        private void ReportJournalRecovery(string fullFile, PdfSaveRecoveryOutcome outcome)
+        {
+            if (outcome != PdfSaveRecoveryOutcome.RolledBack && outcome != PdfSaveRecoveryOutcome.Doubt) return;
+            // A journal left in doubt stays until the file's next save; telling about it on every open would nag.
+            if (outcome == PdfSaveRecoveryOutcome.Doubt && !_journalDoubtTold.Add(fullFile)) return;
+            _bridge.PushEvent(new { @event = "pdfSaveJournalRecovered", filePath = fullFile, undone = outcome == PdfSaveRecoveryOutcome.RolledBack });
+        }
+
+        /// <summary>App start: settles every journal of a save that was cut short (page is ready to show the notice).</summary>
+        public void RecoverUnfinishedSaves()
+        {
+            try
+            {
+                foreach (var r in PdfSaveJournal.RecoverAll()) ReportJournalRecovery(r.Key, r.Value);
+            }
+            catch { /* a journal problem never stops the app */ }
+        }
+
         private string RegisterFolder(string filePath)
         {
             string ext = Path.GetExtension(filePath);
@@ -669,6 +690,8 @@ namespace KitveiHakodeshLib.LocalFile
             // file), not by a folder mapping: the page can fetch() only hosts that existed when
             // its document loaded, and a mapping per folder is made at open time - later.
             string fullFile = FullPathOrNull(filePath);
+            // A save cut short by a power loss or a kill is settled before the file is served (PdfSaveJournal).
+            if (fullFile != null) ReportJournalRecovery(fullFile, PdfSaveJournal.Recover(fullFile));
             if (fullFile != null)
                 _openedFiles[fullFile] = _openedFiles.TryGetValue(fullFile, out int c) ? c + 1 : 1;
             return _files.Register(filePath);

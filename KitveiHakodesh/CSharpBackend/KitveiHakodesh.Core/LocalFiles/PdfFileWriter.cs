@@ -81,7 +81,7 @@ public static class PdfFileWriter
             File.Copy(fullSource, temp);
             if (hasTail)
             {
-                string? tailError = PdfIncrementalSaveWriter.WriteTail(temp, offset, tail, anchor, expectedLength);
+                string? tailError = PdfIncrementalSaveWriter.WriteTail(temp, offset, tail, anchor, expectedLength, journal: false);
                 if (tailError != null) return tailError;
             }
             return SwapIn(temp, path!, exists, ref deleteTemp);

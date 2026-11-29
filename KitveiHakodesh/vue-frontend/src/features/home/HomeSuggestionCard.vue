@@ -7,6 +7,7 @@ import { wantsNewTab, OPEN_IN_NEW_TAB_HINT } from '@/composables/useOpenInNewTab
 import type { HomeSuggestionCard as HomeSuggestionCardData } from './homeSuggestionCard'
 import { HOME_CARD_PATH_SEPARATOR } from './homeResumePath'
 import type { CardsViewMode } from '@/stores/settingsStore'
+import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 
 // `layout` restyles the same card as a list row or an icon tile (home's view
 // dropdown); the catalog uses the default card look.
@@ -118,7 +119,7 @@ function onPin() {
   props.card.pinning?.togglePin()
   // Retrigger the pop animation on every click (toggle the class off, then on next frame).
   isPinPopping.value = false
-  requestAnimationFrame(() => (isPinPopping.value = true))
+  onNextHostFrame(() => (isPinPopping.value = true))
 }
 
 function onRemove() {

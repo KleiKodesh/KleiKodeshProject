@@ -30,6 +30,8 @@ import { cancelPrintPdfFile, disposeLocalFileHost, openUrlInSystemBrowser, print
 import { useTabStore } from '@/stores/tabStore'
 import type { PdfOutlineEntry as BridgeOutlineEntry } from '@/stores/bookViewStore'
 import { usePdfSave } from './usePdfSave'
+import { usePdfDraft } from './usePdfDraft'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePdfPageEdits } from './usePdfPageEdits'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import PdfReaderToc from './PdfReaderToc.vue'
@@ -63,9 +65,9 @@ import PdfPasswordDialog from './PdfPasswordDialog.vue'
 import { usePdfSelectionActions } from './usePdfSelectionActions'
 import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
+import { hostDiagLog } from '@/webview-host/hostDiagLog'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
-import { hostDiagLog } from '@/webview-host/hostDiagLog'
 const props = defineProps<{
   url: string
   fileName?: string | null
@@ -334,6 +336,8 @@ watch(() => props.url, (url) => {
 
 // Organize pages: its own window (features/pdf-organizer), on this tab's document; a save reloads it here.
 const organizerOpen = ref(false)
+// Page changes in the organizer not yet written: part of this tab's unsaved state (close / leave guard).
+const organizerDirty = ref(false)
 const organizerWindow = ref<InstanceType<typeof PdfOrganizerWindow> | null>(null)
 function toggleOrganizer() {
   if (organizerOpen.value) organizerWindow.value?.requestClose()
@@ -424,6 +428,13 @@ const saving = usePdfSave(pdf, outlineEdit, notes, {
   },
 })
 
+// Recovery draft of unsaved marks (a crash or kill cannot lose them); offered when the file reopens.
+const draft = usePdfDraft(saving, () => props.filePath ?? null, (handler) => pdf.eventBus.on('documentinit', handler, { once: true }))
+const draftOfferDesc = computed(() => {
+  const offered = draft.offer.value
+  return offered ? t('pdfReader.draft.desc', { name: props.fileName ?? '', time: new Date(offered.savedAt).toLocaleString() }) : ''
+})
+
 // Page selection and the thumbnails panel's Manage menu (copy / cut / delete / export selected).
 const pageEdits = usePdfPageEdits(pdf, saving, {
   fileName: () => props.fileName ?? null,
@@ -461,8 +472,15 @@ if (props.tabId) {
       const node = outline.nodes.value.find((n) => n.id === entry.id)
       if (node) onOutlineSelect(node)
     },
-    hasUnsavedChanges: () => saving.dirty.value,
-    save: () => (props.filePath ? saving.save() : saving.saveAs()),
+    hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value,
+    discardDraft: () => void draft.discardDraft(),
+    save: async () => {
+      // The organizer's page changes first (they build on the open document, marks included), then what is left.
+      // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
+      if (organizerDirty.value) return (await organizerWindow.value?.save()) === true
+      if (!saving.dirty.value) return true
+      return props.filePath ? saving.save() : saving.saveAs()
+    },
   })
   onBeforeUnmount(() => bookViewStore.unregisterPdfBridge(tabId))
 }
@@ -847,13 +865,25 @@ function showSideMode(mode: PdfSideMode) {
 </template>
 
 <style scoped>
+    <ConfirmDialog
+      v-if="draft.offer.value"
+      :title="t('pdfReader.draft.title')"
+      :desc="draftOfferDesc"
+      :confirm-label="t('pdfReader.draft.saveCopy')"
+      :extra-label="t('pdfReader.draft.discard')"
+      @confirm="draft.restoreOfferAsCopy()"
+      @extra="draft.discardOffer()"
+      @cancel="draft.postponeOffer()"
+    />
 .pdf-reader {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
+      :stage-edits="saving.withEditsStaged"
   box-sizing: border-box;
+      @dirty="organizerDirty = $event"
 }
 .pdf-reader.toolbar-at-bottom { flex-direction: column-reverse; }
 .pdf-reader.toolbar-at-right { flex-direction: row; }

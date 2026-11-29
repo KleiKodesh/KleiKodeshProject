@@ -43,6 +43,8 @@ namespace KitveiHakodeshDesktopApp
         /// <summary>A page window was made for <paramref name="owner"/>'s page: it joins the drag and drop.</summary>
         private static void AddPageWindow(MainForm owner, PageWindowForm window)
         {
+            // The page opened a window: a reload of it is over (see WatchPageReloads).
+            if (PageReloadEnded.TryGetValue(owner, out Action reloadEnded)) reloadEnded();
             PageWindows.Add(window);
             ScreenDocking.Attach(window, Docking);
             window.Activated += (s, e) =>
@@ -122,16 +124,73 @@ namespace KitveiHakodeshDesktopApp
             main.Viewer.IsPageHost = true;
             main.Viewer.HostWindowHidden = true;
             main.Opacity = 0;
+            // Shown for a moment while its page starts (see below): no taskbar button for that.
+            main.ShowInTaskbar = false;
             main.Load += (s, e) => ShowStartupWindows(main);
+            WatchPageReloads(main);
             main.Viewer.TakeWaitingPopupWindow = name => TakeWaitingWindow(main, name);
             main.Viewer.ContentReady += (s, e) => main.BeginInvoke(new Action(() => CloseUnclaimedWaitingWindows(main)));
-            main.Shown += (s, e) => main.BeginInvoke(new Action(() =>
+            // The host is hidden only once its WebView2 exists. The WebView2 control hands its visibility to the
+            // page when it is created, so a host hidden BEFORE that (as it was) gave the page visibilityState
+            // 'hidden': requestAnimationFrame never fired and every Vue transition stalled. Hidden after the
+            // creation the page keeps 'visible' (measured over 45 s) while the window stays out of sight.
+            Action hide = () =>
             {
-                if (main.IsDisposed) return;
+                if (main.IsDisposed || !main.Visible) return;
                 main.Hide();
                 Form front = (Form)main.LastActiveWindow ?? main.WaitingWindows.Values.LastOrDefault();
                 if (front != null && !front.IsDisposed && front.Visible) front.Activate();
-            }));
+            };
+            main.Shown += (s, e) =>
+            {
+                if (main.Viewer.IsCoreInitialized) main.BeginInvoke(hide);
+                else main.Viewer.CoreInitialized += (s2, e2) => main.BeginInvoke(hide);
+            };
+        }
+
+        /// <summary>
+        /// A reload of a page host's page (service back, library switch, settings reset...) makes the page close
+        /// its windows (pagehide) and open them again once it has loaded. Their closing must not quit the app;
+        /// and should the page open none within half a minute, the host closes instead of staying as a ghost.
+        /// </summary>
+        private static readonly Dictionary<MainForm, Action> PageReloadEnded = new Dictionary<MainForm, Action>();
+
+        private static void WatchPageReloads(MainForm main)
+        {
+            bool reloadingWithWindows = false;
+            System.Windows.Forms.Timer guard = null;
+            // The page has opened a window again: the reload is over, closing windows is the reader's own doing.
+            PageReloadEnded[main] = () =>
+            {
+                reloadingWithWindows = false;
+                guard?.Stop();
+                main.Viewer.PageReloading = false;
+            };
+            main.Viewer.PageNavigationStarting += (s, e) =>
+            {
+                // A second navigation before the first finished (a redirect, a double reload) stays a reload: by then
+                // the windows are already gone, and looking again would turn the flag off in the middle of it.
+                reloadingWithWindows = reloadingWithWindows || OtherWindowsOfPageShown(main);
+                main.Viewer.PageReloading = reloadingWithWindows;
+                guard?.Stop(); // started again when this navigation finishes
+            };
+            main.Viewer.PageNavigationCompleted += (s, e) =>
+            {
+                if (!reloadingWithWindows) return;
+                reloadingWithWindows = false;
+                if (guard == null)
+                {
+                    guard = new System.Windows.Forms.Timer { Interval = 30000 };
+                    guard.Tick += (s2, e2) =>
+                    {
+                        guard.Stop();
+                        main.Viewer.PageReloading = false;
+                        CloseHiddenMainIfNothingLeft(main);
+                    };
+                }
+                guard.Stop();
+                guard.Start();
+            };
         }
 
         /// <summary>
@@ -185,6 +244,8 @@ namespace KitveiHakodeshDesktopApp
         private static void CloseHiddenMainIfNothingLeft(MainForm main)
         {
             if (main.IsDisposed || !main.Viewer.IsPageHost) return;
+            // The page is reloading: its windows closed on the way out and come back after the load.
+            if (main.Viewer.PageReloading) return;
             if (!OtherWindowsOfPageShown(main)) main.BeginInvoke(new Action(() => { if (!main.IsDisposed) main.Close(); }));
         }
 

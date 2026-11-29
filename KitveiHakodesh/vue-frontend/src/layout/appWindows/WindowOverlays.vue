@@ -1,0 +1,121 @@
+<script setup lang="ts">
+/**
+ * What every VISIBLE window draws besides its tabs: the pinned date bar and the clock (per window),
+ * and the app-wide overlays that exist once - the unsaved-PDF close prompt, the setup wizard, the
+ * service banner, the own-library offer. In the desktop app the page's own window is a hidden host,
+ * so none of this may live in App.vue only (nobody would see it): App.vue draws it for a normal
+ * window, AppWindowShell for each window the page opened.
+ */
+import { computed, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useI18n } from 'vue-i18n'
+import ClockWidget from '@/components/ClockWidget.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ServiceUnavailableBanner from '@/components/ServiceUnavailableBanner.vue'
+import SetupWizard from '@/features/settings/SetupWizard.vue'
+import HomePageDateBar from '@/features/home/HomePageDateBar.vue'
+import { useAppWindowKey } from '@/composables/appWindow'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useBookViewStore } from '@/stores/bookViewStore'
+import { useTabStore } from '@/stores/tabStore'
+import { ownLibraryOffer } from '@/webview-host/ownLibraryOffer'
+import { overlayWindowKey } from './overlayWindow'
+
+const { t } = useI18n()
+const windowKey = useAppWindowKey()
+const settingsStore = useSettingsStore()
+const bookViewStore = useBookViewStore()
+const tabStore = useTabStore()
+const { setupDone, termsAccepted, showClock } = storeToRefs(settingsStore)
+
+// The windows the reader can see: the page host's own window ('') never counts.
+const visibleKeys = computed(() => {
+  const own = window.__khsPageHost && !tabStore.tabs.some((tab) => (tab.windowKey ?? '') === '') ? [] : ['']
+  return [...own, ...tabStore.extraWindowKeys]
+})
+// One-at-a-time overlays: the focused window, else the first visible one. While the wizard or the library offer is
+// up they stay in the window they appeared in (a half-done wizard must not start again when the focus moves);
+// they move only when that window closes.
+const focusKey = computed(() =>
+  visibleKeys.value.includes(tabStore.focusedWindow) ? tabStore.focusedWindow : (visibleKeys.value[0] ?? ''))
+const overlayUp = computed(() => !setupDone.value || !termsAccepted.value || !!ownLibraryOffer.value)
+watch(overlayUp, (up) => {
+  if (!up) overlayWindowKey.value = null
+  else if (overlayWindowKey.value === null) overlayWindowKey.value = focusKey.value
+}, { immediate: true })
+const overlayKey = computed(() => {
+  const kept = overlayWindowKey.value
+  return kept !== null && visibleKeys.value.includes(kept) ? kept : focusKey.value
+})
+const isFocusWindow = computed(() => overlayKey.value === windowKey)
+
+// The close prompt belongs to the window of the tab it is about; a request about several tabs
+// (quit) or a tab with no window shows in the focused one. Exactly one window shows it.
+const pdfClosePending = computed(() => bookViewStore.pdfClosePending)
+const closePromptKey = computed(() => {
+  const tabId = pdfClosePending.value?.tabId
+  const key = tabId ? (tabStore.tabs.find((tab) => tab.id === tabId)?.windowKey ?? '') : ''
+  return tabId && visibleKeys.value.includes(key) ? key : focusKey.value
+})
+const showClosePrompt = computed(() => !!pdfClosePending.value && closePromptKey.value === windowKey)
+
+const pdfCloseDesc = computed(() => {
+  const titles = (pdfClosePending.value?.tabTitles ?? []).filter(Boolean)
+  const names = titles.length ? ` (${titles.join(', ')})` : ''
+  return t('app.unsavedDesc', { names })
+})
+
+// Save from the unsaved-changes dialog: the tab's viewer is the mounted one (only a tab's
+// active page is mounted, and only a mounted viewer can be dirty). Saved: the close /
+// navigation goes on; not saved (cancelled Save As, failed write): the tab stays as it is.
+const pdfSaveBusy = ref(false)
+
+async function pdfCloseSave() {
+  if (pdfSaveBusy.value) return
+  const pending = bookViewStore.takePdfClosePending()
+  if (!pending?.tabId) return
+  const bridge = bookViewStore.getPdfBridge(pending.tabId)
+  if (!bridge) return pending.proceed() // nothing mounted, nothing unsaved
+  pdfSaveBusy.value = true
+  try {
+    if (await bridge.save()) pending.proceed()
+  } finally {
+    pdfSaveBusy.value = false
+  }
+}
+</script>
+
+<template>
+  <!-- The pinned date bar is the WINDOW's status bar: in the flow, after the shell. -->
+  <HomePageDateBar v-if="settingsStore.dateBarPinned" status-bar class="window-status-bar" />
+  <ClockWidget v-if="showClock" />
+  <template v-if="isFocusWindow">
+    <SetupWizard v-if="!setupDone || !termsAccepted" />
+    <ServiceUnavailableBanner />
+    <!-- Switched away from the library this app downloaded: offer to free its disk space. -->
+    <ConfirmDialog
+      v-if="ownLibraryOffer"
+      :title="t('settings.advanced.freeOwnLibraryTitle')"
+      :desc="t('settings.advanced.freeOwnLibraryDesc', { size: (ownLibraryOffer.sizeBytes / 1024 ** 3).toFixed(1) })"
+      :confirm-label="t('settings.advanced.freeOwnLibraryConfirm')"
+      @confirm="ownLibraryOffer.answer(true)"
+      @cancel="ownLibraryOffer.answer(false)"
+    />
+  </template>
+  <ConfirmDialog
+    v-if="showClosePrompt && pdfClosePending"
+    :title="t('app.unsavedTitle')"
+    :desc="pdfCloseDesc"
+    :confirm-label="t('app.closeWithoutSaving')"
+    :extra-label="pdfClosePending.tabId ? t('app.save') : undefined"
+    @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
+    @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
+    @extra="pdfCloseSave"
+  />
+</template>
+
+<style scoped>
+.window-status-bar {
+  flex-shrink: 0;
+}
+</style>

@@ -139,7 +139,12 @@ namespace KitveiHakodeshLib
                         // The restored view has fetched and painted: the snapshot splash can go.
                         case "contentReady": _HideSplash(); OnContentReady(); break;
                         case "persistenceFlushed": _persistenceFlushAck?.TrySetResult(true); break;
-                        // The page's own steps of opening a file, for logs/pdf-open.log (PdfOpenLog).
+                        case "unsavedQuitConfirmed": UnsavedQuitConfirmed(); break;
+                        // The page pushes whether any open PDF has unsaved edits, whenever that changes.
+                        case "unsavedPdfState":
+                            _pageHasUnsavedPdf = root.TryGetProperty("dirty", out var ud) && ud.ValueKind == JsonValueKind.True;
+                            break;
+                        // The page's own steps of opening a file, for logs\pdf-open.log (PdfOpenLog).
                         case "diagLog":
                             PdfOpenLog.Log("page " + (root.TryGetProperty("topic", out var dt) ? dt.GetString() : "?"),
                                 root.TryGetProperty("text", out var dx) ? dx.GetString() : "");
@@ -371,6 +376,7 @@ namespace KitveiHakodeshLib
         {
             _bridge.Reply(id, new { });
             _appReady = true;
+            _localFile.RecoverUnfinishedSaves();
             _pageReady.TrySetResult(true);
             // The page has applied the launch files at boot; a reload must not open them again.
             if (_startupEventsScriptId != null)

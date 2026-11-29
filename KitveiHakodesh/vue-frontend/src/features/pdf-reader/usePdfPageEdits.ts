@@ -217,7 +217,9 @@ export function usePdfPageEdits(
     if (!state) return
     try {
       const url = file.url()
-      if (!state.edited && url) {
+      // Marks, notes or outline edits made AFTER the page edit are unsaved too: reopening the file
+      // would drop them, so that case rebuilds from the open document instead.
+      if (!state.edited && !saving.contentDirty.value && url) {
         // Back to the file as it is on disk: reopen it (nothing to build).
         await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState())
         return

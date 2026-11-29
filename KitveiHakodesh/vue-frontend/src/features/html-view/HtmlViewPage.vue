@@ -86,8 +86,12 @@ function onIframeLoad() {
   loading.value = false
   error.value = null
   clearLoadTimer()
-  iframeContentWindow.value = iframeRef.value?.contentWindow ?? null
-  attachIframeWheelRelay()
+  // Direct access to the frame's window only when it is really the same origin (browser dev
+  // mode). Hosted, the file is on its own kitvei-localhtml-N origin: wheel, swipe and title
+  // come from the injected IframeScrollScript as messages (onWindowMessage).
+  const sameOrigin = frameIsSameOrigin()
+  iframeContentWindow.value = sameOrigin ? (iframeRef.value?.contentWindow ?? null) : null
+  if (sameOrigin) attachIframeWheelRelay()
   sendThemeToIframe()
   iframeScrollbars.apply()
   restoreScrollPosition()
@@ -103,29 +107,40 @@ function onIframeLoad() {
   // the addin title a moment after the user sees it.
   const pageTitle = isOtzariaAddin.value
     ? undefined
-    : iframeRef.value?.contentDocument?.title?.trim()
-  if (pageTitle) {
-    tabStore.updateTab(tabId, { title: pageTitle })
-    // Patch the recently opened entry for this file so the home page dropdown and
-    // native chrome dropdown show the page title rather than the file name.
-    // trackNavigation performs an in-place LRU bump keyed on localFilePath, so calling
-    // it again with the corrected title replaces the existing entry without adding a duplicate.
-    const tab = paneNavigation.activeTab
-    const filePath = tab.localFilePath
-    // A widget's stand-in tab is not something the user opened as a document.
-    if (filePath && !tabId.startsWith('widget:')) {
-      const recentlyOpenedStore = useRecentlyOpenedStore()
-      recentlyOpenedStore.trackNavigation(
-        '/html-view',
-        pageTitle,
-        undefined,
-        filePath,
-        undefined,
-        undefined,
-        tab.localFileName,
-        !!(tab as any).isOtzariaAddin,
-      )
-    }
+    : (sameOrigin ? iframeRef.value?.contentDocument?.title?.trim() : undefined)
+  if (pageTitle) applyPageTitle(pageTitle)
+}
+
+function applyPageTitle(pageTitle: string) {
+  tabStore.updateTab(tabId, { title: pageTitle })
+  // Patch the recently opened entry for this file so the home page dropdown and
+  // native chrome dropdown show the page title rather than the file name.
+  // trackNavigation performs an in-place LRU bump keyed on localFilePath, so calling
+  // it again with the corrected title replaces the existing entry without adding a duplicate.
+  const tab = paneNavigation.activeTab
+  const filePath = tab.localFilePath
+  // A widget's stand-in tab is not something the user opened as a document.
+  if (filePath && !tabId.startsWith('widget:')) {
+    const recentlyOpenedStore = useRecentlyOpenedStore()
+    recentlyOpenedStore.trackNavigation(
+      '/html-view',
+      pageTitle,
+      undefined,
+      filePath,
+      undefined,
+      undefined,
+      tab.localFileName,
+      !!(tab as any).isOtzariaAddin,
+    )
+  }
+}
+
+// contentDocument is null (or throws, depending on the engine) for a cross-origin frame.
+function frameIsSameOrigin(): boolean {
+  try {
+    return !!iframeRef.value?.contentDocument
+  } catch {
+    return false
   }
 }
 
@@ -147,7 +162,24 @@ async function retry() {
 function onWindowMessage(event: MessageEvent) {
   // A Torah website's frame (WebViewPage) must not be able to post app messages.
   if (isFromWebsiteFrame(event.source)) return
-  if (!event.data || event.data.type !== 'htmlViewScroll') return
+  if (!event.data) return
+  const type = event.data.type
+  const fromFrame = !!iframeRef.value && event.source === iframeRef.value.contentWindow
+  if (fromFrame && type === 'htmlViewWheel') {
+    frameWheelHandler({ deltaX: Number(event.data.deltaX) || 0, deltaY: Number(event.data.deltaY) || 0, deltaMode: Number(event.data.deltaMode) || 0, target: null } as unknown as WheelEvent)
+    return
+  }
+  if (fromFrame && type === 'htmlViewSwipe') {
+    if (event.data.direction === 'right') fireSwipe('next')
+    else if (event.data.direction === 'left') fireSwipe('previous')
+    return
+  }
+  if (fromFrame && type === 'htmlViewTitle') {
+    const title = String(event.data.title ?? '').trim()
+    if (title && !isOtzariaAddin.value) applyPageTitle(title)
+    return
+  }
+  if (type !== 'htmlViewScroll') return
   const scrollTop = event.data.scrollTop as number
   if (scrollSaveTimer !== null) clearTimeout(scrollSaveTimer)
   scrollSaveTimer = window.setTimeout(() => saveScrollPosition(scrollTop), 400)
@@ -198,6 +230,9 @@ useSwipe(iframeContentWindow, {
 // Trackpad horizontal scroll — wheel events also stay inside the iframe.
 // useSwipe only handles touch, so we still need a wheel relay. The shared handler
 // carries the RTL direction convention and one-switch-per-gesture debounce.
+// Wheel events a cross-origin frame forwards (htmlViewWheel); same handler as the direct path.
+const frameWheelHandler = createWheelSwipeHandler(fireSwipe)
+
 let iframeWheelCleanup: (() => void) | null = null
 
 function attachIframeWheelRelay() {

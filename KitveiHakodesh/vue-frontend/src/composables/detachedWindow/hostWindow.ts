@@ -53,12 +53,31 @@ export function allHostWindows(): HostWindow[] {
   return [window, ...[...openDetachedWindows].filter((detached) => !detached.closed)]
 }
 
-/** The window the reader is working in: a detached one that has focus, else the app's own. */
+/**
+ * The window the reader is working in: a detached one that has focus, else the app's own. The desktop
+ * app's own window is a hidden page host (never visible, no focus, no frames): there the answer is a
+ * detached window the reader can see - the first one when none has focus yet.
+ */
 export function activeHostWindow(): HostWindow {
+  let firstOpen: HostWindow | null = null
   for (const detached of openDetachedWindows) {
-    if (!detached.closed && detached.document.hasFocus()) return detached
+    if (detached.closed) continue
+    if (detached.document.hasFocus()) return detached
+    firstOpen ??= detached
   }
-  return window
+  return window.__khsPageHost && firstOpen ? firstOpen : window
+}
+
+/**
+ * Runs `callback` on the next animation frame of a window the user can see. In the desktop app the page's
+ * own window is hidden and gets no frames at all (AppViewer.IsPageHost), so the global requestAnimationFrame
+ * would never call back. With no visible window (all minimized) a frame has no meaning: a short timer runs it.
+ */
+export function onNextHostFrame(callback: () => void): void {
+  const active = activeHostWindow()
+  const target = [active, ...allHostWindows()].find((w) => !w.closed && w.document.visibilityState === 'visible')
+  if (target) target.requestAnimationFrame(() => callback())
+  else window.setTimeout(callback, 16)
 }
 
 /** True inside a detached window. Call during setup. */

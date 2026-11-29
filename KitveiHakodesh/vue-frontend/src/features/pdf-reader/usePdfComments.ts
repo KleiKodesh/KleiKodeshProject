@@ -96,7 +96,7 @@ export function usePdfComments(pdf: PdfScroller, active: Ref<boolean>, notes: Pi
   function merge(pages: PdfComment[][], doc: PDFDocumentProxy): PdfComment[] {
     const overrides = new Map<string, PdfComment | null>()
     const added: PdfComment[] = []
-    for (const [, value] of doc.annotationStorage as unknown as Iterable<[string, unknown]>) {
+    for (const [, value] of doc.annotationStorage) {
       if (!isEditor(value)) continue
       let item: PdfComment | null = null
       if (!value.deleted && !value.isEmpty?.()) {

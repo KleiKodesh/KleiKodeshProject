@@ -1,16 +1,18 @@
+import type { EditedOutlineItem } from './usePdfOutlineEdit'
 import { computed, shallowRef, watch } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { t } from '@/i18n'
 import { showToast, dismissToast } from '@/composables/useToast'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { savePdfAs, writePdfFile, writePdfTail, type SavePdfAsContent } from '@/webview-host/bridge'
+import { draftAsTail, type PdfDraft } from './pdfDraft'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfOutlineEdit } from './usePdfOutlineEdit'
 import type { PdfNotes } from './usePdfNotes'
 
 /** saveDocument({ sectionOnly }) in our PDF.js fork (KleiKodesh/pdf.js): the update section only. */
 interface SaveSection { data: Uint8Array; start: number; length: number; anchor: Uint8Array }
-interface ForkSaveParams { outline?: unknown; mergeIntoLastUpdate?: boolean; sectionOnly?: boolean }
+interface ForkSaveParams { outline?: EditedOutlineItem[] | null; mergeIntoLastUpdate?: boolean; sectionOnly?: boolean }
 type ForkSave = {
   (p: ForkSaveParams & { sectionOnly: true }): Promise<SaveSection>
   (p: ForkSaveParams): Promise<Uint8Array>
@@ -56,12 +58,37 @@ export function usePdfSave(
   watch(pdf.pdfDocument, (doc) => {
     annotationsDirty.value = false
     if (!doc) return
-    const storage = doc.annotationStorage as unknown as { onSetModified: (() => void) | null; onResetModified: (() => void) | null }
+    const storage = doc.annotationStorage
     const prevSet = storage.onSetModified
     const prevReset = storage.onResetModified
     storage.onSetModified = () => { annotationsDirty.value = true; prevSet?.() }
     storage.onResetModified = () => { annotationsDirty.value = false; prevReset?.() }
   }, { immediate: true })
+
+  /**
+   * PDF.js's saveDocument / extractPages call annotationStorage.resetModified() when they END,
+   * whether or not anything was written - so a save that then failed (locked file, file changed
+   * on disk, Save As cancelled) or a page export would silently clear the unsaved state and the
+   * close / leave guards would let the marks go. While such a call runs the flag is held: only a
+   * COMPLETED save clears it, by reopening the saved file (the watch above).
+   */
+  async function keepingDirtyState<T>(work: () => Promise<T>): Promise<T> {
+    const before = annotationsDirty.value
+    const startedOn = pdf.pdfDocument.value
+    // The fork's holdModified: while true, annotationStorage.resetModified() leaves the modified state alone.
+    const storage = startedOn?.annotationStorage
+    const wasHeld = storage?.holdModified ?? false
+    if (storage) storage.holdModified = true
+    try {
+      return await work()
+    } finally {
+      if (storage) storage.holdModified = wasHeld
+      // Staging notes into the storage and taking them out again must not leave it "modified" either.
+      // Not when another document is open now (a Save finished and reopened the file while this ran, e.g. the
+      // periodic draft build): the flag belongs to the new, clean document and must not be put back.
+      if (pdf.pdfDocument.value === startedOn) annotationsDirty.value = before
+    }
+  }
 
   /** The open document came from page edits (deleted / pasted pages), not from the file. */
   const pagesEditedDoc = shallowRef<PDFDocumentProxy | null>(null)
@@ -74,14 +101,16 @@ export function usePdfSave(
 
   /** PDF.js's save, with the notes staged in only for it (the notes list stays their source). */
   async function engineSave<T>(doc: PDFDocumentProxy, params: ForkSaveParams): Promise<T> {
-    const unstage = notes.stage(doc)
-    try {
-      const outline = outlineEdit.buildSaveOutline()
-      const save = doc.saveDocument as unknown as ForkSave
-      return (await save.call(doc, { ...params, mergeIntoLastUpdate: true, ...(outline ? { outline } : {}) })) as T
-    } finally {
-      unstage()
-    }
+    return keepingDirtyState(async () => {
+      const unstage = notes.stage(doc)
+      try {
+        const outline = outlineEdit.buildSaveOutline()
+        const save = doc.saveDocument as unknown as ForkSave
+        return (await save.call(doc, { ...params, mergeIntoLastUpdate: true, ...(outline ? { outline } : {}) })) as T
+      } finally {
+        unstage()
+      }
+    })
   }
 
   function baseDir(path: string | null): string | undefined {
@@ -105,7 +134,11 @@ export function usePdfSave(
     await pdf.open(fresh, pdf.viewState())
   }
 
+  /** The recovery draft's section build in progress: a Save starts after it (both stage the notes into the same storage keys). */
+  let draftBuild: Promise<void> = Promise.resolve()
+
   async function run(work: () => Promise<boolean>): Promise<boolean> {
+    await draftBuild
     if (busy.value) return false
     busy.value = true
     showToast(t('pdfReader.saveDoc.saving'), { duration: 0 })
@@ -138,7 +171,9 @@ export function usePdfSave(
         showToast(t('pdfReader.saveDoc.saved'))
         return true
       }
-      const section = await engineSave<SaveSection>(doc, { sectionOnly: true })
+      const build = engineSave<SaveSection>(doc, { sectionOnly: true })
+      draftBuild = build.then(() => undefined, () => undefined)
+      const section = await build
       if (section.data.length) {
         const error = await writePdfTail(path, section.start, section.data, section.anchor, section.length)
         if (error) throw new Error(error)
@@ -173,6 +208,41 @@ export function usePdfSave(
       const newUrl = await file.onSavedAs(result.filePath, result.fileName)
       if (newUrl) await reopenFromDisk(newUrl)
       else await reopen(bytes ?? (await engineSave<Uint8Array>(doc, {})))
+      showToast(t('pdfReader.saveDoc.saved'))
+      return true
+    })
+  }
+
+  /** The unsaved content's update section for the recovery draft (usePdfDraft); null when there is none to build now. */
+  async function draftSection(): Promise<SaveSection | null> {
+    const doc = pdf.pdfDocument.value
+    if (!doc || !file.filePath() || pagesEdited.value || !contentDirty.value || busy.value) return null
+    try {
+      const section = await engineSave<SaveSection>(doc, { sectionOnly: true })
+      // A Save that finished meanwhile reopened the file: this section holds edits that are already saved.
+      return pdf.pdfDocument.value === doc && contentDirty.value ? section : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * A recovered draft applied to the file on disk as a NEW file the reader picks (Save As); the
+   * original is never written. The host refuses it when the file is no longer the one the draft was
+   * made from. True once the copy was written (the tab then shows it).
+   */
+  async function saveRecoveredCopy(draft: PdfDraft): Promise<boolean> {
+    return run(async () => {
+      const path = file.filePath()
+      if (!path) throw new Error('no file')
+      const base = suggestedName().replace(/\.pdf$/i, '')
+      const result = await savePdfAs({ sourcePath: path, tail: draftAsTail(draft) }, `${base} (${t('pdfReader.draft.suffix')}).pdf`, baseDir(path))
+      if (result.kind === 'cancelled') return dismissToast(), false
+      // The host checks the file is still the one the draft was made from: a changed file is refused, nothing written.
+      if (result.kind === 'error') throw new Error(/changed on disk/i.test(result.error) ? t('pdfReader.draft.changed') : result.error)
+      if (result.kind === 'unsupported') throw new Error('unsupported')
+      const newUrl = await file.onSavedAs(result.filePath, result.fileName)
+      if (newUrl) await reopenFromDisk(newUrl)
       showToast(t('pdfReader.saveDoc.saved'))
       return true
     })
@@ -214,14 +284,16 @@ export function usePdfSave(
    * staged into annotationStorage (marks are there already) and the edited outline - so a
    * document built from its pages keeps them. The file's bytes are never read whole.
    */
-  async function withEditsStaged<T>(doc: PDFDocumentProxy, work: (options: { outline?: unknown }) => Promise<T>): Promise<T> {
-    const unstage = notes.stage(doc)
-    try {
-      const outline = outlineEdit.buildSaveOutline()
-      return await work(outline ? { outline } : {})
-    } finally {
-      unstage()
-    }
+  async function withEditsStaged<T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>): Promise<T> {
+    return keepingDirtyState(async () => {
+      const unstage = notes.stage(doc)
+      try {
+        const outline = outlineEdit.buildSaveOutline()
+        return await work(outline ? { outline } : {})
+      } finally {
+        unstage()
+      }
+    })
   }
   /** Show a document built by page edits where the reader was; `edited` = it differs from the file. */
   async function showEditedPages(bytes: Uint8Array, edited = true, keep = pdf.viewState()) {
@@ -229,7 +301,7 @@ export function usePdfSave(
     pagesEditedDoc.value = edited ? pdf.pdfDocument.value : null
   }
 
-  return { dirty, contentDirty, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages }
+  return { dirty, contentDirty, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, draftSection, saveRecoveredCopy }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>

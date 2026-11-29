@@ -5,6 +5,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { getDbPathInfo, pickDbPath } from '@/webview-host/bridge'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { serviceBannerDismissed } from '@/webview-host/serviceBannerState'
 import {
   serviceUnavailableReason,
   isRetryingService,
@@ -83,7 +84,8 @@ async function pickLibrary() {
 }
 
 // The user may close the banner; a DIFFERENT message (or the same one after it cleared) shows again.
-const dismissed = ref(false)
+// Shared by every window's copy (webview-host/serviceBannerState.ts): kept closed when the focus moves.
+const dismissed = serviceBannerDismissed
 watch(texts, () => { dismissed.value = false })
 // The window this is drawn in: its menus and dialogs open there (hostWindow.ts).
 const hostWindow = useHostWindow()

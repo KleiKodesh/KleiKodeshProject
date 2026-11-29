@@ -124,7 +124,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   }
 
   // ---- bubbles on the pages ----
-  const pageView = (i: number): PageView => (pdf.viewer.value as any)?.getPageView(i)
+  const pageView = (i: number): PageView => pdf.viewer.value?.getPageView(i)
   function bubble(doc: Document, n: { key: string; rect: number[] }, view: PageView, isDraft = false): HTMLElement {
     const vp = view.viewport
     const [x, y] = vp.convertToViewportPoint(n.rect[0], n.rect[3])
@@ -354,7 +354,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
    * notes, encrypted files too). Returns the undo, for a save that failed.
    */
   function stage(doc: PDFDocumentProxy): () => void {
-    const storage = doc.annotationStorage as unknown as { setValue(k: string, v: object): void; remove(k: string): void }
+    const storage = doc.annotationStorage
     const keys: string[] = []
     const put = (value: object) => {
       const key = `${STORAGE_PREFIX}${keys.length}`

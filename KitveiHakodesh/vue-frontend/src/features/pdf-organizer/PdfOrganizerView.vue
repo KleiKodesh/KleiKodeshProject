@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import IconBlankPage from './icons/IconBlankPage.vue'
 /**
  * Organize pages: a grid of page thumbnails to select, reorder (drag and drop), turn,
@@ -40,11 +41,24 @@ import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
 
-const props = defineProps<{ document: PDFDocumentProxy; fileName: string | null; filePath: string | null }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const props = defineProps<{
+  document: PDFDocumentProxy
+  fileName: string | null
+  filePath: string | null
+  /** Runs the page editor with the viewer's unsaved marks / notes / outline staged in, so a built file keeps them. */
+  stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
+}>()
+const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean] }>()
 
 const hostWindow = useHostWindow()
 const organizer = usePdfOrganizer(toRef(props, 'document'))
+// The viewer's close / leave guard needs to know there are unsaved page changes here.
+watch(organizer.dirty, (value) => emit('dirty', value), { immediate: true })
+onBeforeUnmount(() => emit('dirty', false))
+/** The PDF of the given pages, with the viewer's unsaved edits in it. */
+function assembleWithEdits(list?: OrganizerPage[]): Promise<Uint8Array> {
+  return props.stageEdits ? props.stageEdits(props.document, (options) => organizer.assemble(list, options)) : organizer.assemble(list)
+}
 onBeforeUnmount(() => organizer.dispose())
 
 const { pages, selected } = organizer
@@ -179,7 +193,7 @@ async function save(): Promise<boolean> {
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      const bytes = await organizer.assemble()
+      const bytes = await assembleWithEdits()
       const error = await writePdfFile(props.filePath!, bytes)
       if (error) throw new Error(error)
       organizer.markSaved()
@@ -195,7 +209,7 @@ async function save(): Promise<boolean> {
 async function saveCopy(list?: OrganizerPage[], suffix = '') {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      const bytes = await organizer.assemble(list)
+      const bytes = await assembleWithEdits(list)
       await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)}${suffix}.pdf`)
     } catch (err) {
       fail(err, 'pdfOrganizer.saveFailed')
@@ -248,7 +262,7 @@ async function split(o: SplitOptions) {
       let first = 1
       for (const part of parts) {
         const last = first + part.length - 1
-        const bytes = await organizer.assemble(part)
+        const bytes = await assembleWithEdits(part)
         const range = first === last ? `${first}` : `${first}-${last}`
         await write(`${base} - ${range}.pdf`, pdfBlob(bytes))
         first = last + 1
@@ -284,7 +298,7 @@ function requestClose() {
   if (organizer.dirty.value) confirmClose.value = true
   else emit('close')
 }
-defineExpose({ requestClose })
+defineExpose({ requestClose, save })
 async function saveAndClose() {
   confirmClose.value = false
   if (await save()) emit('close')

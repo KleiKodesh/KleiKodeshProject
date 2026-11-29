@@ -30,12 +30,13 @@ interface SnippetFitter {
  *  corrected with a visible jump. In lockstep, every row's binary search takes its next
  *  step together, so a frame costs about log2(words) layouts however many rows there are. */
 const pendingFits = new Set<SnippetFitter>()
-let fitFrame = 0
+let fitScheduled = false
 function scheduleFit(row: SnippetFitter) {
   pendingFits.add(row)
-  if (fitFrame) return
-  fitFrame = requestAnimationFrame(() => {
-    fitFrame = 0
+  if (fitScheduled) return
+  fitScheduled = true
+  onNextHostFrame(() => {
+    fitScheduled = false
     const rows = [...pendingFits]
     pendingFits.clear()
     for (const row of rows) row.measureWidth()
@@ -67,6 +68,7 @@ function cancelFit(row: SnippetFitter) {
  */
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 
 const props = defineProps<{ html: string }>()
 

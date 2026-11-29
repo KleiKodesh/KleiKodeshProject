@@ -1,3 +1,6 @@
+// NOT A CHECKABLE CONFIG: "files" is empty and the two projects below are only references, so
+// `npx vue-tsc --noEmit` on this file checks NOTHING and always passes. Use `npm run type-check`
+// (checks both projects) or `npm run build` (vue-tsc --build, what the app build runs).
 {
   "files": [],
   "references": [

@@ -96,7 +96,14 @@ namespace KitveiHakodeshLib
                         "--no-first-run " +
                         "--no-default-browser-check " +
                         "--js-flags=\"--max_old_space_size=512 --max_semi_space_size=4\" " +
-                        "--disable-features=CalculateNativeWinOcclusion " +
+                        // The page's own window is always hidden (IsPageHost): Chromium would hold every timer of
+                        // the page to about one second (a 50 ms debounce took 1 s; measured), and after five
+                        // minutes to one wake-up a minute. All page code - search debounces, toasts, saves,
+                        // retries - runs on those timers, so the throttling is off. One --disable-features list:
+                        // a second flag would replace this one.
+                        "--disable-background-timer-throttling " +
+                        "--disable-renderer-backgrounding " +
+                        "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling " +
                         // The app page is served from http://kitveihakodesh-app, which Chromium does
                         // not count as a secure context, and a frame inside a non-secure page never
                         // is one either - so the Kiwix reader (Websites page, https://kiwix-app) lost
@@ -187,6 +194,12 @@ namespace KitveiHakodeshLib
         /// own). The page then reopens no other window; their tabs wait in this one.
         /// </summary>
         public bool StartHidden { get; set; }
+
+        /// <summary>True once the WebView2 exists (its controller is created).</summary>
+        public bool IsCoreInitialized { get; private set; }
+
+        /// <summary>Raised once the WebView2 exists. A page host hides its window only after this (Program.Docking).</summary>
+        public event EventHandler CoreInitialized;
 
         /// <summary>
         /// Set before the viewer starts: this viewer's window is only the page's host and stays
@@ -325,6 +338,68 @@ namespace KitveiHakodeshLib
         public Task FlushPersistenceAsync(int timeoutMs = 500)
             => RunPersistenceScriptAsync("__khsFlushPersistence", timeoutMs);
 
+        private bool _unsavedCheckRunning;
+        private bool _unsavedQuitApproved;
+        private Form _unsavedQuitForm;
+        // The page pushes this whenever it changes ('unsavedPdfState'), so the host always holds
+        // the current truth: a clean app closes at once, with no round trip to the page.
+        private volatile bool _pageHasUnsavedPdf;
+        // The page's renderer crashed or exited: nothing can answer for it any more.
+        private volatile bool _pageGone;
+
+        private void OnPageProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            // A page that cannot answer is treated as "may hold unsaved edits": the user is asked natively.
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited
+                || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited
+                || e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                _pageGone = true;
+        }
+
+        /// <summary>The host's own Yes / No question (no page needed). Default = No: the window stays.</summary>
+        private bool AskNativeCloseAnyway(Form form)
+        {
+            var options = HostText.English ? (MessageBoxOptions)0 : MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign;
+            return MessageBox.Show(form, HostText.UnsavedPdfQuitQuestion, HostText.AppTitle,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, options) == DialogResult.Yes;
+        }
+
+        private enum QuitAnswer { Clean, PageAsked, NoAnswer }
+
+        /// <summary>
+        /// Asks the page to show its Save / Close without saving / Cancel dialog for the unsaved PDFs.
+        /// PageAsked: the dialog is up, the close waits for its answer. Clean: nothing was unsaved
+        /// after all. NoAnswer: the page did not respond or is gone - the caller asks natively.
+        /// No clock ever decides to close: the wait only decides when to ask the user instead.
+        /// </summary>
+        private async Task<QuitAnswer> PageAskedAboutUnsavedPdfAsync()
+        {
+            if (_pageGone || IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return QuitAnswer.NoAnswer;
+            try
+            {
+                Task<string> script = _webView.CoreWebView2.ExecuteScriptAsync(
+                    "typeof window.__khsAskUnsavedBeforeQuit==='function'?window.__khsAskUnsavedBeforeQuit():'none'");
+                Task first = await Task.WhenAny(script, Task.Delay(3000));
+                if (first != script || script.Status != TaskStatus.RanToCompletion) return QuitAnswer.NoAnswer;
+                string result = script.Result;
+                if (result == "\"asked\"") return QuitAnswer.PageAsked;
+                // 'clean': nothing unsaved. 'none': the page has no guard (not loaded / navigated away): same as clean.
+                return QuitAnswer.Clean;
+            }
+            catch (Exception) { return QuitAnswer.NoAnswer; }
+        }
+
+        /// <summary>The user chose to close without saving (or saved): the held close goes through.</summary>
+        private void UnsavedQuitConfirmed()
+        {
+            Form form = _unsavedQuitForm;
+            _unsavedQuitForm = null;
+            if (form == null || form.IsDisposed) return;
+            _unsavedQuitApproved = true;
+            try { form.BeginInvoke(new Action(() => { if (!form.IsDisposed) form.Close(); })); }
+            catch (Exception) { /* the form went away */ }
+        }
+
         /// <summary>
         /// Like <see cref="FlushPersistenceAsync"/>, but for a desktop window closing while
         /// other windows stay open: the page deletes everything this window saved (its tabs,
@@ -376,14 +451,43 @@ namespace KitveiHakodeshLib
         public async void CloseAfterPersistenceFlush(Form form, FormClosingEventArgs e, Func<Task<bool>> discardWindowData = null)
         {
             if (form == null || e == null || e.Cancel || _hostCloseFlushDone) return;
-            _hostCloseFlushDone = true;
             if (e.CloseReason == CloseReason.WindowsShutDown)
             {
+                _hostCloseFlushDone = true;
                 _ = FlushPersistenceAsync();
                 return;
             }
 
             e.Cancel = true;
+            // Unsaved PDF edits: the page asks (Save / Close without saving / Cancel) and the
+            // window stays open; the user's answer closes it again (UnsavedQuitConfirmed).
+            // Never for a forced end (task manager / app exit): nothing may hold those.
+            if (!_unsavedQuitApproved && !_unsavedCheckRunning
+                && e.CloseReason != CloseReason.TaskManagerClosing && e.CloseReason != CloseReason.ApplicationExitCall
+                && (_pageHasUnsavedPdf || _pageGone))
+            {
+                _unsavedCheckRunning = true;
+                QuitAnswer answer;
+                try { answer = await PageAskedAboutUnsavedPdfAsync(); }
+                finally { _unsavedCheckRunning = false; }
+                if (answer == QuitAnswer.PageAsked)
+                {
+                    _unsavedQuitForm = form;
+                    return;
+                }
+                if (answer == QuitAnswer.NoAnswer)
+                {
+                    // The page is slow, hung or gone: the host asks itself. Closing only on "Yes".
+                    _unsavedCheckRunning = true;
+                    bool closeAnyway;
+                    try { closeAnyway = !form.IsDisposed && AskNativeCloseAnyway(form); }
+                    finally { _unsavedCheckRunning = false; }
+                    if (!closeAnyway) return;
+                    _unsavedQuitApproved = true;
+                }
+            }
+            else if (_unsavedCheckRunning) return;
+            _hostCloseFlushDone = true;
             if (discardWindowData != null && await discardWindowData())
             {
                 // No snapshot either: the startup snapshot shows the window that comes back.
@@ -763,6 +867,8 @@ namespace KitveiHakodeshLib
             CreateWebViewWindowUnderThis();
 
             await _webView.EnsureCoreWebView2Async(env);
+            IsCoreInitialized = true;
+            CoreInitialized?.Invoke(this, EventArgs.Empty);
 
             // ── Disable WebView2 features the app does not use ────────────────────────
             // These are set once after EnsureCoreWebView2Async and before the first
@@ -894,7 +1000,10 @@ namespace KitveiHakodeshLib
             _hb = new HebrewBooksHandler(_bridge, _webView, this);
             await InjectStartupOpenEventsAsync();
 
+            PdfOpenLog.Begin();
+            PdfOpenLog.WatchPage(_webView.CoreWebView2);
             _webView.CoreWebView2.WebMessageReceived += OnMessageReceived;
+            _webView.CoreWebView2.ProcessFailed += OnPageProcessFailed;
             _webView.CoreWebView2.DownloadStarting += OnDownloadStarting;
             _webView.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
             _webView.CoreWebView2.NavigationStarting += OnNavigationStarting;
@@ -966,6 +1075,7 @@ namespace KitveiHakodeshLib
                 if (_webView.CoreWebView2 != null)
                 {
                     _webView.CoreWebView2.WebMessageReceived -= OnMessageReceived;
+                    _webView.CoreWebView2.ProcessFailed -= OnPageProcessFailed;
                     // Must be OUR OnDownloadStarting, not _hb's: `-=` matches on delegate
                     // target, and we subscribed this class's method (which forwards to _hb).
                     // Unsubscribing _hb's was a silent no-op that left the handler attached.
@@ -985,8 +1095,6 @@ namespace KitveiHakodeshLib
                 _serviceRelay?.Detach();
                 _webSites?.Detach();
                 StopWatchingLowMemory();
-            PdfOpenLog.Begin();
-            PdfOpenLog.WatchPage(_webView.CoreWebView2);
                 if (_serviceRelay != null) KitveiHakodeshLib.Service.KitveiHakodeshServiceOwnership.WindowClosed();
 
             }

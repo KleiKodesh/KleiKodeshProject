@@ -4,6 +4,7 @@ import { useEventListener } from '@vueuse/core'
 import AppShell from '@/layout/AppShell.vue'
 import SiteFrameLayer from '@/features/websites/SiteFrameLayer.vue'
 import GlobalContextMenu from '@/components/GlobalContextMenu.vue'
+import WindowOverlays from './WindowOverlays.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
 import { useTabSwipeNavigation } from '@/composables/useTabSwipeNavigation'
@@ -23,6 +24,7 @@ useTabSwipeNavigation(useHostWindow(), props.windowKey)
     <!-- This window's website frames (after the shell: their CSS anchors come first) and right-click menu. -->
     <SiteFrameLayer />
     <GlobalContextMenu />
+    <WindowOverlays />
   </div>
 </template>
 

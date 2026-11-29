@@ -221,6 +221,14 @@
     "rename": "Rename",
     "delete": "Delete"
   },
+  "draft": {
+    "title": "Unsaved changes found",
+    "desc": "Unsaved changes to \"{name}\" ({time}) were found: the app closed before they were saved. Save them as a new copy? Your original file is not changed. Cancel keeps them for next time.",
+    "saveCopy": "Save recovered copy...",
+    "discard": "Delete the changes",
+    "changed": "The file changed after these edits were kept, so they cannot be applied safely. Your file was not touched.",
+    "suffix": "recovered"
+  },
   "saveDoc": {
     "save": "Save",
     "saveAs": "Save as...",
@@ -228,6 +236,8 @@
     "saved": "Saved",
     "unsaved": "Unsaved changes",
     "failed": "Could not save the document: {error}",
+    "journalUndone": "An unfinished save was undone, your file is as it was before",
+    "journalDoubt": "An unfinished save was found but the file could not be checked safely. The file was not changed.",
     "noFile": "This document has no file to save into. Use Save as."
   },
   "saveAndPrint": "Save and print",

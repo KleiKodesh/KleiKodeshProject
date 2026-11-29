@@ -1,4 +1,5 @@
 import themesData from './themes.json'
+import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 import type { ThemePreset, Theme, ThemeColors } from './themeTypes'
 import { lighten, darken, hexToRgb, hexToRgbObj, mixHex } from './themeColorUtils'
 
@@ -95,7 +96,8 @@ export function applyTheme(preset: ThemePreset, backgroundTint = BACKGROUND_TINT
   // suppress transitions for the frame the new variables land in.
   const root = document.documentElement
   root.classList.add('theme-switching')
-  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')))
+  // Two frames of a window the user sees (the page's own window gets none in the desktop app).
+  onNextHostFrame(() => onNextHostFrame(() => root.classList.remove('theme-switching')))
 
   document.documentElement.setAttribute('data-theme-preset', preset)
   document.documentElement.classList.toggle('dark', isDark)

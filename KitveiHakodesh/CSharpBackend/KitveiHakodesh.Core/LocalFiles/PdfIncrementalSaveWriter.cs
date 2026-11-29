@@ -26,7 +26,7 @@ namespace KitveiHakodesh.Core.LocalFiles;
 public static class PdfIncrementalSaveWriter
 {
     /// <summary>Returns null on success, else an error message (nothing written).</summary>
-    public static string? WriteTail(string? path, long offset, byte[]? tail, byte[]? anchor, long? expectedLength = null)
+    public static string? WriteTail(string? path, long offset, byte[]? tail, byte[]? anchor, long? expectedLength = null, bool journal = true)
     {
         // A drive-letter (C:\x.pdf) or UNC (\\server\share\x.pdf) path, as PdfFileWriter; relative
         // and device paths are refused. (No IsPathFullyQualified: also compiled into the net48 host.)
@@ -40,6 +40,13 @@ public static class PdfIncrementalSaveWriter
         if (anchor is null || anchor.Length == 0 || offset < anchor.Length) return "missing anchor";
         if (!File.Exists(path)) return "file not found";
 
+        // A journal left by an earlier cut-short save is settled first (PdfSaveJournal): undone when it can be
+        // undone exactly. One that no state of the file explains (the file was changed by another tool since)
+        // does not stop this save: the checks below prove the file is what the viewer loaded, and the journal
+        // is replaced by this save's own.
+        bool doubted = journal && PdfSaveJournal.Recover(path) == PdfSaveRecoveryOutcome.Doubt;
+
+        bool journaled = false;
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
@@ -58,12 +65,41 @@ public static class PdfIncrementalSaveWriter
             for (int i = 0; i < onDisk.Length; i++)
                 if (onDisk[i] != anchor[i]) return "file changed on disk";
 
+            if (doubted) PdfSaveJournal.Discard(path);
+
+            // Journal first (fsynced), then the write: a power cut in between leaves a journal that puts the original back.
+            if (journal)
+            {
+                long original = fs.Length;
+                if (original >= offset && original - offset <= PdfSaveJournal.MaxOldTailBytes)
+                {
+                    var oldTail = new byte[original - offset];
+                    fs.Seek(offset, SeekOrigin.Begin);
+                    int got = 0;
+                    while (got < oldTail.Length)
+                    {
+                        int n = fs.Read(oldTail, got, oldTail.Length - got);
+                        if (n <= 0) return "file changed on disk";
+                        got += n;
+                    }
+                    journaled = PdfSaveJournal.Begin(path, offset, original, anchor, oldTail, tail);
+                }
+            }
+
             fs.Seek(offset, SeekOrigin.Begin);
             fs.Write(tail, 0, tail.Length);
             fs.SetLength(offset + tail.Length);
             fs.Flush(flushToDisk: true);
-            return null;
         }
-        catch (Exception ex) { return ex.Message; }
+        catch (Exception ex)
+        {
+            // The write failed part way: put the original back now, from the journal.
+            if (journaled) PdfSaveJournal.RecoverOwn(path);
+            return ex.Message;
+        }
+
+        // The file is closed and fsynced: the journal has done its job.
+        if (journaled) PdfSaveJournal.Complete(path);
+        return null;
     }
 }

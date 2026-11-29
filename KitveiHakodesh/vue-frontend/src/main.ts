@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
-import { installHostAnimationFrame } from './webview-host/hostAnimationFrame'
+import { installUnsavedQuitGuard } from './webview-host/unsavedQuitGuard'
+import { installPdfSaveJournalNotice } from './webview-host/pdfSaveJournalNotice'
 import { VueWindowedScroller } from 'vue-windowed-scroller'
 import { createPinia } from 'pinia'
 import App from './App.vue'
@@ -25,6 +26,8 @@ import { checkAndExecPendingDbSwitchCleanup } from './webview-host/dbSwitchClean
 import { installBrowserPersistenceFlush, installHostPersistenceFlush } from './webview-host/persistenceFlush'
 import { whenStartupContentDrawn } from './webview-host/serviceIdle'
 import { installTabMoveHost, markLocalFileRestoreReady } from './webview-host/tabMove'
+import { onNextHostFrame } from './composables/detachedWindow/hostWindow'
+import { hostDiagLog } from './webview-host/hostDiagLog'
 
 // Synchronous localStorage check — zero cost on normal boots.
 // Only opens IDB if a reset was scheduled (rare safety net).
@@ -80,7 +83,7 @@ app.mount('#app')
 // book-view tab's own line fetch) isn't blocked.
 function warmServiceInBackground() {
   if (!dbReady.value) return
-  requestAnimationFrame(() => {
+  onNextHostFrame(() => {
     void getCategoryContents(null).catch(() => { /* the page that needs it reports the error */ })
   })
 }
@@ -115,8 +118,15 @@ if (hasHostBridge) {
   installHostPersistenceFlush(() => useWorkspaceStore().discardWindowData())
   // Tabs dragged between the desktop app's windows travel through these (tabMove.ts).
   installTabMoveHost()
-  // The page's own window is hidden (it draws every window); PDF.js draws on its animation frames (hostAnimationFrame.ts).
-  installHostAnimationFrame()
+  installUnsavedQuitGuard()
+  installPdfSaveJournalNotice()
+  // The page host's window is hidden; whether its document counts as visible (frames, transitions) is worth a line in the log.
+  setTimeout(() => {
+    let frames = 'no frame in 2 s'
+    const asked = performance.now()
+    requestAnimationFrame(() => { frames = 'frame after ' + Math.round(performance.now() - asked) + ' ms' })
+    setTimeout(() => hostDiagLog('host', 'page window: visibilityState ' + document.visibilityState + ', ' + frames), 2000)
+  }, 8000)
   window.chrome?.webview?.postMessage({ id: '0', action: 'appReady' })
   // The desktop host keeps its last-session snapshot up until this: hiding it on
   // 'appReady' would show the restored view empty while its content is still loading.

@@ -166,7 +166,7 @@ onBeforeUnmount(() => m.setDialogElement(null))
 const isLtr = () => hostWindow.getComputedStyle(props.scroller ?? hostWindow.document.body).direction !== 'rtl'
 /** Text on an annotation-coloured comment: PDF.js's comment foreground. */
 const tintedForeground = () => {
-  const c = (CSSConstants as any).commentForegroundColor as number[] | undefined
+  const c = CSSConstants.commentForegroundColor as number[] | undefined
   return c ? `rgb(${c.join(',')})` : ''
 }
 const commentDialogStyle = computed(() => {

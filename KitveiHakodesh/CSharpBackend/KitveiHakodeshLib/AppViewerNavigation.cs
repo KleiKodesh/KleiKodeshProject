@@ -38,6 +38,7 @@ namespace KitveiHakodeshLib
 
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
+            PageNavigationCompleted?.Invoke(this, EventArgs.Empty);
             // A Save As whose navigation failed before any download started gets no other answer.
             if (!e.IsSuccess) _hb?.NotifySaveAsNavigationFailed(e.WebErrorStatus.ToString());
 
@@ -70,6 +71,19 @@ namespace KitveiHakodeshLib
                 InstallHorizontalWheelFilter();
             }
         }
+
+        /// <summary>The page itself (the app shell) starts a navigation: a reload, or its first load.</summary>
+        public event EventHandler PageNavigationStarting;
+
+        /// <summary>A navigation of the WebView2 finished (successfully or not).</summary>
+        public event EventHandler PageNavigationCompleted;
+
+        /// <summary>
+        /// True while a page host's page reloads with windows open: on its way out the page closes its windows
+        /// (pagehide) and opens them again after the load, so their closing must not close the host
+        /// (and with it the app) - see Program.Docking.
+        /// </summary>
+        public bool PageReloading { get; set; }
 
         /// <summary>The Vue app's own URL — the one navigation must always be able to fall back to.</summary>
         internal const string AppShellUrl = "http://kitveihakodesh-app/index.html";
@@ -105,7 +119,11 @@ namespace KitveiHakodeshLib
             foreach (string prefix in _allowedNavigationPrefixes)
             {
                 if (url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (url.StartsWith("http://kitveihakodesh-app/", StringComparison.OrdinalIgnoreCase))
+                        PageNavigationStarting?.Invoke(this, EventArgs.Empty);
                     return;
+                }
             }
             e.Cancel = true;
             System.Diagnostics.Debug.WriteLine("[AppViewer] Blocked navigation to: " + url);

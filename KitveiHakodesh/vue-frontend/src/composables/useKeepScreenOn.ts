@@ -1,7 +1,7 @@
 import { isFromWebsiteFrame } from '@/features/websites/websiteFrameSource'
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
-import { useDocumentVisibility, useEventListener, useIntervalFn, useWindowSize } from '@vueuse/core'
+import { activeHostWindow, allHostWindows, onDetachedWindowOpened, type HostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useIntervalFn } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
@@ -21,6 +21,10 @@ const CHECK_INTERVAL_MS = 30_000
  * Holds the screen awake (Screen Wake Lock API) per the keep-screen-on settings.
  * Mounted once, in App.vue.
  *
+ * The desktop app's own window is a hidden page host: its document is never visible (the browser refuses
+ * a wake lock for it) and never sees the reader. So visibility, size, fullscreen and the lock itself come
+ * from the window the reader works in (activeHostWindow), and activity is listened for in every host window.
+ *
  * The lock is held exactly while `wanted` is true AND the page is visible: the browser
  * drops it by itself when the page is hidden and refuses a request made while hidden, so
  * every change of either one goes through `syncWakeLock`, which asks again or lets go.
@@ -30,11 +34,19 @@ export function useKeepScreenOn() {
   const { keepScreenOnMode, keepScreenOnIdleMinutes } = storeToRefs(settings)
   const tabStore = useTabStore()
   const bookViewStore = useBookViewStore()
-  const visibility = useDocumentVisibility()
 
-  // Re-read on resize: F11 changes the window size, nothing else tells us.
-  const { height } = useWindowSize()
-  const isFullscreen = computed(() => (height.value, isWindowFullscreen()))
+  // The window the reader works in, and what is read from it. Re-read (resync) when a window gains
+  // focus, resizes (F11 changes the size, nothing else tells us), changes visibility, opens, or on
+  // the periodic check - a closed window sends nothing.
+  let activeWindow: HostWindow = activeHostWindow()
+  const visibility = ref<DocumentVisibilityState>(activeWindow.document.visibilityState)
+  const isFullscreen = ref(isWindowFullscreen())
+  function resync() {
+    activeWindow = activeHostWindow()
+    visibility.value = activeWindow.document.visibilityState
+    isFullscreen.value = isWindowFullscreen()
+    void syncWakeLock()
+  }
 
   const isReading = computed(() => {
     return READING_ROUTES.has(tabStore.activeTab.route)
@@ -53,9 +65,6 @@ export function useKeepScreenOn() {
     const minutes = keepScreenOnIdleMinutes.value
     isIdle.value = minutes > 0 && Date.now() - lastActivityAt > minutes * 60_000
   }
-  for (const type of ACTIVITY_EVENTS)
-    useEventListener(window, type, markActive, { capture: true, passive: true })
-
   // PDFs and HTML files live in iframes, and events inside an iframe never reach this
   // window. A frame we can reach (the PDF viewer) gets the same listeners when it loads -
   // they die with its document, so there is nothing to remove. A frame we cannot reach
@@ -68,22 +77,27 @@ export function useKeepScreenOn() {
     for (const type of ACTIVITY_EVENTS)
       frameDocument.addEventListener(type, markActive, { capture: true, passive: true })
   }
-  useEventListener(document, 'load', onFrameLoad, { capture: true })
   function onFrameMessage(e: MessageEvent) {
     // A Torah website's frame cannot keep the screen awake by posting messages.
     if (isFromWebsiteFrame(e.source)) return
     const type = e.data?.type
     if (type === 'htmlViewScroll' || type === 'iframeKeydown') markActive()
   }
-  useEventListener(window, 'message', onFrameMessage)
 
-  // Reading in an extra app window (or a pop-out) is activity too. Its listeners die
-  // with that window, so there is nothing to remove.
-  onScopeDispose(onDetachedWindowOpened((detached) => {
+  // Every host window: the app's own, every extra app window / pop-out open now and those opened later.
+  // Their listeners die with their window, and the app's own lives as long as the app.
+  function listenIn(host: HostWindow) {
     for (const type of ACTIVITY_EVENTS)
-      detached.addEventListener(type, markActive, { capture: true, passive: true })
-    detached.document.addEventListener('load', onFrameLoad, { capture: true })
-    detached.addEventListener('message', onFrameMessage)
+      host.addEventListener(type, markActive, { capture: true, passive: true })
+    host.document.addEventListener('load', onFrameLoad, { capture: true })
+    host.addEventListener('message', onFrameMessage)
+    for (const type of ['focus', 'resize'] as const) host.addEventListener(type, resync)
+    host.document.addEventListener('visibilitychange', resync)
+  }
+  for (const host of allHostWindows()) listenIn(host)
+  onScopeDispose(onDetachedWindowOpened((detached) => {
+    listenIn(detached)
+    resync()
   }))
 
   const wanted = computed(() => {
@@ -97,11 +111,18 @@ export function useKeepScreenOn() {
   })
 
   let heldLock: WakeLockSentinel | null = null
+  let heldIn: HostWindow | null = null
   let isRequesting = false
   const shouldHold = () => wanted.value && visibility.value === 'visible'
 
   async function syncWakeLock() {
-    if (!('wakeLock' in navigator)) return
+    if (!('wakeLock' in activeWindow.navigator)) return
+    // The reader moved to another window: a lock belongs to the window that asked for it.
+    if (heldLock && heldIn !== activeWindow) {
+      const old = heldLock
+      heldLock = null
+      if (!old.released) await old.release().catch(() => {})
+    }
     if (!shouldHold()) {
       const lock = heldLock
       heldLock = null
@@ -110,11 +131,13 @@ export function useKeepScreenOn() {
     }
     if (heldLock || isRequesting) return
     isRequesting = true
+    const requestWindow = activeWindow
     try {
-      const lock = await navigator.wakeLock.request('screen')
+      const lock = await requestWindow.navigator.wakeLock.request('screen')
       // The browser lets go by itself when the page is hidden.
       lock.addEventListener('release', () => { if (heldLock === lock) heldLock = null })
       heldLock = lock
+      heldIn = requestWindow
     } catch {
       // Refused (page not visible yet, battery saver). The next check asks again.
     } finally {
@@ -125,9 +148,11 @@ export function useKeepScreenOn() {
   }
 
   watch([wanted, visibility], syncWakeLock, { immediate: true })
+  // The reader moved to another app window (tabStore knows before the window's focus event arrives).
+  watch(() => tabStore.focusedWindow, resync)
   watch(keepScreenOnIdleMinutes, checkIdle)
   useIntervalFn(() => {
     checkIdle()
-    void syncWakeLock()
+    resync()
   }, CHECK_INTERVAL_MS)
 }

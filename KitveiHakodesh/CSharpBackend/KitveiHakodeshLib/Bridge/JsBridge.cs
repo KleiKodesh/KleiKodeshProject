@@ -137,6 +137,44 @@ namespace KitveiHakodeshLib.Bridge
         e.preventDefault();
     }, true);
 
+    // Gestures and title for the parent page. The frame is cross-origin, so the Vue page cannot
+    // listen on this window itself (HtmlViewPage.vue answers these messages): horizontal
+    // trackpad wheel -> htmlViewWheel (tab history swipe), a touch swipe -> htmlViewSwipe,
+    // and the document's <title> -> htmlViewTitle (the tab's name). Gestures that start inside
+    // a horizontally scrollable element belong to that element and are not forwarded.
+    function inHScroller(el) {
+        while (el && el.nodeType === 1 && el !== document.documentElement) {
+            if (el.scrollWidth > el.clientWidth + 1) {
+                var ox = getComputedStyle(el).overflowX;
+                if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') return true;
+            }
+            el = el.parentElement;
+        }
+        return false;
+    }
+    window.addEventListener('wheel', function (e) {
+        if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 0.5 || inHScroller(e.target)) return;
+        window.top.postMessage({ type: 'htmlViewWheel', deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode }, '*');
+    }, { passive: true });
+    var touchStart = null;
+    window.addEventListener('touchstart', function (e) {
+        touchStart = e.touches.length === 1 && !inHScroller(e.target)
+            ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    }, { passive: true });
+    window.addEventListener('touchend', function (e) {
+        if (!touchStart || !e.changedTouches.length) return;
+        var dx = e.changedTouches[0].clientX - touchStart.x, dy = e.changedTouches[0].clientY - touchStart.y;
+        touchStart = null;
+        if (Math.abs(dx) < 60 || Math.abs(dx) <= Math.abs(dy)) return;
+        window.top.postMessage({ type: 'htmlViewSwipe', direction: dx > 0 ? 'right' : 'left' }, '*');
+    }, { passive: true });
+    function reportTitle() {
+        var t = (document.title || '').trim();
+        if (t) window.top.postMessage({ type: 'htmlViewTitle', title: t }, '*');
+    }
+    if (document.readyState === 'complete') reportTitle();
+    else window.addEventListener('load', reportTitle);
+
     // Listen for scrollTo commands posted by HtmlViewPage.vue on iframe load.
     window.addEventListener('message', function (e) {
         if (!e.data) return;

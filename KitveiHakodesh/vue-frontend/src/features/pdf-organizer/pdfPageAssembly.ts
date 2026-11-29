@@ -1,5 +1,6 @@
 import { PDF_RESOURCES_URL } from '@/features/pdf-reader/pdfResources'
 import { getDocument, type PDFDocumentProxy, type PDFWorker } from 'pdfjs-dist'
+import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { RANGE_CHUNK_BYTES, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
 import { sharedPdfWorkerInUse } from '@/features/pdf-reader/usePdfScroller'
 import { setPageRotations } from './pdfRotationUpdate'
@@ -96,15 +97,14 @@ export async function assemblePdf(
   primary: PDFDocumentProxy,
   pages: OrganizerPage[],
   sources: Map<number, OrganizerSource>,
-  options: { outline?: unknown } = {},
+  options: { outline?: EditedOutlineItem[] | null } = {},
 ): Promise<Uint8Array> {
   if (!pages.length) throw new Error('no pages')
   const { infos, blanks } = pageInfosFor(pages, sources)
   for (const { pos, page } of blanks) {
     infos.push({ image: await blankImage(page.blankSize ?? { width: 612, height: 792 }), pageIndices: [pos] })
   }
-  const extract = primary.extractPages as unknown as (infos: PageInfo[], copyLevels?: null, o?: { outline?: unknown }) => Promise<Uint8Array | null>
-  const bytes = await extract.call(primary, infos, null, options.outline ? { outline: options.outline } : {})
+  const bytes = await primary.extractPages(infos, undefined, options.outline ? { outline: options.outline } : {})
   if (!bytes) throw new Error('page editor returned nothing')
   const turns = new Map<number, number>()
   pages.forEach((p, i) => { if (p.rotation % 360) turns.set(i, p.rotation) })
@@ -118,10 +118,8 @@ export async function assemblePdf(
  * Bytes (a document built here, e.g. cut pages) are handed to the worker, not copied.
  */
 export async function openPdfSource(source: { url: string } | { bytes: Uint8Array }, sameWorkerAs: PDFDocumentProxy): Promise<PDFDocumentProxy> {
-  // The worker `sameWorkerAs` runs in (our fork records it as _usedWorker; older engines only
-  // the one PDF.js created itself, else the viewers' shared one - usePdfScroller).
-  const task = sameWorkerAs.loadingTask as unknown as { _usedWorker?: PDFWorker | null; _worker: PDFWorker | null }
-  const worker = task._usedWorker ?? task._worker ?? sharedPdfWorkerInUse() ?? undefined
+  // The worker `sameWorkerAs` runs in (our fork records it as _usedWorker), else the viewers' shared one - usePdfScroller.
+  const worker = sameWorkerAs.loadingTask._usedWorker ?? sharedPdfWorkerInUse() ?? undefined
   // Same decoder files as the viewer (usePdfScroller): scanned pages and Hebrew fonts render blank without them.
   const resources = PDF_RESOURCES_URL
   const range = 'url' in source ? await rangeTransportFor(source.url) : null

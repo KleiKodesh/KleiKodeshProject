@@ -145,7 +145,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const jumpHistory = createPdfJumpHistory(eventBus, viewer)
   // Drawn pages kept: 3; idle cleanup after 5 s; a jump cancels draws left behind (the old viewer's tuning).
   const pageMemory = usePdfPageMemory(container, eventBus, viewer, pdfDocument)
-  linkService.setHistory(jumpHistory.linkHistory as never)
+  linkService.setHistory(jumpHistory.linkHistory)
   /** Each PDF reopens at its last place, zoom, rotation, modes and side panel (PDF.js's ViewHistory). */
   const viewHistory = usePdfViewHistory(container, eventBus, linkService)
   eventBus.on('pagerendered', () => (loading.value = false))
@@ -482,6 +482,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   }
 
   onBeforeUnmount(() => {
+    // An open still running is superseded: its destroyed loading task must not be reported as a failed load.
+    openGeneration++
     unlinkSearchIndex?.()
     unlinkSearchIndex = null
     void scriptingManager.setDocument(null)

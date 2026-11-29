@@ -64,6 +64,10 @@ namespace KitveiHakodeshLib
         // ── HebrewBooks ──
         public static string NoLocalFolderConfigured => T("לא הוגדרה תיקיית שמירה", "No save folder is set");
 
+        // ── Closing the app with unsaved PDF edits (AppViewer.CloseAfterPersistenceFlush) ──
+        public static string UnsavedPdfQuitQuestion => T("\u05d9\u05e9 \u05e9\u05d9\u05e0\u05d5\u05d9\u05d9\u05dd \u05e9\u05dc\u05d0 \u05e0\u05e9\u05de\u05e8\u05d5 \u05d1\u05e7\u05d5\u05d1\u05e5 PDF. \u05dc\u05e1\u05d2\u05d5\u05e8 \u05e7\u05d1\u05d5\u05e2 \u05d5\u05dc\u05d0\u05d1\u05d3 \u05d0\u05d5\u05ea\u05dd?",
+            "There are unsaved changes in a PDF. Close anyway and lose them?");
+
         // ── Word export / paste ──
         public static string BusyPaste => T("פעולת הדבקה אחרת מתבצעת כעת.", "Another paste is in progress.");
         public static string BusyExport => T("פעולת ייצוא אחרת מתבצעת כעת.", "Another export is in progress.");

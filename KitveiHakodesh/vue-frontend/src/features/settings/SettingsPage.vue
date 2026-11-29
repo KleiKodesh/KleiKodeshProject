@@ -23,6 +23,7 @@ import SettingsPageAdvancedSection from './SettingsPageAdvancedSection.vue'
 import SettingsPageResetSection from './SettingsPageResetSection.vue'
 import SettingsPageKeyboardShortcutsSection from './SettingsPageKeyboardShortcutsSection.vue'
 import SettingsPageAboutSection from './SettingsPageAboutSection.vue'
+import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -128,7 +129,7 @@ onMounted(() => {
       el.scrollTop = saved
       // Released after the scroll event this assignment queued has been dispatched,
       // so a clamped result cannot overwrite the saved offset.
-      requestAnimationFrame(() => { restoringScroll = false })
+      onNextHostFrame(() => { restoringScroll = false })
     }
   })
 })

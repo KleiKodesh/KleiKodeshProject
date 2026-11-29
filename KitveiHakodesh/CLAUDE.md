@@ -10,9 +10,21 @@ The page draws every window: the main one, extra app windows, widget and comment
 - Helpers use the element's `ownerDocument` / `defaultView`; app-wide actions `activeHostWindow()` /
   `allHostWindows()`. A frame's `postMessage` reaches its own parent window.
 - New window types go through the same page and `FluentChromeTabs.ScreenDocking` (dock, tile, never overlap).
-- The page's own window (the main window, `AppViewer.IsPageHost`) is ALWAYS hidden in the desktop app: there
-  `document.visibilityState` is `hidden` and `requestAnimationFrame` never fires (PDF.js stalled on it, fixed by
-  `webview-host/hostAnimationFrame.ts`). Anything that waits for a frame, visibility or focus must use the window
-  it is drawn in, not the global `window`. Dev and a fresh start do not show this: test the Release build 30 s
-  after launch. `logs/pdf-open.log` (`PdfOpenLog`, `hostDiagLog`) shows what a stuck open is waiting on.
+- The page's own window (the main window, `AppViewer.IsPageHost`) never shows in the desktop app: the form is
+  hidden, and the page draws every visible window. It is hidden ONLY AFTER its WebView2 exists
+  (`Program.Docking.cs` MakePageHost, `AppViewer.CoreInitialized`): the WebView2 control hands its visibility to
+  the page when it is created, so a host hidden before that gave the page `visibilityState` `hidden` - no
+  `requestAnimationFrame`, every Vue `<Transition>` stalled, PDF pages never finished drawing. Never hide the host
+  earlier. The page host still never has FOCUS: focus, clipboard, wake lock and selection must use the window the
+  UI is drawn in (`useHostWindow()` / `activeHostWindow()`), not the global `window`. Timers run unthrottled
+  (browser flags in `AppViewer.cs`). A reload of the page makes it close its windows and reopen them: the host
+  survives it (`PageReloading`, `WatchPageReloads`). Test the Release build 30 s after launch (dev and a fresh
+  start hide these problems). `logs/pdf-open.log` (`PdfOpenLog`, `hostDiagLog`) shows what a stuck open is waiting
+  on and, after startup, `page window: visibilityState ..., frame after N ms`.
 
+# Checking the frontend
+
+- Type check: `npm run type-check` in `vue-frontend` (or `npm run build`, which is `vue-tsc --build && vite build`).
+  NEVER a bare `npx vue-tsc --noEmit`: the root `tsconfig.json` has no files (references only), so it checks
+  nothing and reports success. A "type check clean" that did not come from one of those two commands is not a check.
+- Check once when a batch of edits is done, not after each step.

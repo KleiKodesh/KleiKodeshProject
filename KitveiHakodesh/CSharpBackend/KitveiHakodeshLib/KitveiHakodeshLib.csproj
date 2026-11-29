@@ -191,6 +191,9 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfFileWriter.cs">
       <Link>Core\LocalFiles\PdfFileWriter.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfSaveJournal.cs">
+      <Link>Core\LocalFiles\PdfSaveJournal.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfIncrementalSaveWriter.cs">
       <Link>Core\LocalFiles\PdfIncrementalSaveWriter.cs</Link>
     </Compile>
@@ -242,10 +245,10 @@
     <Compile Include="Pdf\LocalFileHandler.cs" />
     <Compile Include="Pdf\PdfFilePrinter.cs" />
     <Compile Include="Pdf\PdfViewerReady.cs" />
+    <Compile Include="Pdf\PdfOpenLog.cs" />
     <Compile Include="Pdf\WindowsRecentDocuments.cs" />
     <Compile Include="Pdf\WordToPdfConverter.cs" />
     <Compile Include="Dictionary\WordThesaurusProvider.cs" />
-    <Compile Include="Pdf\PdfOpenLog.cs" />
     <Compile Include="WordExporter.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

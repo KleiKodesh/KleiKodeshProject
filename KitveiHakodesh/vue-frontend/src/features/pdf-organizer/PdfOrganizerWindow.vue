@@ -4,6 +4,7 @@
  * closed by the PDF viewer's toolbar toggle, working on that tab's open document - the
  * window shares this page's script, so it is the very same PDFDocumentProxy.
  */
+import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { ref, watch } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import DetachedWindow from '@/components/DetachedWindow.vue'
@@ -20,8 +21,10 @@ const props = defineProps<{
   filePath: string | null
   /** Bumped by the toolbar toggle to bring an open organizer to the front. */
   focusRequest?: number
+  /** The viewer's unsaved edits staged into the page editor (PdfOrganizerView.stageEdits). */
+  stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
 }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean] }>()
 
 const ORGANIZER_SIZE = { width: 980, height: 720 }
 const detachedWindow = ref<InstanceType<typeof DetachedWindow> | null>(null)
@@ -33,7 +36,11 @@ function requestClose() {
   if (view.value) view.value.requestClose()
   else emit('close')
 }
-defineExpose({ requestClose })
+/** Save the page changes into the file (the unsaved-changes dialog's Save); false when not saved. */
+async function save(): Promise<boolean> {
+  return view.value ? view.value.save() : true
+}
+defineExpose({ requestClose, save })
 
 function onBlocked() {
   emit('close')
@@ -57,8 +64,10 @@ function onBlocked() {
       :document="document"
       :file-name="fileName"
       :file-path="filePath"
+      :stage-edits="stageEdits"
       @close="emit('close')"
       @saved="emit('saved')"
+      @dirty="emit('dirty', $event)"
     />
   </DetachedWindow>
 </template>

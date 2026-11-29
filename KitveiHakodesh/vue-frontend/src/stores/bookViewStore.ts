@@ -56,6 +56,8 @@ export interface PdfBridge {
   hasUnsavedChanges: () => boolean
   /** Save in place (Save As when the tab has no file). Resolves true once the file was written. */
   save: () => Promise<boolean>
+  /** The edits were given up (closed without saving): the recovery draft of them goes too. */
+  discardDraft?: () => void
 }
 
 export const useBookViewStore = defineStore('bookView', () => {
@@ -342,12 +344,18 @@ export const useBookViewStore = defineStore('bookView', () => {
     return pdfBridgeByTabId.get(tabId)?.hasUnsavedChanges() === true
   }
 
+  /** Ids of every tab (or stand-in tab of a widget) whose live PDF viewer has unsaved edits. */
+  function unsavedPdfTabIds(): string[] {
+    const ids: string[] = []
+    for (const [tabId, bridge] of pdfBridgeByTabId) {
+      if (bridge.hasUnsavedChanges()) ids.push(tabId)
+    }
+    return ids
+  }
+
   /** True when ANY tab has unsaved PDF edits - the app-close guard. */
   function hasAnyUnsavedPdfChanges(): boolean {
-    for (const bridge of pdfBridgeByTabId.values()) {
-      if (bridge.hasUnsavedChanges()) return true
-    }
-    return false
+    return unsavedPdfTabIds().length > 0
   }
 
   /**
@@ -359,20 +367,21 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null }[]
+    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
 
   /** `tabId` - set when the request is about exactly ONE dirty tab, enabling
    *  the dialog's Save action (save that tab, then proceed). */
-  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null) {
-    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null })
+  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void) {
+    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled })
   }
 
   function resolvePdfCloseConfirm(confirmed: boolean) {
     const pending = pdfClosePendingQueue.value.shift()
     if (confirmed && pending) pending.proceed()
+    else pending?.cancelled?.()
   }
 
   /** Dequeue the head WITHOUT resolving — the save-as flow needs to hold the
@@ -384,6 +393,7 @@ export const useBookViewStore = defineStore('bookView', () => {
   return {
     hasUnsavedPdfChanges,
     hasAnyUnsavedPdfChanges,
+    unsavedPdfTabIds,
     pdfClosePending,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,

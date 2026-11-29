@@ -1,3 +1,4 @@
+import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { disposeThumbnailEngine } from '@/features/pdf-reader/pdfThumbnailEngine'
@@ -164,10 +165,10 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
   }
 
   /** The PDF of the given pages (default: all, in the organizer's order). */
-  function assemble(list: OrganizerPage[] = pages.value): Promise<Uint8Array> {
+  function assemble(list: OrganizerPage[] = pages.value, options: { outline?: EditedOutlineItem[] | null } = {}): Promise<Uint8Array> {
     const doc = document.value
     if (!doc) return Promise.reject(new Error('no document'))
-    return assemblePdf(doc, list, sources.value)
+    return assemblePdf(doc, list, sources.value, options)
   }
   /** After a save: the document as it now is becomes the clean state (until it reloads). */
   function markSaved() {
