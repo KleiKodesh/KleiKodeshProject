@@ -15,7 +15,7 @@
 import { computed, ref, shallowRef, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import { IconSearch20Regular, IconInfo16Regular, IconArrowRight16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconSearch20Regular, IconInfo16Regular, IconArrowRight16Regular, IconBookOpen20Regular, IconPeople20Regular } from '@iconify-prerendered/vue-fluent'
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import FilterPills, { type FilterPillItem } from '@/components/FilterPills.vue'
@@ -48,27 +48,22 @@ const searchText = computed({
 })
 const books = useBibliographyList(booksQuery)
 
-/** The books pill's key in the filter row; every other key is an era id. */
-const BOOKS_PILL = 'books'
-const selectedPills = ref<string[]>([])
-const eraId = computed(() => {
-  const key = selectedPills.value[0]
-  return key && key !== BOOKS_PILL ? Number(key) : null
-})
+const selectedEras = ref<string[]>([])
+const eraId = computed(() => (selectedEras.value.length ? Number(selectedEras.value[0]) : null))
 const list = useBiographyCards(query, eraId)
 
-/** One row: "all", the eras, then the books (the library's bibliography). */
-const filterPills = computed<FilterPillItem[]>(() => [
-  ...(info.value?.eras ?? []).map((era) => ({ key: String(era.id), label: era.label, title: `${era.count}` })),
-  { key: BOOKS_PILL, label: t('biographies.tabs.books') },
-])
+const eraPills = computed<FilterPillItem[]>(() =>
+  (info.value?.eras ?? []).map((era) => ({ key: String(era.id), label: era.label, title: `${era.count}` })))
 
-/** One pill at a time: a new pick replaces the old one. The books pill shows the books;
- *  "all" or an era shows the people. */
-function onPillsChanged(keys: string[]) {
-  const picked = keys.length ? keys[keys.length - 1]! : null
-  selectedPills.value = picked ? [picked] : []
-  tab.value = picked === BOOKS_PILL ? 'books' : 'people'
+/** One era at a time: a new pick replaces the old one. */
+function onErasChanged(keys: string[]) {
+  selectedEras.value = keys.length ? [keys[keys.length - 1]!] : []
+}
+
+/** The two modes, switched by the icons in the search bar: the library's books, or the authors. */
+function setMode(mode: BiographiesTab) {
+  tab.value = mode
+  openedCard.value = null
 }
 
 // A linked teacher, student or relative, or a book's author, opens on its own, with a way back to the list.
@@ -129,14 +124,36 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
           class="search-input"
           :placeholder="tab === 'people' ? t('biographies.searchPlaceholder') : t('biographies.books.searchPlaceholder')"
         />
+        <template #right>
+          <div class="mode-buttons" role="group" :aria-label="t('biographies.modes')">
+            <button
+              type="button"
+              class="mode-button"
+              :aria-pressed="tab === 'books'"
+              :title="t('biographies.tabs.books')"
+              @click="setMode('books')"
+            >
+              <IconBookOpen20Regular />
+            </button>
+            <button
+              type="button"
+              class="mode-button"
+              :aria-pressed="tab === 'people'"
+              :title="t('biographies.tabs.people')"
+              @click="setMode('people')"
+            >
+              <IconPeople20Regular />
+            </button>
+          </div>
+        </template>
       </TopSearchBar>
     </template>
 
     <div v-if="unavailable" class="state">{{ t('biographies.unavailable') }}</div>
 
     <template v-else>
-      <div v-if="info?.eras.length && !openedCard" class="bio-filters">
-        <FilterPills :model-value="selectedPills" :items="filterPills" :all-label="t('biographies.allEras')" @update:model-value="onPillsChanged" />
+      <div v-if="tab === 'people' && eraPills.length && !openedCard" class="bio-filters">
+        <FilterPills :model-value="selectedEras" :items="eraPills" :all-label="t('biographies.allEras')" @update:model-value="onErasChanged" />
       </div>
 
       <div v-if="openedCard" class="bio-opened">
@@ -214,6 +231,35 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
 .search-icon { color: var(--text-secondary); }
 /* Fill, border, colors and the search-cancel button come from the global `.search-inner input` rule. */
 .search-input { flex: 1; }
+.mode-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.mode-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* Smaller than the bar, so the highlight leaves room above and below. */
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.mode-button svg {
+  width: 16px;
+  height: 16px;
+}
+.mode-button:hover { background: var(--hover-bg); }
+/* The current mode: a filled, accent-coloured button, plain to see. */
+.mode-button[aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent-color);
+}
 .bio-filters { padding: 8px var(--page-gutter, 16px) 0; }
 .bio-count {
   padding: 6px var(--page-gutter, 16px);

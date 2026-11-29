@@ -38,7 +38,7 @@
   "showAllBooks": "Show all {count} books",
   "showFewerBooks": "Show fewer books",
   "tabs": {
-    "people": "People",
+    "people": "Authors",
     "books": "Books"
   },
   "books": {
@@ -51,5 +51,6 @@
     "open": "Open book",
     "aboutAuthor": "About the author",
     "noAuthorFound": "No biography of the author was found"
-  }
+  },
+  "modes": "View"
 }

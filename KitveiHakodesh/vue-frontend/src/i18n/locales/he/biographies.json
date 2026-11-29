@@ -38,7 +38,7 @@
   "showAllBooks": "הצג את כל {count} הספרים",
   "showFewerBooks": "הצג פחות ספרים",
   "tabs": {
-    "people": "אישים",
+    "people": "מחברים",
     "books": "ספרים"
   },
   "books": {
@@ -51,5 +51,6 @@
     "open": "פתח ספר",
     "aboutAuthor": "על המחבר",
     "noAuthorFound": "לא נמצאה ביוגרפיה של המחבר"
-  }
+  },
+  "modes": "תצוגה"
 }

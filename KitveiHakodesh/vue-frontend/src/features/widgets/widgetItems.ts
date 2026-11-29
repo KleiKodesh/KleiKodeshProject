@@ -53,7 +53,7 @@ function barWidget(id: 'worldClock' | 'zmanim' | 'learning' | 'biographies', ico
   }
 }
 
-/** The widgets & tools menu, in order. Ctrl+Shift+1..7 toggle them. */
+/** The widgets & tools menu, in order. Ctrl+Shift+1..8 toggle them (by position). */
 export const WIDGET_ITEMS: WidgetItem[] = [
   pageWidget('dict', 'Ctrl+Shift+1', lazyPage(() => import('@/features/dictionary/DictionaryPage.vue'))),
   pageWidget('calendar', 'Ctrl+Shift+2', lazyPage(() => import('@/features/hebrew-calendar/HebrewCalendarPage.vue')),
@@ -70,7 +70,7 @@ export const WIDGET_ITEMS: WidgetItem[] = [
     description: t('settings.keepScreenOn.hint'),
     page: lazyPage(() => import('./KeepScreenOnWidget.vue')),
   },
-  barWidget('biographies', IconPersonNote24Filled, '#8a5a2b', '', lazyPage(() => import('@/features/biographies/BiographiesPage.vue'))),
+  barWidget('biographies', IconPersonNote24Filled, '#8a5a2b', 'Ctrl+Shift+8', lazyPage(() => import('@/features/biographies/BiographiesPage.vue'))),
 ]
 
 /** Widgets opened from elsewhere (not in the widgets menu, no shortcut): About, from Settings. */
