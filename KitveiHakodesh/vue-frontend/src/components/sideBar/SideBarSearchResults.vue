@@ -239,10 +239,10 @@ defineExpose({ focus })
 .snippet.loading {
   color: var(--text-secondary);
 }
+/* The match: colored text, no background. */
 mark {
-  background: var(--accent-color);
-  color: var(--bg-primary, #fff);
-  border-radius: 2px;
-  padding: 0 1px;
+  background: none;
+  color: var(--accent-color);
+  font-weight: 600;
 }
 </style>
