@@ -1,3 +1,4 @@
+import { toRaw } from 'vue'
 /**
  * Storage driver. Moves bytes in and out of localStorage and IndexedDB.
  *
@@ -223,6 +224,23 @@ export function sealDatabase(name: string): void {
   _sealed.add(name)
 }
 
+/**
+ * The value as plain data for IndexedDB. Structured clone rejects Vue proxies ("could not be
+ * cloned"), and callers hand in reactive state (refs' arrays, objects, Maps); toRaw unwraps each
+ * level. Plain values pass through unchanged.
+ */
+function plainForStorage<T>(value: T): T {
+  const raw = toRaw(value) as unknown
+  if (raw === null || typeof raw !== 'object') return raw as T
+  if (Array.isArray(raw)) return raw.map(plainForStorage) as T
+  if (raw instanceof Map) return new Map([...raw].map(([k, v]) => [plainForStorage(k), plainForStorage(v)])) as T
+  if (raw instanceof Set) return new Set([...raw].map(plainForStorage)) as T
+  if (Object.getPrototypeOf(raw) !== Object.prototype && Object.getPrototypeOf(raw) !== null) return raw as T
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(raw)) out[k] = plainForStorage(v)
+  return out as T
+}
+
 // ── Core get / set / delete ───────────────────────────────────────────────────
 
 export async function dbGet<T>(dbName: string, key: string): Promise<T | null> {
@@ -241,7 +259,7 @@ export async function dbSet<T>(dbName: string, key: string, value: T): Promise<v
   if (_sealed.has(dbName)) return
   const store = (await openDb(dbName)).transaction(STORE, 'readwrite').objectStore(STORE)
   return new Promise((resolve, reject) => {
-    const req = store.put(value, key)
+    const req = store.put(plainForStorage(value), key)
     req.onsuccess = () => resolve()
     req.onerror = () => reject(req.error)
   })
@@ -259,7 +277,7 @@ export async function dbUpdate<T>(dbName: string, key: string, change: (value: T
   return new Promise((resolve, reject) => {
     const get = store.get(key)
     get.onsuccess = () => {
-      const put = store.put(change((get.result as T | undefined) ?? null), key)
+      const put = store.put(plainForStorage(change((get.result as T | undefined) ?? null)), key)
       put.onsuccess = () => resolve()
       put.onerror = () => reject(put.error)
     }

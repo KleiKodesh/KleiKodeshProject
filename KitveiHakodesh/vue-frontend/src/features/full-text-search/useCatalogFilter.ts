@@ -1,4 +1,4 @@
-import { reactive, shallowRef } from 'vue'
+import { reactive, shallowRef, toRaw } from 'vue'
 import { getBookCategoryChains, getCategoryChains, getCategoryContents, type BookSelectionRule, type CategoryChainStep } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
@@ -361,7 +361,7 @@ export function useCatalogFilter() {
   }
 
   function saveRules(): SavedFilterRule[] {
-    return [...rules.value].map(([key, r]) => [key, r.checked, r.chain])
+    return [...rules.value].map(([key, r]) => [key, r.checked, [...toRaw(r.chain)]])
   }
   /**
    * Restores saved rules. Saved chains are not trusted (the library may have changed): each
