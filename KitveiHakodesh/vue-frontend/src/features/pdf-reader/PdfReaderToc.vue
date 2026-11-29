@@ -362,8 +362,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 
 <style scoped>
 /* The search box: the side bar search tab's look (PdfReaderSearchResults .search-box/.search-field). */
+/* On top, like the search tab's box, with no separator line. */
 .pdf-toc-layout :deep(.toc-search) {
+  order: -1;
   padding: 6px 8px;
+  border-top: none;
 }
 .pdf-toc-layout :deep(.search-inner) {
   height: 26px;
