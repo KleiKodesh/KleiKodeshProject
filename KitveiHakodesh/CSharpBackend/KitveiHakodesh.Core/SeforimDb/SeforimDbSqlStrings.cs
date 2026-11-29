@@ -1366,7 +1366,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             ? "SELECT length(content) FROM line_content WHERE id = $id"
             : "SELECT length(content) FROM line WHERE id = $id";
 
-        internal const string SchemaMetaTableExists = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'";
         internal const string SchemaMetaDbVersion = "SELECT value FROM schema_meta WHERE key = 'db_version'";
 
         // ── Talmud Bavli PDFs (TalmudBavliPdfLocator) ────────────────────────────────────

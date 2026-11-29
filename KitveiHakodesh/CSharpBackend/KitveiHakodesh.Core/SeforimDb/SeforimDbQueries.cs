@@ -1846,7 +1846,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             command.CommandText = SeforimDbSqlStrings.PragmaSchemaVersion;
             parts.SchemaVersion = command.ExecuteScalar();
 
-            var schema = SeforimDbSchema.Probe(connection);
+            // Cached per file (path + size + write time), so a fingerprint does not re-probe.
+            var schema = SeforimDbSchema.ForDatabase(connection, databasePath);
             parts.LineIds = ReadIdRange(command, "line");
             parts.BookIds = ReadIdRange(command, "book");
 
@@ -1856,8 +1857,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             parts.LastLineStoredLength = command.ExecuteScalar();
 
             command.Parameters.Clear();
-            command.CommandText = SeforimDbSqlStrings.SchemaMetaTableExists;
-            if (command.ExecuteScalar() != null)
+            if (schema.HasSchemaMeta)
             {
                 command.CommandText = SeforimDbSqlStrings.SchemaMetaDbVersion;
                 parts.DbVersion = command.ExecuteScalar()?.ToString();
