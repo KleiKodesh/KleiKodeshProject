@@ -57,6 +57,8 @@
     "bookmarks": "סימניות",
     "rename": "שינוי שם",
     "delete": "מחיקה",
-    "noBookmarks": "אין עדיין סימניות בספר זה"
+    "noBookmarks": "אין עדיין סימניות בספר זה",
+    "searchBookmarks": "חיפוש בסימניות",
+    "addBookmark": "הוספת סימנייה כאן"
   }
 }

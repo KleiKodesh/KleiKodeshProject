@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
-import { IconEdit16Regular, IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconEdit16Regular, IconDelete16Regular, IconAdd16Regular } from '@iconify-prerendered/vue-fluent'
+import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
+import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { loadBookBookmarks, loadedBookBookmarks, updateBookBookmarks, type BookBookmark } from '@/stores/bookBookmarks'
 
 /**
  * The readers' side bar bookmarks tab (PDF view, book view): the app's bookmarks store
  * (stores/bookBookmarks), keyed by `owner` (a book id, or `pdf:<path>`), so they last across
  * tabs and sessions. `add()` saves the viewer's `create()` (where the reader is now) and opens
- * the new row's name for typing; click jumps, pencil renames, bin deletes.
+ * the new row's name for typing; click jumps, pencil renames, bin deletes. On top: a search bar
+ * that filters the list by name / TOC path, with a + button that adds a bookmark here.
  */
 const props = defineProps<{
   owner: string | number
@@ -22,7 +25,18 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [bookmark: BookBookmark] }>()
 
 watch(() => props.owner, (owner) => void loadBookBookmarks(owner).catch(() => {}), { immediate: true })
-const bookmarks = computed(() => loadedBookBookmarks(props.owner) ?? [])
+const allBookmarks = computed(() => loadedBookBookmarks(props.owner) ?? [])
+/** The search box's text: the list shows the bookmarks whose name or TOC path holds it. */
+const filter = ref('')
+const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+const bookmarks = computed(() => {
+  const words = normalize(filter.value).split(/\s+/).filter(Boolean)
+  if (!words.length) return allBookmarks.value
+  return allBookmarks.value.filter((b) => {
+    const text = normalize(`${b.label} ${b.tocPath ?? ''}`)
+    return words.every((word) => text.includes(word))
+  })
+})
 
 function update(change: (stored: BookBookmark[]) => BookBookmark[]) {
   return updateBookBookmarks(props.owner, change).then(() => true, (error) => {
@@ -34,6 +48,8 @@ function update(change: (stored: BookBookmark[]) => BookBookmark[]) {
 async function add() {
   const bookmark = props.create()
   if (!bookmark) return
+  // The new row must be in the list to be named.
+  filter.value = ''
   if (await update((stored) => [...stored, bookmark])) void startRename(bookmark)
 }
 
@@ -79,7 +95,29 @@ defineExpose({ add })
 
 <template>
   <div class="side-bar-bookmarks">
-    <div v-if="bookmarks.length === 0" class="list empty">{{ emptyText }}</div>
+    <SidePanelSearchBar>
+      <input
+        v-model="filter"
+        type="search"
+        class="filter-input"
+        :dir="filter ? 'auto' : undefined"
+        :placeholder="$t('components.sideBar.searchBookmarks')"
+        :aria-label="$t('components.sideBar.searchBookmarks')"
+        @keydown.esc.stop="filter = ''"
+      />
+      <template #right>
+        <button
+          type="button"
+          class="pill-btn"
+          :title="$t('components.sideBar.addBookmark')"
+          :aria-label="$t('components.sideBar.addBookmark')"
+          @click="add()"
+        >
+          <IconAdd16Regular />
+        </button>
+      </template>
+    </SidePanelSearchBar>
+    <div v-if="bookmarks.length === 0" class="list empty">{{ allBookmarks.length ? $t('components.sideBar.noResults') : emptyText }}</div>
     <WindowedScroller v-else ref="scroller" class="list" thin :count="bookmarks.length" :row-source-version="bookmarks">
       <template #row="{ index }">
       <div
@@ -117,6 +155,12 @@ defineExpose({ add })
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.filter-input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  user-select: text;
 }
 .side-bar-bookmarks > .windowed-scroller,
 .list.empty {
