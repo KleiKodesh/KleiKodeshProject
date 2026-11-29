@@ -4,6 +4,7 @@
  * the real relay -> service -> Core path with Playwright over CDP. See README.md beside this file.
  *
  *   node e2e-hosted/run-hosted-rig.mjs [--aot] [--host-dir <folder>] [--keep] [--doc <file.docx>] [--pictures <file.docx>]
+ *   node e2e-hosted/run-hosted-rig.mjs --api [--pdf <file.pdf>] [--big-pdf <file.pdf>]   PDF opening + the simple-API ops (api-scenario.mjs)
  *
  *   --aot: publish and test the native AOT service (what the app ships) instead of the JIT build.
  *
@@ -25,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
+import { runApiChecks } from './api-scenario.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -43,6 +45,10 @@ const keep = flag('--keep')
 // --aot: publish the service as native AOT (what the app ships) into the rig folder and test that.
 // The JIT build passes things AOT cannot do (e.g. reflection-made MessagePack formatters).
 const aot = flag('--aot')
+// --api: launch with a PDF and run api-scenario.mjs (PDF opening, dictionary, daily learning, line reads)
+const api = flag('--api')
+const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
+const apiBigPdf = option('--big-pdf', null)
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-hosted-rig-'))
 const serviceBuildDir = aot
@@ -357,7 +363,7 @@ async function runChecks(page, consoleErrors) {
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
   if (aot) publishAotService()
-  for (const f of [textDoc, pictureDoc, path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
+  for (const f of [...(api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
@@ -378,7 +384,16 @@ async function main() {
 
   const port = await freePort()
   const profile = path.join(root, 'profile')
-  startProcess('host', hostExe, [textDoc], {
+  // the API scenario's PDFs are copies in the rig folder: the user's files are never opened for writing
+  let launchPdf = null, bigPdf = null
+  if (api) {
+    fs.mkdirSync(path.join(root, 'pdfs'), { recursive: true })
+    launchPdf = path.join(root, 'pdfs', path.basename(apiPdf))
+    fs.copyFileSync(apiPdf, launchPdf)
+    bigPdf = path.join(root, 'pdfs', apiBigPdf ? path.basename(apiBigPdf) : 'עותק גדול.pdf')
+    fs.copyFileSync(apiBigPdf ? path.resolve(apiBigPdf) : apiPdf, bigPdf)
+  }
+  startProcess('host', hostExe, [api ? launchPdf : textDoc], {
     KH_TEST_CDP_PORT: String(port), KH_TEST_PROFILE_DIR: profile, KHS_PIPE_NAME: pipeName, KHS_APP_ROOT: appRoot,
   })
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 90_000, 500)
@@ -402,7 +417,8 @@ async function main() {
       await waitFor('test hooks after seeding', () => page.evaluate(() => !!window.__khTest), 60_000)
     }
     log(`attached to ${page.url()}`)
-    await runChecks(page, consoleErrors)
+    if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors })
+    else await runChecks(page, consoleErrors)
   } finally {
     await browser.close().catch(() => {})
   }
