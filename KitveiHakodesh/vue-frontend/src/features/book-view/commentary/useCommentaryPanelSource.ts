@@ -11,6 +11,7 @@
  * has to know which of the two it is on. `generation` changes on every switch:
  * the panel's view is keyed on it, because the list it shows is a different one.
  */
+import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { computed, effectScope, onScopeDispose, ref, shallowRef, watch, type EffectScope, type Ref } from 'vue'
 import { useCommentary, type CommentaryGroup } from './useCommentary'
 import type { CommentarySlot } from '../bookViewTypes'
@@ -29,6 +30,8 @@ export interface LiveCommentarySource {
   sectionRange: () => SectionRange | null
   ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
   trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
+  /** Where every commentary source of this book view keeps the user's notes and highlights. */
+  userAnnotations: CommentaryUserAnnotations
 }
 
 /** A panel's own line, held while it does not follow the book. */
@@ -67,6 +70,7 @@ export function useCommentaryPanelSource(
         () => sectionLineIds.value,
         () => bookId,
         () => sectionRange.value,
+        live.userAnnotations,
       )
       function clearSection() {
         sectionLineIds.value = null

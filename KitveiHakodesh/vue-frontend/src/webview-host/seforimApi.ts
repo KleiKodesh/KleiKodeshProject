@@ -460,6 +460,16 @@ export async function getWordLinkPreview(lineId: number): Promise<WordLinkPrevie
   return seforimOp<WordLinkPreview>('getWordLinkPreview', { lineId })
 }
 
+/** The commentary panel's text for a batch of lines (any books) plus the user's notes and
+ *  highlights on them, in ONE call (Core CommentaryLineContents). */
+export async function getCommentaryLineContents(lineIds: number[]): Promise<{
+  rows: { id: number; content: string }[]
+  userNotes: import('./userSettingsDb').UserNoteRow[]
+  userHighlights: import('./userSettingsDb').UserHighlightRow[]
+}> {
+  return seforimOp('getCommentaryLineContents', { lineIds })
+}
+
 /** Content backfill for a batch of line ids. */
 export async function getLineContents(lineIds: number[]): Promise<{ id: number; content: string }[]> {
   return (await seforimOp<{ rows: { id: number; content: string }[] }>('getLineContents', { lineIds })).rows

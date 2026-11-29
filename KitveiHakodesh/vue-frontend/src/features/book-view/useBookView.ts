@@ -19,6 +19,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * - useBookViewSearchPanel        — search panel state and match navigation
  * - useCommentaryPanelSlot        — everything one commentary panel owns
  */
+import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -218,6 +219,10 @@ export function useBookView(
 
   // ── Commentary data (shared by both panels) ───────────────────────────────
 
+  // The user's notes and highlights on the commentary panels' lines: filled by every
+  // commentary source with the text it fetches, released with it.
+  const commentaryUserAnnotations = createCommentaryUserAnnotations()
+
   const {
     groups, filterGroups, staticFilterGroups,
     loading: commentaryLoading, loadError: commentaryLoadError,
@@ -227,6 +232,7 @@ export function useBookView(
     () => selectedSectionLineIds.value,
     () => bookId ?? undefined,
     () => selectedSectionLineRange.value,
+    commentaryUserAnnotations,
   )
 
   // ── The commentary panels (one per slot) ──────────────────────────────────
@@ -242,6 +248,7 @@ export function useBookView(
     sectionRange: () => selectedSectionLineRange.value,
     ensureLineContents,
     trimLineContents,
+    userAnnotations: commentaryUserAnnotations,
     selectedLineId,
     commentaryLineId,
     hasCommentaries,
@@ -413,7 +420,7 @@ export function useBookView(
 
   const {
     getHighlightsForLine, applyHighlight, clearHighlight,
-    getNotesForLine, scheduleNotesLoad, createNote, updateNote, deleteNote,
+    getNotesForLine, createNote, updateNote, deleteNote,
     getWordLinkAnchorsForLine, scheduleWordLinkAnchorsLoad,
     getLineNotesForLine: getCommentaryLineNotesForLine, scheduleLineNotesLoad,
     prepareForLines: prepareCommentaryExportData,
@@ -422,6 +429,7 @@ export function useBookView(
     commentaryTocPaths,
   } = useBookViewCommentaryAnnotations(
     () => annotationGroups.value,
+    commentaryUserAnnotations,
   )
 
   annotationFns.getHighlightsForLine = getHighlightsForLine
@@ -842,7 +850,7 @@ export function useBookView(
     altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
     // commentary annotation (hoisted — survive v-if toggle)
     getHighlightsForLine, applyHighlight, clearHighlight,
-    getNotesForLine, scheduleNotesLoad, createNote, updateNote, deleteNote,
+    getNotesForLine, createNote, updateNote, deleteNote,
     scheduleWordLinkAnchorsLoad,
     getCommentaryLineNotesForLine, scheduleLineNotesLoad,
     prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,

@@ -15,6 +15,7 @@ import { computed } from 'vue'
 import { commentaryGroupKey } from './commentary/useCommentary'
 import { useCommentaryHighlights } from './commentary/useCommentaryHighlights'
 import { useCommentaryNotes } from './commentary/useCommentaryNotes'
+import type { CommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { useWordLinkAnchors } from './lines/useWordLinkAnchors'
 import { useLineNotes } from './lines/useLineNotes'
 import { createLineDecorationsBatch } from './lines/lineDecorationsBatch'
@@ -29,13 +30,15 @@ export function useBookViewCommentaryAnnotations(
    * for its own pinned book (a placeholder has no chapter path).
    */
   groupsForDisplay: () => GroupsForDisplay,
+  /** The user's notes and highlights that arrive with the panels' line text. */
+  userAnnotations: CommentaryUserAnnotations,
 ) {
 
   const { getHighlightsForLine, applyHighlight, clearHighlight } =
-    useCommentaryHighlights(groupsForDisplay)
+    useCommentaryHighlights(groupsForDisplay, userAnnotations)
 
-  const { getNotesForLine, scheduleNotesLoad, loadNotesForLines, createNote, updateNote, deleteNote } =
-    useCommentaryNotes(groupsForDisplay)
+  const { getNotesForLine, loadNotesForLines, createNote, updateNote, deleteNote } =
+    useCommentaryNotes(groupsForDisplay, userAnnotations)
 
   // Word-link anchors and inline notes are asked for together: the panel's window watcher
   // schedules both in the same turn, so ONE service call answers both (the same batch the
@@ -72,7 +75,7 @@ export function useBookViewCommentaryAnnotations(
 
   return {
     getHighlightsForLine, applyHighlight, clearHighlight,
-    getNotesForLine, scheduleNotesLoad, createNote, updateNote, deleteNote,
+    getNotesForLine, createNote, updateNote, deleteNote,
     getWordLinkAnchorsForLine, scheduleWordLinkAnchorsLoad,
     getLineNotesForLine, scheduleLineNotesLoad,
     prepareForLines, prepareForRenderedHtml, resolveWordLinkTarget,

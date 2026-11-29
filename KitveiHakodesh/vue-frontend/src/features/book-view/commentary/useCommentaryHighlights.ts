@@ -1,84 +1,34 @@
 /**
  * Manages user highlights for all commentary books visible in the commentary panel.
  *
- * Unlike useBookViewHighlights (which loads highlights for a single book by id),
- * the commentary panel shows lines from many different books simultaneously — each
- * CommentaryGroup has its own bookId and its own set of lineIds. Highlights must
- * be stored and looked up using the commentary book's bookId, not the parent book's id.
+ * The panel shows lines of many books at once; a line's highlights arrive WITH its text
+ * (getCommentaryLineContents, kept in the shared CommentaryUserAnnotations and released with
+ * the text). A line edited here keeps its own copy from then on.
  *
- * This composable:
- * - Loads highlights lazily per commentary bookId as groups become visible
- * - Maintains a single combined Map<lineId, Highlight[]> across all loaded books
- * - Exposes the same getHighlightsForLine / applyHighlight / clearHighlight API
- *   as useBookViewHighlights so the renderer and copy menu can use it identically
- * - Routes applyHighlight and clearHighlight to the correct commentary bookId by
- *   looking up which book owns the given lineId in the current groups
+ * Writes go to the line's own commentary book (looked up from the current groups), with the
+ * same getHighlightsForLine / applyHighlight / clearHighlight API as useBookViewHighlights.
  */
 import { ref, watch } from 'vue'
-import { getUserHighlights } from '@/webview-host/userSettingsDb'
+import { getUserHighlightsForLines } from '@/webview-host/userSettingsDb'
 import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from '../lines/highlightEdits'
 import type { Highlight } from '../lines/useBookViewHighlights'
+import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import type { CommentaryGroup } from './useCommentary'
 
 // Map from lineId → highlights on that line, sorted by startOffset
 type HighlightsByLine = Map<number, Highlight[]>
 
-export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
+export function useCommentaryHighlights(getGroups: () => CommentaryGroup[], source: CommentaryUserAnnotations) {
+  // Lines edited here (or read for an edit before their text landed): their list is ours.
   const highlightsByLine = ref<HighlightsByLine>(new Map())
 
-  // Track which bookIds have already been loaded so we don't re-fetch
-  const loadedBookIds = new Set<number>()
-
-  // Map from lineId → commentary bookId — needed so applyHighlight / clearHighlight
-  // know which bookId to pass to the DB when writing a new row
+  // Map from lineId → commentary bookId — the book a new highlight row is written under.
   const lineIdToBookId = new Map<number, number>()
-
-  // ── Load ──────────────────────────────────────────────────────────────────
-
-  async function loadHighlightsForBooks(commentaryBookIds: number[]): Promise<void> {
-    const newIds = commentaryBookIds.filter((id) => !loadedBookIds.has(id))
-    if (!newIds.length) return
-    for (const id of newIds) loadedBookIds.add(id)
-    try {
-      const rows = await getUserHighlights(newIds)
-
-      for (const row of rows) {
-        const highlight: Highlight = {
-          id: row.id,
-          bookId: row.bookId,
-          lineId: row.lineId,
-          startOffset: Number(row.startOffset),
-          endOffset: Number(row.endOffset),
-          colorArgb: Number(row.colorArgb),
-          createdAt: Number(row.createdAt),
-        }
-        _addToMap(highlight)
-      }
-    } catch {
-      // DB not ready — silently skip; the watch below will re-run when groups change
-      for (const id of newIds) loadedBookIds.delete(id)
-    }
-  }
-
-  // When the visible groups change, load highlights for any newly seen commentary books.
-  // All new bookIds from one groups update are batched into a single IN(...) query —
-  // a section click can surface hundreds of commentary books at once, and one query
-  // per book previously flooded the bridge with hundreds of concurrent requests.
   watch(
     getGroups,
     (groups) => {
-      const newBookIds: number[] = []
-      for (const group of groups) {
-        // Register lineIds for this group so applyHighlight knows the bookId even
-        // before the async load completes, then kick off the load if not yet done.
-        for (const line of group.lines) {
-          if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
-        }
-        if (group.bookId > 0 && !loadedBookIds.has(group.bookId) && !newBookIds.includes(group.bookId)) {
-          newBookIds.push(group.bookId)
-        }
-      }
-      if (newBookIds.length) void loadHighlightsForBooks(newBookIds)
+      for (const group of groups)
+        for (const line of group.lines) if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
     },
     { immediate: true },
   )
@@ -86,63 +36,77 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
   // ── Per-line lookup ────────────────────────────────────────────────────────
 
   function getHighlightsForLine(lineId: number): Highlight[] {
-    return highlightsByLine.value.get(lineId) ?? []
+    return highlightsByLine.value.get(lineId) ?? source.userHighlightsFor(lineId)
   }
 
-  // ── Internal map mutation helpers ──────────────────────────────────────────
-
-  function _removeFromMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId)
-    if (!list) return
-    const index = list.findIndex((h) => h.id === highlight.id)
-    if (index !== -1) list.splice(index, 1)
-    if (list.length === 0) highlightsByLine.value.delete(highlight.lineId)
+  /** Before an edit plans against a line: its highlights must be known. Lines whose text never
+   *  landed are read first, every such line asked in the same tick in ONE call; null when
+   *  nothing is missing, so the edit is queued without an await (one write per selection). */
+  let pending: number[] = []
+  let pendingRead: Promise<void> | null = null
+  function ensureKnown(lineId: number): Promise<void> | null {
+    if (highlightsByLine.value.has(lineId) || source.hasUserAnnotations(lineId)) return null
+    pending.push(lineId)
+    pendingRead ??= Promise.resolve().then(async () => {
+      const ids = pending
+      pending = []
+      pendingRead = null
+      const books = [...new Set(ids.map((id) => lineIdToBookId.get(id)).filter((b): b is number => b != null))]
+      const rows = await getUserHighlightsForLines(books, ids)
+      for (const id of ids) if (!highlightsByLine.value.has(id)) highlightsByLine.value.set(id, [])
+      for (const row of rows) {
+        const list = highlightsByLine.value.get(row.lineId)!
+        if (!list.some((h) => h.id === row.id)) list.push({ ...row })
+      }
+      for (const id of ids) highlightsByLine.value.get(id)!.sort((x, y) => x.startOffset - y.startOffset)
+    })
+    return pendingRead
   }
 
-  function _addToMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId) ?? []
-    list.push(highlight)
-    list.sort((a, b) => a.startOffset - b.startOffset)
-    highlightsByLine.value.set(highlight.lineId, list)
-  }
-
-  function _updateInMap(highlight: Highlight) {
-    const list = highlightsByLine.value.get(highlight.lineId)
-    if (!list) return
-    const index = list.findIndex((h) => h.id === highlight.id)
-    if (index !== -1) {
-      list[index] = { ...highlight }
-      list.sort((a, b) => a.startOffset - b.startOffset)
+  /** The line's list as OUR copy (taken from `source` on the first edit). */
+  function own(lineId: number): Highlight[] {
+    let list = highlightsByLine.value.get(lineId)
+    if (!list) {
+      list = source.userHighlightsFor(lineId).map((h) => ({ ...h }))
+      highlightsByLine.value.set(lineId, list)
     }
+    return list
   }
 
   // ── Writes: one transaction per tick (see lines/highlightEdits.ts) ────────
 
   const enqueueEdits = createHighlightBatchWriter({
-    add: _addToMap,
-    update: _updateInMap,
-    remove: _removeFromMap,
+    add: (highlight) => {
+      const list = own(highlight.lineId)
+      list.push(highlight)
+      list.sort((a, b) => a.startOffset - b.startOffset)
+    },
+    update: (highlight) => {
+      const list = own(highlight.lineId)
+      const index = list.findIndex((h) => h.id === highlight.id)
+      if (index !== -1) {
+        list[index] = { ...highlight }
+        list.sort((a, b) => a.startOffset - b.startOffset)
+      }
+    },
+    remove: (highlight) => {
+      const list = own(highlight.lineId)
+      const index = list.findIndex((h) => h.id === highlight.id)
+      if (index !== -1) list.splice(index, 1)
+    },
   })
 
-  // ── Apply highlight ────────────────────────────────────────────────────────
+  // ── Apply / clear ─────────────────────────────────────────────────────────
 
-  async function applyHighlight(
-    lineId: number,
-    startOffset: number,
-    endOffset: number,
-    colorArgb: number,
-  ): Promise<void> {
+  async function applyHighlight(lineId: number, startOffset: number, endOffset: number, colorArgb: number): Promise<void> {
     if (startOffset >= endOffset) return
-
     const commentaryBookId = lineIdToBookId.get(lineId)
     if (commentaryBookId == null) return
-
     try {
+      const known = ensureKnown(lineId)
+      if (known) await known
       await enqueueEdits(lineId, () =>
-        planApplyHighlight(
-          [...(highlightsByLine.value.get(lineId) ?? [])],
-          commentaryBookId, lineId, startOffset, endOffset, colorArgb,
-        ),
+        planApplyHighlight([...getHighlightsForLine(lineId)], commentaryBookId, lineId, startOffset, endOffset, colorArgb),
       )
     } catch (err) {
       console.error('[commentary highlight] error:', err)
@@ -150,23 +114,14 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
     }
   }
 
-  // ── Clear highlight ────────────────────────────────────────────────────────
-
-  async function clearHighlight(
-    lineId: number,
-    startOffset: number,
-    endOffset: number,
-  ): Promise<void> {
+  async function clearHighlight(lineId: number, startOffset: number, endOffset: number): Promise<void> {
     if (startOffset >= endOffset) return
-
     const commentaryBookId = lineIdToBookId.get(lineId)
     if (commentaryBookId == null) return
-
+    const known = ensureKnown(lineId)
+    if (known) await known
     await enqueueEdits(lineId, () =>
-      planClearHighlight(
-        [...(highlightsByLine.value.get(lineId) ?? [])],
-        commentaryBookId, lineId, startOffset, endOffset,
-      ),
+      planClearHighlight([...getHighlightsForLine(lineId)], commentaryBookId, lineId, startOffset, endOffset),
     )
   }
 

@@ -55,7 +55,6 @@ const props = defineProps<{
   ) => Promise<void>
   clearHighlight: (lineId: number, startOffset: number, endOffset: number) => Promise<void>
   getNotesForLine: (lineId: number) => Note[]
-  scheduleNotesLoad: (lineIds: number[]) => void
   scheduleWordLinkAnchorsLoad?: (lineIds: number[]) => void
   getLineNotesForLine?: (lineId: number) => LineNote[]
   scheduleLineNotesLoad?: (lineIds: number[]) => void
@@ -167,7 +166,6 @@ defineExpose({ view })
       :apply-highlight="applyHighlight"
       :clear-highlight="clearHighlight"
       :get-notes-for-line="getNotesForLine"
-      :schedule-notes-load="scheduleNotesLoad"
       :schedule-word-link-anchors-load="scheduleWordLinkAnchorsLoad"
       :get-line-notes-for-line="getLineNotesForLine"
       :schedule-line-notes-load="scheduleLineNotesLoad"

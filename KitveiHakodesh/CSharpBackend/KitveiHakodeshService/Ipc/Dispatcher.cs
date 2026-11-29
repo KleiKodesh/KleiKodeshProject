@@ -1049,6 +1049,14 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new CommentaryLinksResult { Rows = seforim.GetCommentaryLinksForSourceLineRange(a.LineIds) }));
                 }
+                // The commentary panel's text batch plus the user's notes and highlights on it (Core).
+                case "getCommentaryLineContents":
+                {
+                    var a = MsgPack.De<LineIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? [])));
+                }
+
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);

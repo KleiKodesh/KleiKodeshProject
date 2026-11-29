@@ -1,5 +1,6 @@
 import { computed, nextTick, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
-import { getCommentaryFilterGroups, getCommentaryList, getLineContents } from '@/webview-host/seforimApi'
+import { getCommentaryFilterGroups, getCommentaryLineContents, getCommentaryList } from '@/webview-host/seforimApi'
+import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import type { BookLineRange, BookProtection } from '@/webview-host/queries.types'
 import { isCommentaryItemVisible } from '../bookViewTypes'
 import type { CommentaryVisibilityItem } from '../bookViewTypes'
@@ -115,7 +116,12 @@ export function useCommentary(
   sourceBookId: () => number | undefined = () => undefined,
   /** selectedLineIds as an index range of sourceBookId, when they are exactly one. */
   selectedLineRange: () => { fromIndex: number; toIndex: number } | null = () => null,
+  /** Where the user's notes and highlights of the fetched lines go (shared by the book view's
+   *  commentary sources); held while this instance holds the lines' text. */
+  userAnnotations: CommentaryUserAnnotations | null = null,
 ) {
+  // This instance, as a holder in the shared user-annotations store.
+  const holder = {}
   // Shallow: a load REPLACES the array, it is never edited in place, and deep
   // reactivity over a whole-book range (~50k line objects) only cost proxies and
   // tracking in every computed that walks it. The one in-place change - a line's text
@@ -244,7 +250,7 @@ export function useCommentary(
   function fetchContentsInto(ids: number[]): Promise<void> {
     const generation = listGeneration
     const fetching = (async () => {
-      const rows = await getLineContents(ids)
+      const { rows, userNotes, userHighlights } = await getCommentaryLineContents(ids)
       // Two lists were installed since this started: its lines are gone, and marking the ids
       // settled would leave the newer rows without text. (One install is fine: the list it
       // was fetched for is then the previous one, still on screen while the new list is staged.)
@@ -256,6 +262,7 @@ export function useCommentary(
         for (const line of linesById.get(id) ?? []) if (line.content === '') line.content = content
         for (const line of previousLinesOf(id)) if (line.content === '') line.content = content
       }
+      userAnnotations?.put(holder, ids, userNotes, userHighlights)
       for (const id of ids) contentSettled.add(id)
       settledBatches.push(ids)
       settledCount += ids.length
@@ -373,6 +380,7 @@ export function useCommentary(
           continue
         }
         contentSettled.delete(id)
+        userAnnotations?.release(holder, [id])
         for (const line of linesById.get(id) ?? []) line.content = ''
         count--
       }
@@ -384,6 +392,7 @@ export function useCommentary(
 
   function resetContents() {
     contentFetches.clear()
+    userAnnotations?.release(holder, [...contentSettled])
     contentSettled.clear()
     settledBatches = []
     settledCount = 0
@@ -542,6 +551,7 @@ export function useCommentary(
   // must not publish into a dead panel: load() checks loadedForLineId after its awaits.
   onScopeDispose(() => {
     loadedForLineId = null
+    userAnnotations?.release(holder, [...contentSettled])
   })
 
   // Lazy — called when a commentary filter panel first opens. Safe to call multiple times;

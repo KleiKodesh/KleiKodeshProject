@@ -19,6 +19,7 @@
  *
  * That is what makes the two panels genuinely independent views of one line.
  */
+import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import { reactive, ref, computed, watch } from 'vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useCommentarySearch } from './useCommentarySearch'
@@ -94,6 +95,7 @@ export interface SharedCommentaryDeps {
   sectionRange: () => { fromIndex: number; toIndex: number } | null
   ensureLineContents: (lineIds: number[], growFirst?: number[], growThen?: number[]) => Promise<void>
   trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
+  userAnnotations: CommentaryUserAnnotations
   selectedLineId: import('vue').Ref<number | null>
   commentaryLineId: import('vue').Ref<number | null>
   hasCommentaries: import('vue').Ref<boolean>

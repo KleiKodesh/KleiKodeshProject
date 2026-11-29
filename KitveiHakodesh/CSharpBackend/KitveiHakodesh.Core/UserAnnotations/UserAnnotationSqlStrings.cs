@@ -20,6 +20,9 @@ namespace KitveiHakodesh.Core.UserAnnotations
             );
             CREATE INDEX IF NOT EXISTS idx_user_highlights_book_line
                 ON user_highlights (bookId, lineId);
+            -- By line alone: the commentary panel asks for lines of many books at once.
+            CREATE INDEX IF NOT EXISTS idx_user_highlights_line
+                ON user_highlights (lineId);
 
             CREATE TABLE IF NOT EXISTS user_notes (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,6 +37,8 @@ namespace KitveiHakodesh.Core.UserAnnotations
             );
             CREATE INDEX IF NOT EXISTS idx_user_notes_book_line
                 ON user_notes (bookId, lineId);
+            CREATE INDEX IF NOT EXISTS idx_user_notes_line
+                ON user_notes (lineId);
 
             -- Bookmarks: owner = a library book id as text ('123') or 'pdf:<file path>'.
             -- bookmarkId is the frontend's id (creation time), unique within its owner.
@@ -70,6 +75,18 @@ namespace KitveiHakodesh.Core.UserAnnotations
             SELECT id, bookId, lineId, startOffset, endOffset, colorArgb, createdAt
             FROM user_highlights
             WHERE bookId IN ({In("b", bookCount)}) AND lineId IN ({In("l", lineCount)})
+            ORDER BY lineId, startOffset";
+
+        internal static string HighlightsOfLines(int lineCount) => $@"
+            SELECT id, bookId, lineId, startOffset, endOffset, colorArgb, createdAt
+            FROM user_highlights
+            WHERE lineId IN ({In("l", lineCount)})
+            ORDER BY lineId, startOffset";
+
+        internal static string NotesOfLines(int lineCount) => $@"
+            SELECT id, bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt
+            FROM user_notes
+            WHERE lineId IN ({In("l", lineCount)})
             ORDER BY lineId, startOffset";
 
         internal const string InsertHighlight = @"

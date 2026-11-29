@@ -85,6 +85,13 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return _queries.ReadNotesAndHighlightsForLines(bookIds ?? new(), lineIds ?? new());
         }
 
+        /// <summary>The notes and highlights on the given lines, whatever their books.</summary>
+        public (List<UserNote> Notes, List<UserHighlight> Highlights) GetNotesAndHighlightsOfLines(List<long> lineIds)
+        {
+            EnsureCreated();
+            return _queries.ReadNotesAndHighlightsOfLines(lineIds ?? new());
+        }
+
         /// <summary>Applies highlight edits in ONE transaction: all or none. Per edit, the new id
         /// of an insert, 0 otherwise.</summary>
         public List<long> ApplyHighlightEdits(List<UserHighlightEdit> edits)

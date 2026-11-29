@@ -78,7 +78,6 @@ const props = defineProps<{
   ) => Promise<void>
   clearHighlight: (lineId: number, startOffset: number, endOffset: number) => Promise<void>
   getNotesForLine: (lineId: number) => Note[]
-  scheduleNotesLoad: (lineIds: number[]) => void
   // Viewport-driven lazy load of word-level link anchors (link_anchor, schema v2+ DBs).
   scheduleWordLinkAnchorsLoad?: (lineIds: number[]) => void
   // Inline notes (line_note, Otzaria schema 7+) - hover preview of their markers.
@@ -372,30 +371,15 @@ watch(
 )
 onBeforeUnmount(() => props.trimLineContents?.(props.slotName, null))
 
-// ── Notes and word links — loaded for the mounted rows ────────────────────────
-// The data layers live in useBookView (hoisted). Only the rows the scroller has
-// mounted ask for theirs. Notes wait for the scroller to come to rest: a window that
-// changes while it is still (a filter, a new list) loads at once; one that changes
-// mid-move loads on the move's end, for the window it ends on.
-let isScrollerMoving = true
-function loadNotesForWindow() {
-  const range = windowedScroller.value?.renderedRange
-  if (range) props.scheduleNotesLoad(lineIdsIn(range.start, range.end))
-}
-function onScrollerMoveForNotes() {
-  isScrollerMoving = true
-}
-function onScrollerRestForNotes() {
-  isScrollerMoving = false
-  loadNotesForWindow()
-}
-
+// ── Word links and inline notes — loaded for the mounted rows ────────────────
+// The data layers live in useBookView (hoisted). Only the rows the scroller has mounted ask
+// for theirs. The user's own notes and highlights need no loading here: they arrive with the
+// rows' text (ensureLineContents -> getCommentaryLineContents).
 watch(
   () => windowedScroller.value?.renderedRange,
   (range) => {
     if (!range) return
     const ids = lineIdsIn(range.start, range.end)
-    if (!isScrollerMoving) loadNotesForWindow()
     props.scheduleWordLinkAnchorsLoad?.(ids)
     props.scheduleLineNotesLoad?.(ids)
   },
@@ -514,8 +498,6 @@ async function openList() {
     lastShownAnchor = anchor
     scrollerStart.value = startRow(samePlace, props.pinnedGroup)
     scrollerGeneration.value++
-    // A new scroller is not at rest until it has opened.
-    isScrollerMoving = true
     return
   }
 
@@ -552,7 +534,6 @@ async function openList() {
   isNewListPending.value = false
   lastShownAnchor = anchor
   shownGroups.value = next
-  isScrollerMoving = true
   // The scroller reads its new `count` after this render; it is all microtasks from
   // here to the new window (its rows' text is in), so nothing in between is painted.
   await nextTick()
@@ -562,7 +543,6 @@ async function openList() {
   // still has to leave the swap, or navigation would wait for it forever.
   if (landed === false && token === openToken) {
     scrollerOpened()
-    isScrollerMoving = false
   }
 }
 
@@ -1034,9 +1014,9 @@ const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewSc
             :landmark-tiers="headerLandmarkTiers"
             tabindex="0"
             data-ctrlf-enabled
-            @opened="scrollerOpened(); onScrollerRestForNotes()"
-            @moveend="onScrollerMoveEnd($event); onMoveEnd($event); onScrollerRestForNotes()"
-            @move="onScrollerMove($event); onScrollerMoveForNotes()"
+            @opened="scrollerOpened()"
+            @moveend="onScrollerMoveEnd($event); onMoveEnd($event)"
+            @move="onScrollerMove($event)"
             @scroll="onScroll"
             @click="onMarkerClick"
             @contextmenu="contextMenuRef?.show($event)"

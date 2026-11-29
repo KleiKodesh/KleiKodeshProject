@@ -157,6 +157,45 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return (notes, highlights);
         }
 
+        /// <summary>The notes and highlights on the given lines, whatever their books (line ids
+        /// are global), on ONE connection.</summary>
+        public (List<UserNote> Notes, List<UserHighlight> Highlights) ReadNotesAndHighlightsOfLines(IReadOnlyList<long> lineIds)
+        {
+            var notes = new List<UserNote>();
+            var highlights = new List<UserHighlight>();
+            if (lineIds.Count == 0) return (notes, highlights);
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            foreach (var part in lineIds.Distinct().Chunk(IdsPerStatement))
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = S.NotesOfLines(part.Length);
+                    Bind(command, "l", part);
+                    using var r = command.ExecuteReader();
+                    while (r.Read())
+                        notes.Add(new UserNote
+                        {
+                            Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                            StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4),
+                            Note = r.GetString(5), Quote = r.GetString(6), CreatedAt = r.GetInt64(7), UpdatedAt = r.GetInt64(8),
+                        });
+                }
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = S.HighlightsOfLines(part.Length);
+                    Bind(command, "l", part);
+                    using var r = command.ExecuteReader();
+                    while (r.Read())
+                        highlights.Add(new UserHighlight
+                        {
+                            Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                            StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4), ColorArgb = r.GetInt64(5), CreatedAt = r.GetInt64(6),
+                        });
+                }
+            }
+            return (notes, highlights);
+        }
+
         private static void ReadNotes(SqliteConnection connection, IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds, List<UserNote> list)
         {
             var books = bookIds.Distinct().ToArray();

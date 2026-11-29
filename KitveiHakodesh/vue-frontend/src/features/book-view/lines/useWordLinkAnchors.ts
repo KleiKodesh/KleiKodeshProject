@@ -87,7 +87,7 @@ const LOAD_CHUNK = 400
  * Two wiring modes, matching the two existing lazy-annotation patterns:
  *   - pass `getVisibleLineIds` and loading is watch-driven (lines view, like useBookViewNotes)
  *   - omit it and call the returned `scheduleWordLinkAnchorsLoad` from the component's
- *     virtualizer watcher (commentary view, like useCommentaryNotes.scheduleNotesLoad)
+ *     virtualizer watcher (commentary view)
  */
 export function useWordLinkAnchors(
   getVisibleLineIds?: () => number[],

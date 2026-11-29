@@ -1,193 +1,78 @@
 /**
  * Manages user notes for all commentary books visible in the commentary panel.
  *
- * Loading strategy — lazy, viewport-driven, non-blocking:
- *   The caller provides the mounted lineIds via scheduleNotesLoad once its scroller
- *   has come to rest (opened / moveend, or a window change while it is still), so a
- *   scroll costs one DB query for the window it ends on - no timer.
+ * A line's notes arrive WITH its text (getCommentaryLineContents, kept in the shared
+ * CommentaryUserAnnotations and released with the text). A line edited here keeps its own
+ * copy from then on. The export paths (select-all, copy with notes) read the notes of lines
+ * whose text never landed through `loadNotesForLines`.
  *
- *   lineIdToBookId is populated from getGroups() eagerly so createNote() knows
- *   which bookId to use before the async load completes.
+ * lineIdToBookId comes from getGroups(): a new note is written under its line's own book.
  */
 import { onScopeDispose, ref, watch } from 'vue'
 import { addUserNote, deleteUserNote, getUserNotes, updateUserNote } from '@/webview-host/userSettingsDb'
 import type { Note } from '../lines/useBookViewNotes'
+import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
 import type { CommentaryGroup } from './useCommentary'
 
 type NotesByLine = Map<number, Note[]>
 
-/**
- * Chunk size for the immediate export load. The viewport path asks for a screenful,
- * well under SQLite's bound-parameter limit; a select-all export asks for the whole
- * document and would blow past it in one statement.
- */
+/** Lines per read on the export path: under SQLite's bound-parameter limit. */
 const LOAD_CHUNK = 400
 
-export function useCommentaryNotes(getGroups: () => CommentaryGroup[]) {
+export function useCommentaryNotes(getGroups: () => CommentaryGroup[], source: CommentaryUserAnnotations) {
+  // Lines edited here, or read by an export before their text landed: their list is ours.
   const notesByLine = ref<NotesByLine>(new Map())
-  const loadedLineIds = new Set<number>()
   const lineIdToBookId = new Map<number, number>()
-  // In-flight query per lineId. `loadedLineIds` is marked BEFORE a query resolves, so
-  // "already requested" does not mean "already available" — an export that must be
-  // able to await the data needs the promise, not just the flag.
   const inFlight = new Map<number, Promise<void>>()
-  // A select-all warm-up walks EVERY commentary book in sequential chunks. Nothing about
-  // closing the panel stops that on its own, so the chunk loop checks this between chunks.
   let disposed = false
-  onScopeDispose(() => {
-    disposed = true
-  })
-
-  /** Registers `work` as the in-flight load for `ids` and clears it when it settles. */
-  function track(ids: number[], work: Promise<void>): Promise<void> {
-    for (const id of ids) inFlight.set(id, work)
-    return work.finally(() => {
-      for (const id of ids) if (inFlight.get(id) === work) inFlight.delete(id)
-    })
-  }
-
-  /** Groups line ids by their owning commentary book — one query per book. */
-  function groupByBook(lineIds: number[]): Map<number, number[]> {
-    const byBook = new Map<number, number[]>()
-    for (const lineId of lineIds) {
-      const bookId = lineIdToBookId.get(lineId)
-      if (bookId == null) continue
-      const list = byBook.get(bookId) ?? []
-      list.push(lineId)
-      byBook.set(bookId, list)
-    }
-    return byBook
-  }
-
-  // ── Keep lineIdToBookId current as groups change ──────────────────────────
-  // Built once per load: the groups array is re-made for reasons that keep every group
-  // (a panel's placeholder coming and going), and those only add the new groups' lines.
-  // When a group is gone the load changed: the map is rebuilt from the current groups,
-  // and the notes kept for lines no longer shown are released with it.
-  let indexedGroups = new Set<CommentaryGroup>()
-
-  function indexGroup(group: CommentaryGroup) {
-    if (group.bookId <= 0) return
-    for (const line of group.lines) {
-      if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
-    }
-  }
+  onScopeDispose(() => { disposed = true })
 
   watch(
     getGroups,
     (groups) => {
-      const current = new Set(groups)
-      let groupGone = false
-      for (const group of indexedGroups) {
-        if (!current.has(group)) { groupGone = true; break }
+      lineIdToBookId.clear()
+      for (const group of groups) {
+        if (group.bookId <= 0) continue
+        for (const line of group.lines) if (line.lineId > 0) lineIdToBookId.set(line.lineId, group.bookId)
       }
-      if (groupGone) {
-        lineIdToBookId.clear()
-        for (const group of groups) indexGroup(group)
-        releaseLinesNotIn(lineIdToBookId)
-      } else {
-        for (const group of groups) if (!indexedGroups.has(group)) indexGroup(group)
-      }
-      indexedGroups = current
+      // Our copies of lines no group shows any more are dropped (the database has every edit).
+      for (const id of notesByLine.value.keys()) if (!lineIdToBookId.has(id)) notesByLine.value.delete(id)
     },
     { immediate: true },
   )
 
-  /** Forgets the loaded state and the notes of every line `shown` no longer has. */
-  function releaseLinesNotIn(shown: Map<number, number>) {
-    for (const id of loadedLineIds) if (!shown.has(id) && !inFlight.has(id)) loadedLineIds.delete(id)
-    for (const id of notesByLine.value.keys()) if (!shown.has(id)) notesByLine.value.delete(id)
-  }
-
-  // ── Lazy load ─────────────────────────────────────────────────────────────
-
-  function scheduleLoad(lineIds: number[]) {
-    const pending = lineIds.filter((id) => id > 0 && !loadedLineIds.has(id))
-    if (!pending.length) return
-    // Marking happens per GROUPED id, never over the whole input: groupByBook drops any
-    // line whose owning book is not in lineIdToBookId yet, and marking those as loaded
-    // would retire them permanently — their notes would never appear and never export.
-    // One query for the whole window, all its books together.
-    const byBook = groupByBook(pending)
-    const ids = [...byBook.values()].flat()
-    if (!ids.length) return
-    for (const id of ids) loadedLineIds.add(id)
-    void track(ids, _loadForLines([...byBook.keys()], ids))
-  }
-
-  async function _loadForLines(bookIds: number[], lineIds: number[]): Promise<void> {
-    try {
-      const rows = await getUserNotes(bookIds, lineIds)
-
-      for (const row of rows) {
-        _addToMap({
-          id: row.id,
-          bookId: row.bookId,
-          lineId: row.lineId,
-          startOffset: Number(row.startOffset),
-          endOffset: Number(row.endOffset),
-          note: row.note,
-          quote: row.quote,
-          createdAt: Number(row.createdAt),
-          updatedAt: Number(row.updatedAt),
-        })
-      }
-    } catch {
-      // DB not ready — un-mark the lines so they are retried on next scroll
-      for (const id of lineIds) loadedLineIds.delete(id)
-    }
-  }
-
-  // Loads the notes of the window the panel's scroller rests on — called by the
-  // component when its scroller opens or ends a move, not driven from here.
-  function scheduleNotesLoad(lineIds: number[]) {
-    scheduleLoad(lineIds)
-  }
-
   /**
-   * Immediate, awaitable load — for the export paths, which need the notes of every
-   * selected line (a select-all covers lines that were never rendered) and cannot
-   * wait for the scroller to come to rest. Same per-book grouping and skip-set as scheduleLoad,
-   * chunked because an export can ask for a whole document at once.
+   * Immediate, awaitable load for the export paths: the notes of every line asked whose text
+   * has not landed. Lines with text already have theirs; lines an earlier export is reading
+   * are awaited, not read again. One read per chunk, all books together.
    */
   async function loadNotesForLines(lineIds: number[]): Promise<void> {
-    const ids = lineIds.filter((id) => id > 0)
-    // Work the viewport path already started for these lines: awaiting it is the
-    // whole point of this method, since the skip-set alone cannot tell "requested"
-    // from "arrived".
+    const ids = lineIds.filter((id) =>
+      id > 0 && lineIdToBookId.has(id) && !notesByLine.value.has(id) && !source.hasUserAnnotations(id))
     const waits = [...new Set(ids.filter((id) => inFlight.has(id)).map((id) => inFlight.get(id)!))]
-    const pending = ids.filter((id) => !loadedLineIds.has(id))
-    // Only ids whose owning book is known can be queried; the rest stay unmarked so a
-    // later call retries them once the groups have caught up.
-    const grouped = groupByBook(pending)
-    const claimed: number[] = []
-    for (const bookIds of grouped.values()) {
-      for (const id of bookIds) {
-        loadedLineIds.add(id)
-        claimed.push(id)
-      }
-    }
-
-    // One promise for EVERY chunk of every book, registered against all claimed ids before
-    // the first await. Per-chunk registration let a second caller compute an empty `pending`,
-    // wait only on the chunk in flight, and return while the rest was still unloaded — an
-    // export then wrote most of its lines with no notes at all.
+    const pending = ids.filter((id) => !inFlight.has(id))
     const whole = (async () => {
-      await Promise.all(waits)
-      for (const [bookId, bookIds] of grouped) {
-        for (let i = 0; i < bookIds.length; i += LOAD_CHUNK) {
-          if (disposed) return
-          await _loadForLines([bookId], bookIds.slice(i, i + LOAD_CHUNK))
-        }
+      for (let i = 0; i < pending.length; i += LOAD_CHUNK) {
+        if (disposed) return
+        const chunk = pending.slice(i, i + LOAD_CHUNK)
+        const books = [...new Set(chunk.map((id) => lineIdToBookId.get(id)!))]
+        const rows = await getUserNotes(books, chunk)
+        for (const id of chunk) if (!notesByLine.value.has(id)) notesByLine.value.set(id, [])
+        for (const row of rows) addTo(notesByLine.value.get(row.lineId)!, { ...row })
       }
     })()
-    await track(claimed, whole)
+    for (const id of pending) inFlight.set(id, whole)
+    try {
+      await Promise.all([whole, ...waits])
+    } finally {
+      for (const id of pending) if (inFlight.get(id) === whole) inFlight.delete(id)
+    }
   }
 
   // ── Per-line lookup ────────────────────────────────────────────────────────
 
   function getNotesForLine(lineId: number): Note[] {
-    return notesByLine.value.get(lineId) ?? []
+    return notesByLine.value.get(lineId) ?? source.userNotesFor(lineId)
   }
 
   function getNoteById(noteId: number): Note | undefined {
@@ -195,71 +80,59 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[]) {
       const found = list.find((n) => n.id === noteId)
       if (found) return found
     }
-    return undefined
+    const fromSource = source.userNoteById(noteId)
+    return fromSource && !notesByLine.value.has(fromSource.lineId) ? fromSource : undefined
   }
 
   // ── Internal map helpers ───────────────────────────────────────────────────
 
-  function _addToMap(note: Note) {
-    const list = notesByLine.value.get(note.lineId) ?? []
-    // Idempotent by note id: two loads can legitimately overlap on one line (the
-    // viewport path and an export's immediate load), and a note added twice would
-    // render two markers and produce two endnotes for the same note.
+  /** The line's list as OUR copy (taken from `source` on the first edit). */
+  function own(lineId: number): Note[] {
+    let list = notesByLine.value.get(lineId)
+    if (!list) {
+      list = source.userNotesFor(lineId).map((n) => ({ ...n }))
+      notesByLine.value.set(lineId, list)
+    }
+    return list
+  }
+
+  /** Idempotent by note id: a note added twice would render two markers and two endnotes. */
+  function addTo(list: Note[], note: Note) {
     const existing = list.findIndex((n) => n.id === note.id)
     if (existing !== -1) list[existing] = note
     else list.push(note)
     list.sort((a, b) => a.startOffset - b.startOffset)
-    notesByLine.value.set(note.lineId, list)
-  }
-
-  function _removeFromMap(note: Note) {
-    const list = notesByLine.value.get(note.lineId)
-    if (!list) return
-    const index = list.findIndex((n) => n.id === note.id)
-    if (index !== -1) list.splice(index, 1)
-    if (list.length === 0) notesByLine.value.delete(note.lineId)
-  }
-
-  function _updateInMap(note: Note) {
-    const list = notesByLine.value.get(note.lineId)
-    if (!list) return
-    const index = list.findIndex((n) => n.id === note.id)
-    if (index !== -1) list[index] = { ...note }
   }
 
   // ── Mutations ──────────────────────────────────────────────────────────────
 
-  async function createNote(
-    lineId: number,
-    startOffset: number,
-    endOffset: number,
-    quote: string,
-  ): Promise<Note> {
+  async function createNote(lineId: number, startOffset: number, endOffset: number, quote: string): Promise<Note> {
     const commentaryBookId = lineIdToBookId.get(lineId)
     if (commentaryBookId == null) throw new Error('Unknown lineId')
-
     const row = await addUserNote(commentaryBookId, lineId, startOffset, endOffset, quote)
     const note: Note = { ...row }
-    loadedLineIds.add(lineId)
-    _addToMap(note)
+    addTo(own(lineId), note)
     return note
   }
 
   async function updateNote(note: Note, newText: string): Promise<void> {
     if (note.note === newText) return
     const updatedAt = await updateUserNote(note.id, newText)
-    _updateInMap({ ...note, note: newText, updatedAt })
+    const list = own(note.lineId)
+    const index = list.findIndex((n) => n.id === note.id)
+    if (index !== -1) list[index] = { ...note, note: newText, updatedAt }
   }
 
   async function deleteNote(note: Note): Promise<void> {
     await deleteUserNote(note.id)
-    _removeFromMap(note)
+    const list = own(note.lineId)
+    const index = list.findIndex((n) => n.id === note.id)
+    if (index !== -1) list.splice(index, 1)
   }
 
   return {
     getNotesForLine,
     getNoteById,
-    scheduleNotesLoad,
     loadNotesForLines,
     createNote,
     updateNote,
