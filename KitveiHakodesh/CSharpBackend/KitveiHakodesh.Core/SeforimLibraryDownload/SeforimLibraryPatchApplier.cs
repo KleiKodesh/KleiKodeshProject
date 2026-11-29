@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.SeforimDb;
 using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
@@ -35,10 +35,8 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 || !SeforimLibraryPatchTables.IsHashableSchema(manifest.ToSchemaVersion))
                 throw new InvalidDataException($"no content hash for schema {manifest.FromSchemaVersion} -> {manifest.ToSchemaVersion}");
 
-            using var db = SqliteConnectionFactory.OpenBundledWrite(dbPath);
-            Execute(db, "PRAGMA foreign_keys = ON");
-            Execute(db, "PRAGMA cache_size = -262144");
-            Execute(db, "PRAGMA temp_store = FILE");
+            using var db = SeforimDbQueries.OpenLibraryForPatch(dbPath);
+            db.ApplyPatchPragmas();
 
             int? localVersion = SeforimLibraryLocalVersion.ReadInt(db, "db_version");
             int? localSchema = SeforimLibraryLocalVersion.ReadInt(db, "db_schema_version");
@@ -47,45 +45,37 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             if (localSchema != null && localSchema != manifest.FromSchemaVersion)
                 throw new InvalidDataException($"library schema {localSchema}, the patch expects {manifest.FromSchemaVersion}");
 
-            using (var attach = db.CreateCommand())
-            {
-                // Attached by plain path: nothing here writes to it, and the provider is not
-                // guaranteed to open with URI filenames enabled.
-                attach.CommandText = "ATTACH DATABASE $path AS patch";
-                attach.Parameters.AddWithValue("$path", patchPath);
-                attach.ExecuteNonQuery();
-            }
-
+            // Attached by plain path: nothing here writes to it, and the provider is not guaranteed
+            // to open with URI filenames enabled.
+            db.AttachPatch(patchPath);
             try
             {
                 AssertPatchMatchesManifest(db, manifest);
 
-                // Raw BEGIN/COMMIT, not BeginTransaction(): the provider would then demand every
-                // command here carry the transaction object.
-                Execute(db, "BEGIN IMMEDIATE");
+                db.BeginImmediate();
                 try
                 {
-                    Execute(db, "PRAGMA defer_foreign_keys = ON");
+                    db.DeferForeignKeys();
                     RunMigrations(db);
                     RunUpserts(db);
                     RunDeletes(db);
                     ApplyStat1Snapshot(db);
                     VerifyChangedTables(db, manifest);
-                    Execute(db, "COMMIT");
+                    db.Commit();
                 }
                 catch
                 {
-                    try { Execute(db, "ROLLBACK"); } catch (SqliteException) { /* already rolled back */ }
+                    try { db.Rollback(); } catch (SqliteException) { /* already rolled back */ }
                     throw;
                 }
             }
             finally
             {
-                Execute(db, "DETACH DATABASE patch");
+                db.DetachPatch();
             }
         }
 
-        private static void AssertPatchMatchesManifest(SqliteConnection db, SeforimLibraryPatchManifest manifest)
+        private static void AssertPatchMatchesManifest(SeforimDbQueries.LibraryFileSession db, SeforimLibraryPatchManifest manifest)
         {
             int? format = ReadPatchMetaInt(db, "schema_version");
             if (format is null or < 1 or > SeforimLibraryPatchManifest.SupportedPatchFormatVersion)
@@ -98,52 +88,25 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 throw new InvalidDataException($"patch is v{from}->v{to}, manifest says v{manifest.FromVersion}->v{manifest.ToVersion}");
         }
 
-        private static void RunMigrations(SqliteConnection db)
+        private static void RunMigrations(SeforimDbQueries.LibraryFileSession db)
         {
-            if (!HasTable(db, "patch", "migrations")) return;
-            var statements = new List<string>();
-            using (var command = db.CreateCommand())
-            {
-                command.CommandText = "SELECT sql FROM patch.migrations ORDER BY version ASC";
-                using var reader = command.ExecuteReader();
-                while (reader.Read()) statements.Add(reader.GetString(0));
-            }
-            foreach (string sql in statements) Execute(db, sql);
+            if (!db.HasTable("patch", "migrations")) return;
+            foreach (string sql in db.ReadPatchMigrations()) db.RunPatchMigration(sql);
         }
 
         /// <summary>Insert-or-update, parents before children. An update only touches rows that
         /// actually differ, so unchanged rows are not rewritten.</summary>
-        private static void RunUpserts(SqliteConnection db)
+        private static void RunUpserts(SeforimDbQueries.LibraryFileSession db)
         {
             foreach (var table in SeforimLibraryPatchTables.InForeignKeyOrder)
             {
                 string patchTable = "upsert_" + table.Name;
-                if (!HasTable(db, "patch", patchTable)) continue;
-                List<string> columns = PatchTableColumns(db, patchTable);
+                if (!db.HasTable("patch", patchTable)) continue;
+                List<string> columns = db.ReadPatchTableColumns(patchTable);
                 if (columns.Count == 0) continue;
-
-                string columnList = string.Join(",", columns.Select(Quote));
-                string keyList = string.Join(",", table.PrimaryKey.Select(Quote));
-                var nonKey = columns.Where(c => !table.PrimaryKey.Contains(c, StringComparer.Ordinal)).ToList();
-                string onConflict;
-                if (!table.Updatable || nonKey.Count == 0)
-                {
-                    onConflict = $"ON CONFLICT({keyList}) DO NOTHING";
-                }
-                else
-                {
-                    string target = Quote(table.Name);
-                    string set = string.Join(",", nonKey.Select(c => $"{Quote(c)} = excluded.{Quote(c)}"));
-                    string changed = string.Join(" OR ", nonKey.Select(c =>
-                        $"{target}.{Quote(c)} IS NOT excluded.{Quote(c)} COLLATE BINARY OR typeof({target}.{Quote(c)}) IS NOT typeof(excluded.{Quote(c)})"));
-                    onConflict = $"ON CONFLICT({keyList}) DO UPDATE SET {set} WHERE {changed}";
-                }
-
                 try
                 {
-                    // "WHERE true" lets SQLite parse ON CONFLICT after a SELECT (the documented
-                    // upsert-from-select ambiguity).
-                    Execute(db, $"INSERT INTO {Quote(table.Name)} ({columnList}) SELECT {columnList} FROM patch.{Quote(patchTable)} WHERE true {onConflict}");
+                    db.Upsert(table.Name, patchTable, columns, table.PrimaryKey, table.Updatable);
                 }
                 catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
                 {
@@ -153,27 +116,25 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         }
 
         /// <summary>Deletes, children before parents.</summary>
-        private static void RunDeletes(SqliteConnection db)
+        private static void RunDeletes(SeforimDbQueries.LibraryFileSession db)
         {
             foreach (var table in SeforimLibraryPatchTables.InForeignKeyOrder.Reverse())
             {
                 string patchTable = "delete_" + table.Name;
-                if (!HasTable(db, "patch", patchTable)) continue;
-                string keys = string.Join(",", table.PrimaryKey.Select(Quote));
-                string target = table.PrimaryKey.Length == 1 ? keys : "(" + keys + ")";
-                Execute(db, $"DELETE FROM {Quote(table.Name)} WHERE {target} IN (SELECT {keys} FROM patch.{Quote(patchTable)})");
+                if (!db.HasTable("patch", patchTable)) continue;
+                db.Delete(table.Name, patchTable, table.PrimaryKey);
             }
         }
 
         /// <summary>The producer's optimizer statistics replace ours, so query plans match the new data.</summary>
-        private static void ApplyStat1Snapshot(SqliteConnection db)
+        private static void ApplyStat1Snapshot(SeforimDbQueries.LibraryFileSession db)
         {
             string snapshot = SeforimLibraryPatchTables.Stat1SnapshotTable;
-            if (!HasTable(db, "patch", snapshot)) return;
-            if (!HasTable(db, "main", "sqlite_stat1")) Execute(db, "ANALYZE main.sqlite_schema");
-            Execute(db, "DELETE FROM main.sqlite_stat1");
-            Execute(db, $"INSERT INTO main.sqlite_stat1 (tbl, idx, stat) SELECT tbl, idx, stat FROM patch.{Quote(snapshot)}");
-            if (HasTable(db, "main", "sqlite_stat4")) Execute(db, "DELETE FROM main.sqlite_stat4");
+            if (!db.HasTable("patch", snapshot)) return;
+            if (!db.HasTable("main", "sqlite_stat1")) db.Analyze();
+            db.ClearStat1();
+            db.CopyStat1(snapshot);
+            if (db.HasTable("main", "sqlite_stat4")) db.ClearStat4();
         }
 
         /// <summary>
@@ -184,7 +145,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// (patch_applier.dart, _tablesToVerify). A mismatch throws, which rolls the whole
         /// transaction back.
         /// </summary>
-        private static void VerifyChangedTables(SqliteConnection db, SeforimLibraryPatchManifest manifest)
+        private static void VerifyChangedTables(SeforimDbQueries.LibraryFileSession db, SeforimLibraryPatchManifest manifest)
         {
             var fromOrder = SeforimLibraryPatchTables.HashOrder(manifest.FromSchemaVersion);
             var toOrder = SeforimLibraryPatchTables.HashOrder(manifest.ToSchemaVersion);
@@ -219,50 +180,14 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return set.Count == order.Count && order.All(set.Contains);
         }
 
-        private static bool PatchHasRows(SqliteConnection db, string table)
-        {
-            if (!HasTable(db, "patch", table)) return false;
-            using var command = db.CreateCommand();
-            command.CommandText = $"SELECT 1 FROM patch.{Quote(table)} LIMIT 1";
-            return command.ExecuteScalar() != null;
-        }
+        private static bool PatchHasRows(SeforimDbQueries.LibraryFileSession db, string table) =>
+            db.HasTable("patch", table) && db.PatchHasRows(table);
 
-        private static bool HasTable(SqliteConnection db, string schema, string name)
+        private static int? ReadPatchMetaInt(SeforimDbQueries.LibraryFileSession db, string key)
         {
-            using var command = db.CreateCommand();
-            command.CommandText = $"SELECT 1 FROM {schema}.sqlite_master WHERE type='table' AND name=$name LIMIT 1";
-            command.Parameters.AddWithValue("$name", name);
-            return command.ExecuteScalar() != null;
-        }
-
-        private static List<string> PatchTableColumns(SqliteConnection db, string table)
-        {
-            using var command = db.CreateCommand();
-            command.CommandText = $"PRAGMA patch.table_info({Quote(table)})";
-            using var reader = command.ExecuteReader();
-            var names = new List<string>();
-            while (reader.Read()) names.Add(reader.GetString(1));
-            return names;
-        }
-
-        private static int? ReadPatchMetaInt(SqliteConnection db, string key)
-        {
-            if (!HasTable(db, "patch", "patch_meta")) return null;
-            using var command = db.CreateCommand();
-            command.CommandText = "SELECT value FROM patch.patch_meta WHERE key = $key LIMIT 1";
-            command.Parameters.AddWithValue("$key", key);
-            return int.TryParse(Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture),
+            if (!db.HasTable("patch", "patch_meta")) return null;
+            return int.TryParse(Convert.ToString(db.ReadPatchMeta(key), CultureInfo.InvariantCulture),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : null;
         }
-
-        private static void Execute(SqliteConnection db, string sql)
-        {
-            using var command = db.CreateCommand();
-            command.CommandText = sql;
-            command.CommandTimeout = 0;
-            command.ExecuteNonQuery();
-        }
-
-        private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
     }
 }

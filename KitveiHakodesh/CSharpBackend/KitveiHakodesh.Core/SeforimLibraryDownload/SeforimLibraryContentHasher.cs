@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Data.Sqlite;
+using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -33,7 +33,16 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <param name="rowOrder">Each table's row order (schema 7 on: its primary key), or null
         /// for the older order — by id, or by every column. <see cref="SeforimLibraryPatchTables.RowOrder"/>.</param>
         public static Dictionary<string, string> HashTables(
-            SqliteConnection connection, IEnumerable<string> tables, IReadOnlyDictionary<string, string[]>? rowOrder)
+            string databasePath, IEnumerable<string> tables, IReadOnlyDictionary<string, string[]>? rowOrder)
+        {
+            using var db = SeforimDbQueries.OpenLibraryForReading(databasePath);
+            return HashTables(db, tables, rowOrder);
+        }
+
+        /// <summary><see cref="HashTables(string, IEnumerable{string}, IReadOnlyDictionary{string, string[]}?)"/>
+        /// on an open library (the patch applier's, inside its transaction).</summary>
+        internal static Dictionary<string, string> HashTables(
+            SeforimDbQueries.LibraryFileSession connection, IEnumerable<string> tables, IReadOnlyDictionary<string, string[]>? rowOrder)
         {
             var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string table in tables)
@@ -50,7 +59,14 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         /// <summary>The whole-database hash (a manifest's toContentHash): every table of
         /// <paramref name="tableOrder"/>, one stream.</summary>
         public static string HashWhole(
-            SqliteConnection connection, IReadOnlyList<string> tableOrder, IReadOnlyDictionary<string, string[]>? rowOrder)
+            string databasePath, IReadOnlyList<string> tableOrder, IReadOnlyDictionary<string, string[]>? rowOrder)
+        {
+            using var db = SeforimDbQueries.OpenLibraryForReading(databasePath);
+            return HashWhole(db, tableOrder, rowOrder);
+        }
+
+        internal static string HashWhole(
+            SeforimDbQueries.LibraryFileSession connection, IReadOnlyList<string> tableOrder, IReadOnlyDictionary<string, string[]>? rowOrder)
         {
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var sink = new HashSink(sha);
@@ -59,95 +75,52 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
         }
 
-        private static void HashTable(SqliteConnection connection, string table, IReadOnlyDictionary<string, string[]>? rowOrder, HashSink sink)
+        private static void HashTable(SeforimDbQueries.LibraryFileSession connection, string table, IReadOnlyDictionary<string, string[]>? rowOrder, HashSink sink)
         {
             sink.Add(Encoding.UTF8.GetBytes(" table:" + table + " "));
-            List<string>? columns = SortedColumns(connection, table);
-            if (columns == null) return;
+            List<string> columns = connection.ReadTableColumns(table);
+            if (columns.Count == 0) return;
+            columns.Sort(StringComparer.Ordinal);
 
             sink.Add(Encoding.UTF8.GetBytes("cols:" + string.Join(",", columns)));
             sink.Add(NullTag);
 
-            var masks = MaskExpressions(columns);
-            string select = string.Join(",", masks.Concat(columns.Select(ValueExpression)));
-            string orderBy = OrderBy(table, columns, rowOrder);
-
-            using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT {select} FROM {Quote(table)} ORDER BY {orderBy}";
-            using var reader = command.ExecuteReader();
-            int maskCount = masks.Count;
-            while (reader.Read())
+            int maskCount = (columns.Count + ColumnsPerMask - 1) / ColumnsPerMask;
+            connection.ReadContentHashRows(table, columns, OrderBy(table, columns, rowOrder), ColumnsPerMask, row =>
             {
                 for (int i = 0; i < columns.Count; i++)
                 {
-                    int ordinal = maskCount + i;
-                    if (reader.IsDBNull(ordinal))
+                    object? value = row[maskCount + i];
+                    if (value is null)
                     {
                         sink.Add(NullTag);
                     }
+                    else if (value is byte[] bytes)
+                    {
+                        long mask = Convert.ToInt64(row[i / ColumnsPerMask], CultureInfo.InvariantCulture);
+                        sink.Add(((mask >> (i % ColumnsPerMask)) & 1) == 1 ? BlobTag : TextTag);
+                        sink.Add(bytes);
+                    }
                     else
                     {
-                        object value = reader.GetValue(ordinal);
-                        if (value is byte[] bytes)
-                        {
-                            long mask = reader.GetInt64(i / ColumnsPerMask);
-                            sink.Add(((mask >> (i % ColumnsPerMask)) & 1) == 1 ? BlobTag : TextTag);
-                            sink.Add(bytes);
-                        }
-                        else
-                        {
-                            sink.Add(NumberTag);
-                            sink.Add(Encoding.ASCII.GetBytes(NumberText(value)));
-                        }
+                        sink.Add(NumberTag);
+                        sink.Add(Encoding.ASCII.GetBytes(NumberText(value)));
                     }
                     sink.Add(UnitSeparator);
                 }
                 sink.Add(RowSeparator);
-            }
+            });
         }
 
         /// <summary>hashOrderByClause: the table's primary key from schema 7 on; before it, id
         /// when the table has one, else every column.</summary>
-        private static string OrderBy(string table, List<string> columns, IReadOnlyDictionary<string, string[]>? rowOrder)
+        private static IReadOnlyList<string> OrderBy(string table, List<string> columns, IReadOnlyDictionary<string, string[]>? rowOrder)
         {
             if (rowOrder == null)
-                return columns.Contains("id") ? "id" : string.Join(",", columns.Select(Quote));
+                return columns.Contains("id") ? new[] { "id" } : columns;
             if (!rowOrder.TryGetValue(table, out var key) || !key.All(columns.Contains))
                 throw new InvalidOperationException($"no row order for table {table}");
-            return string.Join(",", key.Select(Quote));
-        }
-
-        /// <summary>Text is read as its raw bytes (CAST AS BLOB): decoding would drop a leading
-        /// U+FEFF and change the hash.</summary>
-        private static string ValueExpression(string column) =>
-            $"CASE WHEN typeof({Quote(column)})='text' THEN CAST({Quote(column)} AS BLOB) ELSE {Quote(column)} END";
-
-        /// <summary>One integer per 20 columns, bit i set when column i holds a blob — tells a
-        /// real blob from text that was cast to one.</summary>
-        private static List<string> MaskExpressions(List<string> columns)
-        {
-            var masks = new List<string>();
-            for (int start = 0; start < columns.Count; start += ColumnsPerMask)
-            {
-                int end = Math.Min(start + ColumnsPerMask, columns.Count);
-                var parts = new List<string>();
-                for (int i = start; i < end; i++)
-                    parts.Add($"((typeof({Quote(columns[i])})='blob')<<{i - start})");
-                masks.Add(string.Join("|", parts));
-            }
-            return masks;
-        }
-
-        private static List<string>? SortedColumns(SqliteConnection connection, string table)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = $"PRAGMA table_info({Quote(table)})";
-            using var reader = command.ExecuteReader();
-            var names = new List<string>();
-            while (reader.Read()) names.Add(reader.GetString(1));
-            if (names.Count == 0) return null;
-            names.Sort(StringComparer.Ordinal);
-            return names;
+            return key;
         }
 
         private static string NumberText(object value) => value switch
@@ -206,7 +179,6 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return (digits, intDigits - 1 - lead + exp10);
         }
 
-        private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
         /// <summary>Batches the many tiny writes into ~1 MB hash updates. SHA-256 does not
         /// depend on chunk boundaries, so batching does not change the result.</summary>
