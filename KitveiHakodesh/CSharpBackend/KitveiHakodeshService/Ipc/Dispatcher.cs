@@ -1235,25 +1235,55 @@ public sealed class Dispatcher(
                 }
 
                 // ── User settings (highlights/notes) — read + write ────────────
-                case "userSettingsQuery":
+                // ── User annotations (highlights, notes, bookmarks) ──
+                case "getUserHighlights":
                 {
-                    var a = MsgPack.De<RawSqlArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new RawRowsResult { Rows = userSettings.QueryRows(a.Sql ?? "", a.Params ?? []) }));
+                    var a = MsgPack.De<UserHighlightsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetHighlights(a.BookIds ?? [])));
                 }
 
-                case "userSettingsExecute":
+                case "applyUserHighlightEdits":
                 {
-                    var a = MsgPack.De<RawSqlArgs>(req.Args);
-                    long id = userSettings.Execute(a.Sql ?? "", a.Params ?? []);
-                    return RpcResponse.Ok(MsgPack.Ser(new ExecuteResult { LastInsertId = id }));
+                    var a = MsgPack.De<UserHighlightEditsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new UserHighlightEditsResult { Ids = userSettings.ApplyHighlightEdits(a.Edits ?? []) }));
                 }
 
-                // Several writes in ONE transaction: all apply or none (failure = error reply).
-                case "userSettingsExecuteBatch":
+                case "getUserNotes":
                 {
-                    var a = MsgPack.De<RawSqlBatchArgs>(req.Args);
-                    var ids = userSettings.ExecuteBatch(a.Statements ?? []);
-                    return RpcResponse.Ok(MsgPack.Ser(new ExecuteBatchResult { LastInsertIds = ids }));
+                    var a = MsgPack.De<UserNotesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetNotes(a.BookIds ?? [], a.LineIds ?? [])));
+                }
+
+                case "addUserNote":
+                {
+                    var a = MsgPack.De<AddUserNoteArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.AddNote(a.BookId, a.LineId, a.StartOffset, a.EndOffset, a.Quote ?? "")));
+                }
+
+                case "updateUserNote":
+                {
+                    var a = MsgPack.De<UpdateUserNoteArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new UpdateUserNoteResult { UpdatedAt = userSettings.UpdateNoteText(a.Id, a.Text ?? "") }));
+                }
+
+                case "deleteUserNote":
+                {
+                    var a = MsgPack.De<DeleteUserNoteArgs>(req.Args);
+                    userSettings.DeleteNote(a.Id);
+                    return RpcResponse.Ok(MsgPack.Ser(new DoneResult()));
+                }
+
+                case "getUserBookmarks":
+                {
+                    var a = MsgPack.De<UserBookmarksArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetBookmarks(a.Owner ?? "")));
+                }
+
+                case "applyUserBookmarkEdits":
+                {
+                    var a = MsgPack.De<UserBookmarkEditsArgs>(req.Args);
+                    userSettings.ApplyBookmarkEdits(a.Owner ?? "", a.DeleteIds ?? [], a.Upserts ?? []);
+                    return RpcResponse.Ok(MsgPack.Ser(new DoneResult()));
                 }
 
                 // ── Full-text search (FtsLib) ──────────────────────────────────

@@ -1,0 +1,75 @@
+using System.Collections.Generic;
+
+namespace KitveiHakodesh.Core.UserAnnotations
+{
+    /// <summary>A highlight: a character range of one line, in one color.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserHighlight
+    {
+        public long Id { get; set; }
+        public long BookId { get; set; }
+        public long LineId { get; set; }
+        public long StartOffset { get; set; }
+        public long EndOffset { get; set; }
+        public long ColorArgb { get; set; }
+        public long CreatedAt { get; set; }
+    }
+
+    /// <summary>One change to the highlights: Kind "insert" (BookId, LineId, offsets, ColorArgb,
+    /// CreatedAt), "update" (Id, offsets, ColorArgb) or "delete" (Id).</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserHighlightEdit
+    {
+        public string Kind { get; set; } = "";
+        public long Id { get; set; }
+        public long BookId { get; set; }
+        public long LineId { get; set; }
+        public long StartOffset { get; set; }
+        public long EndOffset { get; set; }
+        public long ColorArgb { get; set; }
+        public long CreatedAt { get; set; }
+    }
+
+    /// <summary>A note on a character range of one line; Quote is the text it was made on.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserNote
+    {
+        public long Id { get; set; }
+        public long BookId { get; set; }
+        public long LineId { get; set; }
+        public long StartOffset { get; set; }
+        public long EndOffset { get; set; }
+        public string Note { get; set; } = "";
+        public string Quote { get; set; } = "";
+        public long CreatedAt { get; set; }
+        public long UpdatedAt { get; set; }
+    }
+
+    /// <summary>A bookmark of one owner (a book id as text, or "pdf:&lt;path&gt;"); BookmarkId is
+    /// the page's id (its creation time), unique within the owner.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserBookmark
+    {
+        public long BookmarkId { get; set; }
+        public long LineId { get; set; }
+        public long LineIndex { get; set; }
+        public long? LetterOffset { get; set; }
+        public long? SelectionLetterCount { get; set; }
+        public string Label { get; set; } = "";
+        public string? TocPath { get; set; }
+        public string? Snippet { get; set; }
+        public double? PdfTop { get; set; }
+    }
+
+    /// <summary>The highlights of some books.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserHighlightList { public List<UserHighlight> Highlights { get; set; } = new(); }
+
+    /// <summary>The notes of some lines.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserNoteList { public List<UserNote> Notes { get; set; } = new(); }
+
+    /// <summary>The bookmarks of one owner.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserBookmarkList { public List<UserBookmark> Bookmarks { get; set; } = new(); }
+}

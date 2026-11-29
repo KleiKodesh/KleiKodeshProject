@@ -1,7 +1,6 @@
 /**
  * Highlight edits shared by the book view and the commentary panel: the overlap rules
- * (plan) and a writer that sends every edit made in the same tick as ONE user-settings
- * transaction.
+ * (plan) and a writer that sends every edit made in the same tick as ONE transaction.
  *
  * A multi-line selection calls applyHighlight / clearHighlight once per line, all in the
  * same tick. The writer collects those calls, plans each line's edits against the current
@@ -9,8 +8,7 @@
  * map - in the same order the per-line code did. On a failed write the map is untouched and
  * every call of that batch rejects.
  */
-import { executeUserSettingsBatch, type UserSettingsStatement } from '@/webview-host/userSettingsDb'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
+import { applyUserHighlightEdits, type UserHighlightEdit } from '@/webview-host/userSettingsDb'
 import type { Highlight } from './useBookViewHighlights'
 
 export type HighlightEdit =
@@ -81,14 +79,14 @@ export function planClearHighlight(
   return edits
 }
 
-function toStatement(edit: HighlightEdit): UserSettingsStatement {
+function toEdit(edit: HighlightEdit): UserHighlightEdit {
   switch (edit.kind) {
     case 'insert':
-      return { sql: USER_SETTINGS_SQL.INSERT_HIGHLIGHT, params: [edit.bookId, edit.lineId, edit.startOffset, edit.endOffset, edit.colorArgb, edit.createdAt] }
+      return { kind: 'insert', bookId: edit.bookId, lineId: edit.lineId, startOffset: edit.startOffset, endOffset: edit.endOffset, colorArgb: edit.colorArgb, createdAt: edit.createdAt }
     case 'update':
-      return { sql: USER_SETTINGS_SQL.UPDATE_HIGHLIGHT, params: [edit.startOffset, edit.endOffset, edit.colorArgb, edit.highlight.id] }
+      return { kind: 'update', id: edit.highlight.id, startOffset: edit.startOffset, endOffset: edit.endOffset, colorArgb: edit.colorArgb }
     case 'delete':
-      return { sql: USER_SETTINGS_SQL.DELETE_HIGHLIGHT, params: [edit.highlight.id] }
+      return { kind: 'delete', id: edit.highlight.id }
   }
 }
 
@@ -122,7 +120,7 @@ export function createHighlightBatchWriter(map: HighlightMapMutations) {
     try {
       plans = chunk.map((call) => call.plan())
       const edits = plans.flat()
-      const ids = await executeUserSettingsBatch(edits.map(toStatement))
+      const ids = await applyUserHighlightEdits(edits.map(toEdit))
       edits.forEach((edit, i) => {
         if (edit.kind === 'insert') {
           map.add({

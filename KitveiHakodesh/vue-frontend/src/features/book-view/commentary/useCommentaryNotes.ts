@@ -10,8 +10,7 @@
  *   which bookId to use before the async load completes.
  */
 import { onScopeDispose, ref, watch } from 'vue'
-import { queryUserSettings, executeUserSettings } from '@/webview-host/userSettingsDb'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
+import { addUserNote, deleteUserNote, getUserNotes, updateUserNote } from '@/webview-host/userSettingsDb'
 import type { Note } from '../lines/useBookViewNotes'
 import type { CommentaryGroup } from './useCommentary'
 
@@ -118,17 +117,7 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[]) {
 
   async function _loadForLines(bookIds: number[], lineIds: number[]): Promise<void> {
     try {
-      const rows = await queryUserSettings<{
-        id: number
-        bookId: number
-        lineId: number
-        startOffset: number
-        endOffset: number
-        note: string
-        quote: string
-        createdAt: number
-        updatedAt: number
-      }>(USER_SETTINGS_SQL.GET_NOTES_FOR_BOOKS_LINES(bookIds.length, lineIds.length), [...bookIds, ...lineIds])
+      const rows = await getUserNotes(bookIds, lineIds)
 
       for (const row of rows) {
         _addToMap({
@@ -249,28 +238,8 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[]) {
     const commentaryBookId = lineIdToBookId.get(lineId)
     if (commentaryBookId == null) throw new Error('Unknown lineId')
 
-    const now = Date.now()
-    const insertedId = await executeUserSettings(USER_SETTINGS_SQL.INSERT_NOTE, [
-      commentaryBookId,
-      lineId,
-      startOffset,
-      endOffset,
-      '',
-      quote,
-      now,
-      now,
-    ])
-    const note: Note = {
-      id: insertedId,
-      bookId: commentaryBookId,
-      lineId,
-      startOffset,
-      endOffset,
-      note: '',
-      quote,
-      createdAt: now,
-      updatedAt: now,
-    }
+    const row = await addUserNote(commentaryBookId, lineId, startOffset, endOffset, quote)
+    const note: Note = { ...row }
     loadedLineIds.add(lineId)
     _addToMap(note)
     return note
@@ -278,13 +247,12 @@ export function useCommentaryNotes(getGroups: () => CommentaryGroup[]) {
 
   async function updateNote(note: Note, newText: string): Promise<void> {
     if (note.note === newText) return
-    const updatedAt = Date.now()
-    await executeUserSettings(USER_SETTINGS_SQL.UPDATE_NOTE, [newText, updatedAt, note.id])
+    const updatedAt = await updateUserNote(note.id, newText)
     _updateInMap({ ...note, note: newText, updatedAt })
   }
 
   async function deleteNote(note: Note): Promise<void> {
-    await executeUserSettings(USER_SETTINGS_SQL.DELETE_NOTE, [note.id])
+    await deleteUserNote(note.id)
     _removeFromMap(note)
   }
 

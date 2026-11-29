@@ -16,8 +16,7 @@
  * and update the in-memory map synchronously from the caller's perspective.
  */
 import { onScopeDispose, ref, watch } from 'vue'
-import { queryUserSettings, executeUserSettings } from '@/webview-host/userSettingsDb'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
+import { addUserNote, deleteUserNote, getUserNotes, updateUserNote } from '@/webview-host/userSettingsDb'
 
 export interface Note {
   id: number
@@ -89,17 +88,7 @@ export function useBookViewNotes(bookId: number, getVisibleLineIds: () => number
 
   async function _loadForLines(lineIds: number[]): Promise<void> {
     try {
-      const rows = await queryUserSettings<{
-        id: number
-        bookId: number
-        lineId: number
-        startOffset: number
-        endOffset: number
-        note: string
-        quote: string
-        createdAt: number
-        updatedAt: number
-      }>(USER_SETTINGS_SQL.GET_NOTES_FOR_LINES(lineIds.length), [bookId, ...lineIds])
+      const rows = await getUserNotes([bookId], lineIds)
 
       for (const row of rows) {
         _addToMap({
@@ -209,28 +198,8 @@ export function useBookViewNotes(bookId: number, getVisibleLineIds: () => number
     endOffset: number,
     quote: string,
   ): Promise<Note> {
-    const now = Date.now()
-    const insertedId = await executeUserSettings(USER_SETTINGS_SQL.INSERT_NOTE, [
-      bookId,
-      lineId,
-      startOffset,
-      endOffset,
-      '',
-      quote,
-      now,
-      now,
-    ])
-    const note: Note = {
-      id: insertedId,
-      bookId,
-      lineId,
-      startOffset,
-      endOffset,
-      note: '',
-      quote,
-      createdAt: now,
-      updatedAt: now,
-    }
+    const row = await addUserNote(bookId, lineId, startOffset, endOffset, quote)
+    const note: Note = { ...row }
     // Mark the line as loaded so the lazy loader doesn't overwrite the new note
     loadedLineIds.add(lineId)
     _addToMap(note)
@@ -239,13 +208,12 @@ export function useBookViewNotes(bookId: number, getVisibleLineIds: () => number
 
   async function updateNote(note: Note, newText: string): Promise<void> {
     if (note.note === newText) return
-    const updatedAt = Date.now()
-    await executeUserSettings(USER_SETTINGS_SQL.UPDATE_NOTE, [newText, updatedAt, note.id])
+    const updatedAt = await updateUserNote(note.id, newText)
     _updateInMap({ ...note, note: newText, updatedAt })
   }
 
   async function deleteNote(note: Note): Promise<void> {
-    await executeUserSettings(USER_SETTINGS_SQL.DELETE_NOTE, [note.id])
+    await deleteUserNote(note.id)
     _removeFromMap(note)
   }
 

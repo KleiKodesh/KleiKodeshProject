@@ -1,37 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-// A tiny in-memory user_bookmarks table behind the two user-settings calls.
+// A tiny in-memory user_bookmarks table behind the two bookmark commands.
 type Row = Record<string, unknown>
 const table: Row[] = []
 const calls: string[] = []
 
-vi.mock('@/webview-host/userSettingsDb', () => {
-  const executeUserSettings = async (sql: string, p: unknown[]) => {
-    if (sql.includes('DELETE')) {
+vi.mock('@/webview-host/userSettingsDb', () => ({
+  getUserBookmarks: vi.fn(async (owner: string) =>
+    table.filter((r) => r.owner === owner).map(({ owner: _o, ...rest }) => ({ ...rest }))),
+  applyUserBookmarkEdits: vi.fn(async (owner: string, deleteIds: number[], upserts: Row[]) => {
+    for (const id of deleteIds) {
       calls.push('delete')
-      const i = table.findIndex((r) => r.owner === p[0] && r.bookmarkId === p[1])
+      const i = table.findIndex((r) => r.owner === owner && r.bookmarkId === id)
       if (i >= 0) table.splice(i, 1)
-      return 0
     }
-    calls.push('upsert')
-    const cols = ['owner', 'bookmarkId', 'lineId', 'lineIndex', 'letterOffset', 'selectionLetterCount', 'label', 'tocPath', 'snippet', 'pdfTop']
-    const row: Row = Object.fromEntries(cols.map((c, i) => [c, p[i]]))
-    const i = table.findIndex((r) => r.owner === p[0] && r.bookmarkId === p[1])
-    if (i >= 0) table[i] = row
-    else table.push(row)
-    return table.length
-  }
-  return {
-    queryUserSettings: vi.fn(async (_sql: string, params: unknown[]) =>
-      table.filter((r) => r.owner === params[0]).map(({ owner: _o, ...rest }) => ({ ...rest }))),
-    executeUserSettings: vi.fn(executeUserSettings),
-    executeUserSettingsBatch: vi.fn(async (statements: { sql: string, params: unknown[] }[]) => {
-      const ids: number[] = []
-      for (const s of statements) ids.push(await executeUserSettings(s.sql, s.params))
-      return ids
-    }),
-  }
-})
+    for (const u of upserts) {
+      calls.push('upsert')
+      const row: Row = { owner, ...u }
+      const i = table.findIndex((r) => r.owner === owner && r.bookmarkId === u.bookmarkId)
+      if (i >= 0) table[i] = row
+      else table.push(row)
+    }
+  }),
+}))
 
 const store = await import('./bookBookmarks')
 

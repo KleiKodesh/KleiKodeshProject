@@ -22,9 +22,8 @@
  *   - Existing highlight partially overlaps on right → trim its start to newEnd
  */
 import { ref, watch } from 'vue'
-import { queryUserSettings } from '@/webview-host/userSettingsDb'
+import { getUserHighlights } from '@/webview-host/userSettingsDb'
 import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from './highlightEdits'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
 
 export interface Highlight {
   id: number
@@ -48,15 +47,7 @@ export function useBookViewHighlights(bookId: number) {
   async function loadHighlights() {
     isLoaded.value = false
     try {
-      const rows = await queryUserSettings<{
-        id: number
-        bookId: number
-        lineId: number
-        startOffset: number
-        endOffset: number
-        colorArgb: number
-        createdAt: number
-      }>(USER_SETTINGS_SQL.GET_HIGHLIGHTS_FOR_BOOK, [bookId])
+      const rows = await getUserHighlights([bookId])
 
       const map: HighlightsByLine = new Map()
       for (const row of rows) {

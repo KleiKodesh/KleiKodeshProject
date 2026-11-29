@@ -15,9 +15,8 @@
  *   looking up which book owns the given lineId in the current groups
  */
 import { ref, watch } from 'vue'
-import { queryUserSettings } from '@/webview-host/userSettingsDb'
+import { getUserHighlights } from '@/webview-host/userSettingsDb'
 import { createHighlightBatchWriter, planApplyHighlight, planClearHighlight } from '../lines/highlightEdits'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { CommentaryGroup } from './useCommentary'
 
@@ -41,15 +40,7 @@ export function useCommentaryHighlights(getGroups: () => CommentaryGroup[]) {
     if (!newIds.length) return
     for (const id of newIds) loadedBookIds.add(id)
     try {
-      const rows = await queryUserSettings<{
-        id: number
-        bookId: number
-        lineId: number
-        startOffset: number
-        endOffset: number
-        colorArgb: number
-        createdAt: number
-      }>(USER_SETTINGS_SQL.GET_HIGHLIGHTS_FOR_BOOKS(newIds.length), newIds)
+      const rows = await getUserHighlights(newIds)
 
       for (const row of rows) {
         const highlight: Highlight = {

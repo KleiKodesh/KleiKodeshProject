@@ -19,9 +19,8 @@ Push event names in use: `dbPathPicked` (`seforimDb.ts`, setup wizard); the loca
 
 **dictionarySeforimDb.ts** — seforim DB queries for the dictionary feature (מצודת ציון, מלבי"ם באור המילות, מחברת מנחם, ספר הערוך). Book IDs are looked up at runtime by title pattern and cached.
 
-**userSettingsDb.ts** — access layer for the user settings database (user_settings.db). Mirrors the seforimDb pattern with `queryUserSettings` and `executeUserSettings`.
+**userSettingsDb.ts** — the user's highlights, notes and bookmarks (user_settings.db) through the service's plain commands (`getUserHighlights`, `applyUserHighlightEdits`, `getUserNotes`, `addUserNote`, `updateUserNote`, `deleteUserNote`, `getUserBookmarks`, `applyUserBookmarkEdits`). Core owns every query; the page sends data only.
 
-**userSettingsDb.sql.ts** — all SQL strings for the user settings database (user_highlights, user_notes tables). No inline SQL anywhere else.
 
 **bridge.ts** — the `__webviewAction` wrapper (`action<T>(name, args)`, positional variant `callBridgeAction<T>(name, ...params)`), env flags, and the named host actions. Import from here for any native interaction; all actions have dev-mode fallbacks.
 

@@ -214,52 +214,68 @@ public sealed class PasteIntoWordArgs
     public string? RequestId { get; set; }
 }
 
-/// <summary>Parameterized SQL (positional '?') for the generic user-settings read/write ops.
-/// The bind values are plain MessagePack values (string | number | bool | null) — no JSON
-/// string riding inside the envelope.</summary>
+/// <summary>Reply of a command that only reports success.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class RawSqlArgs
+public sealed class DoneResult { public bool Done { get; set; } = true; }
+
+/// <summary>Args for <c>getUserHighlights</c>.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserHighlightsArgs { public List<long>? BookIds { get; set; } }
+
+/// <summary>Args for <c>applyUserHighlightEdits</c>: all in one transaction.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserHighlightEditsArgs { public List<global::KitveiHakodesh.Core.UserAnnotations.UserHighlightEdit>? Edits { get; set; } }
+
+/// <summary>Result of <c>applyUserHighlightEdits</c>: per edit, the new id of an insert, 0 otherwise.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserHighlightEditsResult { public List<long> Ids { get; set; } = []; }
+
+/// <summary>Args for <c>getUserNotes</c>: the lines (global ids) of the given books.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserNotesArgs
 {
-    public string? Sql { get; set; }
-    public List<object?>? Params { get; set; }
+    public List<long>? BookIds { get; set; }
+    public List<long>? LineIds { get; set; }
 }
 
-/// <summary>User-settings query result: one map per row, column name -> value. The client
-/// lower-cases each key's first letter (serviceClient decodeKey), so queries must name their
-/// columns in camelCase — every user_settings column already is.</summary>
+/// <summary>Args for <c>addUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class RawRowsResult
+public sealed class AddUserNoteArgs
 {
-    public List<Dictionary<string, object?>> Rows { get; set; } = [];
+    public long BookId { get; set; }
+    public long LineId { get; set; }
+    public long StartOffset { get; set; }
+    public long EndOffset { get; set; }
+    public string? Quote { get; set; }
 }
 
-/// <summary>One statement of <c>userSettingsExecuteBatch</c>.</summary>
+/// <summary>Args for <c>updateUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class RawSqlStatement
+public sealed class UpdateUserNoteArgs
 {
-    public string? Sql { get; set; }
-    public List<object?>? Params { get; set; }
+    public long Id { get; set; }
+    public string? Text { get; set; }
 }
 
-/// <summary>Args for <c>userSettingsExecuteBatch</c>: run all in one transaction.</summary>
+/// <summary>Result of <c>updateUserNote</c>: the note's new update time.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class RawSqlBatchArgs
-{
-    public List<RawSqlStatement>? Statements { get; set; }
-}
+public sealed class UpdateUserNoteResult { public long UpdatedAt { get; set; } }
 
-/// <summary>Batch execute result: per statement its last inserted rowid, in order.</summary>
+/// <summary>Args for <c>deleteUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ExecuteBatchResult
-{
-    public List<long> LastInsertIds { get; set; } = [];
-}
+public sealed class DeleteUserNoteArgs { public long Id { get; set; } }
 
-/// <summary>User-settings execute result.</summary>
+/// <summary>Args for <c>getUserBookmarks</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ExecuteResult
+public sealed class UserBookmarksArgs { public string? Owner { get; set; } }
+
+/// <summary>Args for <c>applyUserBookmarkEdits</c>: one owner's deletes and upserts, one transaction.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserBookmarkEditsArgs
 {
-    public long LastInsertId { get; set; }
+    public string? Owner { get; set; }
+    public List<long>? DeleteIds { get; set; }
+    public List<global::KitveiHakodesh.Core.UserAnnotations.UserBookmark>? Upserts { get; set; }
 }
 
 /// <summary>Args for <c>setSeforimDbPath</c>.</summary>

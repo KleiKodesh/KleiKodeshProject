@@ -1,6 +1,5 @@
 import { reactive } from 'vue'
-import { queryUserSettings, executeUserSettingsBatch, type UserSettingsStatement } from '@/webview-host/userSettingsDb'
-import { USER_SETTINGS_SQL } from '@/webview-host/userSettingsDb.sql'
+import { applyUserBookmarkEdits, getUserBookmarks, type UserBookmarkRow } from '@/webview-host/userSettingsDb'
 
 /**
  * The app's bookmarks — the places a reader marked in a book, like
@@ -61,17 +60,7 @@ function ownerColumn(bookId: BookmarksOwner): string {
   return String(bookId)
 }
 
-interface BookmarkRow {
-  bookmarkId: number
-  lineId: number
-  lineIndex: number
-  letterOffset: number | null
-  selectionLetterCount: number | null
-  label: string
-  tocPath: string | null
-  snippet: string | null
-  pdfTop: number | null
-}
+type BookmarkRow = UserBookmarkRow
 
 function fromRow(r: BookmarkRow): BookBookmark {
   const b: BookBookmark = { id: r.bookmarkId, lineId: r.lineId, lineIndex: r.lineIndex, label: r.label }
@@ -95,7 +84,7 @@ function sortBookmarks(list: BookBookmark[]): BookBookmark[] {
 }
 
 async function readStored(bookId: BookmarksOwner): Promise<BookBookmark[]> {
-  const rows = await queryUserSettings<BookmarkRow>(USER_SETTINGS_SQL.GET_BOOKMARKS_FOR_OWNER, [ownerColumn(bookId)])
+  const rows = await getUserBookmarks(ownerColumn(bookId))
   return sortBookmarks(rows.map(fromRow))
 }
 
@@ -135,19 +124,21 @@ export function updateBookBookmarks(
     const sorted = sortBookmarks(change(stored))
     const owner = ownerColumn(bookId)
     const kept = new Set(sorted.map((b) => b.id))
-    const statements: UserSettingsStatement[] = []
+    const deleteIds: number[] = []
     for (const id of before.keys())
-      if (!kept.has(id)) statements.push({ sql: USER_SETTINGS_SQL.DELETE_BOOKMARK, params: [owner, id] })
+      if (!kept.has(id)) deleteIds.push(id)
+    const upserts: BookmarkRow[] = []
     for (const b of sorted) {
       const old = before.get(b.id)
       if (old && sameBookmark(old, b)) continue
-      statements.push({ sql: USER_SETTINGS_SQL.UPSERT_BOOKMARK, params: [
-        owner, b.id, b.lineId, b.lineIndex, b.letterOffset ?? null, b.selectionLetterCount ?? null,
-        b.label, b.tocPath ?? null, b.snippet ?? null, b.pdfTop ?? null,
-      ] })
+      upserts.push({
+        bookmarkId: b.id, lineId: b.lineId, lineIndex: b.lineIndex, letterOffset: b.letterOffset ?? null,
+        selectionLetterCount: b.selectionLetterCount ?? null, label: b.label, tocPath: b.tocPath ?? null,
+        snippet: b.snippet ?? null, pdfTop: b.pdfTop ?? null,
+      })
     }
     // One transaction: all rows change or none do.
-    await executeUserSettingsBatch(statements)
+    await applyUserBookmarkEdits(owner, deleteIds, upserts)
     loadedBookmarks.set(bookId, sorted)
     return sorted
   })

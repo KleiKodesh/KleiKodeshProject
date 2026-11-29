@@ -9,8 +9,6 @@ namespace KitveiHakodeshService.Ipc;
 /// supplies the AOT-safe primitive/collection formatters. This is the compact binary
 /// replacement for System.Text.Json on the dev↔service channel — smaller payloads and
 /// faster encode/decode than JSON, which matters most for the large FTS result sets.
-/// Inherently-dynamic / already-JSON data (the raw-SQL user-settings params + rows) is
-/// NOT re-encoded — it rides as JSON strings inside the msgpack envelope (see RawSqlArgs).
 /// </summary>
 [GeneratedMessagePackResolver]
 internal partial class KhsMsgPackResolver;

@@ -1,40 +1,90 @@
 /**
- * Access layer for the user settings database (user_settings.db).
- * Exposes queryUserSettings() and executeUserSettings() — mirrors the seforimDb pattern.
- *
- * The KitveiHakodesh service owns the database in both runtimes. Params and rows are plain
- * MessagePack values. Row keys pass through the reply decoder's key rename (first letter
- * lower-cased), so SELECTs must name their columns in camelCase — every column already is.
+ * The user's annotations - highlights, notes and bookmarks - in user_settings.db, through the
+ * service's plain commands. Core owns the database and every query; the page sends data only.
  */
 
 import { serviceCall } from './serviceClient'
 
-export async function queryUserSettings<T = unknown>(
-  sql: string,
-  params: unknown[] = [],
-): Promise<T[]> {
-  const r = await serviceCall<{ rows: T[] }>('userSettingsQuery', { sql, params })
-  return r.rows
+export interface UserHighlightRow {
+  id: number
+  bookId: number
+  lineId: number
+  startOffset: number
+  endOffset: number
+  colorArgb: number
+  createdAt: number
 }
 
-export async function executeUserSettings(
-  sql: string,
-  params: unknown[] = [],
-): Promise<number> {
-  return (await serviceCall<{ lastInsertId: number }>('userSettingsExecute', { sql, params })).lastInsertId
+/** One highlight change; all changes of one call are written in one transaction. */
+export type UserHighlightEdit =
+  | { kind: 'insert'; bookId: number; lineId: number; startOffset: number; endOffset: number; colorArgb: number; createdAt: number }
+  | { kind: 'update'; id: number; startOffset: number; endOffset: number; colorArgb: number }
+  | { kind: 'delete'; id: number }
+
+export interface UserNoteRow {
+  id: number
+  bookId: number
+  lineId: number
+  startOffset: number
+  endOffset: number
+  note: string
+  quote: string
+  createdAt: number
+  updatedAt: number
 }
 
-export interface UserSettingsStatement {
-  sql: string
-  params: unknown[]
+export interface UserBookmarkRow {
+  bookmarkId: number
+  lineId: number
+  lineIndex: number
+  letterOffset: number | null
+  selectionLetterCount: number | null
+  label: string
+  tocPath: string | null
+  snippet: string | null
+  pdfTop: number | null
 }
 
-/**
- * Runs all statements in ONE transaction: all apply or none (throws on failure, nothing
- * changed). Returns each statement's last inserted rowid, in order. Empty list = no call.
- */
-export async function executeUserSettingsBatch(statements: UserSettingsStatement[]): Promise<number[]> {
-  if (statements.length === 0) return []
-  const r = await serviceCall<{ lastInsertIds: number[] }>('userSettingsExecuteBatch', { statements })
-  return r?.lastInsertIds ?? []
+/** The highlights of the given books, by line then start. */
+export async function getUserHighlights(bookIds: number[]): Promise<UserHighlightRow[]> {
+  if (bookIds.length === 0) return []
+  return (await serviceCall<{ highlights: UserHighlightRow[] }>('getUserHighlights', { bookIds })).highlights
+}
+
+/** All edits in ONE transaction: all apply or none (throws, nothing changed). Per edit, the new
+ *  id of an insert, 0 otherwise. Empty list = no call. */
+export async function applyUserHighlightEdits(edits: UserHighlightEdit[]): Promise<number[]> {
+  if (edits.length === 0) return []
+  return (await serviceCall<{ ids: number[] }>('applyUserHighlightEdits', { edits })).ids
+}
+
+/** The notes on the given lines (global ids) of the given books. */
+export async function getUserNotes(bookIds: number[], lineIds: number[]): Promise<UserNoteRow[]> {
+  if (bookIds.length === 0 || lineIds.length === 0) return []
+  return (await serviceCall<{ notes: UserNoteRow[] }>('getUserNotes', { bookIds, lineIds })).notes
+}
+
+/** A new, empty note on a range of a line; Core sets its id and times. */
+export function addUserNote(bookId: number, lineId: number, startOffset: number, endOffset: number, quote: string): Promise<UserNoteRow> {
+  return serviceCall<UserNoteRow>('addUserNote', { bookId, lineId, startOffset, endOffset, quote })
+}
+
+/** Replaces a note's text; returns its new update time. */
+export async function updateUserNote(id: number, text: string): Promise<number> {
+  return (await serviceCall<{ updatedAt: number }>('updateUserNote', { id, text })).updatedAt
+}
+
+export async function deleteUserNote(id: number): Promise<void> {
+  await serviceCall('deleteUserNote', { id })
+}
+
+/** The bookmarks of one owner (a book id as text, or `pdf:<path>`). */
+export async function getUserBookmarks(owner: string): Promise<UserBookmarkRow[]> {
+  return (await serviceCall<{ bookmarks: UserBookmarkRow[] }>('getUserBookmarks', { owner })).bookmarks
+}
+
+/** One owner's deletes and adds/replacements in ONE transaction. Nothing to do = no call. */
+export async function applyUserBookmarkEdits(owner: string, deleteIds: number[], upserts: UserBookmarkRow[]): Promise<void> {
+  if (deleteIds.length === 0 && upserts.length === 0) return
+  await serviceCall('applyUserBookmarkEdits', { owner, deleteIds, upserts })
 }
