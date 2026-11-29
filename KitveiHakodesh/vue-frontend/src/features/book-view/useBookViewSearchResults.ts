@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { ftsSnippetTexts, getLinesByBookIndexes, getLinesPaged, getTocPathsForLines } from '@/webview-host/seforimApi'
 import { plainTextOfRaw } from '@/features/full-text-search/fullTextSearchSnippets'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
-import { SNIPPET_SHORT_CHARS, snippetFromMarkedHtml } from '@/utils/searchSnippet'
+import { SNIPPET_SHORT_CHARS, plainTextOfHtml, snippetFromMarkedHtml } from '@/utils/searchSnippet'
 import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 
@@ -70,7 +70,9 @@ export function useBookViewSearchResults(options: {
         shortIds.length ? ftsSnippetTexts([], shortIds).catch(() => []) : Promise.resolve([]),
       ])
       if (myGeneration !== generation) return
-      const contextById = new Map(neighbours.map((n) => [n.lineId, { before: plainTextOfRaw(n.before), after: plainTextOfRaw(n.after) }]))
+      // Tags and {X} markers stripped as the FTS page does (plainTextOfRaw), then entities (&nbsp;
+      // ...) decoded: the FTS page renders HTML, this tab shows plain text.
+      const contextById = new Map(neighbours.map((n) => [n.lineId, { before: plainTextOfHtml(plainTextOfRaw(n.before)), after: plainTextOfHtml(plainTextOfRaw(n.after)) }]))
       for (const row of rows) cache.set(row.lineIndex, { content: row.content, place: paths.get(row.id) ?? '', context: contextById.get(row.id) })
       // Bounded: the oldest lines go first (a Map keeps insertion order).
       for (const key of cache.keys()) {

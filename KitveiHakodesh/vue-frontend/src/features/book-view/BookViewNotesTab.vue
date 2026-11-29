@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SideBarSortButton from '@/components/sideBar/SideBarSortButton.vue'
+import { useLocalStorage } from '@vueuse/core'
 import { IconEdit16Regular, IconDelete16Regular, IconChevronDown12Regular, IconChevronUp12Regular } from '@iconify-prerendered/vue-fluent'
 import { highlightFilterWords } from '@/components/sideBar/highlightFilterWords'
 import { useClampOverflow } from '@/components/sideBar/useClampOverflow'
@@ -62,13 +64,23 @@ watch([() => props.bookId, userNotesRevision], () => void load(), { immediate: t
 
 const filter = ref('')
 const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+/** The list's order (the sort button): position in the book (as the service returns them: line,
+ *  then place in the line) - the default - or by date made. Remembered. */
+const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('bookView.notesTab.sort', 'position')
+const sortOptions = computed(() => [
+  { value: 'position' as const, label: t('components.sideBar.sortPosition') },
+  { value: 'newest' as const, label: t('components.sideBar.sortNewest') },
+  { value: 'oldest' as const, label: t('components.sideBar.sortOldest') },
+])
 const shown = computed(() => {
   const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  if (!words.length) return notes.value
-  return notes.value.filter((n) => {
+  const matching = !words.length ? notes.value : notes.value.filter((n) => {
     const text = normalize(`${n.note} ${n.quote} ${locations.value.get(n.lineId) ?? ''}`)
     return words.every((word) => text.includes(word))
   })
+  if (sortOrder.value === 'position') return matching
+  const sign = sortOrder.value === 'newest' ? -1 : 1
+  return [...matching].sort((a, b) => sign * (a.createdAt - b.createdAt))
 })
 </script>
 
@@ -84,6 +96,9 @@ const shown = computed(() => {
         :aria-label="$t('components.sideBar.searchNotes')"
         @keydown.esc.stop="filter = ''"
       />
+      <template #right>
+        <SideBarSortButton v-model="sortOrder" :options="sortOptions" :title="$t('components.sideBar.sort')" />
+      </template>
     </SidePanelSearchBar>
     <div v-if="shown.length === 0" class="list empty">{{ notes.length ? $t('components.sideBar.noResults') : $t('components.sideBar.noNotes') }}</div>
     <WindowedScroller v-else class="list" thin :count="shown.length" :row-source-version="[shown, locations, expanded, overflowing]">

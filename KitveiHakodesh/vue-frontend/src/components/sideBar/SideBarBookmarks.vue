@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import SideBarSortButton from './SideBarSortButton.vue'
+import { useLocalStorage } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
 import { highlightFilterWords } from './highlightFilterWords'
 import { computed, nextTick, ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
-import { IconEdit16Regular, IconDelete16Regular, IconAdd16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconEdit16Regular, IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
 import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { loadBookBookmarks, loadedBookBookmarks, updateBookBookmarks, type BookBookmark } from '@/stores/bookBookmarks'
@@ -12,31 +15,47 @@ import { loadBookBookmarks, loadedBookBookmarks, updateBookBookmarks, type BookB
  * (stores/bookBookmarks), keyed by `owner` (a book id, or `pdf:<path>`), so they last across
  * tabs and sessions. `add()` saves the viewer's `create()` (where the reader is now) and opens
  * the new row's name for typing; click jumps, pencil renames, bin deletes. On top: a search bar
- * that filters the list by name / TOC path, with a + button that adds a bookmark here.
+ * that filters the list by name / TOC path, with the sort button (adding is the toolbar's).
  */
 const props = defineProps<{
   owner: string | number
   /** A bookmark for where the reader is now; null when there is nothing to mark yet. */
   create: () => BookBookmark | null
-  /** The row of where the reader is now (its name in the accent color). */
-  isCurrent?: (bookmark: BookBookmark) => boolean
   /** The text of an empty list. */
   emptyText: string
+  /** Show each bookmark's place (its TOC path) even when it is its name too (the book view). */
+  alwaysShowPlace?: boolean
 }>()
 const emit = defineEmits<{ select: [bookmark: BookBookmark] }>()
+const { t } = useI18n()
 
 watch(() => props.owner, (owner) => void loadBookBookmarks(owner).catch(() => {}), { immediate: true })
 const allBookmarks = computed(() => loadedBookBookmarks(props.owner) ?? [])
 /** The search box's text: the list shows the bookmarks whose name or TOC path holds it. */
 const filter = ref('')
 const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+/** The list's order (the sort button): position (line / page, then place in it) - the default -
+ *  or by date made (a bookmark's id is the time it was made). Remembered. */
+const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('sideBar.bookmarks.sort', 'position')
+const sortOptions = computed(() => [
+  { value: 'position' as const, label: t('components.sideBar.sortPosition') },
+  { value: 'newest' as const, label: t('components.sideBar.sortNewest') },
+  { value: 'oldest' as const, label: t('components.sideBar.sortOldest') },
+])
+/** Position: the line (a PDF: the page), then the letters before the point; on a PDF page, the
+ *  higher (larger pdfTop) first. */
+function byPosition(a: BookBookmark, b: BookBookmark) {
+  return a.lineIndex - b.lineIndex || (a.letterOffset ?? 0) - (b.letterOffset ?? 0) || (b.pdfTop ?? 0) - (a.pdfTop ?? 0)
+}
 const bookmarks = computed(() => {
   const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  if (!words.length) return allBookmarks.value
-  return allBookmarks.value.filter((b) => {
+  const matching = !words.length ? allBookmarks.value : allBookmarks.value.filter((b) => {
     const text = normalize(`${b.label} ${b.tocPath ?? ''}`)
     return words.every((word) => text.includes(word))
   })
+  if (sortOrder.value === 'position') return [...matching].sort(byPosition)
+  const sign = sortOrder.value === 'newest' ? -1 : 1
+  return [...matching].sort((a, b) => sign * (a.id - b.id))
 })
 
 function update(change: (stored: BookBookmark[]) => BookBookmark[]) {
@@ -111,15 +130,7 @@ defineExpose({ add })
         @keydown.esc.stop="filter = ''"
       />
       <template #right>
-        <button
-          type="button"
-          class="pill-btn"
-          :title="$t('components.sideBar.addBookmark')"
-          :aria-label="$t('components.sideBar.addBookmark')"
-          @click="add()"
-        >
-          <IconAdd16Regular />
-        </button>
+        <SideBarSortButton v-model="sortOrder" :options="sortOptions" :title="$t('components.sideBar.sort')" />
       </template>
     </SidePanelSearchBar>
     <div v-if="bookmarks.length === 0" class="list empty">{{ allBookmarks.length ? $t('components.sideBar.noResults') : emptyText }}</div>
@@ -129,7 +140,6 @@ defineExpose({ add })
         v-for="bookmark in bookmarks.slice(index, index + 1)"
         :key="bookmark.id"
         class="row"
-        :class="{ current: isCurrent?.(bookmark) }"
       >
         <input
           v-if="editingId === bookmark.id"
@@ -142,8 +152,14 @@ defineExpose({ add })
           @blur="commitRename"
         />
         <button v-else type="button" class="body" :title="bookmark.label" @click="emit('select', bookmark)" @dblclick="startRename(bookmark)">
+          <!-- Its place (the TOC path) above the name, as the notes tab's rows - always with
+               `alwaysShowPlace` (the book view); else only when it says more than the name. -->
+          <span
+            v-if="bookmark.tocPath && (alwaysShowPlace || bookmark.tocPath !== bookmark.label)"
+            class="place"
+            v-html="highlightFilterWords(bookmark.tocPath, filter)"
+          />
           <span class="name" v-html="highlightFilterWords(bookmark.label, filter)" />
-          <span v-if="bookmark.tocPath && bookmark.tocPath !== bookmark.label" class="sub" v-html="highlightFilterWords(bookmark.tocPath, filter)" />
         </button>
         <div v-if="editingId !== bookmark.id" class="row-actions">
           <button type="button" class="row-action" :title="$t('components.sideBar.rename')" @click="startRename(bookmark)"><IconEdit16Regular /></button>
@@ -193,9 +209,6 @@ defineExpose({ add })
 .row:hover {
   background: var(--hover-bg);
 }
-.row.current .name {
-  color: var(--accent-color);
-}
 .body {
   display: flex;
   flex-direction: column;
@@ -213,7 +226,7 @@ defineExpose({ add })
   background: none;
 }
 .name,
-.sub {
+.place {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -222,9 +235,10 @@ defineExpose({ add })
   font-size: 12px;
   color: var(--text-primary);
 }
-.sub {
+/* As the notes tab's place line (BookViewNotesTab .location). */
+.place {
   font-size: 10.5px;
-  color: var(--text-secondary);
+  color: var(--accent-color);
 }
 .row-actions {
   position: absolute;

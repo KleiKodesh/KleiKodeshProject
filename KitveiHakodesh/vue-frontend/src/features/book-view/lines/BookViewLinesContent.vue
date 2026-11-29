@@ -550,7 +550,7 @@ const { scrollToLine, scrollToLineId, lineIndexForId } = useBookViewLinesNavigat
   cancelOpeningFollowUps,
 )
 
-const { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, bookmarkPointRect } = useBookViewLinesBookmarkPoint(
+const { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange } = useBookViewLinesBookmarkPoint(
   scroller,
   () => props.searchBarVisible ?? false,
   scrollToLine,
@@ -571,42 +571,125 @@ const { isOffText: clickIsOffText, onMouseMove: onLineMouseMove } = useTextHitCu
 // The toolbar's "add note" tool: armed, the reader selects text as usual; when the selection
 // ends (mouse up) with text selected, a note is made on it (as the context menu's "add note")
 // and its editor opens - one note per arming. A click with nothing selected leaves it armed.
-useEventListener(scrollerEl, 'mouseup', (event: MouseEvent) => {
-  if (!props.noteToolArmed || event.button !== 0) return
-  // After the browser has settled the selection for this mouse up.
-  void nextTick(() => {
-    if (!props.noteToolArmed || !hasActiveTextSelection(hostWindow.document)) return
-    emit('update:noteToolArmed', false)
-    onAddNote(true)
-  })
-})
-// The open note editor follows its marker as the text scrolls; when the marker is out of view
-// the editor sticks to the scroller's top or bottom edge (its arrow pointing that way).
-let bubbleSide: 'above' | 'below' | null = null
-let bubbleFramePending = false
-function followNoteBubble() {
-  bubbleFramePending = false
-  const note = activeBubbleNote.value
-  const scroller = scrollerEl.value
-  if (!note || !scroller) return
-  const area = scroller.getBoundingClientRect()
-  const marker = (scroller.querySelector(`[data-note-id="${note.id}"]`) as HTMLElement | null)?.getBoundingClientRect() ?? null
-  const side = marker ? (marker.bottom < area.top ? 'above' : marker.top > area.bottom ? 'below' : null) : bubbleSide
-  bubbleSide = side
-  const Rect = (hostWindow as unknown as { DOMRect: typeof DOMRect }).DOMRect
-  const x = marker?.left ?? activeBubbleAnchorRect.value?.left ?? area.left + area.width / 2
-  const width = marker?.width ?? 0
-  if (side === 'above') activeBubbleAnchorRect.value = new Rect(x, area.top, width, 0)
-  else if (side === 'below') activeBubbleAnchorRect.value = new Rect(x, area.bottom, width, 0)
-  else if (marker) activeBubbleAnchorRect.value = marker
+// A note is on ONE line: while armed, once a selection starts every OTHER line is unselectable
+// (CSS user-select, .note-select-line marks the one it started in) - the browser itself stops the
+// selection at that line's edges. Released on mouse up, anywhere.
+let noteSelectionLine: HTMLElement | null = null
+/** Where the drag started (a text position in the line). */
+let noteSelectionStart: { node: Node; offset: number } | null = null
+function releaseNoteSelectionLine() {
+  noteSelectionStart = null
+  noteSelectionLine?.classList.remove('note-select-line')
+  scrollerEl.value?.classList.remove('note-select-locked')
+  noteSelectionLine = null
 }
-useEventListener(hostWindow, 'scroll', () => {
-  if (!activeBubbleNote.value || bubbleFramePending) return
-  bubbleFramePending = true
-  hostWindow.requestAnimationFrame(followNoteBubble)
-}, { capture: true, passive: true })
-watch(activeBubbleNote, () => { bubbleSide = null })
-
+// pointerdown: a mouse and a finger alike (touch selects by long-press, then its handles).
+let noteSelectionByTouch = false
+useEventListener(scrollerEl, 'pointerdown', (event: PointerEvent) => {
+  releaseNoteSelectionLine()
+  if (!props.noteToolArmed || event.button !== 0) return
+  noteSelectionByTouch = event.pointerType !== 'mouse'
+  const line = (event.target as HTMLElement | null)?.closest<HTMLElement>('.line')
+  if (!line) return
+  noteSelectionLine = line
+  noteSelectionStart = caretAtPoint(line.ownerDocument, event.clientX, event.clientY)
+  line.classList.add('note-select-line')
+  scrollerEl.value?.classList.add('note-select-locked')
+})
+// Mouse up ANYWHERE (a drag may end outside the text): once the browser has settled the selection,
+// it is trimmed to exactly the line it started in - dragged to the line's start / end it can end
+// just outside it, in a neighbour or a row wrapper - and the note is made from it.
+// Capture phase (and pointerup too): before anything under the release point can stop the event -
+// a drag released past the line's end lands on other elements than one released at its start.
+function onNoteDragEnd(event: MouseEvent) {
+  const line = noteSelectionLine
+  const start = noteSelectionStart
+  if (!line) return
+  // Once per drag: pointerup and mouseup both come.
+  noteSelectionLine = null
+  void nextTick(() => {
+    if (start && props.noteToolArmed && event.button === 0) {
+      // A mouse: the range from the drag itself. Touch: the browser's selection (its handles end it,
+      // not where the finger lifts), cut to the line.
+      if (noteSelectionByTouch) clampSelectionToLine(line)
+      else selectDragInLine(line, start, event.clientX, event.clientY)
+      if (hasActiveTextSelection(hostWindow.document)) {
+        // The note first (it reads, then clears, the selection), then disarm - so the selection
+        // menu, back once the tool is off, finds no selection to show for.
+        onAddNote(true)
+        emit('update:noteToolArmed', false)
+      }
+    }
+    line.classList.remove('note-select-line')
+    scrollerEl.value?.classList.remove('note-select-locked')
+    noteSelectionStart = null
+  })
+}
+useEventListener(hostWindow, 'pointerup', onNoteDragEnd, { capture: true })
+useEventListener(hostWindow, 'mouseup', onNoteDragEnd, { capture: true })
+// A finger's long-press selection often ends the pointer with pointercancel (the browser took the
+// gesture), then touchend: the note is made on touchend.
+useEventListener(hostWindow, 'touchend', (event: TouchEvent) => {
+  if (!noteSelectionLine) return
+  const touch = event.changedTouches[0]
+  onNoteDragEnd({ type: 'touchend', button: 0, clientX: touch?.clientX ?? 0, clientY: touch?.clientY ?? 0, target: event.target } as unknown as MouseEvent)
+}, { capture: true })
+/** The selection cut to `line`: its ends past the line's edges brought back to them. */
+function clampSelectionToLine(line: HTMLElement) {
+  const selection = hostWindow.getSelection()
+  if (!selection || selection.rangeCount === 0) return
+  const range = selection.getRangeAt(0)
+  const lineRange = line.ownerDocument.createRange()
+  lineRange.selectNodeContents(line)
+  if (range.compareBoundaryPoints(Range.END_TO_START, lineRange) >= 0 || range.compareBoundaryPoints(Range.START_TO_END, lineRange) <= 0) {
+    selection.removeAllRanges()
+    return
+  }
+  const clamped = range.cloneRange()
+  if (clamped.compareBoundaryPoints(Range.START_TO_START, lineRange) < 0) clamped.setStart(lineRange.startContainer, lineRange.startOffset)
+  if (clamped.compareBoundaryPoints(Range.END_TO_END, lineRange) > 0) clamped.setEnd(lineRange.endContainer, lineRange.endOffset)
+  selection.removeAllRanges()
+  selection.addRange(clamped)
+}
+/**
+ * The selection made from the drag itself, not the browser's: from where it started to the text
+ * position under the release point - past the line's end (or start) it runs to that edge. The
+ * browser's own selection is unreliable once the drag leaves the line (the other lines are
+ * unselectable; Chromium can drop it).
+ */
+function selectDragInLine(line: HTMLElement, start: { node: Node; offset: number }, x: number, y: number) {
+  const doc = line.ownerDocument
+  const lineRange = doc.createRange()
+  lineRange.selectNodeContents(line)
+  const startRange = doc.createRange()
+  startRange.setStart(start.node, start.offset)
+  startRange.collapse(true)
+  // The release point: a text position in the line, else the line edge it is beyond.
+  const caret = caretAtPoint(doc, x, y)
+  const endRange = doc.createRange()
+  if (caret && line.contains(caret.node)) {
+    endRange.setStart(caret.node, caret.offset)
+  } else {
+    const box = line.getBoundingClientRect()
+    const beyondEnd = caret
+      ? !!(line.compareDocumentPosition(caret.node) & Node.DOCUMENT_POSITION_FOLLOWING)
+      : y > box.bottom || (y >= box.top && (hostWindow.getComputedStyle(line).direction === 'rtl' ? x < box.left : x > box.right))
+    if (beyondEnd) endRange.setStart(lineRange.endContainer, lineRange.endOffset)
+    else endRange.setStart(lineRange.startContainer, lineRange.startOffset)
+  }
+  endRange.collapse(true)
+  const range = doc.createRange()
+  if (startRange.compareBoundaryPoints(Range.START_TO_START, endRange) <= 0) {
+    range.setStart(startRange.startContainer, startRange.startOffset)
+    range.setEnd(endRange.startContainer, endRange.startOffset)
+  } else {
+    range.setStart(endRange.startContainer, endRange.startOffset)
+    range.setEnd(startRange.startContainer, startRange.startOffset)
+  }
+  const selection = hostWindow.getSelection()
+  selection?.removeAllRanges()
+  if (!range.collapsed) selection?.addRange(range)
+}
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || !props.noteToolArmed) return
   event.preventDefault()
@@ -763,13 +846,20 @@ async function editNote(note: Note) {
   open()
 }
 
-defineExpose({ editNote, bookmarkPointRect, scrollerElement: () => scrollerEl.value, scrollerApi: () => scroller(), pasteAllIntoWord, scrollToLine, scrollToLineId, readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, focusScroller, captureScrollPos, readCurrentPosition, retainedLineRanges, onLinesTextEvicted })
+/** The notes tab's delete: through the lines' own notes, so the text drops its marker at once. */
+function deleteNoteFromList(note: Note) {
+  if (activeBubbleNote.value?.id === note.id) closeNoteBubble()
+  return deleteNote(note)
+}
+
+defineExpose({ editNote, deleteNote: deleteNoteFromList, scrollerElement: () => scrollerEl.value, scrollerApi: () => scroller(), pasteAllIntoWord, scrollToLine, scrollToLineId, readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, focusScroller, captureScrollPos, readCurrentPosition, retainedLineRanges, onLinesTextEvicted })
 </script>
 
 <template>
   <div dir="rtl" class="lines-content" :class="{ 'note-tool-armed': noteToolArmed }">
     <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
-    <SelectionToolbar :container="windowedScroller?.scrollerElement ?? null" :items="contextMenuItems" :menu="contextMenuRef" :max-buttons="7" />
+    <!-- Not while the add-note tool is armed: its selection makes a note, not a menu. -->
+    <SelectionToolbar v-if="!noteToolArmed" :container="windowedScroller?.scrollerElement ?? null" :items="contextMenuItems" :menu="contextMenuRef" :max-buttons="7" />
     <BookViewErrorReportDialog
       v-if="errorReportTarget"
       :selected-text="errorReportTarget.selectedText"
@@ -789,6 +879,7 @@ defineExpose({ editNote, bookmarkPointRect, scrollerElement: () => scrollerEl.va
       :note="activeBubbleNote"
       :anchor-rect="activeBubbleAnchorRect"
       :preview="noteBubbleHoverOpened"
+      :backdrop-area="scrollerEl?.closest<HTMLElement>('.book-view') ?? null"
       :fresh="freshNoteId === activeBubbleNote.id"
       :update-note="updateNote"
       :delete-note="deleteNote"
@@ -1103,6 +1194,11 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
 .line :deep(.word-link-marker:hover) {
   color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
   opacity: 1;
+}
+/* The add-note tool's selection, started: only its own line can be selected. */
+.lines-content :deep(.note-select-locked .line:not(.note-select-line)),
+.lines-content :deep(.note-select-locked .line:not(.note-select-line) *) {
+  user-select: none;
 }
 /* The "add note" tool armed: select text to make a note - the text cursor in the accent colour
    (--note-select-cursor, themes.ts) over the lines. */

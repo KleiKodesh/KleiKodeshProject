@@ -215,6 +215,7 @@
     "addBookmarkShort": "Add bookmark",
     "page": "Page {n}",
     "noBookmarks": "No bookmarks in this document yet",
+    "newBookmarkTitle": "New bookmark - {page}",
     "noComments": "No comments in this document",
     "noOutline": "This document has no table of contents",
     "loading": "Loading...",

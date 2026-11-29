@@ -5,9 +5,16 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 /**
  * A floating bar on the window's body (position: fixed), dragged anywhere in the app window
  * by its grip or its own background (never by its controls), kept fully on screen.
- * It starts at the top corner of the element that holds `anchor` (a hidden span left in place).
+ * It starts at the top corner of the element that holds `anchor` (a hidden span left in place) -
+ * or, given `startUnder` (a toolbar button, on screen), right under it as a dropdown would: its
+ * start edge (right in Hebrew) in line with the button's.
  */
-export function useFloatingBar(bar: Ref<HTMLElement | null>, anchor: Ref<HTMLElement | null>, offset = { x: 12, y: 12 }) {
+export function useFloatingBar(
+  bar: Ref<HTMLElement | null>,
+  anchor: Ref<HTMLElement | null>,
+  offset = { x: 12, y: 12 },
+  startUnder?: () => DOMRect | null,
+) {
   const hostWindow = useHostWindow()
   const pos = ref({ x: offset.x, y: offset.y })
 
@@ -20,6 +27,18 @@ export function useFloatingBar(bar: Ref<HTMLElement | null>, anchor: Ref<HTMLEle
     }
   }
   onMounted(() => {
+    const button = startUnder?.()
+    const el = bar.value
+    if (button && el && button.width > 0) {
+      const rtl = hostWindow.getComputedStyle(el).direction === 'rtl'
+      // Under the button; a toolbar at the window's bottom: above it.
+      const under = button.bottom + 4
+      const y = under + el.offsetHeight <= hostWindow.innerHeight ? under : button.top - 4 - el.offsetHeight
+      // A touch to the right of the button's edge (8px), as the user placed it.
+      pos.value = { x: (rtl ? button.right - el.offsetWidth : button.left) + 8, y }
+      clamp()
+      return
+    }
     const r = (anchor.value?.parentElement ?? anchor.value)?.getBoundingClientRect()
     if (r) pos.value = { x: r.left + offset.x, y: r.top + offset.y }
   })

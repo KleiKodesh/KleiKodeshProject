@@ -35,7 +35,6 @@ defineExpose({ add: () => list.value?.add() })
     ref="list"
     :owner="owner"
     :create="create"
-    :is-current="(b) => b.lineId === pageNumber"
     :empty-text="$t('pdfReader.panel.noBookmarks')"
     @select="emit('select', $event)"
   />

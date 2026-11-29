@@ -51,7 +51,7 @@ useDropdownClose(
   inset-inline-end: 0;
   inset-inline-start: 0;
   z-index: 100;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--backdrop-panel);
 }
 
 .side-panel-overlay {

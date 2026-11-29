@@ -555,6 +555,7 @@ defineExpose({ tocBtnRef, createBookmark })
     <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
          top of the view (readBookmarkPoint) - the same as Ctrl+Shift+D. -->
     <button
+      data-book-bookmark-button
       v-bind="collapseAttrs('bookmark-add')"
       :disabled="bookId == null"
       :title="`${$t('bookView.bookmarks.add')} (Ctrl+Shift+D)`"

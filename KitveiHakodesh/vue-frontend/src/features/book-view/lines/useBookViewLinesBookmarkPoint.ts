@@ -84,10 +84,19 @@ export function useBookViewLinesBookmarkPoint(
   lineIndexForId: (lineId: number, fallbackLineIndex?: number) => Promise<number | undefined>,
 ) {
   const hostWindow = useHostWindow()
+  /** The selection - or, with nothing selected, the caret (caret browsing, F7, or where the reader
+   *  last clicked) when it sits in the text and is on screen. */
   function readSelectionPoint(scrollerElement: HTMLElement): BookViewLinesBookmarkPoint | null {
     const selection = hostWindow.getSelection()
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
-    return selectionPointInRow(selection.getRangeAt(0), scrollerElement)?.point ?? null
+    if (!selection || selection.rangeCount === 0) return null
+    const range = selection.getRangeAt(0)
+    if (selection.isCollapsed) {
+      if (!scrollerElement.contains(range.startContainer)) return null
+      const caret = range.getClientRects()[0] ?? range.getBoundingClientRect()
+      const view = scrollerElement.getBoundingClientRect()
+      if (!caret || caret.bottom < view.top || caret.top > view.bottom) return null
+    }
+    return selectionPointInRow(range, scrollerElement)?.point ?? null
   }
 
   function readTopOfViewPoint(scrollerElement: HTMLElement): BookViewLinesBookmarkPoint | null {
@@ -191,18 +200,5 @@ export function useBookViewLinesBookmarkPoint(
     }, (range) => !range.collapsed)
   }
 
-  /** Where a point (line + letters before it) is on screen, while its row is drawn - the
-   *  bookmark name popup points at it. Null when the row is not mounted. */
-  function bookmarkPointRect(lineIndex: number, letterOffset: number): DOMRect | null {
-    const row = scroller()?.rowElement(lineIndex)
-    if (!row) return null
-    const position = positionAtLetterCount(row, letterOffset, 'start')
-    if (!position) return row.getBoundingClientRect()
-    const range = row.ownerDocument.createRange()
-    range.setStart(position.node, position.offset)
-    range.collapse(true)
-    return range.getClientRects()[0] ?? range.getBoundingClientRect()
-  }
-
-  return { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, bookmarkPointRect }
+  return { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange }
 }

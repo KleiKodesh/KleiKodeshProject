@@ -378,6 +378,16 @@ export function applyUserHighlights(content: string, highlights: Highlight[]): s
  * paths can read it straight off the markup, with no DB round-trip and no
  * dependence on the owning line still being virtualized in.
  */
+/** A note's marker: the superscript the reader clicks to open the note. */
+function noteMarker(event: { noteId: number; noteText: string }): string {
+  const escapedText = event.noteText
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  return `<sup class="user-note-marker" data-note-id="${event.noteId}" data-note-text="${escapedText}"></sup>`
+}
+
 export function applyUserNoteMarkers(content: string, notes: Note[]): string {
   if (!notes.length) return content
 
@@ -423,13 +433,7 @@ export function applyUserNoteMarkers(content: string, notes: Note[]): string {
     const isDiacritic = isDiacriticChar(ch)
     if (!isDiacritic) {
       while (eventIndex < events.length && events[eventIndex]!.pos === strippedPos) {
-        const event = events[eventIndex]!
-        const escapedText = event.noteText
-          .replace(/&/g, '&amp;')
-          .replace(/"/g, '&quot;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-        out.push(`<sup class="user-note-marker" data-note-id="${event.noteId}" data-note-text="${escapedText}"></sup>`)
+        out.push(noteMarker(events[eventIndex]!))
         eventIndex++
       }
     }
@@ -439,6 +443,13 @@ export function applyUserNoteMarkers(content: string, notes: Note[]): string {
     i++
   }
 
+  // A note ending at the line's very end: no character comes after it to put its marker before -
+  // the marker goes at the end (without this such a note had no marker, and its editor, which
+  // opens on the marker, never opened).
+  while (eventIndex < events.length && events[eventIndex]!.pos <= strippedPos) {
+    out.push(noteMarker(events[eventIndex]!))
+    eventIndex++
+  }
   return out.join('')
 }
 

@@ -151,7 +151,7 @@ function onKeydown(event: KeyboardEvent) {
 .popup-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--backdrop-dialog);
   z-index: 9999;
   display: flex;
   align-items: center;

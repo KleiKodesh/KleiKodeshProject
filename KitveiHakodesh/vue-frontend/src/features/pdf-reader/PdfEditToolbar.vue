@@ -28,7 +28,10 @@ const e = props.editing
 // Drag: anywhere in the app window (shared with the OCR bar: useFloatingBar).
 const bar = ref<HTMLElement | null>(null)
 const anchor = ref<HTMLElement | null>(null)
-const { hostWindow, pos, dragHandlers } = useFloatingBar(bar, anchor)
+// It opens under the toolbar's edit button, as a dropdown (collapsed into "more": the pages' corner).
+const editButton = () =>
+  anchor.value?.closest('.pdf-reader')?.querySelector<HTMLElement>('[data-pdf-edit-button]')?.getBoundingClientRect() ?? null
+const { hostWindow, pos, dragHandlers } = useFloatingBar(bar, anchor, undefined, editButton)
 
 // PDF.js's editor order: highlight, text, draw, image.
 const TOOLS: { mode: number; icon: Component; title: string; key: string }[] = [

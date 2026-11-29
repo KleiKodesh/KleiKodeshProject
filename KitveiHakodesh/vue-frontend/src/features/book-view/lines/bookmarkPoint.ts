@@ -58,8 +58,9 @@ export function selectionPointInRow(
   if (!row) return null
   const before = textBefore(row, range.startContainer, range.startOffset)
   const endsInRow = rowOf(range.endContainer, scrollerElement) === row
-  const selectedText = endsInRow ? range.toString() : (row.textContent ?? '').slice(before.length)
-  const snippet = snippetOf(selectedText)
+  const selectedText = range.collapsed ? '' : endsInRow ? range.toString() : (row.textContent ?? '').slice(before.length)
+  // A caret (nothing selected): the snippet is the text right after it.
+  const snippet = snippetOf(range.collapsed ? (row.textContent ?? '').slice(before.length, before.length + SNIPPET_LENGTH * 2) : selectedText)
   if (!snippet) return null
   return {
     row,

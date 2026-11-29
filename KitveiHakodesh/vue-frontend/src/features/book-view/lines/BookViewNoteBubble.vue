@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModalBackdrop from '@/components/ModalBackdrop.vue'
 /**
  * Editable note bubble, anchored to a note marker in the scroller.
  *
@@ -17,7 +18,7 @@
  *     remove the note from its composable before unmounting.
  */
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useTextareaAutosize } from '@vueuse/core'
 import { IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
@@ -32,6 +33,8 @@ const props = defineProps<{
   deleteNote: (note: Note) => Promise<void>
   /** Opened by hover: don't take focus until the user clicks in. */
   preview?: boolean
+  /** What the editing backdrop covers: the book view (not the whole app). */
+  backdropArea?: HTMLElement | null
   /** A note the "add note" tool just made: closed with no text (a click outside, Esc), it is
    *  DELETED - as an emptied bookmark name bubble drops the bookmark. */
   fresh?: boolean
@@ -120,16 +123,17 @@ useDropdownClose(bubbleRef, () => {
   if (!isDeleting.value) emit('close')
 })
 
+/** Esc: cancelled - closes without saving what was typed (a new note is dropped). */
+const cancelled = ref(false)
+/** Enter saves the note and closes (Shift+Enter: a new line); Esc cancels. */
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+  if (e.key === 'Escape') cancelled.value = true
+  if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
     e.preventDefault()
     e.stopPropagation()
     emit('close')
   }
 }
-
-// The anchor moves (the editor follows its marker as the text scrolls): place it again.
-watch(() => props.anchorRect, () => computePosition())
 
 onMounted(() => {
   nextTick(async () => {
@@ -146,8 +150,14 @@ onMounted(() => {
 })
 
 onBeforeUnmount(async () => {
-  if (props.fresh && !isDeleting.value && !(noteText.value ?? '').trim()) {
-    // Closed empty: the dropped note is discarded.
+  if (cancelled.value && !isDeleting.value) {
+    // Esc: nothing typed is kept; a note that had no text yet (just made) is dropped.
+    if (!props.note.note.trim()) await props.deleteNote(props.note)
+    return
+  }
+  if (!props.preview && !isDeleting.value && !(noteText.value ?? '').trim()) {
+    // Closed empty: an empty note is never kept (a hover preview the reader never typed in is
+    // left alone).
     await props.deleteNote(props.note)
     return
   }
@@ -165,10 +175,13 @@ async function onDelete() {
 </script>
 
 <template>
-  <!-- The bookmark name bubble's clean look (BookmarkNamePopup): a small speech bubble pointing at
-       the note - the dibbur hamatchil on top (with delete beside it), the note's box under it. The
-       note's date shows on hovering the dibbur hamatchil. -->
+  <!-- A clean speech bubble (as the side panel search bar's box): a small speech bubble pointing at
+       the note - the dibbur hamatchil on top, the note's date and delete beside it, the note's box
+       under it. -->
   <Teleport :to="hostWindow.document.body">
+    <!-- Modal while editing (not a hover preview): a backdrop over the book view - the text takes no
+         clicks, and a click on it closes the editor (keeping what was typed; empty: dropped). -->
+    <ModalBackdrop v-if="!preview" :area="backdropArea" :z-index="9997" @dismiss="emit('close')" />
     <div
       dir="rtl"
       ref="bubbleRef"
@@ -179,10 +192,11 @@ async function onDelete() {
       @keydown="onKeydown"
     >
       <div class="note-bubble-head">
+        <span class="note-bubble-quote" :title="note.quote">{{ note.quote }}</span>
         <span
-          class="note-bubble-quote"
-          :title="`${note.quote ? note.quote + '\n' : ''}${isEdited ? $t('bookView.note.updated', { time: formatTimestamp(note.updatedAt) }) : formatTimestamp(note.createdAt)}`"
-        >{{ note.quote }}</span>
+          class="note-bubble-date"
+          :title="isEdited ? $t('bookView.note.updated', { time: formatTimestamp(note.updatedAt) }) : undefined"
+        >{{ formatHebrewDateTime(new Date(isEdited ? note.updatedAt : note.createdAt), false) }}</span>
         <button class="delete-button" :title="$t('bookView.note.delete')" :aria-label="$t('bookView.note.delete')" @click="onDelete">
           <IconDelete16Regular />
         </button>
@@ -200,6 +214,14 @@ async function onDelete() {
 </template>
 
 <style scoped>
+
+/* The note's date (and author), small and muted, beside the delete button. */
+.note-bubble-date {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
 .note-bubble {
   box-sizing: border-box;
   display: flex;

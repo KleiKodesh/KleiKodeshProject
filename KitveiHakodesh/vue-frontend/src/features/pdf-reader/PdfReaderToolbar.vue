@@ -213,7 +213,8 @@ const moreButton = ref<HTMLElement | null>(null)
 const moreMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openMore() {
   const r = moreButton.value?.getBoundingClientRect()
-  if (r) void moreMenu.value?.showAtPosition(r.left, r.bottom)
+  // A hair below the toolbar (3px), as all the PDF toolbar's dropdowns.
+  if (r) void moreMenu.value?.showAtPosition(r.left, r.bottom + 3)
 }
 function radio<V>(options: IconDropdownOption<V>[], value: V | null, pick: (v: V) => void): ContextMenuLeafItem[] {
   return choiceItems(options, value, pick, () => moreMenu.value?.hide())
@@ -428,7 +429,7 @@ function discardZoom(event: KeyboardEvent) {
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
     <template v-if="shown('bookmark')">
-    <button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
+    <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
       <IconBookmarkAdd20Regular />
     </button>
     </template>
@@ -438,7 +439,7 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     <template v-if="shown('edit')">
-    <button :class="{ active: editVisible }" :aria-pressed="editVisible" :title="withKey($t('pdfReader.toggleEdit'), K.edit)" @click="emit('toggleEdit')">
+    <button data-pdf-edit-button :class="{ active: editVisible }" :aria-pressed="editVisible" :title="withKey($t('pdfReader.toggleEdit'), K.edit)" @click="emit('toggleEdit')">
       <IconEdit20Filled v-if="editVisible" />
       <IconEdit20Regular v-else />
     </button>

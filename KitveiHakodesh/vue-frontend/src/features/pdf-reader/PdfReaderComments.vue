@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SideBarSortButton from '@/components/sideBar/SideBarSortButton.vue'
+import { useLocalStorage } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
 import { highlightFilterWords } from '@/components/sideBar/highlightFilterWords'
 import { computed, ref } from 'vue'
 import { IconChevronDown12Regular, IconChevronUp12Regular } from '@iconify-prerendered/vue-fluent'
@@ -18,6 +21,7 @@ const props = defineProps<{
   labelOf?: (n: number) => string
 }>()
 const emit = defineEmits<{ select: [comment: PdfComment] }>()
+const { t } = useI18n()
 
 const filter = ref('')
 /** Comments opened to their full text (the expand button); the rest show three lines. */
@@ -32,16 +36,29 @@ function toggleExpanded(c: PdfComment) {
   expanded.value = next
 }
 const normalize = (text: string) => removeDiacriticsForSearch(text).toLowerCase()
+/** The list's order (the sort button): position (page, then higher on it first) - the default - or
+ *  by date (comments without one last). Remembered. */
+const sortOrder = useLocalStorage<'position' | 'newest' | 'oldest'>('pdfReader.commentsTab.sort', 'position')
+const sortOptions = computed(() => [
+  { value: 'position' as const, label: t('components.sideBar.sortPosition') },
+  { value: 'newest' as const, label: t('components.sideBar.sortNewest') },
+  { value: 'oldest' as const, label: t('components.sideBar.sortOldest') },
+])
 const shown = computed(() => {
   const words = normalize(filter.value).split(/\s+/).filter(Boolean)
-  if (!words.length) return props.comments
-  return props.comments.filter((c) => {
+  const matching = !words.length ? props.comments : props.comments.filter((c) => {
     const text = normalize(`${c.text} ${c.author ?? ''}`)
     return words.every((word) => text.includes(word))
   })
+  if (sortOrder.value === 'position') return [...matching].sort((a, b) => a.pageIndex - b.pageIndex || (b.rect[3] ?? 0) - (a.rect[3] ?? 0))
+  const sign = sortOrder.value === 'newest' ? -1 : 1
+  return [...matching].sort((a, b) => {
+    if (!a.date || !b.date) return a.date ? -1 : b.date ? 1 : 0
+    return sign * (a.date.getTime() - b.date.getTime())
+  })
 })
 
-/** One row a comment, two lines: page + author + date, then the text (in page order). */
+/** One row a comment, two lines: page + author + date, then the text (in the chosen order). */
 const rows = shown
 </script>
 
@@ -57,6 +74,9 @@ const rows = shown
         :aria-label="$t('components.sideBar.searchNotes')"
         @keydown.esc.stop="filter = ''"
       />
+      <template #right>
+        <SideBarSortButton v-model="sortOrder" :options="sortOptions" :title="$t('components.sideBar.sort')" />
+      </template>
     </SidePanelSearchBar>
     <div v-if="rows.length === 0" class="empty">{{ loading ? $t('pdfReader.panel.loading') : comments.length ? $t('components.sideBar.noResults') : $t('pdfReader.panel.noComments') }}</div>
     <WindowedScroller v-else class="comment-list" thin :count="rows.length" :row-source-version="[rows, expanded, overflowing]">

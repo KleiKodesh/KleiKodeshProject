@@ -86,7 +86,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 .opt-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--backdrop-dialog);
   display: flex;
   align-items: center;
   justify-content: center;

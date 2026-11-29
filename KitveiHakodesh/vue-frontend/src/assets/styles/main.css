@@ -672,3 +672,13 @@ html.is-reorder-dragging * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
 }
+
+/* ── Backdrops ──────────────────────────────────────────────────────────────
+   The app's overlay colours, one place: what dims the app behind something modal.
+   --backdrop-dialog: a dialog (alert, confirm, settings dialogs) - a strong dim.
+   --backdrop-panel:  a floating panel or a small editor over the text (the side panel's
+                      overlay mode, the note editors, the bookmark name bubble) - lighter. */
+:root {
+  --backdrop-dialog: rgba(0, 0, 0, 0.5);
+  --backdrop-panel: rgba(0, 0, 0, 0.28);
+}

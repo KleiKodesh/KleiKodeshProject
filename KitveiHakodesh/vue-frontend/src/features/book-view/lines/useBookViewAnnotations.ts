@@ -137,12 +137,18 @@ export function useBookViewAnnotations(
       if (isFirstLine) startOffset = countStrippedOffset(range.startContainer, range.startOffset)
       if (isLastLine) endOffset = countStrippedOffset(range.endContainer, range.endOffset)
 
+      // Never past the line's own text: the line element can hold more than its text (rendered
+      // extras after it), and a selection ending at the element's end would reach into them - a
+      // note there has no place in the text (no marker, its editor never opens).
+      const textLength = annotationOffsetLengthOf(lineItem.content)
+      endOffset = Math.min(endOffset, strippedText.length, textLength)
+      startOffset = Math.min(startOffset, endOffset)
       if (startOffset < endOffset) {
         selectionLines.push({
           lineId: lineItem.id,
           lineIndex: lineItem.lineIndex,
           startOffset,
-          endOffset: Math.min(endOffset, strippedText.length),
+          endOffset,
         })
       }
     }
@@ -223,14 +229,22 @@ export function useBookViewAnnotations(
     const firstLine = selection.lines[0]!
     const rawQuote = hostWindow.getSelection()?.toString() ?? ''
     const quote = rawQuote.replace(/[\u0591-\u05C7]/g, '').trim()
+    // The toolbar's tool: the selection was only the note's range - cleared now (read above), and
+    // not put back after the save, so the selection menu does not come up over the editor.
+    if (fresh) hostWindow.getSelection()?.removeAllRanges()
     void createNote(firstLine.lineId, firstLine.startOffset, firstLine.endOffset, quote).then(
       (note) => {
         nextTick(() => {
-          restoreSelectionFromPinnedRows()
-          const markerElement = scrollerEl.value?.querySelector(
-            `[data-note-id="${note.id}"]`,
-          ) as HTMLElement | null
-          if (markerElement) openNoteBubble(note, markerElement, fresh)
+          if (!fresh) restoreSelectionFromPinnedRows()
+          // The editor opens on the new note's marker, which shows once the line redraws (a frame or
+          // so after the save) - so it is looked for over a few frames.
+          let framesLeft = fresh ? 10 : 1
+          const openWhenDrawn = () => {
+            const markerElement = scrollerEl.value?.querySelector(`[data-note-id="${note.id}"]`) as HTMLElement | null
+            if (markerElement) return openNoteBubble(note, markerElement, fresh)
+            if (--framesLeft > 0) return void hostWindow.requestAnimationFrame(openWhenDrawn)
+          }
+          openWhenDrawn()
         })
       },
     )

@@ -152,7 +152,7 @@ async function remove(id: string) {
 .rm-backdrop {
   position: fixed; inset: 0; z-index: 9999;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--backdrop-dialog);
 }
 .reminders {
   display: flex; flex-direction: column; gap: 4px;

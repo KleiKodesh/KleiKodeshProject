@@ -16,7 +16,8 @@ import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
 import SideBarBookmarks from '@/components/sideBar/SideBarBookmarks.vue'
-import BookmarkNamePopup from '@/components/sideBar/BookmarkNamePopup.vue'
+import BookmarkNameMenuRow from '@/components/sideBar/BookmarkNameMenuRow.vue'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { updateBookBookmarks } from '@/stores/bookBookmarks'
 import BookViewNotesTab from './BookViewNotesTab.vue'
 import type { UserNoteRow } from '@/webview-host/userSettingsDb'
@@ -253,27 +254,37 @@ function sideBookmarkForNow(): BookBookmark | null {
   if (line == null || line.id <= 0) return null
   return bookmarkFromPoint({ id: line.id, lineIndex: line.lineIndex }, point, bookmarkLabelForLine(line.lineIndex))
 }
-const sideBookmarkIsCurrent = (bookmark: BookBookmark) => bookmark.lineId === lines.value.at(currentScrollLineIndex.value)?.id
 
 /**
  * Add a bookmark (toolbar button, Ctrl+Shift+D, the lines' context menu): the point is read
- * FIRST (anything opening moves focus off the selection). A speech bubble at its place asks for
- * its name (BookmarkNamePopup); the bookmark is saved when the bubble closes with a name (or
- * Enter on the suggested one), and dropped when it closes empty or on Esc. The side panel is left
- * as it is, open or shut (its bookmarks tab has its own + button).
+ * FIRST (anything opening moves focus off the selection). Then, as the PDF viewer's, the app's
+ * dropdown (ContextMenu) opens under the toolbar's bookmark button - "New bookmark - <TOC path>",
+ * a separator, the name box (BookmarkNameMenuRow): saved on Enter or with a name, dropped when
+ * closed empty / Esc. The side panel is left as it is (its bookmarks tab has its own + button).
  */
 const sideBookmarksRef = ref<InstanceType<typeof SideBarBookmarks> | null>(null)
-/** The bookmark the name popup is naming (null: no popup). */
+/** The bookmark the dropdown is naming (null: none). */
 const namingBookmark = ref<BookBookmark | null>(null)
-/** Where the named bookmark's point is on screen now (the popup follows it as the text scrolls). */
-function namingPointRect(): DOMRect | null {
+const bookmarkMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const bookmarkMenuItems = computed<ContextMenuItem[]>(() => {
   const bookmark = namingBookmark.value
-  return bookmark ? linesContentRef.value?.bookmarkPointRect(bookmark.lineIndex, bookmark.letterOffset ?? 0) ?? null : null
-}
-async function createBookmark() {
+  if (!bookmark) return []
+  const title = bookmark.label
+    ? t('components.sideBar.newBookmarkAt', { place: bookmark.label })
+    : t('components.sideBar.newBookmark')
+  return [{ type: 'component', component: BookmarkNameMenuRow, props: { title, done: onBookmarkNamed } }]
+})
+function createBookmark() {
   const bookmark = sideBookmarkForNow()
   if (!bookmark || bookId == null) return
   namingBookmark.value = bookmark
+  // Under the bookmark button of the toolbar on screen (3px below, as the PDF's); collapsed into
+  // "more" (no size), at the top of the text.
+  const button = [...(bookViewRoot.value?.querySelectorAll<HTMLElement>('[data-book-bookmark-button]') ?? [])]
+    .map((el) => el.getBoundingClientRect()).find((r) => r.width > 0)
+  const area = contentAreaRef.value?.getBoundingClientRect()
+  const at = button ? { x: button.left, y: button.bottom + 3 } : area ? { x: area.left + area.width / 2, y: area.top + 8 } : null
+  if (at) void nextTick(() => bookmarkMenu.value?.showAtPosition(at.x, at.y))
 }
 function onBookmarkNamed(name: string | null, keep: boolean) {
   const bookmark = namingBookmark.value
@@ -791,8 +802,8 @@ function getSideEditionOutlineTarget(): string | undefined {
                 ref="sideBookmarksRef"
                 :owner="bookId"
                 :create="sideBookmarkForNow"
-                :is-current="sideBookmarkIsCurrent"
                 :empty-text="$t('components.sideBar.noBookmarks')"
+                always-show-place
                 @select="goToBookmark"
               />
               <BookViewNotesTab
@@ -800,7 +811,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                 :book-id="bookId"
                 @select="goToNote"
                 @edit="(note) => linesContentRef?.editNote(note)"
-                @delete="(note) => deleteNote(note)"
+                @delete="(note) => linesContentRef?.deleteNote(note)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
@@ -825,7 +836,7 @@ function getSideEditionOutlineTarget(): string | undefined {
 
         <!-- content-area: always fills remaining horizontal space -->
         <div ref="contentAreaRef" class="content-area">
-          <BookmarkNamePopup v-if="namingBookmark" :locate="namingPointRect" :fallback="contentAreaRef" @done="onBookmarkNamed" />
+          <ContextMenu ref="bookmarkMenu" :items="bookmarkMenuItems" />
           <BookViewReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
           <!--
             One nested layout, always: each side commentary is a column beside the
@@ -1015,8 +1026,8 @@ function getSideEditionOutlineTarget(): string | undefined {
                 ref="sideBookmarksRef"
                 :owner="bookId"
                 :create="sideBookmarkForNow"
-                :is-current="sideBookmarkIsCurrent"
                 :empty-text="$t('components.sideBar.noBookmarks')"
+                always-show-place
                 @select="goToBookmark"
               />
               <BookViewNotesTab
@@ -1024,7 +1035,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                 :book-id="bookId"
                 @select="goToNote"
                 @edit="(note) => linesContentRef?.editNote(note)"
-                @delete="(note) => deleteNote(note)"
+                @delete="(note) => linesContentRef?.deleteNote(note)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"

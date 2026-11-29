@@ -36,7 +36,8 @@ const items = computed<ContextMenuItem[]>(() =>
 )
 function open(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  void menuRef.value?.showAtPosition(rect.left, rect.bottom)
+  // A hair below the toolbar (3px), as all the PDF toolbar's dropdowns.
+  void menuRef.value?.showAtPosition(rect.left, rect.bottom + 3)
 }
 </script>
 

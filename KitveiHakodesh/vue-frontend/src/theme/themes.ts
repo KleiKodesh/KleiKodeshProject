@@ -218,9 +218,9 @@ function noteSelectCursor(color: string): string {
   const stroke = encodeURIComponent(color)
   // The system I-beam's shape: curved serifs top and bottom, a thin stem.
   const beam = 'M5 3c2 0 3 .5 4 1.5c1-1 2-1.5 4-1.5M9 4.5v11M5 17c2 0 3-.5 4-1.5c1 1 2 1.5 4 1.5'
-  const svg = `%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 18 20'%3E`
+  const svg = `%3Csvg xmlns='http://www.w3.org/2000/svg' width='23' height='25' viewBox='0 0 18 20'%3E`
     // A soft shadow under it: the same shape, dark, a little down-right and faint.
-    + `%3Cpath fill='none' stroke='%23000000' stroke-opacity='0.3' stroke-width='2' stroke-linecap='round' transform='translate(0.7 0.7)' d='${beam}'/%3E`
-    + `%3Cpath fill='none' stroke='${stroke}' stroke-width='1.3' stroke-linecap='round' d='${beam}'/%3E%3C/svg%3E`
-  return `url("data:image/svg+xml,${svg}") 9 10, text`
+    + `%3Cpath fill='none' stroke='%23000000' stroke-opacity='0.3' stroke-width='2.6' stroke-linecap='round' transform='translate(0.7 0.7)' d='${beam}'/%3E`
+    + `%3Cpath fill='none' stroke='${stroke}' stroke-width='1.8' stroke-linecap='round' d='${beam}'/%3E%3C/svg%3E`
+  return `url("data:image/svg+xml,${svg}") 11 12, text`
 }

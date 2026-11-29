@@ -41,7 +41,8 @@ import PdfReaderThumbnails from './PdfReaderThumbnails.vue'
 import PdfReaderSearchResults from './PdfReaderSearchResults.vue'
 import { usePdfSearchResults, type PdfSearchHit } from './usePdfSearchResults'
 import { usePdfComments, type PdfComment } from './usePdfComments'
-import { pdfBookmarksKey, type BookBookmark } from '@/stores/bookBookmarks'
+import { pdfBookmarksKey, updateBookBookmarks, type BookBookmark } from '@/stores/bookBookmarks'
+import BookmarkNameMenuRow from '@/components/sideBar/BookmarkNameMenuRow.vue'
 import { usePdfOutline, type PdfOutlineNode } from './usePdfOutline'
 import { usePdfOutlineEdit } from './usePdfOutlineEdit'
 import { usePdfReaderOcr } from './usePdfReaderOcr'
@@ -50,7 +51,7 @@ import PdfOcrResultPopup from './PdfOcrResultPopup.vue'
 import { usePdfOcrStore } from '@/stores/pdfOcrStore'
 import { t } from '@/i18n'
 import { dismissToast, showToast } from '@/composables/useToast'
-import ContextMenu from '@/components/ContextMenu.vue'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
@@ -620,11 +621,46 @@ const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   highlightSelection: highlightFromMenu,
   deleteHighlightsAt,
 })
-// Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): shows the bookmarks list.
+// Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): the app's dropdown
+// (ContextMenu) under the toolbar's bookmark button - its heading the page, a name box under it
+// (BookmarkNameMenuRow): saved on Enter or with a name, dropped when closed empty / Esc. The side
+// panel is left as it is.
+const namingBookmark = ref<BookBookmark | null>(null)
+const bookmarkMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const bookmarkMenuItems = computed<ContextMenuItem[]>(() => namingBookmark.value
+  ? [
+      {
+        type: 'component',
+        component: BookmarkNameMenuRow,
+        props: { title: t('pdfReader.panel.newBookmarkTitle', { page: namingBookmark.value.label }), done: onBookmarkNamed },
+      },
+    ]
+  : [])
 function addBookmark() {
-  if (!pdf.pdfDocument.value) return
-  showSideMode('bookmarks')
-  void nextTick(() => bookmarksPanel.value?.add())
+  const loc = pdf.pdfDocument.value ? readViewTop() : null
+  if (!loc) return
+  const label = t('pdfReader.panel.page', { n: pdf.pageLabel(loc.pageNumber) ?? loc.pageNumber })
+  namingBookmark.value = {
+    id: Date.now(),
+    lineId: loc.pageNumber,
+    lineIndex: loc.pageNumber - 1,
+    pdfTop: loc.top,
+    label,
+    tocPath: label,
+  }
+  // Under the button; collapsed into "more" (no size), at the top of the pages.
+  const button = root.value?.querySelector<HTMLElement>('[data-pdf-bookmark-button]')?.getBoundingClientRect()
+  const area = container.value?.getBoundingClientRect()
+  const at = button && button.width > 0 ? { x: button.left, y: button.bottom + 3 } : area ? { x: area.left + area.width / 2, y: area.top + 8 } : null
+  if (at) void nextTick(() => bookmarkMenu.value?.showAtPosition(at.x, at.y))
+}
+function onBookmarkNamed(name: string | null, keep: boolean) {
+  const bookmark = namingBookmark.value
+  namingBookmark.value = null
+  if (!bookmark || !keep) return
+  const named = name ? { ...bookmark, label: name } : bookmark
+  void updateBookBookmarks(bookmarksOwner.value, (stored) => [...stored, named])
+    .catch((error) => console.error('Saving bookmarks failed', error))
 }
 usePdfReaderShortcuts(root, container, pdf, {
   undoRedo: (redo) => {
@@ -797,7 +833,7 @@ function showSideMode(mode: PdfSideMode) {
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
       <PdfEditToolbar v-if="editBarVisible" :editing="editing" @close="toggleEditBar" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
-      <PdfNotesOverlay :notes="notes" />
+      <PdfNotesOverlay :notes="notes" :area="root" />
       <ReadingSearchBar
         history-key="pdf-reader-search"
         :visible="searchVisible"
@@ -828,6 +864,7 @@ function showSideMode(mode: PdfSideMode) {
       >
         <div class="pdfViewer" />
       </div>
+      <ContextMenu ref="bookmarkMenu" :items="bookmarkMenuItems" />
       <PdfReaderOcrBar :ocr="ocr" />
       <div v-if="pdf.loadFailure.value" class="pdf-reader-error" role="alert">
         <div class="pdf-reader-error-box">
