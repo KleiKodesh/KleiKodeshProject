@@ -708,7 +708,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Reverse lookups ─────────────────────────────────────────────────────────
 
-        public List<ReverseLineRow> GetReverseLineData(List<int> lineIds, List<int> typeIds)
+        internal List<ReverseLineRow> GetReverseLineData(List<int> lineIds, List<int> typeIds)
         {
             var list = new List<ReverseLineRow>();
             if (lineIds is null || lineIds.Count == 0 || typeIds is null || typeIds.Count == 0) return list;
@@ -756,7 +756,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        public List<ReverseBookRow> GetReverseBooks(int bookId, List<int> typeIds)
+        internal List<ReverseBookRow> GetReverseBooks(int bookId, List<int> typeIds)
         {
             var list = new List<ReverseBookRow>();
             if (typeIds is null || typeIds.Count == 0) return list;
@@ -771,7 +771,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
-        public List<StaticFilterRow> GetStaticFilterBooks(int sourceBookId, List<int> typeIds)
+        internal List<StaticFilterRow> GetStaticFilterBooks(int sourceBookId, List<int> typeIds)
         {
             var list = new List<StaticFilterRow>();
             if (typeIds is null || typeIds.Count == 0) return list;

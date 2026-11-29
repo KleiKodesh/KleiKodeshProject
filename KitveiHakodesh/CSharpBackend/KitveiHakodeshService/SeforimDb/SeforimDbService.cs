@@ -186,15 +186,6 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     public List<DefaultCommentatorRow> GetDefaultCommentators(int bookId) =>
         Run(() => _queries.GetDefaultCommentators(bookId), new List<DefaultCommentatorRow>(), "getDefaultCommentators");
 
-    public List<ReverseLineRow> GetReverseLineData(List<int> lineIds, List<int> typeIds) =>
-        Run(() => _queries.GetReverseLineData(lineIds, typeIds), new List<ReverseLineRow>(), "getReverseLineData");
-
-    public List<ReverseBookRow> GetReverseBooks(int bookId, List<int> typeIds) =>
-        Run(() => _queries.GetReverseBooks(bookId, typeIds), new List<ReverseBookRow>(), "getReverseBooks");
-
-    public List<StaticFilterRow> GetStaticFilterBooks(int sourceBookId, List<int> typeIds) =>
-        Run(() => _queries.GetStaticFilterBooks(sourceBookId, typeIds), new List<StaticFilterRow>(), "getStaticFilterBooks");
-
     public List<SectionNavRow> GetSectionWithCommentary(int mainBookId, int commentaryBookId, int lineIndex, bool next) =>
         Run(() => _queries.GetSectionWithCommentary(mainBookId, commentaryBookId, lineIndex, next), new List<SectionNavRow>(), "getSectionWithCommentary");
 

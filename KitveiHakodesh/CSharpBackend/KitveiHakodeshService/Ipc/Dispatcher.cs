@@ -1062,24 +1062,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new DefaultCommentatorsResult { Rows = seforim.GetDefaultCommentators(a.BookId) }));
                 }
 
-                case "getReverseLineData":
-                {
-                    var a = MsgPack.De<ReverseLineDataArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new ReverseLineDataResult { Rows = seforim.GetReverseLineData(a.LineIds, a.TypeIds) }));
-                }
-
-                case "getReverseBooks":
-                {
-                    var a = MsgPack.De<ReverseBooksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new ReverseBooksResult { Rows = seforim.GetReverseBooks(a.BookId, a.TypeIds) }));
-                }
-
-                case "getStaticFilterBooks":
-                {
-                    var a = MsgPack.De<StaticFilterArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new StaticFilterResult { Rows = seforim.GetStaticFilterBooks(a.SourceBookId, a.TypeIds) }));
-                }
-
                 case "getSectionWithCommentary":
                 {
                     var a = MsgPack.De<SectionNavArgs>(req.Args);

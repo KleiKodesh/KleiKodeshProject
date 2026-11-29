@@ -242,38 +242,6 @@ public sealed class ConnectionTypesResult { public List<ConnectionTypeRow> Rows 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DefaultCommentatorsResult { public List<DefaultCommentatorRow> Rows { get; set; } = new(); }
 
-// ── Reverse lookups (source & targum) + static filter books ────────────────────
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ReverseLineDataArgs
-{
-    public List<int> LineIds { get; set; } = new();
-    public List<int> TypeIds { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ReverseLineDataResult { public List<ReverseLineRow> Rows { get; set; } = new(); }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ReverseBooksArgs
-{
-    public int BookId { get; set; }
-    public List<int> TypeIds { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ReverseBooksResult { public List<ReverseBookRow> Rows { get; set; } = new(); }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class StaticFilterArgs
-{
-    public int SourceBookId { get; set; }
-    public List<int> TypeIds { get; set; } = new();
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class StaticFilterResult { public List<StaticFilterRow> Rows { get; set; } = new(); }
-
 // ── Related books (book view toolbar) ───────────────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
