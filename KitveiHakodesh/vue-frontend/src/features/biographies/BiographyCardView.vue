@@ -97,16 +97,16 @@ async function copyCard() {
 <template>
   <article class="bio-card">
     <header class="bio-head">
-      <h3 class="bio-name">{{ fullName }}</h3>
+      <!-- The era and generation sit on the name's line; they wrap under it only when it is full. -->
+      <div class="bio-title">
+        <h3 class="bio-name">{{ fullName }}</h3>
+        <span class="badge">{{ card.era }}</span>
+        <span v-if="card.generation" class="badge">{{ card.generation }}</span>
+      </div>
       <button type="button" class="icon-button" :title="copied ? t('biographies.copied') : t('biographies.copy')" @click="copyCard">
         <IconCopy20Regular />
       </button>
     </header>
-
-    <div class="bio-badges">
-      <span class="badge">{{ card.era }}</span>
-      <span v-if="card.generation" class="badge">{{ card.generation }}</span>
-    </div>
 
     <p v-if="card.knownAs.length" class="bio-line muted">{{ t('biographies.knownAs') }}: {{ card.knownAs.join(' · ') }}</p>
     <p v-for="row in lifeRows" :key="row.label" class="bio-line">
@@ -190,11 +190,13 @@ async function copyCard() {
   cursor: pointer;
 }
 .icon-button:hover { background: var(--hover-bg); }
-.bio-badges {
+.bio-title {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 6px 0;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin-bottom: 6px;
 }
 .badge {
   padding: 1px 8px;
