@@ -140,7 +140,6 @@ export function useCommentaryPanelSlot(
     () => source.groups.value,
     () => pinnedCommentaryGroup.value?.bookId ?? null,
     () => shared.staticFilterGroups.value,
-    () => source.loading.value,
     () => source.selectedLineId.value,
     () => shared.staticFilterGroupsLoaded.value,
     () => source.commentaryLineId.value,

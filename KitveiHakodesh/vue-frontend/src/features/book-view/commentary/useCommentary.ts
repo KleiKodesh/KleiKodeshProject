@@ -589,7 +589,10 @@ export function useGroupsForDisplay(
   groups: () => CommentaryGroup[],
   pinnedBookId: () => number | null,
   staticFilterGroups: () => CommentaryGroup[],
-  loading: () => boolean,
+  // No `loading` input: while the next line's list loads, `groups` is still the list on
+  // screen, and its placeholder must stay with it. Dropping it the moment loading began
+  // pulled a row out from under the panel, which showed the next commentator until the
+  // new list swapped in (CommentaryView.openList).
   selectedLineId: () => number | null,
   /**
    * Whether staticFilterGroups has finished loading. The placeholder's POSITION
@@ -618,7 +621,6 @@ export function useGroupsForDisplay(
       !pinned ||
       selectedLineId() == null ||
       commentaryLineId() == null ||
-      loading() ||
       !staticFilterGroupsLoaded() ||
       currentGroups.some((g) => g.bookId === pinned)
     )
