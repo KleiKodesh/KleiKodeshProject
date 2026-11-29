@@ -361,23 +361,21 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </template>
 
 <style scoped>
-/* The search box: the side bar search tab's look (PdfReaderSearchResults .search-box/.search-field). */
 /* On top, like the search tab's box, with no separator line. */
 .pdf-toc-layout :deep(.toc-search) {
   order: -1;
   padding: 6px 8px;
   border-top: none;
+  background: none;
 }
+/* The search pill: the catalog bar's look (TopSearchBar .search-inner): button-hover fill, no outline. */
 .pdf-toc-layout :deep(.search-inner) {
   height: 26px;
   box-sizing: border-box;
   padding: 0 8px;
-  background: var(--input-bg, transparent);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-}
-.pdf-toc-layout :deep(.search-inner:focus-within) {
-  border-color: var(--accent-color);
+  background: var(--hover-bg);
+  border-color: transparent;
+  border-radius: 8px;
 }
 .pdf-reader-toc-section {
   flex: 1;
