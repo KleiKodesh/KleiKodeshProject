@@ -53,6 +53,17 @@ describe('highlightFastDocViewSearchMatches', () => {
       .toBe(`<p><span data-wa-gb="3">Zebra </span>Paragraph ${head(0)}1</mark><span data-wa-ga="4">${part(0)} [A]</mark></span></p>`)
   })
 
+  it('leaves visibility:hidden text unmarked (data-wa-visibility, inherited), a visible child inside still marked', () => {
+    const block = '<p>key <span style="visibility:hidden;" data-wa-visibility="hidden">key <b>key</b> '
+      + '<span data-wa-visibility="visible">key</span><br>key</span> key</p>'
+    expect(highlightFastDocViewSearchMatches(block, 'key'))
+      .toBe(`<p>${head(0)}key</mark> <span style="visibility:hidden;" data-wa-visibility="hidden">key <b>key</b> `
+        + `<span data-wa-visibility="visible">${head(1)}key</mark></span><br>key</span> ${head(2)}key</mark></p>`)
+    // a match runs across the unshown text, as the library's search reads past it
+    expect(highlightFastDocViewSearchMatches('<p>a<span data-wa-visibility="hidden">zz</span>b</p>', 'ab'))
+      .toBe(`<p>${head(0)}a</mark><span data-wa-visibility="hidden">zz</span>${part(0)}b</mark></p>`)
+  })
+
   it('leaves text the page does not show unmarked (data-wa-hidden), numbering the shown matches from 0', () => {
     // a display:none element before a shown match: the library does not count it, so the shown one is mark 0
     const block = '<div><div style="display:none;" data-wa-hidden>key <div>key</div></div>after key</div>'

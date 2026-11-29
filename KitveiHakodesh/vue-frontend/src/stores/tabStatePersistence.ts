@@ -34,7 +34,8 @@ export interface TabState {
   fastDocViewNotesZoom?: number   // per-tab zoom of the notes pane (as a book-view commentary panel's own zoom)
   fastDocViewBlockIndex?: number  // first visible block of a /fast-doc-view tab (position restore)
   fastDocViewBlockOffset?: number // pixels the viewport sits below that block's top
-  fastDocViewPositionFile?: string // the file the block position above was saved for (another file opened in the tab starts at the top)
+  fastDocViewPositionFile?: string // older saves' name of fastDocViewFile (read only, never written)
+  fastDocViewFile?: string // the file the per-file fields (block position, fastDocViewToc) were saved for; another file starts fresh (fastDocViewFileKey)
   fastDocViewNotesVisible?: boolean // the notes pane open / closed (like the bottom commentary)
   fastDocViewNotesSync?: boolean // the notes pane follows the text (FastDocView default: on)
   fastDocViewNotesPlace?: 'bottom' | 'right' | 'left' // the notes pane's place (toolbar toggle; sides on a wide page)

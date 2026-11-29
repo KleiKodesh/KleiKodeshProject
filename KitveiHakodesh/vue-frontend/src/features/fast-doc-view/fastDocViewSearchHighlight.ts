@@ -18,6 +18,14 @@ const HIDDEN = (index: number) => `<x-fdv-ruby-hidden-${index}>`
  * count that text (Edge's Find does not find it), so it is set aside while the matches are found and put back unmarked.
  */
 const UNSHOWN_ATTRIBUTE = 'data-wa-hidden'
+/**
+ * FastDocView's mark on a drawn element (or ::before / ::after box) that sets its OWN visibility (WebArchiveStylesheet.VisibilityAttribute):
+ * "hidden" (visibility:hidden / collapse - its room kept, its text not shown) or "visible" (shown again inside a hidden one). Visibility is
+ * inherited, so a text is shown unless the nearest element carrying this mark says hidden - as the library's shown text reads it.
+ */
+const VISIBILITY_ATTRIBUTE = 'data-wa-visibility'
+/** Elements without an end tag (they hold no text, so they never change the visibility of what follows). */
+const VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
 
 const RUBY = /<ruby>([\s\S]*?)(<rt\b[^>]*>[\s\S]*?<\/rt>)<\/ruby>/g
 const HEAD_MARK = '<mark class="search-match">'
@@ -39,7 +47,8 @@ const HEAD_MARK = '<mark class="search-match">'
  */
 export function highlightFastDocViewSearchMatches(html: string, query: string): string {
   const unshown: string[] = []
-  const shown = html.includes(UNSHOWN_ATTRIBUTE) ? withoutUnshown(html, unshown) : html
+  const visible = html.includes(UNSHOWN_ATTRIBUTE) ? withoutUnshown(html, unshown) : html
+  const shown = visible.includes(VISIBILITY_ATTRIBUTE) ? withoutInvisibleText(visible, unshown) : visible
   const hidden: string[] = []
   const reading = !shown.includes('<ruby') ? shown : shown.replace(RUBY, (whole, base: string, guide: string) => {
     if (base.includes('<ruby')) return whole
@@ -76,6 +85,43 @@ function withoutUnshown(html: string, unshown: string[]): string {
     start.lastIndex = end
   }
   out.push(html.slice(last))
+  return out.join('')
+}
+
+/**
+ * The HTML with every text run whose visibility is hidden (VISIBILITY_ATTRIBUTE on the nearest marked ancestor) moved into `unshown`
+ * and replaced by a placeholder tag; the tags stay, so the shown text inside (a visible child) is still searched in place.
+ */
+function withoutInvisibleText(html: string, unshown: string[]): string {
+  const out: string[] = []
+  const stack: { name: string; isInvisible: boolean }[] = []
+  const isInvisible = () => stack.length > 0 && stack[stack.length - 1]!.isInvisible
+  const tag = /<(\/?)([a-zA-Z][\w:.-]*)([^>]*)>/g
+  let last = 0
+  let found: RegExpExecArray | null
+  const text = (end: number) => {
+    if (end <= last) return
+    const run = html.slice(last, end)
+    if (isInvisible()) { out.push(`<x-fdv-unshown-${unshown.length}>`); unshown.push(run) } else out.push(run)
+  }
+  while ((found = tag.exec(html))) {
+    text(found.index)
+    out.push(found[0])
+    last = tag.lastIndex
+    const name = found[2]!.toLowerCase()
+    if (found[1]) {
+      // an end tag closes its element and any left open inside it (as the page's parser does); an unmatched one changes nothing
+      const at = stack.map((entry) => entry.name).lastIndexOf(name)
+      if (at >= 0) stack.length = at
+      continue
+    }
+    // "<div/>" opens a div (the parser ignores the slash on an HTML element); a self-closed foreign element left on the stack
+    // only inherits, and goes with its parent's end tag (so do the <x-fdv-unshown-N> placeholders withoutUnshown left)
+    if (VOID_ELEMENTS.has(name)) continue
+    const own = new RegExp(`\\s${VISIBILITY_ATTRIBUTE}="(hidden|visible)"`).exec(found[3]!)?.[1]
+    stack.push({ name, isInvisible: own ? own === 'hidden' : isInvisible() })
+  }
+  text(html.length)
   return out.join('')
 }
 

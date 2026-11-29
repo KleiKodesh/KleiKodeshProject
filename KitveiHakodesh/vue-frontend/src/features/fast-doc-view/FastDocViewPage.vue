@@ -53,6 +53,7 @@ import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
+import { isSavedForFile } from './fastDocViewFileKey'
 import { useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
@@ -113,7 +114,7 @@ async function savePositionNow() {
   await patchTabState({
     fastDocViewBlockIndex: first.index,
     fastDocViewBlockOffset: Math.round(first.offsetWithinRow),
-    fastDocViewPositionFile: filePath ?? undefined,
+    fastDocViewFile: filePath ?? undefined,
   })
 }
 
@@ -304,18 +305,26 @@ onMounted(async () => {
   const saved = await tabStore.getTabViewState(tabId)
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   if (saved?.fastDocViewNotesZoom != null) notesZoom.value = saved.fastDocViewNotesZoom
-  tocState.value = saved?.fastDocViewToc
+  // Per FILE (another file in this tab starts fresh): the position and the TOC's search, expanded headings and scroll -
+  // places in that file's text. Per TAB (kept across files, as the book view keeps them per tab): zoom, the TOC and
+  // notes pane open / place / split / sync. Global settings (ignore margins, clean text) are not tab state; the search
+  // query is not saved (the bar starts empty in every mount). A save from before the file was recorded is taken.
+  // (a save from before the rename names its file fastDocViewPositionFile)
+  const isSameFile = isSavedForFile(saved?.fastDocViewFile ?? saved?.fastDocViewPositionFile, filePath)
+  const fileState = isSameFile ? saved : null
+  // another file: its stale per-file fields are dropped now, so a later save (which records this file) never adopts them
+  if (!isSameFile) {
+    void patchTabState({ fastDocViewBlockIndex: undefined, fastDocViewBlockOffset: undefined, fastDocViewToc: undefined, fastDocViewPositionFile: undefined, fastDocViewFile: filePath ?? undefined })
+  }
+  tocState.value = fileState?.fastDocViewToc
   if (saved?.fastDocViewTocVisible) tocVisible.value = true
   if (saved?.fastDocViewNotesVisible != null) notesVisible.value = saved.fastDocViewNotesVisible
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
-  // The saved block is a place in the file it was saved for: a tab that opened another file starts at the top
-  // (else the new file opened scrolled, and the search's first Enter re-anchored past its first match).
-  // A save from before the file was recorded (no fastDocViewPositionFile) is still taken.
-  const position = saved?.fastDocViewPositionFile == null || saved.fastDocViewPositionFile === filePath ? saved : null
-  initialIndex.value = position?.fastDocViewBlockIndex ?? 0
-  initialOffsetPx.value = position?.fastDocViewBlockOffset ?? 0
+  // another file starts at the top (else it opened scrolled, and the search's first Enter re-anchored past its first match)
+  initialIndex.value = fileState?.fastDocViewBlockIndex ?? 0
+  initialOffsetPx.value = fileState?.fastDocViewBlockOffset ?? 0
   // The text opens AT this block, so it is the block in view from the start: the notes
   // pane's scroller is created at the note in sync with it, not at note 0.
   firstVisibleIndex.value = initialIndex.value
@@ -361,8 +370,11 @@ const tocRef = ref<InstanceType<typeof FastDocViewToc> | null>(null)
 const tocState = ref<FastDocViewTocState | undefined>()
 function snapshotTocState() {
   if (!tocRef.value) return
-  tocState.value = tocRef.value.snapshotState()
-  void patchTabState({ fastDocViewToc: tocState.value })
+  saveTocState(tocRef.value.snapshotState())
+}
+function saveTocState(state: FastDocViewTocState | undefined) {
+  tocState.value = state
+  void patchTabState({ fastDocViewToc: state, fastDocViewFile: filePath ?? undefined })
 }
 watch(tocVisible, (visible, wasVisible) => { if (wasVisible && !visible) snapshotTocState() }, { flush: 'sync' })
 onBeforeUnmount(snapshotTocState)
@@ -689,8 +701,11 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
           current: notesSearch.currentMatchAsBlock() ?? null,
         },
         notesFirstVisible: notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? null,
+        tocState: tocState.value ?? null,
       }
     },
+    /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
+    saveTocState,
     scrollToBlock: (index: number) => windowedScroller.value?.scrollToIndex(index),
     /** The notes pane's sync toggle (the toolbar button's state). */
     setNotesSync: (on: boolean) => { notesSync.value = on },
