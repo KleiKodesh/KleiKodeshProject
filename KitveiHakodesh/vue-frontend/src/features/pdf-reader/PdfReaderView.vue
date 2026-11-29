@@ -852,19 +852,6 @@ function showSideMode(mode: PdfSideMode) {
       :file-path="filePath ?? null"
       @close="showProperties = false"
     />
-    <PdfOrganizerWindow
-      v-if="organizerOpen && pdf.pdfDocument.value"
-      ref="organizerWindow"
-      :document="pdf.pdfDocument.value"
-      :file-name="fileName ?? null"
-      :file-path="filePath ?? null"
-      @close="organizerOpen = false"
-      @saved="onOrganizerSaved"
-    />
-  </div>
-</template>
-
-<style scoped>
     <ConfirmDialog
       v-if="draft.offer.value"
       :title="t('pdfReader.draft.title')"
@@ -875,15 +862,28 @@ function showSideMode(mode: PdfSideMode) {
       @extra="draft.discardOffer()"
       @cancel="draft.postponeOffer()"
     />
+    <PdfOrganizerWindow
+      v-if="organizerOpen && pdf.pdfDocument.value"
+      ref="organizerWindow"
+      :document="pdf.pdfDocument.value"
+      :file-name="fileName ?? null"
+      :file-path="filePath ?? null"
+      :stage-edits="saving.withEditsStaged"
+      @close="organizerOpen = false"
+      @dirty="organizerDirty = $event"
+      @saved="onOrganizerSaved"
+    />
+  </div>
+</template>
+
+<style scoped>
 .pdf-reader {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
-      :stage-edits="saving.withEditsStaged"
   box-sizing: border-box;
-      @dirty="organizerDirty = $event"
 }
 .pdf-reader.toolbar-at-bottom { flex-direction: column-reverse; }
 .pdf-reader.toolbar-at-right { flex-direction: row; }
