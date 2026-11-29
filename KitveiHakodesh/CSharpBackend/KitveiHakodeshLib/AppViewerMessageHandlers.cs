@@ -211,8 +211,17 @@ namespace KitveiHakodeshLib
                 return;
             }
 
-            // In a window: toggle that window's fullscreen.
-            var chromeTabsForm = hostForm as FluentChromeTabs.FluentChromeTabsForm;
+            // A tab-strip window: the one the user is in (the page host itself stays hidden and
+            // the page draws every window), same toggle as the strip's full-screen button.
+            var chromeTabsForm = Form.ActiveForm as FluentChromeTabs.FluentChromeTabsForm
+                ?? hostForm as FluentChromeTabs.FluentChromeTabsForm;
+            if (chromeTabsForm != null)
+            {
+                chromeTabsForm.ToggleFullscreen();
+                return;
+            }
+
+            // Any other window: toggle its fullscreen.
 
             if (hostForm.FormBorderStyle == FormBorderStyle.None && hostForm.WindowState == FormWindowState.Maximized)
             {

@@ -21,6 +21,7 @@ namespace KitveiHakodeshLib
         public static string Maximize => T("הגדל", "Maximize");
         public static string Restore => T("שחזר", "Restore");
         public static string Close => T("סגור", "Close");
+        public static string Fullscreen => T("מסך מלא", "Full screen");
         public static string CloseTab => T("סגור לשונית זו", "Close tab");
         public static string CloseOtherTabs => T("סגור את כל הלשוניות האחרות", "Close other tabs");
         public static string CloseTabsToTheLeft => T("סגור את כל הלשוניות שמשמאל", "Close tabs to the left");
