@@ -237,8 +237,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   height: 16px;
 }
 .details-header {
-  /* Lines the close button up with the body's text, not with the scrollbar. */
-  padding-inline-end: 10px;
+  /* The close button sits at the dialog's edge, in line with the body's scrollbar. */
   display: flex;
   align-items: center;
   justify-content: space-between;
