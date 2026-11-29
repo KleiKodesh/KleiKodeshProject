@@ -30,7 +30,10 @@ namespace KitveiHakodesh.Core.SeforimDb
                     if (content.Contains(needle, StringComparison.Ordinal)) return true;
                 return false;
             }
-            return ReadFirstLineIndexWhere(bookId, fromIndex, toIndex, HasMarker) ?? -1;
+            // Stops at the first match: the stream reads no row past it.
+            foreach (var (lineIndex, content) in ReadLinesInIndexRange(bookId, fromIndex, toIndex))
+                if (HasMarker(content)) return lineIndex;
+            return -1;
         }
 
         /// <summary>The first lineIndex of bookId whose heRef ends with <paramref name="suffix"/>; -1 when none.</summary>

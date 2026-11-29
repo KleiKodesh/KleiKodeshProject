@@ -1970,10 +1970,10 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Line anchors (SeforimDbLineAnchorLookup.cs) ──────────────────────────────────
 
-        /// <summary>The first line of bookId in [fromIndex, toIndex], in index order, whose decoded
-        /// text <paramref name="matches"/>; its lineIndex (0 when NULL), or null when none does.
-        /// Stops reading at the first match.</summary>
-        internal int? ReadFirstLineIndexWhere(int bookId, int fromIndex, int toIndex, Func<string, bool> matches)
+        /// <summary>The lines of bookId in [fromIndex, toIndex], in index order, streamed: (lineIndex
+        /// - 0 when NULL -, decoded text). Rows are read only as the caller asks for them, so a
+        /// caller that stops early reads no further (the connection closes with the enumerator).</summary>
+        internal IEnumerable<(int LineIndex, string Content)> ReadLinesInIndexRange(int bookId, int fromIndex, int toIndex)
         {
             using var conn = Open();
             using var codec = CodecFor(conn);
@@ -1984,9 +1984,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             cmd.Parameters.AddWithValue("@to", toIndex);
             using var r = cmd.ExecuteReader();
             while (r.Read())
-                if (matches(codec.DecodeColumnOrEmpty(r, 2)))
-                    return r.IsDBNull(1) ? 0 : r.GetInt32(1);
-            return null;
+                yield return (r.IsDBNull(1) ? 0 : r.GetInt32(1), codec.DecodeColumnOrEmpty(r, 2));
         }
 
         /// <summary>The first lineIndex of bookId whose heRef ends with <paramref name="suffix"/>
@@ -2293,10 +2291,10 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return cmd.ExecuteScalar() is long next ? (int)next : null;
             }
 
-            /// <summary>Walks the merged seifs after <paramref name="start"/> (before <paramref name="end"/>
-            /// when given) in line order and returns the lineIndex of the first one
-            /// <paramref name="isStop"/>(simanId, lineIndex) accepts; null when none does.</summary>
-            internal int? ReadFirstSeifStartAfter(int bookId, int structureId, int start, int? end, Func<int, int, bool> isStop)
+            /// <summary>The merged seifs after <paramref name="start"/> (before <paramref name="end"/>
+            /// when given) in line order, streamed: (simanId, lineIndex). Rows are read only as the
+            /// caller asks for them, so a caller that stops early reads no further.</summary>
+            internal IEnumerable<(int SimanId, int LineIndex)> ReadSeifStartsAfter(int bookId, int structureId, int start, int? end)
             {
                 using var cmd = _conn.CreateCommand();
                 cmd.CommandText = SeforimDbSqlStrings.TocSectionSeifStartsAfter(end != null);
@@ -2306,8 +2304,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (end != null) cmd.Parameters.AddWithValue("@end", end.Value);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
-                    if (isStop(r.GetInt32(0), r.GetInt32(1))) return r.GetInt32(1);
-                return null;
+                    yield return (r.GetInt32(0), r.GetInt32(1));
             }
 
             /// <summary>The book's alt structures as stored: (id, key - "" when NULL).</summary>

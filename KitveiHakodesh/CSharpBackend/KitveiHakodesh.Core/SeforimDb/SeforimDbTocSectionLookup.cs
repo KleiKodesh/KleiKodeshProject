@@ -226,10 +226,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (toc.AltStructureId == null && MergedOf(toc.BookId) is { } merged && entry.Level >= merged.MinSeifLevel)
             {
                 // Seifs after the start, in line order, until one sits at the entry's level or above.
-                if (_db.ReadFirstSeifStartAfter(toc.BookId, merged.StructureId, start.Value, end,
-                        (simanId, _) => merged.TwinOfSiman.TryGetValue(simanId, out var twin) && twin.TwinLevel + 1 <= entry.Level)
-                    is int seifStart)
-                    end = seifStart;
+                // The stream stops at the first such seif: no row past it is read.
+                foreach (var (simanId, seifStart) in _db.ReadSeifStartsAfter(toc.BookId, merged.StructureId, start.Value, end))
+                    if (merged.TwinOfSiman.TryGetValue(simanId, out var twin) && twin.TwinLevel + 1 <= entry.Level)
+                    {
+                        end = seifStart;
+                        break;
+                    }
             }
             return _range[(toc, entry.Id)] = (start.Value, end);
         }
