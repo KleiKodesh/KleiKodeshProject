@@ -1,5 +1,6 @@
 /**
- * The book view's side panel: the table of contents.
+ * The book view's side panel (the readers' shared side bar): the table of contents and the
+ * in-book search results, one tab at a time.
  *
  * It used to host the commentary filter trees too, which forced two compromises -
  * only one panel's tree could be open at a time, and opening a tree closed the
@@ -7,6 +8,9 @@
  * so this owns nothing but the TOC.
  */
 import { ref, computed } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
+
+export type BookViewSideMode = 'toc' | 'search'
 
 type ToolbarInstance = { tocBtnRef: HTMLElement | null }
 
@@ -21,14 +25,28 @@ export function useBookViewSidePanel(toolbarRef: () => ToolbarInstance | null) {
     tocVisible.value = !tocVisible.value
   }
 
+  // The tab shown: the last one used, shared by every book (and window), as the PDF view's.
+  const mode = useLocalStorage<BookViewSideMode>('bookView.sidePanelMode', 'toc')
+
+  /** Ctrl+Shift+K: the panel on its search tab; again (already there) closes it. */
+  function toggleSearchPanel() {
+    if (tocVisible.value && mode.value === 'search') {
+      tocVisible.value = false
+      return
+    }
+    mode.value = 'search'
+    tocVisible.value = true
+  }
+
   function closeSidePanel() {
     tocVisible.value = false
   }
 
   return {
     tocVisible,
-    /** The panel is the TOC and nothing else, so this tracks it exactly. */
     sidePanelVisible: tocVisible,
+    mode,
+    toggleSearchPanel,
     sidePanelToggleButtonEl,
     toggleTocPanel,
     closeSidePanel,

@@ -667,6 +667,15 @@ export function useBookView(
     }
   }, { flush: 'sync' })
 
+  // The TOC tab unmounts when the search tab is chosen: keep its state, and create it with
+  // that state when the reader comes back to it (as a restored session does).
+  watch(sidePanel.mode, (mode, previous) => {
+    if (previous !== 'toc' || mode === 'toc' || !sidePanel.tocVisible.value) return
+    const tree = tocTreeRef()
+    if (tree) lastTocInnerState = tree.snapshotState()
+    if (lastTocInnerState) restoredTocState.value = { ...lastTocInnerState, visible: true }
+  }, { flush: 'sync' })
+
   // ── Session restore ───────────────────────────────────────────────────────
 
   const {
@@ -876,6 +885,11 @@ export function useBookView(
     onSearchPrev: searchPanel.onSearchPrev,
     onModeChange: searchPanel.onModeChange,
     toggleTocPanel: sidePanel.toggleTocPanel,
+    toggleSearchPanel: sidePanel.toggleSearchPanel,
+    sideMode: sidePanel.mode,
+    onSideQueryChange: searchPanel.onSideQueryChange,
+    onSideStep: searchPanel.onSideStep,
+    selectContentMatch: searchPanel.selectContentMatch,
     closeSidePanel: sidePanel.closeSidePanel,
     getActiveTocEntry, getActiveAltTocEntry, getTocPath, getAltTocPaths,
   }

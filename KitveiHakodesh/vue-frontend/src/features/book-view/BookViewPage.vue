@@ -13,7 +13,12 @@ import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
-import SidePanel from '@/components/SidePanel.vue'
+import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
+import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
+import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
+import { IconTextBulletListTree16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
+import { useBookViewSearchResults } from './useBookViewSearchResults'
+import type { BookViewSideMode } from './useBookViewSidePanel'
 import BookViewTocTree from './toc/BookViewTocTree.vue'
 import CommentaryTreePanel from './commentary/CommentaryTreePanel.vue'
 import CommentaryPanelHost from './commentary/CommentaryPanelHost.vue'
@@ -117,6 +122,7 @@ const {
   openContentSearch, openCommentarySearch, toggleSearch,
   onQueryChange, onSearchNext, onSearchPrev, onModeChange,
   toggleTocPanel, closeSidePanel,
+  toggleSearchPanel, sideMode, onSideQueryChange, onSideStep, selectContentMatch,
   getActiveTocEntry, getActiveAltTocEntry, getTocPath, getAltTocPaths,
   bookTitle,
 } = useBookView(
@@ -131,6 +137,30 @@ const {
   // Only one of the two ever renders (docked on a wide pane, overlay otherwise).
   () => tocTreeDockedRef.value ?? tocTreeOverlayRef.value ?? null,
 )
+
+// The side bar (the readers' shared one): the TOC tab and the in-book search results tab.
+const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
+  { id: 'toc', icon: IconTextBulletListTree16Regular, label: 'components.sideBar.toc', iconClass: 'dir-icon-ltr', shortcut: 'Ctrl+K' },
+  { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
+]
+/** The search tab is on screen: the text shows the search's marks as with the bar open. */
+const sideSearchShown = computed(() => sidePanelVisible.value && sideMode.value === 'search')
+/** The book text's search marks show: the bar open on the text, or the side bar's search tab. */
+const contentSearchShown = computed(() => (searchVisible.value && searchMode.value === 'content') || sideSearchShown.value)
+const sideSearchResults = useBookViewSearchResults({
+  matches: contentSearch.matches,
+  resultsQuery: contentSearch.highlightQuery,
+  bookId: () => bookId,
+  activeVersionId: () => activeVersionId.value,
+})
+const sideSearchRef = ref<InstanceType<typeof SideBarSearchResults> | null>(null)
+function onToggleSearchPanel() {
+  toggleSearchPanel()
+  if (sideSearchShown.value) nextTick(() => sideSearchRef.value?.focus())
+}
+function onSideSearchSelect(index: number) {
+  selectContentMatch(index)
+}
 
 // The side panels need a pane wide enough to sit beside the text. Rendering is
 // gated on both flags so a pane that narrows never shows a cramped column, and
@@ -502,6 +532,7 @@ watch(() => bookViewStore.toggleCommentaryPanelSignal, (signal) => {
   toggleCommentaryPanel(signal.slot)
 })
 watch(() => bookViewStore.toggleTocPanelSignal, (signal) => { toggleTocPanel() })
+watch(() => bookViewStore.toggleSearchPanelSignal, () => { onToggleSearchPanel() })
 
 // ── HebrewBooks edition side by side ─────────────────────────────────────────
 // With the editions toggle on (and room for it - see useHebrewBooksSideEditionMode), the
@@ -678,26 +709,47 @@ function getSideEditionOutlineTarget(): string | undefined {
           RTL: first child in a flex row = physical right, so the panel appears on the right.
         -->
         <template v-if="sidePanelVisible && !sidePanelIsOverlay">
-          <SidePanel
+          <ReaderSideBar
+            v-model:mode="sideMode"
+            :modes="SIDE_MODES"
             :toggle-button-el="sidePanelToggleButtonEl"
             :is-overlay="false"
             :style="sidePanelStyle"
             @close="closeSidePanel"
           >
-            <BookViewTocTree
-              ref="tocTreeDockedRef"
-              :active-toc-entry-id="activeTocEntryId"
-              :active-alt-toc-entry-id="activeAltTocEntryId"
-              :toc-entries="tocEntries"
-              :toc-search-tree="tocSearchTree"
-              :alt-toc-pane="altTocPane"
-              :initial-state="restoredTocState"
-              :loading="tocLoading"
-              :error="tocError"
-              @select="onTocSelect"
-              @alt-select="onAltTocSelect"
-            />
-          </SidePanel>
+            <template #default="{ mode }">
+              <BookViewTocTree
+                v-if="mode === 'toc'"
+                ref="tocTreeDockedRef"
+                :active-toc-entry-id="activeTocEntryId"
+                :active-alt-toc-entry-id="activeAltTocEntryId"
+                :toc-entries="tocEntries"
+                :toc-search-tree="tocSearchTree"
+                :alt-toc-pane="altTocPane"
+                :initial-state="restoredTocState"
+                :loading="tocLoading"
+                :error="tocError"
+                @select="onTocSelect"
+                @alt-select="onAltTocSelect"
+              />
+              <SideBarSearchResults
+                v-else
+                ref="sideSearchRef"
+                :count="contentSearch.matchCount.value"
+                :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
+                :has-query="!!contentSearch.query.value.trim()"
+                :current-index="contentSearch.matchCount.value ? contentSearch.currentMatchIdx.value : -1"
+                :key-of="sideSearchResults.keyOf"
+                :location-of="sideSearchResults.locationOf"
+                :snippet-of="sideSearchResults.snippetOf"
+                :rows-version="[sideSearchResults.rowsVersion.value, contentSearch.matches.value]"
+                :query="contentSearch.query.value"
+                @select="onSideSearchSelect"
+                @query-change="onSideQueryChange"
+                @next="onSideStep"
+              />
+            </template>
+          </ReaderSideBar>
           <div class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
         </template>
 
@@ -776,10 +828,10 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :search-highlight-terms="searchHighlightTerms"
                     :open-note-index="openNoteIndex"
                     :search-bar-visible="searchVisible"
-                    :search-query="searchVisible && searchMode === 'content' ? contentSearch.highlightQuery.value : ''"
+                    :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
                     :search-match-lines="contentSearch.matches.value"
-                    :current-match-line-index="searchVisible && searchMode === 'content' ? contentSearch.currentMatchLineIndex.value : undefined"
-                    :current-match-occurrence="searchVisible && searchMode === 'content' ? contentSearch.currentMatchOccurrence.value : undefined"
+                    :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
+                    :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
                     :get-active-toc-entry="getActiveTocEntry"
                     :get-active-alt-toc-entry="getActiveAltTocEntry"
                     :get-toc-path="getTocPath"
@@ -863,26 +915,47 @@ function getSideEditionOutlineTarget(): string | undefined {
           />
 
           <!-- Overlay side panel: only rendered when screen is too narrow for inline mode -->
-          <SidePanel
+          <ReaderSideBar
             v-if="sidePanelVisible && sidePanelIsOverlay"
+            v-model:mode="sideMode"
+            :modes="SIDE_MODES"
             :toggle-button-el="sidePanelToggleButtonEl"
             :is-overlay="true"
             @close="closeSidePanel"
           >
-            <BookViewTocTree
-              ref="tocTreeOverlayRef"
-              :active-toc-entry-id="activeTocEntryId"
-              :active-alt-toc-entry-id="activeAltTocEntryId"
-              :toc-entries="tocEntries"
-              :toc-search-tree="tocSearchTree"
-              :alt-toc-pane="altTocPane"
-              :initial-state="restoredTocState"
-              :loading="tocLoading"
-              :error="tocError"
-              @select="onTocSelect"
-              @alt-select="onAltTocSelect"
-            />
-          </SidePanel>
+            <template #default="{ mode }">
+              <BookViewTocTree
+                v-if="mode === 'toc'"
+                ref="tocTreeOverlayRef"
+                :active-toc-entry-id="activeTocEntryId"
+                :active-alt-toc-entry-id="activeAltTocEntryId"
+                :toc-entries="tocEntries"
+                :toc-search-tree="tocSearchTree"
+                :alt-toc-pane="altTocPane"
+                :initial-state="restoredTocState"
+                :loading="tocLoading"
+                :error="tocError"
+                @select="onTocSelect"
+                @alt-select="onAltTocSelect"
+              />
+              <SideBarSearchResults
+                v-else
+                ref="sideSearchRef"
+                :count="contentSearch.matchCount.value"
+                :searching="!!contentSearch.query.value.trim() && contentSearch.query.value !== contentSearch.highlightQuery.value"
+                :has-query="!!contentSearch.query.value.trim()"
+                :current-index="contentSearch.matchCount.value ? contentSearch.currentMatchIdx.value : -1"
+                :key-of="sideSearchResults.keyOf"
+                :location-of="sideSearchResults.locationOf"
+                :snippet-of="sideSearchResults.snippetOf"
+                :rows-version="[sideSearchResults.rowsVersion.value, contentSearch.matches.value]"
+                :query="contentSearch.query.value"
+                @select="onSideSearchSelect"
+                @query-change="onSideQueryChange"
+                @next="onSideStep"
+              />
+            </template>
+          </ReaderSideBar>
 
           <!--
             The bottom panel's filter dropdown. Same behaviour as a side panel's,

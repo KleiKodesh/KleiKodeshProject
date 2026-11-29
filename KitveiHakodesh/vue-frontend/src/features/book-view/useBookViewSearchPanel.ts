@@ -262,6 +262,30 @@ export function useBookViewSearchPanel(
   }
 
   function onSearchNext() { stepSearch('forward') }
+
+  /**
+   * The side bar's search tab works on the BOOK TEXT search: its box and keys aim the bar there
+   * first (the bar keeps the query), then act as the bar's.
+   */
+  function aimAtContent() {
+    if (searchMode.value !== 'content') onModeChange('content')
+  }
+  function onSideQueryChange(query: string) {
+    aimAtContent()
+    onQueryChange(query)
+  }
+  function onSideStep(previous: boolean) {
+    aimAtContent()
+    stepSearch(previous ? 'backward' : 'forward')
+  }
+  /** A side bar row clicked: that match becomes the current one and is shown. */
+  function selectContentMatch(index: number) {
+    aimAtContent()
+    if (index < 0 || index >= contentSearch.matchCount.value) return
+    contentSearch.currentMatchIdx.value = index
+    searchNavigationState.content = true
+    scrollContentMatch('forward')
+  }
   function onSearchPrev() { stepSearch('backward') }
 
   return {
@@ -276,5 +300,8 @@ export function useBookViewSearchPanel(
     onQueryChange,
     onSearchNext,
     onSearchPrev,
+    onSideQueryChange,
+    onSideStep,
+    selectContentMatch,
   }
 }

@@ -81,6 +81,7 @@ export const useBookViewStore = defineStore('bookView', () => {
   const toggleCommentaryPanelSignal = ref<{ count: number; slot: CommentarySlot }>({ count: 0, slot: 'bottom' })
   const openSearchSignal = ref<{ count: number }>({ count: 0 })
   const toggleTocPanelSignal = ref<{ count: number }>({ count: 0 })
+  const toggleSearchPanelSignal = ref<{ count: number }>({ count: 0 })
   const autoSelectTopLine = computed<boolean>({
     get: () => settings.autoSelectTopLine,
     set: (value) => { settings.autoSelectTopLine = value },
@@ -97,6 +98,11 @@ export const useBookViewStore = defineStore('bookView', () => {
 
   function toggleTocPanel() {
     toggleTocPanelSignal.value = { count: toggleTocPanelSignal.value.count + 1 }
+  }
+
+  /** Ctrl+Shift+K: the side panel on its search results tab. */
+  function toggleSearchPanel() {
+    toggleSearchPanelSignal.value = { count: toggleSearchPanelSignal.value.count + 1 }
   }
 
   const isBookViewActive = computed(() => tabStore.activeTab.route === '/book-view')
@@ -407,6 +413,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     openSearch,
     toggleTocPanelSignal,
     toggleTocPanel,
+    toggleSearchPanelSignal,
+    toggleSearchPanel,
     isBookViewActive,
     zoom,
     commentaryZoom,
