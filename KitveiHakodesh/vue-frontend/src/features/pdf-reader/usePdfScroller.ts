@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref, shallowRef, type Ref } from 'vue'
-import { GlobalWorkerOptions, PDFWorker, PasswordResponses, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
+import { AnnotationLayer, GlobalWorkerOptions, PDFWorker, PasswordResponses, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { classifyPdfLoadError, reportPdfLoadFailure, type PdfLoadFailure } from './pdfLoadErrors'
 import { createPdfJumpHistory } from './pdfJumpHistory'
@@ -16,9 +16,12 @@ import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './
 import { linkPdfSearchIndex } from './pdfSearchIndexLink'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
+import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 GlobalWorkerOptions.workerSrc = workerUrl
+// The date of a note's popup in the viewer is the Hebrew date, as everywhere in the app (utils/hebrewDateTime.ts; the fork's hook).
+AnnotationLayer.dateFormatter = (date) => formatHebrewDateTime(date)
 
 /**
  * One PDF.js worker for every PDF view in the app (all windows run in one page), instead of a new
