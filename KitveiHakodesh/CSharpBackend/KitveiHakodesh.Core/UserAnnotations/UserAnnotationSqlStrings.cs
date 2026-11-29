@@ -128,5 +128,71 @@ namespace KitveiHakodesh.Core.UserAnnotations
             VALUES (@owner, @bookmarkId, @lineId, @lineIndex, @letterOffset, @selectionLetterCount, @label, @tocPath, @snippet, @pdfTop)";
 
         internal const string DeleteBookmark = "DELETE FROM user_bookmarks WHERE owner = @owner AND bookmarkId = @bookmarkId";
+
+        // ── editions (UserEditionStore) ──
+
+        internal const string EditionsSchema = @"
+            CREATE TABLE IF NOT EXISTS user_editions (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                bookId   INTEGER NOT NULL,
+                kind     TEXT    NOT NULL,
+                filePath TEXT    NULL,
+                hbId     TEXT    NULL,
+                title    TEXT    NOT NULL,
+                addedAt  INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_editions_book ON user_editions (bookId);
+        ";
+
+        private const string EditionColumns = "id, bookId, kind, filePath, hbId, title, addedAt";
+
+        internal const string EditionsOfBook =
+            "SELECT " + EditionColumns + " FROM user_editions WHERE bookId = @b ORDER BY addedAt DESC, id DESC";
+
+        internal const string EditionByFile =
+            "SELECT " + EditionColumns + " FROM user_editions WHERE bookId = @b AND kind = @k AND filePath = @v COLLATE NOCASE LIMIT 1";
+
+        internal const string EditionByHebrewBooksId =
+            "SELECT " + EditionColumns + " FROM user_editions WHERE bookId = @b AND kind = @k AND hbId = @v LIMIT 1";
+
+        internal const string InsertEdition =
+            "INSERT INTO user_editions (bookId, kind, filePath, hbId, title, addedAt) VALUES (@b, @k, @f, @h, @t, @a); SELECT last_insert_rowid();";
+
+        internal const string DeleteEdition = "DELETE FROM user_editions WHERE id = @id";
+
+        // ── carry-over: merging a previous library's file (attached as src) into this one ──
+
+        internal const string AttachSource = "ATTACH DATABASE @path AS src";
+        internal const string DetachSource = "DETACH DATABASE src";
+        internal const string SourceTables = "SELECT name FROM src.sqlite_master WHERE type = 'table'";
+
+        internal const string SourceHighlights =
+            "SELECT bookId, lineId, startOffset, endOffset, colorArgb, createdAt FROM src.user_highlights ORDER BY id";
+        internal const string HighlightExistsAt =
+            "SELECT 1 FROM main.user_highlights WHERE bookId=@b AND lineId=@l AND startOffset=@s AND endOffset=@e";
+        internal const string CarryHighlight =
+            "INSERT INTO main.user_highlights (bookId, lineId, startOffset, endOffset, colorArgb, createdAt) VALUES (@b,@l,@s,@e,@c,@t)";
+
+        internal const string SourceNotes =
+            "SELECT bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt FROM src.user_notes ORDER BY id";
+        internal const string NoteExistsAt =
+            "SELECT 1 FROM main.user_notes WHERE bookId=@b AND lineId=@l AND startOffset=@s AND endOffset=@e AND note=@n";
+        internal const string CarryNote =
+            "INSERT INTO main.user_notes (bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt) VALUES (@b,@l,@s,@e,@n,@q,@c,@u)";
+
+        internal const string SourceBookmarks =
+            "SELECT owner, bookmarkId, lineId, lineIndex, letterOffset, selectionLetterCount, label, tocPath, snippet, pdfTop FROM src.user_bookmarks ORDER BY id";
+        internal const string BookmarkExistsAt =
+            "SELECT 1 FROM main.user_bookmarks WHERE owner=@o AND bookmarkId=@k";
+        internal const string CarryBookmark =
+            "INSERT INTO main.user_bookmarks (owner, bookmarkId, lineId, lineIndex, letterOffset, selectionLetterCount, label, tocPath, snippet, pdfTop) " +
+            "VALUES (@o,@k,@l,@i,@lo,@sc,@la,@tp,@sn,@pt)";
+
+        internal const string SourceEditions =
+            "SELECT bookId, kind, filePath, hbId, title, addedAt FROM src.user_editions ORDER BY id";
+        internal const string EditionExistsAt =
+            "SELECT 1 FROM main.user_editions WHERE bookId=@b AND kind=@k AND filePath IS @f AND hbId IS @h";
+        internal const string CarryEdition =
+            "INSERT INTO main.user_editions (bookId, kind, filePath, hbId, title, addedAt) VALUES (@b,@k,@f,@h,@t,@a)";
     }
 }

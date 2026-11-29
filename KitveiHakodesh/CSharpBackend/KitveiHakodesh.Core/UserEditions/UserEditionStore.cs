@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using KitveiHakodesh.Core.Common;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.UserEditions
 {
@@ -23,15 +21,14 @@ namespace KitveiHakodesh.Core.UserEditions
     /// The user's own scanned editions per book, in the user_editions table of the same
     /// user_settings.db that <see cref="UserAnnotations.UserAnnotationStore"/> owns (beside the
     /// library; path from <see cref="UserAnnotations.UserAnnotationStore.DeriveDatabasePath"/>).
-    /// Typed queries, unlike the annotation store's frontend-supplied SQL.
+    /// The rules live here; the SQL is the user database's (UserAnnotationSqlStrings / Queries).
     /// </summary>
     public sealed class UserEditionStore
     {
         public const string KindFile = "file";
         public const string KindHebrewBooks = "hb";
 
-        private const string Columns = "id, bookId, kind, filePath, hbId, title, addedAt";
-
+        private readonly UserAnnotations.UserAnnotationQueries _queries;
         private readonly string _databasePath;
         private readonly object _initLock = new();
         private volatile bool _created;
@@ -41,19 +38,14 @@ namespace KitveiHakodesh.Core.UserEditions
             if (string.IsNullOrWhiteSpace(databasePath))
                 throw new ArgumentException("databasePath is required", nameof(databasePath));
             _databasePath = databasePath;
+            _queries = new UserAnnotations.UserAnnotationQueries(databasePath);
         }
 
         /// <summary>The book's editions, newest first.</summary>
         public List<UserEdition> List(int bookId)
         {
-            using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT {Columns} FROM user_editions WHERE bookId = @b ORDER BY addedAt DESC, id DESC";
-            command.Parameters.AddWithValue("@b", bookId);
-            var rows = new List<UserEdition>();
-            using var reader = command.ExecuteReader();
-            while (reader.Read()) rows.Add(Read(reader));
-            return rows;
+            EnsureCreated();
+            return _queries.ReadEditions(bookId);
         }
 
         /// <summary>Adds an edition, or returns the existing row for the same book + kind + path/id.</summary>
@@ -65,18 +57,9 @@ namespace KitveiHakodesh.Core.UserEditions
             if (string.IsNullOrWhiteSpace(key))
                 throw new ArgumentException(kind == KindFile ? "filePath is required" : "hbId is required");
 
-            using var connection = Open();
-            using (var find = connection.CreateCommand())
-            {
-                find.CommandText = kind == KindFile
-                    ? $"SELECT {Columns} FROM user_editions WHERE bookId = @b AND kind = @k AND filePath = @v COLLATE NOCASE LIMIT 1"
-                    : $"SELECT {Columns} FROM user_editions WHERE bookId = @b AND kind = @k AND hbId = @v LIMIT 1";
-                find.Parameters.AddWithValue("@b", bookId);
-                find.Parameters.AddWithValue("@k", kind);
-                find.Parameters.AddWithValue("@v", key);
-                using var reader = find.ExecuteReader();
-                if (reader.Read()) return Read(reader);
-            }
+            EnsureCreated();
+            var existing = _queries.FindEdition(bookId, kind, byFile: kind == KindFile, key!);
+            if (existing != null) return existing;
 
             var row = new UserEdition
             {
@@ -87,71 +70,28 @@ namespace KitveiHakodesh.Core.UserEditions
                 Title = title ?? "",
                 AddedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
-            using var insert = connection.CreateCommand();
-            insert.CommandText = "INSERT INTO user_editions (bookId, kind, filePath, hbId, title, addedAt) VALUES (@b, @k, @f, @h, @t, @a); SELECT last_insert_rowid();";
-            insert.Parameters.AddWithValue("@b", bookId);
-            insert.Parameters.AddWithValue("@k", kind);
-            insert.Parameters.AddWithValue("@f", (object?)row.FilePath ?? DBNull.Value);
-            insert.Parameters.AddWithValue("@h", (object?)row.HbId ?? DBNull.Value);
-            insert.Parameters.AddWithValue("@t", row.Title);
-            insert.Parameters.AddWithValue("@a", row.AddedAt);
-            row.Id = Convert.ToInt64(insert.ExecuteScalar());
+            row.Id = _queries.InsertEdition(row);
             return row;
         }
 
         /// <summary>Removes one edition. Returns whether a row was there.</summary>
         public bool Remove(long id)
         {
-            using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM user_editions WHERE id = @id";
-            command.Parameters.AddWithValue("@id", id);
-            return command.ExecuteNonQuery() > 0;
+            EnsureCreated();
+            return _queries.DeleteEdition(id);
         }
 
-        /// <summary>Opens the user database, creating the table on first use (idempotent).</summary>
-        private SqliteConnection Open()
+        /// <summary>Creates the folder and the table on first use (idempotent).</summary>
+        private void EnsureCreated()
         {
-            if (!_created)
+            if (_created) return;
+            lock (_initLock)
             {
-                lock (_initLock)
-                {
-                    if (!_created)
-                    {
-                        Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
-                        using var setup = SqliteConnectionFactory.OpenUserData(_databasePath);
-                        using var command = setup.CreateCommand();
-                        command.CommandText = SchemaSql;
-                        command.ExecuteNonQuery();
-                        _created = true;
-                    }
-                }
+                if (_created) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
+                _queries.CreateEditionsSchema();
+                _created = true;
             }
-            return SqliteConnectionFactory.OpenUserData(_databasePath);
         }
-
-        private static UserEdition Read(SqliteDataReader r) => new()
-        {
-            Id = r.GetInt64(0),
-            BookId = r.GetInt32(1),
-            Kind = r.GetString(2),
-            FilePath = r.IsDBNull(3) ? null : r.GetString(3),
-            HbId = r.IsDBNull(4) ? null : r.GetString(4),
-            Title = r.IsDBNull(5) ? "" : r.GetString(5),
-            AddedAt = r.GetInt64(6),
-        };
-
-        internal const string SchemaSql = @"
-            CREATE TABLE IF NOT EXISTS user_editions (
-                id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                bookId   INTEGER NOT NULL,
-                kind     TEXT    NOT NULL,
-                filePath TEXT    NULL,
-                hbId     TEXT    NULL,
-                title    TEXT    NOT NULL,
-                addedAt  INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_user_editions_book ON user_editions (bookId);
-        ";
     }
 }

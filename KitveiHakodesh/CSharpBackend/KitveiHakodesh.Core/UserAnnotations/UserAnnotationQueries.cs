@@ -313,6 +313,77 @@ namespace KitveiHakodesh.Core.UserAnnotations
             transaction.Commit();
         }
 
+        // ── editions (UserEditionStore holds the rules) ──
+
+        public void CreateEditionsSchema()
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.EditionsSchema;
+            command.ExecuteNonQuery();
+        }
+
+        public List<UserEditions.UserEdition> ReadEditions(int bookId)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.EditionsOfBook;
+            command.Parameters.AddWithValue("@b", bookId);
+            var rows = new List<UserEditions.UserEdition>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) rows.Add(ReadEdition(reader));
+            return rows;
+        }
+
+        /// <summary>The edition of the book with this kind and file path (byFile) or HebrewBooks id; null when none.</summary>
+        public UserEditions.UserEdition? FindEdition(int bookId, string kind, bool byFile, string key)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = byFile ? S.EditionByFile : S.EditionByHebrewBooksId;
+            command.Parameters.AddWithValue("@b", bookId);
+            command.Parameters.AddWithValue("@k", kind);
+            command.Parameters.AddWithValue("@v", key);
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? ReadEdition(reader) : null;
+        }
+
+        /// <summary>Inserts the row; returns its new id.</summary>
+        public long InsertEdition(UserEditions.UserEdition row)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.InsertEdition;
+            command.Parameters.AddWithValue("@b", row.BookId);
+            command.Parameters.AddWithValue("@k", row.Kind);
+            command.Parameters.AddWithValue("@f", (object?)row.FilePath ?? DBNull.Value);
+            command.Parameters.AddWithValue("@h", (object?)row.HbId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@t", row.Title);
+            command.Parameters.AddWithValue("@a", row.AddedAt);
+            return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Deletes one edition; whether a row was there.</summary>
+        public bool DeleteEdition(long id)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.DeleteEdition;
+            command.Parameters.AddWithValue("@id", id);
+            return command.ExecuteNonQuery() > 0;
+        }
+
+        private static UserEditions.UserEdition ReadEdition(SqliteDataReader r) => new()
+        {
+            Id = r.GetInt64(0),
+            BookId = r.GetInt32(1),
+            Kind = r.GetString(2),
+            FilePath = r.IsDBNull(3) ? null : r.GetString(3),
+            HbId = r.IsDBNull(4) ? null : r.GetString(4),
+            Title = r.IsDBNull(5) ? "" : r.GetString(5),
+            AddedAt = r.GetInt64(6),
+        };
+
         private static void Bind(SqliteCommand command, string prefix, IReadOnlyList<long> ids)
         {
             for (int i = 0; i < ids.Count; i++) command.Parameters.AddWithValue("@" + prefix + i, ids[i]);
@@ -324,6 +395,134 @@ namespace KitveiHakodesh.Core.UserAnnotations
             command.Transaction = transaction;
             command.CommandText = S.LastInsertId;
             return command.ExecuteScalar() is long id ? id : 0L;
+        }
+    }
+
+    /// <summary>
+    /// SQL calls of a carry-over (see <see cref="UserAnnotationDbCarryOver"/>, which holds the
+    /// merge rules): the new library's user database open, the previous one attached as
+    /// <c>src</c>, ONE transaction. Rows come back as plain values; nothing is decided here.
+    /// Part of the user database's queries (statements in <see cref="UserAnnotationSqlStrings"/>).
+    /// </summary>
+    internal sealed class UserAnnotationCarryOverSession : IDisposable
+    {
+        private readonly SqliteConnection _connection;
+        private readonly SqliteTransaction _transaction;
+        private bool _committed;
+
+        public UserAnnotationCarryOverSession(string destinationPath, string sourcePath)
+        {
+            _connection = SqliteConnectionFactory.OpenUserData(destinationPath);
+            Exec(S.EditionsSchema);
+            using (var attach = _connection.CreateCommand())
+            {
+                attach.CommandText = S.AttachSource;
+                attach.Parameters.AddWithValue("@path", sourcePath);
+                attach.ExecuteNonQuery();
+            }
+            SourceTableNames = ReadSourceTableNames();
+            _transaction = _connection.BeginTransaction();
+        }
+
+        /// <summary>The tables the previous file has.</summary>
+        public HashSet<string> SourceTableNames { get; }
+
+        public List<object?[]> SourceHighlights() => ReadAll(S.SourceHighlights);
+        public List<object?[]> SourceNotes() => ReadAll(S.SourceNotes);
+        public List<object?[]> SourceBookmarks() => ReadAll(S.SourceBookmarks);
+        public List<object?[]> SourceEditions() => ReadAll(S.SourceEditions);
+
+        public bool HighlightExists(long book, long line, object? start, object? end) =>
+            Exists(S.HighlightExistsAt, ("@b", book), ("@l", line), ("@s", start), ("@e", end));
+
+        public void InsertHighlight(long book, long line, object?[] row) =>
+            Run(S.CarryHighlight, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@c", row[4]), ("@t", row[5]));
+
+        public bool NoteExists(long book, long line, object?[] row) =>
+            Exists(S.NoteExistsAt, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@n", row[4]));
+
+        public void InsertNote(long book, long line, object?[] row) =>
+            Run(S.CarryNote, ("@b", book), ("@l", line), ("@s", row[2]), ("@e", row[3]), ("@n", row[4]), ("@q", row[5]), ("@c", row[6]), ("@u", row[7]));
+
+        public bool BookmarkExists(string owner, object? bookmarkId) =>
+            Exists(S.BookmarkExistsAt, ("@o", owner), ("@k", bookmarkId));
+
+        public void InsertBookmark(string owner, object? lineId, object?[] row) =>
+            Run(S.CarryBookmark, ("@o", owner), ("@k", row[1]), ("@l", lineId), ("@i", row[3]), ("@lo", row[4]), ("@sc", row[5]),
+                ("@la", row[6]), ("@tp", row[7]), ("@sn", row[8]), ("@pt", row[9]));
+
+        public bool EditionExists(long book, object?[] row) =>
+            Exists(S.EditionExistsAt, ("@b", book), ("@k", row[1]), ("@f", row[2]), ("@h", row[3]));
+
+        public void InsertEdition(long book, object?[] row) =>
+            Run(S.CarryEdition, ("@b", book), ("@k", row[1]), ("@f", row[2]), ("@h", row[3]), ("@t", row[4]), ("@a", row[5]));
+
+        public void Commit()
+        {
+            _transaction.Commit();
+            _committed = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_committed) _transaction.Rollback();
+            _transaction.Dispose();
+            Exec(S.DetachSource);
+            _connection.Dispose();
+        }
+
+        private HashSet<string> ReadSourceTableNames()
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = S.SourceTables;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) set.Add(r.GetString(0));
+            return set;
+        }
+
+        private List<object?[]> ReadAll(string sql)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.Transaction = _transaction;
+            cmd.CommandText = sql;
+            var rows = new List<object?[]>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var row = new object?[r.FieldCount];
+                for (int i = 0; i < row.Length; i++) row[i] = r.IsDBNull(i) ? null : r.GetValue(i);
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        private bool Exists(string sql, params (string Name, object? Value)[] ps)
+        {
+            using var cmd = Prepare(sql, ps);
+            return cmd.ExecuteScalar() is not null;
+        }
+
+        private void Run(string sql, params (string Name, object? Value)[] ps)
+        {
+            using var cmd = Prepare(sql, ps);
+            cmd.ExecuteNonQuery();
+        }
+
+        private SqliteCommand Prepare(string sql, (string Name, object? Value)[] ps)
+        {
+            var cmd = _connection.CreateCommand();
+            cmd.Transaction = _transaction;
+            cmd.CommandText = sql;
+            foreach (var (name, value) in ps) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            return cmd;
+        }
+
+        private void Exec(string sql)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
         }
     }
 }
