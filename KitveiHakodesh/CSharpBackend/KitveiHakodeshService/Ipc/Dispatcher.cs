@@ -952,18 +952,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new LineIdsByRangeResult { Ids = seforim.Queries.GetLineIds(a.BookId, a.FromIndex, a.ToIndex) }));
                 }
 
-                case "findLineByPageMarker":
-                {
-                    var a = MsgPack.De<LineByPageMarkerArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.Queries.FindLineByPageMarker(a.BookId, a.Overlay, a.Values, a.FromIndex, a.ToIndex) }));
-                }
-
-                case "findLineByHeRefSuffix":
-                {
-                    var a = MsgPack.De<LineByHeRefSuffixArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new FoundLineIndexResult { LineIndex = seforim.Queries.FindLineByHeRefSuffix(a.BookId, a.Suffix) }));
-                }
-
                 case "getLineCharCounts":
                 {
                     var a = MsgPack.De<LineCharCountsArgs>(req.Args);
@@ -989,22 +977,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.Queries.GetAllTocEntries(a.BookId))));
                 }
 
-                case "getAltTocStructures":
-                {
-                    var a = MsgPack.De<TocByBookArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new AltTocStructuresResult { Rows = seforim.Queries.GetAltTocStructures(a.BookId) }));
-                }
-
                 case "getAltTocForBook":
                 {
                     var a = MsgPack.De<TocByBookArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.Queries.GetAltTocForBook(a.BookId))));
-                }
-
-                case "getAllAltTocEntries":
-                {
-                    var a = MsgPack.De<TocByStructureArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(TocEntriesResult.From(seforim.Queries.GetAllAltTocEntries(a.StructureId))));
                 }
 
                 case "getTocEntryByTextPrefix":
@@ -1216,6 +1192,16 @@ public sealed class Dispatcher(
                 }
 
                 // Library books by name (daily-learning cycles): per group, the first found; 0 = none.
+                // Daily-learning cards: each card's book and place, all cards in one call (Core).
+                case "resolveDailyLearning":
+                {
+                    var a = MsgPack.De<DailyLearningTargetsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new DailyLearningPlacesResult
+                    {
+                        Places = global::KitveiHakodesh.Core.SeforimDb.SeforimDbDailyLearningTargets.Resolve(seforim.Queries, a.Targets ?? []),
+                    }));
+                }
+
                 case "findBooksByName":
                 {
                     var a = MsgPack.De<FindBooksByNameArgs>(req.Args);

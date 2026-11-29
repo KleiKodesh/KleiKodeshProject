@@ -662,6 +662,20 @@ public sealed class BiographiesDetailsResult
     public global::KitveiHakodesh.Core.Biographies.BiographyDetails? Details { get; set; }
 }
 
+// ── Daily learning ──────────────────────────────────────────────
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class DailyLearningTargetsArgs
+{
+    public List<global::KitveiHakodesh.Core.SeforimDb.DailyLearningTarget>? Targets { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class DailyLearningPlacesResult
+{
+    public List<global::KitveiHakodesh.Core.SeforimDb.DailyLearningPlace> Places { get; set; } = new();
+}
+
 // ── Dictionary (Dictionary.db) ──────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

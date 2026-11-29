@@ -4,7 +4,7 @@ import { useNow } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { dbReady } from '@/webview-host/seforimDb'
 import { computeHomeDailyLearningItems } from './homeDailyLearningItems'
-import { findHomeDailyLearningBookIds, resolveHomeDailyLearningTarget, type HomeDailyLearningResolvedTarget } from './homeDailyLearningResolver'
+import { resolveHomeDailyLearningTarget, resolveHomeDailyLearningTargets, type HomeDailyLearningResolvedTarget } from './homeDailyLearningResolver'
 import type { HomeDailyLearningItem } from './homeDailyLearningTypes'
 import type { HomeSuggestionCard } from './homeSuggestionCard'
 import { bookResumePath } from './homeResumePath'
@@ -97,21 +97,12 @@ function loadTodayItems(dateKey: string): Promise<DailyLearningItemWithTarget[]>
   const epoch = libraryEpoch
   const promise = (async () => {
     const items = await computeHomeDailyLearningItems(new Date())
-    // Every cycle's book in ONE lookup; null = it failed, so every item is 'failed' (retried on open).
-    const bookIds = await findHomeDailyLearningBookIds(items.map((item) => item.target)).catch(() => null)
-    // Then the TOC walks, all cycles in parallel: each one is a few service round-trips.
-    const withTargets: DailyLearningItemWithTarget[] = await Promise.all(
-      items.map(async (item, index) => {
-        const bookId = bookIds?.[index]
-        const resolved: DailyLearningItemWithTarget['resolved'] =
-          bookIds === null
-            ? 'failed'
-            : !bookId
-              ? null
-              : await resolveHomeDailyLearningTarget(item.target, bookId).catch(() => 'failed' as const)
-        return { ...item, resolved }
-      }),
-    )
+    // Every cycle's book and place in ONE call; a failure marks every item 'failed' (retried on open).
+    const places = await resolveHomeDailyLearningTargets(items.map((item) => item.target)).catch(() => null)
+    const withTargets: DailyLearningItemWithTarget[] = items.map((item, index) => ({
+      ...item,
+      resolved: places === null ? 'failed' : (places[index] ?? null),
+    }))
     // Cleared meanwhile (library went away): don't put the old library's ids back. A failed
     // lookup isn't "not in the library": leave today uncached so the next visit asks again.
     const anyFailed = withTargets.some((item) => item.resolved === 'failed')

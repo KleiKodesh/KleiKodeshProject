@@ -79,16 +79,6 @@ public sealed class LinesSubstringSearchResult
     public int[] Counts { get; set; } = Array.Empty<int>();
 }
 
-/// <summary>A page marker to find in one book's text: overlay name (e.g. "Vilna Pages") and accepted values, in [FromIndex, ToIndex].</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineByPageMarkerArgs { public int BookId { get; set; } public string Overlay { get; set; } = ""; public List<string> Values { get; set; } = new(); public int FromIndex { get; set; } public int ToIndex { get; set; } = int.MaxValue; }
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineByHeRefSuffixArgs { public int BookId { get; set; } public string Suffix { get; set; } = ""; }
-
-/// <summary>The found lineIndex, -1 when none.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class FoundLineIndexResult { public int LineIndex { get; set; } = -1; }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineIdsByRangeArgs { public int BookId { get; set; } public int FromIndex { get; set; } public int ToIndex { get; set; } }
@@ -126,8 +116,6 @@ public sealed class LineDecorationsArgs { public List<int> AnchorLineIds { get; 
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class TocByBookArgs { public int BookId { get; set; } }
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class TocByStructureArgs { public int StructureId { get; set; } }
 
 /// <summary>
 /// A TOC as columns, not one keyed record per entry: entry i is the i-th value of every
@@ -187,8 +175,6 @@ public sealed class TocEntriesResult
     }
 }
 
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class AltTocStructuresResult { public List<AltTocStructureRow> Rows { get; set; } = new(); }
 
 /// <summary><c>getAltTocForBook</c>: Structures[i]'s entries are Entries[i] (columnar, as getAllAltTocEntries).</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

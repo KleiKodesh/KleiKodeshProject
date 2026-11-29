@@ -36,7 +36,9 @@ Folders get **half** the dynamic tile budget (rounded down) or `MAX_FOLDER_CARDS
 
 **homeDailyLearningTargets.ts** — pure: for each daily-learning cycle, which book (title + library section) and which TOC path to open (daf, perek, klal/seif, gate/chapter).
 
-**homeDailyLearningBookMatch.ts** — pure: spelling-folded title match that prefers the base text over its commentaries, and the TOC path walk.
+**homeDailyLearningResolver.ts** — every card's book and place in one service call (`resolveDailyLearning`; Core `SeforimDbDailyLearningTargets`: spelling-folded title match preferring the base text, the TOC path walk, alt TOCs, line anchors).
+
+**homeDailyLearningBookMatch.ts** — `normalizeHeadingText`, for wording the cards.
 
 **useNextZman.ts** / **NextZmanPopup.vue** — nearest-zman computation and the all-times list (date-bar popup and the zmanim widget).
 

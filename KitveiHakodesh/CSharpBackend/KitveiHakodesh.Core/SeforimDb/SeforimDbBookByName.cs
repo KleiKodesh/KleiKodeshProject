@@ -175,10 +175,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         private static readonly Regex NonWord = new("[^א-תa-zA-Z0-9]+", RegexOptions.CultureInvariant);
 
         /// <summary>No niqqud or geresh, maqaf as a space, single spaces.</summary>
-        private static string NormalizeHeading(string text) =>
+        internal static string NormalizeHeading(string text) =>
             Spaces.Replace(Geresh.Replace(Niqqud.Replace(text.Replace('־', ' '), ""), ""), " ").Trim();
 
-        private static string FoldTitle(string text)
+        internal static string FoldTitle(string text)
         {
             var words = NonWord.Replace(NormalizeHeading(text), " ").Trim().Split(' ');
             var sb = new StringBuilder(text.Length);
