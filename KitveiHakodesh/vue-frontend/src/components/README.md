@@ -26,6 +26,4 @@ Shared reusable components used across multiple features. Only add a component h
 
 **MessageBanner.vue** — THE inline message strip (Fluent 2 MessageBar): `severity` error / warning / info / success, `message`, optional `details`, `dismissible` (default true), emits `dismiss`. Every user-facing error / warning / info / success banner inside a page or dialog must use it — no ad-hoc coloured `<span>` / `<p>` strips. The full visual spec is the comment block at the top of the file. Transient corner messages stay `ToastBanner.vue` / `useToast`; the app-wide service-down strip stays `ServiceUnavailableBanner.vue`.
 
-**IconEverythingSearch.vue** — custom SVG icon for the everything-search feature.
-
 **sideBar/IconReaderSideBar.vue** — the readers' side bar toggle icon (PDF view, book view, FastDocView toolbars); `filled` while the panel is open.
