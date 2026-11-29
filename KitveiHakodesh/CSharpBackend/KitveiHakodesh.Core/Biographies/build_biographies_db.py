@@ -8,7 +8,7 @@ https://github.com/abaye123/toldot-gedolei-yisrael (mirrored at
 Otzaria/toldot-gedolei-yisrael), format `biographies-app` version 1.
 
 The database is made to be small and queried page by page: every value that
-repeats across entries (eras, places, roles, relations, person names,
+repeats across entries (eras, places, relations, person names,
 generations, honorifics, "mentioned in" texts, credits) is stored once in a
 lookup table and referenced by id. Text is never split or rewritten.
 
@@ -16,7 +16,6 @@ Format `biographies-db`, version 1 (in `meta`).
 
 Lookup tables, each (id INTEGER PRIMARY KEY, name TEXT), every value once:
     place       born / died place, burial place, region
-    role        roles
     relation    family relation ("אביו", "בנו"...)
     person      names of teachers, students and family
     generation  generation labels
@@ -39,18 +38,19 @@ Tables:
                           then by year); key the entry's stable id; era,
                           honorific, generation, *_place, buried and mention
                           are ids into their tables
-    alias(entry, name)    other names an entry is known by
-    entry_region(entry, place)
-    entry_role(entry, role)
-    link(entry, kind, person, relation, ref)
+    alias(entry, seq, name)               other names an entry is known by
+    entry_region(entry, seq, place)
+    entry_role(entry, seq, role)          roles as text (they rarely repeat)
+    link(entry, seq, kind, person, relation, ref)
                           kind 0 teacher, 1 student, 2 family; ref is the
                           linked entry's id when it has one
-    work(entry, title, description)
-    source(entry, credit, title, url)
+    work(entry, seq, title, description)
+    source(entry, seq, credit, title, url)
                           url in readable form (percent-escapes decoded, as
                           a browser shows it); the same address
 
-List tables keep each entry's order by rowid (ORDER BY rowid).
+List tables are keyed (entry, seq), so an entry's rows sit together on disk
+and need no separate index; seq keeps the entry's order.
 
 Licensing: the biographies are AGPL-3.0 with an attribution term (NOTICE):
 abaye must be credited visibly to users. The collection is non-commercial
@@ -72,7 +72,7 @@ BUNDLE_FORMAT = "biographies-app"
 BUNDLE_VERSION = 1
 ATTRIBUTION = 'הביוגרפיות נערכו ע"י abaye'
 
-LOOKUPS = ("place", "role", "relation", "person", "generation", "honorific", "mention")
+LOOKUPS = ("place", "relation", "person", "generation", "honorific", "mention")
 
 SCHEMA = "".join(
     f"CREATE TABLE {t} (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\n" for t in LOOKUPS
@@ -92,18 +92,18 @@ CREATE TABLE entry (
     buried INTEGER, mention INTEGER, summary TEXT, remember TEXT
 );
 CREATE INDEX entry_era ON entry(era);
-CREATE TABLE alias (entry INTEGER NOT NULL, name TEXT NOT NULL);
-CREATE INDEX alias_entry ON alias(entry);
-CREATE TABLE entry_region (entry INTEGER NOT NULL, place INTEGER NOT NULL);
-CREATE INDEX entry_region_entry ON entry_region(entry);
-CREATE TABLE entry_role (entry INTEGER NOT NULL, role INTEGER NOT NULL);
-CREATE INDEX entry_role_entry ON entry_role(entry);
-CREATE TABLE link (entry INTEGER NOT NULL, kind INTEGER NOT NULL, person INTEGER NOT NULL, relation INTEGER, ref INTEGER);
-CREATE INDEX link_entry ON link(entry);
-CREATE TABLE work (entry INTEGER NOT NULL, title TEXT NOT NULL, description TEXT);
-CREATE INDEX work_entry ON work(entry);
-CREATE TABLE source (entry INTEGER NOT NULL, credit INTEGER NOT NULL, title TEXT, url TEXT NOT NULL);
-CREATE INDEX source_entry ON source(entry);
+CREATE TABLE alias (entry INTEGER NOT NULL, seq INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
+CREATE TABLE entry_region (entry INTEGER NOT NULL, seq INTEGER NOT NULL, place INTEGER NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
+CREATE TABLE entry_role (entry INTEGER NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
+CREATE TABLE link (
+    entry INTEGER NOT NULL, seq INTEGER NOT NULL, kind INTEGER NOT NULL, person INTEGER NOT NULL,
+    relation INTEGER, ref INTEGER, PRIMARY KEY (entry, seq)
+) WITHOUT ROWID;
+CREATE TABLE work (entry INTEGER NOT NULL, seq INTEGER NOT NULL, title TEXT NOT NULL, description TEXT, PRIMARY KEY (entry, seq)) WITHOUT ROWID;
+CREATE TABLE source (
+    entry INTEGER NOT NULL, seq INTEGER NOT NULL, credit INTEGER NOT NULL, title TEXT, url TEXT NOT NULL,
+    PRIMARY KEY (entry, seq)
+) WITHOUT ROWID;
 """
 
 LINK_KINDS = (("teachers", 0), ("students", 1), ("family", 2))
@@ -176,17 +176,20 @@ def fill(db, bundle):
             lookup("place", e.get("buried")), lookup("mention", e.get("mentioned_in")),
             e.get("summary"), e.get("remember"),
         ))
-        rows["alias"] += [(i, a) for a in e.get("known_as", [])]
-        rows["entry_region"] += [(i, lookup("place", r)) for r in e.get("region", [])]
-        rows["entry_role"] += [(i, lookup("role", r)) for r in e.get("roles", [])]
-        for field, kind in LINK_KINDS:
-            rows["link"] += [
-                (i, kind, lookup("person", p["name"]), lookup("relation", p.get("relation")),
-                 entry_ids.get(p.get("ref")))
-                for p in e.get(field, [])
-            ]
-        rows["work"] += [(i, w["title"], w.get("description")) for w in e.get("works", [])]
-        rows["source"] += [(i, credit_ids[s["credit"]], s.get("title"), unquote(s["url"])) for s in e.get("sources", [])]
+        rows["alias"] += [(i, n, a) for n, a in enumerate(e.get("known_as", []), 1)]
+        rows["entry_region"] += [(i, n, lookup("place", r)) for n, r in enumerate(e.get("region", []), 1)]
+        rows["entry_role"] += [(i, n, r) for n, r in enumerate(e.get("roles", []), 1)]
+        people = [(kind, p) for field, kind in LINK_KINDS for p in e.get(field, [])]
+        rows["link"] += [
+            (i, n, kind, lookup("person", p["name"]), lookup("relation", p.get("relation")),
+             entry_ids.get(p.get("ref")))
+            for n, (kind, p) in enumerate(people, 1)
+        ]
+        rows["work"] += [(i, n, w["title"], w.get("description")) for n, w in enumerate(e.get("works", []), 1)]
+        rows["source"] += [
+            (i, n, credit_ids[s["credit"]], s.get("title"), unquote(s["url"]))
+            for n, s in enumerate(e.get("sources", []), 1)
+        ]
 
     lookup.write(db)
     for table, values in rows.items():
