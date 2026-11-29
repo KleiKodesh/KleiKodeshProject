@@ -8,7 +8,7 @@ import type { Tab, TabRoute } from './tabStore'
  * This is the shared record behind two of the app's three tab collections:
  *
  *   tabs        live windows onto a location   (tabStore.tabs, per window)
- *   recents     locations visited, persisted   (recentLocations, LRU-evicted)
+ *   recents     locations visited, persisted   (recentLocations: address bar dropdown + home page cards)
  *   history     locations visited in ONE tab   (navHistory, in memory, dies with the tab)
  *
  * The browser parallel is deliberate: `tabs` are tabs, `recents` is History plus
@@ -61,6 +61,8 @@ export interface NavLocation {
   searchQuery?: string
   /** A /web-view location's address. */
   webUrl?: string
+  /** /book-view: the book's catalog categories (root first) - the home card's path. */
+  categoryPath?: string[]
 
   /** Where in it the reader was. Absent when never captured. */
   position?: LocationPosition
@@ -93,11 +95,20 @@ export function locationKey(loc: NavLocation | Tab): string {
  * is a curated list of documents worth returning to, and a row for הגדרות or a
  * blank search form is noise that would push real documents out under the LRU cap.
  */
-export function isRecentsWorthy(tab: Pick<Tab, 'route' | 'searchQuery'>): boolean {
+export function isRecentsWorthy(
+  tab: Pick<Tab, 'route' | 'searchQuery' | 'bookId' | 'webUrl' | 'localFilePath' | 'localFileHbBookId' | 'localFileName'>,
+): boolean {
   if (tab.route === '/') return false
   if (tab.route === '/search' && !tab.searchQuery?.trim()) return false
+  // A document page with nothing saying WHICH document (a placeholder tab opened before
+  // its download starts) cannot be returned to.
+  if (tab.route === '/book-view' && tab.bookId === undefined) return false
+  if (tab.route === '/web-view' && !tab.webUrl) return false
+  if (FILE_ROUTES.has(tab.route) && !tab.localFilePath && !tab.localFileHbBookId && !tab.localFileName) return false
   return !NON_DOCUMENT_ROUTES.has(tab.route)
 }
+
+const FILE_ROUTES = new Set<TabRoute>(['/pdf-view', '/html-view', '/fast-doc-view'])
 
 /**
  * Whether a location belongs in a tab's BACK/FORWARD HISTORY — which is very nearly

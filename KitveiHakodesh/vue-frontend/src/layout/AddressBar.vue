@@ -454,7 +454,7 @@ function onSelectHebrewBook(book: HebrewBook, openInNewTab = false) {
   const tabId = openInNewTab
     ? pane.openTab({ route: '/pdf-view', title: book.title }).id
     : pane.activeTabId.value
-  localFileStore.startHbDownload(book.title, tabId)
+  localFileStore.startHbDownload(book.title, tabId, String(book.id))
   triggerHbDownload(
     String(book.id),
     book.title,

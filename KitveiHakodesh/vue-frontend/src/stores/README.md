@@ -30,12 +30,12 @@ Initialization order matters: `workspaceStore` must init before `tabStore`. See 
 | | browser equivalent | scope | lifetime | eviction |
 |---|---|---|---|---|
 | `tabStore.tabs` | open tabs | window | until closed | closed → removed |
-| `recentLocations` | History + Recently-closed | app-wide, persisted | outlives the tab | LRU, deduped per document |
+| `recentLocations` | History + Recently-closed (address bar dropdown + home page cards) | per workspace, persisted | outlives the tab | popularity + pins, deduped per document |
 | `navHistory` | Back/Forward stack | ONE tab | dies with the tab | in memory only |
 
 **navLocation.ts** — the shared record. A `NavLocation` is SELF-DESCRIBING: it carries its own `position`, so it does not depend on any live tab. That is what decouples recents from tabs. Also owns `locationKey` (document identity, for dedupe) and `isRecordableLocation` (home, the singletons and an empty search page are not places worth remembering — navigating onto one records nothing, so pressing Home does not bury the book you were reading).
 
-**recentLocations.ts** — the `app-recent-tabs` slice: locations visited, persisted per workspace, LRU-capped at `RECENT_LOCATIONS_MAX` (50) and deduped per document so revisiting a book bumps its row rather than stacking duplicates. Selecting one navigates the current tab; removing one closes nothing.
+**recentLocations.ts** — the `app-recent-tabs` slice: locations visited, persisted per workspace, capped at `RECENT_LOCATIONS_MAX` (50) by popularity (pins stay) and deduped per document so revisiting a book bumps its row rather than stacking duplicates. Selecting one navigates the current tab; removing one closes nothing.
 
 **navHistory.ts** — per-tab Back/Forward, in memory. A list plus a cursor rather than two stacks, because navigating from anywhere other than the end must TRUNCATE the forward branch — the rule that makes back-then-navigate behave as people expect. Besides `stepHistory` (±1), it exposes `jumpHistory` (cursor straight to an index), and `historyEntries` / `historyCursor` for the title bar's hold-to-show history dropdown; jumps go through `tabStore.goHistoryToIndex`, which shares the move logic with `goHistory` so neither records a new frame.
 
@@ -65,7 +65,7 @@ To add one: put a default in `DEFAULTS`, declare a `ref`, call `loadSetting(KEYS
 
 **hebrewBooksHistoryStore** — owns the `app-hb-history` IDB database. Tracks which HebrewBooks PDFs the user has downloaded, LRU-capped at 25 entries. All history reads and writes go through here — do not import from `persistence.ts` for this database anywhere else.
 
-**recentlyOpenedStore** — owns the `app-recently-opened` IDB database. Tracks the documents opened across /book-view, /pdf-view, /html-view, and /fast-doc-view, ranked by **popularity, not recency**: a re-open adds a visit's points rather than bumping to the front, so a document opened daily outranks one glanced at an hour ago. Scoring lives in **popularityScore** and is shared with `frequentFoldersStore`. Entries saved before the change carry no score and are migrated on read (seeded with one visit dated to their last access, so an existing list keeps its familiar order and diverges from there). Loaded lazily on first access (no boot-time cost). All recently opened reads and writes go through here.
+**recentLocations** — the `app-recent-tabs` IDB slice, per workspace: ONE list behind the address bar dropdown (newest first) and the home page document cards (pinned first, then by **popularity** - a visit adds points that decay; scoring in **popularityScore**, shared with `frequentFoldersStore`). Library switch prunes book and search entries; files, HebrewBooks and sites stay. Held live as `tabStore.recentLocations`.
 
 **popularityScore** — the ranking model behind both dynamic home-tile groups: time-decayed frequency (a visit adds a point, points halve every 14 days), decayed lazily on read rather than by any sweep. Also owns the two rules that stop a full list freezing against newcomers — pins may not fill every slot, and the entry just visited is never evicted. Pure functions, no state, no IDB.
 

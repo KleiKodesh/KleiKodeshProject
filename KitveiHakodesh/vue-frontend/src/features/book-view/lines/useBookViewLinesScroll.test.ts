@@ -15,10 +15,6 @@ vi.mock('@/webview-host/bridge', () => ({
 vi.mock('@/webview-host/seforimApi', () => ({
   getWordLinkTargetsForBook: vi.fn(async () => null),
 }))
-vi.mock('@/stores/recentlyOpenedStore', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/stores/recentlyOpenedStore')>()
-  return { ...original, useRecentlyOpenedStore: () => ({ trackNavigation: vi.fn() }) }
-})
 
 const idb = vi.hoisted(() => ({ tabPuts: [] as string[], lastReadPuts: [] as string[] }))
 vi.mock('@/utils/persistence', async (importOriginal) => {

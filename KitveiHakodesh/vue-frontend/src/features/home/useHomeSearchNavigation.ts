@@ -10,8 +10,7 @@ import { getHbPdfUrl, type HebrewBook } from '@/features/hebrewbooks/hebrewBooks
 import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
-import type { RecentlyOpenedEntry } from '@/stores/recentlyOpenedStore'
-import { locationKey } from '@/stores/navLocation'
+import type { RecentLocation } from '@/stores/recentLocations'
 
 /**
  * Turns a selection in the home search dropdown (or a recently-opened tile) into
@@ -57,7 +56,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
     const tabId = openInNewTab
       ? paneNavigation.openTab({ route: '/pdf-view', title: book.title }).id
       : paneNavigation.activeTabId
-    localFileStore.startHbDownload(book.title, tabId)
+    localFileStore.startHbDownload(book.title, tabId, String(book.id))
     triggerHbDownload(
       String(book.id),
       book.title,
@@ -131,18 +130,15 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
     })
   }
 
-  function openRecentEntry(entry: RecentlyOpenedEntry, openInNewTab = false) {
+  function openRecentEntry(entry: RecentLocation, openInNewTab = false) {
     if (entry.route === '/web-view' && entry.webUrl) {
       paneNavigation.openOrUpdateActiveTab({ route: '/web-view', title: entry.title, webUrl: entry.webUrl }, openInNewTab)
       return
     }
     if (entry.route === '/book-view' && entry.bookId !== undefined) {
-      // Resume where the reader stopped: the recents location for this book carries
-      // the saved position (the home card shows its breadcrumb), exactly as the
-      // address bar's recents rows apply it.
-      const bookKey = `book:${entry.bookId}`
-      const location = tabStore.recentLocations.find((l) => locationKey(l) === bookKey)
-      const resumePatch = location ? tabStore.locationPatch(location.id) : undefined
+      // Resume where the reader stopped: the entry carries the saved position,
+      // exactly as the address bar's rows apply it.
+      const resumePatch = tabStore.locationPatch(entry.id)
       paneNavigation.openOrUpdateActiveTab(
         resumePatch ?? { route: '/book-view', title: entry.title, bookId: entry.bookId },
         openInNewTab,

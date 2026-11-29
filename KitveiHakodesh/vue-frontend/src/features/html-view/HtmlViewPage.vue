@@ -14,7 +14,6 @@ import { TAB_SWIPE_EVENT, createWheelSwipeHandler, type TabSwipeGestureEventDeta
 import { useSwipe } from '@vueuse/core'
 import { shallowRef } from 'vue'
 import { useOtzariaAddinBridge } from './useOtzariaAddinBridge'
-import { useRecentlyOpenedStore } from '@/stores/recentlyOpenedStore'
 import { useIframeScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import MessageBanner from '@/components/MessageBanner.vue'
 
@@ -113,26 +112,10 @@ function onIframeLoad() {
 
 function applyPageTitle(pageTitle: string) {
   tabStore.updateTab(tabId, { title: pageTitle })
-  // Patch the recently opened entry for this file so the home page dropdown and
-  // native chrome dropdown show the page title rather than the file name.
-  // trackNavigation performs an in-place LRU bump keyed on localFilePath, so calling
-  // it again with the corrected title replaces the existing entry without adding a duplicate.
+  // The recents entry (address bar dropdown + home page cards) shows the page title
+  // rather than the file name. A widget's stand-in tab is not something the user opened.
   const tab = paneNavigation.activeTab
-  const filePath = tab.localFilePath
-  // A widget's stand-in tab is not something the user opened as a document.
-  if (filePath && !tabId.startsWith('widget:')) {
-    const recentlyOpenedStore = useRecentlyOpenedStore()
-    recentlyOpenedStore.trackNavigation(
-      '/html-view',
-      pageTitle,
-      undefined,
-      filePath,
-      undefined,
-      undefined,
-      tab.localFileName,
-      !!(tab as any).isOtzariaAddin,
-    )
-  }
+  if (tab.localFilePath && !tabId.startsWith('widget:')) tabStore.renameLocation(tab, pageTitle)
 }
 
 // contentDocument is null (or throws, depending on the engine) for a cross-origin frame.

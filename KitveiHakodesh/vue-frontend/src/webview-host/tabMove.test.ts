@@ -16,10 +16,6 @@ vi.mock('@/webview-host/bridge', () => ({
   setHbLocalFolderInRegistry: vi.fn(async () => undefined),
 }))
 vi.mock('@/webview-host/seforimApi', () => ({ getWordLinkTargetsForBook: vi.fn(async () => null) }))
-vi.mock('@/stores/recentlyOpenedStore', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/stores/recentlyOpenedStore')>()
-  return { ...original, useRecentlyOpenedStore: () => ({ trackNavigation: vi.fn() }) }
-})
 const restoreTab = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('@/stores/localFileStore', () => ({ useLocalFileStore: () => ({ restoreTab }) }))
 const pins = vi.hoisted(() => new Map<string, string>())

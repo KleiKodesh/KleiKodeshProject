@@ -79,17 +79,16 @@ async function dropRemainingAppDatabases(): Promise<void> {
 /**
  * Drop every local database, then every localStorage key.
  *
- * The named databases are listed explicitly and the two store-owned ones are reached
- * by dynamic import, rather than read from a registry. That is deliberate:
- * `recentlyOpenedStore` is lazy-loaded, so a registry populated at module load would
- * silently MISS its database whenever the user never opened the recent list.
+ * The named databases are listed explicitly and the store-owned one is reached
+ * by dynamic import, rather than read from a registry. That is deliberate: a
+ * lazy-loaded store's registry entry would be MISSING whenever the store never loaded.
  *
  * The explicit list cannot cover everything, though — `useOtzariaAddinBridge` creates
  * one `app-addin-storage-<addinId>` database per addin, with names only known at
  * runtime. Those are swept afterwards by enumeration, which also catches any future
  * `app-` database whose author forgets to add it here.
  */
-// Databases the storage driver owns (the two store-owned ones are dropped by their stores).
+// Databases the storage driver owns (the store-owned one is dropped by its store).
 const DRIVER_OWNED_DATABASES = [
   'app-tabs',
   'app-recent-tabs',
@@ -98,14 +97,15 @@ const DRIVER_OWNED_DATABASES = [
   'app-dict-cache',
   'app-frequent-folders',
   'app-user-space',
+  // Legacy: the home page cards' own list, before it merged into app-recent-tabs.
+  'app-recently-opened',
 ]
 
 async function clearAllLocalStorage(): Promise<void> {
-  // These two stores own their own IDB handles, and a handle must be closed before
+  // This store owns its own IDB handle, and a handle must be closed before
   // deleteDatabase or it stalls on onblocked. Imported lazily so a reset never
   // forces the lazy-loaded store to initialise earlier than it otherwise would.
   const { dropHbHistoryDb } = await import('@/stores/hebrewBooksHistoryStore')
-  const { dropRecentlyOpenedDb } = await import('@/stores/recentlyOpenedStore')
   // Driver-owned database, but its store keeps an in-memory list that would be
   // written back out after the drop if it were not cleared too.
   const { resetFrequentFoldersCache } = await import('@/stores/frequentFoldersStore')
@@ -117,7 +117,6 @@ async function clearAllLocalStorage(): Promise<void> {
   await Promise.all([
     ...DRIVER_OWNED_DATABASES.map((name) => dropDatabase(name)),
     dropHbHistoryDb(),
-    dropRecentlyOpenedDb(),
   ])
   await dropRemainingAppDatabases()
   // MUST come last. These two clear the __pendingReset flag, so clearing it before

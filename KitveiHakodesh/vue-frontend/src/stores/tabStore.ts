@@ -18,7 +18,14 @@ import {
 import { getLastReadPos, setLastReadPos } from './bookLastRead'
 import { useLocalFileStore } from './localFileStore'
 import { clearSettingsViewState } from '@/features/settings/settingsViewMemory'
-import { loadRecentLocations, saveRecentLocations, recordVisit } from './recentLocations'
+import {
+  loadRecentLocations,
+  saveRecentLocations,
+  recordVisit,
+  togglePin,
+  isLibraryDependent,
+  type RecentLocation,
+} from './recentLocations'
 import {
   isHistoryWorthy,
   isRecentsWorthy,
@@ -46,11 +53,9 @@ import {
   hasNativeChromeTabs,
   isVstoEnvironment,
 } from '@/webview-host/bridge'
-import { useRecentlyOpenedStore, TRACKABLE_ROUTES } from './recentlyOpenedStore'
 import { useFrequentFoldersStore } from '@/stores/frequentFoldersStore'
 import { parentFolder } from '@/utils/filePath'
 import { isWindowFullscreen } from '@/utils/isWindowFullscreen'
-import type { RecentlyOpenedRoute } from './recentlyOpenedStore'
 import {
   dropUncheckedCommentaryForTab,
   pruneUncheckedCommentary,
@@ -473,7 +478,7 @@ export const useTabStore = defineStore('tabs', () => {
   // self-describing location (navLocation.ts), not a tab snapshot. Selecting one
   // navigates the current tab; removing one touches no tab. Per-tab Back/Forward
   // lives separately again in navHistory.ts.
-  const recentLocations = ref<NavLocation[]>([])
+  const recentLocations = ref<RecentLocation[]>([])
   let recentStampTick = 0
 
   function nextRecentStamp(): number {
@@ -693,9 +698,10 @@ export const useTabStore = defineStore('tabs', () => {
     const location = locationFromTab(tab, stamp, position)
 
     if (isHistoryWorthy(tab)) pushLocation(tab.id, location)
-    if (isRecentsWorthy(tab)) {
+    if (isRecentsWorthy(tab) && !isUnlistedSite(tab)) {
       recentLocations.value = recordVisit(recentLocations.value, location)
     }
+    trackFolderVisit(tab)
   }
 
   /**
@@ -842,6 +848,35 @@ export const useTabStore = defineStore('tabs', () => {
     recentLocations.value = recentLocations.value.filter((l) => l.id !== id)
   }
 
+  /** Pins / unpins a recents entry (home page card). */
+  function toggleLocationPin(id: string) {
+    const loc = recentLocations.value.find((l) => l.id === id)
+    if (loc) recentLocations.value = togglePin(recentLocations.value, locationKey(loc))
+  }
+
+  /**
+   * Stores what the book view learned once the book opened: its catalog path, and its
+   * title when the entry was recorded without one (home card caption).
+   */
+  function recordBookDetails(bookId: number, title: string, categoryPath: string[]) {
+    const idx = recentLocations.value.findIndex((l) => l.route === '/book-view' && l.bookId === bookId)
+    if (idx === -1) return
+    const loc = recentLocations.value[idx]!
+    recentLocations.value[idx] = { ...loc, categoryPath, ...(loc.title ? {} : { title }) }
+  }
+
+  /** A better title for a recents entry (an HTML page's own <title>), without a new visit. */
+  function renameLocation(tab: Tab, title: string) {
+    const docKey = locationKey(tab)
+    const idx = recentLocations.value.findIndex((l) => locationKey(l) === docKey)
+    if (idx !== -1) recentLocations.value[idx] = { ...recentLocations.value[idx]!, title }
+  }
+
+  /** Library switch: drops entries pointing into the old library; files, HebrewBooks and sites stay. */
+  function pruneLibraryLocations() {
+    recentLocations.value = recentLocations.value.filter((l) => !isLibraryDependent(l))
+  }
+
   /**
    * "Close current page" for environments without a native tab strip (VSTO, dev).
    *
@@ -856,9 +891,10 @@ export const useTabStore = defineStore('tabs', () => {
     if (guardPdfLeave(tabId, () => closeCurrentPage(tabId))) return
 
     // Remove from recentLocations before moving — captureCurrentPosition would
-    // just update it, but we want it gone.
+    // just update it, but we want it gone. A pinned entry stays: the pin is the
+    // reader's own choice, made on the home page.
     const docKey = locationKey(tab)
-    recentLocations.value = recentLocations.value.filter((l) => locationKey(l) !== docKey)
+    recentLocations.value = recentLocations.value.filter((l) => l.pinned || locationKey(l) !== docKey)
 
     // Remove from the per-tab history stack and step back.
     const target = popCurrentAndGoBack(tabId)
@@ -882,7 +918,7 @@ export const useTabStore = defineStore('tabs', () => {
   /**
    * "Close all pages" (Ctrl+X) for environments without a native tab strip.
    *
-   * Clears the entire per-tab history stack and all recentLocations, then
+   * Clears the entire per-tab history stack and all unpinned recentLocations, then
    * navigates home.
    */
   function closeAllPages(tabId: string) {
@@ -891,7 +927,7 @@ export const useTabStore = defineStore('tabs', () => {
     if (guardPdfLeave(tabId, () => closeAllPages(tabId))) return
 
     clearHistory(tabId)
-    recentLocations.value = []
+    recentLocations.value = recentLocations.value.filter((l) => l.pinned)
 
     forgetClosedPageState(tab)
     showHomeWithoutRecording(tab)
@@ -1021,56 +1057,26 @@ export const useTabStore = defineStore('tabs', () => {
   // stamp, so it starts on top without a re-stamp.
   watch(activeTabId, (id) => id && markAccessed(id))
 
-  // ── Recently opened tracking ──────────────────────────────────────────────
+  // ── Recents helpers ───────────────────────────────────────────────────────
 
   /**
-   * Records a tab navigation into the recently opened history.
-   * Only called for trackable routes (/book-view, /pdf-view, /html-view, /fast-doc-view).
-   * Skips entries that lack enough identity information to be re-opened later:
-   *   - /book-view requires a bookId
-   *   - file routes require either a localFilePath or a localFileHbBookId
-   * Skips tabs still in a converting/loading state — the final title and URL
-   * are not known yet; the finished state will be tracked when finishLocalFileConversion
-   * (or the hbPdfReady handler) calls updateTab → which goes through updateActiveTab only
-   * when it's the active tab, so for non-active tabs we track via updateTab below.
+   * Only a site on the websites list is a place worth returning to; an address that is
+   * not allowed only shows the "not allowed" message. (While the list is still loading -
+   * a tab restored at startup - the visit is kept.)
    */
-  function trackTabNavigation(tab: Tab) {
-    if (tab.localFileConverting) return
-    if (tab.route === '/book-view' && !tab.bookId) return
-    // Only a site on the websites list is a place worth returning to; an address that is not
-    // allowed only shows the "not allowed" message.
-    // (While the list is still loading - a tab restored at startup - the visit is kept.)
-    if (tab.route === '/web-view' && (!tab.webUrl || (websitesRef.value.length > 0 && !websiteForUrl(tab.webUrl)))) return
-    if (
-      (tab.route === '/pdf-view' ||
-        tab.route === '/html-view' ||
-        tab.route === '/fast-doc-view') &&
-      !tab.localFilePath &&
-      !tab.localFileHbBookId &&
-      !tab.localFileName
-    ) {
-      return
-    }
-    const recentlyOpenedStore = useRecentlyOpenedStore()
-    recentlyOpenedStore.trackNavigation(
-      tab.route as RecentlyOpenedRoute,
-      tab.title,
-      tab.bookId,
-      tab.localFilePath,
-      tab.localFileHbBookId,
-      tab.localFileHbBookTitle,
-      tab.localFileName,
-      tab.isOtzariaAddin,
-      tab.webUrl,
-    )
+  function isUnlistedSite(tab: Tab): boolean {
+    return tab.route === '/web-view' && !!tab.webUrl && websitesRef.value.length > 0 && !websiteForUrl(tab.webUrl)
+  }
 
-    // Folder popularity counts only folders the user actually browsed to. A
-    // HebrewBooks download lands in our own cache directory, which the user never
-    // chose and could not usefully reopen, so those are left out.
-    if (tab.localFilePath && !tab.localFileHbBookId) {
-      const folder = parentFolder(tab.localFilePath)
-      if (folder) useFrequentFoldersStore().trackFolderVisit(folder)
-    }
+  /**
+   * Folder popularity (home page folder cards) counts only folders the user actually
+   * browsed to. A HebrewBooks download lands in our own cache directory, which the user
+   * never chose and could not usefully reopen, so those are left out.
+   */
+  function trackFolderVisit(tab: Tab) {
+    if (tab.localFileConverting || !tab.localFilePath || tab.localFileHbBookId) return
+    const folder = parentFolder(tab.localFilePath)
+    if (folder) useFrequentFoldersStore().trackFolderVisit(folder)
   }
 
   // ── Tab lifecycle ─────────────────────────────────────────────────────────
@@ -1101,9 +1107,6 @@ export const useTabStore = defineStore('tabs', () => {
     if (tab.windowKey === '') delete tab.windowKey
     tabs.value.push(tab)
     activeTabId.value = tab.id
-    if (TRACKABLE_ROUTES.has(tab.route)) {
-      trackTabNavigation(tab)
-    }
     recordNavigation(tab)
     return tab
   }
@@ -1325,9 +1328,6 @@ export const useTabStore = defineStore('tabs', () => {
     Object.assign(tab, patch)
 
     // Stable order — see switchTab: navigating in place must not move the tab.
-    if (navigating && TRACKABLE_ROUTES.has(tab.route)) {
-      trackTabNavigation(tab)
-    }
     if (navigating) {
       recordNavigation(tab)
     } else if (patch.tocPath !== undefined) {
@@ -1494,6 +1494,10 @@ export const useTabStore = defineStore('tabs', () => {
     recentLocations,
     locationPatch,
     forgetLocation,
+    toggleLocationPin,
+    recordBookDetails,
+    renameLocation,
+    pruneLibraryLocations,
     closeCurrentPage,
     closeAllPages,
     canGoBack,

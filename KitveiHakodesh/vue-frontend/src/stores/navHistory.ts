@@ -13,6 +13,10 @@ import { locationKey, type NavLocation } from './navLocation'
  * In memory only, keyed by tab id, dropped when the tab closes. Nothing here
  * outlives the session — the persisted record of where the reader has been is
  * `recentLocations`, which is a different collection with a different purpose.
+ *
+ * TWO history lists - name them by what the user sees, never just "history":
+ *   - Back/Forward arrow menu = this file, per tab, in memory only.
+ *   - Address bar dropdown + home page cards = recentLocations.ts, one persisted list.
  */
 
 interface TabHistory {

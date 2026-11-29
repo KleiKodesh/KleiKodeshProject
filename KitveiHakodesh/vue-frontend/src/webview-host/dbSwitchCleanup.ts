@@ -50,7 +50,6 @@ const DB_SWITCH_LS_KEY = '__pendingDbSwitch'
 const STALE_DATABASES = [
   'app-lastread',
   'app-tabs',
-  'app-recent-tabs',
   'app-search-cache',
 ] as const
 
@@ -82,15 +81,22 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
   scheduleDbSwitchCleanup()
   // Imported lazily so a switch never forces the lazy-loaded store to initialise
   // earlier than it otherwise would.
-  const { pruneSeforimBookEntries } = await import('@/stores/recentlyOpenedStore')
+  const { pruneStoredLibraryLocations } = await import('@/stores/recentLocations')
+  // The live list first: its next write (at the latest, the flush on unload) must not
+  // bring the old library's entries back. Absent on the boot recovery path.
+  if (reloadFollows) {
+    const { useTabStore } = await import('@/stores/tabStore')
+    useTabStore().pruneLibraryLocations()
+  }
   // Sealed BEFORE the drops, not after: the stores owning this data hold in-memory
   // copies and re-persist them on any mutation, so a watcher firing mid-wipe would
   // recreate a database that had just been deleted. See sealDatabase.
   STALE_DATABASES.forEach(sealDatabase)
   if (reloadFollows) STALE_LS_PREFIXES.forEach(sealLocalStorageKeys)
   await Promise.all([
-    // Pruned, not dropped — keeps the reader's pinned local files and HebrewBooks.
-    pruneSeforimBookEntries(),
+    // Recents (address bar dropdown + home page cards): pruned, not dropped — keeps the
+    // reader's local files, HebrewBooks and sites, pins included.
+    pruneStoredLibraryLocations(),
     ...STALE_DATABASES.map((name) => dropDatabase(name)),
   ])
   // lsKeys returns app-namespace keys unprefixed, so they are removed with lsDelete

@@ -529,7 +529,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
    * to the result. Follow-up patches after awaits go by tabId, not "whatever is active now".
    */
   async function openFromHistory(
-    entry: import('@/stores/recentlyOpenedStore').RecentlyOpenedEntry,
+    entry: import('@/stores/recentLocations').RecentLocation,
     openInNewTab = false,
   ): Promise<void> {
     const { route, title, localFilePath, localFileHbBookId, localFileHbBookTitle } = entry

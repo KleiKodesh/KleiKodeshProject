@@ -8,8 +8,8 @@ import { documentIcon, iconKeyForEntry } from '@/utils/documentIcons'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { useTabStore } from '@/stores/tabStore'
-import { locationKey, type NavLocation } from '@/stores/navLocation'
-import { useRecentlyOpenedStore, peekRecentlyOpenedList, type RecentlyOpenedEntry } from '@/stores/recentlyOpenedStore'
+import { sortedByPopularity, type RecentLocation } from '@/stores/recentLocations'
+import type { TabRoute } from '@/stores/tabStore'
 import {
   useFrequentFoldersStore,
   peekFrequentFolders,
@@ -28,30 +28,33 @@ const MAX_HISTORY_CARDS = 18
 const MAX_FOLDER_CARDS = 6
 
 export interface HomeHistoryCardActions {
-  openRecent: (entry: RecentlyOpenedEntry, openInNewTab: boolean) => void
+  openRecent: (entry: RecentLocation, openInNewTab: boolean) => void
   openFolder: (path: string, openInNewTab: boolean) => void
   openCatalogCategory: (categoryId: number, openInNewTab: boolean) => void
 }
 
+/** Routes whose recents entries become home page cards (documents, not searches). */
+const CARD_ROUTES = new Set<TabRoute>(['/book-view', '/pdf-view', '/html-view', '/fast-doc-view', '/web-view'])
+
 /**
- * The history cards: frequently visited folders, then recently opened documents
- * (folders are file-system folders and book-catalog categories, ranked together).
+ * The history cards: frequently visited folders, then the reader's documents from
+ * tabStore.recentLocations - the same list as the address bar dropdown, here ranked
+ * by use (folders are file-system folders and book-catalog categories, ranked together).
  *
- * A book card's path is the full place it resumes to — category › book › TOC
- * breadcrumb. The breadcrumb comes from tabStore's recents location for the same
- * document (recentlyOpenedStore itself stores no position).
+ * A book card's path is the full place it resumes to — category › book › TOC breadcrumb.
  */
 export function useHomeHistoryCards(actions: HomeHistoryCardActions) {
-  const recentlyOpenedStore = useRecentlyOpenedStore()
   const frequentFoldersStore = useFrequentFoldersStore()
   const tabStore = useTabStore()
   const pathDisplay = useLocalPathDisplayStore()
   const { showRecentlyOpened, showFrequentFolders } = storeToRefs(useSettingsStore())
 
   // Already in memory (any visit after the first): render the cards in the first frame.
-  const recentlyOpenedList = ref<RecentlyOpenedEntry[]>(peekRecentlyOpenedList() ?? [])
+  const recentlyOpenedList = computed(() =>
+    sortedByPopularity(tabStore.recentLocations.filter((l) => CARD_ROUTES.has(l.route))),
+  )
   const frequentFolderList = ref<FrequentFolderEntry[]>(peekFrequentFolders() ?? [])
-  const loaded = ref(peekRecentlyOpenedList() !== null && peekFrequentFolders() !== null)
+  const loaded = ref(peekFrequentFolders() !== null)
 
   // Folders get half the budget or MAX_FOLDER_CARDS, whichever is lower — a
   // ceiling, not a reservation; the documents take whatever is left.
@@ -69,31 +72,27 @@ export function useHomeHistoryCards(actions: HomeHistoryCardActions) {
     return recentlyOpenedList.value.slice(0, Math.max(0, room))
   })
 
-  /** tocPath per document key, from the recents locations tabStore keeps. */
-  const tocPathByDocumentKey = computed(() => {
-    const map = new Map<string, string>()
-    for (const location of tabStore.recentLocations) {
-      if (location.tocPath) map.set(locationKey(location), location.tocPath)
-    }
-    return map
-  })
-
-  function recentPath(entry: RecentlyOpenedEntry): string {
+  function recentPath(entry: RecentLocation): string {
     if (entry.route === '/book-view' && entry.bookId !== undefined) {
-      // The entry has the identity fields locationKey reads; it is not a full location.
-      const tocPath = tocPathByDocumentKey.value.get(locationKey(entry as unknown as NavLocation))
-      return bookResumePath(entry.categoryPath ?? [], catalogBookTitle(entry), tocPath)
+      return bookResumePath(entry.categoryPath ?? [], catalogBookTitle(entry), entry.tocPath)
     }
     if (entry.route === '/web-view' && entry.webUrl) return displayHost(entry.webUrl)
     return pathDisplay.pathOf(entry.localFilePath, false) || entry.localFilePath || entry.localFileName || ''
+  }
+
+  /** File titles show without their extension (a tab may carry the file name). */
+  function cardTitle(entry: RecentLocation): string {
+    const title = catalogBookTitle(entry)
+    if (entry.route === '/book-view' || entry.route === '/web-view') return title
+    return title.replace(/(?<=.)\.[A-Za-z0-9]{1,5}$/, '')
   }
 
   const recentCards = computed<HomeSuggestionCard[]>(() =>
     visibleRecents.value.map((entry) => {
       const icon = documentIcon(iconKeyForEntry(entry))
       return {
-        key: `recent:${entry.key}`,
-        title: catalogBookTitle(entry),
+        key: `recent:${entry.id}`,
+        title: cardTitle(entry),
         path: recentPath(entry),
         icon: entry.route === '/web-view' && entry.webUrl
           ? () => h(WebsiteFavicon, { url: entry.webUrl! })
@@ -104,8 +103,8 @@ export function useHomeHistoryCards(actions: HomeHistoryCardActions) {
         open: (openInNewTab) => actions.openRecent(entry, openInNewTab),
         pinning: {
           pinned: !!entry.pinned,
-          togglePin: () => (recentlyOpenedList.value = recentlyOpenedStore.togglePin(entry.key)),
-          remove: () => (recentlyOpenedList.value = recentlyOpenedStore.removeEntry(entry.key)),
+          togglePin: () => tabStore.toggleLocationPin(entry.id),
+          remove: () => tabStore.forgetLocation(entry.id),
         },
       }
     }),
@@ -146,10 +145,9 @@ export function useHomeHistoryCards(actions: HomeHistoryCardActions) {
 
   onMounted(() => {
     // Not awaited by the page's focus logic — a cold first IndexedDB read is slow.
-    void Promise.all([
-      recentlyOpenedStore.getList().then((list) => (recentlyOpenedList.value = list)),
-      frequentFoldersStore.getList().then((list) => (frequentFolderList.value = list)),
-    ]).finally(() => (loaded.value = true))
+    void frequentFoldersStore.getList()
+      .then((list) => (frequentFolderList.value = list))
+      .finally(() => (loaded.value = true))
   })
 
   return { cards: computed(() => [...folderCards.value, ...recentCards.value]), loaded }

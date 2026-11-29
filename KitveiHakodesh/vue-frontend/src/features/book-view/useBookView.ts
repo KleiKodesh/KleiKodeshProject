@@ -26,7 +26,6 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import type { TocBridge } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useRecentlyOpenedStore } from '@/stores/recentlyOpenedStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
 import { useLines } from './lines/useBookViewLinesTable'
@@ -178,7 +177,7 @@ export function useBookView(
     const tab = tabStore.tabs.find((t) => t.id === tabId)
     if (title && tab && tab.bookId === bookId && !tab.title) tabStore.updateTabWithoutHistory(tabId, { title })
     // The recents entry keeps the book as it was when last opened (home card path).
-    if (title && bookId != null) useRecentlyOpenedStore().recordBookDetails(bookId, title, bookCategoryPath.value)
+    if (title && bookId != null) tabStore.recordBookDetails(bookId, title, bookCategoryPath.value)
   })
 
   const hasToc = computed(() => tocLoaded.value && tocEntries.value.length > 0)

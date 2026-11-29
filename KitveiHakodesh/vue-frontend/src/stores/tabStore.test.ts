@@ -14,12 +14,6 @@ vi.mock('@/webview-host/bridge', () => ({
 vi.mock('@/webview-host/seforimApi', () => ({
   getWordLinkTargetsForBook: vi.fn(async () => null),
 }))
-// Opening a book tab also records it in the recently-opened list, which lives in its
-// own IndexedDB — not present under jsdom, and not what this test is about.
-vi.mock('./recentlyOpenedStore', async (importOriginal) => {
-  const original = await importOriginal<typeof import('./recentlyOpenedStore')>()
-  return { ...original, useRecentlyOpenedStore: () => ({ trackNavigation: vi.fn() }) }
-})
 
 const idb = vi.hoisted(() => ({ puts: [] as string[], deletes: [] as string[] }))
 vi.mock('@/utils/persistence', async (importOriginal) => {
