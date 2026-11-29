@@ -22,7 +22,7 @@ import {
 } from '@iconify-prerendered/vue-fluent'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
-import IconTreeRtl from '@/components/IconTreeRtl.vue'
+import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import WordDocumentGlyph from '@/components/WordDocumentGlyph.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -187,7 +187,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     switch (key) {
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
-        items.push({ type: 'checkbox', icon: IconTreeRtl, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
+        items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
         break
       case 'section-nav':
         items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection'), keepOpen: true })
@@ -257,7 +257,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         :title="$t('fastDocView.toc')"
         @click="onToggleToc"
       >
-        <IconTreeRtl />
+        <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
+        <IconReaderSideBar :filled="tocVisible" />
       </button>
       <!-- The book view's previous / next section buttons: here the previous / next heading. -->
       <button

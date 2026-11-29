@@ -24,7 +24,7 @@ import {
   IconReadAloud20Filled,
   IconDismiss20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import IconTreeRtl from '@/components/IconTreeRtl.vue'
+import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
 import BookViewBookmarksDropdown from './BookViewBookmarksDropdown.vue'
 import type { BookBookmark } from '@/stores/bookBookmarks'
@@ -328,7 +328,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     if (items.length && overflowGroupStarts.value.has(key)) items.push({ type: 'separator' })
     switch (key) {
       case 'toc':
-        items.push({ type: 'checkbox', icon: IconTreeRtl, label: t('bookView.toolbar.toc'), checked: props.tocVisible, disabled: !props.hasToc, onChange: () => { hide(); emit('toggleToc') } })
+        items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('bookView.toolbar.toc'), checked: props.tocVisible, disabled: !props.hasToc, onChange: () => { hide(); emit('toggleToc') } })
         break
       case 'section-nav':
         items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevSection'), disabled: !props.hasToc, action: () => emit('navigateToPreviousSection'), keepOpen: true })
@@ -413,7 +413,8 @@ defineExpose({ tocBtnRef, createBookmark })
       :title="$t('bookView.toolbar.toc')"
       @click="$emit('toggleToc')"
     >
-      <IconTreeRtl />
+      <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
+      <IconReaderSideBar :filled="tocVisible" />
     </button>
     <button
       v-bind="collapseAttrs('section-nav')"

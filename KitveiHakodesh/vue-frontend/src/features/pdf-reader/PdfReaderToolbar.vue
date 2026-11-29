@@ -31,7 +31,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import IconPdfScrollPage from './icons/IconPdfScrollPage.vue'
 import IconPdfScrollVertical from './icons/IconPdfScrollVertical.vue'
-import IconPdfNavigation from './icons/IconPdfNavigation.vue'
+import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import IconPdfScrollHorizontal from './icons/IconPdfScrollHorizontal.vue'
 import IconPdfScrollWrapped from './icons/IconPdfScrollWrapped.vue'
 import IconPdfSpreadNone from './icons/IconPdfSpreadNone.vue'
@@ -249,7 +249,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), shortcut: K.lastPage, action: () => emit('jumpToPage', props.pageCount) })
     } else if (key === 'search') items.push({ type: 'checkbox', label: withKey(t('pdfReader.search'), K.search), icon: IconSearch20Regular, checked: props.searchVisible, onChange: () => { emit('toggleSearch'); moreMenu.value?.hide() } })
     else if (key === 'toc') {
-      if (props.hasOutline) items.push({ type: 'checkbox', label: withKey(t('pdfReader.sidePanel'), K.toc), title: sidePanelTitle.value, icon: IconPdfNavigation, checked: props.tocVisible, onChange: () => { if (moreButton.value) emit('toggleToc', moreButton.value); moreMenu.value?.hide() } })
+      if (props.hasOutline) items.push({ type: 'checkbox', label: withKey(t('pdfReader.sidePanel'), K.toc), title: sidePanelTitle.value, icon: IconReaderSideBar, checked: props.tocVisible, onChange: () => { if (moreButton.value) emit('toggleToc', moreButton.value); moreMenu.value?.hide() } })
     } else if (key === 'pages') {
       items.push({ icon: IconChevronRight20Regular, label: t('pdfReader.prevPage'), shortcut: K.prevPage, action: () => emit('goToPage', props.pageNumber - 1) })
       items.push({ icon: IconChevronLeft20Regular, label: t('pdfReader.nextPage'), shortcut: K.nextPage, action: () => emit('goToPage', props.pageNumber + 1) })
@@ -314,7 +314,7 @@ function discardZoom(event: KeyboardEvent) {
       @click="emit('toggleToc', $event.currentTarget as HTMLElement)"
     >
       <!-- navigation in the document (outline, bookmarks, comments, thumbnails): filled while open -->
-      <IconPdfNavigation :filled="tocVisible" />
+      <IconReaderSideBar :filled="tocVisible" />
     </button>
     </template>
     <template v-if="shown('preset')">

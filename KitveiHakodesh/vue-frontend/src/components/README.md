@@ -28,4 +28,4 @@ Shared reusable components used across multiple features. Only add a component h
 
 **IconEverythingSearch.vue** — custom SVG icon for the everything-search feature.
 
-**IconTreeRtl.vue** — `IconTextBulletListTree` pre-flipped for RTL (`transform: scaleX(-1)`). Always use this wrapper instead of the raw icon — the Fluent icon is LTR-designed and always needs the flip in this app.
+**sideBar/IconReaderSideBar.vue** — the readers' side bar toggle icon (PDF view, book view, FastDocView toolbars); `filled` while the panel is open.
