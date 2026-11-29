@@ -147,7 +147,11 @@ function onSashDoubleClick() {
 .nav-side-panel.dragging {
   user-select: none;
 }
+/* Every page is drawn a size smaller in the panel: it is a companion beside the main area,
+   and a narrow column at full size fits too little. CSS zoom scales the whole page - text,
+   spacing, icons - and Chromium reports zoomed geometry to scrollers and measurements. */
 .nav-side-panel-body {
+  zoom: 0.85;
   flex: 1;
   min-width: 0;
   min-height: 0;
