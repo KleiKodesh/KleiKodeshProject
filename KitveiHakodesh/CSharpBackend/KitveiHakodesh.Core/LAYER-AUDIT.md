@@ -19,7 +19,7 @@ read on an older library are in `SeforimDbSchemaGatedReads.cs`.
 - Public surface: the dead `getReverseLineData` / `getReverseBooks` / `getStaticFilterBooks` commands are gone
   (2026-11-29; their Core readers are internal, used by the equivalence tests). Kept on purpose:
   `GetTocPathsForLines` returns lines + each distinct path once (a wire dedupe; the page only expands it),
-  `GetAllConnectionTypes` (the page's type-name table). Still flat: `GetEnclosingTocPathForLineRanges(triples)`.
+  `GetAllConnectionTypes` (the page's type-name table). `GetEnclosingTocPathForLineRanges` takes typed ranges (internal, chunked).
 - The tree-order tables live in the COMPANION database (ONE sidecar file, `seforim-db-companion.db` (named for what it is: it can hold any data derived from the library), in the app's
   folder, rebuilt for whichever library is open, attached as schema `companion`), not in seforim.db: DDL in the library file moves its schema version,
   which the search-index stamps read, and would rebuild both indexes. Any future derived data goes there too.

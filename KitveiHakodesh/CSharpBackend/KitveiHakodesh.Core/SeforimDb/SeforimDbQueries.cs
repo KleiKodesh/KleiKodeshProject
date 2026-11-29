@@ -898,33 +898,42 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
-        /// <summary>triples = flat [groupKey, firstLineId, lastLineId, …].</summary>
-        public List<EnclosingTocPathRow> GetEnclosingTocPathForLineRanges(List<int> triples)
+        /// <summary>For each range of lines, the deepest TOC path that encloses all of them.
+        /// Three SQL variables per range, so ranges go in chunks well under SQLite's 999.</summary>
+        internal List<EnclosingTocPathRow> GetEnclosingTocPathForLineRanges(IReadOnlyList<SeforimDbLineRangeGroup> ranges)
         {
             var list = new List<EnclosingTocPathRow>();
-            if (triples is null || triples.Count < 3) return list;
-            int groupCount = triples.Count / 3;
+            if (ranges is null || ranges.Count == 0) return list;
+            const int RangesPerStatement = 300;
             using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetEnclosingTocPathForLineRanges(groupCount);
-            for (int i = 0; i < groupCount; i++)
+            for (int start = 0; start < ranges.Count; start += RangesPerStatement)
             {
-                cmd.Parameters.AddWithValue("@g" + i, triples[i * 3]);
-                cmd.Parameters.AddWithValue("@f" + i, triples[i * 3 + 1]);
-                cmd.Parameters.AddWithValue("@l" + i, triples[i * 3 + 2]);
-            }
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                list.Add(new EnclosingTocPathRow
+                int count = Math.Min(RangesPerStatement, ranges.Count - start);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetEnclosingTocPathForLineRanges(count);
+                for (int i = 0; i < count; i++)
                 {
-                    GroupKey = r.GetInt32(0),
-                    BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                    TocPath = r.IsDBNull(2) ? "" : r.GetString(2),
-                });
+                    var range = ranges[start + i];
+                    cmd.Parameters.AddWithValue("@g" + i, range.GroupKey);
+                    cmd.Parameters.AddWithValue("@f" + i, range.FirstLineId);
+                    cmd.Parameters.AddWithValue("@l" + i, range.LastLineId);
+                }
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    list.Add(new EnclosingTocPathRow
+                    {
+                        GroupKey = r.GetInt32(0),
+                        BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
+                        TocPath = r.IsDBNull(2) ? "" : r.GetString(2),
+                    });
+                }
             }
             return list;
         }
+
+        /// <summary>One range of lines and the caller's key for it (GetEnclosingTocPathForLineRanges).</summary>
+        internal readonly record struct SeforimDbLineRangeGroup(int GroupKey, int FirstLineId, int LastLineId);
 
         // ── Book facts, the commentary list, the stored tree order: calls only ────────────────────
 

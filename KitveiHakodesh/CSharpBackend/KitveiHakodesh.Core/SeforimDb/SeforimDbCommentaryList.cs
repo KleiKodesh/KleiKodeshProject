@@ -75,7 +75,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         private void AttachTocPaths(List<CommentaryListGroup> groups, bool sectionMode)
         {
             var lineOfGroup = new Dictionary<int, int>();   // group index -> the line whose own path is wanted
-            var triples = new List<int>();                  // flat (group index, first line id, last line id)
+            var ranges = new List<SeforimDbLineRangeGroup>();   // groups that span several lines
             for (int i = 0; i < groups.Count; i++)
             {
                 var real = groups[i].LineIds.Where(id => id > 0).ToList();
@@ -86,19 +86,15 @@ namespace KitveiHakodesh.Core.SeforimDb
                 }
                 else if (real.Count == 1) lineOfGroup[i] = real[0];
                 else
-                {
-                    triples.Add(i);
-                    triples.Add(real.Min());
-                    triples.Add(real.Max());
-                }
+                    ranges.Add(new SeforimDbLineRangeGroup(GroupKey: i, FirstLineId: real.Min(), LastLineId: real.Max()));
             }
 
             var pathOfLine = lineOfGroup.Count > 0
                 ? TocPathOfLines(GetTocPathsForLines(lineOfGroup.Values.Distinct().ToList()))
                 : new Dictionary<int, string>();
             var enclosingOfGroup = new Dictionary<int, string>();
-            if (triples.Count > 0)
-                foreach (var row in GetEnclosingTocPathForLineRanges(triples))
+            if (ranges.Count > 0)
+                foreach (var row in GetEnclosingTocPathForLineRanges(ranges))
                     enclosingOfGroup.TryAdd(row.GroupKey, row.TocPath);
 
             for (int i = 0; i < groups.Count; i++)
