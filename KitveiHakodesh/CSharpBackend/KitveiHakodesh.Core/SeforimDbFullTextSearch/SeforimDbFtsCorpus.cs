@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using FtsLib;
-using Microsoft.Data.Sqlite;
-using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
@@ -23,10 +21,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// concurrent searches must never share a connection). Construction is cheap: the corpus
     /// is read-only so pooling stays on, and "open" is a pooled-handle checkout.
     ///
-    /// NOT part of <see cref="SeforimDbQueries"/>, although it reads the same file: that class
-    /// opens a connection per method and returns lists, which is right for request/response
-    /// queries and wrong for an indexing scan that streams millions of rows over one handle.
-    /// Different lifetime, different class.
+    /// The reads go through a <see cref="SeforimDbQueries.ScanSession"/> (SeforimDbQueries.cs):
+    /// one connection for the corpus's life, streaming rows, instead of the per-method connection
+    /// the request/response queries use. This file holds no SQL and no connection.
     /// </summary>
     public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsOrderedCorpus, IFtsPlacedCorpus
     {
@@ -35,15 +32,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// batch plan); this only splits a request that would not fit one statement.</summary>
         private const int SqliteInListChunkSize = 999;
 
-        private readonly SqliteConnection _connection;
-
-        /// <summary>
-        /// The database's shape, and the decoder for its line text. Held for the life of this
-        /// corpus because it owns ONE connection used for the whole indexing scan: probing the
-        /// schema once and loading the zstd dictionary once is the point, over millions of rows.
-        /// Both are read-only after construction, matching this class's single-threaded use.
-        /// </summary>
-        private readonly SeforimDbSchema _schema;
+        /// <summary>The one connection, with its readers, the schema and the content decoder:
+        /// probing the schema once and loading the zstd dictionary once is the point, over
+        /// millions of rows. Single-threaded, like this class.</summary>
+        private readonly SeforimDbQueries.ScanSession _session;
         private readonly SeforimDbLineContentCodec _codec;
 
         /// <summary>The database has a <c>line_note</c> table (Otzaria schema 7): each book with
@@ -53,39 +45,21 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         public SeforimDbFtsCorpus(string databasePath)
         {
-            _connection = SqliteConnectionFactory.OpenCorpusRead(databasePath);
-            _schema = SeforimDbSchema.ForDatabase(_connection, databasePath);
-            _codec = SeforimDbLineContentCodec.Create(_connection);
-            _hasNotes = SeforimDbSchema.TableExists(_connection, "line_note");
-
-            // Scan tuning on top of the standard corpus-read policy, per connection: an index
-            // build reads every line of a multi-gigabyte file in one pass, which earns a bigger
-            // page cache than the request/response reads get, and temp_store=MEMORY keeps the
-            // neighbour self-join's transient structures off disk. Matches the built-in reader.
-            using var command = _connection.CreateCommand();
-            command.CommandText =
-                "PRAGMA cache_size=-65536;" +   // up to 64 MB page cache
-                "PRAGMA temp_store=MEMORY;";
-            command.ExecuteNonQuery();
+            // Scan tuning on top of the standard corpus-read policy: an index build reads every
+            // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
+            _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning: true);
+            _codec = _session.Codec;
+            _hasNotes = _session.Schema.HasLineNoteTable;
         }
 
         public long CountDocuments()
         {
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsCountLines;
-            long lines = (long)command.ExecuteScalar()!;
+            long lines = _session.ReadLineCount();
             if (!_hasNotes) return lines;
-            command.CommandText = SeforimDbSqlStrings.FtsCountNotes;
-            return lines + (long)command.ExecuteScalar()!;
+            return lines + _session.ReadNoteCount();
         }
 
-        public long CountDocumentsUpTo(long upToId)
-        {
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsCountLinesUpTo;
-            command.Parameters.AddWithValue("@id", upToId);
-            return (long)command.ExecuteScalar()!;
-        }
+        public long CountDocumentsUpTo(long upToId) => _session.ReadLineCountUpTo(upToId);
 
         public string? GetDocumentText(long id)
         {
@@ -94,23 +68,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 foreach (var note in FetchNotes(new[] { id })) return DecodeNote(note.Body, id);
                 return null;
             }
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsGetLineContent(_schema);
-            command.Parameters.AddWithValue("@id", id);
-            return _codec.Decode(command.ExecuteScalar(), id);
+            return _codec.Decode(_session.ReadLineContent(id), id);
         }
 
         public IEnumerable<(long Id, string Text)> ReadDocuments(int limit, CancellationToken ct = default)
         {
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsReadLines(_schema, limit > 0);
-            if (limit > 0) command.Parameters.AddWithValue("@lim", limit);
-
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            foreach (var (id, content) in _session.ReadLines(limit))
             {
                 ct.ThrowIfCancellationRequested();
-                yield return (reader.GetInt64(0), _codec.DecodeColumnOrEmpty(reader, 1, reader.GetInt64(0)));
+                yield return (id, _codec.Decode(content, id) ?? string.Empty);
             }
         }
 
@@ -126,44 +92,34 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             // The guard, once per build: an id the notes encoding cannot hold fails the build
             // here, naming it, instead of colliding silently.
-            if (_hasNotes) SeforimDbNoteIds.EnsureRepresentable(_connection);
+            if (_hasNotes)
+            {
+                var m = _session.ReadNoteIdMaxima();
+                SeforimDbNoteIds.EnsureRepresentable(m.MaxLineId, m.MaxBookId, m.MaxNoteLineId, m.MinNoteIndex, m.MaxNoteIndex);
+            }
             var (bookOrder, lineCounts) = BooksInResultOrderOnce();
 
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsReadBookLines(_schema);
-            var pBook = command.Parameters.Add("@b", SqliteType.Integer);
-            var pSkip = command.Parameters.Add("@skip", SqliteType.Integer);
-            using var notes = _connection.CreateCommand();
-            notes.CommandText = SeforimDbSqlStrings.FtsReadBookNotes;
-            var pNotesBook = notes.Parameters.Add("@b", SqliteType.Integer);
-            var pNotesSkip = notes.Parameters.Add("@skip", SqliteType.Integer);
             foreach (long bookId in bookOrder)
             {
                 long lines = lineCounts[bookId];
                 if (skip >= lines) { skip -= lines; continue; }
+                long bookSkip = skip;
+                skip = 0;
                 if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
                 {
                     // A notes book: the source book's notes in source order, the body alone.
-                    pNotesBook.Value = sourceBookId;
-                    pNotesSkip.Value = skip;
-                    skip = 0;
-                    using var noteReader = notes.ExecuteReader();
-                    while (noteReader.Read())
+                    foreach (var (lineId, noteIndex, body) in _session.ReadBookNotes(sourceBookId, bookSkip))
                     {
                         ct.ThrowIfCancellationRequested();
-                        long id = SeforimDbNoteIds.EncodeLine(noteReader.GetInt64(0), noteReader.GetInt64(1));
-                        yield return (id, DecodeNote(noteReader.IsDBNull(2) ? null : noteReader.GetValue(2), id));
+                        long id = SeforimDbNoteIds.EncodeLine(lineId, noteIndex);
+                        yield return (id, DecodeNote(body, id));
                     }
                     continue;
                 }
-                pBook.Value = bookId;
-                pSkip.Value = skip;
-                skip = 0;
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
+                foreach (var (id, content) in _session.ReadBookLines(bookId, bookSkip))
                 {
                     ct.ThrowIfCancellationRequested();
-                    yield return (reader.GetInt64(0), _codec.DecodeColumnOrEmpty(reader, 1, reader.GetInt64(0)));
+                    yield return (id, _codec.Decode(content, id) ?? string.Empty);
                 }
             }
         }
@@ -197,15 +153,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private (List<long> BookOrder, Dictionary<long, long> LineCounts) BooksInResultOrder()
         {
-            var treeOrder = SeforimDbBookTreeOrder.Load(_connection);
+            var (categories, books) = _session.ReadTreeOrderInputs();
+            var treeOrder = SeforimDbBookTreeOrder.Compute(categories, books);
 
-            var lineCounts = new Dictionary<long, long>();
-            using (var count = _connection.CreateCommand())
-            {
-                count.CommandText = SeforimDbSqlStrings.FtsLineCountsByBook;
-                using var r = count.ExecuteReader();
-                while (r.Read()) lineCounts[r.GetInt64(0)] = r.GetInt64(1);
-            }
+            var lineCounts = _session.ReadLineCountsByBook();
 
             var bookOrder = new List<long>(lineCounts.Keys);
             bookOrder.Sort((a, b) =>
@@ -217,13 +168,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (!_hasNotes) return (bookOrder, lineCounts);
 
             // Each book with notes is followed by its notes book (issue #13).
-            var noteCounts = new Dictionary<long, long>();
-            using (var count = _connection.CreateCommand())
-            {
-                count.CommandText = SeforimDbSqlStrings.FtsNoteCountsByBook;
-                using var r = count.ExecuteReader();
-                while (r.Read()) noteCounts[r.GetInt64(0)] = r.GetInt64(1);
-            }
+            var noteCounts = _session.ReadNoteCountsByBook();
             if (noteCounts.Count == 0) return (bookOrder, lineCounts);
             var withNotes = new List<long>(bookOrder.Count + noteCounts.Count);
             foreach (long bookId in bookOrder)
@@ -258,16 +203,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         public IEnumerable<(long Id, string Text)> ReadDocumentsAfter(long afterId, int limit = 0, CancellationToken ct = default)
         {
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsReadLinesAfter(_schema, limit > 0);
-            command.Parameters.AddWithValue("@after", afterId);
-            if (limit > 0) command.Parameters.AddWithValue("@lim", limit);
-
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
+            foreach (var (id, content) in _session.ReadLinesAfter(afterId, limit))
             {
                 ct.ThrowIfCancellationRequested();
-                yield return (reader.GetInt64(0), _codec.DecodeColumnOrEmpty(reader, 1, reader.GetInt64(0)));
+                yield return (id, _codec.Decode(content, id) ?? string.Empty);
             }
         }
 
@@ -281,8 +220,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             var chunk = new List<long>(SqliteInListChunkSize);
             List<long>? noteIds = null;
-            using var command = _connection.CreateCommand();
-            string[] parameterNames = AddChunkParameters(command, SqliteInListChunkSize);
 
             foreach (long id in ids)
             {
@@ -290,29 +227,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 chunk.Add(id);
                 if (chunk.Count == SqliteInListChunkSize)
                 {
-                    foreach (var row in FetchTextChunk(command, parameterNames, chunk)) yield return row;
+                    foreach (var row in FetchTextChunk(chunk)) yield return row;
                     chunk.Clear();
                 }
             }
 
             if (chunk.Count > 0)
-                foreach (var row in FetchTextChunk(command, parameterNames, chunk)) yield return row;
+                foreach (var row in FetchTextChunk(chunk)) yield return row;
 
             if (noteIds != null)
                 foreach (var note in FetchNotes(noteIds))
                     yield return (note.Id, DecodeNoteForSearch(note.Body, note.Id), "");
         }
 
-        private IEnumerable<(long Id, string Text, string Title)> FetchTextChunk(
-            SqliteCommand command, string[] parameterNames, List<long> ids)
+        private IEnumerable<(long Id, string Text, string Title)> FetchTextChunk(List<long> ids)
         {
-            command.CommandText = SeforimDbSqlStrings.FtsFetchLines(_schema, ids.Count);
-            for (int i = 0; i < ids.Count; i++)
-                command.Parameters[parameterNames[i]].Value = ids[i];
-
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-                yield return (reader.GetInt64(0), DecodeForSearch(reader, 1, reader.GetInt64(0)), "");
+            foreach (var (id, content) in _session.ReadLinesByIds(ids))
+                yield return (id, DecodeForSearch(content, id), "");
         }
 
         /// <summary>
@@ -341,20 +272,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 }
             }
 
-            using var command = _connection.CreateCommand();
-            string[] parameterNames = AddChunkParameters(command, SqliteInListChunkSize);
             for (int start = 0; start < ids.Count; start += SqliteInListChunkSize)
             {
                 int count = Math.Min(SqliteInListChunkSize, ids.Count - start);
-                command.CommandText = SeforimDbSqlStrings.FtsFetchPlacements(_schema, count);
-                for (int i = 0; i < count; i++)
-                    command.Parameters[parameterNames[i]].Value = ids[start + i];
-
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
-                    placements[reader.GetInt64(0)] = new FtsDocumentPlacement(
-                        bookId: reader.IsDBNull(1) ? 0 : reader.GetInt64(1),
-                        lineIndex: reader.IsDBNull(2) ? 0 : reader.GetInt32(2));
+                var part = new List<long>(count);
+                for (int i = 0; i < count; i++) part.Add(ids[start + i]);
+                foreach (var (id, bookId, lineIndex) in _session.ReadPlacements(part))
+                    placements[id] = new FtsDocumentPlacement(bookId: bookId, lineIndex: lineIndex);
             }
             return placements;
         }
@@ -372,25 +296,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 foreach (var note in FetchNotes(new[] { lineId }))
                 {
                     if (!books.TryGetValue(SeforimDbNoteIds.EncodeBook(note.BookId), out var notesBook)) return null;
-                    using var rankCommand = _connection.CreateCommand();
-                    rankCommand.CommandText = SeforimDbSqlStrings.FtsNoteRankInBook;
-                    rankCommand.Parameters.AddWithValue("@b", note.BookId);
-                    rankCommand.Parameters.AddWithValue("@li", note.LineIndex);
-                    rankCommand.Parameters.AddWithValue("@id", sourceLineId);
-                    rankCommand.Parameters.AddWithValue("@ni", noteIndex);
-                    long noteRank = (long)rankCommand.ExecuteScalar()!;
+                    long noteRank = _session.ReadNoteRankInBook(note.BookId, note.LineIndex, sourceLineId, noteIndex);
                     return noteRank < notesBook.Count ? notesBook.First + noteRank : null;
                 }
                 return null;
             }
             var placement = FetchPlacements(new[] { lineId });
             if (!placement.TryGetValue(lineId, out var at) || !books.TryGetValue(at.BookId, out var book)) return null;
-            using var command = _connection.CreateCommand();
-            command.CommandText = SeforimDbSqlStrings.FtsLineRankInBook;
-            command.Parameters.AddWithValue("@b", at.BookId);
-            command.Parameters.AddWithValue("@li", at.LineIndex);
-            command.Parameters.AddWithValue("@id", lineId);
-            long rank = (long)command.ExecuteScalar()!;
+            long rank = _session.ReadLineRankInBook(at.BookId, at.LineIndex, lineId);
             return rank < book.Count ? book.First + rank : null;
         }
 
@@ -403,22 +316,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var chunk = new List<long>(SqliteInListChunkSize);
             List<long>? noteIds = null;
 
-            using var command = _connection.CreateCommand();
-            string[] parameterNames = AddChunkParameters(command, SqliteInListChunkSize);
-
             foreach (long id in ids)
             {
                 if (_hasNotes && SeforimDbNoteIds.IsVirtual(id)) { (noteIds ??= new List<long>()).Add(id); continue; }
                 chunk.Add(id);
                 if (chunk.Count == SqliteInListChunkSize)
                 {
-                    foreach (var row in FetchPlacedChunk(command, parameterNames, chunk)) yield return row;
+                    foreach (var row in FetchPlacedChunk(chunk)) yield return row;
                     chunk.Clear();
                 }
             }
 
             if (chunk.Count > 0)
-                foreach (var row in FetchPlacedChunk(command, parameterNames, chunk)) yield return row;
+                foreach (var row in FetchPlacedChunk(chunk)) yield return row;
 
             if (noteIds != null)
                 foreach (var note in FetchNotes(noteIds))
@@ -426,21 +336,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                                   new FtsDocumentPlacement(SeforimDbNoteIds.EncodeBook(note.BookId), note.LineIndex));
         }
 
-        private IEnumerable<(long Id, string Text, FtsDocumentPlacement Placement)> FetchPlacedChunk(
-            SqliteCommand command, string[] parameterNames, List<long> ids)
+        private IEnumerable<(long Id, string Text, FtsDocumentPlacement Placement)> FetchPlacedChunk(List<long> ids)
         {
-            command.CommandText = SeforimDbSqlStrings.FtsFetchPlacedLines(_schema, ids.Count);
-            for (int i = 0; i < ids.Count; i++)
-                command.Parameters[parameterNames[i]].Value = ids[i];
-
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                var placement = new FtsDocumentPlacement(
-                    bookId: reader.IsDBNull(2) ? 0 : reader.GetInt64(2),
-                    lineIndex: reader.IsDBNull(3) ? 0 : reader.GetInt32(3));
-                yield return (reader.GetInt64(0), DecodeForSearch(reader, 1, reader.GetInt64(0)), placement);
-            }
+            foreach (var (id, content, bookId, lineIndex) in _session.ReadPlacedLinesByIds(ids))
+                yield return (id, DecodeForSearch(content, id), new FtsDocumentPlacement(bookId: bookId, lineIndex: lineIndex));
         }
 
         /// <summary>How many lines per side a SHORT snippet's context reaches (same book only).
@@ -490,24 +389,17 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             {
                 int plainCount = Math.Min(perStatement, plain.Count - p);
                 int shortCount = Math.Min(perStatement - plainCount, shortIds.Count - q);
-                using var command = _connection.CreateCommand();
-                command.CommandText = SeforimDbSqlStrings.FtsFetchSnippetLines(_schema, plainCount, shortCount);
-                for (int i = 0; i < plainCount; i++) command.Parameters.AddWithValue("@p" + i, plain[p + i]);
-                for (int i = 0; i < shortCount; i++) command.Parameters.AddWithValue("@s" + i, shortIds[q + i]);
-                if (shortCount > 0) command.Parameters.AddWithValue("@radius", SnippetNeighbourLineRadius);
+                var rows = _session.ReadSnippetLines(plain, p, plainCount, shortIds, q, shortCount, SnippetNeighbourLineRadius);
                 p += plainCount;
                 q += shortCount;
 
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
+                foreach (var (id, delta, content) in rows)
                 {
-                    long id = reader.GetInt64(0);
-                    int delta = reader.GetInt32(1);
                     // A neighbour that cannot be read is context only: it is left out, and
                     // only the matched line itself is reported unreadable.
                     string text = delta == 0
-                        ? DecodeForSearch(reader, 2, id, unreadable, alwaysLenient: true)
-                        : DecodeForSearch(reader, 2, -1, null, alwaysLenient: true);
+                        ? DecodeForSearch(content, id, unreadable, alwaysLenient: true)
+                        : DecodeForSearch(content, -1, null, alwaysLenient: true);
                     if (delta == 0) { texts[id] = text; continue; }
                     if (text.Length == 0) continue;   // empty neighbours are skipped, not joined
                     var side = delta < 0 ? before : after;
@@ -558,32 +450,21 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var previousParts = new Dictionary<long, SortedList<int, (long Id, string Text)>>();
             var nextParts = new Dictionary<long, SortedList<int, (long Id, string Text)>>();
 
-            using (var command = _connection.CreateCommand())
+            for (int start = 0; start < ids.Count; start += SqliteInListChunkSize)
             {
-                string[] parameterNames = AddChunkParameters(command, SqliteInListChunkSize);
-                command.Parameters.AddWithValue("@radius", radius);
+                int count = Math.Min(SqliteInListChunkSize, ids.Count - start);
+                var part = new List<long>(count);
+                for (int i = 0; i < count; i++) part.Add(ids[start + i]);
 
-                for (int start = 0; start < ids.Count; start += SqliteInListChunkSize)
+                foreach (var (matchedId, delta, content, neighbourId) in _session.ReadNeighbourLines(part, radius))
                 {
-                    int count = Math.Min(SqliteInListChunkSize, ids.Count - start);
-                    command.CommandText = SeforimDbSqlStrings.FtsFetchNeighborLines(_schema, count);
-                    for (int i = 0; i < count; i++)
-                        command.Parameters[parameterNames[i]].Value = ids[start + i];
+                    string text = _codec.Decode(content, neighbourId) ?? string.Empty;
+                    if (text.Length == 0) continue;
 
-                    using var reader = command.ExecuteReader();
-                    while (reader.Read())
-                    {
-                        long matchedId = reader.GetInt64(0);
-                        int delta = reader.GetInt32(1);
-                        string text = _codec.DecodeColumnOrEmpty(reader, 2, reader.GetInt64(3));
-                        if (text.Length == 0) continue;
-                        long neighbourId = reader.GetInt64(3);
-
-                        var side = delta < 0 ? previousParts : nextParts;
-                        if (!side.TryGetValue(matchedId, out var parts))
-                            side[matchedId] = parts = new SortedList<int, (long, string)>();
-                        parts[delta] = (neighbourId, text);
-                    }
+                    var side = delta < 0 ? previousParts : nextParts;
+                    if (!side.TryGetValue(matchedId, out var parts))
+                        side[matchedId] = parts = new SortedList<int, (long, string)>();
+                    parts[delta] = (neighbourId, text);
                 }
             }
 
@@ -628,18 +509,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             for (int start = 0; start < sourceLines.Count; start += SqliteInListChunkSize)
             {
                 int count = Math.Min(SqliteInListChunkSize, sourceLines.Count - start);
-                using var command = _connection.CreateCommand();
-                command.CommandText = SeforimDbSqlStrings.FtsFetchNotes(count);
-                for (int i = 0; i < count; i++) command.Parameters.AddWithValue("@p" + i, sourceLines[start + i]);
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
+                foreach (var (lineId, noteIndex, body, bookId, lineIndex) in _session.ReadNotesOfLines(sourceLines, start, count))
                 {
-                    long lineId = reader.GetInt64(0), noteIndex = reader.GetInt64(1);
                     if (lineId < 0 || lineId > SeforimDbNoteIds.MaxSourceLineId || noteIndex < 0 || noteIndex > SeforimDbNoteIds.MaxNoteIndex) continue;
                     long id = SeforimDbNoteIds.EncodeLine(lineId, noteIndex);
                     if (!wanted.Contains(id)) continue;
-                    yield return (id, reader.IsDBNull(2) ? null : reader.GetValue(2),
-                                  reader.IsDBNull(3) ? 0 : reader.GetInt64(3), reader.IsDBNull(4) ? 0 : reader.GetInt32(4));
+                    yield return (id, body, bookId, lineIndex);
                 }
             }
         }
@@ -662,10 +537,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// an undecodable row reads as empty and is recorded with its id (in the scope and in
         /// <paramref name="unreadable"/>); otherwise it throws, naming the line (issue #8).
         /// </summary>
-        private string DecodeForSearch(SqliteDataReader reader, int ordinal, long lineId,
+        private string DecodeForSearch(object? content, long lineId,
                                        HashSet<long>? unreadable = null, bool alwaysLenient = false)
         {
-            try { return _codec.DecodeColumnOrEmpty(reader, ordinal, lineId); }
+            try { return _codec.Decode(content, lineId) ?? string.Empty; }
             catch (SeforimDbContentCodecException exception)
                 when (alwaysLenient || SeforimDbFtsUnreadableRows.Current != null)
             {
@@ -692,30 +567,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             }
         }
 
-        /// <summary>Pre-registers @p0..@pN once per command, so chunk loops only assign values
-        /// instead of rebuilding the parameter collection per chunk.</summary>
-        private static string[] AddChunkParameters(SqliteCommand command, int count)
-        {
-            var names = new string[count];
-            for (int i = 0; i < count; i++)
-            {
-                names[i] = "@p" + i;
-                command.Parameters.Add(names[i], SqliteType.Integer);
-            }
-            return names;
-        }
-
-        public void Dispose()
-        {
-            // The codec holds the database's zstd dictionary, which is megabytes - release it
-            // with the connection it belongs to rather than waiting for a collection.
-            _codec.Dispose();
-            // The connection goes back to the SAME pool book reads draw from, and pragmas stay
-            // on the pooled handle: put back the standard read policy, or a later book read
-            // inherits this scan's 64 MB page cache.
-            try { SqliteConnectionFactory.RestoreCorpusReadPragmas(_connection); }
-            finally { _connection.Dispose(); }
-        }
+        /// <summary>Releases the codec (megabytes of zstd dictionary) and the connection, with
+        /// the standard read pragmas put back on the pooled handle (ScanSession.Dispose).</summary>
+        public void Dispose() => _session.Dispose();
     }
 
     /// <summary>One matched line's same-book neighbours: each side's joined text and the ids

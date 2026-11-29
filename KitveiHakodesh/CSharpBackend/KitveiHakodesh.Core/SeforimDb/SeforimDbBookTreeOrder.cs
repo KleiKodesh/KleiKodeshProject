@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Microsoft.Data.Sqlite;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -38,23 +37,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// (commentary, targum, …) — kept for callers; the order reads only <paramref name="IsBaseBook"/>.</summary>
         public readonly record struct BookInput(int Id, int CategoryId, string Title, bool IsBaseBook, bool IsDependent);
 
-        /// <summary>bookId → tree order (0-based), read from the database.</summary>
-        /// <remarks>The connection is only handed through to the reader (SeforimDbQueries.ReadTreeOrderInputs).</remarks>
-        public static Dictionary<int, int> Load(SqliteConnection connection)
-        {
-            var (categories, books) = SeforimDbQueries.ReadTreeOrderInputs(connection, SeforimDbSchema.ForDatabase(connection, connection.DataSource));
-            return Compute(categories, books);
-        }
-
         /// <summary>
         /// bookId -> main-work tier for the catalog search ranking: 2 = a base text (isBaseBook),
         /// 1 = a work of its own (no dependenceType: Moreh Nevuchim, Zohar Chadash), 0 = a book on
         /// another (commentary, targum, ...). A library without the columns gives every book 1.
         /// </summary>
-        public static Dictionary<int, int> LoadMainWork(SqliteConnection connection)
+        public static Dictionary<int, int> MainWorkTiers(List<BookInput> books)
         {
             var tiers = new Dictionary<int, int>();
-            foreach (var book in SeforimDbQueries.ReadTreeOrderBookInputs(connection, SeforimDbSchema.ForDatabase(connection, connection.DataSource)))
+            foreach (var book in books)
                 tiers[book.Id] = book.IsBaseBook ? 2 : book.IsDependent ? 0 : 1;
             return tiers;
         }

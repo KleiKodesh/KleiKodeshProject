@@ -1333,6 +1333,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         // ── Schema probes (SeforimDbSchema, SeforimDbConnection.cs, the codec) ──────────────
 
+        /// <summary>A whole-library scan's connection tuning (the full-text corpus): up to a 64 MB
+        /// page cache, and temp_store=MEMORY keeps the neighbour self-join's transient structures
+        /// off disk. Matches the engine's built-in reader.</summary>
+        internal const string FtsScanPragmas = "PRAGMA cache_size=-65536;PRAGMA temp_store=MEMORY;";
+
         /// <summary>One table's existence, bound as $name (SeforimDbSchema's probe).</summary>
         internal const string TableExistsByDollarName =
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $name LIMIT 1";

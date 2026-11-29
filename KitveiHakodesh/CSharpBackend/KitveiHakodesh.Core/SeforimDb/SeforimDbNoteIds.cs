@@ -1,5 +1,4 @@
 using System;
-using System.Data.Common;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -96,18 +95,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (maxNoteIndex > MaxNoteIndex)
                 throw new SeforimDbNoteIdRangeException($"line_note.noteIndex {maxNoteIndex} is above 65535: its note cannot get a virtual line id.");
         }
-
-        /// <summary><see cref="EnsureRepresentable(long?, long?, long?, long?, long?)"/> over the
-        /// database's own maxima. Call only when <c>line_note</c> exists.</summary>
-        public static void EnsureRepresentable(DbConnection connection)
-        {
-            var m = SeforimDbQueries.ReadNoteIdMaxima(connection);
-            EnsureRepresentable(m.MaxLineId, m.MaxBookId, m.MaxNoteLineId, m.MinNoteIndex, m.MaxNoteIndex);
-        }
     }
 
     /// <summary>The database holds an id the notes-book encoding cannot represent (see
-    /// <see cref="SeforimDbNoteIds.EnsureRepresentable(DbConnection)"/>): the index build stops.</summary>
+    /// <see cref="SeforimDbNoteIds.EnsureRepresentable(long?, long?, long?, long?, long?)"/>): the index build stops.</summary>
     public sealed class SeforimDbNoteIdRangeException : Exception
     {
         public SeforimDbNoteIdRangeException(string message) : base(message) { }

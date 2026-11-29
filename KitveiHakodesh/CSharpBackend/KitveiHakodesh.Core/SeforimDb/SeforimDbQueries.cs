@@ -1056,7 +1056,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The tree-order walk's input rows (SeforimDbSqlStrings.CatalogIndexCategories /
         /// CatalogIndexBooks) on an open connection, in load order; <paramref name="schema"/> picks
         /// the statement variants.</summary>
-        internal static (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadTreeOrderInputs(SqliteConnection connection, SeforimDbSchema schema)
+        private static (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadTreeOrderInputs(SqliteConnection connection, SeforimDbSchema schema)
         {
             var categories = new List<SeforimDbBookTreeOrder.CategoryInput>();
             using (var cmd = connection.CreateCommand())
@@ -1070,7 +1070,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Every book's tree-order columns (SeforimDbSqlStrings.CatalogIndexBooks), in load order.</summary>
-        internal static List<SeforimDbBookTreeOrder.BookInput> ReadTreeOrderBookInputs(SqliteConnection connection, SeforimDbSchema schema)
+        private static List<SeforimDbBookTreeOrder.BookInput> ReadTreeOrderBookInputs(SqliteConnection connection, SeforimDbSchema schema)
         {
             var books = new List<SeforimDbBookTreeOrder.BookInput>();
             using var cmd = connection.CreateCommand();
@@ -1812,7 +1812,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>max(line.id), max(book.id), max(line_note.lineId), min/max(line_note.noteIndex);
         /// null for an empty table. Call only when line_note exists.</summary>
-        internal static (long? MaxLineId, long? MaxBookId, long? MaxNoteLineId, long? MinNoteIndex, long? MaxNoteIndex) ReadNoteIdMaxima(System.Data.Common.DbConnection connection)
+        private static (long? MaxLineId, long? MaxBookId, long? MaxNoteLineId, long? MinNoteIndex, long? MaxNoteIndex) ReadNoteIdMaxima(SqliteConnection connection)
         {
             using var command = connection.CreateCommand();
             command.CommandText = SeforimDbSqlStrings.NoteIdMaxima;
@@ -2360,6 +2360,397 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal long ReadBookCountByTitle(string title) => Scalar(SeforimDbSqlStrings.IdMapBookCountByTitle, title, null) as long? ?? 0;
 
             internal long? ReadBookIdByTitle(string title) => Scalar(SeforimDbSqlStrings.IdMapBookIdByTitle, title, null) as long?;
+        }
+
+        // ── Scan sessions (the full-text corpus and the catalog indexer) ─────────────────
+
+        /// <summary>Opens a <see cref="ScanSession"/> on the library at <paramref name="databasePath"/>.
+        /// <paramref name="scanTuning"/>: a whole-library pass (the full-text corpus) - a bigger page
+        /// cache and in-memory temp store for this connection, put back on dispose.</summary>
+        internal static ScanSession OpenScanSession(string databasePath, bool scanTuning) => new ScanSession(databasePath, scanTuning);
+
+        /// <summary>
+        /// ONE connection held for a long read (an index build streaming millions of rows, or a
+        /// search's corpus seam), with the readers those callers need. Rows come back as plain data;
+        /// line content comes back RAW (the stored value, null for NULL) and the caller decodes it
+        /// with <see cref="Codec"/> - the same GetValue + Decode pair the codec's DecodeColumn makes.
+        /// Streaming readers keep their reader open until the caller stops enumerating.
+        /// Single-threaded, like the callers.
+        /// </summary>
+        internal sealed class ScanSession : IDisposable
+        {
+            private readonly SqliteConnection _conn;
+            private readonly bool _scanTuning;
+            private SqliteCommand? _bookLinesCommand, _bookNotesCommand;
+
+            internal ScanSession(string databasePath, bool scanTuning)
+            {
+                _conn = SqliteConnectionFactory.OpenCorpusRead(databasePath);
+                try
+                {
+                    Schema = SeforimDbSchema.ForDatabase(_conn, databasePath);
+                    Codec = SeforimDbLineContentCodec.Create(_conn);
+                    _scanTuning = scanTuning;
+                    if (scanTuning)
+                    {
+                        using var command = _conn.CreateCommand();
+                        command.CommandText = SeforimDbSqlStrings.FtsScanPragmas;
+                        command.ExecuteNonQuery();
+                    }
+                }
+                catch
+                {
+                    Codec?.Dispose();
+                    _conn.Dispose();
+                    throw;
+                }
+            }
+
+            /// <summary>The library's shape (probed once per file).</summary>
+            internal SeforimDbSchema Schema { get; }
+
+            /// <summary>The decoder for this library's stored line and note content.</summary>
+            internal SeforimDbLineContentCodec Codec { get; }
+
+            private long ScalarLong(string sql)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = sql;
+                return (long)command.ExecuteScalar()!;
+            }
+
+            // -- Full-text corpus --
+
+            internal long ReadLineCount() => ScalarLong(SeforimDbSqlStrings.FtsCountLines);
+
+            internal long ReadNoteCount() => ScalarLong(SeforimDbSqlStrings.FtsCountNotes);
+
+            internal long ReadLineCountUpTo(long upToId)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsCountLinesUpTo;
+                command.Parameters.AddWithValue("@id", upToId);
+                return (long)command.ExecuteScalar()!;
+            }
+
+            /// <summary>One line's stored content (ExecuteScalar's value: null when no row).</summary>
+            internal object? ReadLineContent(long id)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsGetLineContent(Schema);
+                command.Parameters.AddWithValue("@id", id);
+                return command.ExecuteScalar();
+            }
+
+            /// <summary>Lines by id (limit 0 = all), streamed: (id, raw content).</summary>
+            internal IEnumerable<(long Id, object? Content)> ReadLines(int limit)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsReadLines(Schema, limit > 0);
+                if (limit > 0) command.Parameters.AddWithValue("@lim", limit);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), RawValue(reader, 1));
+            }
+
+            /// <summary>Lines with id above <paramref name="afterId"/> (limit 0 = all), streamed.</summary>
+            internal IEnumerable<(long Id, object? Content)> ReadLinesAfter(long afterId, int limit)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsReadLinesAfter(Schema, limit > 0);
+                command.Parameters.AddWithValue("@after", afterId);
+                if (limit > 0) command.Parameters.AddWithValue("@lim", limit);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), RawValue(reader, 1));
+            }
+
+            /// <summary>One book's lines in reading order after skipping <paramref name="skip"/>,
+            /// streamed: (id, raw content). The statement is prepared once per session.</summary>
+            internal IEnumerable<(long Id, object? Content)> ReadBookLines(long bookId, long skip)
+            {
+                if (_bookLinesCommand == null)
+                {
+                    _bookLinesCommand = _conn.CreateCommand();
+                    _bookLinesCommand.CommandText = SeforimDbSqlStrings.FtsReadBookLines(Schema);
+                    _bookLinesCommand.Parameters.Add("@b", SqliteType.Integer);
+                    _bookLinesCommand.Parameters.Add("@skip", SqliteType.Integer);
+                }
+                _bookLinesCommand.Parameters["@b"].Value = bookId;
+                _bookLinesCommand.Parameters["@skip"].Value = skip;
+                using var reader = _bookLinesCommand.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), RawValue(reader, 1));
+            }
+
+            /// <summary>One book's notes in source order after skipping <paramref name="skip"/>,
+            /// streamed: (source line id, note index, raw body).</summary>
+            internal IEnumerable<(long LineId, long NoteIndex, object? Body)> ReadBookNotes(long bookId, long skip)
+            {
+                if (_bookNotesCommand == null)
+                {
+                    _bookNotesCommand = _conn.CreateCommand();
+                    _bookNotesCommand.CommandText = SeforimDbSqlStrings.FtsReadBookNotes;
+                    _bookNotesCommand.Parameters.Add("@b", SqliteType.Integer);
+                    _bookNotesCommand.Parameters.Add("@skip", SqliteType.Integer);
+                }
+                _bookNotesCommand.Parameters["@b"].Value = bookId;
+                _bookNotesCommand.Parameters["@skip"].Value = skip;
+                using var reader = _bookNotesCommand.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), reader.GetInt64(1), RawValue(reader, 2));
+            }
+
+            /// <summary>bookId -> line count, every book with lines.</summary>
+            internal Dictionary<long, long> ReadLineCountsByBook() => ReadCounts(SeforimDbSqlStrings.FtsLineCountsByBook);
+
+            /// <summary>bookId -> note count, every book with notes.</summary>
+            internal Dictionary<long, long> ReadNoteCountsByBook() => ReadCounts(SeforimDbSqlStrings.FtsNoteCountsByBook);
+
+            private Dictionary<long, long> ReadCounts(string sql)
+            {
+                var counts = new Dictionary<long, long>();
+                using var command = _conn.CreateCommand();
+                command.CommandText = sql;
+                using var r = command.ExecuteReader();
+                while (r.Read()) counts[r.GetInt64(0)] = r.GetInt64(1);
+                return counts;
+            }
+
+            /// <summary>The largest ids the notes-book encoding must hold (needs line_note).</summary>
+            internal (long? MaxLineId, long? MaxBookId, long? MaxNoteLineId, long? MinNoteIndex, long? MaxNoteIndex) ReadNoteIdMaxima()
+                => SeforimDbQueries.ReadNoteIdMaxima(_conn);
+
+            /// <summary>The tree-order walk's input rows, in load order.</summary>
+            internal (List<SeforimDbBookTreeOrder.CategoryInput> Categories, List<SeforimDbBookTreeOrder.BookInput> Books) ReadTreeOrderInputs()
+                => SeforimDbQueries.ReadTreeOrderInputs(_conn, Schema);
+
+            /// <summary>Lines by id (at most 999 ids), streamed: (id, raw content).</summary>
+            internal IEnumerable<(long Id, object? Content)> ReadLinesByIds(IReadOnlyList<long> ids)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchLines(Schema, ids.Count);
+                BindIds(command, "@p", ids);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), RawValue(reader, 1));
+            }
+
+            /// <summary>Lines by id (at most 999 ids) with their placement, streamed:
+            /// (id, raw content, book id - 0 when NULL, lineIndex - 0 when NULL).</summary>
+            internal IEnumerable<(long Id, object? Content, long BookId, int LineIndex)> ReadPlacedLinesByIds(IReadOnlyList<long> ids)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchPlacedLines(Schema, ids.Count);
+                BindIds(command, "@p", ids);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), RawValue(reader, 1),
+                                  reader.IsDBNull(2) ? 0 : reader.GetInt64(2), reader.IsDBNull(3) ? 0 : reader.GetInt32(3));
+            }
+
+            /// <summary>The placement of each line (at most 999 ids), no text: (id, book id, lineIndex), 0 for NULL.</summary>
+            internal List<(long Id, long BookId, int LineIndex)> ReadPlacements(IReadOnlyList<long> ids)
+            {
+                var rows = new List<(long, long, int)>(ids.Count);
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchPlacements(Schema, ids.Count);
+                BindIds(command, "@p", ids);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    rows.Add((reader.GetInt64(0), reader.IsDBNull(1) ? 0 : reader.GetInt64(1), reader.IsDBNull(2) ? 0 : reader.GetInt32(2)));
+                return rows;
+            }
+
+            /// <summary>The rank of a line within its book (lines before it in reading order).</summary>
+            internal long ReadLineRankInBook(long bookId, int lineIndex, long lineId)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsLineRankInBook;
+                command.Parameters.AddWithValue("@b", bookId);
+                command.Parameters.AddWithValue("@li", lineIndex);
+                command.Parameters.AddWithValue("@id", lineId);
+                return (long)command.ExecuteScalar()!;
+            }
+
+            /// <summary>The rank of a note within its book's notes.</summary>
+            internal long ReadNoteRankInBook(long bookId, int lineIndex, long sourceLineId, int noteIndex)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsNoteRankInBook;
+                command.Parameters.AddWithValue("@b", bookId);
+                command.Parameters.AddWithValue("@li", lineIndex);
+                command.Parameters.AddWithValue("@id", sourceLineId);
+                command.Parameters.AddWithValue("@ni", noteIndex);
+                return (long)command.ExecuteScalar()!;
+            }
+
+            /// <summary>Snippet lines (plain + short ids together at most 998): (matched id, lineIndex
+            /// delta - 0 = the line itself, raw content); short ids also bring their same-book
+            /// neighbours within <paramref name="radius"/>.</summary>
+            internal IEnumerable<(long Id, int Delta, object? Content)> ReadSnippetLines(
+                List<long> plain, int plainStart, int plainCount, List<long> shortIds, int shortStart, int shortCount, int radius)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchSnippetLines(Schema, plainCount, shortCount);
+                for (int i = 0; i < plainCount; i++) command.Parameters.AddWithValue("@p" + i, plain[plainStart + i]);
+                for (int i = 0; i < shortCount; i++) command.Parameters.AddWithValue("@s" + i, shortIds[shortStart + i]);
+                if (shortCount > 0) command.Parameters.AddWithValue("@radius", radius);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), reader.GetInt32(1), RawValue(reader, 2));
+            }
+
+            /// <summary>Same-book neighbours within <paramref name="radius"/> of each line (at most
+            /// 999 ids): (matched id, lineIndex delta, raw content, neighbour id).</summary>
+            internal IEnumerable<(long MatchedId, int Delta, object? Content, long NeighbourId)> ReadNeighbourLines(IReadOnlyList<long> ids, int radius)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchNeighborLines(Schema, ids.Count);
+                BindIds(command, "@p", ids);
+                command.Parameters.AddWithValue("@radius", radius);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), reader.GetInt32(1), RawValue(reader, 2), reader.GetInt64(3));
+            }
+
+            /// <summary>The notes of the given source lines (at most 999), streamed: (source line id,
+            /// note index, raw body, book id - 0 when NULL, lineIndex - 0 when NULL).</summary>
+            internal IEnumerable<(long LineId, long NoteIndex, object? Body, long BookId, int LineIndex)> ReadNotesOfLines(List<long> lineIds, int start, int count)
+            {
+                using var command = _conn.CreateCommand();
+                command.CommandText = SeforimDbSqlStrings.FtsFetchNotes(count);
+                for (int i = 0; i < count; i++) command.Parameters.AddWithValue("@p" + i, lineIds[start + i]);
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.GetInt64(0), reader.GetInt64(1), RawValue(reader, 2),
+                                  reader.IsDBNull(3) ? 0 : reader.GetInt64(3), reader.IsDBNull(4) ? 0 : reader.GetInt32(4));
+            }
+
+            // -- Catalog indexer --
+
+            /// <summary>Categories (id, parentId, title) in load order: level, then sibling order.</summary>
+            internal List<(int Id, int? ParentId, string Title)> ReadCatalogIndexCategories()
+            {
+                var list = new List<(int, int?, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(Schema.CategoryHasOrderIndex);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
+                return list;
+            }
+
+            /// <summary>Every book (id, title, categoryId, authors) in load order.</summary>
+            internal List<(int Id, string Title, int CategoryId, string? Authors)> ReadCatalogIndexBooks()
+            {
+                var list = new List<(int, string, int, string?)>();
+                using var cmd = _conn.CreateCommand();
+                // The tree-order columns at the tail are read by ReadTreeOrderInputs, not here.
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(hasIsBaseBook: false, hasDependenceType: false);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add((r.GetInt32(0), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(1) ? 0 : r.GetInt32(1),
+                        r.IsDBNull(3) ? null : r.GetString(3)));
+                return list;
+            }
+
+            /// <summary>bookId -> its first line (id, lineIndex - -1 when NULL).</summary>
+            internal Dictionary<int, (int LineId, int LineIndex)> ReadCatalogIndexFirstLines()
+            {
+                var map = new Dictionary<int, (int, int)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexFirstLines;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    map[r.GetInt32(0)] = (r.GetInt32(1), r.IsDBNull(2) ? -1 : r.GetInt32(2));
+                return map;
+            }
+
+            /// <summary>structureId -> (owning bookId, title, heTitle), every alt-TOC structure.</summary>
+            internal Dictionary<int, (int BookId, string Title, string HeTitle)> ReadCatalogIndexAltStructures()
+            {
+                var map = new Dictionary<int, (int, string, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexAltStructures;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    map[r.GetInt32(0)] = (
+                        r.IsDBNull(1) ? 0 : r.GetInt32(1),
+                        r.IsDBNull(2) ? "" : r.GetString(2),
+                        r.IsDBNull(3) ? "" : r.GetString(3));
+                return map;
+            }
+
+            /// <summary>One book's TOC rows (id, parentId, text, lineIndex - -1 when NULL).</summary>
+            internal List<(int Id, int? ParentId, string Text, int LineIndex)> ReadCatalogIndexTocRowsForBook(int bookId)
+            {
+                var rows = new List<(int, int?, string, int)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRowsForBook;
+                cmd.Parameters.AddWithValue("@b", bookId);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    rows.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(3) ? -1 : r.GetInt32(3)));
+                return rows;
+            }
+
+            /// <summary>Every TOC row ordered by book, streamed: (bookId, id, parentId, text, lineIndex - -1 when NULL).</summary>
+            internal IEnumerable<(int BookId, int Id, int? ParentId, string Text, int LineIndex)> ReadCatalogIndexTocRowsAllBooks()
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRowsAllBooks;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    yield return (r.GetInt32(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetInt32(2),
+                                  r.IsDBNull(3) ? "" : r.GetString(3), r.IsDBNull(4) ? -1 : r.GetInt32(4));
+            }
+
+            /// <summary>Every alt-TOC row ordered by structure, streamed: (structureId, id, parentId,
+            /// text, lineIndex - -1 when NULL, duplicates a regular TOC entry).</summary>
+            internal IEnumerable<(int StructureId, int Id, int? ParentId, string Text, int LineIndex, bool DupOfRegular)> ReadCatalogIndexAltTocRowsAllStructures()
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexAltTocRowsAllStructures;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    yield return (r.GetInt32(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetInt32(2),
+                                  r.IsDBNull(3) ? "" : r.GetString(3), r.IsDBNull(4) ? -1 : r.GetInt32(4),
+                                  !r.IsDBNull(5) && r.GetInt32(5) != 0);
+            }
+
+            /// <summary>One book's lines in order, streamed: (lineIndex - -1 when NULL, raw content).</summary>
+            internal IEnumerable<(int LineIndex, object? Content)> ReadCatalogIndexBookLines(int bookId)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBookLines(Schema);
+                cmd.Parameters.AddWithValue("@b", bookId);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    yield return (reader.IsDBNull(0) ? -1 : reader.GetInt32(0), RawValue(reader, 1));
+            }
+
+            private static object? RawValue(SqliteDataReader reader, int ordinal)
+                => reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
+
+            private static void BindIds(SqliteCommand command, string prefix, IReadOnlyList<long> ids)
+            {
+                for (int i = 0; i < ids.Count; i++) command.Parameters.Add(prefix + i, SqliteType.Integer).Value = ids[i];
+            }
+
+            public void Dispose()
+            {
+                _bookLinesCommand?.Dispose();
+                _bookNotesCommand?.Dispose();
+                // The codec holds the database's zstd dictionary, which is megabytes - release it
+                // with the connection it belongs to rather than waiting for a collection.
+                Codec.Dispose();
+                // The connection goes back to the SAME pool book reads draw from, and pragmas stay
+                // on the pooled handle: put back the standard read policy, or a later book read
+                // inherits the scan's 64 MB page cache.
+                try { if (_scanTuning) SqliteConnectionFactory.RestoreCorpusReadPragmas(_conn); }
+                finally { _conn.Dispose(); }
+            }
         }
     }
 

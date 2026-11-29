@@ -5,7 +5,6 @@ using Lucene.Net.Index;
 using Lucene.Net.Search;
 using Lucene.Net.Store;
 using Lucene.Net.Util;
-using Microsoft.Data.Sqlite;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
 
@@ -315,15 +314,16 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
 
     private int BuildInPlace(Action<int, int>? onProgress, CancellationToken ct)
     {
-        using var conn = OpenDb();
-        var categoryList = LoadCategories(conn);
-        var books = LoadBooks(conn);
-        var firstLines = LoadFirstLines(conn);
-        // The ONE precedence order (also what GetAllBooks ships and the full-text index
-        // stores by). Re-reads the two catalog queries, milliseconds against the build.
-        var bookRank = SeforimDbBookTreeOrder.Load(conn);
-        _mainWorkByBook = SeforimDbBookTreeOrder.LoadMainWork(conn);
-        var altStructures = LoadAltStructures(conn);
+        using var session = SeforimDbQueries.OpenScanSession(dbPath, scanTuning: false);
+        var categoryList = session.ReadCatalogIndexCategories();
+        var books = session.ReadCatalogIndexBooks();
+        var firstLines = session.ReadCatalogIndexFirstLines();
+        // The ONE precedence order (also what the full-text index stores by). Re-reads the
+        // two catalog queries, milliseconds against the build.
+        var (treeOrderCategories, treeOrderBooks) = session.ReadTreeOrderInputs();
+        var bookRank = SeforimDbBookTreeOrder.Compute(treeOrderCategories, treeOrderBooks);
+        _mainWorkByBook = SeforimDbBookTreeOrder.MainWorkTiers(treeOrderBooks);
+        var altStructures = session.ReadCatalogIndexAltStructures();
 
         // Full catalog (category) path per book — part of SearchText so a query can
         // address a book through its shelf: "תנך בראשית", "שלחן ערוך אורח חיים סימן ב"
@@ -407,7 +407,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         }
 
         // Regular TOC docs — one per entry, full root→leaf path prefixed by the title.
-        foreach (var group in StreamTocRowsByBook(conn))
+        foreach (var group in StreamTocRowsByBook(session))
         {
             ct.ThrowIfCancellationRequested();
             if (!bookMeta.TryGetValue(group.BookId, out var book)) continue;
@@ -417,7 +417,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         }
 
         // Alt-TOC docs — alternative structures (parshiot/aliyot, dapim, …), same shape.
-        foreach (var group in StreamAltTocRowsByStructure(conn))
+        foreach (var group in StreamAltTocRowsByStructure(session))
         {
             ct.ThrowIfCancellationRequested();
             if (!altStructures.TryGetValue(group.StructureId, out var st)) continue;
@@ -436,7 +436,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // documents (same fields, analyzer, ordering). 6. Final commit here. The writer
         // is left OPEN — the caller writes the ver file, does the final NRT refresh (so
         // the verses become visible), then disposes it.
-        docCount += IndexTanachVerses(writer, conn, books, TreeOrder, catalogPathByBook, ancestorsByBook, _mainWorkByBook, ct);
+        docCount += IndexTanachVerses(writer, session, books, TreeOrder, catalogPathByBook, ancestorsByBook, _mainWorkByBook, ct);
         writer.Commit();
         return docCount;
     }
@@ -475,14 +475,13 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// LineIndex = the marker's line.
     /// </summary>
     private static int IndexTanachVerses(
-        IndexWriter writer, SqliteConnection conn,
+        IndexWriter writer, SeforimDbQueries.ScanSession session,
         List<(int Id, string Title, int CategoryId, string? Authors)> books,
         Func<int, long> treeOrder, Dictionary<int, string> catalogPathByBook, Dictionary<int, int[]> ancestorsByBook,
         Dictionary<int, int> mainWorkByBook, CancellationToken ct)
     {
-        // One probe and one dictionary load for the whole Tanach scan, rather than per book.
-        var schema = SeforimDbSchema.Probe(conn);
-        using var codec = SeforimDbLineContentCodec.Create(conn);
+        // One dictionary load for the whole Tanach scan (the session's codec), rather than per book.
+        var codec = session.Codec;
 
         int added = 0;
         foreach (var book in books)
@@ -493,7 +492,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             int[] categoryAncestors = ancestorsByBook.GetValueOrDefault(book.Id, []);
 
             // The book's TOC entries (chapters), root-stripped, with resolved paths.
-            var rows = StripTitleRoots(LoadTocRowsForBook(conn, book.Id), book.Title, book.Id);
+            var rows = StripTitleRoots(LoadTocRowsForBook(session, book.Id), book.Title, book.Id);
             var byId = rows.ToDictionary(r => r.Id);
             var chainCache = new Dictionary<int, (string Path, int Level)>();
             (string Path, int Level) GetChain(TocRow row)
@@ -515,14 +514,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             string chapterPath = "";
             int chapterLevel = 0;
 
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBookLines(schema);
-            cmd.Parameters.AddWithValue("@b", book.Id);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            foreach (var (lineIndex, stored) in session.ReadCatalogIndexBookLines(book.Id))
             {
-                int lineIndex = reader.IsDBNull(0) ? -1 : reader.GetInt32(0);
-                string content = codec.DecodeColumnOrEmpty(reader, 1);
+                string content = codec.Decode(stored) ?? string.Empty;
 
                 // Advance to the TOC entry this line belongs to (reset the verse counter).
                 while (entryIdx + 1 < entries.Count && entries[entryIdx + 1].LineIndex <= lineIndex)
@@ -564,22 +558,11 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         return added;
     }
 
-    private static List<TocRow> LoadTocRowsForBook(SqliteConnection conn, int bookId)
+    private static List<TocRow> LoadTocRowsForBook(SeforimDbQueries.ScanSession session, int bookId)
     {
         var rows = new List<TocRow>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRowsForBook;
-        cmd.Parameters.AddWithValue("@b", bookId);
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            rows.Add(new TocRow
-            {
-                Id = r.GetInt32(0),
-                ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
-                BookId = bookId,
-                Text = r.IsDBNull(2) ? "" : r.GetString(2),
-                LineIndex = r.IsDBNull(3) ? -1 : r.GetInt32(3),
-            });
+        foreach (var (id, parentId, text, lineIndex) in session.ReadCatalogIndexTocRowsForBook(bookId))
+            rows.Add(new TocRow { Id = id, ParentId = parentId, BookId = bookId, Text = text, LineIndex = lineIndex });
         return rows;
     }
 
@@ -734,7 +717,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// each entry gets a doc with its full path, its depth as Level, and the next
     /// per-book sequence number as TreeOrder. <paramref name="catalogPath"/> is folded
     /// into SearchText only — never into the display path.</summary>
-    /// <summary>bookId -> main-work tier, for the build in progress (<see cref="SeforimDbBookTreeOrder.LoadMainWork"/>).</summary>
+    /// <summary>bookId -> main-work tier, for the build in progress (<see cref="SeforimDbBookTreeOrder.MainWorkTiers"/>).</summary>
     private Dictionary<int, int> _mainWorkByBook = new();
 
     private int IndexTocTree(
@@ -962,71 +945,6 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         public bool DupOfRegular;
     }
 
-    private SqliteConnection OpenDb() => SqliteConnectionFactory.OpenCorpusRead(dbPath);
-
-    /// <summary>Categories in the SAME order the frontend loads them (level, then
-    /// orderIndex when the column exists) — the tree-order computation depends on it.</summary>
-    private static List<(int Id, int? ParentId, string Title)> LoadCategories(SqliteConnection conn)
-    {
-        bool hasOrderIndex = false;
-        using (var probe = conn.CreateCommand())
-        {
-            probe.CommandText = "PRAGMA table_info(category)";
-            using var pr = probe.ExecuteReader();
-            while (pr.Read())
-                if (string.Equals(pr.GetString(1), "orderIndex", StringComparison.Ordinal)) hasOrderIndex = true;
-        }
-
-        var list = new List<(int, int?, string)>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexCategories(hasOrderIndex);
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            list.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
-        return list;
-    }
-
-    private static List<(int Id, string Title, int CategoryId, string? Authors)> LoadBooks(SqliteConnection conn)
-    {
-        var list = new List<(int, string, int, string?)>();
-        using var cmd = conn.CreateCommand();
-        // The tree-order columns at the tail are read by SeforimDbBookTreeOrder.Load, not here.
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexBooks(hasIsBaseBook: false, hasDependenceType: false);
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            list.Add((r.GetInt32(0), r.IsDBNull(2) ? "" : r.GetString(2), r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                r.IsDBNull(3) ? null : r.GetString(3)));
-        return list;
-    }
-
-    private static Dictionary<int, (int LineId, int LineIndex)> LoadFirstLines(SqliteConnection conn)
-    {
-        // SQLite MIN() aggregate guarantees the bare columns come from the minimal row.
-        var map = new Dictionary<int, (int, int)>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexFirstLines;
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            map[r.GetInt32(0)] = (r.GetInt32(1), r.IsDBNull(2) ? -1 : r.GetInt32(2));
-        return map;
-    }
-
-
-    /// <summary>All alt-TOC structures: structureId → owning bookId.</summary>
-    private static Dictionary<int, (int BookId, string Title, string HeTitle)> LoadAltStructures(SqliteConnection conn)
-    {
-        var map = new Dictionary<int, (int, string, string)>();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexAltStructures;
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            map[r.GetInt32(0)] = (
-                r.IsDBNull(1) ? 0 : r.GetInt32(1),
-                r.IsDBNull(2) ? "" : r.GetString(2),
-                r.IsDBNull(3) ? "" : r.GetString(3));
-        return map;
-    }
-
     private sealed class TocGroup
     {
         public int BookId;
@@ -1036,57 +954,33 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
 
     /// <summary>Stream all TOC entries ordered by book — one group per book so each
     /// book's tree is materialized (and released) in turn instead of all at once.</summary>
-    private static IEnumerable<TocGroup> StreamTocRowsByBook(SqliteConnection conn)
+    private static IEnumerable<TocGroup> StreamTocRowsByBook(SeforimDbQueries.ScanSession session)
     {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRowsAllBooks;
-        using var r = cmd.ExecuteReader();
-
         TocGroup? group = null;
-        while (r.Read())
+        foreach (var (bookId, id, parentId, text, lineIndex) in session.ReadCatalogIndexTocRowsAllBooks())
         {
-            int bookId = r.GetInt32(0);
             if (group is null || group.BookId != bookId)
             {
                 if (group is not null) yield return group;
                 group = new TocGroup { BookId = bookId };
             }
-            group.Rows.Add(new TocRow
-            {
-                Id = r.GetInt32(1),
-                ParentId = r.IsDBNull(2) ? null : r.GetInt32(2),
-                BookId = bookId,
-                Text = r.IsDBNull(3) ? "" : r.GetString(3),
-                LineIndex = r.IsDBNull(4) ? -1 : r.GetInt32(4),
-            });
+            group.Rows.Add(new TocRow { Id = id, ParentId = parentId, BookId = bookId, Text = text, LineIndex = lineIndex });
         }
         if (group is not null) yield return group;
     }
 
     /// <summary>Stream all alt-TOC entries ordered by structure — one group per structure.</summary>
-    private static IEnumerable<TocGroup> StreamAltTocRowsByStructure(SqliteConnection conn)
+    private static IEnumerable<TocGroup> StreamAltTocRowsByStructure(SeforimDbQueries.ScanSession session)
     {
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = SeforimDbSqlStrings.CatalogIndexAltTocRowsAllStructures;
-        using var r = cmd.ExecuteReader();
-
         TocGroup? group = null;
-        while (r.Read())
+        foreach (var (structureId, id, parentId, text, lineIndex, dupOfRegular) in session.ReadCatalogIndexAltTocRowsAllStructures())
         {
-            int structureId = r.GetInt32(0);
             if (group is null || group.StructureId != structureId)
             {
                 if (group is not null) yield return group;
                 group = new TocGroup { StructureId = structureId };
             }
-            group.Rows.Add(new TocRow
-            {
-                Id = r.GetInt32(1),
-                ParentId = r.IsDBNull(2) ? null : r.GetInt32(2),
-                Text = r.IsDBNull(3) ? "" : r.GetString(3),
-                LineIndex = r.IsDBNull(4) ? -1 : r.GetInt32(4),
-                DupOfRegular = !r.IsDBNull(5) && r.GetInt32(5) != 0,
-            });
+            group.Rows.Add(new TocRow { Id = id, ParentId = parentId, Text = text, LineIndex = lineIndex, DupOfRegular = dupOfRegular });
         }
         if (group is not null) yield return group;
     }
