@@ -92,7 +92,7 @@ export interface SharedCommentaryDeps {
   /** The lines the commentary covers when a whole section or a range is picked. */
   sectionLineIds: () => number[] | null
   sectionRange: () => { fromIndex: number; toIndex: number } | null
-  ensureLineContents: (lineIds: number[], readAheadLineIds?: number[]) => Promise<void>
+  ensureLineContents: (lineIds: number[]) => Promise<void>
   trimLineContents: (panel: CommentarySlot, keep: ((lineId: number) => boolean) | null) => void
   selectedLineId: import('vue').Ref<number | null>
   commentaryLineId: import('vue').Ref<number | null>

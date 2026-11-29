@@ -93,7 +93,7 @@ const props = defineProps<{
    * Resolves once these lines have their text. The windowed scroller asks for a
    * range's lines before mounting it, so a line is never on screen without its text.
    */
-  ensureLineContents: (lineIds: number[], readAheadLineIds?: number[]) => Promise<void>
+  ensureLineContents: (lineIds: number[]) => Promise<void>
   /**
    * Releases the text of lines far from the window, keeping the ones `keep` names
    * (see useCommentary's bounded text cache). Called after the window moves.
@@ -314,21 +314,9 @@ function lineIdsIn(start: number, end: number, items: FlatItem[] = flatItems.val
   return ids
 }
 
-// Rows of text fetched beyond the ones the scroller asks for, on the side it is moving
-// to: the window grows a few rows at a time, and a request per step leaves a fast
-// scroll waiting at the end of the mounted rows.
-const READ_AHEAD_ROWS = 200
-
-/** The scroller's row source: the text of a range's lines, fetched before the range mounts. */
+/** The scroller's row source: the text of exactly the range it is about to mount, fetched before it mounts. */
 function ensureRows(start: number, end: number): Promise<void> {
-  const mounted = windowedScroller.value?.renderedRange
-  const isGrowingUp = mounted != null && mounted.end > mounted.start && end <= mounted.start
-  const isGrowingDown = mounted != null && mounted.end > mounted.start && start >= mounted.end
-  const readAhead = [
-    ...(isGrowingDown ? [] : lineIdsIn(start - READ_AHEAD_ROWS, start)),
-    ...(isGrowingUp ? [] : lineIdsIn(end, end + READ_AHEAD_ROWS)),
-  ]
-  return props.ensureLineContents(lineIdsIn(start, end), readAhead)
+  return props.ensureLineContents(lineIdsIn(start, end))
 }
 
 /** Every real line id the panel shows, in reading order: the select-all copy scope. */
@@ -468,9 +456,9 @@ const scrollerGeneration = ref(0)
 /** The line whose list the last scroller showed: the saved place belongs to that list only. */
 let lastShownAnchor: number | null | undefined
 let openToken = 0
-/** Rows around the start row whose text is fetched before a list is swapped in (the scroller's first window is 12 above, 36 below). */
-const SWAP_ROWS_ABOVE = 20
-const SWAP_ROWS_BELOW = 60
+/** Rows around the start row whose text is fetched before a list is swapped in: the scroller's first window (12 above, 36 below). */
+const SWAP_ROWS_ABOVE = 12
+const SWAP_ROWS_BELOW = 36
 const isListReady = computed(() => !props.loading && props.groups.length > 0 && props.pinSettled)
 // Sync: the list going away and the next one arriving can fall in one tick, and each
 // list must get its own decision.

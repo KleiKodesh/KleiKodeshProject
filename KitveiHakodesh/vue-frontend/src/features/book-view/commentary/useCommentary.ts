@@ -269,45 +269,51 @@ export function useCommentary(
     return fetching
   }
 
-  // One request per this many lines: a select-all copy asks for every line at once.
+  // One request per this many lines (the service binds one parameter per id, under SQLite's
+  // 999 limit): a select-all copy asks for every line at once.
   const FETCH_CHUNK = 500
+
+  // Lines asked for this tick and not sent yet, with the request that will bring them: every
+  // ask in the same tick (both panels, a swap and the scroller) goes out as one request.
+  let queued: number[] = []
+  let flush: Promise<void> | null = null
+
+  function queueFetch(id: number): Promise<void> {
+    queued.push(id)
+    flush ??= Promise.resolve().then(() => {
+      const ids = queued
+      queued = []
+      flush = null
+      const sends: Promise<void>[] = []
+      for (let i = 0; i < ids.length; i += FETCH_CHUNK) sends.push(fetchContentsInto(ids.slice(i, i + FETCH_CHUNK)))
+      return Promise.all(sends).then(() => {})
+    })
+    contentFetches.set(id, flush)
+    return flush
+  }
 
   /**
    * Resolves once every one of these lines has its text (or is known to have
-   * none): the windowed scroller's row source. It asks for a range BEFORE mounting
-   * it, so a row is never on screen without its text. Lines another fetch already
-   * has in flight are awaited, not requested again. Rejects when a fetch fails, so
-   * the scroller mounts nothing rather than empty rows.
-   *
-   * `readAheadLineIds` are the lines the scroller will ask for next. They ride on the
-   * request these lines need, and never cause one of their own - so scrolling costs
-   * one request per read-ahead run, not one per extension of the window.
+   * none): the windowed scroller's row source. It asks for exactly the range it is
+   * about to mount, BEFORE mounting it, so a row is never on screen without its text
+   * and no text is fetched for rows it does not mount. Lines another fetch already
+   * has queued or in flight are awaited, not requested again. Rejects when a fetch
+   * fails, so the scroller mounts nothing rather than empty rows.
    */
-  async function ensureLineContents(lineIds: number[], readAheadLineIds: number[] = []): Promise<void> {
+  async function ensureLineContents(lineIds: number[]): Promise<void> {
     if (previousLinesById && isPreviousListGone()) previousLinesById = null
     if (!linesById.size && !previousLinesById?.size) return
     const hasLine = (id: number) => linesById.has(id) || previousLinesOf(id).length > 0
-    const waits: Promise<void>[] = []
-    const wanted: number[] = []
+    const waits = new Set<Promise<void>>()
     const seen = new Set<number>()
     for (const id of lineIds) {
       if (id <= 0 || contentSettled.has(id) || seen.has(id)) continue
       seen.add(id)
       const inFlight = contentFetches.get(id)
-      if (inFlight) waits.push(inFlight)
-      else if (hasLine(id)) wanted.push(id)
+      if (inFlight) waits.add(inFlight)
+      else if (hasLine(id)) waits.add(queueFetch(id))
     }
-    if (wanted.length) {
-      for (const id of readAheadLineIds) {
-        if (id <= 0 || contentSettled.has(id) || seen.has(id) || contentFetches.has(id) || !hasLine(id)) continue
-        seen.add(id)
-        wanted.push(id)
-      }
-    }
-    for (let i = 0; i < wanted.length; i += FETCH_CHUNK) {
-      waits.push(fetchContentsInto(wanted.slice(i, i + FETCH_CHUNK)))
-    }
-    if (waits.length) await Promise.all(waits)
+    if (waits.size) await Promise.all(waits)
   }
 
   /**
