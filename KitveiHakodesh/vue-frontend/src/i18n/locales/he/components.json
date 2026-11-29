@@ -43,5 +43,16 @@
     "installFailed": "לא ניתן היה להפעיל את ההתקנה. נא לנסות שוב מאוחר יותר."
   },
   "loading": "טוען...",
-  "openFileLocation": "פתח את מיקום הקובץ"
+  "openFileLocation": "פתח את מיקום הקובץ",
+  "sideBar": {
+    "toc": "תוכן עניינים",
+    "search": "תוצאות חיפוש",
+    "searchPlaceholder": "חיפוש בטקסט",
+    "searchHint": "הקלידו מילה לחיפוש בטקסט; התוצאות יופיעו כאן",
+    "noResults": "לא נמצאו תוצאות",
+    "resultCount": "{n} תוצאות",
+    "searching": "מחפש...",
+    "paragraph": "פסקה {n}",
+    "line": "שורה {n}"
+  }
 }

@@ -43,5 +43,16 @@
     "installFailed": "The installer could not be started. Please try again later."
   },
   "loading": "Loading...",
-  "openFileLocation": "Open file location"
+  "openFileLocation": "Open file location",
+  "sideBar": {
+    "toc": "Table of contents",
+    "search": "Search results",
+    "searchPlaceholder": "Search in the text",
+    "searchHint": "Type a word to search the text; the results show here",
+    "noResults": "No results found",
+    "resultCount": "{n} results",
+    "searching": "Searching...",
+    "paragraph": "Paragraph {n}",
+    "line": "Line {n}"
+  }
 }
