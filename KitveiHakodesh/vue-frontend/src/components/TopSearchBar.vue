@@ -9,7 +9,7 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
 
 <template>
   <div class="top-search-bar">
-    <div class="search-inner" :style="{ gap }">
+    <div class="search-inner" :class="{ 'has-left': $slots.left, 'has-right': $slots.right }" :style="{ gap }">
       <div v-if="$slots.left" class="slot-left"><slot name="left" /></div>
       <slot />
       <div v-if="$slots.right" class="slot-right"><slot name="right" /></div>
@@ -54,6 +54,13 @@ withDefaults(defineProps<{ gap?: string }>(), { gap: '6px' })
    `flex: 1` and its text direction. */
 .search-inner :slotted(input) {
   font-size: var(--page-search-font, 13px);
+}
+/* A button at an end sits near the edge: the pill's padding would add to its own empty space. */
+.search-inner.has-left {
+  padding-inline-start: 3px;
+}
+.search-inner.has-right {
+  padding-inline-end: 3px;
 }
 .slot-left {
   display: flex;
