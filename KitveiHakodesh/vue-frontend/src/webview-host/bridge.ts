@@ -11,6 +11,7 @@ import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { serviceCall, serviceCallVoid } from './serviceClient'
 import { ServiceUnavailableError, isPersistentReason } from './serviceAvailability'
 import { showToast } from '@/composables/useToast'
+import { hostDiagLog } from './hostDiagLog'
 import { t } from '@/i18n'
 
 declare global {
@@ -275,7 +276,9 @@ export async function restoreLocalFile(filePath: string): Promise<LocalFileResto
       return null
     }
   }
+  hostDiagLog('open', `restoreLocalFile asked: ${filePath}`)
   const res = await action<{ url?: string; error?: string }>('restoreLocalFile', { filePath })
+  hostDiagLog('open', `restoreLocalFile answered: ${res.error ? `error ${res.error}` : res.url}`)
   if (res.error || !res.url) {
     console.error('[bridge] restoreLocalFile failed in the host', { filePath, reply: res })
     return null

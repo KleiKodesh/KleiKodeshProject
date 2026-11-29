@@ -15,6 +15,7 @@ import { usePdfViewHistory } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
 import { linkPdfSearchIndex } from './pdfSearchIndexLink'
 import { PDF_RESOURCES_URL } from './pdfResources'
+import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 GlobalWorkerOptions.workerSrc = workerUrl
@@ -238,13 +239,75 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     loadProgress.value = Number.NaN
     let passwordCancelled = false
     let password = keep ? openedPassword : null
+    // Steps of this open go to the app's own log (logs\pdf-open.log), so a stuck open can be read afterwards.
+    const openedAt = performance.now()
+    let stage = 'start'
+    const step = (s: string, extra = '') => {
+      stage = s
+      hostDiagLog('pdf', `#${generation} ${s} +${Math.round(performance.now() - openedAt)} ms${extra ? ' ' + extra : ''}`)
+    }
+    step('open', typeof source === 'string' ? source.slice(0, 100) : `bytes ${source.length}`)
+    // A document that loaded but never drew: what the viewer and its container look like, and whether
+    // the worker still answers (getPage). Dumped after 5 s and 15 s of an open that is still loading.
+    const dumpStuckState = async (after: string) => {
+      if (generation !== openGeneration || !loading.value) return
+      const c = container.value
+      const view = viewer.value
+      const first = view?.getPageView(0)
+      const doc = pdfDocument.value
+      let getPageAnswer = 'no document yet'
+      if (doc) {
+        const askedAt = performance.now()
+        getPageAnswer = await Promise.race([
+          doc.getPage(1).then(() => `answered in ${Math.round(performance.now() - askedAt)} ms`),
+          new Promise<string>((resolve) => setTimeout(() => resolve('NO ANSWER in 4 s'), 4000)),
+        ]).catch((e) => `FAILED ${e instanceof Error ? e.message : String(e)}`)
+      }
+      // The worker's side of drawing page 1 (its drawing instructions) and the main thread's side (fonts, resources).
+      let opListAnswer = 'no document yet'
+      if (doc) {
+        const askedAt = performance.now()
+        opListAnswer = await Promise.race([
+          doc.getPage(1).then((p) => p.getOperatorList()).then((l) => `${l.fnArray.length} ops in ${Math.round(performance.now() - askedAt)} ms`),
+          new Promise<string>((resolve) => setTimeout(() => resolve('NO ANSWER in 4 s'), 4000)),
+        ]).catch((e) => `FAILED ${e instanceof Error ? e.message : String(e)}`)
+      }
+      // PDF.js draws from requestAnimationFrame callbacks, which a page the browser treats as hidden never gets.
+      const frameAnswer = await Promise.race([
+        new Promise<string>((resolve) => (c?.ownerDocument.defaultView ?? window).requestAnimationFrame(() => resolve('fires'))),
+        new Promise<string>((resolve) => setTimeout(() => resolve('NEVER fires (2 s)'), 2000)),
+      ])
+      // The window this code runs in (PDF.js's own scheduling uses it), which can differ from the window the pages are drawn in.
+      const ownFrameAnswer = await Promise.race([
+        new Promise<string>((resolve) => window.requestAnimationFrame(() => resolve('fires'))),
+        new Promise<string>((resolve) => setTimeout(() => resolve('NEVER fires (2 s)'), 2000)),
+      ])
+      const sameWindow = (c?.ownerDocument.defaultView ?? window) === window
+      const fontSet = c?.ownerDocument.fonts
+      const faces = fontSet ? [...fontSet] : []
+      const notLoaded = faces.filter((f) => f.status !== 'loaded').map((f) => `${f.family}:${f.status}`).slice(0, 6).join(',')
+      const resources = performance.getEntriesByType('resource')
+        .filter((e) => e.name.includes('pdfjs-dist-res'))
+        .map((e) => `${e.name.split('pdfjs-dist-res/')[1]}:${Math.round(e.duration)}ms`).slice(-10).join(', ')
+      hostDiagLog('pdf', `#${generation} STUCK DETAIL after ${after}: operator list ${opListAnswer}; fonts ${faces.length} (not loaded: ${notLoaded || 'none'}), status ${fontSet?.status}; ` +
+        `pdf.js resources fetched by the page: ${resources || 'none'}; document hidden=${c?.ownerDocument.hidden} visibility=${c?.ownerDocument.visibilityState}; animation frames ${frameAnswer}; hasFocus=${c?.ownerDocument.hasFocus()}; ` +
+        `code's own window: same as drawing window=${sameWindow} visibility=${document.visibilityState} animation frames ${ownFrameAnswer} url=${location.href.slice(0, 50)}`)
+      hostDiagLog('pdf', `#${generation} STILL LOADING after ${after}, last step "${stage}", progress ${loadProgress.value}; ` +
+        `container ${c ? `${c.clientWidth}x${c.clientHeight} visible=${c.offsetParent !== null} inDocument=${c.isConnected}` : 'none'}; ` +
+        `viewer pages ${view?.pagesCount ?? '-'} scale ${view?.currentScale ?? '-'} page1 renderingState ${first?.renderingState ?? '-'} ` +
+        `canvas ${first?.canvas ? `${first.canvas.width}x${first.canvas.height}` : 'none'} size ${first ? `${Math.round(first.width)}x${Math.round(first.height)}` : '-'}; getPage(1) ${getPageAnswer}`)
+    }
+    setTimeout(() => void dumpStuckState('5 s'), 5000)
+    setTimeout(() => void dumpStuckState('15 s'), 15000)
     try {
       void loadingTask?.destroy()
       if (!pdfWorker) pdfWorker = acquirePdfWorker()
+      step('worker ready')
       // Random access: only the parts the shown pages need are read, never the whole file
       // (pdfRangeTransport.ts). Hosts without Range answers: the file by url.
       const range = typeof source === 'string' ? await rangeTransportFor(source) : null
       if (generation !== openGeneration) return
+      step('range transport', range ? `size ${range.size}` : 'none (the file by url)')
       loadingTask = getDocument({
         worker: pdfWorker,
         ...(typeof source === 'string'
@@ -259,8 +322,11 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         // XFA forms: PDFViewer draws them in its XFA layer; their values save like other form fields.
         enableXfa: true,
       })
+      step('getDocument called')
+      let firstProgress = true
       loadingTask.onProgress = ({ loaded, total }: { loaded: number; total: number }) => {
         if (generation === openGeneration) loadProgress.value = total > 0 ? Math.min(100, (loaded / total) * 100) : Number.NaN
+        if (firstProgress && generation === openGeneration) { firstProgress = false; step('first progress', `${loaded} of ${total}`) }
       }
       // Protected document: ask (PdfPasswordDialog); Cancel hands PDF.js an error, as its password_prompt.js.
       loadingTask.onPassword = (updateCallback: (password: string | Error) => void, reason: number) => {
@@ -283,6 +349,9 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       }
       const doc = await loadingTask.promise
       if (generation !== openGeneration) return
+      step('document loaded', `${doc.numPages} pages`)
+      eventBus.on('pagesinit', () => step('pagesinit'), { once: true })
+      eventBus.on('pagerendered', (e: { pageNumber: number }) => step('first page drawn', `page ${e.pageNumber}`), { once: true })
       rangeTransport.value = range
       openedPassword = password
       pdfDocument.value = doc
@@ -329,6 +398,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       }, { once: true })
     } catch (err) {
       if (generation !== openGeneration) return
+      step('FAILED', err instanceof Error ? `${err.name}: ${err.message}` : String(err))
       loading.value = false
       passwordRequest.value = null
       loadError.value = err instanceof Error ? err.message : String(err)

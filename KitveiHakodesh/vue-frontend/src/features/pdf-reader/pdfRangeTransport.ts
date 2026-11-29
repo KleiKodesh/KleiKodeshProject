@@ -1,4 +1,5 @@
 import { PDFDataRangeTransport } from 'pdfjs-dist'
+import { hostDiagLog } from '@/webview-host/hostDiagLog'
 
 /**
  * Random access to PDFs served by the host (WebView2): it answers a Range request with 206, but a
@@ -44,11 +45,15 @@ export class PdfRangeTransport extends PDFDataRangeTransport {
   // that never arrives leaves its page waiting for ever). After the last try it is logged.
   private async deliverRange(begin: number, end: number) {
     for (let attempt = 1; ; attempt++) {
+      const startedAt = performance.now()
       try {
         this.onDataRange(begin, await this.readRange(begin, end))
+        const took = Math.round(performance.now() - startedAt)
+        if (took > 2000) hostDiagLog('pdf range', `slow part ${begin}-${end - 1}: ${took} ms`)
         return
       } catch (e) {
         if (this.aborter.signal.aborted) return
+        hostDiagLog('pdf range', `part ${begin}-${end - 1} failed (try ${attempt} of ${RANGE_RETRIES}) after ${Math.round(performance.now() - startedAt)} ms: ${e instanceof Error ? e.message : String(e)}`)
         if (attempt >= RANGE_RETRIES) {
           console.error('PDF part fetch failed', e)
           return
@@ -65,15 +70,18 @@ export class PdfRangeTransport extends PDFDataRangeTransport {
 
 /** A range transport for `url` when the host answers Range with 206; otherwise null (open by url). */
 export async function rangeTransportFor(url: string): Promise<PdfRangeTransport | null> {
+  const startedAt = performance.now()
   try {
     const r = await fetch(url, { headers: { Range: `bytes=0-${PROBE_BYTES - 1}` } })
     const size = Number(/\/(\d+)\s*$/.exec(r.headers.get('Content-Range') ?? '')?.[1])
+    hostDiagLog('pdf range', `probe answered ${r.status}, content-range "${r.headers.get('Content-Range') ?? ''}" in ${Math.round(performance.now() - startedAt)} ms`)
     if (r.status !== 206 || !(size > 0)) {
       void r.body?.cancel()
       return null
     }
     return new PdfRangeTransport(url, size, new Uint8Array(await r.arrayBuffer()))
-  } catch {
+  } catch (e) {
+    hostDiagLog('pdf range', `probe FAILED after ${Math.round(performance.now() - startedAt)} ms, opening by url instead: ${e instanceof Error ? e.message : String(e)}`)
     return null
   }
 }

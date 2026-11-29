@@ -65,6 +65,7 @@ import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
+import { hostDiagLog } from '@/webview-host/hostDiagLog'
 const props = defineProps<{
   url: string
   fileName?: string | null
@@ -323,7 +324,10 @@ if (props.outlineTarget) {
     })
   }, { once: true })
 }
-onMounted(() => void pdf.open(props.url, undefined, !!props.outlineTarget))
+onMounted(() => {
+  hostDiagLog('open', `reader view mounted: ${props.url.slice(0, 100)}`)
+  void pdf.open(props.url, undefined, !!props.outlineTarget)
+})
 // A Save As re-points the tab at the new file (new url) while this view already shows its bytes.
 let adoptedUrl: string | null = null
 watch(() => props.url, (url) => {

@@ -985,6 +985,8 @@ namespace KitveiHakodeshLib
                 _serviceRelay?.Detach();
                 _webSites?.Detach();
                 StopWatchingLowMemory();
+            PdfOpenLog.Begin();
+            PdfOpenLog.WatchPage(_webView.CoreWebView2);
                 if (_serviceRelay != null) KitveiHakodeshLib.Service.KitveiHakodeshServiceOwnership.WindowClosed();
 
             }

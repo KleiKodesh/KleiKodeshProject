@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
+import { installHostAnimationFrame } from './webview-host/hostAnimationFrame'
 import { VueWindowedScroller } from 'vue-windowed-scroller'
 import { createPinia } from 'pinia'
 import App from './App.vue'
@@ -114,6 +115,8 @@ if (hasHostBridge) {
   installHostPersistenceFlush(() => useWorkspaceStore().discardWindowData())
   // Tabs dragged between the desktop app's windows travel through these (tabMove.ts).
   installTabMoveHost()
+  // The page's own window is hidden (it draws every window); PDF.js draws on its animation frames (hostAnimationFrame.ts).
+  installHostAnimationFrame()
   window.chrome?.webview?.postMessage({ id: '0', action: 'appReady' })
   // The desktop host keeps its last-session snapshot up until this: hiding it on
   // 'appReady' would show the restored view empty while its content is still loading.

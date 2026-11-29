@@ -245,6 +245,7 @@
     <Compile Include="Pdf\WindowsRecentDocuments.cs" />
     <Compile Include="Pdf\WordToPdfConverter.cs" />
     <Compile Include="Dictionary\WordThesaurusProvider.cs" />
+    <Compile Include="Pdf\PdfOpenLog.cs" />
     <Compile Include="WordExporter.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

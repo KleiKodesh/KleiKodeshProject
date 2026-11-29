@@ -139,6 +139,11 @@ namespace KitveiHakodeshLib
                         // The restored view has fetched and painted: the snapshot splash can go.
                         case "contentReady": _HideSplash(); OnContentReady(); break;
                         case "persistenceFlushed": _persistenceFlushAck?.TrySetResult(true); break;
+                        // The page's own steps of opening a file, for logs/pdf-open.log (PdfOpenLog).
+                        case "diagLog":
+                            PdfOpenLog.Log("page " + (root.TryGetProperty("topic", out var dt) ? dt.GetString() : "?"),
+                                root.TryGetProperty("text", out var dx) ? dx.GetString() : "");
+                            break;
                         case "tabMoveResult": HandleTabMoveResult(root); break;
                         case "triggerHbSaveAs": _hb.HandleTriggerHbSaveAs(root, id); break;
                         case "revealHbLocalFile": _hb.HandleRevealHbLocalFile(root, id); break;

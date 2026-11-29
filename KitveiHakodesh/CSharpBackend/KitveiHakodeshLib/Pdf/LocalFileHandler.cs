@@ -291,7 +291,8 @@ namespace KitveiHakodeshLib.LocalFile
             try
             {
                 string filePath = root.GetProperty("filePath").GetString();
-                if (!File.Exists(filePath)) { _bridge.Reply(id, new { error = HostText.FileNotFound }); return; }
+                PdfOpenLog.Log("host", "restoreLocalFile " + filePath);
+                if (!File.Exists(filePath)) { PdfOpenLog.Log("host", "restoreLocalFile: file not found"); _bridge.Reply(id, new { error = HostText.FileNotFound }); return; }
 
                 string ext = Path.GetExtension(filePath).ToLowerInvariant();
                 if (!LocalFileOpenRules.IsSupported(filePath, out _)) { _bridge.Reply(id, new { error = ext == ".xml" ? HostText.NotAWordXmlFile : HostText.FileTypeNotSupported }); return; }
@@ -305,7 +306,9 @@ namespace KitveiHakodeshLib.LocalFile
                 }
                 if (ext == ".pdf" || ext == ".htm" || ext == ".html")
                 {
-                    _bridge.Reply(id, new { url = RegisterFolder(filePath) });
+                    string openUrl = RegisterFolder(filePath);
+                    PdfOpenLog.Log("host", "restoreLocalFile -> " + openUrl + " (" + new FileInfo(filePath).Length + " bytes)");
+                    _bridge.Reply(id, new { url = openUrl });
                     return;
                 }
 
@@ -316,6 +319,7 @@ namespace KitveiHakodeshLib.LocalFile
             }
             catch (Exception ex)
             {
+                PdfOpenLog.LogException("host", "restoreLocalFile", ex);
                 _bridge.Reply(id, new { error = ex.Message });
             }
         }
@@ -860,8 +864,22 @@ namespace KitveiHakodeshLib.LocalFile
             Uri uri;
             if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out uri) || !uri.Host.Equals(Host, StringComparison.OrdinalIgnoreCase)) return;
             var env = ((CoreWebView2)sender).Environment;
-            try { e.Response = Answer(env, e.Request, uri); }
-            catch { e.Response = Reply(env, 500, "Internal Server Error", ""); }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                e.Response = Answer(env, e.Request, uri);
+            }
+            catch (Exception ex)
+            {
+                PdfOpenLog.LogException("range", e.Request.Method + " " + uri.AbsolutePath, ex);
+                e.Response = Reply(env, 500, "Internal Server Error", "");
+            }
+            try
+            {
+                PdfOpenLog.Log("range", e.Request.Method + " " + e.Request.Headers.GetHeader("Range") + " -> " + e.Response.StatusCode +
+                    " " + e.Response.Headers.GetHeader("Content-Range") + " in " + timer.ElapsedMilliseconds + " ms");
+            }
+            catch { }
         }
 
         private static CoreWebView2WebResourceResponse Reply(CoreWebView2Environment env, int status, string reason, string headers, Stream body = null)
