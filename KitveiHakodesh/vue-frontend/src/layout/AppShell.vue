@@ -50,7 +50,7 @@ provide(PANE_NAVIGATION_KEY, {
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
       <AppNavSidePanel v-if="sidePanelShown" />
-      <main class="app-shell-content" :class="{ 'app-shell-content--inset': sidePanelShown }">
+      <main class="app-shell-content" :class="{ 'app-shell-content--inset': settingsStore.getNavSidebarVisible() }">
         <AppPageView />
       </main>
     </div>
@@ -93,10 +93,10 @@ provide(PANE_NAVIGATION_KEY, {
   container: app-shell / inline-size;
   background: var(--bg-primary);
 }
-/* With the side panel open the chrome wraps the content on two sides (title bar above,
-   rail + panel beside it), so the content reads as a sheet set into the frame, like
-   VS Code's editor: a hairline and a rounded corner where it meets the panel and the bar.
-   inline-start is the panel's side (the physical right in RTL). */
+/* With the rail up the chrome wraps the content on two sides (title bar above, the rail -
+   and the side panel when open - beside it), so the content reads as a sheet set into the frame, like
+   VS Code's editor: a hairline and a rounded corner where it meets the rail and the bar.
+   inline-start is the rail's side (the physical right in RTL). */
 .app-shell-content--inset {
   border-start-start-radius: 8px;
   border-top: 1px solid var(--border-color);
