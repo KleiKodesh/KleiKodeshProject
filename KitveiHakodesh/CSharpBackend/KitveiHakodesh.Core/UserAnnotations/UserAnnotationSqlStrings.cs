@@ -107,6 +107,13 @@ namespace KitveiHakodesh.Core.UserAnnotations
             WHERE bookId IN ({In("b", bookCount)}) AND lineId IN ({In("l", lineCount)})
             ORDER BY lineId, startOffset";
 
+        /// <summary>Every note of one book, in reading order (line ids rise with the text).</summary>
+        internal const string NotesOfBook = @"
+            SELECT id, bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt
+            FROM user_notes
+            WHERE bookId = @b
+            ORDER BY lineId, startOffset";
+
         internal const string InsertNote = @"
             INSERT INTO user_notes (bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt)
             VALUES (@bookId, @lineId, @startOffset, @endOffset, @note, @quote, @createdAt, @updatedAt)";

@@ -16,9 +16,13 @@ import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
 import SideBarBookmarks from '@/components/sideBar/SideBarBookmarks.vue'
+import BookmarkNamePopup from '@/components/sideBar/BookmarkNamePopup.vue'
+import { updateBookBookmarks } from '@/stores/bookBookmarks'
+import BookViewNotesTab from './BookViewNotesTab.vue'
+import type { UserNoteRow } from '@/webview-host/userSettingsDb'
 import { bookmarkFromPoint } from './lines/bookmarkPoint'
 import type { ReaderSideMode } from '@/components/sideBar/readerSideBarTypes'
-import { IconTextBulletListTree16Regular, IconBookmark16Regular, IconSearch16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconTextBulletListTree16Regular, IconBookmark16Regular, IconSearch16Regular, IconComment16Regular } from '@iconify-prerendered/vue-fluent'
 import { useBookViewSearchResults } from './useBookViewSearchResults'
 import type { BookViewSideMode } from './useBookViewSidePanel'
 import BookViewTocTree from './toc/BookViewTocTree.vue'
@@ -144,6 +148,7 @@ const {
 const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
   { id: 'toc', icon: IconTextBulletListTree16Regular, label: 'components.sideBar.toc', iconClass: 'dir-icon-ltr', shortcut: 'Ctrl+K' },
   { id: 'bookmarks', icon: IconBookmark16Regular, label: 'components.sideBar.bookmarks' },
+  { id: 'notes', icon: IconComment16Regular, label: 'components.sideBar.notes' },
   { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
 ]
 /** The search tab is on screen: the text shows the search's marks as with the bar open. */
@@ -232,6 +237,14 @@ function goToBookmark(bookmark: BookBookmark) {
     bookmark.lineId, bookmark.lineIndex, bookmark.letterOffset ?? 0, bookmark.selectionLetterCount ?? 0)
 }
 
+/** The toolbar's "add note" tool: armed, the next click on a line drops a note (BookViewLinesContent). */
+const noteToolArmed = ref(false)
+
+/** The side bar notes tab: lands the note's text and selects it. */
+function goToNote(note: UserNoteRow) {
+  void linesContentRef.value?.scrollToNoteRange(note.lineId, note.startOffset, note.endOffset)
+}
+
 /** The side bar bookmarks tab's new bookmark: the selection, or the top of the view (as the
  *  toolbar dropdown's). Null while the line there has no real id yet. */
 function sideBookmarkForNow(): BookBookmark | null {
@@ -242,9 +255,33 @@ function sideBookmarkForNow(): BookBookmark | null {
 }
 const sideBookmarkIsCurrent = (bookmark: BookBookmark) => bookmark.lineId === lines.value.at(currentScrollLineIndex.value)?.id
 
-/** The lines' context menu: the toolbar's bookmarks dropdown opens on the new bookmark. */
-function createBookmark() {
-  void toolbarRef.value?.createBookmark()
+/**
+ * Add a bookmark (toolbar button, Ctrl+Shift+D, the lines' context menu): the point is read
+ * FIRST (anything opening moves focus off the selection). A speech bubble at its place asks for
+ * its name (BookmarkNamePopup); the bookmark is saved when the bubble closes with a name (or
+ * Enter on the suggested one), and dropped when it closes empty or on Esc. The side panel is left
+ * as it is, open or shut (its bookmarks tab has its own + button).
+ */
+const sideBookmarksRef = ref<InstanceType<typeof SideBarBookmarks> | null>(null)
+/** The bookmark the name popup is naming (null: no popup). */
+const namingBookmark = ref<BookBookmark | null>(null)
+/** Where the named bookmark's point is on screen now (the popup follows it as the text scrolls). */
+function namingPointRect(): DOMRect | null {
+  const bookmark = namingBookmark.value
+  return bookmark ? linesContentRef.value?.bookmarkPointRect(bookmark.lineIndex, bookmark.letterOffset ?? 0) ?? null : null
+}
+async function createBookmark() {
+  const bookmark = sideBookmarkForNow()
+  if (!bookmark || bookId == null) return
+  namingBookmark.value = bookmark
+}
+function onBookmarkNamed(name: string | null, keep: boolean) {
+  const bookmark = namingBookmark.value
+  namingBookmark.value = null
+  if (!bookmark || !keep || bookId == null) return
+  const named = name ? { ...bookmark, label: name } : bookmark
+  void updateBookBookmarks(bookId, (stored) => [...stored, named])
+    .catch((error) => console.error('Saving bookmarks failed', error))
 }
 
 // ── Read aloud ── The toolbar button opens the panel and starts reading from the selection
@@ -675,7 +712,9 @@ function getSideEditionOutlineTarget(): string | undefined {
       @export-to-word="onExportToWord"
       @cancel-export-to-word="onCancelExportToWord"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"
-      @go-to-bookmark="goToBookmark"
+      @add-bookmark="createBookmark"
+      :note-tool-armed="noteToolArmed"
+      @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @go-to-start="goToBookEdge('start')"
       @go-to-end="goToBookEdge('end')"
@@ -698,7 +737,9 @@ function getSideEditionOutlineTarget(): string | undefined {
         @export-to-word="onExportToWord"
         @cancel-export-to-word="onCancelExportToWord"
         @navigate-to-next-section="navigateToAdjacentTocSection('next')"
-        @go-to-bookmark="goToBookmark"
+        @add-bookmark="createBookmark"
+        :note-tool-armed="noteToolArmed"
+        @toggle-note-tool="noteToolArmed = !noteToolArmed"
         @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
         @go-to-start="goToBookEdge('start')"
         @go-to-end="goToBookEdge('end')"
@@ -747,11 +788,19 @@ function getSideEditionOutlineTarget(): string | undefined {
               />
               <SideBarBookmarks
                 v-else-if="mode === 'bookmarks' && bookId != null"
+                ref="sideBookmarksRef"
                 :owner="bookId"
                 :create="sideBookmarkForNow"
                 :is-current="sideBookmarkIsCurrent"
                 :empty-text="$t('components.sideBar.noBookmarks')"
                 @select="goToBookmark"
+              />
+              <BookViewNotesTab
+                v-else-if="mode === 'notes' && bookId != null"
+                :book-id="bookId"
+                @select="goToNote"
+                @edit="(note) => linesContentRef?.editNote(note)"
+                @delete="(note) => deleteNote(note)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
@@ -776,6 +825,7 @@ function getSideEditionOutlineTarget(): string | undefined {
 
         <!-- content-area: always fills remaining horizontal space -->
         <div ref="contentAreaRef" class="content-area">
+          <BookmarkNamePopup v-if="namingBookmark" :locate="namingPointRect" :fallback="contentAreaRef" @done="onBookmarkNamed" />
           <BookViewReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
           <!--
             One nested layout, always: each side commentary is a column beside the
@@ -822,6 +872,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     v-if="idbResolved"
                     :key="sideColumnsKey"
                     ref="linesContentRef"
+                    v-model:note-tool-armed="noteToolArmed"
                     @create-bookmark="createBookmark"
                     :lines="lines"
                     :lines-revision="linesRevision"
@@ -961,11 +1012,19 @@ function getSideEditionOutlineTarget(): string | undefined {
               />
               <SideBarBookmarks
                 v-else-if="mode === 'bookmarks' && bookId != null"
+                ref="sideBookmarksRef"
                 :owner="bookId"
                 :create="sideBookmarkForNow"
                 :is-current="sideBookmarkIsCurrent"
                 :empty-text="$t('components.sideBar.noBookmarks')"
                 @select="goToBookmark"
+              />
+              <BookViewNotesTab
+                v-else-if="mode === 'notes' && bookId != null"
+                :book-id="bookId"
+                @select="goToNote"
+                @edit="(note) => linesContentRef?.editNote(note)"
+                @delete="(note) => deleteNote(note)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
@@ -1024,7 +1083,9 @@ function getSideEditionOutlineTarget(): string | undefined {
       @export-to-word="onExportToWord"
       @cancel-export-to-word="onCancelExportToWord"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"
-      @go-to-bookmark="goToBookmark"
+      @add-bookmark="createBookmark"
+      :note-tool-armed="noteToolArmed"
+      @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @go-to-start="goToBookEdge('start')"
       @go-to-end="goToBookEdge('end')"

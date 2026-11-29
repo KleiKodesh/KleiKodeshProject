@@ -220,6 +220,8 @@
     }
   },
   "toolbar": {
+    "addNote": "Add note",
+    "addNoteTitle": "Add note (click a line to place it on the sentence there; Esc cancels)",
     "cleanNikkud": "Remove vowels",
     "cleanAllPunctuation": "Remove punctuation",
     "cleanModernPunctuation": "Remove only modern punctuation",

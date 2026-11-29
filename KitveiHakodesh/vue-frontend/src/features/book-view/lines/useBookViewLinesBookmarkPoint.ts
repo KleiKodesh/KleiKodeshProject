@@ -48,6 +48,25 @@ function positionAtLetterCount(
   return last ? { node: last, offset: last.textContent?.length ?? 0 } : null
 }
 
+const MARK = /[֑-ׇ]/
+
+/** The DOM position after `offset` characters that are not nikud / teamim; clamped to the end. */
+function positionAtStrippedOffset(line: HTMLElement, offset: number): { node: Text; offset: number } | null {
+  const walker = line.ownerDocument.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+  let remaining = offset
+  let last: Text | null = null
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    const content = text.textContent ?? ''
+    for (let index = 0; index < content.length; index++) {
+      if (MARK.test(content[index]!)) continue
+      if (remaining === 0) return { node: text, offset: index }
+      remaining--
+    }
+    last = text
+  }
+  return last ? { node: last, offset: last.textContent?.length ?? 0 } : null
+}
+
 function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   const withPosition = document as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
@@ -104,12 +123,13 @@ export function useBookViewLinesBookmarkPoint(
   }
 
   /**
-   * Lands the line, then the point at the top edge; reselects a bookmarked selection. The
-   * line is found by id first: a version switch or a replaced library can move it to
-   * another index, and the stored index is only the fallback.
+   * Lands the line (found by id first: a version switch or a replaced library can move it to
+   * another index, the stored index is only the fallback), then the range `rangeIn(row)` makes
+   * at the top edge, and selects it when `select`. False = superseded or not found.
    */
-  async function scrollToBookmarkPoint(
-    lineId: number, fallbackLineIndex: number, letterOffset: number, selectionLetterCount = 0,
+  async function landRange(
+    lineId: number, fallbackLineIndex: number | undefined,
+    rangeIn: (row: HTMLElement) => Range | null, select: (range: Range) => boolean,
   ) {
     const lineIndex = await lineIndexForId(lineId, fallbackLineIndex)
     if (lineIndex == null) return
@@ -120,27 +140,69 @@ export function useBookViewLinesBookmarkPoint(
     const scrollerElement = api?.scrollerElement
     const row = api?.rowElement(lineIndex)
     if (!scrollerElement || !row) return
-    const start = positionAtLetterCount(row, letterOffset, 'start')
-    if (!start) return
-    const range = document.createRange()
-    range.setStart(start.node, start.offset)
-    const end = selectionLetterCount > 0
-      ? positionAtLetterCount(row, letterOffset + selectionLetterCount, 'end')
-      : null
-    if (end) range.setEnd(end.node, end.offset)
-    else range.collapse(true)
+    const range = rangeIn(row)
+    if (!range) return
 
     const pointRect = range.getClientRects()[0] ?? range.getBoundingClientRect()
     const reserved = searchBarVisible() ? SEARCH_BAR_INSET_PX : 0
     const shift = pointRect.top - scrollerElement.getBoundingClientRect().top - reserved - SCROLL_LANDING_GAP_PX
     // Part of the landing (the scroller's nudge), so not taken for the reader moving.
     if (shift > 0) scroller()?.nudge(shift)
-    if (end) {
+    if (select(range)) {
       const selection = hostWindow.getSelection()
       selection?.removeAllRanges()
       selection?.addRange(range)
     }
   }
 
-  return { readBookmarkPoint, scrollToBookmarkPoint }
+  /** Lands the bookmark's point at the top edge; reselects a bookmarked selection. */
+  async function scrollToBookmarkPoint(
+    lineId: number, fallbackLineIndex: number, letterOffset: number, selectionLetterCount = 0,
+  ) {
+    await landRange(lineId, fallbackLineIndex, (row) => {
+      const start = positionAtLetterCount(row, letterOffset, 'start')
+      if (!start) return null
+      const range = row.ownerDocument.createRange()
+      range.setStart(start.node, start.offset)
+      const end = selectionLetterCount > 0
+        ? positionAtLetterCount(row, letterOffset + selectionLetterCount, 'end')
+        : null
+      if (end) range.setEnd(end.node, end.offset)
+      else range.collapse(true)
+      return range
+    }, () => selectionLetterCount > 0)
+  }
+
+  /**
+   * Lands a user note's text and selects it. A note's offsets count the characters of the
+   * line's text without nikud and teamim (U+0591-U+05C7), as the note was made
+   * (useBookViewAnnotations' countStrippedOffset).
+   */
+  async function scrollToNoteRange(lineId: number, startOffset: number, endOffset: number) {
+    await landRange(lineId, undefined, (row) => {
+      const line = row.querySelector<HTMLElement>('.line') ?? row
+      const start = positionAtStrippedOffset(line, startOffset)
+      const end = positionAtStrippedOffset(line, Math.max(startOffset, endOffset))
+      if (!start || !end) return null
+      const range = row.ownerDocument.createRange()
+      range.setStart(start.node, start.offset)
+      range.setEnd(end.node, end.offset)
+      return range
+    }, (range) => !range.collapsed)
+  }
+
+  /** Where a point (line + letters before it) is on screen, while its row is drawn - the
+   *  bookmark name popup points at it. Null when the row is not mounted. */
+  function bookmarkPointRect(lineIndex: number, letterOffset: number): DOMRect | null {
+    const row = scroller()?.rowElement(lineIndex)
+    if (!row) return null
+    const position = positionAtLetterCount(row, letterOffset, 'start')
+    if (!position) return row.getBoundingClientRect()
+    const range = row.ownerDocument.createRange()
+    range.setStart(position.node, position.offset)
+    range.collapse(true)
+    return range.getClientRects()[0] ?? range.getBoundingClientRect()
+  }
+
+  return { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, bookmarkPointRect }
 }

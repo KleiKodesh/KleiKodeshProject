@@ -77,8 +77,12 @@ export function useBookViewAnnotations(
 
   const activeBubbleNote = ref<Note | null>(null)
   const activeBubbleAnchorRect = ref<DOMRect | null>(null)
+  /** The note the toolbar's "add note" tool just dropped, while its editor is the first one open
+   *  on it: closed with no text, it is discarded (as the bookmark name bubble). */
+  const freshNoteId = ref<number | null>(null)
 
-  function openNoteBubble(note: Note, markerElement: HTMLElement) {
+  function openNoteBubble(note: Note, markerElement: HTMLElement, fresh = false) {
+    freshNoteId.value = fresh ? note.id : null
     activeBubbleNote.value = note
     activeBubbleAnchorRect.value = markerElement.getBoundingClientRect()
   }
@@ -211,7 +215,9 @@ export function useBookViewAnnotations(
     ).then(() => nextTick(restoreSelectionFromPinnedRows))
   }
 
-  function onAddNote() {
+  /** A note on the selection, its editor opened. `fresh` (the toolbar's add-note tool): closed
+   *  with no text, the note is discarded. */
+  function onAddNote(fresh = false) {
     const selection = extractSelectionOnLine()
     if (!selection || selection.lines.length === 0) return
     const firstLine = selection.lines[0]!
@@ -224,7 +230,7 @@ export function useBookViewAnnotations(
           const markerElement = scrollerEl.value?.querySelector(
             `[data-note-id="${note.id}"]`,
           ) as HTMLElement | null
-          if (markerElement) openNoteBubble(note, markerElement)
+          if (markerElement) openNoteBubble(note, markerElement, fresh)
         })
       },
     )
@@ -245,6 +251,7 @@ export function useBookViewAnnotations(
   // ── Public API ──────────────────────────────────────────────────────────────
 
   return {
+    freshNoteId,
     // Highlights
     getHighlightsForLine,
     applyHighlight,

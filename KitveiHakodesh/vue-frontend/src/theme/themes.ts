@@ -138,6 +138,13 @@ export function applyTheme(preset: ThemePreset, backgroundTint = BACKGROUND_TINT
   const { r, g, b } = hexToRgbObj(ui.accentColor)
   s.setProperty('--accent-bg', `rgba(${r}, ${g}, ${b}, 0.1)`)
   s.setProperty('--accent-bg-light', `rgba(${r}, ${g}, ${b}, 0.05)`)
+  // The "add note" tools' cursor (PDF note mode, book view's add-note tool): a speech bubble
+  // outlined in the accent colour, filled with the reading background (white / black / beige -
+  // the theme's), its tip the hotspot. Built here - an image cannot read a CSS
+  // variable - so it follows the theme's accent.
+  s.setProperty('--note-tool-cursor', noteToolCursor(ui.accentColor, reading.bgPrimary))
+  // Book view's add-note tool (select text to make a note): the text cursor in the accent colour.
+  s.setProperty('--note-select-cursor', noteSelectCursor(ui.accentColor))
 
   // The PDF page colour filter (the PDF viewer's page canvases and thumbnails): the theme's own,
   // else one made from its colours. Applied only while the "PDF page filters" setting is on
@@ -194,4 +201,26 @@ export function calcPdfFilter(theme: Theme): string {
     return `sepia(${Math.min(0.9, sat * 1.5)}) hue-rotate(${Math.round(hue)}deg) saturate(${Math.min(1.6, 1.2 + sat * 0.6)})`
   }
   return 'none'
+}
+
+/** The add-note cursor: the bubble's outline in `color`, filled with `background`. */
+function noteToolCursor(color: string, background: string): string {
+  const stroke = encodeURIComponent(color)
+  const fill = encodeURIComponent(background)
+  const body = 'M6.799 17.803a1.01 1.01 0 0 1-1.4-.199a.98.98 0 0 1-.199-.59v-2.172h-.6c-1.436 0-2.6-1.149-2.6-2.566v-6.71C2 4.149 3.164 3 4.6 3h10.8C16.836 3 18 4.149 18 5.566v6.71c0 1.418-1.164 2.566-2.6 2.566h-4.59z'
+  const svg = `%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 20 20'%3E`
+    + `%3Cpath fill='${fill}' stroke='${stroke}' stroke-width='1' d='${body}'/%3E%3C/svg%3E`
+  return `url("data:image/svg+xml,${svg}") 6 21, crosshair`
+}
+
+/** The text (I-beam) cursor in `color`, with a soft shadow, no outline. */
+function noteSelectCursor(color: string): string {
+  const stroke = encodeURIComponent(color)
+  // The system I-beam's shape: curved serifs top and bottom, a thin stem.
+  const beam = 'M5 3c2 0 3 .5 4 1.5c1-1 2-1.5 4-1.5M9 4.5v11M5 17c2 0 3-.5 4-1.5c1 1 2 1.5 4 1.5'
+  const svg = `%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 18 20'%3E`
+    // A soft shadow under it: the same shape, dark, a little down-right and faint.
+    + `%3Cpath fill='none' stroke='%23000000' stroke-opacity='0.3' stroke-width='2' stroke-linecap='round' transform='translate(0.7 0.7)' d='${beam}'/%3E`
+    + `%3Cpath fill='none' stroke='${stroke}' stroke-width='1.3' stroke-linecap='round' d='${beam}'/%3E%3C/svg%3E`
+  return `url("data:image/svg+xml,${svg}") 9 10, text`
 }

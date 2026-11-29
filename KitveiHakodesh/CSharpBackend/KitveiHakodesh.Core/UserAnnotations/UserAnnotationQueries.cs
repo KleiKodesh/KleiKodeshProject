@@ -145,6 +145,25 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return list;
         }
 
+        /// <summary>Every note of one book (a user's own notes: few), in reading order.</summary>
+        public List<UserNote> ReadNotesOfBook(long bookId)
+        {
+            var list = new List<UserNote>();
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.NotesOfBook;
+            command.Parameters.AddWithValue("@b", bookId);
+            using var r = command.ExecuteReader();
+            while (r.Read())
+                list.Add(new UserNote
+                {
+                    Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                    StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4),
+                    Note = r.GetString(5), Quote = r.GetString(6), CreatedAt = r.GetInt64(7), UpdatedAt = r.GetInt64(8),
+                });
+            return list;
+        }
+
         /// <summary>The notes and the highlights on the given lines, on ONE connection.</summary>
         public (List<UserNote> Notes, List<UserHighlight> Highlights) ReadNotesAndHighlightsForLines(IReadOnlyList<long> bookIds, IReadOnlyList<long> lineIds)
         {

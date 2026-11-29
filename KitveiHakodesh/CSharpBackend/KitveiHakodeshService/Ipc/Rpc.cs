@@ -238,6 +238,10 @@ public sealed class UserNotesArgs
     public List<long>? LineIds { get; set; }
 }
 
+/// <summary>Args for <c>getUserBookNotes</c>: every note of one book.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserBookNotesArgs { public long BookId { get; set; } }
+
 /// <summary>Args for <c>addUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class AddUserNoteArgs

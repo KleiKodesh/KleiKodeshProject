@@ -220,6 +220,8 @@
     }
   },
   "toolbar": {
+    "addNote": "הוספת הערה",
+    "addNoteTitle": "הוספת הערה (לחיצה על שורה מניחה הערה על המשפט שבה; Esc מבטל)",
     "cleanNikkud": "הסר ניקוד",
     "cleanAllPunctuation": "הסר סימני פיסוק",
     "cleanModernPunctuation": "הסר רק פיסוק מודרני",

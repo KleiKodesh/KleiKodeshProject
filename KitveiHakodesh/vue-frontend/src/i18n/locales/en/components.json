@@ -60,6 +60,12 @@
     "noBookmarks": "No bookmarks in this book yet",
     "searchBookmarks": "Search bookmarks",
     "addBookmark": "Add a bookmark here",
-    "searchNotes": "Search notes"
+    "bookmarkNamePlaceholder": "Type a name for the bookmark",
+    "searchNotes": "Search notes",
+    "editNote": "Edit the note",
+    "expand": "Show all",
+    "collapse": "Show less",
+    "notes": "Notes",
+    "noNotes": "No notes in this book yet"
   }
 }

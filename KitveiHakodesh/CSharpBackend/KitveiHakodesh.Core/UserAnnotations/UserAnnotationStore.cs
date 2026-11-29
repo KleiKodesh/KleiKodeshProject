@@ -107,6 +107,13 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return new UserNoteList { Notes = _queries.ReadNotes(bookIds ?? new(), lineIds ?? new()) };
         }
 
+        /// <summary>Every note of one book, in reading order (the side bar notes tab).</summary>
+        public UserNoteList GetBookNotes(long bookId)
+        {
+            EnsureCreated();
+            return new UserNoteList { Notes = _queries.ReadNotesOfBook(bookId) };
+        }
+
         /// <summary>A new, empty note on a range of a line; returns it with its id and times.</summary>
         public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote)
         {

@@ -17,10 +17,11 @@
  *     remove the note from its composable before unmounting.
  */
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useTextareaAutosize } from '@vueuse/core'
-import { IconDelete24Regular, IconComment20Regular } from '@iconify-prerendered/vue-fluent'
-import { HDate } from '@hebcal/hdate'
+import { IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
+import { useI18n } from 'vue-i18n'
+import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import type { Note } from './useBookViewNotes'
 
@@ -31,6 +32,9 @@ const props = defineProps<{
   deleteNote: (note: Note) => Promise<void>
   /** Opened by hover: don't take focus until the user clicks in. */
   preview?: boolean
+  /** A note the "add note" tool just made: closed with no text (a click outside, Esc), it is
+   *  DELETED - as an emptied bookmark name bubble drops the bookmark. */
+  fresh?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,7 +44,7 @@ const emit = defineEmits<{
 
 const MARGIN = 8
 const ARROW = 7
-const MAX_WIDTH = 380
+const MAX_WIDTH = 300
 
 const bubbleRef = ref<HTMLElement | null>(null)
 const isDeleting = ref(false)
@@ -54,6 +58,9 @@ const placedAbove = ref(false)
 const arrowX = ref(0)
 
 const hostWindow = useHostWindow()
+/** The box's direction while empty: the app's language (Hebrew: right to left); typed text sets its own. */
+const { locale: uiLocale } = useI18n()
+const uiDir = () => (uiLocale.value.startsWith('he') ? 'rtl' : 'ltr')
 
 function computePosition() {
   const bubbleWidth = Math.min(MAX_WIDTH, hostWindow.innerWidth - MARGIN * 2)
@@ -105,11 +112,7 @@ const style = computed(() => {
 })
 
 // Hebrew date in letters + time, e.g. "<day> <month> <year>, 14:05"
-function formatTimestamp(ms: number): string {
-  const d = new Date(ms)
-  const time = d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
-  return `${new HDate(d).renderGematriya(true)}, ${time}`
-}
+const formatTimestamp = (ms: number) => formatHebrewDateTime(new Date(ms))
 
 const isEdited = computed(() => props.note.updatedAt !== props.note.createdAt)
 
@@ -124,6 +127,9 @@ function onKeydown(e: KeyboardEvent) {
     emit('close')
   }
 }
+
+// The anchor moves (the editor follows its marker as the text scrolls): place it again.
+watch(() => props.anchorRect, () => computePosition())
 
 onMounted(() => {
   nextTick(async () => {
@@ -140,6 +146,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(async () => {
+  if (props.fresh && !isDeleting.value && !(noteText.value ?? '').trim()) {
+    // Closed empty: the dropped note is discarded.
+    await props.deleteNote(props.note)
+    return
+  }
   if (!isDeleting.value && (noteText.value ?? '') !== props.note.note) {
     await props.updateNote(props.note, noteText.value ?? '')
   }
@@ -154,6 +165,9 @@ async function onDelete() {
 </script>
 
 <template>
+  <!-- The bookmark name bubble's clean look (BookmarkNamePopup): a small speech bubble pointing at
+       the note - the dibbur hamatchil on top (with delete beside it), the note's box under it. The
+       note's date shows on hovering the dibbur hamatchil. -->
   <Teleport :to="hostWindow.document.body">
     <div
       dir="rtl"
@@ -164,25 +178,21 @@ async function onDelete() {
       @click.stop
       @keydown="onKeydown"
     >
-      <div class="note-bubble-header">
-        <IconComment20Regular class="note-icon" />
+      <div class="note-bubble-head">
         <span
-          class="note-bubble-time"
-          :title="isEdited ? $t('bookView.note.updated', { time: formatTimestamp(note.updatedAt) }) : undefined"
-        >
-          {{ formatTimestamp(isEdited ? note.updatedAt : note.createdAt) }}
-        </span>
-        <button class="icon-button delete-button" :title="$t('bookView.note.delete')" :aria-label="$t('bookView.note.delete')" @click="onDelete">
-          <IconDelete24Regular />
+          class="note-bubble-quote"
+          :title="`${note.quote ? note.quote + '\n' : ''}${isEdited ? $t('bookView.note.updated', { time: formatTimestamp(note.updatedAt) }) : formatTimestamp(note.createdAt)}`"
+        >{{ note.quote }}</span>
+        <button class="delete-button" :title="$t('bookView.note.delete')" :aria-label="$t('bookView.note.delete')" @click="onDelete">
+          <IconDelete16Regular />
         </button>
       </div>
-      <div v-if="note.quote" class="note-bubble-quote" dir="rtl" :title="note.quote">{{ note.quote }}</div>
       <textarea
         ref="textareaRef"
         v-model="noteText"
         class="note-textarea"
-        dir="rtl"
-        rows="3"
+        :dir="noteText ? 'auto' : uiDir()"
+        rows="2"
         :placeholder="$t('bookView.note.placeholder')"
       />
     </div>
@@ -191,94 +201,107 @@ async function onDelete() {
 
 <style scoped>
 .note-bubble {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px 6px;
+  gap: 4px;
+  padding: 5px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
   direction: rtl;
   text-align: right;
 }
+/* The speech bubble's arrow at the note (--arrow-x): up when the bubble is below it, down when above. */
+.note-bubble::before,
+.note-bubble::after {
+  content: '';
+  position: absolute;
+  left: var(--arrow-x, 50%);
+  transform: translateX(-50%);
+  border: 7px solid transparent;
+}
+.note-bubble::before {
+  bottom: 100%;
+  border-bottom-color: var(--border-color);
+}
+.note-bubble::after {
+  bottom: calc(100% - 1px);
+  border-bottom-color: var(--bg-primary);
+}
+.note-bubble.above::before {
+  bottom: auto;
+  top: 100%;
+  border-bottom-color: transparent;
+  border-top-color: var(--border-color);
+}
+.note-bubble.above::after {
+  bottom: auto;
+  top: calc(100% - 1px);
+  border-bottom-color: transparent;
+  border-top-color: var(--bg-primary);
+}
 
-.note-bubble-header {
+/* The dibbur hamatchil: one muted line; delete at its end. */
+.note-bubble-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-color);
+  gap: 4px;
+  padding-inline: 4px 0;
+  min-height: 20px;
 }
-
-.note-icon {
-  width: 12px;
-  height: 12px;
-  color: var(--accent-color);
-  flex-shrink: 0;
-}
-
 .note-bubble-quote {
-  font-family: var(--text-font);
-  font-size: 13px;
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--accent-color) 6%, transparent);
-  border-inline-start: 2px solid var(--accent-color);
-  border-radius: 3px;
-  padding: 3px 8px;
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+.delete-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.delete-button svg {
+  width: 14px;
+  height: 14px;
+}
+.delete-button:hover {
+  color: var(--status-danger);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
 }
 
+/* The note's box: the side panel search bar's look (as the bookmark name box), growing with the text. */
 .note-textarea {
   width: 100%;
   box-sizing: border-box;
   resize: none;
-  border: none;
-  background: transparent;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--text-primary);
-  font-family: var(--text-font);
-  font-size: 14px;
-  line-height: 1.6;
-  padding: 0;
+  background: var(--hover-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
   outline: none;
-  direction: rtl;
-  text-align: right;
-  min-height: calc(1.6em * 3);
+  min-height: calc(1.45em * 2 + 10px);
   max-height: 40vh;
   overflow-y: auto;
 }
-
 .note-textarea::placeholder {
   color: var(--text-secondary);
-  opacity: 0.6;
-}
-
-.note-bubble-time {
-  flex: 1;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.icon-button {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
-.delete-button:hover {
-  color: var(--status-danger);
-  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
 }
 </style>

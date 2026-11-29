@@ -1312,6 +1312,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(userSettings.GetNotes(a.BookIds ?? [], a.LineIds ?? [])));
                 }
 
+                case "getUserBookNotes":
+                {
+                    var a = MsgPack.De<UserBookNotesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetBookNotes(a.BookId)));
+                }
+
                 case "addUserNote":
                 {
                     var a = MsgPack.De<AddUserNoteArgs>(req.Args);

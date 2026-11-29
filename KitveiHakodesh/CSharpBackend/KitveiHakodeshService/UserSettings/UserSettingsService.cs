@@ -42,6 +42,7 @@ public sealed class UserSettingsService
     public UserHighlightList GetHighlightsForLines(List<long> bookIds, List<long> lineIds) => _annotations?.GetHighlightsForLines(bookIds, lineIds) ?? new();
     public List<long> ApplyHighlightEdits(List<UserHighlightEdit> edits) => Annotations.ApplyHighlightEdits(edits);
     public UserNoteList GetNotes(List<long> bookIds, List<long> lineIds) => _annotations?.GetNotes(bookIds, lineIds) ?? new();
+    public UserNoteList GetBookNotes(long bookId) => _annotations?.GetBookNotes(bookId) ?? new();
     public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote) =>
         Annotations.AddNote(bookId, lineId, startOffset, endOffset, quote);
     public long UpdateNoteText(long id, string text) => Annotations.UpdateNoteText(id, text);

@@ -2,6 +2,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTextHitCursor } from '@/composables/useTextHitCursor'
 import { computed, ref, watch, nextTick, onMounted, inject } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { WindowedScroller } from 'vue-windowed-scroller'
@@ -44,6 +45,7 @@ import WordLinkTooltip from './WordLinkTooltip.vue'
 import { useWordLinkTooltip } from './useWordLinkTooltip'
 import { useLineNotes, useLineNotesTooltip } from './useLineNotes'
 import { markerForNote } from './lineNotes'
+import type { Note } from './useBookViewNotes'
 import { useNoteHoverBubble } from './useNoteHoverBubble'
 import BookViewScrollbarTocTooltip from './BookViewScrollbarTocTooltip.vue'
 import { useBookViewScrollbarTocTooltip } from './useBookViewScrollbarTocTooltip'
@@ -69,6 +71,8 @@ const emit = defineEmits<{
   lineSelected: [lineId: number, isShiftClick: boolean]
   'ctrl-f': []
   createBookmark: []
+  /** The "add note" tool armed / disarmed (a note dropped, Esc). */
+  'update:noteToolArmed': [armed: boolean]
 }>()
 // The scroll-related props come from useBookViewLinesScroll's own interface —
 // never re-declare them here. The hand-copied list diverged once: all of those
@@ -82,6 +86,8 @@ const props = defineProps<
      * so the mounted rows re-render when their text changes in place (a version swap).
      */
     linesRevision?: number
+    /** The toolbar's "add note" tool is armed: the next click on a line drops a note there. */
+    noteToolArmed?: boolean
     /** Resolves once the lines of [start, end) have their text — the scroller's row source. */
     ensureLines: (start: number, end: number) => Promise<void>
     /** What arrives with each window's text (useLines): anchors, inline notes, the user's notes and highlights. */
@@ -278,6 +284,7 @@ const {
   deleteNote,
   activeBubbleNote,
   activeBubbleAnchorRect,
+  freshNoteId,
   openNoteBubble,
   closeNoteBubble,
   onHighlight,
@@ -543,7 +550,7 @@ const { scrollToLine, scrollToLineId, lineIndexForId } = useBookViewLinesNavigat
   cancelOpeningFollowUps,
 )
 
-const { readBookmarkPoint, scrollToBookmarkPoint } = useBookViewLinesBookmarkPoint(
+const { readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, bookmarkPointRect } = useBookViewLinesBookmarkPoint(
   scroller,
   () => props.searchBarVisible ?? false,
   scrollToLine,
@@ -560,6 +567,80 @@ const { isOffText: clickIsOffText, onMouseMove: onLineMouseMove } = useTextHitCu
   () => props.commentaryVisible,
   row => row.classList.contains('line-inline'),
 )
+
+// The toolbar's "add note" tool: armed, the reader selects text as usual; when the selection
+// ends (mouse up) with text selected, a note is made on it (as the context menu's "add note")
+// and its editor opens - one note per arming. A click with nothing selected leaves it armed.
+useEventListener(scrollerEl, 'mouseup', (event: MouseEvent) => {
+  if (!props.noteToolArmed || event.button !== 0) return
+  // After the browser has settled the selection for this mouse up.
+  void nextTick(() => {
+    if (!props.noteToolArmed || !hasActiveTextSelection(hostWindow.document)) return
+    emit('update:noteToolArmed', false)
+    onAddNote(true)
+  })
+})
+// The open note editor follows its marker as the text scrolls; when the marker is out of view
+// the editor sticks to the scroller's top or bottom edge (its arrow pointing that way).
+let bubbleSide: 'above' | 'below' | null = null
+let bubbleFramePending = false
+function followNoteBubble() {
+  bubbleFramePending = false
+  const note = activeBubbleNote.value
+  const scroller = scrollerEl.value
+  if (!note || !scroller) return
+  const area = scroller.getBoundingClientRect()
+  const marker = (scroller.querySelector(`[data-note-id="${note.id}"]`) as HTMLElement | null)?.getBoundingClientRect() ?? null
+  const side = marker ? (marker.bottom < area.top ? 'above' : marker.top > area.bottom ? 'below' : null) : bubbleSide
+  bubbleSide = side
+  const Rect = (hostWindow as unknown as { DOMRect: typeof DOMRect }).DOMRect
+  const x = marker?.left ?? activeBubbleAnchorRect.value?.left ?? area.left + area.width / 2
+  const width = marker?.width ?? 0
+  if (side === 'above') activeBubbleAnchorRect.value = new Rect(x, area.top, width, 0)
+  else if (side === 'below') activeBubbleAnchorRect.value = new Rect(x, area.bottom, width, 0)
+  else if (marker) activeBubbleAnchorRect.value = marker
+}
+useEventListener(hostWindow, 'scroll', () => {
+  if (!activeBubbleNote.value || bubbleFramePending) return
+  bubbleFramePending = true
+  hostWindow.requestAnimationFrame(followNoteBubble)
+}, { capture: true, passive: true })
+watch(activeBubbleNote, () => { bubbleSide = null })
+
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  if (event.key !== 'Escape' || !props.noteToolArmed) return
+  event.preventDefault()
+  emit('update:noteToolArmed', false)
+})
+// Armed, a click anywhere outside the text area disarms (the drop is only on the lines); a
+// right-click anywhere disarms. The click that armed it (the toolbar button / "more" row) is
+// still bubbling when the tool turns on - skipped for that frame.
+let armedThisFrame = false
+watch(() => props.noteToolArmed, (on) => {
+  if (!on) return
+  armedThisFrame = true
+  hostWindow.requestAnimationFrame(() => { armedThisFrame = false })
+})
+useEventListener(hostWindow, 'click', (event: MouseEvent) => {
+  if (!props.noteToolArmed || armedThisFrame) return
+  const target = event.target as Node | null
+  if (target && scrollerEl.value?.contains(target)) return
+  emit('update:noteToolArmed', false)
+})
+useEventListener(hostWindow, 'contextmenu', () => {
+  if (props.noteToolArmed) emit('update:noteToolArmed', false)
+}, { capture: true })
+
+/** The DOM text position under a point of the window this pane is drawn in. */
+function caretAtPoint(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+  const withPosition = doc as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+  }
+  const position = withPosition.caretPositionFromPoint?.(x, y)
+  if (position) return { node: position.offsetNode, offset: position.offset }
+  const range = doc.caretRangeFromPoint?.(x, y)
+  return range ? { node: range.startContainer, offset: range.startOffset } : null
+}
 
 function onLineClick(index: number, event: MouseEvent) {
   // A drag to select text ends with a `click` event too. Don't hijack it to change
@@ -670,11 +751,23 @@ function onLinesTextEvicted(lineIds: number[]) {
   forgetAnnotationLines(lineIds)
 }
 
-defineExpose({ scrollerElement: () => scrollerEl.value, scrollerApi: () => scroller(), pasteAllIntoWord, scrollToLine, scrollToLineId, readBookmarkPoint, scrollToBookmarkPoint, focusScroller, captureScrollPos, readCurrentPosition, retainedLineRanges, onLinesTextEvicted })
+/** The notes tab's edit: lands the note, then opens its editor on its marker (once drawn - a few frames). */
+async function editNote(note: Note) {
+  await scrollToNoteRange(note.lineId, note.startOffset, note.endOffset)
+  let framesLeft = 10
+  const open = () => {
+    const marker = scrollerEl.value?.querySelector(`[data-note-id="${note.id}"]`) as HTMLElement | null
+    if (marker) return openNoteBubble(note, marker)
+    if (--framesLeft > 0) hostWindow.requestAnimationFrame(open)
+  }
+  open()
+}
+
+defineExpose({ editNote, bookmarkPointRect, scrollerElement: () => scrollerEl.value, scrollerApi: () => scroller(), pasteAllIntoWord, scrollToLine, scrollToLineId, readBookmarkPoint, scrollToBookmarkPoint, scrollToNoteRange, focusScroller, captureScrollPos, readCurrentPosition, retainedLineRanges, onLinesTextEvicted })
 </script>
 
 <template>
-  <div dir="rtl" class="lines-content">
+  <div dir="rtl" class="lines-content" :class="{ 'note-tool-armed': noteToolArmed }">
     <ContextMenu ref="contextMenuRef" :items="contextMenuItems" />
     <SelectionToolbar :container="windowedScroller?.scrollerElement ?? null" :items="contextMenuItems" :menu="contextMenuRef" :max-buttons="7" />
     <BookViewErrorReportDialog
@@ -696,6 +789,7 @@ defineExpose({ scrollerElement: () => scrollerEl.value, scrollerApi: () => scrol
       :note="activeBubbleNote"
       :anchor-rect="activeBubbleAnchorRect"
       :preview="noteBubbleHoverOpened"
+      :fresh="freshNoteId === activeBubbleNote.id"
       :update-note="updateNote"
       :delete-note="deleteNote"
       @close="closeNoteBubble"
@@ -1009,5 +1103,11 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
 .line :deep(.word-link-marker:hover) {
   color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
   opacity: 1;
+}
+/* The "add note" tool armed: select text to make a note - the text cursor in the accent colour
+   (--note-select-cursor, themes.ts) over the lines. */
+.lines-content.note-tool-armed .line,
+.lines-content.note-tool-armed .line * {
+  cursor: var(--note-select-cursor, text) !important;
 }
 </style>

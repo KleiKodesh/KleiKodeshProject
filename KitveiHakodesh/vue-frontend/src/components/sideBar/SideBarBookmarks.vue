@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { highlightFilterWords } from './highlightFilterWords'
 import { computed, nextTick, ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import { IconEdit16Regular, IconDelete16Regular, IconAdd16Regular } from '@iconify-prerendered/vue-fluent'
@@ -45,12 +46,14 @@ function update(change: (stored: BookBookmark[]) => BookBookmark[]) {
   })
 }
 
-async function add() {
-  const bookmark = props.create()
+/** Saves a bookmark (the given one - read by a caller before it opened the panel - else
+ *  `create()`'s) and opens its name for typing. */
+async function add(ready?: BookBookmark | null) {
+  const bookmark = ready ?? props.create()
   if (!bookmark) return
   // The new row must be in the list to be named.
   filter.value = ''
-  if (await update((stored) => [...stored, bookmark])) void startRename(bookmark)
+  if (await update((stored) => [...stored, bookmark])) void startRename(bookmark, true)
 }
 
 const editingId = ref<number | null>(null)
@@ -69,9 +72,11 @@ function setRenameBox(el: unknown) {
     input.select()
   })
 }
-async function startRename(bookmark: BookBookmark) {
+/** `fresh`: a bookmark just added - its name box starts empty, a placeholder asking for a name
+ *  (left empty, it keeps its suggested name: the page / TOC path). */
+async function startRename(bookmark: BookBookmark, fresh = false) {
   editingId.value = bookmark.id
-  editingText.value = bookmark.label
+  editingText.value = fresh ? '' : bookmark.label
   focusRenameBox = true
   // The row may be outside the scroller's window (a new bookmark at the end): land on it.
   await nextTick()
@@ -131,13 +136,14 @@ defineExpose({ add })
           :ref="setRenameBox"
           v-model="editingText"
           class="rename-input"
+          :placeholder="$t('components.sideBar.bookmarkNamePlaceholder')"
           @keydown.enter.prevent="commitRename"
           @keydown.esc.stop.prevent="editingId = null"
           @blur="commitRename"
         />
         <button v-else type="button" class="body" :title="bookmark.label" @click="emit('select', bookmark)" @dblclick="startRename(bookmark)">
-          <span class="name">{{ bookmark.label }}</span>
-          <span v-if="bookmark.tocPath && bookmark.tocPath !== bookmark.label" class="sub">{{ bookmark.tocPath }}</span>
+          <span class="name" v-html="highlightFilterWords(bookmark.label, filter)" />
+          <span v-if="bookmark.tocPath && bookmark.tocPath !== bookmark.label" class="sub" v-html="highlightFilterWords(bookmark.tocPath, filter)" />
         </button>
         <div v-if="editingId !== bookmark.id" class="row-actions">
           <button type="button" class="row-action" :title="$t('components.sideBar.rename')" @click="startRename(bookmark)"><IconEdit16Regular /></button>
@@ -150,6 +156,11 @@ defineExpose({ add })
 </template>
 
 <style scoped>
+/* A filter word in a row: colored text, as the search results' match. */
+:deep(mark.search-match) {
+  background: none;
+  color: var(--accent-color);
+}
 .side-bar-bookmarks {
   display: flex;
   flex-direction: column;

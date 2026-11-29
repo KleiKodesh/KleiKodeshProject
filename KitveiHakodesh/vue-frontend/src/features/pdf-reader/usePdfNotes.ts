@@ -256,6 +256,25 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
     placeAt(page, e.clientX, e.clientY)
   }, { capture: true })
 
+  // Note mode: a click anywhere outside the pages disarms it (a note goes only on a page canvas);
+  // a right-click anywhere disarms. The click that armed it (the toolbar button) is still bubbling
+  // when the mode turns on - skipped for that frame.
+  let armedThisFrame = false
+  watch(noteMode, (on) => {
+    if (!on) return
+    armedThisFrame = true
+    hostWindow.requestAnimationFrame(() => { armedThisFrame = false })
+  })
+  useEventListener(hostWindow, 'click', (e: MouseEvent) => {
+    if (!noteMode.value || armedThisFrame) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest?.('.page') && container.value?.contains(target)) return
+    noteMode.value = false
+  })
+  useEventListener(hostWindow, 'contextmenu', () => {
+    if (noteMode.value) noteMode.value = false
+  }, { capture: true })
+
   /** "Add note" for the current selection: a note at its end (no highlight), or null when none. */
   function noteAtSelection(): (() => void) | null {
     const sel = hostWindow.getSelection()

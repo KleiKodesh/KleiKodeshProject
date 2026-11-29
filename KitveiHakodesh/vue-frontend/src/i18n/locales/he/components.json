@@ -60,6 +60,12 @@
     "noBookmarks": "אין עדיין סימניות בספר זה",
     "searchBookmarks": "חיפוש בסימניות",
     "addBookmark": "הוספת סימנייה כאן",
-    "searchNotes": "חיפוש בהערות"
+    "bookmarkNamePlaceholder": "הקלידו שם לסימנייה",
+    "searchNotes": "חיפוש בהערות",
+    "editNote": "עריכת ההערה",
+    "expand": "הצגת הכול",
+    "collapse": "הצגה מקוצרת",
+    "notes": "הערות",
+    "noNotes": "אין עדיין הערות בספר זה"
   }
 }

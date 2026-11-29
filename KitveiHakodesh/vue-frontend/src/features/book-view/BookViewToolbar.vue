@@ -24,11 +24,10 @@ import {
   IconReadAloud20Filled,
   IconDismiss20Regular,
   IconBookmarkAdd20Regular,
+  IconCommentAdd20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
-import BookViewBookmarksDropdown from './BookViewBookmarksDropdown.vue'
-import type { BookBookmark } from '@/stores/bookBookmarks'
 import type { BookViewLinesBookmarkPoint } from './lines/useBookViewLinesBookmarkPoint'
 import BookViewVersionsDropdown from './BookViewVersionsDropdown.vue'
 import BookViewHebrewBooksEditionsDropdown from './BookViewHebrewBooksEditionsDropdown.vue'
@@ -94,8 +93,10 @@ const props = defineProps<{
   canUseSidePanel?: boolean
   /** Whether the read-aloud panel is open. */
   readAloudOpen?: boolean
+  /** The "add note" tool is armed: the next click on a line drops a note there. */
+  noteToolArmed?: boolean
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; navigateToNextSection: []; navigateToPreviousSection: []; goToStart: []; goToEnd: []; selectVersion: [versionId: number | null]; goToBookmark: [bookmark: BookBookmark] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; navigateToNextSection: []; navigateToPreviousSection: []; goToStart: []; goToEnd: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -131,33 +132,16 @@ const readAloudTitle = computed(() => `${t('bookView.toolbar.readAloud')}
 ${t('bookView.toolbar.readAloudHint')}`)
 
 const tocBtnRef = ref<HTMLElement | null>(null)
-const bookmarksDropdownRef = ref<InstanceType<typeof BookViewBookmarksDropdown> | null>(null)
 const relatedBooksRef = ref<InstanceType<typeof BookViewRelatedBooksDropdown> | null>(null)
 const versionsRef = ref<InstanceType<typeof BookViewVersionsDropdown> | null>(null)
 const hebrewBooksEditionsRef = ref<InstanceType<typeof BookViewHebrewBooksEditionsDropdown> | null>(null)
 const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdown> | null>(null)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
 
-/**
- * Ctrl+Shift+D and the lines' context menu: opens the bookmarks dropdown on a new bookmark,
- * its name field focused. With bookmarks collapsed into "more" there is no name field: the
- * bookmark is saved with its suggested name (the TOC path) and shows in the menu's list.
- *
- * The point is read first, before anything moves focus off the selection. Then the control is
- * counted as present BEFORE the toolbar decides where it goes: on a book's first bookmark it
- * is not on the toolbar yet, and opening it there would add it to the count only after the
- * choice was made - on a narrow pane it then collapses in the same tick, taking the panel and
- * its name field with it, invisible and inert.
- */
-async function createBookmark() {
-  const point = props.readBookmarkPoint?.() ?? null
-  bookmarksPresent.value = true
-  await nextTick()
-  if (toolbarButtonVisible('bookmarks')) {
-    void bookmarksDropdownRef.value?.createBookmark(point)
-    return
-  }
-  void bookmarksDropdownRef.value?.addBookmark(point)
+/** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
+ *  opens the side panel's bookmarks tab on the new row (BookViewPage.createBookmark). */
+function createBookmark() {
+  emit('addBookmark')
 }
 
 // Continuous zoom: the shared hold-to-repeat (usePressRepeat) - a step on pointerdown, then
@@ -269,8 +253,6 @@ const hasHebrewBooksEditions = computed(() => true)
 /** Whether the word-link markers control is on the toolbar - it tells us; see its own note. */
 const wordLinkMarkersPresent = ref(false)
 
-/** Whether the bookmarks control is on the toolbar - only once the book has a bookmark; it tells us. */
-const bookmarksPresent = ref(false)
 
 /**
  * Whether this book renders a control. Every condition here must match the
@@ -284,7 +266,6 @@ function isPresent(key: ToolbarOverflowKey): boolean {
     case 'versions': return hasVersions.value
     // Reported by the control itself: it renders out of a list it fetches.
     case 'word-link-markers': return wordLinkMarkersPresent.value
-    case 'bookmarks': return bookmarksPresent.value
     case 'read-aloud': return readAloudSupported
     case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
@@ -342,8 +323,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'bookmark-add':
         items.push({ icon: IconBookmarkAdd20Regular, label: t('bookView.bookmarks.add'), shortcut: 'Ctrl+Shift+D', disabled: props.bookId == null, action: () => void createBookmark() })
         break
-      case 'bookmarks':
-        if (bookmarksDropdownRef.value) items.push(bookmarksDropdownRef.value.moreMenuRow())
+      case 'note-add':
+        items.push({ type: 'checkbox', icon: IconCommentAdd20Regular, label: t('bookView.toolbar.addNote'), title: t('bookView.toolbar.addNoteTitle'), checked: !!props.noteToolArmed, disabled: props.bookId == null, onChange: () => { hide(); emit('toggleNoteTool') } })
         break
       case 'search':
         items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('bookView.toolbar.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
@@ -451,29 +432,6 @@ defineExpose({ tocBtnRef, createBookmark })
     >
       <IconPdfLastPage />
     </button>
-    <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
-         top of the view (readBookmarkPoint) - the same as Ctrl+Shift+D. -->
-    <button
-      v-bind="collapseAttrs('bookmark-add')"
-      :disabled="bookId == null"
-      :title="`${$t('bookView.bookmarks.add')} (Ctrl+Shift+D)`"
-      @mousedown.prevent
-      @click="createBookmark()"
-    >
-      <IconBookmarkAdd20Regular />
-    </button>
-    <BookViewBookmarksDropdown
-      ref="bookmarksDropdownRef"
-      v-bind="collapseAttrs('bookmarks')"
-      class="dropdown-host"
-      :book-id="bookId"
-      :current-scroll-line-index="currentScrollLineIndex"
-      :lines="lines"
-      :label-for-line="bookmarkLabelForLine"
-      :read-bookmark-point="readBookmarkPoint"
-      @presence-change="bookmarksPresent = $event"
-      @go-to-bookmark="$emit('goToBookmark', $event)"
-    />
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"
       ref="relatedBooksRef"
@@ -594,6 +552,30 @@ defineExpose({ tocBtnRef, createBookmark })
 
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
+    <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
+         top of the view (readBookmarkPoint) - the same as Ctrl+Shift+D. -->
+    <button
+      v-bind="collapseAttrs('bookmark-add')"
+      :disabled="bookId == null"
+      :title="`${$t('bookView.bookmarks.add')} (Ctrl+Shift+D)`"
+      @mousedown.prevent
+      @click="createBookmark()"
+    >
+      <IconBookmarkAdd20Regular />
+    </button>
+    <!-- Add a note: arms the tool (as the PDF reader's note mode); the next click on a line drops
+         a note on the sentence there and opens its editor. Esc or a second click disarms. -->
+    <button
+      v-bind="collapseAttrs('note-add')"
+      :class="{ active: noteToolArmed }"
+      :aria-pressed="!!noteToolArmed"
+      :disabled="bookId == null"
+      :title="$t('bookView.toolbar.addNoteTitle')"
+      @mousedown.prevent
+      @click="emit('toggleNoteTool')"
+    >
+      <IconCommentAdd20Regular />
+    </button>
     <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
 
     <button

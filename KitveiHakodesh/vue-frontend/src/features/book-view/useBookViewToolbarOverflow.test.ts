@@ -43,7 +43,7 @@ describe('collapse order', () => {
       'zoom',
       'side-commentaries',
       'bottom-commentary',
-      'bookmarks',
+      'note-add',
       'bookmark-add',
       'search',
       'first-last',

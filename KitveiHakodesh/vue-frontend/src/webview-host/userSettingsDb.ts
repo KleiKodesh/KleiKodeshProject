@@ -3,7 +3,12 @@
  * service's plain commands. Core owns the database and every query; the page sends data only.
  */
 
+import { shallowRef } from 'vue'
 import { serviceCall } from './serviceClient'
+
+/** Rises after every note added, edited or deleted here (any book, any window): lists of notes
+ *  (the book view's notes tab) read again when it moves. */
+export const userNotesRevision = shallowRef(0)
 
 export interface UserHighlightRow {
   id: number
@@ -70,18 +75,28 @@ export async function getUserNotes(bookIds: number[], lineIds: number[]): Promis
   return (await serviceCall<{ notes: UserNoteRow[] }>('getUserNotes', { bookIds, lineIds })).notes
 }
 
+/** Every note of one book, in reading order (line, then place in the line). */
+export async function getUserBookNotes(bookId: number): Promise<UserNoteRow[]> {
+  return (await serviceCall<{ notes: UserNoteRow[] }>('getUserBookNotes', { bookId })).notes
+}
+
 /** A new, empty note on a range of a line; Core sets its id and times. */
-export function addUserNote(bookId: number, lineId: number, startOffset: number, endOffset: number, quote: string): Promise<UserNoteRow> {
-  return serviceCall<UserNoteRow>('addUserNote', { bookId, lineId, startOffset, endOffset, quote })
+export async function addUserNote(bookId: number, lineId: number, startOffset: number, endOffset: number, quote: string): Promise<UserNoteRow> {
+  const row = await serviceCall<UserNoteRow>('addUserNote', { bookId, lineId, startOffset, endOffset, quote })
+  userNotesRevision.value++
+  return row
 }
 
 /** Replaces a note's text; returns its new update time. */
 export async function updateUserNote(id: number, text: string): Promise<number> {
-  return (await serviceCall<{ updatedAt: number }>('updateUserNote', { id, text })).updatedAt
+  const updatedAt = (await serviceCall<{ updatedAt: number }>('updateUserNote', { id, text })).updatedAt
+  userNotesRevision.value++
+  return updatedAt
 }
 
 export async function deleteUserNote(id: number): Promise<void> {
   await serviceCall('deleteUserNote', { id })
+  userNotesRevision.value++
 }
 
 /** The bookmarks of one owner (a book id as text, or `pdf:<path>`). */
