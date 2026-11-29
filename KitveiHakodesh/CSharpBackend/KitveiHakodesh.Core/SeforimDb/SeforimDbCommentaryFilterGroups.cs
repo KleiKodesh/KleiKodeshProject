@@ -19,7 +19,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public CommentaryFilterGroupList GetCommentaryFilterGroups(int bookId)
         {
-            EnsureBookTreeOrder();   // before the read: it may write to the library file
+            bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             using var db = OpenReadSession();
             var typeNames = db.ReadConnectionTypeNames();
             var typeIds = DependantTypeIds(typeNames);
@@ -28,7 +28,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             var forward = db.ReadStaticFilterBooks(bookId, typeIds).Select(r => (r.TargetBookId, r.ConnectionTypeId)).ToList();
             var reverse = db.ReadReverseBooks(bookId, typeIds);
-            var groups = BuildStaticGroups(forward, reverse, typeNames, new CommentaryBookFacts(ids => db.ReadBookFactsData(ids)));
+            var groups = BuildStaticGroups(forward, reverse, typeNames, new CommentaryBookFacts(ids => db.ReadBookFactsData(ids, withTreeOrders)));
 
             foreach (var g in groups)
             {

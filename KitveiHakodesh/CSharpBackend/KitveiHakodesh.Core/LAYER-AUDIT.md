@@ -11,10 +11,11 @@ read on an older library are in `SeforimDbSchemaGatedReads.cs`.
 - Connection only handed THROUGH, called from `SeforimDbQueries.cs` alone:
   `SeforimDbSchema.ForDatabase/Probe/TableExists/ColumnExists(DbConnection)` and
   `SeforimDbLineContentCodec.Create(connection)` (the codec also decodes stored values by design).
-- Still a check that picks a statement inside `SeforimDbQueries.cs`: the companion-table checks
-  (`CompanionHasTable` in `ReadBookTreeOrderState` and `ReadBookFactsData`; the companion file is rebuilt at
-  runtime, so it is not a cached schema fact) and the `schema_meta` gate in `ReadContentFingerprintParts`
+- Still a check that picks a statement inside `SeforimDbQueries.cs`: `ReadBookTreeOrderState` reads the
+  companion's stored signature only when its tables exist (it returns that existence as data; the companion is
+  rebuilt at runtime, so it is not a cached schema fact) and the `schema_meta` gate in `ReadContentFingerprintParts`
   (static, path-taking probe read; it reads the cached `SeforimDbSchema.HasSchemaMeta` fact).
+  `ReadBookFactsData` no longer checks: callers pass `EnsureBookTreeOrder()`'s answer.
 - Public surface that is not CLI-like: raw intermediate data (`GetReverseLineData`, `GetStaticFilterBooks`,
   `GetTocPathsForLines` returning two lists, `GetAllConnectionTypes`, flat-triple calls).
 - The tree-order tables live in the COMPANION database (ONE sidecar file, `seforim-db-companion.db` (named for what it is: it can hold any data derived from the library), in the app's

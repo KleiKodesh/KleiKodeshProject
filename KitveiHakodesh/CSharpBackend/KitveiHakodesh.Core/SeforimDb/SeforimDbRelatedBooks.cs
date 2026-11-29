@@ -69,11 +69,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public RelatedBooksList GetRelatedBooks(int bookId)
         {
-            EnsureBookTreeOrder();   // before the read: it may write to the library file
+            bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             using var db = OpenReadSession();
             var typeNames = db.ReadConnectionTypeNames();
             var dependantTypeIds = DependantTypeIds(typeNames);
-            var facts = new CommentaryBookFacts(ids => db.ReadBookFactsData(ids));
+            var facts = new CommentaryBookFacts(ids => db.ReadBookFactsData(ids, withTreeOrders));
 
             var bases = new BaseTextLookup(db, dependantTypeIds);
 

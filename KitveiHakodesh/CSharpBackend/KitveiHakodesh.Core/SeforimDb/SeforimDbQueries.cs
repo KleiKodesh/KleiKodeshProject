@@ -929,9 +929,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         // ── Book facts, the commentary list, the stored tree order: calls only ────────────────────
 
         /// <summary>For the given books: their title and category, the folder titles of those
-        /// categories (leaf first, from category_closure), and their stored tree orders (none when
-        /// the stored order is not available).</summary>
-        internal BookFactsData ReadBookFactsData(SqliteConnection conn, IReadOnlyCollection<int> bookIds)
+        /// categories (leaf first, from category_closure), and their stored tree orders (read only
+        /// when <paramref name="withTreeOrders"/>: the caller's EnsureBookTreeOrder said they exist).</summary>
+        internal BookFactsData ReadBookFactsData(SqliteConnection conn, IReadOnlyCollection<int> bookIds, bool withTreeOrders)
         {
             var data = new BookFactsData();
             if (bookIds.Count == 0) return data;
@@ -962,7 +962,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 }
             }
 
-            if (CompanionHasTable(conn, SeforimDbSqlStrings.BookTreeOrderTableName))
+            if (withTreeOrders)
                 foreach (var part in data.Books.Keys.Chunk(900))
                 {
                     var ids = part.ToList();
@@ -980,7 +980,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// finds, and the facts of every book they name. Null when no lines were asked about.
         /// <paramref name="knownCatalogCommentaryBookIds"/>: the catalogue verdict for
         /// <paramref name="bookId"/> when the caller has it cached (then it is not read).</summary>
-        internal CommentaryListData? ReadCommentaryListData(List<int>? lineIds, int bookId, int fromIndex, int toIndex, int[]? knownCatalogCommentaryBookIds = null)
+        internal CommentaryListData? ReadCommentaryListData(List<int>? lineIds, int bookId, int fromIndex, int toIndex, bool withTreeOrders, int[]? knownCatalogCommentaryBookIds = null)
         {
             Func<string, string> linkLineSet;
             Action<SqliteCommand, string> bindLinkLines;
@@ -1011,7 +1011,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             foreach (var row in linkGroups.Rows) bookIds.Add(row.TargetBookId);
             foreach (var row in linkGroups.Incoming) bookIds.Add(row.SourceBookId);
             foreach (var row in reverseRows) bookIds.Add(row.SourceBookId);
-            return new CommentaryListData(typeNames, linkGroups, reverseRows, ReadBookFactsData(conn, bookIds));
+            return new CommentaryListData(typeNames, linkGroups, reverseRows, ReadBookFactsData(conn, bookIds, withTreeOrders));
         }
 
         /// <summary>The stored tree order's state next to the library's totals now.</summary>
@@ -2024,7 +2024,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal Dictionary<int, string> ReadConnectionTypeNames() => SeforimDbQueries.ReadConnectionTypeNames(_conn);
 
-            internal BookFactsData ReadBookFactsData(IReadOnlyCollection<int> bookIds) => _owner!.ReadBookFactsData(_conn, bookIds);
+            internal BookFactsData ReadBookFactsData(IReadOnlyCollection<int> bookIds, bool withTreeOrders) => _owner!.ReadBookFactsData(_conn, bookIds, withTreeOrders);
 
             internal List<(int TargetBookId, int TypeId)> ReadStaticForward(int bookId, List<int> typeIds) =>
                 SeforimDbQueries.ReadStaticForward(_conn, bookId, typeIds);

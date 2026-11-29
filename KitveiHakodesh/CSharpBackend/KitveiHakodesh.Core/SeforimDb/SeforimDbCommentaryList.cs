@@ -29,9 +29,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// verdict is skipped when it is 0).</summary>
         public CommentaryList GetCommentaryList(List<int>? lineIds, int bookId, int fromIndex, int toIndex)
         {
-            EnsureBookTreeOrder();   // before the read: it may write to the library file
+            bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             var knownVerdict = bookId > 0 ? CachedCatalogCommentaryBookIds(bookId) : null;
-            var data = ReadCommentaryListData(lineIds, bookId, fromIndex, toIndex, knownVerdict);
+            var data = ReadCommentaryListData(lineIds, bookId, fromIndex, toIndex, withTreeOrders, knownVerdict);
             // The catalogue verdict is read only when the lines have links; keep it per book.
             if (data != null && knownVerdict == null && bookId > 0
                 && (data.LinkGroups.Incoming.Count > 0 || data.LinkGroups.Rows.Count > 0))
