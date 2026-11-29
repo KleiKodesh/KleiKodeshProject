@@ -15,7 +15,7 @@ on:
       job:
         description: "size-report = table/index sizes; daily-learning-parity = old vs new findBooksByName on every daily-learning name group"
         type: choice
-        options: [size-report, daily-learning-parity]
+        options: [size-report, daily-learning-parity, search-parity]
         default: size-report
       all_titles:
         description: "daily-learning-parity: also look up every book's own title (bare, in its root, in its full path)"
@@ -27,6 +27,9 @@ on:
       to:
         description: "daily-learning-parity: last day of the range"
         default: "2030-12-31"
+      base_ref:
+        description: "search-parity: the commit to compare the current one against"
+        default: "1626cae7"
 
 permissions:
   contents: read
@@ -154,3 +157,72 @@ jobs:
         with:
           name: daily-learning-parity-${{ matrix.lib }}
           path: daily-learning-parity-*.txt
+
+  # ── Search parity: base_ref vs this commit, same library ──
+  # Full-text corpus: every public read of SeforimDbFtsCorpus hashed (.github/parity/FtsCorpusParity,
+  # built against each commit's Core). Catalog index: Tests --golden builds the catalog index and
+  # runs one shared query set at both commits. Fails on any difference.
+  search-parity:
+    if: inputs.job == 'search-parity'
+    runs-on: windows-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: ${{ fromJSON(inputs.which == 'both' && '["otzaria","zayit"]' || format('["{0}"]', inputs.which)) }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, path: new }
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, path: base, ref: "${{ inputs.base_ref }}" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download ${{ matrix.lib }} seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          if [ "${{ matrix.lib }}" = otzaria ]; then
+            tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          else
+            tag=$(gh api "repos/kdroidFilter/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim_bundle.tar.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/kdroidFilter/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim_bundle.tar.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            cd /c/dlwork
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q | tar -x --wildcards '*seforim.db'
+            found=$(find . -name seforim.db | head -1); [ "$found" = ./seforim.db ] || mv "$found" /c/dlwork/seforim.db
+          fi
+          echo "${{ matrix.lib }} release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Full-text corpus (base, then new)
+        run: |
+          set -e
+          for side in base new; do
+            cp -r new/.github/parity/FtsCorpusParity "rig-$side"
+            dotnet run -c Release --project "rig-$side" -p:CoreDir="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core" \
+              -- 'C:/dlwork/seforim.db' "corpus-$side.txt"
+          done
+      - name: Catalog index (base, then new; one shared query set)
+        run: |
+          set -e
+          mkdir -p golden
+          for side in base new; do
+            dotnet run -c Release --project "$side/KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests" -- \
+              --db 'C:/dlwork/seforim.db' --golden "$GITHUB_WORKSPACE/golden" "$side"
+          done
+      - name: Compare
+        run: |
+          fail=0
+          if diff corpus-base.txt corpus-new.txt; then echo "CORPUS PARITY OK"; else echo "CORPUS DIFFERS"; fail=1; fi
+          if cmp -s golden/results-base.txt golden/results-new.txt; then echo "CATALOG PARITY OK ($(wc -l < golden/results-new.txt) result lines)"; else
+            echo "CATALOG DIFFERS"; diff golden/results-base.txt golden/results-new.txt | head -40; fail=1; fi
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: search-parity-${{ matrix.lib }}
+          path: |
+            corpus-*.txt
+            golden/results-*.txt
+            golden/queries.txt
