@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using Microsoft.Data.Sqlite;
 using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
@@ -43,13 +42,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// NOT a result cap; results are never capped.</summary>
         public const int PerTermLimit = 5;
 
-        // Two one-line statements — consts here, not a SQL file (rule 9 threshold).
-        private const string LookupLemmasSql =
-            "SELECT lemma, weight FROM fold WHERE surface = @s ORDER BY weight DESC, lemma";
-        private const string LookupLemmasNoWeightSql =
-            "SELECT lemma, 1.0 FROM fold WHERE surface = @s ORDER BY lemma";
-        private const string LookupFormsSql =
-            "SELECT form, channel, source FROM exp WHERE lemma = @l ORDER BY rank";
+        // The artifact's SQL is in SearchExpansionDbQueries.
 
         // Query-shape bounds, mirroring the engine's own token rules — see the drop-guard note
         // inside RewriteCore.
@@ -136,14 +129,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var rewritten = new StringBuilder(query.Length * 2);
             bool changed = false;
 
-            using var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath!);
-            _foldHasWeight ??= FoldHasWeightColumn(connection);
-            using var lemmaCommand = connection.CreateCommand();
-            lemmaCommand.CommandText = _foldHasWeight.Value ? LookupLemmasSql : LookupLemmasNoWeightSql;
-            var surfaceParameter = lemmaCommand.Parameters.Add("@s", SqliteType.Text);
-            using var formsCommand = connection.CreateCommand();
-            formsCommand.CommandText = LookupFormsSql;
-            var lemmaParameter = formsCommand.Parameters.Add("@l", SqliteType.Text);
+            using var db = new SearchExpansionDbQueries.Session(_databasePath!, _foldHasWeight, out bool hasWeight);
+            _foldHasWeight = hasWeight;
 
             foreach (string token in tokens)
             {
@@ -172,8 +159,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     continue;
                 }
 
-                surfaceParameter.Value = bare;
-                var readings = ReadLemmas(lemmaCommand, bare);
+                var readings = ReadLemmas(db, bare);
                 // Readings past the budget never get a slot — don't query their forms.
                 if (perTerm > 0 && readings.Count > perTerm) readings.RemoveRange(perTerm, readings.Count - perTerm);
 
@@ -183,15 +169,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 var candidates = new List<List<string>>(readings.Count);
                 foreach (var (lemma, _) in readings)
                 {
-                    lemmaParameter.Value = lemma;
                     var forms = new List<string>(perReading);
-                    using (var reader = formsCommand.ExecuteReader())
                     {
-                        while (reader.Read() && forms.Count < perReading)
+                        foreach (var (form, channel, source) in db.ReadForms(lemma))
                         {
-                            string form = reader.GetString(0);
-                            string channel = reader.GetString(1);
-                            string source = reader.GetString(2);
+                            if (forms.Count >= perReading) break;
 
                             if (!ChannelRequested(channel, inflections, synonyms)) continue;
                             // The artifact's trust policy (see SynonymSourceTrusted).
@@ -227,26 +209,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             return changed ? rewritten.ToString() : query;
         }
 
-        private static bool FoldHasWeightColumn(SqliteConnection connection)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT 1 FROM pragma_table_info('fold') WHERE name = 'weight'";
-            return command.ExecuteScalar() != null;
-        }
-
         /// <summary>
         /// The surface's readings, heaviest first, minus noise readings (below
         /// <see cref="MinReadingWeight"/>) unless that would leave none. No fold row means the
         /// word is its own lemma, a single reading at weight 1.
         /// </summary>
-        private static List<(string Lemma, double Weight)> ReadLemmas(SqliteCommand lemmaCommand, string bare)
+        private static List<(string Lemma, double Weight)> ReadLemmas(SearchExpansionDbQueries.Session db, string bare)
         {
             var all = new List<(string Lemma, double Weight)>(2);
-            using (var reader = lemmaCommand.ExecuteReader())
-            {
-                while (reader.Read())
-                    all.Add((reader.IsDBNull(0) ? bare : reader.GetString(0), reader.IsDBNull(1) ? 1.0 : reader.GetDouble(1)));
-            }
+            foreach (var (lemma, weight) in db.ReadLemmas(bare)) all.Add((lemma ?? bare, weight));
             if (all.Count == 0) { all.Add((bare, 1.0)); return all; }
             if (all.Count == 1) return all;
 
