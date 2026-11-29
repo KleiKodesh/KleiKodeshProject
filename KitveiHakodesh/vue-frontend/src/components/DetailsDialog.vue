@@ -129,9 +129,9 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  padding: 6px 14px 10px;
-  /* The body's scrollbar sits at the dialog's edge, not against the text (see .details-body). */
-  padding-inline-end: 4px;
+  /* One padding on every side; the body's scrollbar and the close button sit in it at the end
+     side, the text keeps its distance from the bar by the body's own padding. */
+  padding: 8px;
   /* Its own width when there is room; on a narrow or short window it shrinks and gives up its
      margins down to the window's edges rather than cutting anything off. */
   width: 380px;
