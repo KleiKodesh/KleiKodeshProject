@@ -44,6 +44,7 @@ describe('collapse order', () => {
       'side-commentaries',
       'bottom-commentary',
       'bookmarks',
+      'bookmark-add',
       'search',
       'first-last',
       'section-nav',
