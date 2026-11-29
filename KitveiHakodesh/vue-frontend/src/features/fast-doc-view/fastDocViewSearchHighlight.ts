@@ -12,6 +12,13 @@ const COMMA_OPEN = '<x-fdv-ruby-comma>'
 const COMMA_CLOSE = '</x-fdv-ruby-comma>'
 const HIDDEN = (index: number) => `<x-fdv-ruby-hidden-${index}>`
 
+/**
+ * FastDocView's mark on a drawn element whose text the page does not show: a web archive's display:none element, or a ::before /
+ * ::after box made visibility:hidden (MarkupBlockRenderer, WebArchiveStylesheet.HiddenAttribute). The library's search does not
+ * count that text (Edge's Find does not find it), so it is set aside while the matches are found and put back unmarked.
+ */
+const UNSHOWN_ATTRIBUTE = 'data-wa-hidden'
+
 const RUBY = /<ruby>([\s\S]*?)(<rt\b[^>]*>[\s\S]*?<\/rt>)<\/ruby>/g
 const HEAD_MARK = '<mark class="search-match">'
 
@@ -31,8 +38,10 @@ const HEAD_MARK = '<mark class="search-match">'
  * follows, since the page order of guide and base differs.
  */
 export function highlightFastDocViewSearchMatches(html: string, query: string): string {
+  const unshown: string[] = []
+  const shown = html.includes(UNSHOWN_ATTRIBUTE) ? withoutUnshown(html, unshown) : html
   const hidden: string[] = []
-  const reading = !html.includes('<ruby') ? html : html.replace(RUBY, (whole, base: string, guide: string) => {
+  const reading = !shown.includes('<ruby') ? shown : shown.replace(RUBY, (whole, base: string, guide: string) => {
     if (base.includes('<ruby')) return whole
     const rest = guideRestOf(base)
     if (!rest) return `<ruby>${guide}${SPLIT}${base}</ruby>`
@@ -42,11 +51,46 @@ export function highlightFastDocViewSearchMatches(html: string, query: string): 
   const marked = highlightSearchMatches(reading, query, { ignoreCase: true })
   if (marked === reading) return html
 
-  return splitMarksAtTags(marked)
+  const placed = splitMarksAtTags(marked)
     .replace(/<ruby>([\s\S]*?)<x-fdv-ruby-split>([\s\S]*?)<\/ruby>/g, (_whole, guide: string, base: string) => `<ruby>${base}${guide}</ruby>`)
     .replace(/<x-fdv-ruby-comma>((?:<[^>]*>)*),((?:<[^>]*>)*)<\/x-fdv-ruby-comma>/g, '$1$2')
     .replace(/<x-fdv-ruby-hidden-(\d+)>/g, (_whole, index: string) => hidden[Number(index)] ?? '')
     .replace(new RegExp(`<mark class="${SEARCH_MATCH_CONTINUED_CLASS}" data-search-part="\\d+"></mark>`, 'g'), '')
+  return unshown.length === 0 ? placed : placed.replace(/<x-fdv-unshown-(\d+)>/g, (_whole, index: string) => unshown[Number(index)] ?? '')
+}
+
+/**
+ * The HTML with every element marked UNSHOWN_ATTRIBUTE (start tag, content, end tag) moved into `unshown` and replaced by a
+ * placeholder tag: a tag adds no searched text, so a match runs across it as the library's search runs past the unshown text.
+ */
+function withoutUnshown(html: string, unshown: string[]): string {
+  const out: string[] = []
+  const start = new RegExp(`<([a-zA-Z][\\w:.-]*)(?=[^>]*\\s${UNSHOWN_ATTRIBUTE}[\\s=/>])[^>]*>`, 'g')
+  let last = 0
+  let found: RegExpExecArray | null
+  while ((found = start.exec(html))) {
+    const end = found[0].endsWith('/>') ? start.lastIndex : endOfElement(html, found[1]!.toLowerCase(), start.lastIndex)
+    out.push(html.slice(last, found.index), `<x-fdv-unshown-${unshown.length}>`)
+    unshown.push(html.slice(found.index, end))
+    last = end
+    start.lastIndex = end
+  }
+  out.push(html.slice(last))
+  return out.join('')
+}
+
+/** Just past the end tag of the `name` element whose content starts at `from` (nested ones of that name counted); the HTML's end when none. */
+function endOfElement(html: string, name: string, from: number): number {
+  const tag = /<(\/?)([a-zA-Z][\w:.-]*)[^>]*>/g
+  tag.lastIndex = from
+  let depth = 1
+  let found: RegExpExecArray | null
+  while ((found = tag.exec(html))) {
+    if (found[2]!.toLowerCase() !== name || found[0].endsWith('/>')) continue
+    depth += found[1] ? -1 : 1
+    if (depth === 0) return tag.lastIndex
+  }
+  return html.length
 }
 
 /** The leading `<span class="ruby-guide-rest" ...>...</span>` of a ruby's base (its nested spans included), or null. */

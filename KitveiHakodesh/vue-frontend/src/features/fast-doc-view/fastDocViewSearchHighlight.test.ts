@@ -52,4 +52,16 @@ describe('highlightFastDocViewSearchMatches', () => {
     expect(highlightFastDocViewSearchMatches(block, '1 [a]'))
       .toBe(`<p><span data-wa-gb="3">Zebra </span>Paragraph ${head(0)}1</mark><span data-wa-ga="4">${part(0)} [A]</mark></span></p>`)
   })
+
+  it('leaves text the page does not show unmarked (data-wa-hidden), numbering the shown matches from 0', () => {
+    // a display:none element before a shown match: the library does not count it, so the shown one is mark 0
+    const block = '<div><div style="display:none;" data-wa-hidden>key <div>key</div></div>after key</div>'
+    expect(highlightFastDocViewSearchMatches(block, 'key'))
+      .toBe(`<div><div style="display:none;" data-wa-hidden>key <div>key</div></div>after ${head(0)}key</mark></div>`)
+    // a ::before box made visibility:hidden: drawn, not shown, not marked; a match runs past it as the search reads past it
+    const invisible = '<p>ab<span data-wa-gb="5" data-wa-hidden>zz</span>c</p>'
+    expect(highlightFastDocViewSearchMatches(invisible, 'zz')).toBe(invisible)
+    expect(highlightFastDocViewSearchMatches(invisible, 'bc'))
+      .toBe(`<p>a${head(0)}b</mark><span data-wa-gb="5" data-wa-hidden>zz</span>${part(0)}c</mark></p>`)
+  })
 })

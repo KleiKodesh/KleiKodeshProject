@@ -113,6 +113,7 @@ async function savePositionNow() {
   await patchTabState({
     fastDocViewBlockIndex: first.index,
     fastDocViewBlockOffset: Math.round(first.offsetWithinRow),
+    fastDocViewPositionFile: filePath ?? undefined,
   })
 }
 
@@ -309,8 +310,12 @@ onMounted(async () => {
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
-  initialIndex.value = saved?.fastDocViewBlockIndex ?? 0
-  initialOffsetPx.value = saved?.fastDocViewBlockOffset ?? 0
+  // The saved block is a place in the file it was saved for: a tab that opened another file starts at the top
+  // (else the new file opened scrolled, and the search's first Enter re-anchored past its first match).
+  // A save from before the file was recorded (no fastDocViewPositionFile) is still taken.
+  const position = saved?.fastDocViewPositionFile == null || saved.fastDocViewPositionFile === filePath ? saved : null
+  initialIndex.value = position?.fastDocViewBlockIndex ?? 0
+  initialOffsetPx.value = position?.fastDocViewBlockOffset ?? 0
   // The text opens AT this block, so it is the block in view from the start: the notes
   // pane's scroller is created at the note in sync with it, not at note 0.
   firstVisibleIndex.value = initialIndex.value
