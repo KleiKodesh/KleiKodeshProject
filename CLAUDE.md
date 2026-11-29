@@ -41,5 +41,7 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Main folder: commit your own files only (`git commit -o <paths>`), promptly, on master;
   no pull/push unless outside the main tree or the user asks.
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
+  Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
+  beside them; a file with their hunks and yours: commit only yours (patch + `git apply --cached`).
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
