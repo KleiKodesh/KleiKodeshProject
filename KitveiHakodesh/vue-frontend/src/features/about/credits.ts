@@ -27,6 +27,7 @@ export const CREDIT_GROUPS: CreditGroup[] = [
     items: [
       { id: 'otzaria', name: 'Otzaria', license: 'Used with permission', url: 'https://www.otzaria.org' },
       { id: 'zayit', name: 'SeforimLibrary / Zayit', license: 'Zayit Public License 1.0 (AGPL-3.0)', url: 'https://zayitapp.com/' },
+      { id: 'biographies', name: 'Toldot Gedolei Yisrael (abaye)', license: 'AGPL-3.0 with attribution, non-commercial', url: 'https://github.com/abaye123/toldot-gedolei-yisrael' },
       { id: 'sefaria', name: 'Sefaria', license: 'Per text (CC0, CC BY, CC BY-SA, CC BY-NC, public domain)', url: 'https://www.sefaria.org' },
       { id: 'dicta', name: 'Dicta', license: 'Used with permission', url: 'https://dicta.org.il' },
       { id: 'hebrewbooks', name: 'HebrewBooks', license: 'Each book keeps its own rights', url: 'https://hebrewbooks.org' },

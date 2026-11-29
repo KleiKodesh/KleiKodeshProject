@@ -5,7 +5,7 @@
 //
 // `files` are license texts, relative to the KleiKodeshProject folder. Each distinct text is
 // printed once; later entries that use the same text point to it.
-// Keep in step with the credits list in the app (vue-frontend/src/features/settings/credits.ts)
+// Keep in step with the credits list in the app's About page (vue-frontend/src/features/about/credits.ts)
 // and the Word add-in About pages (KleiKodeshVsto/Resources/About.*.html).
 
 const L = 'KitveiHakodesh/ThirdPartyNotices/licenses/'
