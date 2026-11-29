@@ -436,20 +436,21 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  /* Negative block margin: the button must not make the search row taller. */
-  margin-block: -6px;
+  /* The catalog bar's in-pill button (BookCatalogTitleBar .pill-btn): 20px, fits the 26px pill. */
+  width: 20px;
+  height: 20px;
   margin-inline-start: 4px;
+  margin-inline-end: -4px;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: 6px;
   background: none;
   color: var(--text-secondary);
   cursor: pointer;
 }
+/* Darker than the pill's own hover-colored fill, so the hover still shows on it. */
 .outline-add:hover {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
   color: var(--text-primary);
 }
 .outline-drop-line {
