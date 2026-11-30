@@ -486,17 +486,23 @@ useFastDocViewCommands({
   toggleToolbar: () => bookViewStore.toggleToolbar(),
 })
 
-// Previous / next section (toolbar chevrons, Ctrl+Arrow): the book view's
+// Previous / next section (toolbar first / last icons, Ctrl+Arrow): the book view's
 // navigateToAdjacentTocSection over the headings - step from the current heading (or the one
 // the last step landed on, until the reader moves the view), the previous one skipping headings
 // at the same block, landed like the book view (force: the heading at the top).
 let lastNavigatedHeadingId: number | null = null
-/** Toolbar go-to-start / go-to-end: the first / last block of the document. */
-function goToDocumentEdge(edge: 'start' | 'end') {
-  const count = fastDocument.blockCount.value
-  if (count === 0) return
+/**
+ * Toolbar chevrons: the next / previous line (block) at the top. A line cut off at the top counts as
+ * the current one's neighbour: next lands on the first whole line, previous on the cut one (as the book view).
+ */
+function stepOneBlock(delta: 1 | -1) {
+  const first = windowedScroller.value?.readFirstVisible(0)
+  if (!first) return
+  const cut = first.offsetWithinRow > 0
+  const target = delta > 0 ? first.index + 1 : (cut ? first.index : first.index - 1)
+  if (target < 0 || target >= fastDocument.blockCount.value) return
   lastNavigatedHeadingId = null
-  void windowedScroller.value?.scrollToIndex(edge === 'start' ? 0 : count - 1)
+  void windowedScroller.value?.scrollToIndex(target)
 }
 function navigateToAdjacentHeading(direction: 'next' | 'previous') {
   const nodes = outline.value
@@ -974,11 +980,11 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @open-in-default-app="openInDefaultApp"
       :search-visible="searchVisible"
       @toggle-search="searchVisible ? closeSearch() : openSearch()"
-      @navigate-to-next-section="navigateToAdjacentHeading('next')"
-      @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
+      @go-to-next-line="stepOneBlock(1)"
+      @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
-      @go-to-start="goToDocumentEdge('start')"
-      @go-to-end="goToDocumentEdge('end')"
+      @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
+      @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div

@@ -336,11 +336,10 @@ export function useBookView(
     content.scrollToLine(target, { force: true })
   }
 
-  /** The toolbar's go-to-start / go-to-end: the first / last line at the top. */
-  function goToBookEdge(edge: 'start' | 'end') {
-    const count = lines.value.length
-    if (count === 0) return
-    linesContentRef()?.scrollToLine(edge === 'start' ? 0 : count - 1, { force: true })
+  /** Next / previous line: the toolbar's chevrons and Ctrl+Down / Ctrl+Up (selects it with a commentary open). */
+  function stepLine(delta: 1 | -1) {
+    if (anyCommentaryVisible.value) void stepSelectedLine(delta)
+    else scrollOneLine(delta)
   }
 
   /**
@@ -516,10 +515,7 @@ export function useBookView(
     navigateToAdjacentTocSection,
     () => toolbarRef()?.openCleanText(),
     () => toolbarRef()?.createBookmark(),
-    (delta) => {
-      if (anyCommentaryVisible.value) void stepSelectedLine(delta)
-      else scrollOneLine(delta)
-    },
+    stepLine,
     selectLineAtCaret,
   )
 
@@ -875,7 +871,7 @@ export function useBookView(
     contentSearch,
     // handlers
     onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, goToBookEdge,
+    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
     openBookTarget,
     openContentSearch: searchPanel.openContentSearch,
     openCommentarySearch: searchPanel.openCommentarySearch,

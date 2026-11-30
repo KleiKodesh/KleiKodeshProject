@@ -89,7 +89,7 @@ const props = defineProps<{
   /** The "add note" tool is armed: selecting text within one line drops a note there. */
   noteToolArmed?: boolean
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; navigateToNextSection: []; navigateToPreviousSection: []; goToStart: []; goToEnd: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -305,13 +305,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'toc':
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('bookView.toolbar.toc'), checked: props.tocVisible, disabled: !props.hasToc, onChange: () => { hide(); emit('toggleToc') } })
         break
-      case 'section-nav':
-        items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevSection'), disabled: !props.hasToc, action: () => emit('navigateToPreviousSection'), keepOpen: true })
-        items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextSection'), disabled: !props.hasToc, action: () => emit('navigateToNextSection'), keepOpen: true })
+      case 'line-step':
+        items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevLine'), action: () => emit('goToPreviousLine'), keepOpen: true })
+        items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextLine'), action: () => emit('goToNextLine'), keepOpen: true })
         break
-      case 'first-last':
-        items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.goToStart'), action: () => emit('goToStart') })
-        items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.goToEnd'), action: () => emit('goToEnd') })
+      case 'section-jump':
+        items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasToc, action: () => emit('navigateToPreviousSection') })
+        items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasToc, action: () => emit('navigateToNextSection') })
         break
       case 'bookmark-add':
         items.push({ icon: IconBookmarkAdd20Regular, label: t('bookView.bookmarks.add'), shortcut: 'Ctrl+Shift+D', disabled: props.bookId == null, action: () => void createBookmark() })
@@ -400,33 +400,33 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconReaderSideBar :filled="tocVisible" />
     </button>
     <button
-      v-bind="collapseAttrs('section-nav')"
-      :disabled="!hasToc"
-      :title="$t('bookView.toolbar.prevSection')"
-      @click="$emit('navigateToPreviousSection')"
+      v-bind="collapseAttrs('line-step')"
+      :title="$t('bookView.toolbar.prevLine')"
+      @click="$emit('goToPreviousLine')"
     >
       <IconChevronRight20Regular class="dir-icon" />
     </button>
     <button
-      v-bind="collapseAttrs('section-nav')"
-      :disabled="!hasToc"
-      :title="$t('bookView.toolbar.nextSection')"
-      @click="$emit('navigateToNextSection')"
+      v-bind="collapseAttrs('line-step')"
+      :title="$t('bookView.toolbar.nextLine')"
+      @click="$emit('goToNextLine')"
     >
       <IconChevronLeft20Regular class="dir-icon" />
     </button>
-    <!-- first / last line of the book (the PDF toolbar's first / last page) -->
+    <!-- previous / next section (TOC entry) -->
     <button
-      v-bind="collapseAttrs('first-last')"
-      :title="$t('bookView.toolbar.goToStart')"
-      @click="$emit('goToStart')"
+      v-bind="collapseAttrs('section-jump')"
+      :disabled="!hasToc"
+      :title="$t('bookView.toolbar.navigateToPreviousSection')"
+      @click="$emit('navigateToPreviousSection')"
     >
       <IconPdfFirstPage />
     </button>
     <button
-      v-bind="collapseAttrs('first-last')"
-      :title="$t('bookView.toolbar.goToEnd')"
-      @click="$emit('goToEnd')"
+      v-bind="collapseAttrs('section-jump')"
+      :disabled="!hasToc"
+      :title="$t('bookView.toolbar.navigateToNextSection')"
+      @click="$emit('navigateToNextSection')"
     >
       <IconPdfLastPage />
     </button>

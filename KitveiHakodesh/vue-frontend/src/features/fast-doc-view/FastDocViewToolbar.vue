@@ -72,10 +72,10 @@ const emit = defineEmits<{
   openInDefaultApp: []
   toggleSearch: []
   showDetails: []
-  navigateToNextSection: []
+  goToNextLine: []
+  goToPreviousLine: []
   navigateToPreviousSection: []
-  goToStart: []
-  goToEnd: []
+  navigateToNextSection: []
 }>()
 
 const zoomRepeat = usePressRepeat()
@@ -113,12 +113,12 @@ const { t } = useI18n()
 // RTL: navigation at the start (right); search, display and the notes pane in the centre;
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
-  | 'toc' | 'section-nav' | 'first-last' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins'
+  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'toc', group: 'navigation', zone: 'start' },
-  { key: 'section-nav', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'first-last', group: 'navigation', zone: 'start', width: 2 },
+  { key: 'line-step', group: 'navigation', zone: 'start', width: 2 },
+  { key: 'section-jump', group: 'navigation', zone: 'start', width: 2 },
   { key: 'search', group: 'search', zone: 'center' },
   { key: 'zoom', group: 'display', zone: 'center', width: 2 },
   // The notes split button has the clean-text combo's shape (button + chevron).
@@ -132,7 +132,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'search', 'first-last', 'section-nav', 'toc',
+  'zoom', 'notes', 'search', 'section-jump', 'line-step', 'toc',
 ]
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
@@ -191,13 +191,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
         break
-      case 'section-nav':
-        items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection'), keepOpen: true })
-        items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection'), keepOpen: true })
+      case 'line-step':
+        items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevLine'), action: () => emit('goToPreviousLine'), keepOpen: true })
+        items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextLine'), action: () => emit('goToNextLine'), keepOpen: true })
         break
-      case 'first-last':
-        items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.goToStart'), action: () => emit('goToStart') })
-        items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.goToEnd'), action: () => emit('goToEnd') })
+      case 'section-jump':
+        items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection') })
+        items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection') })
         break
       case 'search':
         items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
@@ -262,27 +262,25 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
         <IconReaderSideBar :filled="tocVisible" />
       </button>
-      <!-- The book view's previous / next section buttons: here the previous / next heading. -->
+      <!-- Previous / next line (block), then previous / next section (heading). -->
       <button
-        v-bind="collapseAttrs('section-nav')"
-        :disabled="!hasHeadings"
-        :title="$t('bookView.toolbar.prevSection')"
-        @click="emit('navigateToPreviousSection')"
+        v-bind="collapseAttrs('line-step')"
+        :title="$t('bookView.toolbar.prevLine')"
+        @click="emit('goToPreviousLine')"
       >
         <IconChevronRight20Regular class="dir-icon" />
       </button>
       <button
-        v-bind="collapseAttrs('section-nav')"
-        :disabled="!hasHeadings"
-        :title="$t('bookView.toolbar.nextSection')"
-        @click="emit('navigateToNextSection')"
+        v-bind="collapseAttrs('line-step')"
+        :title="$t('bookView.toolbar.nextLine')"
+        @click="emit('goToNextLine')"
       >
         <IconChevronLeft20Regular class="dir-icon" />
       </button>
-      <button v-bind="collapseAttrs('first-last')" :title="$t('bookView.toolbar.goToStart')" @click="emit('goToStart')">
+      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToPreviousSection')" @click="emit('navigateToPreviousSection')">
         <IconPdfFirstPage />
       </button>
-      <button v-bind="collapseAttrs('first-last')" :title="$t('bookView.toolbar.goToEnd')" @click="emit('goToEnd')">
+      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToNextSection')" @click="emit('navigateToNextSection')">
         <IconPdfLastPage />
       </button>
     </div>

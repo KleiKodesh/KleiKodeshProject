@@ -124,7 +124,7 @@ const {
   flashOpenLine,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-  onLineSelected, onNavigateSection, navigateToAdjacentTocSection, goToBookEdge,
+  onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
   openBookTarget,
   openContentSearch, openCommentarySearch, toggleSearch,
   onQueryChange, onSearchNext, onSearchPrev, onModeChange,
@@ -719,13 +719,13 @@ function getSideEditionOutlineTarget(): string | undefined {
       @toggle-toc="toggleTocPanel"
       @export-to-word="onExportToWord"
       @cancel-export-to-word="onCancelExportToWord"
-      @navigate-to-next-section="navigateToAdjacentTocSection('next')"
+      @go-to-next-line="stepLine(1)"
       @add-bookmark="createBookmark"
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
+      @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
-      @go-to-start="goToBookEdge('start')"
-      @go-to-end="goToBookEdge('end')"
+      @navigate-to-next-section="navigateToAdjacentTocSection('next')"
       @select-version="selectVersion"
       @toggle-read-aloud="toggleReadAloud"
     />
@@ -744,13 +744,13 @@ function getSideEditionOutlineTarget(): string | undefined {
         @toggle-toc="toggleTocPanel"
         @export-to-word="onExportToWord"
         @cancel-export-to-word="onCancelExportToWord"
-        @navigate-to-next-section="navigateToAdjacentTocSection('next')"
+        @go-to-next-line="stepLine(1)"
         @add-bookmark="createBookmark"
         :note-tool-armed="noteToolArmed"
         @toggle-note-tool="noteToolArmed = !noteToolArmed"
+        @go-to-previous-line="stepLine(-1)"
         @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
-        @go-to-start="goToBookEdge('start')"
-        @go-to-end="goToBookEdge('end')"
+        @navigate-to-next-section="navigateToAdjacentTocSection('next')"
         @select-version="selectVersion"
         @toggle-read-aloud="toggleReadAloud"
       />
@@ -1086,13 +1086,13 @@ function getSideEditionOutlineTarget(): string | undefined {
       @toggle-toc="toggleTocPanel"
       @export-to-word="onExportToWord"
       @cancel-export-to-word="onCancelExportToWord"
-      @navigate-to-next-section="navigateToAdjacentTocSection('next')"
+      @go-to-next-line="stepLine(1)"
       @add-bookmark="createBookmark"
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
+      @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
-      @go-to-start="goToBookEdge('start')"
-      @go-to-end="goToBookEdge('end')"
+      @navigate-to-next-section="navigateToAdjacentTocSection('next')"
       @select-version="selectVersion"
       @toggle-read-aloud="toggleReadAloud"
     />

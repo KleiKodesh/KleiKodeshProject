@@ -46,15 +46,15 @@ describe('collapse order', () => {
       'note-add',
       'bookmark-add',
       'search',
-      'first-last',
-      'section-nav',
+      'section-jump',
+      'line-step',
       'toc',
     ])
   })
 })
 
 describe('widthOf', () => {
-  const PAIRS: ToolbarOverflowKey[] = ['zoom', 'side-commentaries', 'section-nav', 'first-last']
+  const PAIRS: ToolbarOverflowKey[] = ['zoom', 'side-commentaries', 'line-step', 'section-jump']
 
   it('charges each pair for both buttons', () => {
     for (const key of PAIRS) expect(widthOf(key)).toBe(2)

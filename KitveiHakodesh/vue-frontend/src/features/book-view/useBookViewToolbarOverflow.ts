@@ -47,8 +47,8 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'note-add',
   'bookmark-add',
   'search',
-  'first-last',
-  'section-nav',
+  'section-jump',
+  'line-step',
   'toc',
 ] as const
 
@@ -62,8 +62,8 @@ export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
  */
 export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = [
   { key: 'toc', group: 'navigation', zone: 'start' },
-  { key: 'section-nav', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'first-last', group: 'navigation', zone: 'start', width: 2 },
+  { key: 'line-step', group: 'navigation', zone: 'start', width: 2 },
+  { key: 'section-jump', group: 'navigation', zone: 'start', width: 2 },
   { key: 'related-books', group: 'book', zone: 'start' },
   { key: 'versions', group: 'book', zone: 'start' },
   { key: 'hebrewbooks-editions', group: 'book', zone: 'start' },
