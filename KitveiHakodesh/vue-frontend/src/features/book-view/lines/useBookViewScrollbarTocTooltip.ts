@@ -42,15 +42,15 @@ export interface ScrollbarTocTooltipData {
 
 const HOVER_DELAY_MS = 120
 /** How long the scroll-follow label stays after the scrolling stops. */
-const SCROLL_LINGER_MS = 700
+const SCROLL_LINGER_MS = 350
 /**
  * How far the reader scrolls from where the scroll began before the label shows, in
  * screens - measured in real pixels, so it is the same whether the rows are one word
  * or a whole page, and however long the book is.
  */
-const JOURNEY_SCREENS = 1
+const JOURNEY_SCREENS = 3
 /** Books shorter than this many screens never get the scroll-follow label. */
-const MIN_SCREENS = 4
+const MIN_SCREENS = 6
 
 export function useBookViewScrollbarTocTooltip(
   scrollbarElement: Ref<HTMLElement | null>,
