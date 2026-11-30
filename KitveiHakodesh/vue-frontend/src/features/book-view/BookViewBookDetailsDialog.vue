@@ -10,6 +10,7 @@ import { getBookMetadata } from '@/webview-host/seforimApi'
 import { getDbPathInfo } from '@/webview-host/bridge'
 import type { BookMetadataRow } from '@/webview-host/queries.types'
 import DetailsDialog, { type DetailsRow } from '@/components/DetailsDialog.vue'
+import { buildBookDetailsRows } from './bookDetailsRows'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -57,60 +58,7 @@ void getDbPathInfo().then((info) => {
 
 // -- Rows --
 
-/** Placeholder values the library uses for "not recorded" - showing them says nothing. */
-const UNKNOWN_VALUES = new Set(['unknown'])
-
-function meaningfulValues(values: (string | null | undefined)[]): string[] {
-  return values
-    .map((value) => value?.trim() ?? '')
-    .filter((value) => value !== '' && !UNKNOWN_VALUES.has(value.toLowerCase()))
-}
-
-/** Percent-encoded URLs (Wikisource's Hebrew paths) are unreadable; show them decoded. */
-function decodeUrlForDisplay(value: string): string {
-  try {
-    return decodeURI(value)
-  } catch {
-    return value
-  }
-}
-
-/** Only web addresses become links; anything else in the column stays plain text. */
-function isWebUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value)
-}
-
-const rows = computed<DetailsRow[]>(() => {
-  const book = metadata.value
-  if (!book) return []
-  // The third element marks a row whose values are URLs: links, decoded, one per line.
-  const candidates: [string, (string | null | undefined)[], boolean?][] = [
-    [t('bookView.bookInfo.name'), [book.title]],
-    // heRef is often identical to the title; repeating it adds nothing.
-    [t('bookView.bookInfo.alias'), [book.heRef !== book.title ? book.heRef : null]],
-    [t('bookView.bookInfo.collectiveTitle'), [book.collectiveTitle]],
-    [t('bookView.bookInfo.author'), book.authors],
-    [t('bookView.bookInfo.category'), [book.categoryTitle]],
-    [t('bookView.bookInfo.printPlace'), book.publicationPlaces],
-    [t('bookView.bookInfo.topics'), book.topics],
-    [t('bookView.bookInfo.description'), isZayitDb.value ? [] : [book.description ?? book.shortDescription]],
-    [t('bookView.bookInfo.copyright'), book.licenses],
-    [t('bookView.bookInfo.editionSource'), book.editionSources, true],
-    [t('bookView.bookInfo.digitalSource'), [book.sourceName]],
-    [t('bookView.bookInfo.printYear'), book.publicationDates],
-  ]
-  return candidates
-    .map(([label, values, isUrlList]): DetailsRow => {
-      const meaningful = meaningfulValues(values)
-      if (!isUrlList) return { label, value: meaningful.join(', ') }
-      return {
-        label,
-        value: meaningful.filter((v) => !isWebUrl(v)).join('\n'),
-        links: meaningful.filter(isWebUrl).map((href) => ({ text: decodeUrlForDisplay(href), href })),
-      }
-    })
-    .filter((row) => row.value !== '' || (row.links?.length ?? 0) > 0)
-})
+const rows = computed<DetailsRow[]>(() => buildBookDetailsRows(metadata.value, t, isZayitDb.value))
 
 const message = computed(() => {
   if (loadFailed.value) return t('bookView.bookInfo.loadFailed')

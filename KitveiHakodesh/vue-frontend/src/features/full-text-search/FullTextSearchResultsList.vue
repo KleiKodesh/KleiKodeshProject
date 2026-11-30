@@ -15,6 +15,7 @@ import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
+import FullTextSearchBookInfo from './FullTextSearchBookInfo.vue'
 import FullTextSearchResultPreview from './FullTextSearchResultPreview.vue'
 import FullTextSearchSnippet, { shownSnippetHtml } from './FullTextSearchSnippet.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -658,6 +659,7 @@ defineExpose({
                 <IconDismiss24Regular v-if="previewOf(shownResults[index]!)" />
                 <IconEye24Regular v-else />
               </button>
+              <FullTextSearchBookInfo :book-id="sourceBookOf(shownResults[index]!.bookId)" />
             </div>
             <FullTextSearchResultPreview
               v-if="previewOf(shownResults[index]!)"
