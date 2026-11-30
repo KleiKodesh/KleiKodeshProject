@@ -43,4 +43,36 @@ describe('highlightFastDocViewSearchMatches', () => {
     const html = highlightFastDocViewSearchMatches('<ruby>ab<rt>a</rt></ruby>', 'a')
     expect(html).toBe(`<ruby>${head(1)}a</mark>b<rt>${head(0)}a</mark></rt></ruby>`)
   })
+
+  it('marks web archive ::before / ::after text, which the library draws as real spans', () => {
+    // FastDocView MarkupBlockRenderer.GeneratedBox: <span data-wa-gb="rule ids">string</span> first in its element
+    const block = '<p><span data-wa-gb="3">Zebra </span>Paragraph 1<span data-wa-ga="4"> [A]</span></p>'
+    expect(highlightFastDocViewSearchMatches(block, 'zebra para'))
+      .toBe(`<p><span data-wa-gb="3">${head(0)}Zebra </mark></span>${part(0)}Para</mark>graph 1<span data-wa-ga="4"> [A]</span></p>`)
+    expect(highlightFastDocViewSearchMatches(block, '1 [a]'))
+      .toBe(`<p><span data-wa-gb="3">Zebra </span>Paragraph ${head(0)}1</mark><span data-wa-ga="4">${part(0)} [A]</mark></span></p>`)
+  })
+
+  it('leaves visibility:hidden text unmarked (data-wa-visibility, inherited), a visible child inside still marked', () => {
+    const block = '<p>key <span style="visibility:hidden;" data-wa-visibility="hidden">key <b>key</b> '
+      + '<span data-wa-visibility="visible">key</span><br>key</span> key</p>'
+    expect(highlightFastDocViewSearchMatches(block, 'key'))
+      .toBe(`<p>${head(0)}key</mark> <span style="visibility:hidden;" data-wa-visibility="hidden">key <b>key</b> `
+        + `<span data-wa-visibility="visible">${head(1)}key</mark></span><br>key</span> ${head(2)}key</mark></p>`)
+    // a match runs across the unshown text, as the library's search reads past it
+    expect(highlightFastDocViewSearchMatches('<p>a<span data-wa-visibility="hidden">zz</span>b</p>', 'ab'))
+      .toBe(`<p>${head(0)}a</mark><span data-wa-visibility="hidden">zz</span>${part(0)}b</mark></p>`)
+  })
+
+  it('leaves text the page does not show unmarked (data-wa-hidden), numbering the shown matches from 0', () => {
+    // a display:none element before a shown match: the library does not count it, so the shown one is mark 0
+    const block = '<div><div style="display:none;" data-wa-hidden>key <div>key</div></div>after key</div>'
+    expect(highlightFastDocViewSearchMatches(block, 'key'))
+      .toBe(`<div><div style="display:none;" data-wa-hidden>key <div>key</div></div>after ${head(0)}key</mark></div>`)
+    // a ::before box made visibility:hidden: drawn, not shown, not marked; a match runs past it as the search reads past it
+    const invisible = '<p>ab<span data-wa-gb="5" data-wa-hidden>zz</span>c</p>'
+    expect(highlightFastDocViewSearchMatches(invisible, 'zz')).toBe(invisible)
+    expect(highlightFastDocViewSearchMatches(invisible, 'bc'))
+      .toBe(`<p>a${head(0)}b</mark><span data-wa-gb="5" data-wa-hidden>zz</span>${part(0)}c</mark></p>`)
+  })
 })
