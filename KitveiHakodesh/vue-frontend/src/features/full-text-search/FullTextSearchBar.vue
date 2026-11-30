@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import {
   IconSearch20Regular,
@@ -103,6 +103,12 @@ function selectSortOrder(value: FullTextSearchSortOrder) {
 function isIndexOrder(order: FullTextSearchSortOrder): order is IndexBookOrder {
   return order !== 'relevance'
 }
+/** Shown always (library search page); usable only for a book order that is not already the index's. */
+const canSetDefaultSortOrder = computed(() => isIndexOrder(props.sortOrder) && props.sortOrder !== props.indexSortOrder)
+const setDefaultSortTitle = computed(() =>
+  !isIndexOrder(props.sortOrder) ? t('fullTextSearch.bar.setDefaultSortRelevance')
+  : props.sortOrder === props.indexSortOrder ? t('fullTextSearch.bar.setDefaultSortAlready')
+  : t('fullTextSearch.bar.setDefaultSortHint'))
 const confirmDefaultOrder = ref<IndexBookOrder | null>(null)
 function askSetDefaultSortOrder() {
   if (!isIndexOrder(props.sortOrder)) return
@@ -281,13 +287,15 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
             />
             <span>{{ option.label }}</span>
           </div>
-          <template v-if="offerDefaultSortOrder && isIndexOrder(sortOrder) && sortOrder !== indexSortOrder">
+          <template v-if="offerDefaultSortOrder">
             <div class="sort-dropdown__divider" />
             <div
               role="option"
               class="sort-dropdown__item"
-              :title="$t('fullTextSearch.bar.setDefaultSortHint')"
-              @click="askSetDefaultSortOrder"
+              :class="{ 'is-disabled': !canSetDefaultSortOrder }"
+              :aria-disabled="!canSetDefaultSortOrder"
+              :title="setDefaultSortTitle"
+              @click="canSetDefaultSortOrder && askSetDefaultSortOrder()"
             >
               <span class="sort-dropdown__checkmark" />
               <span>{{ $t('fullTextSearch.bar.setDefaultSort') }}</span>
@@ -386,6 +394,14 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
 }
 .sort-dropdown__item.is-selected {
   color: var(--accent-color);
+}
+.sort-dropdown__item.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sort-dropdown__item.is-disabled:hover,
+.sort-dropdown__item.is-disabled:active {
+  background: transparent;
 }
 .sort-dropdown__divider {
   height: 1px;

@@ -16,7 +16,9 @@
     "setDefaultSortHint": "בונה מחדש את אינדקס החיפוש בסדר זה, כך שהתוצאות יגיעו בסדר הזה",
     "setDefaultSortConfirmTitle": "לקבוע את \"{label}\" כסדר ברירת המחדל?",
     "setDefaultSortConfirmDesc": "מעתה תוצאות החיפוש יגיעו בסדר זה, בלי שלב מיון.\nאינדקס החיפוש ייבנה מחדש; עד שהבנייה תסתיים החיפוש ימצא רק חלק מהספרייה.",
-    "setDefaultSortConfirmOk": "בנה מחדש"
+    "setDefaultSortConfirmOk": "בנה מחדש",
+    "setDefaultSortAlready": "זה כבר סדר ברירת המחדל",
+    "setDefaultSortRelevance": "רלוונטיות תלויה בחיפוש עצמו, ולכן אי אפשר לקבוע אותה כברירת מחדל"
   },
   "sortTitle": "מיון: {label}",
   "stage": {
