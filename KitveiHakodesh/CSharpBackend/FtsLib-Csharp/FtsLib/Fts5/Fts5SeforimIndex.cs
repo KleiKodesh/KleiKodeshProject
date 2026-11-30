@@ -60,14 +60,15 @@ namespace FtsLib.Fts5
         /// <see cref="Fts5SearchEngine.Search"/>.</param>
         /// <param name="withPlacement">See <see cref="Fts5SearchEngine.Search"/>.</param>
         /// <param name="afterPosition">See <see cref="Fts5SearchEngine.Search"/>.</param>
+        /// <param name="scope">See <see cref="Fts5SearchEngine.Search"/>.</param>
         public IEnumerable<SearchResult> Search(string query, int cap = 0,
                                                 IEnumerable<long> filterIds = null, CancellationToken ct = default,
                                                 Action<string> onStage = null, Func<int, int> batchSizeAt = null,
-                                                bool withPlacement = true, long afterPosition = 0)
+                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null)
         {
             if (!IsBuilt) yield break;
             using var engine = new Fts5SearchEngine(_indexPath, _openCorpus);
-            foreach (var result in engine.Search(query, cap, filterIds, ct, onStage, batchSizeAt, withPlacement, afterPosition))
+            foreach (var result in engine.Search(query, cap, filterIds, ct, onStage, batchSizeAt, withPlacement, afterPosition, scope))
                 yield return result;
         }
 

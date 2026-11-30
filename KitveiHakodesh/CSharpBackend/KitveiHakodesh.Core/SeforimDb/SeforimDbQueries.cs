@@ -1324,6 +1324,18 @@ namespace KitveiHakodesh.Core.SeforimDb
             return cmd.ExecuteScalar() as string ?? "";
         }
 
+        /// <summary>Every book id of the library (ids only - a few thousand ints).</summary>
+        internal List<int> ReadAllBookIds()
+        {
+            var ids = new List<int>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetAllBookIds;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
+        }
+
         /// <summary>Title and catalog path of the given books - only their own rows and their
         /// category chains are read; ids the library does not have are absent.</summary>
         public List<BookSummaryRow> GetBookSummaries(List<int> bookIds)

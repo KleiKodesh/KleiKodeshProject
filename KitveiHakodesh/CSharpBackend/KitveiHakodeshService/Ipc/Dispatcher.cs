@@ -225,6 +225,11 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<FastDocViewBookmarkArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Bookmark(a.DocumentId, a.Name)));
                 }
+                case "toratEmetLinkTarget":
+                {
+                    var a = MsgPack.De<ToratEmetLinkTargetArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
+                }
                 case "fastDocViewPicture":
                 {
                     // the hosted app's leg (its relay serves POST only); dev <img>s use GET /fast-doc-view-picture
@@ -1166,6 +1171,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.FilterBooksBySelection(a.BookIds, a.Rules) }));
                 }
 
+                // A search filter change: does the new selection only narrow the searched one?
+                case "isSelectionWithin":
+                {
+                    var a = MsgPack.De<IsSelectionWithinArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new IsSelectionWithinResult { Within = seforim.Queries.IsSelectionWithin(a.Rules, a.Outer) }));
+                }
+
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
@@ -1447,7 +1459,8 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
                 await fts.StreamSearch(
                     a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords,
-                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId);
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
+                    selection: a.Selection, atBookIds: a.AtBookIds);
                 return true;
             }
 

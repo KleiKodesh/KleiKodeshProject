@@ -245,12 +245,14 @@ namespace FtsLib.Fts5
         /// <param name="afterPosition">Resume: only lines at index positions strictly after this
         /// one (0 = from the start). Positions are the result order, so a search resumed after
         /// its last delivered line continues exactly where it stopped.</param>
+        /// <param name="scope">The part of the index to look in, run by FTS5 itself (the index
+        /// must have been built from an <see cref="IFtsScopedCorpus"/>). Null = all of it.</param>
         public IEnumerable<SearchResult> Search(string query, int cap = 0,
                                                 IEnumerable<long> filterIds = null, CancellationToken ct = default,
                                                 Action<string> onStage = null, Func<int, int> batchSizeAt = null,
-                                                bool withPlacement = true, long afterPosition = 0)
+                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null)
         {
-            var plan = Plan(query, filterIds, ct, onStage);
+            var plan = Plan(query, filterIds, ct, onStage, scope);
             if (plan == null) yield break;
             onStage?.Invoke("lookup");
             var prepared = PreparedQueryGroups.FromGroups(plan.MatchedGroups);
@@ -313,8 +315,9 @@ namespace FtsLib.Fts5
 
         /// <summary>Parse + expand. Null when the query can match nothing.</summary>
         QueryPlan Plan(string query, IEnumerable<long> filterIds, CancellationToken ct,
-                       Action<string> onStage = null)
+                       Action<string> onStage = null, FtsScope scope = null)
         {
+            if (scope != null && scope.IsEmpty) return null;   // a scope that takes nothing
             onStage?.Invoke("parse");
             var parsed = QueryParser.Parse(query);
             if (parsed.IsEmpty) return null;
@@ -357,7 +360,7 @@ namespace FtsLib.Fts5
 
             return new QueryPlan
             {
-                MatchExpression = BuildMatchExpression(groups),
+                MatchExpression = FtsScopeTokens.Restrict(BuildMatchExpression(groups), scope),
                 MatchedGroups = groups,
                 OriginalGroupCount = parsed.Groups.Count,
                 Filter = filter,

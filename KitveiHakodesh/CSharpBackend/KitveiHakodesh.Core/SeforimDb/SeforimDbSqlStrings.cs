@@ -759,6 +759,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string GetBookTitle = "SELECT title FROM book WHERE id = @bookId";
 
+        public const string GetAllBookIds = "SELECT id FROM book";
+
         public const string GetBookProtectionLevel = "SELECT level FROM book_protection WHERE bookId = @bookId";
 
         /// <summary>The stored protection level of each of the given books that has one.</summary>

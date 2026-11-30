@@ -74,7 +74,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // line_position stores the new virtual line ids.
         // fts14 (2026-11-15): a one-letter <sup> / <sub> between letters is transparent without a mark
         // (presentation forms count, bidi / CGJ / inline tags skipped); footnote-marker always splits (issue #37).
-        public const string IndexFormatVersion = "fts14";
+        // fts15 (2026-11-30): each line also carries its book's scope keys (the book and every
+        // category above it, IFtsScopedCorpus), so the search filter runs inside FTS5.
+        public const string IndexFormatVersion = "fts15";
 
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";

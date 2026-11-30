@@ -100,6 +100,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="matchMode">What each hit's snippet holds: the best window (default) or
         /// the whole line with every full occurrence marked (SnippetMatchMode.AllMatches; which
         /// hits pass does not change).</param>
+        /// <param name="scope">The book selection to look in, run inside the index
+        /// (<see cref="SeforimDbFtsSelectionScope"/>). Null = the whole library.</param>
         public IEnumerable<SeforimDbFtsHitBatch> SearchInBatches(
             SeforimDbFtsEngine engine,
             string query,
@@ -112,7 +114,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             long afterPosition = 0,
             SeforimDbFtsUnreadableRows? unreadable = null,
             SnippetMatchMode matchMode = SnippetMatchMode.BestWindow,
-            IReadOnlySet<int>? hiddenBookIds = null)
+            IReadOnlySet<int>? hiddenBookIds = null,
+            FtsScope? scope = null)
         {
             if (hiddenBookIds is { Count: 0 }) hiddenBookIds = null;
             if (engine == null) throw new ArgumentNullException(nameof(engine));
@@ -143,7 +146,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 using (unreadable.Enter())
                     hits = index.Search(query, cap: 0, ct: cancellationToken,
                                         onStage: stage, batchSizeAt: BatchSizeAt, withPlacement: false,
-                                        afterPosition: afterPosition).GetEnumerator();
+                                        afterPosition: afterPosition, scope: scope).GetEnumerator();
                 while (true)
                 {
                     bool more;

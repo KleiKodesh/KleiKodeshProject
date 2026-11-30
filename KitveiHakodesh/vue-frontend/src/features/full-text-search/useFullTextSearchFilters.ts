@@ -93,6 +93,10 @@ export function useFullTextSearchFilters(
   // Bumped on every atFilters change, BEFORE any early return, so a slower earlier
   // resolution can never overwrite a newer one.
   let atFilterGeneration = 0
+  /** The @ books' resolution in flight (the search waits for it: they are part of its scope). */
+  let atFilterResolving: Promise<unknown> = Promise.resolve()
+  /** Bumped when a new @ book set is in place. */
+  const atFilterVersion = ref(0)
 
   /** Book ids matching one @ token ('all' for a token too short to search), or null when stale / unanswered. */
   async function matchBookIds(q: string, isStale: () => boolean): Promise<number[] | null | 'all'> {
@@ -306,14 +310,35 @@ export function useFullTextSearchFilters(
     const isStale = () => generation !== atFilterGeneration
     if (!tokens.length) {
       atFilterBookIds = null
+      atFilterVersion.value++
       refilter()
       return
     }
-    const ids = await resolveAtFilterIds(tokens, isStale)
+    const resolving = resolveAtFilterIds(tokens, isStale)
+    atFilterResolving = resolving
+    const ids = await resolving
     if (ids === undefined) return
     atFilterBookIds = ids
+    atFilterVersion.value++
     refilter()
-  })
+  }, { flush: 'sync' })
+
+  /**
+   * The @ filter's books, for the search's scope (FTS5 looks only in them): null = no @ filter.
+   * Waits for a resolution still in flight - the tokens are set just before a search starts.
+   */
+  async function atScopeBookIds(): Promise<number[] | null> {
+    for (;;) {
+      const pending = atFilterResolving
+      await pending
+      if (pending === atFilterResolving) break
+    }
+    return atFilterBookIds ? [...atFilterBookIds] : null
+  }
+  /** The @ books in place now (no waiting), for comparing against the searched scope. */
+  function atScopeBookIdsNow(): number[] | null {
+    return atFilterBookIds ? [...atFilterBookIds] : null
+  }
 
   // Results changed. During streaming this is a pure append (the SAME array grew by a
   // batch), so we fold just the new tail. A different array means a sort finalize, a new
@@ -416,6 +441,9 @@ export function useFullTextSearchFilters(
   }
 
   return {
+    atFilterVersion,
+    atScopeBookIds,
+    atScopeBookIdsNow,
     searchQuery,
     isFilterOpen,
     catalog,

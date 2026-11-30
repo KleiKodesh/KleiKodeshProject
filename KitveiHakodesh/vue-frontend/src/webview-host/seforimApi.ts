@@ -602,6 +602,12 @@ export async function filterBooksBySelection(bookIds: number[], rules: BookSelec
   return (await seforimOp<{ bookIds: number[] }>('filterBooksBySelection', { bookIds, rules })).bookIds
 }
 
+/** True when every book `rules` select is also selected by `outer` (a filter change that only narrows). */
+export async function isSelectionWithin(rules: BookSelectionRule[], outer: BookSelectionRule[]): Promise<boolean> {
+  if (!outer.length) return true
+  return (await seforimOp<{ within: boolean }>('isSelectionWithin', { rules, outer })).within
+}
+
 /** Title and catalog path of the given books; ids the library does not have are absent. */
 export async function getBookSummaries(bookIds: number[]): Promise<BookSummary[]> {
   if (!bookIds.length) return []

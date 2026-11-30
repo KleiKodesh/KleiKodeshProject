@@ -66,8 +66,11 @@ public sealed class FullTextSearchService
 
     public Task StreamSearch(
         string query, int maxWordDistance, bool requireOrdered, int contextWords,
-        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0) =>
-        _coordinator.StreamSearch(query, maxWordDistance, requireOrdered, contextWords, emit, clientCt, resumeAfterLineId);
+        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0,
+        IReadOnlyList<global::KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? selection = null,
+        IReadOnlyCollection<int>? atBookIds = null) =>
+        _coordinator.StreamSearch(query, maxWordDistance, requireOrdered, contextWords, emit, clientCt, resumeAfterLineId,
+            selection: selection, atBookIds: atBookIds);
 
     public Task StreamIndexingProgress(Func<FtsIndexStatus, Task> emit, CancellationToken ct) =>
         _coordinator.StreamIndexingProgress(emit, ct);

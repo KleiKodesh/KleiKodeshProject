@@ -924,10 +924,15 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// (<see cref="FtsStreamChunk.Restarted"/> on the first frame).</param>
     /// <param name="matchMode">Each hit's snippet: the best window (default) or the whole line
     /// with every full occurrence marked (SeforimLibrarySearchEngine #14).</param>
+    /// <param name="selection">The search filter's book selection rules: the search looks only in
+    /// the books they select, inside the index (SeforimDbFtsSelectionScope). Null or empty = all.</param>
+    /// <param name="atBookIds">The search bar's '@' filter: only these books (on top of the rules).
+    /// Null = no '@' filter; empty = no book.</param>
     public async Task StreamSearch(
         string query, int maxWordDistance, bool requireOrdered, int contextWords,
         Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0,
-        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow)
+        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
+        IReadOnlyList<BookSelectionRule>? selection = null, IReadOnlyCollection<int>? atBookIds = null)
     {
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query))
@@ -987,6 +992,9 @@ public sealed class SeforimDbFtsIndexCoordinator
                 bool resultsSent = false;
                 string? stageSinceLastResults = null;
                 var unreadable = new SeforimDbFtsUnreadableRows();
+                var scope = (selection is { Count: > 0 } || atBookIds != null) && _dbPath != null
+                    ? SeforimDbFtsSelectionScope.FromSelection(new SeforimDbQueries(_dbPath), selection, atBookIds)
+                    : null;
                 await RunSearchCoreAsync(query, maxWordDistance, requireOrdered, contextWords, afterPosition,
                     linked.Token,
                     (built, newTerms, snippetTexts, unreadableIds) =>
@@ -1000,7 +1008,7 @@ public sealed class SeforimDbFtsIndexCoordinator
                     {
                         if (resultsSent) stageSinceLastResults = stage;
                         else emit(new FtsStreamChunk { Stage = stage }).GetAwaiter().GetResult();
-                    }, unreadable, matchMode);
+                    }, unreadable, matchMode, scope);
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
                 await emit(new FtsStreamChunk { Done = true, UnreadableRowCount = unreadable.Count, UnreadableError = unreadable.FirstError });
@@ -1038,7 +1046,8 @@ public sealed class SeforimDbFtsIndexCoordinator
         string query, int maxWordDistance, bool requireOrdered, int contextWords, long afterPosition,
         CancellationToken ct, Func<List<FtsHit>, List<string>, List<FtsSnippetText>, List<long>, Task> onBatch,
         Action<string>? onStage = null, SeforimDbFtsUnreadableRows? unreadable = null,
-        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow)
+        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
+        FtsLib.FtsScope? scope = null)
     {
         // Backpressure is why this awaits per batch rather than collecting: each batch is
         // written to the caller's pipe before the next one is built. Each batch goes out with
@@ -1048,7 +1057,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         var terms = new FtsTermTable();
         foreach (var batch in Searcher.SearchInBatches(
                      GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, onStage, afterPosition, unreadable,
-                     matchMode, HiddenBookIds()))
+                     matchMode, HiddenBookIds(), scope))
         {
             await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
         }

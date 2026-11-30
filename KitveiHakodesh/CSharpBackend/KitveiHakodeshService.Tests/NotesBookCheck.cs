@@ -81,6 +81,8 @@ internal static class NotesBookCheck
             CREATE TABLE line_note (lineId INTEGER, noteIndex INTEGER, charPos INTEGER, hasMarker INTEGER, body BLOB,
                                     PRIMARY KEY (lineId, noteIndex));
             INSERT INTO category VALUES (1, NULL, 'root', 0, 0);
+            CREATE TABLE category_closure (ancestorId INTEGER, descendantId INTEGER, depth INTEGER);
+            INSERT INTO category_closure VALUES (1, 1, 0);
             INSERT INTO book VALUES (1, 1, 'first', 1, 0), (2, 1, 'second', 2, 0);");
         fill(c);
         return path;

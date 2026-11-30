@@ -25,7 +25,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// one connection for the corpus's life, streaming rows, instead of the per-method connection
     /// the request/response queries use. This file holds no SQL and no connection.
     /// </summary>
-    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsOrderedCorpus, IFtsPlacedCorpus
+    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus
     {
         /// <summary>SQLite's default variable limit is 999; staying under it caps the IN-lists.
         /// How many ids a fetch is asked for at a time is the CALLER's decision (the searcher's
@@ -157,6 +157,31 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var blocks = new List<(long BlockId, long Count)>(bookOrder.Count);
             foreach (long bookId in bookOrder) blocks.Add((bookId, lineCounts[bookId]));
             return blocks;
+        }
+
+        /// <summary>
+        /// Each book's scope keys - its own and every category above it - so a full-text search
+        /// can be confined to a book selection inside the index (<see cref="SeforimDbFtsSelectionScope"/>).
+        /// A footnotes book carries its book's keys: the filter treats notes as their book.
+        /// </summary>
+        public IReadOnlyDictionary<long, IReadOnlyList<string>> BlockScopeKeys()
+        {
+            var (bookOrder, _) = BooksInResultOrderOnce();
+            var sourceIds = new List<int>(bookOrder.Count);
+            foreach (long blockId in bookOrder)
+                if (!SeforimDbNoteIds.IsVirtual(blockId)) sourceIds.Add(checked((int)blockId));
+            var chains = new SeforimDbQueries(_databasePath).GetBookCategoryChains(sourceIds);
+            var keysOfBook = new Dictionary<long, IReadOnlyList<string>>(chains.Count);
+            foreach (var chain in chains)
+            {
+                var keys = new List<string>(chain.CategoryIds.Count + 1) { SeforimDbFtsSelectionScope.BookKey(chain.BookId) };
+                foreach (int categoryId in chain.CategoryIds) keys.Add(SeforimDbFtsSelectionScope.CategoryKey(categoryId));
+                keysOfBook[chain.BookId] = keys;
+            }
+            var keysOfBlock = new Dictionary<long, IReadOnlyList<string>>(bookOrder.Count);
+            foreach (long blockId in bookOrder)
+                if (keysOfBook.TryGetValue(SeforimDbNoteIds.SourceBookOf(blockId), out var keys)) keysOfBlock[blockId] = keys;
+            return keysOfBlock;
         }
 
         private (List<long> BookOrder, Dictionary<long, long> LineCounts) BooksInResultOrder()

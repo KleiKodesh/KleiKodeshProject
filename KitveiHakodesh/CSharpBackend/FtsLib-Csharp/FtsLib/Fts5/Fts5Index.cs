@@ -166,6 +166,51 @@ namespace FtsLib.Fts5
             WriteBlockPositions(conn, blocks, null);
         }
 
+        /// <summary>
+        /// Walks the blocks in result order alongside the build's line stream, handing each line
+        /// its block's scope tokens (one space-separated string per block, built once).
+        /// </summary>
+        sealed class BlockScopeCursor
+        {
+            readonly IReadOnlyList<(long BlockId, long Count)> _blocks;
+            readonly IReadOnlyDictionary<long, IReadOnlyList<string>> _keys;
+            int _block = -1;
+            long _left;
+            string _tokens = "";
+
+            /// <param name="linesDone">Lines already in the index (a resumed build starts after them).</param>
+            public BlockScopeCursor(IFtsScopedCorpus corpus, long linesDone)
+            {
+                _blocks = corpus.BlocksInResultOrder();
+                _keys = corpus.BlockScopeKeys();
+                long skip = linesDone;
+                while (_block + 1 < _blocks.Count && skip >= _blocks[_block + 1].Count) skip -= _blocks[++_block].Count;
+                NextBlock();
+                _left -= skip;
+            }
+
+            void NextBlock()
+            {
+                _block++;
+                if (_block >= _blocks.Count) { _left = long.MaxValue; _tokens = ""; return; }
+                _left = _blocks[_block].Count;
+                var sb = new StringBuilder();
+                if (_keys.TryGetValue(_blocks[_block].BlockId, out var keys))
+                    foreach (string key in keys) sb.Append(' ').Append(FtsScopeTokens.Token(key));
+                _tokens = sb.ToString();
+            }
+
+            /// <summary>Appends the next line's scope tokens to its terms.</summary>
+            public void AppendNext(StringBuilder terms)
+            {
+                while (_left <= 0) NextBlock();
+                _left--;
+                if (_tokens.Length == 0) return;
+                if (terms.Length == 0) terms.Append(_tokens, 1, _tokens.Length - 1);
+                else terms.Append(_tokens);
+            }
+        }
+
         /// <summary>Each block's (first position, count), or null when the index has none stored.</summary>
         public static Dictionary<long, (long First, long Count)> ReadBlockPositions(string dir)
         {
@@ -319,6 +364,10 @@ namespace FtsLib.Fts5
                         // has just worked them out for that - kept for searches confined to one block.
                         // Rewritten by a resumed build too: the order is stable for an unchanged corpus.
                         if (corpus is IFtsOrderedCorpus orderedBlocks) WriteBlockPositions(conn, orderedBlocks.BlocksInResultOrder(), tx);
+                        // Each line's scope tokens (its block's keys), written after its words so FTS5
+                        // can confine a search to any set of keys itself (FtsScope). Not counted in
+                        // the term dictionaries: wildcard and fuzzy never offer them.
+                        var scopes = corpus is IFtsScopedCorpus scoped ? new BlockScopeCursor(scoped, linesDone) : null;
                         // Result order: the corpus's own when it has one; else ascending ids.
                         IEnumerable<(long Id, string Text)> source =
                             corpus is IFtsOrderedCorpus ordered
@@ -337,6 +386,7 @@ namespace FtsLib.Fts5
                                 batchCounts.TryGetValue(term, out int n);
                                 batchCounts[term] = n + 1;
                             }
+                            scopes?.AppendNext(text);
                             linesDone++;
                             pPosition.Value = linesDone; pTerms.Value = text.ToString();
                             insert.Transaction = tx;

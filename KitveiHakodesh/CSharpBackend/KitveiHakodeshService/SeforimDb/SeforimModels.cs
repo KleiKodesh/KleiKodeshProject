@@ -302,6 +302,12 @@ public sealed class CatalogPathArgs { public List<string> Titles { get; set; } =
 public sealed class BookCategoryChainsResult { public List<BookCategoryChain> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class IsSelectionWithinArgs { public List<BookSelectionRule> Rules { get; set; } = new(); public List<BookSelectionRule> Outer { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class IsSelectionWithinResult { public bool Within { get; set; } }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class FilterBooksBySelectionArgs { public List<int> BookIds { get; set; } = new(); public List<BookSelectionRule> Rules { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -389,6 +395,12 @@ public sealed class FtsSearchStreamArgs
     public int ContextWords { get; set; } = 8;
     /// <summary>Resume after this line (the last hit the caller holds); 0 = from the start.</summary>
     public long ResumeAfterLineId { get; set; }
+    /// <summary>The search filter's book selection rules: only the books they select are searched
+    /// (inside the index). Null / empty = the whole library.</summary>
+    public List<global::KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? Selection { get; set; }
+    /// <summary>The search bar's '@' filter: only these books, on top of Selection. Null = no
+    /// '@' filter; empty = no book.</summary>
+    public List<int>? AtBookIds { get; set; }
     // Spelling variants / related forms are per word, in the query: '^' / '+'.
 }
 

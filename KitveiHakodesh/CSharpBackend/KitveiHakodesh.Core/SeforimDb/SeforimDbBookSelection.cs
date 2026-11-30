@@ -40,6 +40,35 @@ namespace KitveiHakodesh.Core.SeforimDb
             return bookIds.Where(id => chains.TryGetValue(id, out var chain) && IsSelected(id, chain, bookRules, categoryRules)).ToList();
         }
 
+        /// <summary>True when every book <paramref name="rules"/> select is also selected by
+        /// <paramref name="outer"/> - a filter change that only narrows (the full-text search then
+        /// keeps its results and hides the rest instead of searching again).</summary>
+        public bool IsSelectionWithin(List<BookSelectionRule>? rules, List<BookSelectionRule>? outer)
+        {
+            if (outer is null || outer.Count == 0) return true;   // the outer selection is everything
+            rules ??= new List<BookSelectionRule>();
+            var (innerBooks, innerCategories) = SplitRules(rules);
+            var (outerBooks, outerCategories) = SplitRules(outer);
+            var all = WithoutHiddenBooks(ReadAllBookIds());
+            foreach (var chain in GetBookCategoryChains(all))
+                if (IsSelected(chain.BookId, chain.CategoryIds, innerBooks, innerCategories)
+                    && !IsSelected(chain.BookId, chain.CategoryIds, outerBooks, outerCategories))
+                    return false;
+            return true;
+        }
+
+        private static (Dictionary<int, bool> Books, Dictionary<int, bool> Categories) SplitRules(List<BookSelectionRule> rules)
+        {
+            var books = new Dictionary<int, bool>();
+            var categories = new Dictionary<int, bool>();
+            foreach (var rule in rules)
+            {
+                if (rule.BookId is int b) books[b] = rule.Checked;
+                else if (rule.CategoryId is int c) categories[c] = rule.Checked;
+            }
+            return (books, categories);
+        }
+
         /// <summary>Deepest rule wins: book, then categories leaf to root, then the library.</summary>
         private static bool IsSelected(int bookId, List<int> categoryChain, Dictionary<int, bool> bookRules, Dictionary<int, bool> categoryRules)
         {

@@ -28,6 +28,7 @@ import { WORD_OPTIONS, applyWordOptions } from './queryWordSyntax'
 import type { AllWords, PerWord, WordOption } from './queryWordSyntax'
 import type { FullTextSearchResult, SearchFailReason, FullTextSearchSortOrder } from './fullTextSearchTypes'
 import { sourceBookOf } from './noteIds'
+import type { BookSelectionRule } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 
 // Flush cadence. A flush publishes the hits appended since the last one: the result
@@ -74,7 +75,39 @@ export const SEARCH_STAGE_LABELS: Record<string, string> = {
 }
 
 /** `pinOwner` (workspace:tab) pins the entry this tab shows, so the cache budget never evicts it. */
-export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string) {
+/** The books a search runs in, inside the index (FTS5 looks only in them). */
+export interface SearchScope {
+  /** The filter's book selection rules; empty = the whole library. */
+  rules: BookSelectionRule[]
+  /** The search bar's '@' books, on top of the rules; null = no '@' filter. */
+  atBookIds: number[] | null
+}
+export const WHOLE_LIBRARY: SearchScope = { rules: [], atBookIds: null }
+
+/** A scope as a stable string: the cache key part and the "did it change" test. '' = everything. */
+export function searchScopeKey(scope: SearchScope): string {
+  const parts: string[] = []
+  if (scope.rules.length) {
+    parts.push('sel(' + scope.rules
+      .map((r) => `${r.bookId != null ? `b${r.bookId}` : `c${r.categoryId}`}${r.checked ? '+' : '-'}`)
+      .sort().join(',') + ')')
+  }
+  if (scope.atBookIds) {
+    // The '@' books can be many: their count plus a hash of the sorted ids keeps the key short.
+    const ids = [...scope.atBookIds].sort((a, b) => a - b)
+    let hash = 0
+    for (const id of ids) hash = (Math.imul(hash, 31) + id) | 0
+    parts.push(`at(${ids.length}:${(hash >>> 0).toString(36)})`)
+  }
+  return parts.join('|')
+}
+
+/**
+ * @param currentScope The page's filter as a search scope (resolved: it waits for '@' books
+ * still being looked up). The search runs only inside it - FTS5 does it, in the index - so
+ * results outside it never arrive. Absent = the whole library.
+ */
+export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string, currentScope?: () => Promise<SearchScope>) {
   const cache = useSearchCacheStore()
   const settings = useSettingsStore()
   const { searchMaxWordDistance, searchRequireOrdered } = storeToRefs(settings)
@@ -123,9 +156,18 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     return applyWordOptions(normalizedQuery.replace(/\|/g, ' | '), allWords.value, perWord.value)
   }
 
-  function _buildCacheKey(normalizedQuery: string): string {
+  /** The scope the current results were searched in (the page filters them further in place
+   *  when the filter only narrows; it is saved with the tab so a restore finds them again). */
+  const searchedScope = shallowRef<SearchScope>(WHOLE_LIBRARY)
+  /** Searches still resolving their scope: a filter change seen meanwhile belongs to them. */
+  const startingSearches = ref(0)
+
+  function _buildCacheKey(normalizedQuery: string, scope: SearchScope): string {
     const queryToSend = _buildQueryToSend(normalizedQuery)
+    const scopeKey = searchScopeKey(scope)
     return [
+      // Only the scope's books are searched: a result set belongs to its scope.
+      ...(scopeKey ? [scopeKey] : []),
       queryToSend,
       `d${settings.searchMaxWordDistance}`,
       settings.searchRequireOrdered ? 'ord' : '',
@@ -300,9 +342,18 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
    * arrives. With `resumeFrom` (an unfinished cached run of the same search) the cached hits
    * are the start of the result set and the stream continues after the last of them —
    * nothing already received is fetched again.
+   * `scope`: the books to search in; absent = the page's current filter (a resume always
+   * passes the scope its cached hits were searched in).
    */
-  async function executeSearch(q: string, resumeFrom?: SearchCacheEntry) {
+  async function executeSearch(q: string, resumeFrom?: SearchCacheEntry, scope?: SearchScope) {
     if (!q.trim()) return
+    if (!scope) {
+      startingSearches.value++
+      try { scope = currentScope ? await currentScope() : WHOLE_LIBRARY }
+      finally { startingSearches.value-- }
+    }
+    // Recorded at once (before any further await), so a filter watcher never sees the old one.
+    searchedScope.value = scope
     await cancelSearch()
     const runId = currentRunId
     const isSuperseded = () => runId !== currentRunId
@@ -325,7 +376,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     executedQuery.value = q
 
     const normalizedQuery = q.trim().toLowerCase()
-    const cacheKey = _buildCacheKey(normalizedQuery)
+    const cacheKey = _buildCacheKey(normalizedQuery, scope)
     if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
     setSnippetContextWords(settings.searchContextMarginWords)
     // Every run is cached, batch by batch. One run while the index is still building is
@@ -356,6 +407,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
         requireOrdered: settings.searchRequireOrdered,
         contextWords: settings.searchContextMarginWords,
         resumeAfterLineId: resumed ? resumeAfter : 0,
+        ...(scope.rules.length ? { selection: scope.rules } : {}),
+        ...(scope.atBookIds ? { atBookIds: scope.atBookIds } : {}),
       }, abort.signal)
 
       // Publish the pushed hits every FLUSH_INTERVAL_MS: the array is already the one
@@ -466,9 +519,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     rerunWhenIndexed = null
   }
 
+  /** Drops the cached results of `q` as last searched (in the scope they were searched in). */
   function clearCachedResults(q: string): void {
     const normalizedQuery = q.trim().toLowerCase()
-    cache.remove(_buildCacheKey(normalizedQuery)).catch(() => {/* non-fatal */})
+    cache.remove(_buildCacheKey(normalizedQuery, searchedScope.value)).catch(() => {/* non-fatal */})
   }
 
   /** A search shown from a cache entry made while the index was building: run again, from
@@ -480,7 +534,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
       if (wasIndexing && !indexing && rerunWhenIndexed && rerunWhenIndexed === executedQuery.value) {
         const q = rerunWhenIndexed
         rerunWhenIndexed = null
-        executeSearch(q).catch((err) => console.error('[useFullTextSearch] re-run after indexing failed:', err))
+        executeSearch(q, undefined, searchedScope.value).catch((err) => console.error('[useFullTextSearch] re-run after indexing failed:', err))
       }
     },
   )
@@ -493,10 +547,13 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
    *  - unfinished: resume the stream after the last cached hit;
    *  - finished on a built index: nothing more to do.
    * False when there is nothing cached (the caller searches).
+   * `scope`: the scope the cached hits were searched in (saved with the tab - after a filter
+   * that only narrowed, it is wider than the current filter); absent = the current filter.
    */
-  async function loadCachedResults(q: string): Promise<boolean> {
+  async function loadCachedResults(q: string, scope?: SearchScope): Promise<boolean> {
     const normalizedQuery = q.trim().toLowerCase()
-    const cacheKey = _buildCacheKey(normalizedQuery)
+    scope ??= currentScope ? await currentScope() : WHOLE_LIBRARY
+    const cacheKey = _buildCacheKey(normalizedQuery, scope)
     // Showing another result set stops the running search; a search started while the
     // cache answers wins, and this one then shows nothing (true: the caller must not search).
     await cancelSearch()
@@ -512,18 +569,21 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     searchTerms = cached.terms
     setSnippetContextWords(settings.searchContextMarginWords)
     executedQuery.value = q
+    searchedScope.value = scope
     hasSearched.value = true
     searchError.value = null
     if (!cached.indexingComplete) {
       if (isIndexing?.()) rerunWhenIndexed = q
-      else executeSearch(q).catch((err) => console.error('[useFullTextSearch] re-run of a mid-build search failed:', err))
+      else executeSearch(q, undefined, scope).catch((err) => console.error('[useFullTextSearch] re-run of a mid-build search failed:', err))
     } else if (!cached.complete) {
-      executeSearch(q, cached).catch((err) => console.error('[useFullTextSearch] resume after tab restore failed:', err))
+      executeSearch(q, cached, scope).catch((err) => console.error('[useFullTextSearch] resume after tab restore failed:', err))
     }
     return true
   }
 
   return {
+    searchedScope,
+    startingSearches,
     results,
     resultsVersion,
     resultCount,

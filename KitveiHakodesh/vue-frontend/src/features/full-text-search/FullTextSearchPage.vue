@@ -8,7 +8,9 @@ import { useEventListener } from '@vueuse/core'
 import { IconFilter20Regular } from '@iconify-prerendered/vue-fluent'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
-import { useFullTextSearch } from './useFullTextSearch'
+import { useFullTextSearch, searchScopeKey, WHOLE_LIBRARY, type SearchScope } from './useFullTextSearch'
+import { isSelectionWithin } from '@/webview-host/seforimApi'
+import { logged } from '@/utils/errorLog'
 import { useFullTextSearchPanelsClose } from './useFullTextSearchPanelsClose'
 import { useFullTextSearchFilters, parseSearchQuery } from './useFullTextSearchFilters'
 import { useFullTextSearchIndexingStatus, watchFullTextSearchIndexStatus, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
@@ -99,7 +101,15 @@ const {
   clearSearch,
   loadCachedResults,
   clearCachedResults,
-} = useFullTextSearch(() => indexingState.value.isIndexing, searchCachePinOwner(tabId))
+  searchedScope,
+  startingSearches,
+} = useFullTextSearch(
+  () => indexingState.value.isIndexing,
+  searchCachePinOwner(tabId),
+  // The filter runs inside the search (FTS5 looks only in those books). Read at search time
+  // only, after setup, so the filter state (declared below) exists by then.
+  async () => ({ rules: catalog.coreRules(), atBookIds: await atScopeBookIds() }),
+)
 
 const {
   searchQuery,
@@ -107,6 +117,9 @@ const {
   catalog,
   filterActive,
   atFilters,
+  atFilterVersion,
+  atScopeBookIds,
+  atScopeBookIdsNow,
   filteredResults,
   filteredVersion,
   filteredCount,
@@ -237,6 +250,26 @@ function resetScrollForNewSearch() {
   void saveFilterState(true)
   resultsListRef.value?.cancelRestore()
 }
+
+// The results hold only the books the search ran in. A filter change that only NARROWS keeps
+// them (the page hides the rest, as before); one that reaches books outside them searches again.
+let scopeCheck = 0
+watch([catalog.selectionVersion, atFilterVersion], async () => {
+  // Nothing searched yet (also a tab restoring its rules before its search): nothing to redo.
+  // A search starting right now (its '@' books just resolved) already runs in the new scope.
+  if (!executedQuery.value || startingSearches.value > 0) return
+  const check = ++scopeCheck
+  const searched = searchedScope.value
+  const now = { rules: catalog.coreRules(), atBookIds: atScopeBookIdsNow() }
+  if (searchScopeKey(now) === searchScopeKey(searched)) return
+  const atWithin = !searched.atBookIds
+    || (now.atBookIds != null && now.atBookIds.every((id) => searched.atBookIds!.includes(id)))
+  const within = atWithin && await isSelectionWithin(now.rules, searched.rules)
+    .catch(logged('FullTextSearchPage: isSelectionWithin', false))
+  if (within || check !== scopeCheck) return
+  resetScrollForNewSearch()
+  void handleSearch(executedQuery.value)
+})
 
 function onSearch(q: string) {
   const { term, atFilters: tokens } = parseSearchQuery(q)
@@ -425,6 +458,7 @@ async function saveFilterState(keepScrollCleared = false) {
   const state = {
     searchFilterRules: rules.length ? rules : undefined,
     searchAtFilters: atFilters.value.length ? [...atFilters.value] : undefined,
+    searchScope: searchScopeKey(searchedScope.value) ? searchedScope.value : undefined,
     searchScrollIndex: lastScrollIndex,
     searchScrollOffset: lastScrollOffset,
     searchZoom: zoom.value !== ZOOM_CONFIG.DEFAULT ? zoom.value : undefined,
@@ -453,14 +487,16 @@ async function onSetDefaultSortOrder(order: IndexBookOrder) {
   watchFullTextSearchIndexStatus()
 }
 
-async function restoreFromTab() {
+async function restoreFromTab(searchedIn?: SearchScope) {
   const savedQuery = paneNavigation.activeTab.searchQuery
   if (!savedQuery) return
   searchQuery.value = savedQuery
   const { term, atFilters: tokens } = parseSearchQuery(savedQuery)
   setAtFilters(tokens)
   paneNavigation.updateActiveTab({ title: t('fullTextSearch.tabTitleQuery', { q: term || savedQuery }) })
-  const fromCache = await loadCachedResults(term || savedQuery)
+  // The results were cached under the scope they were searched in (wider than the filter
+  // when it only narrowed since); the page filters them to the current one as before.
+  const fromCache = await loadCachedResults(term || savedQuery, searchedIn ?? WHOLE_LIBRARY)
   if (!fromCache) handleSearch(term || savedQuery)
 }
 
@@ -468,7 +504,9 @@ onMounted(async () => {
   const saved = await tabStore.getTabViewState(tabId)
 
   // A tab saved with the old book-id list restores as "all" (no migration of persisted data).
-  if (saved?.searchFilterRules?.length) catalog.restoreRules(saved.searchFilterRules)
+  // Awaited: the selection is part of the search (and its cache key), so it must be in
+  // place before restoreFromTab looks the results up.
+  if (saved?.searchFilterRules?.length) await catalog.restoreRules(saved.searchFilterRules)
 
   if (saved?.searchPerWord) perWord.value = saved.searchPerWord
 
@@ -487,7 +525,7 @@ onMounted(async () => {
 
   // Restore search query and results from cache/session. The results list creates its
   // scroller AT the saved row once that row is among the results - nothing scrolls to it.
-  await restoreFromTab()
+  await restoreFromTab(saved?.searchScope)
 
   // Restore the per-tab sort AFTER restoreFromTab: executeSearch() resets sortOrder to
   // the streamed order synchronously at its start, so setting it here wins. For cache-restored
