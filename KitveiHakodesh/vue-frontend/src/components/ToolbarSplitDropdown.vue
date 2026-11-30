@@ -38,7 +38,7 @@ function toggleOpen() {
 function close() {
   isOpen.value = false
 }
-defineExpose({ close })
+defineExpose({ close, toggleOpen })
 </script>
 
 <template>

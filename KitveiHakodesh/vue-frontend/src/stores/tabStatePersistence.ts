@@ -53,6 +53,8 @@ export interface BookState {
   scrollOffset: number
   selectedLineId?: number | null
   zoom?: number
+  /** This book's clean-text options (CLEAN_TEXT bits); absent = the book follows the global last choice. */
+  cleanTextOptions?: number
   autoSelectTopLine?: boolean
   /** Both commentary panels' saved place, keyed by slot. */
   commentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates

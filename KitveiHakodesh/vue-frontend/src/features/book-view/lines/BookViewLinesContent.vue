@@ -156,7 +156,7 @@ const zoom = computed({
   set: (value: number) => bookViewStore.setLinesZoom(tabId, bookId, value),
 })
 
-const cleanTextFlags = computed(() => cleanTextFlagsFor(settingsStore.cleanTextFlags, !!props.bookIsCommentary))
+const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 const fontPx = computed(() => (zoom.value / 100) * (settingsStore.fontSize / 100) * 15)
 const linesLayout = computed(() => settingsStore.linesLayout)
 

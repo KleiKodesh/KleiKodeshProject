@@ -530,12 +530,13 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (scrollerElement.value?.contains(focused) || notesScrollerElement.value?.contains(focused)) return
   zoomBoth(isZoomIn ? zoomIn : isZoomOut ? zoomOut : () => ZOOM_CONFIG.DEFAULT)
 })
-// Ctrl+D toggles clean text, as in the book view (the same global setting and toolbar button).
+// Ctrl+D opens the clean-text options dropdown, as in the book view.
+const toolbarRef = ref<InstanceType<typeof FastDocViewToolbar> | null>(null)
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.code !== 'KeyD') return
   if (paneNavigation.activeTab.id !== tabId) return
   event.preventDefault()
-  settingsStore.toggleCleanText()
+  toolbarRef.value?.openCleanText()
 })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
@@ -946,6 +947,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <div class="fast-doc-view-frame" :class="`toolbar-at-${toolbarPosition}`">
     <FastDocViewToolbar
       v-if="toolbarVisible"
+      ref="toolbarRef"
       class="fast-doc-view-frame-toolbar"
       :toc-visible="tocVisible"
       :notes-visible="notesVisible && hasNotes"

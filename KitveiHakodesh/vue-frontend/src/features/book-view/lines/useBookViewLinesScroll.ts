@@ -255,10 +255,13 @@ export function useBookViewLinesScroll(
     const versionTitle = props.versionPersistState?.() ?? null
     const sideEdition = props.sideEditionPersistState?.()
 
+    const cleanTextOptions = bookViewStore.ownCleanOptions(tabId, bookId)
+
     tabStore.setBookViewState(tabId, bookId, {
       ...position,
       selectedLineId: props.selectedLineId,
       zoom: zoom.value,
+      cleanTextOptions,
       autoSelectTopLine: autoSelectTopLine.value,
       commentaryPanels,
       toc,
@@ -271,6 +274,7 @@ export function useBookViewLinesScroll(
       // Zoom rides along here too, so reopening a book in a new tab restores the
       // text zoom and not just the commentary panels'.
       zoom: zoom.value,
+      cleanTextOptions,
       commentaryPanels,
       toc,
       versionTitle,

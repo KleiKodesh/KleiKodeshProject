@@ -31,7 +31,7 @@ export function useBookViewKeyboardShortcuts(
   commentaryViewRefs: Array<() => (CommentaryViewInstance & { $el?: HTMLElement }) | null>,
   hasToc: () => boolean,
   navigateToAdjacentTocSection: (direction: 'next' | 'previous') => void,
-  toggleCleanText: () => void,
+  openCleanText: () => void,
   createBookmark: () => void,
   /** Ctrl+Down/Up without caret browsing: step the selected line (commentary open) or scroll one line. */
   stepOrScrollLine: (delta: 1 | -1) => void,
@@ -90,7 +90,7 @@ export function useBookViewKeyboardShortcuts(
 
     if (event.code === 'KeyD' && !event.shiftKey && !event.altKey) {
       event.preventDefault()
-      toggleCleanText()
+      openCleanText()
       return
     }
 

@@ -11,6 +11,7 @@ import type { LineNote } from '@/webview-host/queries.types'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
 import { useLinkPreviewTooltip } from './useWordLinkTooltip'
 import { LINE_NOTE_SELECTOR, notesForMarker } from './lineNotes'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
@@ -117,6 +118,7 @@ export function useLineNotesTooltip(
   searchTermsForLine?: (lineId: number) => string[] | undefined,
 ) {
   const settingsStore = useSettingsStore()
+  const bookCleanTextOptions = useBookCleanTextOptions()
   const {
     linkPreview: lineNoteTooltip,
     closeLinkPreview: closeLineNoteTooltip,
@@ -139,7 +141,7 @@ export function useLineNotesTooltip(
       const html = notes
         // Same order as the book view's lines: clean, then divine names, then search marks.
         .map((note) => {
-          const cleaned = cleanHebrewText(note.body, settingsStore.cleanTextFlags)
+          const cleaned = cleanHebrewText(note.body, bookCleanTextOptions.value)
           return `<div class="line-note-body">${marked(censorDivineNames(cleaned, settingsStore.censorOptions))}</div>`
         })
         .join('')

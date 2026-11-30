@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { lsGet, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
-import { CLEAN_TEXT, CLEAN_TEXT_LEGACY } from '@/utils/hebrewTextProcessing'
+import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
 
 /**
@@ -24,8 +24,7 @@ const KEYS = {
   SETTINGS_FIXED_LINE_HEIGHT: 'text.fixedLineHeight',
   SETTINGS_LINES_CONTENT_MAX_WIDTH: 'text.maxWidth',
   SETTINGS_LINES_LAYOUT: 'text.linesLayout',
-  SETTINGS_CLEAN_TEXT_ACTIVE: 'text.cleanText.active',
-  SETTINGS_CLEAN_TEXT_OPTIONS: 'text.cleanText.options.v2', // v2: per-mark punctuation bits
+  SETTINGS_CLEAN_TEXT_OPTIONS: 'text.cleanText.options.v3', // v3: no global on/off - options alone decide (0 = off)
   SETTINGS_HIDDEN_WORD_LINK_MARKERS: 'text.hiddenWordLinkMarkers',
 
   // Commentary display
@@ -168,11 +167,8 @@ const DEFAULTS = {
   divineNameMode: DEFAULT_DIVINE_NAME_MODE,
   elokimMode: DEFAULT_ELOKIM_MODE,
   otherNamesSelected: DEFAULT_OTHER_NAMES_SELECTED,
-  // The toolbar's clean-text combo: the button turns cleaning on/off, its dropdown picks
-  // what is removed. Global - one choice for every book.
-  cleanTextActive: false,
-  // CLEAN_TEXT bit flags.
-  cleanTextOptions: CLEAN_TEXT_LEGACY as number,
+  // CLEAN_TEXT bit flags; the last choice made in any book (each book keeps its own).
+  cleanTextOptions: 0 as number,
   hiddenWordLinkMarkerBookIds: [] as number[],
   // Bundled, so headings match across machines; the Segoe faces are Windows-only and
   // now trail as fallbacks for a build with the font files stripped.
@@ -331,10 +327,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const divineNameMode = ref<DivineNameMode>(DEFAULTS.divineNameMode)
   const elokimMode = ref<ElokimMode>(DEFAULTS.elokimMode)
   const otherNamesSelected = ref<OtherNameKey[]>([...DEFAULTS.otherNamesSelected])
-  const cleanTextActive = ref(DEFAULTS.cleanTextActive)
+  // The LAST clean-text choice made in any book (CLEAN_TEXT bits, 0 = nothing). Each book keeps
+  // its own choice (bookViewStore.getCleanOptions); this is what a book without one starts with,
+  // and what FastDocView uses.
   const cleanTextOptions = ref(DEFAULTS.cleanTextOptions)
-  /** The CLEAN_TEXT flags the renderers apply - none while cleaning is off. */
-  const cleanTextFlags = computed(() => (cleanTextActive.value ? cleanTextOptions.value : 0))
+  const cleanTextFlags = computed(() => cleanTextOptions.value)
   const hiddenWordLinkMarkerBookIds = ref<number[]>([...DEFAULTS.hiddenWordLinkMarkerBookIds])
   const headerFont = ref(DEFAULTS.headerFont)
   const textFont = ref(DEFAULTS.textFont)
@@ -555,7 +552,6 @@ export const useSettingsStore = defineStore('settings', () => {
     if (storedElokimMode != null) elokimMode.value = storedElokimMode
     const storedOtherNamesSelected = normalizeOtherNamesSelected(lsGet(KEYS.SETTINGS_CENSOR_OTHER_NAMES))
     if (storedOtherNamesSelected != null) otherNamesSelected.value = storedOtherNamesSelected
-    loadSetting(KEYS.SETTINGS_CLEAN_TEXT_ACTIVE, cleanTextActive)
     loadSetting(KEYS.SETTINGS_CLEAN_TEXT_OPTIONS, cleanTextOptions)
     loadSetting(KEYS.SETTINGS_HIDDEN_WORD_LINK_MARKERS, hiddenWordLinkMarkerBookIds)
     loadSetting(KEYS.SETTINGS_HEADER_FONT, headerFont)
@@ -670,7 +666,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(divineNameMode, KEYS.SETTINGS_CENSOR_DIVINE, applyCSSVariables)
   persistSetting(elokimMode, KEYS.SETTINGS_CENSOR_ELOKIM)
   persistSetting(otherNamesSelected, KEYS.SETTINGS_CENSOR_OTHER_NAMES)
-  persistSetting(cleanTextActive, KEYS.SETTINGS_CLEAN_TEXT_ACTIVE)
   persistSetting(cleanTextOptions, KEYS.SETTINGS_CLEAN_TEXT_OPTIONS)
   persistSetting(hiddenWordLinkMarkerBookIds, KEYS.SETTINGS_HIDDEN_WORD_LINK_MARKERS, applyCSSVariables)
   persistSetting(headerFont, KEYS.SETTINGS_HEADER_FONT, applyCSSVariables)
@@ -765,9 +760,6 @@ export const useSettingsStore = defineStore('settings', () => {
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
-  function toggleCleanText() {
-    cleanTextActive.value = !cleanTextActive.value
-  }
 
   /**
    * Flip a set of word-link marker commentaries at once: all currently visible →
@@ -835,7 +827,6 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode.value = DEFAULTS.divineNameMode
     elokimMode.value = DEFAULTS.elokimMode
     otherNamesSelected.value = [...DEFAULTS.otherNamesSelected]
-    cleanTextActive.value = DEFAULTS.cleanTextActive
     cleanTextOptions.value = DEFAULTS.cleanTextOptions
     hiddenWordLinkMarkerBookIds.value = [...DEFAULTS.hiddenWordLinkMarkerBookIds]
     headerFont.value = DEFAULTS.headerFont
@@ -924,7 +915,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   return {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
-    cleanTextFlags, cleanTextActive, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, linePadding, fixedLineHeight,
+    cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, resumeLastRead,
     showClock,
@@ -963,7 +954,7 @@ export const useSettingsStore = defineStore('settings', () => {
     userSpaceView,
     homeView,
     websitesView,
-    init, toggleCleanText, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,
+    init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,
     togglePdfPageFilters, reset, completeSetup, acceptTerms, acceptMidotDisclaimer, completeAddressBarHint,
   }
 })

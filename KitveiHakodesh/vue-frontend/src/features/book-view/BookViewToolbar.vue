@@ -372,7 +372,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   return items
 })
 
-defineExpose({ tocBtnRef, createBookmark })
+/** Ctrl+D: opens the clean-text options dropdown. */
+function openCleanText() {
+  cleanTextRef.value?.open()
+}
+
+defineExpose({ tocBtnRef, createBookmark, openCleanText })
 </script>
 
 <template>

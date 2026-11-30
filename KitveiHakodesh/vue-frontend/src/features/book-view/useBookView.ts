@@ -62,7 +62,7 @@ import { logged } from '@/utils/errorLog'
 export type { SearchMode } from './bookViewTypes'
 
 // Component instance types — used only for ref typing
-type ToolbarInstance = { tocBtnRef: HTMLElement | null; createBookmark: () => void }
+type ToolbarInstance = { tocBtnRef: HTMLElement | null; createBookmark: () => void; openCleanText: () => void }
 type LinesContentInstance = {
   scrollToLine: (lineIndex: number, options?: ScrollToLineOptions) => void
   scrollToLineId: (lineId: number, lineIndex?: number, options?: ScrollToLineOptions) => void
@@ -514,7 +514,7 @@ export function useBookView(
     COMMENTARY_SLOTS.map((slot) => commentaryViewRefs[slot]),
     () => hasToc.value,
     navigateToAdjacentTocSection,
-    () => settingsStore.toggleCleanText(),
+    () => toolbarRef()?.openCleanText(),
     () => toolbarRef()?.createBookmark(),
     (delta) => {
       if (anyCommentaryVisible.value) void stepSelectedLine(delta)

@@ -23,6 +23,8 @@ export interface LastReadState {
    * reopening a book restored the commentary zoom but reset the text to default.
    */
   zoom?: number
+  /** This book's clean-text options (CLEAN_TEXT bits), restored with the position when resumeLastRead is on. */
+  cleanTextOptions?: number
   /** Both commentary panels' saved place, keyed by slot. */
   commentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates
   /** The TOC side panel, so reopening a book restores the panel too. */

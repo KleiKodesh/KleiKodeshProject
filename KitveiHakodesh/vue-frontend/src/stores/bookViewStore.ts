@@ -124,6 +124,32 @@ export const useBookViewStore = defineStore('bookView', () => {
     linesZoomMap.value.set(zoomKey(tabId, bookId), value)
   }
 
+  // Per-tab+book clean-text options (CLEAN_TEXT bits, 0 = nothing cleaned). A book with no
+  // choice of its own follows the last choice made anywhere (settings.cleanTextOptions); a pick
+  // in a book's dropdown pins it to that book and becomes the "last choice" for the rest.
+  const cleanOptionsMap = ref<Map<string, number>>(new Map())
+
+  /** bookId null (FastDocView, windows without a book) = the global last choice. */
+  function getCleanOptions(tabId: string, bookId: number | null | undefined): number {
+    if (bookId == null) return settings.cleanTextOptions
+    return cleanOptionsMap.value.get(zoomKey(tabId, bookId)) ?? settings.cleanTextOptions
+  }
+
+  /** The book's own choice, or undefined while it still follows the global last choice (saved only when set). */
+  function ownCleanOptions(tabId: string, bookId: number): number | undefined {
+    return cleanOptionsMap.value.get(zoomKey(tabId, bookId))
+  }
+
+  function setCleanOptions(tabId: string, bookId: number | null | undefined, value: number) {
+    if (bookId != null) cleanOptionsMap.value.set(zoomKey(tabId, bookId), value)
+    settings.cleanTextOptions = value
+  }
+
+  /** Restores a saved choice without touching the global last choice. */
+  function restoreCleanOptions(tabId: string, bookId: number, value: number) {
+    cleanOptionsMap.value.set(zoomKey(tabId, bookId), value)
+  }
+
   // Keyed by tab AND panel: the commentary panels zoom independently, so a reader
   // can enlarge one panel's commentator without touching the others.
   function commentaryZoomKey(tabId: string, bookId: number, slot: CommentarySlot) {
@@ -194,6 +220,9 @@ export const useBookViewStore = defineStore('bookView', () => {
       for (const key of linesZoomMap.value.keys()) {
         const tabId = key.split(':')[0]!
         if (!idSet.has(tabId)) linesZoomMap.value.delete(key)
+      }
+      for (const key of cleanOptionsMap.value.keys()) {
+        if (!idSet.has(key.split(':')[0]!)) cleanOptionsMap.value.delete(key)
       }
       for (const key of commentaryZoomMap.value.keys()) {
         const tabId = key.split(':')[0]!
@@ -422,6 +451,10 @@ export const useBookViewStore = defineStore('bookView', () => {
     setZoom,
     getLinesZoom,
     setLinesZoom,
+    getCleanOptions,
+    ownCleanOptions,
+    setCleanOptions,
+    restoreCleanOptions,
     getCommentaryZoom,
     setCommentaryZoom,
     autoSelectTopLine,

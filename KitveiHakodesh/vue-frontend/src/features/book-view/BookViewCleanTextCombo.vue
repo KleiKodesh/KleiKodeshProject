@@ -1,25 +1,26 @@
 <script setup lang="ts">
 /**
- * The clean-text combo button in the BookView toolbar: the eraser half turns cleaning
- * on/off (Ctrl+D), the chevron half opens five checkboxes: nikkud, teamim, remove all
- * punctuation, remove only modern punctuation (with the dibbur hamatchil dash), quotes.
+ * The clean-text dropdown button in the BookView toolbar (Ctrl+D opens it): five checkboxes,
+ * each cleaning on its own - nikkud, teamim, remove all punctuation, remove only modern
+ * punctuation (with the dibbur hamatchil dash), quotes. No checkbox = nothing cleaned.
  * The two punctuation options exclude each other; "all" already removes quotes.
- * Both the on/off state and the options are global settings - one choice for every book.
+ * The choice is per book (useBookCleanTextOptions), saved with the book's position.
  */
-import { computed } from 'vue'
-import { storeToRefs } from 'pinia'
+import { computed, ref } from 'vue'
+import { useBookCleanTextOptions } from './useBookCleanTextOptions'
 import { IconEraser20Regular, IconEraser20Filled } from '@iconify-prerendered/vue-fluent'
 import { submenuRow } from '@/composables/useToolbarMoreMenu'
 import type { ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { useI18n } from 'vue-i18n'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { ALL_PUNCTUATION, MODERN_PUNCTUATION, PUNCTUATION_MASK, QUOTES_MASK, QUOTES_REMOVED } from '@/utils/punctuationModes'
 
 const { t } = useI18n()
-const settingsStore = useSettingsStore()
-const { cleanTextFlags, cleanTextOptions } = storeToRefs(settingsStore)
+const dropdownRef = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
+// This book's own choice (global last choice in FastDocView); saved with the book's position.
+const cleanTextOptions = useBookCleanTextOptions()
+const cleanTextFlags = cleanTextOptions
 
 /** Punctuation bits other than quotes - what picks "all" vs "modern only". */
 const punctuation = computed(() => cleanTextOptions.value & PUNCTUATION_MASK & ~(QUOTES_MASK))
@@ -57,8 +58,6 @@ function toggleQuotes() {
  */
 function moreMenuRow() {
   const items: ContextMenuLeafItem[] = [
-    { type: 'checkbox', label: t('bookView.toolbar.cleanText'), title: `${t('bookView.toolbar.cleanText')} (Ctrl+D)`, icon: IconEraser20Regular, checked: cleanTextFlags.value !== 0, onChange: () => settingsStore.toggleCleanText() },
-    { type: 'separator' },
     { type: 'checkbox', label: t('bookView.toolbar.cleanNikkud'), checked: (cleanTextOptions.value & CLEAN_TEXT.NIKKUD) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.NIKKUD) },
     { type: 'checkbox', label: t('bookView.toolbar.cleanTeamim'), checked: (cleanTextOptions.value & CLEAN_TEXT.TEAMIM) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.TEAMIM) },
     { type: 'checkbox', label: t('bookView.toolbar.cleanAllPunctuation'), checked: removeAll.value, onChange: toggleAll },
@@ -67,16 +66,21 @@ function moreMenuRow() {
   ]
   return submenuRow(t('bookView.toolbar.cleanText'), cleanTextFlags.value !== 0 ? IconEraser20Filled : IconEraser20Regular, items)
 }
-defineExpose({ moreMenuRow })
+/** Ctrl+D: opens the options dropdown. */
+function open() {
+  dropdownRef.value?.toggleOpen()
+}
+defineExpose({ moreMenuRow, open })
 </script>
 
 <template>
   <ToolbarSplitDropdown
+    ref="dropdownRef"
     class="clean-text-combo"
     :active="cleanTextFlags !== 0"
-    :main-title="`${$t('bookView.toolbar.cleanText')} (Ctrl+D)`"
+    :main-title="`${$t('bookView.toolbar.cleanTextOptions')} (Ctrl+D)`"
     :options-title="$t('bookView.toolbar.cleanTextOptions')"
-    @toggle="settingsStore.toggleCleanText()"
+    @toggle="open()"
   >
     <template #icon>
       <IconEraser20Filled v-if="cleanTextFlags !== 0" />

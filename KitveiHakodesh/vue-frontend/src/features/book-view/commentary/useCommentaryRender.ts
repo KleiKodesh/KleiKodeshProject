@@ -1,5 +1,6 @@
 import { computed, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark, cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { censorDivineNames } from '@/utils/censorDivineNames'
@@ -30,7 +31,8 @@ export function useCommentaryRender(
   const settingsStore = useSettingsStore()
 
   // Commentary text: a short plain heading before a dash is a dibbur hamatchil too.
-  const cleanTextFlags = computed(() => cleanTextFlagsFor(settingsStore.cleanTextFlags, true))
+  const bookCleanTextOptions = useBookCleanTextOptions()
+  const cleanTextFlags = computed(() => cleanTextFlagsFor(bookCleanTextOptions.value, true))
   const commentaryFontPx = computed(
     () => (getCommentaryZoom() / 100) * (settingsStore.commentaryFontSize / 100) * 15,
   )

@@ -149,6 +149,8 @@ function collapseAttrs(key: FastDocToolbarKey) {
 }
 const overflowButtonEl = ref<HTMLElement | null>(null)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
+/** Ctrl+D: opens the clean-text options dropdown. */
+defineExpose({ openCleanText: () => cleanTextRef.value?.open() })
 const more = useToolbarMoreMenu(toolbarPosition)
 function openMore() {
   more.openFrom(overflowButtonEl.value)

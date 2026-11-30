@@ -129,6 +129,10 @@ export function useBookViewSessionRestore(
     const restoredZoom = bookSaved?.zoom ?? (useLastRead ? lastRead?.zoom : undefined)
     if (restoredZoom != null) bookViewStore.setLinesZoom(tabId, bookId!, restoredZoom)
 
+    // This book's clean-text choice, same rule as the zoom. None saved = follows the global choice.
+    const restoredClean = bookSaved?.cleanTextOptions ?? (useLastRead ? lastRead?.cleanTextOptions : undefined)
+    if (restoredClean != null) bookViewStore.restoreCleanOptions(tabId, bookId!, restoredClean)
+
     // The alternate version, by title. Only recorded here — the version list it has
     // to be matched against loads asynchronously and may arrive either side of this,
     // so useBookView applies it once both are in hand.
