@@ -203,6 +203,8 @@ ${APP_NAV_SETTINGS_ITEM.description}`"
 }
 
 .nav-icon {
+  /* Reaches icons whose svgs sit inside their own component (WebsitesNavIcon). */
+  --nav-glyph-size: 18px;
   position: relative;
   display: flex;
   align-items: center;
