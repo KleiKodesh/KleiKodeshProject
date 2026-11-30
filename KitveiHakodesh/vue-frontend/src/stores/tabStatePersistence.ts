@@ -37,6 +37,7 @@ export interface TabState {
   fastDocViewNotesZoom?: number   // per-tab zoom of the notes pane (as a book-view commentary panel's own zoom)
   fastDocViewBlockIndex?: number  // first visible block of a /fast-doc-view tab (position restore)
   fastDocViewBlockOffset?: number // pixels the viewport sits below that block's top
+  fastDocViewPendingSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean } // a folder search's query, put in the search bar once when the hit opens (the bar is never restored); cleared when read
   fastDocViewPendingBookmark?: string // a place to reach once the file is open (a Torat Emet cross-book link's anchor); cleared when reached
   fastDocViewPositionFile?: string // older saves' name of fastDocViewFile (read only, never written)
   fastDocViewFile?: string // the file the per-file fields (block position, fastDocViewToc) were saved for; another file starts fresh (fastDocViewFileKey)

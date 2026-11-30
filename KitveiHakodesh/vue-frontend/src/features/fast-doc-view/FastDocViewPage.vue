@@ -214,10 +214,14 @@ useContextMenuLongPress(scrollerElement, (event) => contextMenuRef.value?.showAt
 // many matches each holds) in bounded steps. Matches are highlighted inside the rendered blocks only. Closing the bar keeps
 // the query for the next open, as in the book view.
 const searchVisible = ref(false)
+// A folder search's hit opens with its query in the bar (fastDocViewPendingSearch): while the bar still holds that text, the search reads
+// the same query language (wildcards, fuzzy words, several words) the folder search did, and the text marks the words it matched.
+const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
 const search = useFastDocViewSearch({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
+  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
@@ -302,7 +306,7 @@ function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
   const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
-  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value) : html
+  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.markWords.value) : html
   return pictures.withPictureSources(marked)
 }
 
@@ -337,6 +341,14 @@ onMounted(async () => {
   stateReady.value = true
   if (filePath) await fastDocument.open(filePath, { reachIndex: initialIndex.value })
   // opened by a Torat Emet cross-book link: go to its verse once (a later restore keeps the reader's own position)
+  // opened from a folder search hit: its query goes in the search bar once, with the matches marked
+  const pendingSearch = fileState?.fastDocViewPendingSearch
+  if (pendingSearch?.query) {
+    void patchTabState({ fastDocViewPendingSearch: undefined })
+    openedSearch.value = pendingSearch
+    search.query.value = pendingSearch.query
+    searchVisible.value = true
+  }
   const pendingBookmark = fileState?.fastDocViewPendingBookmark
   if (pendingBookmark) {
     void patchTabState({ fastDocViewPendingBookmark: undefined })

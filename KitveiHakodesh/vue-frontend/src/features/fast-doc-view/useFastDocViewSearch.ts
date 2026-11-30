@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import type { FastDocViewApi, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewApi, FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 
 /** Blocks the service scans per search call (it stops sooner at the end of the known blocks). */
@@ -28,6 +28,8 @@ export interface FastDocViewSearchOptions {
    * the same signal that refetches provisional blocks - and their hits replaced. Omitted: always final.
    */
   isIndexComplete?: () => boolean
+  /** The query language's options for this query text (a folder search's hit opened with its query), or null for the plain substring search. Text search only. */
+  language?: (text: string) => FastDocViewSearchLanguage | null
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
 }
@@ -55,6 +57,8 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
    * do not go back to a list of matches. Match k is matches.value.at(k).
    */
   const matches = shallowRef<SearchMatchIndex>(SearchMatchIndex.EMPTY)
+  /** The words a query language matched so far (the page marks these, not the typed text); empty for a plain search. */
+  const markWords = shallowRef<string[]>([])
   const currentMatch = ref(0)
   const isSearching = ref(false)
   let generation = 0
@@ -73,7 +77,13 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   const searchStep = (documentId: string, text: string, from: number, max: number) =>
     options.scope === 'notes'
       ? options.api.searchNotes(documentId, text, false, from, max)
-      : options.api.search(documentId, text, false, from, max)
+      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null).then(noteWords)
+
+  /** A step's matched words joined to those found so far. */
+  function noteWords(step: FastDocViewSearchStep): FastDocViewSearchStep {
+    if (step.words?.length) markWords.value = [...new Set([...markWords.value, ...step.words])]
+    return step
+  }
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   watch(query, (value) => {
@@ -186,6 +196,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   async function run(text: string) {
     const myGeneration = ++generation
     matches.value = SearchMatchIndex.EMPTY
+    markWords.value = []
     currentMatch.value = 0
     isNavigationArmed = false
     provisionalBlocks = new Set<number>()
@@ -281,5 +292,5 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     isNavigationArmed = false
   }
 
-  return { query, matches, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
+  return { query, matches, markWords, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
 }

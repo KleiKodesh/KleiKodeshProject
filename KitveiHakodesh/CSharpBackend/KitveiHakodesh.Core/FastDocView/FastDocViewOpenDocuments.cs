@@ -140,13 +140,16 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// <summary>One bounded step of an in-document search (the library's windowed Search, the app's book-view
     /// normalisation): scans up to <paramref name="maxBlocks"/> blocks from <paramref name="fromBlock"/>. The blocks'
     /// own text only - the notes are searched separately (<see cref="SearchNotes"/>).</summary>
-    public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks) =>
+    public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks,
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
         Use(documentId, document =>
         {
-            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase),
+            // The library search's query language, as the folder search read it (UserSpaceFolderSearchQuery); null for a single plain word.
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
-                                                 ProvisionalBlocks = batch.ProvisionalBlocks };
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [] };
         });
 
     /// <summary>

@@ -213,7 +213,7 @@ public sealed class Dispatcher(
                 case "fastDocViewSearch":
                 {
                     var a = MsgPack.De<FastDocViewSearchArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered)));
                 }
                 case "fastDocViewSearchNotes":
                 {

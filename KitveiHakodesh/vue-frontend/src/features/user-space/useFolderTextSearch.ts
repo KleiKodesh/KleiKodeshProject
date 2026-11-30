@@ -71,6 +71,12 @@ export function useFolderTextSearch() {
   /** This search's word options (the options panel's, already written onto `query`); the distance and order apply to a multi-word query. */
   let wordSearch: FolderWordSearch | null = null
 
+  /** What the shown results were searched with: the query as sent (the options written onto its words), distance and order. Null before a search. */
+  function searchedWith(): FolderWordSearch | null {
+    const text = wordSearch?.query ?? query.value
+    return text ? { query: text, maxWordDistance: wordSearch?.maxWordDistance ?? 10, requireOrdered: wordSearch?.requireOrdered ?? false } : null
+  }
+
   async function start(text: string, folders: string[], skipped: string[], options?: FolderWordSearch) {
     // the token moves BEFORE the await: a poll loop waking during cancel() must already see it is stale
     runToken++
@@ -157,5 +163,5 @@ export function useFolderTextSearch() {
 
   onScopeDispose(() => void cancel())
 
-  return { files, version, generation, running, filesSearched, filesTotal, filesFailed, error, query, start, extend, covers, cancel, clear }
+  return { files, version, generation, running, filesSearched, filesTotal, filesFailed, error, query, searchedWith, start, extend, covers, cancel, clear }
 }

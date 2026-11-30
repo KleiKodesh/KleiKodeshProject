@@ -18,11 +18,17 @@ internal sealed class UserSpaceFolderSearchQuery : IWordSearchQuery
     private const string OperatorSigns = "*%~?^+=|";
 
     private readonly FtsTextQuery _query;
+    /// <summary>The words that matched, kept when asked (the in-document search marks them). Shared by every thread of one search.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte>? _words;
 
-    private UserSpaceFolderSearchQuery(FtsTextQuery query) => _query = query;
+    private UserSpaceFolderSearchQuery(FtsTextQuery query, bool collectWords)
+    {
+        _query = query;
+        if (collectWords) _words = new(StringComparer.Ordinal);
+    }
 
     /// <summary>The query's language rules, or null when it is one plain word (the substring search answers it exactly).</summary>
-    public static UserSpaceFolderSearchQuery? TryCompile(string query, int maxWordDistance, bool requireOrdered)
+    public static UserSpaceFolderSearchQuery? TryCompile(string query, int maxWordDistance, bool requireOrdered, bool collectWords = false)
     {
         string typed = query.Trim();
         if (typed.Length == 0) return null;
@@ -36,10 +42,28 @@ internal sealed class UserSpaceFolderSearchQuery : IWordSearchQuery
             if (expander.IsAvailable) typed = expander.RewriteQuery(typed);
         }
         FtsTextQuery? compiled = FtsTextQuery.Compile(typed, maxWordDistance, requireOrdered);
-        return compiled is null ? null : new UserSpaceFolderSearchQuery(compiled);
+        return compiled is null ? null : new UserSpaceFolderSearchQuery(compiled, collectWords);
     }
 
-    public int CountMatches(string paragraph) => _query.Matches(paragraph) ? 1 : 0;
+    public int CountMatches(string paragraph)
+    {
+        if (!_query.Matches(paragraph)) return 0;
+        if (_words is not null)
+        {
+            int[] ranges = _query.MatchRanges(paragraph);
+            for (int i = 0; i + 1 < ranges.Length; i += 2) _words.TryAdd(paragraph.Substring(ranges[i], ranges[i + 1]), 0);
+        }
+        return 1;
+    }
+
+    /// <summary>The words matched since the last call (collected only when asked for).</summary>
+    public string[] TakeWords()
+    {
+        if (_words is null) return [];
+        string[] words = _words.Keys.ToArray();
+        _words.Clear();
+        return words;
+    }
 
     /// <summary>Where the first matching word starts in the text; -1 when none does.</summary>
     public int FirstMatchStart(string text) => _query.FirstMatchStart(text);

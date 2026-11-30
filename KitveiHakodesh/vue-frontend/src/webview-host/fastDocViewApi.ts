@@ -103,6 +103,8 @@ export interface FastDocViewHeading {
  * many times the query occurs in each; where to continue (-1 = end).
  */
 export interface FastDocViewSearchStep {
+  /** The words a query language matched in this step's hit blocks (wildcards, fuzzy, grammatical forms...): what the page marks. Absent for a plain search. */
+  words?: string[]
   hitBlocks: number[]
   hitCounts: number[]
   nextBlock: number
@@ -113,6 +115,12 @@ export interface FastDocViewSearchStep {
    * index is complete, their hits replaced. Absent or empty on a complete index.
    */
   provisionalBlocks?: number[]
+}
+
+/** The query language's options (the library search's wildcards, fuzzy words, several words...): how far apart the words may be, and in what order. */
+export interface FastDocViewSearchLanguage {
+  maxWordDistance: number
+  requireOrdered: boolean
 }
 
 /** A run of blocks at one page text width (a Word section); twips = 1/1440 inch. */
@@ -143,7 +151,7 @@ export interface FastDocViewApi {
    * Searches up to `maxBlocks` blocks from `fromBlock` (block indexes + match counts only; book-view
    * normalisation). The blocks' OWN text: a footnote's or endnote's text is never counted here.
    */
-  search(documentId: string, query: string, matchCase: boolean, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
+  search(documentId: string, query: string, matchCase: boolean, fromBlock: number, maxBlocks: number, language?: FastDocViewSearchLanguage | null): Promise<FastDocViewSearchStep>
   /**
    * Searches the NOTES - footnotes and endnotes, separately from the text (as the book view's
    * commentary panel search is separate from its lines): up to `maxNotes` notes from `fromNote`, in
@@ -238,8 +246,8 @@ export const fastDocViewApi: FastDocViewApi = {
     decodeFastDocViewWeights(await serviceCall<Uint8Array>('fastDocViewNoteBlocks', { documentId })),
   headings: async (documentId) =>
     (await serviceCall<FastDocViewHeading[]>('fastDocViewHeadings', { documentId })) ?? [],
-  search: async (documentId, query, matchCase, fromBlock, maxBlocks) =>
-    (await serviceCall<FastDocViewSearchStep>('fastDocViewSearch', { documentId, query, matchCase, fromBlock, maxBlocks })) ??
+  search: async (documentId, query, matchCase, fromBlock, maxBlocks, language) =>
+    (await serviceCall<FastDocViewSearchStep>('fastDocViewSearch', { documentId, query, matchCase, fromBlock, maxBlocks, language: !!language, maxWordDistance: language?.maxWordDistance, requireOrdered: language?.requireOrdered ?? false })) ??
     { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
   searchNotes: async (documentId, query, matchCase, fromNote, maxNotes) =>
     (await serviceCall<FastDocViewSearchStep>('fastDocViewSearchNotes', { documentId, query, matchCase, fromNote, maxNotes })) ??
