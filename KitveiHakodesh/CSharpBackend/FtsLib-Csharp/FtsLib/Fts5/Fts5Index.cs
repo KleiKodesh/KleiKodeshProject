@@ -328,6 +328,10 @@ namespace FtsLib.Fts5
                     tx.Commit(); tx.Dispose();
                     inBatch = 0;
                     if (dictionaryCounts != null) dictionaryQueue.Add((dictionaryCounts, linesDone));
+                    // The lines just committed are garbage now (their texts and term strings):
+                    // handed back to the OS every commit, so the build stays flat instead of
+                    // growing until GC pressure (CI fts-build-speed: 436 MB of .NET heap).
+                    Fts5TermDictionaries.ReleaseMemory();
                     onCommitted?.Invoke();
                 }
                 try
@@ -389,8 +393,8 @@ namespace FtsLib.Fts5
                                             {
                                                 if (text.Length > 0) text.Append(' ');
                                                 text.Append(term);
-                                                counts.TryGetValue(term, out int n);
-                                                counts[term] = n + 1;
+                                                // One hash lookup per term (not TryGetValue + set).
+                                                System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(counts, term, out _)++;
                                             }
                                             output.Ids.Add(id); output.Terms.Add(text.ToString());
                                             position++;
