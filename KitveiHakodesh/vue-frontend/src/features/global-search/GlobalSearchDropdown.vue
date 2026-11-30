@@ -29,7 +29,6 @@ import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import FilterPills from '@/components/FilterPills.vue'
 import type { AppNavItem } from '@/layout/appNavItems'
 import { useI18n } from 'vue-i18n'
-import { useCatalogShelves } from '@/features/book-catalog/useCatalogShelves'
 import type { NavLocation } from '@/stores/navLocation'
 import WebsiteFavicon from '@/features/websites/WebsiteFavicon.vue'
 import { displayHost, websiteName, type Website } from '@/features/websites/websitesList'
@@ -98,44 +97,20 @@ const emit = defineEmits<{
 
 const dropdownRef = ref<HTMLElement | null>(null)
 
-// Shelf pills under the catalog header (as on the catalog page): narrow the catalog
-// section to some top-level shelves. Optional: only when the parent binds the model.
-const catalogCategoryIds = defineModel<number[]>('catalogCategoryIds')
-const catalogShelves = useCatalogShelves()
 const { t } = useI18n()
 
-// ONE pill strip picks what the results show: websites and add-ins (one pill), computer files and
-// HebrewBooks, then the catalog's top-level shelves. Nothing picked = everything. A shelf
-// narrows the catalog (in the index); picking only other pills hides the catalog, picking
-// only shelves hides the rest.
-type PillSource = 'websitesAddins' | 'files' | 'hebrewbooks'
-const selectedSourceKeys = ref<string[]>([])
-const sourcePills = computed(() => {
-  const pills: { key: PillSource; label: string }[] = []
-  pills.push(
-    // One pill for both, as the app's own "websites and add-ins" page.
-    { key: 'websitesAddins', label: t('layout.nav.globe.label') },
-    { key: 'files', label: t('globalSearch.files') },
-    { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
-  )
-  return pills
-})
-const isSourceKey = (k: string) => sourcePills.value.some((p) => p.key === k)
-const pillItems = computed(() => [
-  ...sourcePills.value,
-  ...(catalogCategoryIds.value !== undefined ? catalogShelves.value : []),
+// ONE pill strip picks which sources the results show: the catalog, computer files,
+// HebrewBooks, websites and add-ins (one pill, as the app's own page). Nothing picked = all.
+type PillSource = 'catalog' | 'files' | 'hebrewbooks' | 'websitesAddins'
+const pillItems = computed((): { key: PillSource; label: string }[] => [
+  { key: 'catalog', label: t('globalSearch.catalog') },
+  { key: 'files', label: t('globalSearch.files') },
+  { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
+  { key: 'websitesAddins', label: t('layout.nav.globe.label') },
 ])
-const selectedPillKeys = computed({
-  get: () => [...selectedSourceKeys.value, ...(catalogCategoryIds.value ?? []).map(String)],
-  set: (keys: string[]) => {
-    selectedSourceKeys.value = keys.filter(isSourceKey)
-    if (catalogCategoryIds.value !== undefined) catalogCategoryIds.value = keys.filter((k) => !isSourceKey(k)).map(Number)
-  },
-})
-function isShown(source: SearchSourcePriority | PillSource): boolean {
-  if (!selectedPillKeys.value.length) return true
-  if (source === 'catalog') return (catalogCategoryIds.value ?? []).length > 0
-  return selectedSourceKeys.value.includes(source)
+const selectedPillKeys = ref<string[]>([])
+function isShown(source: PillSource): boolean {
+  return !selectedPillKeys.value.length || selectedPillKeys.value.includes(source)
 }
 // Pages have no pill: they show only while nothing is picked.
 const visiblePageResults = computed(() => (selectedPillKeys.value.length ? [] : props.pageResults ?? []))

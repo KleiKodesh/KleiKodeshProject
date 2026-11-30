@@ -44,7 +44,7 @@ import { ref, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
 import { searchHbCatalog, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { normalizeAddinQuery, queryTargetsAddins } from '@/features/local-file-search/otzariaAddins'
-import { catalogTocSearch, fileSystemSearch, userSpaceSearch } from '@/webview-host/bridge'
+import { catalogTocSearch, fileSystemSearch } from '@/webview-host/bridge'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
 import { parseBookAddress, type AddressBook } from '@/layout/addressBarPath'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -197,9 +197,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
   const hebrewBooksResults = ref<HebrewBooksSearchResult[]>([])
   const fileResults = ref<FileSearchResult[]>([])
   const sourcePriority = ref<SearchSourcePriority>('catalog')
-
-  /** Top-level shelves the catalog section is narrowed to (its pills); empty = the whole catalog. */
-  const catalogCategoryIds = ref<number[]>([])
 
   const isLoadingCatalogToc = ref(false)
   const isLoadingHebrewBooks = ref(false)
@@ -359,17 +356,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
    * Run one catalog search and apply its results, unless a newer search has
    * started (generation bump) while this one was in flight.
    */
-  /** The catalog index, filtered in the service to the chosen shelves when there are any. */
-  async function searchCatalogIndex(query: string) {
-    const ids = catalogCategoryIds.value
-    if (!ids.length) return catalogTocSearch(query)
-    const res = await userSpaceSearch(query, ids.map((categoryId) => ({ categoryId })))
-    const results: CatalogTocServiceHit[] = (res.hits ?? [])
-      .filter((h) => h.bookId > 0)
-      .map((h, i) => ({ bookId: h.bookId, lineIndex: h.lineIndex, tocPath: h.tocPath, level: h.tocPath ? 1 : 0, treeOrder: i }))
-    return { ...res, results }
-  }
-
   async function runCatalogSearch(effectiveQuery: string): Promise<void> {
     const generation = ++catalogGeneration
 
@@ -384,7 +370,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     try {
       // Retry while the index is still building — a newer search supersedes the loop.
       for (;;) {
-        const res = await searchCatalogIndex(engineQuery)
+        const res = await catalogTocSearch(engineQuery)
         if (generation !== catalogGeneration) return
         reportCatalogTocSearchResponse(res)
         // A hard failure (index missing or unreadable, or no seforim DB) is terminal —
@@ -437,14 +423,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     },
     { immediate: true },
   )
-
-  // A shelf pill changed: search the current query again under the new shelves.
-  // The live query, not the debounced one: closing the bar clears both, and the debounced
-  // one still holds the old text at that moment.
-  watch(catalogCategoryIds, () => {
-    const { effectiveQuery } = parseQueryPrefix(searchQuery.value ?? '')
-    if (effectiveQuery.length >= MIN_QUERY_LENGTH) void runCatalogSearch(effectiveQuery)
-  })
 
   // ── HebrewBooks + file search — debounced ─────────────────────────────────
 
@@ -530,7 +508,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     isLoadingHebrewBooks.value = false
     isLoadingFiles.value = false
     sourcePriority.value = 'catalog'
-    catalogCategoryIds.value = []
   }
 
   const hasAnyResults = () =>
@@ -551,7 +528,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   return {
     catalogResults,
-    catalogCategoryIds,
     catalogTocResults,
     hebrewBooksResults,
     fileResults,

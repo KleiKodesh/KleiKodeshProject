@@ -55,7 +55,6 @@ const homeSearchQuery = ref('')
 const {
   catalogResults,
   catalogTocResults,
-  catalogCategoryIds,
   hebrewBooksResults,
   fileResults,
   sourcePriority,
@@ -216,7 +215,6 @@ onMounted(focusSearchInput)
             ref="searchDropdownRef"
             :catalog-results="catalogResults"
             :catalog-toc-results="catalogTocResults"
-            v-model:catalog-category-ids="catalogCategoryIds"
             :hebrew-books-results="hebrewBooksResults"
             :file-results="fileResults"
             :website-results="websiteMatches"
