@@ -1,0 +1,59 @@
+name: FTS scope bench
+
+# The search filter run inside FTS5 (scope tokens in the index, fts15): builds the real index at
+# the reference commit (before scope tokens) and at the compare commit in parallel, prints each
+# index's file sizes, and on the compare side times common-word searches over the whole library,
+# one category and one book. Read the SIZE / BENCH lines at the end of each job's log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "The commit/branch without scope tokens (size reference)"
+        default: "f02759ef~1"
+      compare_ref:
+        description: "The commit/branch with scope tokens (size + search times)"
+        default: "master"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, compare]
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: code
+          fetch-depth: 0
+          ref: "${{ matrix.side == 'base' && inputs.base_ref || inputs.compare_ref }}"
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build the index (and bench the searches)
+        run: |
+          set -o pipefail
+          scoped=${{ matrix.side == 'compare' && 'true' || 'false' }}
+          dotnet build -c Release .github/parity/FtsScopeBench -o rig -v q -p:Scoped=$scoped \
+            -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/FtsScopeBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/index' '${{ matrix.side }}' | tee bench.txt
+          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH)' bench.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "fts-scope-bench-${{ matrix.side }}", path: bench.txt }
