@@ -232,3 +232,68 @@ public sealed class FastDocViewProperties
     public string? FileCreated { get; set; }
     public string? FileModified { get; set; }
 }
+
+/// <summary>
+/// The paged view's page setup of one section (FastDocView WordDocumentSection, docs/paged-view/PAGINATION-CONTRACT.md in
+/// the FastDocView repo): paper, margins, columns, how the section starts, direction, headers / footers. Twips; -1 = not known.
+/// </summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageSection
+{
+    public int FirstBlockIndex { get; set; }
+    public int TextWidthTwips { get; set; }
+    public int ColumnLeftTwips { get; set; } = -1;
+    public int TopMarginTwips { get; set; } = -1;
+    public int BottomMarginTwips { get; set; } = -1;
+    public int PageWidthTwips { get; set; } = -1;
+    public int PageHeightTwips { get; set; } = -1;
+    public int ColumnCount { get; set; } = 1;
+    public int ColumnSpacingTwips { get; set; } = -1;
+    public bool HasColumnSeparator { get; set; }
+    /// <summary>Unknown, NextPage, Continuous, EvenPage, OddPage, NextColumn.</summary>
+    public string Start { get; set; } = "Unknown";
+    public bool IsRightToLeft { get; set; }
+    public bool HasTitlePage { get; set; }
+    public bool IsColumnBalanceOff { get; set; }
+    public int HeaderDistanceTwips { get; set; } = -1;
+    public int FooterDistanceTwips { get; set; } = -1;
+    public int PageNumberStart { get; set; } = -1;
+    public string? PageNumberFormat { get; set; }
+    public FastDocViewHeaderFooterIds Headers { get; set; } = new();
+    public bool HasEvenAndOddHeaders { get; set; }
+}
+
+/// <summary>A section's header / footer story ids (0 = none), linked-to-previous resolved.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterIds
+{
+    public int HeaderDefault { get; set; }
+    public int HeaderFirst { get; set; }
+    public int HeaderEven { get; set; }
+    public int FooterDefault { get; set; }
+    public int FooterFirst { get; set; }
+    public int FooterEven { get; set; }
+}
+
+/// <summary>A page break Word or LibreOffice saved in the file: where the paged view may start measuring near a far page.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageAnchor
+{
+    public int BlockIndex { get; set; }
+    public bool IsAtBlockStart { get; set; }
+    public int PageIndex { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Story { get; set; }
+}
+
+/// <summary>One header / footer story rendered; Html is empty for an unknown story.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewHeaderFooterResult
+{
+    public string Html { get; set; } = "";
+}

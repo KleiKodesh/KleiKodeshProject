@@ -262,6 +262,17 @@ public sealed class Dispatcher(
                 }
                 case "fastDocViewSections":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Sections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageSections":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageSections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageAnchors":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageAnchors(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewHeaderFooter":
+                {
+                    var a = MsgPack.De<FastDocViewHeaderFooterArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooter(a.DocumentId, a.Story)));
+                }
+                case "fastDocViewNoteKinds":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteKinds(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewWeights":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Weights(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewScan":

@@ -169,8 +169,47 @@ export interface FastDocViewApi {
    */
   pictureSource(documentId: string, pictureId: string): Promise<string | null>
   close(documentId: string): Promise<void>
+  /** The paged view (optional: a host without it shows no pages): every section's page setup, in block order. */
+  pageSections?(documentId: string): Promise<FastDocViewPageSection[]>
+  /** The paged view: page breaks the producer saved (.docx / .odt), far-jump hints. */
+  pageAnchors?(documentId: string): Promise<FastDocViewPageAnchor[]>
+  /** The paged view: one header / footer story's HTML ('' when unknown). */
+  headerFooter?(documentId: string, story: number): Promise<string>
+  /** The paged view: one byte per known note (body order), 0 footnote, 1 endnote. */
+  noteKinds?(documentId: string): Promise<Uint8Array>
   /** The document's properties, read when the details dialog opens. Optional: a host without it shows only what the summary knows. */
   properties?(documentId: string): Promise<FastDocViewProperties | null>
+}
+
+/** The paged view's page setup of one section (FastDocView's WordDocumentSection; twips, -1 = not known). */
+export interface FastDocViewPageSection {
+  firstBlockIndex: number
+  textWidthTwips: number
+  columnLeftTwips: number
+  topMarginTwips: number
+  bottomMarginTwips: number
+  pageWidthTwips: number
+  pageHeightTwips: number
+  columnCount: number
+  columnSpacingTwips: number
+  hasColumnSeparator: boolean
+  start: 'Unknown' | 'NextPage' | 'Continuous' | 'EvenPage' | 'OddPage' | 'NextColumn'
+  isRightToLeft: boolean
+  hasTitlePage: boolean
+  isColumnBalanceOff: boolean
+  headerDistanceTwips: number
+  footerDistanceTwips: number
+  pageNumberStart: number
+  pageNumberFormat?: string | null
+  headers: { headerDefault: number; headerFirst: number; headerEven: number; footerDefault: number; footerFirst: number; footerEven: number }
+  hasEvenAndOddHeaders: boolean
+}
+
+/** A page break the producer saved in the file. */
+export interface FastDocViewPageAnchor {
+  blockIndex: number
+  isAtBlockStart: boolean
+  pageIndex: number
 }
 
 /** What `fastDocViewPicture` returns: one picture's bytes. */
@@ -265,4 +304,12 @@ export const fastDocViewApi: FastDocViewApi = {
   },
   properties: async (documentId) =>
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
+  pageSections: async (documentId) =>
+    (await serviceCall<FastDocViewPageSection[]>('fastDocViewPageSections', { documentId })) ?? [],
+  pageAnchors: async (documentId) =>
+    (await serviceCall<FastDocViewPageAnchor[]>('fastDocViewPageAnchors', { documentId })) ?? [],
+  headerFooter: async (documentId, story) =>
+    (await serviceCall<{ html?: string }>('fastDocViewHeaderFooter', { documentId, story }))?.html ?? '',
+  noteKinds: async (documentId) =>
+    (await serviceCall<Uint8Array>('fastDocViewNoteKinds', { documentId })) ?? new Uint8Array(0),
 }

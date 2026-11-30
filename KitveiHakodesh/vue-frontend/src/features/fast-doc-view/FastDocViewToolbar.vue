@@ -15,6 +15,8 @@ import {
   IconTimeline20Regular,
   IconDocumentMargins20Regular,
   IconDocumentMargins20Filled,
+  IconDocumentOnePage20Filled,
+  IconDocumentOnePage20Regular,
   IconMoreHorizontal24Regular,
   IconInfo20Regular,
   IconDismiss20Regular,
@@ -56,6 +58,8 @@ const props = defineProps<{
   canOpenAsPdf: boolean
   /** The text column ignores the document's page width / margins (global setting). */
   ignoreMargins: boolean
+  /** The document is shown as pages (the paged view) rather than one continuous column. */
+  pagesView: boolean
 }>()
 
 const emit = defineEmits<{
@@ -63,6 +67,7 @@ const emit = defineEmits<{
   toggleNotes: []
   setNotesPlace: [place: 'bottom' | 'right' | 'left']
   toggleIgnoreMargins: []
+  togglePagesView: []
   toggleNotesSync: []
   zoomIn: []
   zoomOut: []
@@ -113,7 +118,7 @@ const { t } = useI18n()
 // RTL: navigation at the start (right); search, display and the notes pane in the centre;
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
-  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins'
+  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'toc', group: 'navigation', zone: 'start' },
@@ -125,13 +130,14 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'notes', group: 'notes', zone: 'center', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'notes', zone: 'center' },
   { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
+  { key: 'pages-view', group: 'view', zone: 'end' },
   { key: 'ignore-margins', group: 'view', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'notes-sync', 'clean-text',
+  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'search', 'section-jump', 'line-step', 'toc',
 ]
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
@@ -215,6 +221,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'clean-text':
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
+        break
+      case 'pages-view':
+        items.push({ type: 'checkbox', icon: props.pagesView ? IconDocumentOnePage20Filled : IconDocumentOnePage20Regular, label: firstLine(t('fastDocView.pagesView')), title: t('fastDocView.pagesView'), checked: props.pagesView, onChange: () => { emit('togglePagesView'); hide() } })
         break
       case 'ignore-margins':
         items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
@@ -364,6 +373,18 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <div class="tb-zone tb-zone-end" data-toolbar-background>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+      <!-- The document as pages (FastDocView's paged view) or as one continuous column. -->
+      <button
+        v-bind="collapseAttrs('pages-view')"
+        class="fast-doc-view-pages-view"
+        :class="{ active: pagesView }"
+        :aria-pressed="pagesView"
+        :title="$t('fastDocView.pagesView')"
+        @click="emit('togglePagesView')"
+      >
+        <IconDocumentOnePage20Filled v-if="pagesView" />
+        <IconDocumentOnePage20Regular v-else />
+      </button>
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
       <button
         v-bind="collapseAttrs('ignore-margins')"
