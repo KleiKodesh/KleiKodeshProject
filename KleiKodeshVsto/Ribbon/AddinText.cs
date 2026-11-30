@@ -43,7 +43,7 @@ namespace KleiKodesh.Ribbon
             { "RegexFind", new Entry("חיפוש רגקס", "Regex Find", "חיפוש רגקס בוורד עם אפשרויות עיצוב קלות לשימוש", "Regex search in Word with easy-to-use formatting options") },
             { "ProgramInPane", new Entry("פתח אפליקציה בחלונית", "Open App in Pane", "בחירת תוכנה או אפליקציה מהמותקנות במחשב ופתיחתה בחלונית נפרדת בתוך Word. התוכנה אינה חלק מכלי קודש", "Choose a program or app installed on this computer and open it in its own pane inside Word. It is not part of Klei Kodesh") },
             { "ExeInPane", new Entry("פתח תוכנה בחלונית", "Open Program in Pane", "בחירת תוכנה (קובץ exe) מכל מקום במחשב ופתיחתה בחלונית נפרדת בתוך Word. התוכנה אינה חלק מכלי קודש", "Choose a program (an exe file) anywhere on this computer and open it in its own pane inside Word. It is not part of Klei Kodesh") },
-            { "UserResponsibility", new Entry("באחריות המשתמש בלבד", "Use at your own risk", null, null) },
+            { "UserResponsibility", new Entry("באחריות המשתמש בלבד", "Use at your own risk", null, null) },   // shown with a warning sign (ribbon, side-pane menu; red there)
             { "NewPane", new Entry("פתח חלונית צד חדשה", "Open New Side Pane", "פותח חלונית צד נוספת עם התצוגה הנוכחית, כדי לעבוד עם שתי חלוניות בו זמנית", "Opens another side pane with the current view, to work with two side panes at once") },
             { "Settings", new Entry("הגדרות", "Settings", "הגדרות כלי קודש", "Klei Kodesh settings") },
             { "Update", new Entry("עדכון זמין", "Update available", "גרסה חדשה של כלי קודש הורדה ומוכנה להתקנה. לחיצה תתקין אותה.", "A new version of Klei Kodesh is downloaded and ready. Click to install it.") },

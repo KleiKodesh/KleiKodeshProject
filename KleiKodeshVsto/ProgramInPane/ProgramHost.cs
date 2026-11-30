@@ -108,7 +108,15 @@ namespace KleiKodesh.ProgramInPane
             if (OverlayPrograms.Contains(path)) { _overlay = true; Log("known to crash when moved in: overlay mode"); }
             // Outside Word's process group (job): a program inside it can't have its window changed by Word (measured:
             // the title-bar removal never returns). Started in its own folder, as a double-click would (Responsa needs it).
-            var si = new STARTUPINFO { cb = Marshal.SizeOf(typeof(STARTUPINFO)) };
+            // Out of sight until it is in the pane: started minimized without taking focus from Word, off screen (as a
+            // shortcut set to "Run: Minimized" - the start instruction Windows hands the program's first window).
+            var si = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf(typeof(STARTUPINFO)),
+                dwFlags = STARTF_USESHOWWINDOW | STARTF_USEPOSITION,
+                wShowWindow = SW_SHOWMINNOACTIVE,
+                dwX = -32000, dwY = -32000,
+            };
             bool ok = CreateProcess(null, "\"" + path + "\"", IntPtr.Zero, IntPtr.Zero, false,
                 CREATE_BREAKAWAY_FROM_JOB, IntPtr.Zero, System.IO.Path.GetDirectoryName(path), ref si, out PROCESS_INFORMATION pi);
             int err = Marshal.GetLastWin32Error();
@@ -131,7 +139,7 @@ namespace KleiKodesh.ProgramInPane
             try
             {
                 var manager = (IApplicationActivationManager)new ApplicationActivationManager();
-                manager.ActivateApplication(appId, null, 0, out uint pid);
+                manager.ActivateApplication(appId, null, AO_NOSPLASHSCREEN, out uint pid);   // no splash: it goes straight over the pane
                 Log("store app " + appId + " started: pid " + pid);
                 _process = Process.GetProcessById((int)pid); _started = true; _storeApp = true; _overlay = true;
                 BeginWaiting();
@@ -333,6 +341,12 @@ namespace KleiKodesh.ProgramInPane
                 long style = GetWindowLongPtr(h, GWL_STYLE).ToInt64();
                 if ((style & WS_CAPTION) != WS_CAPTION) return true;   // a splash screen, a tooltip
                 GetWindowRect(h, out RECT r);
+                if (IsIconic(h))
+                {
+                    // Started minimized (out of sight until it is in the pane): its size is the one it will have.
+                    var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+                    if (GetWindowPlacement(h, ref wp)) r = wp.rcNormalPosition;
+                }
                 long area = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
                 if (ClassOf(h) == "#32770") { if (area > dialogArea) { dialog = h; dialogArea = area; } }
                 else if (area > bestArea) { best = h; bestArea = area; }
@@ -396,7 +410,6 @@ namespace KleiKodesh.ProgramInPane
             if (window != _window) return;
             var t = Stopwatch.StartNew();
             RememberOriginal(window);
-            ShowWindowAsync(window, SW_RESTORE);                 // not maximized: a maximized window keeps its own idea of size
             StripFrame(window);
             _slotThread.Post(() =>
             {
@@ -405,6 +418,9 @@ namespace KleiKodesh.ProgramInPane
                 SetParent(window, _slotHandle);
                 int err = Marshal.GetLastWin32Error();
                 bool inSlot = ParentOf(window) == _slotHandle;
+                // Restored only now, inside the pane: started minimized, it never shows anywhere else. (Not maximized
+                // either: a maximized window keeps its own idea of size.)
+                if (inSlot) ShowWindowAsync(window, SW_SHOWNOACTIVATE);
                 Fit();
                 Log("take 0x" + window.ToInt64().ToString("X") + ": " + t.ElapsedMilliseconds + " ms" + (inSlot ? "" : ", NOT moved in (error " + err + ")"));
                 if (inSlot && window == _window) { _taken = true; _takenAt = DateTime.Now; GetWindowThreadProcessId(window, out _takenPid); }
@@ -548,11 +564,14 @@ namespace KleiKodesh.ProgramInPane
                 _hookShown = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, _onWordEvent, wordPid, 0, WINEVENT_OUTOFCONTEXT);
             }
             bool store = _storeApp;
+            var target = OverlayTarget();
             Queue(() =>
             {
                 if (window != _window) return;
                 RememberOriginal(window);
-                ShowWindowAsync(window, SW_RESTORE);
+                // Restored straight onto the pane, not first at the program's remembered spot (started minimized).
+                var place = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)), showCmd = SW_SHOWNOACTIVATE, rcNormalPosition = target };
+                SetWindowPlacement(window, ref place);
                 SetOwner(window, _wordTop);
                 if (store) HideStoreTitleBar(window);
                 if (!store)
@@ -795,6 +814,8 @@ namespace KleiKodesh.ProgramInPane
         const long WS_EX_NOPARENTNOTIFY = 0x4, WS_EX_DLGMODALFRAME = 0x1, WS_EX_CLIENTEDGE = 0x200, WS_EX_WINDOWEDGE = 0x100, WS_EX_APPWINDOW = 0x40000, WS_EX_STATICEDGE = 0x20000;
         const uint SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_ASYNCWINDOWPOS = 0x4000, WM_CLOSE = 0x10;
         const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+        const int STARTF_USESHOWWINDOW = 0x1, STARTF_USEPOSITION = 0x4, AO_NOSPLASHSCREEN = 0x4;
+        const short SW_SHOWMINNOACTIVE = 7;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct STARTUPINFO { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
@@ -814,6 +835,11 @@ namespace KleiKodesh.ProgramInPane
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
         [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc p, IntPtr l);
         [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
+        struct POINT { public int X, Y; }
+        struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+        [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
+        [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
+        const int SW_SHOWNOACTIVATE = 4;
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h, IntPtr region, bool redraw);

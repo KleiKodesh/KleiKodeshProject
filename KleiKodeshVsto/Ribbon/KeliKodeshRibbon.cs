@@ -134,7 +134,9 @@ namespace KleiKodesh.Ribbon
         }
 
         // Ribbon text comes from AddinText, so a language switch is one table.
-        public string getLabel(Office.IRibbonControl control) => AddinText.Label(control.Id);
+        public string getLabel(Office.IRibbonControl control) =>
+            // The "own risk" separator warns: Office won't colour a menu title, the warning sign at least.
+            control.Id == "UserResponsibility" ? "⚠ " + AddinText.Label(control.Id) : AddinText.Label(control.Id);
 
         public string getSupertip(Office.IRibbonControl control) => AddinText.Tip(control.Id);
 

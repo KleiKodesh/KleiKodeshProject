@@ -49,7 +49,7 @@ namespace KleiKodesh.Helpers
             {
                 var open = KleiKodesh.ProgramInPane.ProgramInPane.OpenPrograms();
                 if (open.Count == 0) return null;
-                var rows = new List<PaneMenu.Row> { PaneMenu.Row.Separator, PaneMenu.Row.Heading(KleiKodesh.Ribbon.AddinText.Label("UserResponsibility")) };
+                var rows = new List<PaneMenu.Row> { PaneMenu.Row.Separator, PaneMenu.Row.Warning(KleiKodesh.Ribbon.AddinText.Label("UserResponsibility")) };
                 foreach (var p in open)
                 {
                     var program = p;

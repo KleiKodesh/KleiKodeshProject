@@ -28,10 +28,14 @@ namespace OfficePaneChrome
             public bool Header;
             public static Row Separator => new Row();
             public static Row Heading(string text) => new Row { Text = text, Header = true };
+            /// <summary>A heading that warns: a warning sign before the text, both in red.</summary>
+            public static Row Warning(string text) => new Row { Text = "\u26A0 " + text, Header = true, IsWarning = true };
+            public bool IsWarning;
             internal bool IsSeparator => Text == null;
         }
 
         static readonly Font RowFont = new Font("Segoe UI", 9f);
+        static readonly object WarningTag = new object();
         static readonly Font HeaderFont = new Font("Segoe UI", 9f, FontStyle.Bold);
 
         /// <summary>A menu's colours. <see cref="Light"/> / <see cref="Dark"/>: Word's own menus in its Colorful / Black themes (measured).</summary>
@@ -80,7 +84,7 @@ namespace OfficePaneChrome
             foreach (var row in rows)
             {
                 if (row.IsSeparator) { menu.Items.Add(new ToolStripSeparator { AutoSize = false, Height = 1, Margin = Padding.Empty }); continue; }   // one device pixel, as Office
-                if (row.Header) { menu.Items.Add(new ToolStripLabel(row.Text) { AutoSize = false, Height = Px(HeaderDip), Font = HeaderFont, Margin = Padding.Empty }); continue; }
+                if (row.Header) { menu.Items.Add(new ToolStripLabel(row.Text) { AutoSize = false, Height = Px(HeaderDip), Font = HeaderFont, Margin = Padding.Empty, Tag = row.IsWarning ? WarningTag : null }); continue; }
                 var r = row;
                 var item = new ToolStripMenuItem(row.Text) { AutoSize = false, Height = Px(RowDip), Margin = Padding.Empty, Checked = row.Current, Tag = (object)row.Image ?? (row.Glyph != '\0' ? (object)row.Glyph : null) };
                 if (r.Close != null)
@@ -186,7 +190,9 @@ namespace OfficePaneChrome
                 if (!(item is ToolStripMenuItem row))
                 {
                     int inset = Px(HeaderInsetDip);
-                    TextRenderer.DrawText(g, item.Text, HeaderFont, new Rectangle(inset, 0, w - 2 * inset, h), c.HeaderText,
+                    // A warning heading in red: Office's own error red, lighter on a dark menu.
+                    var color = item.Tag == WarningTag ? (Fluent.IsDark(c.Back) ? Color.FromArgb(0xFF, 0x99, 0xA4) : Color.FromArgb(0xC4, 0x2B, 0x1C)) : c.HeaderText;
+                    TextRenderer.DrawText(g, item.Text, HeaderFont, new Rectangle(inset, 0, w - 2 * inset, h), color,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | align);
                     return;
                 }
