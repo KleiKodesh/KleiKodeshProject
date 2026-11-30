@@ -98,7 +98,9 @@ export function useBookCatalog() {
     ...currentNode.value.books.map((b) => ({ uid: `b-${b.id}`, kind: 'book' as const, book: b })),
   ])
 
-  const { results: searchItems, searching: tocSearching } = useBookCatalogSearch(searchQuery)
+  /** Root shelves the search is narrowed to (the pills under the bar); empty = the whole catalog. */
+  const searchCategoryIds = ref<number[]>([])
+  const { results: searchItems, searching: tocSearching } = useBookCatalogSearch(searchQuery, searchCategoryIds)
 
   const frequentFoldersStore = useFrequentFoldersStore()
 
@@ -162,6 +164,7 @@ export function useBookCatalog() {
     isSearching,
     treeItems,
     searchItems,
+    searchCategoryIds,
     tocSearching,
     load,
     loadFolder,

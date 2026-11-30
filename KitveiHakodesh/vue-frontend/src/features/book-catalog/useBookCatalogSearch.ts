@@ -16,10 +16,10 @@
  * lookups use the same index's title search (bookTitleSearch.ts).
  */
 
-import { ref, watch } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { refDebounced } from '@vueuse/core'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
-import { catalogTocSearch } from '@/webview-host/bridge'
+import { catalogTocSearch, userSpaceSearch, type UserSpaceSearchHit } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { LocalFileItem } from './bookCatalogTree'
 // ─── Public types ─────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ const INDEX_NOT_READY_RETRY_MS = 1200
  * whole query in one call. The service's deterministic order (TOC level, then catalog
  * tree order) is preserved as-is — book hits are simply the level-0 docs, so they lead.
  */
-function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
+function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
   const debouncedQuery = refDebounced(searchQuery, 150)
   const results = ref<SearchFsItem[]>([])
   const searching = ref(false)
@@ -106,6 +106,19 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
     return items
   }
 
+  // Narrowed to some shelves: the same index, filtered by category in the service (Core UserSpaceSearch).
+  const fromCategoryHits = (hits: UserSpaceSearchHit[]): SearchFsItem[] =>
+    toItems(hits.filter((h) => h.bookId > 0).map((h, i) => ({ bookId: h.bookId, lineIndex: h.lineIndex, tocPath: h.tocPath, level: h.tocPath ? 1 : 0, treeOrder: i })))
+  const runSearch = async (query: string) => {
+    const ids = categoryIds?.value ?? []
+    if (!ids.length) {
+      const res = await catalogTocSearch(query)
+      return { res, items: () => toItems(res.results ?? []) }
+    }
+    const res = await userSpaceSearch(query, ids.map((categoryId) => ({ categoryId })))
+    return { res, items: () => fromCategoryHits(res.hits ?? []) }
+  }
+
   // Instant clear so an emptied input doesn't keep showing stale results for 150ms.
   watch(searchQuery, (rawQuery) => {
     if (!rawQuery?.trim()) {
@@ -116,8 +129,8 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
   })
 
   watch(
-    debouncedQuery,
-    async (rawQuery) => {
+    [debouncedQuery, () => categoryIds?.value],
+    async ([rawQuery]) => {
       const generation = ++searchGeneration
       const query = (rawQuery ?? '').trim()
       if (!query) {
@@ -130,7 +143,7 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
       try {
         // Retry while the index is still building — a newer search supersedes the loop.
         for (;;) {
-          const res = await catalogTocSearch(query)
+          const { res, items } = await runSearch(query)
           if (generation !== searchGeneration) return
           reportCatalogTocSearchResponse(res)
           // Terminal failure (index unreadable, or no seforim DB) — stop polling; the
@@ -140,7 +153,7 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
             break
           }
           if (res.ready && !res.superseded) {
-            results.value = toItems(res.results ?? [])
+            results.value = items()
             break
           }
           // superseded (requests raced on the pipe) → re-issue promptly; not-ready
@@ -165,7 +178,7 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
 // ─── Composable ───────────────────────────────────────────────────────────────
 
-export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>) {
+export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
   // Both modes run the SAME Lucene index, reached the same way: `serviceCall` to the
   // KitveiHakodesh service, which owns it.
   //
@@ -174,5 +187,5 @@ export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>
   // rank differently depending on which mode the app ran in. It is deleted rather than kept
   // behind a flag: there is no longer a code path that can reach it. The heuristics modules
   // it depended on are deleted too.
-  return useLuceneCatalogSearch(searchQuery)
+  return useLuceneCatalogSearch(searchQuery, categoryIds)
 }

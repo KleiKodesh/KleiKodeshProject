@@ -10,6 +10,7 @@ import BookCatalogViewTiles from './BookCatalogView.Tiles.vue'
 import BookCatalogViewTree from './BookCatalogView.Tree.vue'
 import BookCatalogSearch from './BookCatalogSearch.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import FilterPills from '@/components/FilterPills.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore, type BooksView } from '@/stores/settingsStore'
@@ -38,6 +39,7 @@ const {
   isSearching,
   treeItems,
   searchItems,
+  searchCategoryIds,
   tocSearching,
   load,
   enter,
@@ -47,6 +49,14 @@ const {
   loadFolder,
   ROOT,
 } = useBookCatalog()
+
+// Root pills under the bar while searching (as on UserSpace): narrow the search to some
+// top-level shelves. None chosen = the whole catalog.
+const rootPillItems = computed(() => ROOT.value.children.map((n) => ({ key: String(n.id), label: n.title })))
+const selectedRootKeys = computed({
+  get: () => searchCategoryIds.value.map(String),
+  set: (keys: string[]) => (searchCategoryIds.value = keys.map(Number)),
+})
 
 // Persisted in settingsStore alongside every other display preference — it is
 // app-wide, not per-tab, so it needs no load-on-mount step.
@@ -365,6 +375,15 @@ function onSearchEnter() {
         </template>
       </BookCatalogTitleBar>
     </template>
+    <FilterPills
+      v-if="isSearching && rootPillItems.length > 1"
+      v-model="selectedRootKeys"
+      class="root-pills"
+      :aria-label="$t('userSpace.rootPills')"
+      :items="rootPillItems"
+      :all-label="$t('userSpace.allRoots')"
+      item-test-id="catalog-root-pill"
+    />
     <div ref="contentRef" class="books-content">
       <LoadingAnimation v-if="loading" />
       <div v-else-if="error" class="state error">
@@ -439,6 +458,9 @@ function onSearchEnter() {
 </template>
 
 <style scoped>
+.root-pills {
+  padding: 6px var(--page-gutter, 12px) 2px;
+}
 /* The pill spans the card grid's width: the grid fills the page minus its 12px padding. */
 .matches-grid {
   padding-inline: var(--page-gutter, 12px);
