@@ -81,7 +81,7 @@ export function useAppTitleBarShortcuts(options: {
     // Ctrl+6 is free: the computer folders live on the catalog page now.
     '',
     // In development, like its menu row (appNavItems).
-    import.meta.env.DEV ? 'חיפוש באזור האישי' : '',
+    import.meta.env.DEV ? 'חיפוש תוכן בקבצים אישיים במחשב' : '',
     '',
     'אתרים ותוספים',
   ]

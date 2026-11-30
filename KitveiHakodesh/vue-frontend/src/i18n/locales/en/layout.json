@@ -17,7 +17,7 @@
       "description": "Open a file or folder from this computer"
     },
     "userSpaceSearch": {
-      "label": "UserSpace search",
+      "label": "Search personal files on this computer",
       "description": "Search the text of your own books and files"
     },
     "fileSearch": {
