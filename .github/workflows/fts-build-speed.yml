@@ -14,7 +14,7 @@ on:
         options: [variants, real]
         default: variants
       lines:
-        description: "Lines of the corpus to index per run (app order, from the start)"
+        description: "Lines of the corpus to index per run (app order, from the start); 0 = the whole library (real: one run per side)"
         default: "3000000"
       base_ref:
         description: "real: the reference commit/branch (built at background priority, as master's app does)"
@@ -68,7 +68,8 @@ jobs:
               -p:CoreDir="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
           done
           run() { "out-$1/FtsBuildSpeed.exe" real 'C:/dlwork/seforim.db' "C:/dlwork/real-$1" '${{ inputs.lines }}' "$2" "$1-$3"; }
-          { run base 1 a; run new 0 a; run new 0 b; run base 1 b; } | tee fts-build-speed.txt
+          if [ '${{ inputs.lines }}' = 0 ]; then { run base 1 a; run new 0 a; } | tee fts-build-speed.txt
+          else { run base 1 a; run new 0 a; run new 0 b; run base 1 b; } | tee fts-build-speed.txt; fi
           echo; echo "RESULTS"; grep '^REAL' fts-build-speed.txt
           fps=$(grep '^REAL' fts-build-speed.txt | sed 's/.*| index //' | sort -u | wc -l)
           if [ "$fps" = 1 ]; then echo "SAME INDEX on both sides"; else echo "INDEX DIFFERS"; exit 1; fi
