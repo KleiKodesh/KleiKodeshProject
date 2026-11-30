@@ -107,15 +107,15 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // resolves it against the live document before baking it into a PNG.
   folder:   { key: 'folder',   color: 'var(--status-warning)', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#2b8a7e', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
-  // Outline glyph (Regular) in its own green, so it reads apart from the filled icons beside it.
-  userSpaceSearch: { key: 'userSpaceSearch', color: '#2b8a7e', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
+  // Outline glyph (Regular) in its own blue so it reads apart from the filled icons beside it.
+  userSpaceSearch: { key: 'userSpaceSearch', color: '#2b88d8', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
   // Self-contained multi-colour icons: they carry their own fills (gradients for
   // the sparkle), so they are used exactly as the
   // tiles use them and take no colour of their own.
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkle24,       icon24: IconSearchSparkle24 },
   fileSearch: { key: 'fileSearch', color: '#FF7700', icon20: IconSearch20Filled, icon24: IconSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).
-  globe:    { key: 'globe',    color: '#2b88d8', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
+  globe:    { key: 'globe',    color: '#e0609a', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
   settings: { key: 'settings', color: '',        icon20: IconSettings24,            icon24: IconSettings24 },
   // Home has no tile of its own — it IS the tile grid — so it keeps a plain
   // theme-coloured glyph.

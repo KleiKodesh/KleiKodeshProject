@@ -2,10 +2,10 @@
 import UnreachableBadge from './UnreachableBadge.vue'
 import { computed, inject, ref, watch } from 'vue'
 import {
-  IconChevronDoubleRight20Regular,
+  IconPinOff20Regular,
   IconMoreHorizontal24Regular,
-  IconPanelRightContract24Regular,
-  IconPanelRightExpand24Regular,
+  IconChevronDoubleLeft20Regular,
+  IconChevronDoubleRight20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { APP_NAV_SETTINGS_ITEM } from './appNavItems'
 import { APP_NAV_UPDATE_KEY, useAppNavUpdateItem } from './appNavUpdateItem'
@@ -150,6 +150,14 @@ ${updateItem.text}` : t('layout.moreItems')"
       <!-- Pinned like the hide button below it: it switches the rail between icons and the
            side panel, so it must never fold away into the more flyout. -->
       <button
+        class="nav-btn nav-btn-sm"
+        tabindex="-1"
+        :title="t('layout.hideSidebar')"
+        @click="settingsStore.setNavSidebarVisible(false)"
+      >
+        <IconPinOff20Regular />
+      </button>
+      <button
         v-if="isNavSidePanelAvailable"
         class="nav-btn"
         tabindex="-1"
@@ -157,16 +165,8 @@ ${updateItem.text}` : t('layout.moreItems')"
         :aria-pressed="sidePanel.isOpen.value"
         @click="sidePanel.toggle()"
       >
-        <IconPanelRightContract24Regular v-if="sidePanel.isOpen.value" />
-        <IconPanelRightExpand24Regular v-else />
-      </button>
-      <button
-        class="nav-btn nav-btn-sm"
-        tabindex="-1"
-        :title="t('layout.hideSidebar')"
-        @click="settingsStore.setNavSidebarVisible(false)"
-      >
-        <IconChevronDoubleRight20Regular />
+        <IconChevronDoubleRight20Regular v-if="sidePanel.isOpen.value" />
+        <IconChevronDoubleLeft20Regular v-else />
       </button>
     </nav>
     <!-- `keep-clear-of` is the rail itself: the flyout opens beside it, never over it, even

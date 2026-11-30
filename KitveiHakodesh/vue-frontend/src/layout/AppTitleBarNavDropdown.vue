@@ -5,7 +5,7 @@ import { ref, computed, onMounted, nextTick, inject } from 'vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useListKeys } from '@/composables/useListKeyNav'
 import {
-  IconChevronDoubleLeft20Regular,
+  IconPin20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { APP_NAV_ITEMS, APP_NAV_SETTINGS_ITEM } from './appNavItems'
 import { useAppNavUpdateItem } from './appNavUpdateItem'
@@ -156,7 +156,7 @@ ${APP_NAV_SETTINGS_ITEM.description}`"
       :title="$t('layout.showSidebar')"
       @click="onShowNavSidebar"
     >
-      <span class="nav-icon"><IconChevronDoubleLeft20Regular /></span>
+      <span class="nav-icon"><IconPin20Regular /></span>
       <span class="nav-label">{{ $t('layout.sidebar') }}</span>
       <span class="nav-shortcut">Ctrl+Shift+M</span>
     </button>
