@@ -225,6 +225,11 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<FastDocViewBookmarkArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Bookmark(a.DocumentId, a.Name)));
                 }
+                case "toratEmetLinkTarget":
+                {
+                    var a = MsgPack.De<ToratEmetLinkTargetArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
+                }
                 case "fastDocViewPicture":
                 {
                     // the hosted app's leg (its relay serves POST only); dev <img>s use GET /fast-doc-view-picture

@@ -1,0 +1,23 @@
+# Builds the service and type-checks the frontend on check/** branches (a Claude session's pre-merge check; no local builds).
+name: Branch check
+on:
+  push:
+    branches: ['check/**']
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build the service (Debug)
+        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Type check the frontend
+        working-directory: KitveiHakodesh/vue-frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run type-check

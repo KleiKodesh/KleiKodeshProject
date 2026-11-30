@@ -336,6 +336,12 @@ onMounted(async () => {
   firstVisibleIndex.value = initialIndex.value
   stateReady.value = true
   if (filePath) await fastDocument.open(filePath, { reachIndex: initialIndex.value })
+  // opened by a Torat Emet cross-book link: go to its verse once (a later restore keeps the reader's own position)
+  const pendingBookmark = fileState?.fastDocViewPendingBookmark
+  if (pendingBookmark) {
+    void patchTabState({ fastDocViewPendingBookmark: undefined })
+    await goToBookmark('#bookmark-' + encodeURIComponent(pendingBookmark))
+  }
 })
 
 function onScrollerMounted(instance: unknown) {
@@ -852,12 +858,45 @@ function onLinkClick(event: MouseEvent): boolean {
     hostSearchStore.openSearchLink(searchQuery)
     return true
   }
+  if (href.startsWith(TORAT_EMET_LINK)) {
+    event.preventDefault()
+    void openToratEmetLink(href)
+    return true
+  }
   if (href.startsWith('#')) return false
   event.preventDefault()
   // Any other library-app link (an Otzaria tool or settings page): never hand it to the shell.
   if (anchor.dataset.appLink || isLibraryAppLink(href)) showToast(t('fastDocView.linkNotSupported'))
   else void openUrlInSystemBrowser(href)
   return true
+}
+// A Torat Emet cross-book reference ("{דברים ו-ז}"; FastDocView writes "#torat-emet:<book>/<anchor>"): the book of that title in
+// this book's library opens in a new tab at the verse (its anchor is reached once the file is open, by the bookmark lookup).
+const TORAT_EMET_LINK = '#torat-emet:'
+async function openToratEmetLink(href: string) {
+  const rest = href.slice(TORAT_EMET_LINK.length)
+  const slash = rest.indexOf('/')
+  if (slash <= 0 || !filePath) return
+  let bookName: string
+  let anchor: string
+  try {
+    bookName = decodeURIComponent(rest.slice(0, slash))
+    anchor = decodeURIComponent(rest.slice(slash + 1))
+  } catch {
+    showToast(t('fastDocView.bookNotInLibrary'))
+    return
+  }
+  const target = await fastDocViewApi.toratEmetLinkTarget(filePath, bookName).catch(logged('FastDocViewPage: fastDocViewApi.toratEmetLinkTarget', null))
+  if (!target) {
+    showToast(t('fastDocView.bookNotInLibrary'))
+    return
+  }
+  const name = target.substring(Math.max(target.lastIndexOf('\\'), target.lastIndexOf('/')) + 1)
+  const route = '/fast-doc-view' as const
+  const targetTabId = paneNavigation.openTab({ route, title: bookName }).id
+  // the new page reads its file's view state when it mounts: the anchor to reach once the file is open
+  await tabStore.setTabViewState(targetTabId, { fastDocViewFile: target, fastDocViewPendingBookmark: anchor, fastDocViewBlockIndex: 0, fastDocViewBlockOffset: 0 })
+  tabStore.updateTab(targetTabId, { route, title: bookName, localFileName: name, localFilePath: target, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 async function openBookLinkOrSay(bookLink: ParsedBookLink) {
   if (!(await hostSearchStore.openBookLink(bookLink))) showToast(t('fastDocView.bookNotInLibrary'))
