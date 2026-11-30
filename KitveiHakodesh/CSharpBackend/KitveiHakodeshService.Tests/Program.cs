@@ -47,6 +47,13 @@ if (args.Length > 0 && args[0] == "--daily-learning-parity")
     string ArgAfter(string name) { int at = Array.IndexOf(args, name); return at >= 0 && at + 1 < args.Length ? args[at + 1] : ""; }
     return KitveiHakodeshService.Tests.DailyLearningParity.Run(ArgAfter("--db"), ArgAfter("--groups"), args.Contains("--all-titles"));
 }
+// The full-text index built in one book order over a full library (GitHub Actions).
+// --index-order-full --db <seforim.db> --order <order> --index <dir> --out <file>
+if (args.Length > 0 && args[0] == "--index-order-full")
+{
+    string ArgAfter(string name) { int at = Array.IndexOf(args, name); return at >= 0 && at + 1 < args.Length ? args[at + 1] : ""; }
+    return KitveiHakodeshService.Tests.IndexBookOrderFullCheck.Run(ArgAfter("--db"), ArgAfter("--order"), ArgAfter("--index"), ArgAfter("--out")) == 0 ? 0 : 1;
+}
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -77,6 +84,8 @@ for (int i = 0; i < args.Length; i++)
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
+        case "--index-order-selftest": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Run() == 0 ? 0 : 1;
+        case "--index-order-probe": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Probe(args[++i]);
         case "--library-selftest": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.SelfTest() == 0 ? 0 : 1;
         case "--library-feed-live": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.FeedLive();
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;

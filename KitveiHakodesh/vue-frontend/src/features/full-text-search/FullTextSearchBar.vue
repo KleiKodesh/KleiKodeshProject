@@ -11,12 +11,14 @@ import {
   IconCheckmark20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import TopSearchBar from '@/components/TopSearchBar.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
+import type { IndexBookOrder } from './useFullTextSearchIndexingStatus'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   searchQuery: string
   isSearching: boolean
   resultCount: number
@@ -30,6 +32,12 @@ const props = defineProps<{
   /** False while the options show as the empty page's card: a dropdown of them is redundant. */
   showOptionsToggle?: boolean
   sortOrder: FullTextSearchSortOrder
+  /** The order results stream in (the index's book order) - the one with no sort step.
+   *  Pages whose results are not the library index (user space) leave it at catalog order. */
+  indexSortOrder?: IndexBookOrder
+  /** Offer "set as default" (rebuild the library index in the picked order) - the library
+   *  search page only. */
+  offerDefaultSortOrder?: boolean
   disabled?: boolean
   /**
    * The results list's combobox keydown handler, forwarded by the page (the list is
@@ -37,7 +45,7 @@ const props = defineProps<{
    * consumed the key — see onInputKeydown for where in the order it runs.
    */
   resultsKeydown?: (event: KeyboardEvent) => boolean
-}>()
+}>(), { indexSortOrder: 'catalogOrder' })
 const emit = defineEmits<{
   search: [string]
   cancel: []
@@ -46,6 +54,8 @@ const emit = defineEmits<{
   clear: []
   'update:searchQuery': [string]
   'update:sortOrder': [FullTextSearchSortOrder]
+  /** Make this order the index's: the index is rebuilt in it. */
+  setDefaultSortOrder: [IndexBookOrder]
 }>()
 
 const filterBtnRef = ref<HTMLElement | null>(null)
@@ -84,6 +94,26 @@ function selectSortOrder(value: FullTextSearchSortOrder) {
   emit('update:sortOrder', value)
   isSortDropdownOpen.value = false
 }
+
+// ── Default order ─────────────────────────────────────────────────────────────
+// Results stream in the order the index is built in. Making the picked sort the default
+// rebuilds the index in it, so later searches arrive in that order with no sort step.
+// Relevance depends on the query and can never be an index order.
+function isIndexOrder(order: FullTextSearchSortOrder): order is IndexBookOrder {
+  return order !== 'relevance'
+}
+const confirmDefaultOrder = ref<IndexBookOrder | null>(null)
+function askSetDefaultSortOrder() {
+  if (!isIndexOrder(props.sortOrder)) return
+  confirmDefaultOrder.value = props.sortOrder
+  isSortDropdownOpen.value = false
+}
+function confirmSetDefaultSortOrder() {
+  const order = confirmDefaultOrder.value
+  confirmDefaultOrder.value = null
+  if (order) emit('setDefaultSortOrder', order)
+}
+const sortLabel = (order: FullTextSearchSortOrder) => SORT_OPTIONS.find((o) => o.value === order)!.label
 
 watch(
   () => props.searchQuery,
@@ -229,8 +259,8 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         <button
           ref="sortToggleButtonRef"
           class="bar-btn"
-          :class="{ 'filter-active': sortOrder !== 'catalogOrder' }"
-          :title="$t('fullTextSearch.sortTitle', { label: SORT_OPTIONS.find((o) => o.value === sortOrder)!.label })"
+          :class="{ 'filter-active': sortOrder !== indexSortOrder }"
+          :title="$t('fullTextSearch.sortTitle', { label: sortLabel(sortOrder) })"
           @click.stop="toggleSortDropdown"
         >
           <IconArrowSort20Regular />
@@ -250,8 +280,28 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
             />
             <span>{{ option.label }}</span>
           </div>
+          <template v-if="offerDefaultSortOrder && isIndexOrder(sortOrder) && sortOrder !== indexSortOrder">
+            <div class="sort-dropdown__divider" />
+            <div
+              role="option"
+              class="sort-dropdown__item"
+              :title="$t('fullTextSearch.bar.setDefaultSortHint')"
+              @click="askSetDefaultSortOrder"
+            >
+              <span class="sort-dropdown__checkmark" />
+              <span>{{ $t('fullTextSearch.bar.setDefaultSort') }}</span>
+            </div>
+          </template>
         </div>
       </div>
+      <ConfirmDialog
+        v-if="confirmDefaultOrder"
+        :title="$t('fullTextSearch.bar.setDefaultSortConfirmTitle', { label: sortLabel(confirmDefaultOrder) })"
+        :desc="$t('fullTextSearch.bar.setDefaultSortConfirmDesc')"
+        :confirm-label="$t('fullTextSearch.bar.setDefaultSortConfirmOk')"
+        @confirm="confirmSetDefaultSortOrder"
+        @cancel="confirmDefaultOrder = null"
+      />
       <button
         class="bar-btn"
         type="button"
@@ -336,8 +386,14 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
 .sort-dropdown__item.is-selected {
   color: var(--accent-color);
 }
+.sort-dropdown__divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--border-color);
+}
 .sort-dropdown__checkmark {
   flex-shrink: 0;
+  width: 20px;
   opacity: 0;
   color: var(--accent-color);
 }

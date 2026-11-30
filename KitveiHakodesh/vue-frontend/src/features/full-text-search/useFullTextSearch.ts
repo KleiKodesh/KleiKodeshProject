@@ -19,6 +19,8 @@ import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { orderBooks } from '@/webview-host/seforimApi'
+import { serviceCall } from '@/webview-host/serviceClient'
+import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
 import { seedSnippetTexts, setSnippetContextWords } from './fullTextSearchSnippets'
 import type { FtsSnippetText } from '@/webview-host/seforimApi'
 import { SNIPPET_MARK_STRIDE, matchedTermIdsOf } from './fullTextSearchTypes'
@@ -102,10 +104,17 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
   )
 
   // Sort order is per-search and ephemeral — NOT persisted. Every new search resets it to
-  // 'catalogOrder' (the streamed order), so results always finish in catalog order and the
-  // user must actively pick 'relevance' from the toggle (which is only shown once streaming
-  // completes) to reorder. See executeSearch (reset) and the watch below (user-driven re-sort).
-  const sortOrder = ref<FullTextSearchSortOrder>('catalogOrder')
+  // the streamed order (the index's book order: catalog order unless the user made another
+  // order the default), so results finish in it and the user must actively pick another
+  // order from the toggle (shown once streaming completes) to reorder. See executeSearch
+  // (reset) and the watch below (user-driven re-sort).
+  const sortOrder = ref<FullTextSearchSortOrder>(indexBookOrder.value)
+
+  /** Makes a book order the index's default: the service rebuilds the index in it (progress
+   *  on the indexing status), and from then on results stream in it with no sort step. */
+  async function setDefaultSortOrder(order: IndexBookOrder): Promise<void> {
+    await serviceCall('ftsSetBookOrder', { bookOrder: order })
+  }
 
   // Every option reaches the service as query syntax: the toggles are written onto the typed
   // words (see applyWordOptions). Pipes are padded first, so "a|b" gets them on both words.
@@ -120,9 +129,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
       `d${settings.searchMaxWordDistance}`,
       settings.searchRequireOrdered ? 'ord' : '',
       `ctx${settings.searchContextMarginWords}`,
-      // Results stream in catalog order since the FTS5 index; entries cached before that are
-      // in line-id order (and from the old index), so they must not match.
-      'catalog',
+      // Results stream in the index's book order (catalog order unless the user made another
+      // order the default); entries cached in another order must not match. Catalog keeps its
+      // old part, so entries cached before index orders existed still match.
+      indexBookOrder.value === 'catalogOrder' ? 'catalog' : `order-${indexBookOrder.value}`,
       // Hits are numbers only (snippet descriptor) since the on-demand
       // snippets/references. Entries cached in the earlier shapes (snippet HTML, or the
       // descriptor with per-hit strings) must not match — they are discarded by LRU
@@ -216,23 +226,28 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
   // SAME query must stop the earlier run too (it may still be awaiting the cache, before
   // it has a stream to abort, and its `finally` would end the new run's searching state).
   let currentRunId = 0
-  // The result set in the order the service streamed it — the library's catalog tree order
-  // (the index stores lines in that order). 'catalogOrder' restores it, and every other sort
-  // breaks ties by it. Kept apart from `results`, which a re-sort reorders.
+  // The result set in the order the service streamed it — the index's book order
+  // (indexBookOrder; the index stores lines in that order). Picking that order restores it,
+  // and every other sort breaks ties by it. Kept apart from `results`, which a re-sort reorders.
   let streamedOrder: FullTextSearchResult[] = []
+  /** The order the current result set streamed in (fixed per set: a rebuild in another order
+   *  starts over). */
+  let streamedIn: IndexBookOrder = indexBookOrder.value
 
   // Apply the current relevancy sort to the fully-collected result set. Called only
   // once the search has completed — sorting mid-stream would fight the incremental
   // append (results paint in catalog order as they arrive). Every order sorts a COPY of
   // the streamed order with a stable sort (Array.prototype.sort is stable since ES2019),
-  // so ties keep the streamed (catalog) order with no tiebreak lookup per comparison.
-  // 'catalogOrder' is the streamed order itself. The result is always a NEW array (a
+  // so ties keep the streamed order with no tiebreak lookup per comparison.
+  // The index's own order is the streamed order itself. The result is always a NEW array (a
   // rebuild — consumers re-index), with the version bumped.
   async function finalizeSort() {
     if (streamedOrder.length < 2) return
 
     const sorted = streamedOrder.slice()
-    if (sortOrder.value === 'relevance') {
+    if (sortOrder.value === streamedIn) {
+      // The streamed order itself: nothing to sort.
+    } else if (sortOrder.value === 'relevance') {
       // Sole relevancy key: minimum word distance (0 = query words adjacent → most relevant).
       // Ties keep their original streamed (catalog) order. We deliberately do NOT tiebreak on
       // `score` (character span) — that reorders equally-adjacent hits by irrelevant length
@@ -241,8 +256,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
       // the wire — treat a missing distance as "closest" rather than sorting to NaN.
       const wd = (r: FullTextSearchResult) => r.wordDistance ?? 0
       sorted.sort((a, b) => wd(a) - wd(b))
-    } else if (sortOrder.value === 'bookName' || sortOrder.value === 'authorName' || sortOrder.value === 'chronological') {
-      // A book-level order: Core orders the result's distinct books (title, author, or
+    } else {
+      // A book-level order: Core orders the result's distinct books (catalog, title, author, or
       // chronology: author year -> work -> era folder -> library order) and the hits then sort by
       // their book's rank, stable, so lines within a book stay in document order. A notes book
       // sorts with its source. Guard against a newer pick landing while we awaited.
@@ -255,8 +270,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
       const rankOf = (r: FullTextSearchResult) => ranks.get(sourceBookOf(r.bookId)) ?? Number.MAX_SAFE_INTEGER
       sorted.sort((a, b) => rankOf(a) - rankOf(b))
     }
-    // else 'catalogOrder': the streamed order itself. A no-op right after streaming, but
-    // matters when the user switches back from another order on an already-sorted set.
     results.value = sorted
     resultsVersion.value++
   }
@@ -304,7 +317,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     resultsVersion.value++
     streamedOrder = acc
     searchTerms = resumeFrom ? resumeFrom.terms : []
-    sortOrder.value = 'catalogOrder'   // each new search starts in streamed order; user re-sorts after
+    streamedIn = indexBookOrder.value
+    sortOrder.value = streamedIn   // each new search starts in streamed order; user re-sorts after
     searchError.value = null
     unreadableRowCount.value = 0
     executedQuery.value = q
@@ -400,7 +414,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
             console.warn(`[useFullTextSearch] ${chunk.unreadableRowCount} rows unreadable, results may be incomplete: ${chunk.unreadableError ?? ''}`)
           }
           if (dirty) flush() // final trailing flush before sorting
-          // Search complete — apply the sort now (no-op for 'catalogOrder').
+          // Search complete — apply the sort now (no-op for the streamed order).
           // Done here rather than in `finally` so it runs only on genuine completion,
           // not when the loop exits early via supersession/error.
           await finalizeSort()
@@ -493,6 +507,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     results.value = cached.results
     resultsVersion.value++
     streamedOrder = cached.results   // cached in the order it streamed
+    streamedIn = indexBookOrder.value   // the cache key carries the index order
     searchTerms = cached.terms
     setSnippetContextWords(settings.searchContextMarginWords)
     executedQuery.value = q
@@ -526,6 +541,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     perWord,
     isOptionsActive,
     sortOrder,
+    indexBookOrder,
+    setDefaultSortOrder,
     executeSearch,
     cancelSearch,
     clearSearch,

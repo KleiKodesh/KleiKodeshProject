@@ -8,6 +8,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         public const string BookOrderTitle = "bookName";
         public const string BookOrderAuthor = "authorName";
         public const string BookOrderChronological = "chronological";
+        /// <summary>The library's tree order - what results stream in unless the user made
+        /// another order the index's default.</summary>
+        public const string BookOrderCatalog = "catalogOrder";
 
         /// <summary>The given books (distinct, first occurrence kept) in <paramref name="order"/>.
         /// Unknown orders and ids the library does not have keep their place among the ties.
@@ -29,6 +32,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             Comparison<int> compare;
             switch (order)
             {
+                case BookOrderCatalog:
+                {
+                    var treeOrders = GetBookTreeOrders(ids);
+                    int TreeOrderOf(int id) => treeOrders.TryGetValue(id, out int t) ? t : int.MaxValue;
+                    compare = (a, b) => TreeOrderOf(a).CompareTo(TreeOrderOf(b));
+                    break;
+                }
+
                 case BookOrderTitle:
                     compare = (a, b) => string.CompareOrdinal(TitleOf(a), TitleOf(b));
                     break;

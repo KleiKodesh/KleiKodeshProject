@@ -15,7 +15,7 @@ on:
       job:
         description: "size-report = table/index sizes; daily-learning-parity = old vs new findBooksByName on every daily-learning name group"
         type: choice
-        options: [size-report, daily-learning-parity, search-parity]
+        options: [size-report, daily-learning-parity, search-parity, index-order]
         default: size-report
       all_titles:
         description: "daily-learning-parity: also look up every book's own title (bare, in its root, in its full path)"
@@ -203,6 +203,9 @@ jobs:
             dotnet run -c Release --project "rig-$side" -p:CoreDir="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core" \
               -- 'C:/dlwork/seforim.db' "corpus-$side.txt"
           done
+      - name: Compare full-text corpus
+        run: |
+          if diff corpus-base.txt corpus-new.txt; then echo "CORPUS PARITY OK ($(wc -l < corpus-new.txt) lines)"; else echo "CORPUS DIFFERS"; exit 1; fi
       - name: Catalog index (base, then new; one shared query set)
         run: |
           set -e
@@ -214,7 +217,6 @@ jobs:
       - name: Compare
         run: |
           fail=0
-          if diff corpus-base.txt corpus-new.txt; then echo "CORPUS PARITY OK"; else echo "CORPUS DIFFERS"; fail=1; fi
           if cmp -s golden/results-base.txt golden/results-new.txt; then echo "CATALOG PARITY OK ($(wc -l < golden/results-new.txt) result lines)"; else
             echo "CATALOG DIFFERS"; diff golden/results-base.txt golden/results-new.txt | head -40; fail=1; fi
           exit $fail
@@ -226,3 +228,100 @@ jobs:
             corpus-*.txt
             golden/results-*.txt
             golden/queries.txt
+
+  # ── Index book order (KitveiHakodeshService.Tests --index-order-full) ──
+  # The full-text index built in each book order the search page can make the default, on the
+  # full library: build time, layout, streaming order, sorted titles/authors, resume, in-book
+  # search, timings. Then the hit SETS of every order must be equal. Also the selftest and the
+  # frontend type check.
+  index-order-checks:
+    if: inputs.job == 'index-order'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Selftest (synthetic library)
+        run: dotnet run -c Release --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --index-order-selftest
+      - name: Frontend type check
+        working-directory: KitveiHakodesh/vue-frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run type-check
+
+  index-order:
+    if: inputs.job == 'index-order'
+    runs-on: windows-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        lib: ${{ fromJSON(inputs.which == 'both' && '["otzaria","zayit"]' || format('["{0}"]', inputs.which)) }}
+        order: [catalogOrder, bookName, authorName, chronological]
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download ${{ matrix.lib }} seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          if [ "${{ matrix.lib }}" = otzaria ]; then
+            tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          else
+            tag=$(gh api "repos/kdroidFilter/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim_bundle.tar.zst.part")))][0].tag_name')
+            urls=$(gh api "repos/kdroidFilter/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim_bundle.tar.zst.part")))|sort_by(.name)|.[].browser_download_url')
+            cd /c/dlwork
+            for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q | tar -x --wildcards '*seforim.db'
+            found=$(find . -name seforim.db | head -1); [ "$found" = ./seforim.db ] || mv "$found" /c/dlwork/seforim.db
+          fi
+          echo "${{ matrix.lib }} release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build the index in ${{ matrix.order }} and check it
+        run: |
+          set -o pipefail
+          dotnet run -c Release --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- \
+            --index-order-full --db 'C:/dlwork/seforim.db' --order '${{ matrix.order }}' \
+            --index 'C:/dlwork/index' --out "index-order-${{ matrix.lib }}-${{ matrix.order }}.txt"
+          cat "index-order-${{ matrix.lib }}-${{ matrix.order }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: index-order-${{ matrix.lib }}-${{ matrix.order }}
+          path: index-order-*.txt
+
+  index-order-compare:
+    needs: index-order
+    if: always() && inputs.job == 'index-order'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "index-order-*", merge-multiple: true }
+      - name: Same hits in every order; timings side by side
+        run: |
+          fail=0
+          for lib in otzaria zayit; do
+            ls index-order-$lib-*.txt >/dev/null 2>&1 || continue
+            echo "== $lib =="
+            for f in index-order-$lib-*.txt; do echo "-- $f"; grep -E '^(build|time)' "$f"; done
+            base="index-order-$lib-catalogOrder.txt"
+            [ -f "$base" ] || { echo "no catalog-order report for $lib"; fail=1; continue; }
+            for f in index-order-$lib-*.txt; do
+              [ "$f" = "$base" ] && continue
+              if diff <(grep -E '^(set|inbook)\|' "$base") <(grep -E '^(set|inbook)\|' "$f") >/dev/null; then
+                echo "SAME HITS: $f"
+              else
+                echo "HITS DIFFER: $f"; diff <(grep -E '^(set|inbook)\|' "$base") <(grep -E '^(set|inbook)\|' "$f") | head -20; fail=1
+              fi
+            done
+          done
+          exit $fail

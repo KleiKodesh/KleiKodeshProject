@@ -27,7 +27,7 @@ export interface TabState {
   searchZoom?: number             // per-tab zoom level for the search results page (50–200)
   searchScrollIndex?: number      // virtual scroller item index for scroll restore
   searchScrollOffset?: number     // virtual scroller item offset for scroll restore
-  searchSortOrder?: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchSortOrder // per-tab FTS result sort (absent = 'catalogOrder')
+  searchSortOrder?: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchSortOrder // per-tab FTS result sort (absent = the index's own order, the streamed one)
   searchPerWord?: import('@/features/full-text-search/queryWordSyntax').PerWord // per-tab per-word option choices
   htmlViewScrollTop?: number      // scroll position (px) for /html-view tabs (HTML and TXT files)
   fastDocViewZoom?: number        // per-tab zoom level for /fast-doc-view tabs (the document text, as the book view's lines)

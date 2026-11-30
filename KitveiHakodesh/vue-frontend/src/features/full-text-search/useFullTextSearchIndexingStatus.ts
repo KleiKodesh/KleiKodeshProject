@@ -1,4 +1,4 @@
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import { reportSearchIndexStatus, type SearchIndexStatus } from '@/composables/useSearchIndexStatus'
@@ -15,7 +15,12 @@ export interface IndexingState {
   isMerging: boolean
   mergePassesDone: number
   mergePassesExpected: number
+  /** The order the index stores its books in - the order results stream in. */
+  bookOrder: IndexBookOrder
 }
+
+/** An order the index can be built in (Core SeforimDbFtsBookOrder). Relevance never is. */
+export type IndexBookOrder = 'catalogOrder' | 'bookName' | 'authorName' | 'chronological'
 
 const IDLE: IndexingState = {
   isReady: false,
@@ -28,6 +33,7 @@ const IDLE: IndexingState = {
   isMerging: false,
   mergePassesDone: 0,
   mergePassesExpected: 0,
+  bookOrder: 'catalogOrder',
 }
 
 /** One frame of the `ftsIndexProgressStream` op (Core FtsIndexStatus, camelCased). */
@@ -42,6 +48,7 @@ interface IndexStatusFrame {
   isMerging: boolean
   mergePassesDone: number
   mergePassesExpected: number
+  bookOrder?: IndexBookOrder
 }
 
 function fullTextSearchIndexStatusOf(frame: IndexStatusFrame): SearchIndexStatus {
@@ -96,6 +103,7 @@ export function watchFullTextSearchIndexStatus(): void {
             isMerging: s.isMerging ?? false,
             mergePassesDone: s.mergePassesDone ?? 0,
             mergePassesExpected: s.mergePassesExpected ?? 0,
+            bookOrder: s.bookOrder ?? 'catalogOrder',
           }
         }
         // Terminal state reached — nothing more will be pushed until a new build starts.
@@ -109,6 +117,9 @@ export function watchFullTextSearchIndexStatus(): void {
   }
   void consume().finally(() => { isWatching = false })
 }
+
+/** The order results stream in (the index's book order), app-wide. */
+export const indexBookOrder = computed<IndexBookOrder>(() => sharedIndexingState.value.bookOrder)
 
 export function useFullTextSearchIndexingStatus() {
   onMounted(watchFullTextSearchIndexStatus)

@@ -57,6 +57,8 @@ public sealed class FullTextSearchService
 
     public void ResetIndex() => _coordinator.ResetIndex();
 
+    public string SetBookOrder(string? order) => _coordinator.SetBookOrder(order);
+
     public void Shutdown() => _coordinator.Shutdown();
 
     public List<FtsSnippetText> SnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyList<long> shortLineIds) =>

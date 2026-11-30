@@ -99,7 +99,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly string _indexPath;
         private readonly string _seforimDbPath;
 
-        public SeforimDbFtsIndexer(string indexPath, string seforimDbPath)
+        /// <summary>The stamp prefix: the format version plus the book order the index is built
+        /// in (<see cref="SeforimDbFtsBookOrder.StampPrefix"/>), so a new default order rebuilds.</summary>
+        private readonly string _stampPrefix;
+
+        /// <param name="bookOrder">The order the index stores its books in; must match the
+        /// engine's (<see cref="SeforimDbFtsEngine.BookOrder"/>). Null = catalog order.</param>
+        public SeforimDbFtsIndexer(string indexPath, string seforimDbPath, string? bookOrder = null)
         {
             if (string.IsNullOrWhiteSpace(indexPath))
                 throw new ArgumentException("indexPath is required", nameof(indexPath));
@@ -108,6 +114,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
             _indexPath = indexPath;
             _seforimDbPath = seforimDbPath;
+            _stampPrefix = SeforimDbFtsBookOrder.StampPrefix(IndexFormatVersion, bookOrder);
         }
 
         public string IndexPath => _indexPath;
@@ -193,7 +200,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             bool completedBuild = File.Exists(completedStampPath) && SegmentsExist() && !hasResumeWatermark;
 
             string currentStamp;
-            try { currentStamp = SeforimDbContentFingerprint.Compute(_seforimDbPath, IndexFormatVersion); }
+            try { currentStamp = SeforimDbContentFingerprint.Compute(_seforimDbPath, _stampPrefix); }
             catch (SeforimDbUnreadableException)
             {
                 // Cannot tell whether the DB changed — a momentary lock is not evidence that it
@@ -279,7 +286,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // rewrites the same value; Prepare already proved it matches.
             File.WriteAllText(
                 Path.Combine(_indexPath, StartedStampFileName),
-                SeforimDbContentFingerprint.Compute(_seforimDbPath, IndexFormatVersion));
+                SeforimDbContentFingerprint.Compute(_seforimDbPath, _stampPrefix));
 
             // Resume state lives in the engine; the total is cached there from the prior
             // session so resuming never rescans the corpus just to size the progress bar.
@@ -338,7 +345,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 // this database, and any later database change invalidates them.
                 File.WriteAllText(
                     Path.Combine(_indexPath, CompletedStampFileName),
-                    SeforimDbContentFingerprint.Compute(_seforimDbPath, IndexFormatVersion));
+                    SeforimDbContentFingerprint.Compute(_seforimDbPath, _stampPrefix));
 
                 // The watermark has served its purpose. If this delete fails the leftover is
                 // benign — its stamp matches, so the next launch "resumes" past the last line
@@ -372,7 +379,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (SeforimDbContentFingerprint.IsLegacy(builtFrom)) return null;
 
             string current;
-            try { current = SeforimDbContentFingerprint.Compute(_seforimDbPath, IndexFormatVersion); }
+            try { current = SeforimDbContentFingerprint.Compute(_seforimDbPath, _stampPrefix); }
             catch (SeforimDbUnreadableException) { return null; }   // cannot tell — not stale
             return SeforimDbContentFingerprint.DescribeChange(builtFrom, current);
         }

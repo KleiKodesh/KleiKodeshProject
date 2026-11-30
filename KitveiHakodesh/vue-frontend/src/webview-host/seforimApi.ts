@@ -554,7 +554,7 @@ export interface CategoryContents { folders: CategoryFolder[]; bookIds: number[]
 export interface CategoryChainStep { id: number; title: string }
 
 /** The given books in a list order computed by Core ('bookName' | 'authorName' | 'chronological'); ties keep the given order. */
-export async function orderBooks(bookIds: number[], order: 'bookName' | 'authorName' | 'chronological'): Promise<number[]> {
+export async function orderBooks(bookIds: number[], order: 'catalogOrder' | 'bookName' | 'authorName' | 'chronological'): Promise<number[]> {
   if (bookIds.length < 2) return bookIds
   return (await seforimOp<{ bookIds: number[] }>('orderBooks', { bookIds, order })).bookIds
 }

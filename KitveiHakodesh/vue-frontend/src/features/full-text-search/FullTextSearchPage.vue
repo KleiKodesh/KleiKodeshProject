@@ -10,7 +10,7 @@ import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useFullTextSearch } from './useFullTextSearch'
 import { useFullTextSearchPanelsClose } from './useFullTextSearchPanelsClose'
 import { useFullTextSearchFilters, parseSearchQuery } from './useFullTextSearchFilters'
-import { useFullTextSearchIndexingStatus } from './useFullTextSearchIndexingStatus'
+import { useFullTextSearchIndexingStatus, watchFullTextSearchIndexStatus, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { searchCachePinOwner } from '@/stores/tabStatePersistence'
@@ -91,6 +91,8 @@ const {
   perWord,
   isOptionsActive,
   sortOrder,
+  indexBookOrder,
+  setDefaultSortOrder,
   executeSearch,
   cancelSearch,
   clearSearch,
@@ -419,9 +421,9 @@ async function saveFilterState(keepScrollCleared = false) {
     searchScrollIndex: lastScrollIndex,
     searchScrollOffset: lastScrollOffset,
     searchZoom: zoom.value !== ZOOM_CONFIG.DEFAULT ? zoom.value : undefined,
-    // Persist the sort only when it's not the default — 'catalogOrder' is the
-    // reset-on-new-search default, so there's nothing to remember for it.
-    searchSortOrder: sortOrder.value !== 'catalogOrder' ? sortOrder.value : undefined,
+    // Persist the sort only when it's not the default — the index's own order (the streamed
+    // order) is the reset-on-new-search default, so there's nothing to remember for it.
+    searchSortOrder: sortOrder.value !== indexBookOrder.value ? sortOrder.value : undefined,
     searchPerWord: Object.keys(perWord.value).length ? perWord.value : undefined,
   }
   // Mirror the scroll scalars to localStorage FIRST — synchronous, so it lands even when
@@ -430,6 +432,18 @@ async function saveFilterState(keepScrollCleared = false) {
     lsSet(scrollMirrorKey, { i: state.searchScrollIndex, o: state.searchScrollOffset ?? 0 })
   }
   tabStore.setTabViewState(tabId, state)
+}
+
+/** The picked sort becomes the index's order: the service rebuilds the index in it. The
+ *  status stream (ended once the index was ready) is reopened so the rebuild shows. */
+async function onSetDefaultSortOrder(order: IndexBookOrder) {
+  try {
+    await setDefaultSortOrder(order)
+  } catch (err) {
+    console.error('[FullTextSearchPage] setting the default sort order failed:', err)
+    return
+  }
+  watchFullTextSearchIndexStatus()
 }
 
 async function restoreFromTab() {
@@ -469,7 +483,7 @@ onMounted(async () => {
   await restoreFromTab()
 
   // Restore the per-tab sort AFTER restoreFromTab: executeSearch() resets sortOrder to
-  // 'catalogOrder' synchronously at its start, so setting it here wins. For cache-restored
+  // the streamed order synchronously at its start, so setting it here wins. For cache-restored
   // results the sortOrder watch re-sorts immediately; for a live re-search the value is
   // read by finalizeSort() when that search completes.
   if (saved?.searchSortOrder) sortOrder.value = saved.searchSortOrder
@@ -533,6 +547,9 @@ onBeforeUnmount(() => {
         :show-options-toggle="!showOptionsCard"
         :results-keydown="onResultsKeydown"
         v-model:sort-order="sortOrder"
+        :index-sort-order="indexBookOrder"
+        offer-default-sort-order
+        @set-default-sort-order="onSetDefaultSortOrder"
         @search="onSearch"
         @cancel="cancelSearch"
         @toggle-filter="isFilterOpen = !isFilterOpen"

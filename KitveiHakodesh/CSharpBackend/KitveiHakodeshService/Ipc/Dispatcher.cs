@@ -1286,6 +1286,13 @@ public sealed class Dispatcher(
                     fts.ResetIndex();
                     return RpcResponse.Ok(MsgPack.Ser(new ResetResult()));
 
+                // Rebuild the index in a book order the user made the default (results stream in it).
+                case "ftsSetBookOrder":
+                {
+                    var a = MsgPack.De<FtsSetBookOrderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new FtsSetBookOrderResult { BookOrder = fts.SetBookOrder(a.BookOrder) }));
+                }
+
                 // ── Catalog TOC-path search (Lucene) ───────────────────────────
                 case "catalogTocSearch":
                 {

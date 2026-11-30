@@ -277,6 +277,12 @@ public sealed class OrderBooksArgs { public List<int> BookIds { get; set; } = ne
 public sealed class OrderBooksResult { public List<int> BookIds { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsSetBookOrderArgs { public string BookOrder { get; set; } = ""; }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsSetBookOrderResult { public string BookOrder { get; set; } = ""; }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CategoryIdArgs { public int? CategoryId { get; set; } }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

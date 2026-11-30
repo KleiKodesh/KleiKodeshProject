@@ -175,6 +175,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>Why the index last started building, and when; null if it never has in
         /// this process.</summary>
         public KitveiHakodesh.Core.Common.IndexBuildReason? BuildReason { get; set; }
+
+        /// <summary>The order the index stores its books in - the order results stream in
+        /// (<see cref="SeforimDbFtsBookOrder"/>): "catalogOrder", "bookName", "authorName" or
+        /// "chronological".</summary>
+        public string BookOrder { get; set; } = SeforimDbFtsBookOrder.Catalog;
     }
 
     /// <summary>

@@ -29,13 +29,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly object _lock = new object();
         private readonly string _indexPath;
         private readonly string _seforimDbPath;
+        private readonly string _bookOrder;
 
         private Fts5SeforimIndex? _index;
         private bool _disposed;
 
         /// <param name="indexPath">The index directory.</param>
         /// <param name="seforimDbPath">The library the index is built from.</param>
-        public SeforimDbFtsEngine(string indexPath, string seforimDbPath)
+        /// <param name="bookOrder">The order the index stores its books in
+        /// (<see cref="SeforimDbFtsBookOrder"/>); null = catalog order.</param>
+        public SeforimDbFtsEngine(string indexPath, string seforimDbPath, string? bookOrder = null)
         {
             if (string.IsNullOrWhiteSpace(indexPath))
                 throw new ArgumentException("indexPath is required", nameof(indexPath));
@@ -44,7 +47,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
             _indexPath = indexPath;
             _seforimDbPath = seforimDbPath;
+            _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
         }
+
+        public string BookOrder => _bookOrder;
 
         public string IndexPath => _indexPath;
 
@@ -68,7 +74,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // share one connection — so the engine opens one per operation and disposes it.
                     return _index ?? (_index = new Fts5SeforimIndex(
                         _indexPath,
-                        () => new SeforimDbFtsCorpus(_seforimDbPath)));
+                        () => new SeforimDbFtsCorpus(_seforimDbPath, _bookOrder)));
                 }
             }
         }
@@ -78,7 +84,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// engine's own API does not carry (snippet descriptors need neighbour line IDS, not
         /// just their text). One per operation; the caller disposes it.
         /// </summary>
-        internal SeforimDbFtsCorpus OpenCorpus() => new SeforimDbFtsCorpus(_seforimDbPath);
+        internal SeforimDbFtsCorpus OpenCorpus() => new SeforimDbFtsCorpus(_seforimDbPath, _bookOrder);
 
         /// <summary>
         /// The index position of a line — what a search resumes after

@@ -71,8 +71,9 @@ export type SearchFailReason = 'indexNotReady' | 'indexMerging' | 'searchFailed'
 /**
  * How the full-text-search results are ordered.
  *
- * catalogOrder  — the order the service streams: the library's catalog tree order, each
- *                 book in reading order. Default.
+ * catalogOrder  — the library's catalog tree order, each book in reading order. The streamed
+ *                 order unless the user made another book order the index's default (then
+ *                 that order streams, and this one is a sort like the others).
  * relevance     — by minimum word distance (0 = adjacent), then catalog order.
  * bookName      — alphabetically by book title (Hebrew collation), then catalog order.
  * authorName    — alphabetically by author name (Hebrew collation), then book name, then catalog order.

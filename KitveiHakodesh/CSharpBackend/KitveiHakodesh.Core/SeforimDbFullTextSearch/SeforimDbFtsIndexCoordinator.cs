@@ -72,15 +72,62 @@ public sealed class SeforimDbFtsIndexCoordinator
         _indexPath = indexPath;
         _external = indexIsExternal;
         _log = log;
+        _bookOrder = ReadSavedBookOrder();
     }
 
     /// <summary>The build mechanics — the at-start and at-completion stamps, resume state,
     /// write-lock retry, background priority and the force merge — shared with the hosted app
     /// so both legs stamp and resume an index identically. Only built once there is a database
     /// to index; RunBuild is never reached without one.</summary>
-    private SeforimDbFtsIndexer Indexer =>
-        _indexer ??= new SeforimDbFtsIndexer(_indexPath, _dbPath!);
+    private SeforimDbFtsIndexer Indexer
+    {
+        get { lock (_lock) return _indexer ??= new SeforimDbFtsIndexer(_indexPath, _dbPath!, _bookOrder); }
+    }
     private SeforimDbFtsIndexer? _indexer;
+
+    // ── The index's book order (SeforimDbFtsBookOrder) ─────────────────────────────
+    // Results stream in index order, so the order the index is built in is the search page's
+    // free order. The user's choice is kept in a small file BESIDE the index folder (a reset
+    // deletes the folder, the choice must survive it). The index stamp carries the order, so a
+    // saved order the index was not built in reads as stale and rebuilds on its own.
+
+    private string _bookOrder;
+
+    private string BookOrderFilePath => _indexPath.TrimEnd('\\', '/') + ".order";
+
+    private string ReadSavedBookOrder()
+    {
+        if (_external) return SeforimDbFtsBookOrder.Catalog;   // an external index is used as built
+        try { return File.Exists(BookOrderFilePath) ? SeforimDbFtsBookOrder.Normalize(File.ReadAllText(BookOrderFilePath).Trim()) : SeforimDbFtsBookOrder.Catalog; }
+        catch (IOException) { return SeforimDbFtsBookOrder.Catalog; }
+        catch (UnauthorizedAccessException) { return SeforimDbFtsBookOrder.Catalog; }
+    }
+
+    /// <summary>The order the index is (being) built in - the order results stream in.</summary>
+    public string BookOrder { get { lock (_lock) return _bookOrder; } }
+
+    /// <summary>
+    /// Makes <paramref name="order"/> the index's order: saves it and rebuilds the index in it
+    /// (in the background, progress on the status stream). The same order again does nothing.
+    /// Returns the order now in force; an external index keeps its own.
+    /// </summary>
+    public string SetBookOrder(string? order)
+    {
+        if (_external) return BookOrder;
+        string normalized = SeforimDbFtsBookOrder.Normalize(order);
+        if (normalized == BookOrder) return normalized;
+        // Saved first: a failed write throws before anything changed.
+        if (normalized == SeforimDbFtsBookOrder.Catalog) File.Delete(BookOrderFilePath);
+        else File.WriteAllText(BookOrderFilePath, normalized);
+        lock (_lock)
+        {
+            _bookOrder = normalized;
+            // The indexer and engine carry the order; DoReset replaces the engine after the wipe.
+            _indexer = null;
+        }
+        ResetIndex("book order changed to " + normalized);
+        return normalized;
+    }
 
     /// <summary>Snippeting, the word-distance filter and short-snippet flagging — all
     /// Core's, and the same code the hosted app runs, so one query cannot come back ranked or
@@ -221,7 +268,7 @@ public sealed class SeforimDbFtsIndexCoordinator
 
     private SeforimDbFtsEngine GetEngine()
     {
-        lock (_lock) { return _engine ??= new SeforimDbFtsEngine(_indexPath, _dbPath!); }
+        lock (_lock) { return _engine ??= new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder); }
     }
 
     /// <summary>
@@ -628,6 +675,9 @@ public sealed class SeforimDbFtsIndexCoordinator
             lock (_lock)
             {
                 _engine?.Invalidate(); // drop the SegmentStore so it holds no file references
+                // A fresh engine on next use: it carries the book order, which a SetBookOrder
+                // may just have changed.
+                if (_engine != null && _engine.BookOrder != _bookOrder) _engine = null;
                 // Step 1 guarantees no build is running by now, and the generation bump in
                 // ResetIndex stopped a superseded one from writing these fields at all.
                 // This re-asserts against the narrow case of a build that had already
@@ -1048,6 +1098,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         IsMerging = _isMerging,
         MergePassesDone = _mergePassesDone,
         MergePassesExpected = _mergePassesExpected,
+        BookOrder = BookOrder,
     };
 
     /// <summary>Push the current status immediately, then a fresh snapshot on every

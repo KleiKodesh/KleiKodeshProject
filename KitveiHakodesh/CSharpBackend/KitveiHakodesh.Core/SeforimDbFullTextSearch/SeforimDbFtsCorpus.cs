@@ -43,8 +43,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// issue #13). False = every read is exactly as before.</summary>
         private readonly bool _hasNotes;
 
-        public SeforimDbFtsCorpus(string databasePath)
+        private readonly string _databasePath;
+
+        /// <summary>The order the index lays its books out in (<see cref="SeforimDbFtsBookOrder"/>):
+        /// catalog tree order, or a book order the user made the default.</summary>
+        private readonly string _bookOrder;
+
+        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null)
         {
+            _databasePath = databasePath;
+            _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
             // Scan tuning on top of the standard corpus-read policy: an index build reads every
             // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
             _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning: true);
@@ -165,6 +173,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 if (hasA != hasB) return hasA ? -1 : 1;
                 return hasA ? rankA.CompareTo(rankB) : a.CompareTo(b);
             });
+            if (_bookOrder != SeforimDbFtsBookOrder.Catalog)
+                bookOrder = SeforimDbFtsBookOrder.Apply(new SeforimDbQueries(_databasePath), bookOrder, _bookOrder);
             if (!_hasNotes) return (bookOrder, lineCounts);
 
             // Each book with notes is followed by its notes book (issue #13).
