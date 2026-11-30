@@ -60,17 +60,36 @@ namespace FtsLib.Fts5
         /// </summary>
         static int CommitInterval(long linesDone) => linesDone < 100_000 ? 20_000 : 500_000;
 
+        /// <summary>Lines between two build-time term dictionaries (after the first 100,000,
+        /// which get one per commit so wildcard works early). CI fts-build-speed: one per
+        /// commit cost ~45% of the insert time.</summary>
+        const long DictionaryInterval = 2_000_000;
+
+        /// <summary>Lines the reader hands the tokenizer, and the tokenizer the inserter, at a time.</summary>
+        const int ChunkLines = 1000;
+
+        /// <summary>Tokenized lines on their way to the inserter. A chunk ends at a commit point:
+        /// CommitAfter, with the term-dictionary counts that commit covers when it gets one.</summary>
+        sealed class TokenizedChunk
+        {
+            public readonly List<long> Ids;
+            public readonly List<string> Terms;
+            public bool CommitAfter;
+            public Dictionary<string, int> DictionaryCounts;
+            public TokenizedChunk(int capacity) { Ids = new List<long>(capacity); Terms = new List<string>(capacity); }
+        }
+
         /// <summary>
         /// Insert-time FTS5 tuning, applied at every build start (the values are stored in the
         /// table, so a resumed build has them too). No merging while lines go in: automerge off
         /// and crisis merging pushed out of reach, so each segment is written once and merged
-        /// once, by the 'optimize' in <see cref="CompactLines"/>. A 16 MB pending-terms buffer
-        /// (default 1 MB) means far fewer, larger segments.
+        /// once, by the 'optimize' in <see cref="CompactLines"/>. A 64 MB pending-terms buffer
+        /// (default 1 MB) means far fewer, larger segments (CI fts-build-speed: -6% vs 16 MB).
         /// </summary>
         const string BuildTuning =
             "INSERT INTO line_fts(line_fts, rank) VALUES('automerge', 0);" +
             "INSERT INTO line_fts(line_fts, rank) VALUES('crisismerge', 1000);" +
-            "INSERT INTO line_fts(line_fts, rank) VALUES('hashsize', 16777216);";
+            "INSERT INTO line_fts(line_fts, rank) VALUES('hashsize', 67108864);";
 
         /// <summary>FTS5's defaults, restored once the build is over (see BuildTuning).</summary>
         const string DefaultTuning =
@@ -250,8 +269,6 @@ namespace FtsLib.Fts5
                     if (remaining == 0) limit = -1;   // nothing left to add
                 }
 
-                var text = new StringBuilder(4096);
-                var batchCounts = new System.Collections.Generic.Dictionary<string, int>(1 << 16, StringComparer.Ordinal);
                 using var insert = conn.CreateCommand();
                 insert.CommandText = "INSERT INTO line_fts(rowid, terms) VALUES ($position, $terms)";
                 var pPosition = insert.Parameters.Add("$position", SqliteType.Integer);
@@ -265,55 +282,56 @@ namespace FtsLib.Fts5
                 var pLastId = watermark.Parameters.Add("$id", SqliteType.Integer);
                 var pDone = watermark.Parameters.Add("$done", SqliteType.Integer);
 
-                // Dictionaries are written and merged on a worker so inserting never waits for
-                // them; at most two finished batches queue up before the inserter waits.
-                // Batches are handled in commit order, so the manifest's covered position only moves
-                // forward (a crash in between is repaired by CatchUpDictionaries).
+                // THREE THREADS, so the inserter (the one SQLite writer, which sets the pace) does
+                // nothing but insert: a READER streams the corpus, a TOKENIZER turns lines into
+                // terms, counts them for the term dictionaries and decides where each commit
+                // falls, and the inserter writes. Bounded queues, so memory stays flat.
+                // Term dictionaries are written and merged on a fourth worker. Its queue is NOT
+                // bounded: it gets an item only every DictionaryInterval lines, and a full queue
+                // would make the inserter wait for it. Handled in commit order, so the manifest's
+                // covered position only moves forward (a crash in between is repaired by
+                // CatchUpDictionaries).
+                using var pipeline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var pipe = pipeline.Token;
+                using var rawChunks = new System.Collections.Concurrent.BlockingCollection<List<(long Id, string Text)>>(boundedCapacity: 8);
+                using var tokenized = new System.Collections.Concurrent.BlockingCollection<TokenizedChunk>(boundedCapacity: 8);
                 using var dictionaryQueue = new System.Collections.Concurrent.BlockingCollection<
-                    (System.Collections.Generic.Dictionary<string, int> Counts, long CoveredPosition)>(boundedCapacity: 2);
-                // If the worker fails, this is cancelled so an inserter blocked on a full queue
-                // wakes up instead of waiting forever.
-                using var workerFailed = new CancellationTokenSource();
+                    (System.Collections.Generic.Dictionary<string, int> Counts, long CoveredPosition)>();
                 var dictionaryWorker = System.Threading.Tasks.Task.Factory.StartNew(() =>
                 {
                     try
                     {
-                        // Priority is per thread: the worker takes the build's policy itself.
+                        // Priority is per thread: each worker takes the build's policy itself.
                         using (FtsLib.Indexing.BackgroundPriorityScope.EnterIf(backgroundPriority))
                             foreach (var (counts, covered) in dictionaryQueue.GetConsumingEnumerable())
                                 Fts5TermDictionaries.AddBatch(dir, counts, covered);
                     }
                     catch
                     {
-                        workerFailed.Cancel();
+                        pipeline.Cancel();   // stops the build instead of finishing without dictionaries
                         throw;
                     }
                 }, System.Threading.Tasks.TaskCreationOptions.LongRunning);
 
+                IFtsCorpus corpus = limit >= 0 ? openCorpus() : null;
+                System.Threading.Tasks.Task reader = System.Threading.Tasks.Task.CompletedTask;
+                System.Threading.Tasks.Task tokenizerStage = System.Threading.Tasks.Task.CompletedTask;
                 var tx = conn.BeginTransaction();
                 long inBatch = 0;
                 bool insertFailed = false;
-                void Commit()
+                void Commit(System.Collections.Generic.Dictionary<string, int> dictionaryCounts)
                 {
                     pLastId.Value = lastLineId; pDone.Value = linesDone;
                     watermark.Transaction = tx;
                     watermark.ExecuteNonQuery();
                     tx.Commit(); tx.Dispose();
                     inBatch = 0;
-                    // The batch's term dictionary, so wildcard and fuzzy find its terms.
-                    try { dictionaryQueue.Add((batchCounts, linesDone), workerFailed.Token); }
-                    catch (OperationCanceledException) when (workerFailed.IsCancellationRequested)
-                    {
-                        dictionaryWorker.GetAwaiter().GetResult();   // rethrows the worker's exception
-                        throw;
-                    }
-                    batchCounts = new System.Collections.Generic.Dictionary<string, int>(1 << 16, StringComparer.Ordinal);
+                    if (dictionaryCounts != null) dictionaryQueue.Add((dictionaryCounts, linesDone));
                     onCommitted?.Invoke();
                 }
                 try
                 {
-                    if (limit >= 0)
-                    using (var corpus = openCorpus())
+                    if (corpus != null)
                     {
                         // The blocks of the order the lines are about to be streamed in - the corpus
                         // has just worked them out for that - kept for searches confined to one block.
@@ -322,48 +340,127 @@ namespace FtsLib.Fts5
                         // Result order: the corpus's own when it has one; else ascending ids.
                         IEnumerable<(long Id, string Text)> source =
                             corpus is IFtsOrderedCorpus ordered
-                                ? ResumeInResultOrder(ordered, linesDone, lastLineId, ct)
-                                : lastLineId > 0 ? corpus.ReadDocumentsAfter(lastLineId, 0, ct)
-                                                 : corpus.ReadDocuments(0, ct);
-                        long added = 0;
-                        foreach (var (id, content) in source)
+                                ? ResumeInResultOrder(ordered, linesDone, lastLineId, pipe)
+                                : lastLineId > 0 ? corpus.ReadDocumentsAfter(lastLineId, 0, pipe)
+                                                 : corpus.ReadDocuments(0, pipe);
+
+                        reader = System.Threading.Tasks.Task.Factory.StartNew(() =>
                         {
-                            if (remaining > 0 && added++ >= remaining) break;
-                            text.Clear();
-                            foreach (string term in tokenizer.Extract(content))
+                            try
                             {
-                                if (text.Length > 0) text.Append(' ');
-                                text.Append(term);
-                                batchCounts.TryGetValue(term, out int n);
-                                batchCounts[term] = n + 1;
+                                using (FtsLib.Indexing.BackgroundPriorityScope.EnterIf(backgroundPriority))
+                                {
+                                    var chunk = new List<(long Id, string Text)>(ChunkLines);
+                                    long added = 0;
+                                    foreach (var line in source)
+                                    {
+                                        if (remaining > 0 && added++ >= remaining) break;
+                                        chunk.Add(line);
+                                        if (chunk.Count == ChunkLines)
+                                        {
+                                            rawChunks.Add(chunk, pipe);
+                                            chunk = new List<(long Id, string Text)>(ChunkLines);
+                                        }
+                                    }
+                                    if (chunk.Count > 0) rawChunks.Add(chunk, pipe);
+                                }
                             }
-                            linesDone++;
-                            pPosition.Value = linesDone; pTerms.Value = text.ToString();
-                            insert.Transaction = tx;
-                            insert.ExecuteNonQuery();
-                            pPositionKey.Value = linesDone; pLineId.Value = id;
-                            insertPosition.Transaction = tx;
-                            insertPosition.ExecuteNonQuery();
-                            lastLineId = id; inBatch++; session++;
-                            onProgress?.Invoke(session);
-                            if (inBatch >= CommitInterval(linesDone))
+                            finally { rawChunks.CompleteAdding(); }
+                        }, System.Threading.Tasks.TaskCreationOptions.LongRunning);
+
+                        long startPosition = linesDone;
+                        tokenizerStage = System.Threading.Tasks.Task.Factory.StartNew(() =>
+                        {
+                            try
                             {
-                                Commit();
+                                using (FtsLib.Indexing.BackgroundPriorityScope.EnterIf(backgroundPriority))
+                                {
+                                    var tokenizer = new Tokenizer();
+                                    var text = new StringBuilder(4096);
+                                    var counts = new System.Collections.Generic.Dictionary<string, int>(1 << 16, StringComparer.Ordinal);
+                                    long position = startPosition, lastCommit = startPosition, dictionaryCovered = startPosition;
+                                    var output = new TokenizedChunk(ChunkLines);
+                                    foreach (var chunk in rawChunks.GetConsumingEnumerable(pipe))
+                                        foreach (var (id, content) in chunk)
+                                        {
+                                            text.Clear();
+                                            foreach (string term in tokenizer.Extract(content))
+                                            {
+                                                if (text.Length > 0) text.Append(' ');
+                                                text.Append(term);
+                                                counts.TryGetValue(term, out int n);
+                                                counts[term] = n + 1;
+                                            }
+                                            output.Ids.Add(id); output.Terms.Add(text.ToString());
+                                            position++;
+                                            if (position - lastCommit >= CommitInterval(position))
+                                            {
+                                                // A commit after this line. The term dictionary of the lines
+                                                // since the last one goes with it only every DictionaryInterval
+                                                // lines (one per commit nearly doubled the build); until then
+                                                // those lines answer plain words, not wildcard / fuzzy.
+                                                lastCommit = position;
+                                                output.CommitAfter = true;
+                                                if (position < 100_000 || position - dictionaryCovered >= DictionaryInterval)
+                                                {
+                                                    output.DictionaryCounts = counts;
+                                                    dictionaryCovered = position;
+                                                    counts = new System.Collections.Generic.Dictionary<string, int>(1 << 16, StringComparer.Ordinal);
+                                                }
+                                            }
+                                            if (output.CommitAfter || output.Ids.Count == ChunkLines)
+                                            {
+                                                tokenized.Add(output, pipe);
+                                                output = new TokenizedChunk(ChunkLines);
+                                            }
+                                        }
+                                    if (output.Ids.Count > 0) tokenized.Add(output, pipe);
+                                }
+                            }
+                            finally { tokenized.CompleteAdding(); }
+                        }, System.Threading.Tasks.TaskCreationOptions.LongRunning);
+
+                        foreach (var chunk in tokenized.GetConsumingEnumerable(pipe))
+                        {
+                            for (int k = 0; k < chunk.Ids.Count; k++)
+                            {
+                                linesDone++;
+                                pPosition.Value = linesDone; pTerms.Value = chunk.Terms[k];
+                                insert.Transaction = tx;
+                                insert.ExecuteNonQuery();
+                                pPositionKey.Value = linesDone; pLineId.Value = chunk.Ids[k];
+                                insertPosition.Transaction = tx;
+                                insertPosition.ExecuteNonQuery();
+                                lastLineId = chunk.Ids[k]; inBatch++; session++;
+                                onProgress?.Invoke(session);
+                            }
+                            if (chunk.CommitAfter)
+                            {
+                                Commit(chunk.DictionaryCounts);
                                 ct.ThrowIfCancellationRequested();
                                 tx = conn.BeginTransaction();
                             }
                         }
+                        // A stage that failed ended its queue early: its exception, not a commit of
+                        // what got through, is the outcome.
+                        reader.GetAwaiter().GetResult();
+                        tokenizerStage.GetAwaiter().GetResult();
                     }
-                    if (inBatch > 0) Commit(); else { tx.Commit(); tx.Dispose(); }
+                    if (inBatch > 0) Commit(null); else { tx.Commit(); tx.Dispose(); }
                 }
                 catch
                 {
                     tx.Dispose();   // rolls back the open batch; committed batches stay
                     insertFailed = true;
+                    // A failed dictionary worker cancelled the pipeline: its error is the real one.
+                    if (dictionaryWorker.IsFaulted) dictionaryWorker.GetAwaiter().GetResult();
                     throw;
                 }
                 finally
                 {
+                    pipeline.Cancel();   // a no-op after success; otherwise stops the reader and tokenizer
+                    try { System.Threading.Tasks.Task.WaitAll(reader, tokenizerStage); } catch (Exception) { /* reported above */ }
+                    corpus?.Dispose();
                     // Every committed batch gets its dictionary before the build moves on (or
                     // gives up): the final dictionary step clears them, and a later resume
                     // relies on the manifest.
