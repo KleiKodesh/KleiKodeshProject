@@ -376,20 +376,46 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE l.sourceLineId IN ({InPlaceholders("p", count)})
             ORDER BY l.sourceLineId, la.charStart";
 
-        /// <summary>Distinct word-link targets (commentary book id + anchor label) of one source
-        /// book's side-0 POINT anchors (range citations never render markers), ascending by book
+        /// <summary>Distinct word-link targets (other book id + anchor label) of one book's POINT
+        /// anchors: side 0 where it is the link's source, side 1 where it is the target (range citations never render markers), ascending by book
         /// id. Feeds the frontend's per-book fallback treatment ranking (smaller book id =
         /// simpler decoration), its marker visibility dropdown, and its sign-vocabulary guard
         /// (the labels reveal which glyphs the book's printed signs already use, so app-assigned
         /// wrappers never imitate them). Guard behind the link_anchor probe like the query above.</summary>
-        public const string GetWordLinkAnchorTargetsForBook = @"
-            SELECT DISTINCT l.targetBookId, la.label, b.title
+        public static string GetWordLinkAnchorTargetsForBook(SeforimDbSchema schema) => $@"
+            SELECT l.targetBookId AS otherBookId, la.label, b.title
             FROM link l
             JOIN link_anchor la ON la.linkId = l.id AND la.side = 0
             LEFT JOIN book b ON b.id = l.targetBookId
             WHERE l.sourceBookId = @bookId
-              AND (la.charEnd IS NULL OR la.charEnd <= la.charStart)
-            ORDER BY l.targetBookId";
+              AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Source)}
+            UNION
+            SELECT l.sourceBookId, la.label, b.title
+            FROM link l
+            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            LEFT JOIN book b ON b.id = l.sourceBookId
+            WHERE l.targetBookId = @bookId
+              AND l.sourceBookId != l.targetBookId
+              AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Target)}
+            ORDER BY otherBookId";
+
+        /// <summary>The word anchors a link keeps on its TARGET line (link_anchor side 1) for a
+        /// batch of lines - the printed signs inside a commentary that point back at its base
+        /// text (Magen Avraham's letters -> Shulchan Aruch). Same row shape as
+        /// GetWordLinkAnchorsForLines, from the other end: "target" columns hold the link's SOURCE
+        /// line (what the hover shows), the book columns are swapped. Otzaria reads both ends
+        /// (displayedSide 1 in its inverse query). Same-book links are left to the forward query.</summary>
+        public static string GetIncomingWordLinkAnchorsForLines(SeforimDbSchema schema, int count) => $@"
+            SELECT l.targetLineId AS lineId, la.charStart, la.charEnd, la.label,
+                   l.sourceBookId AS targetBookId, l.sourceLineId AS targetLineId,
+                   sl.lineIndex AS targetLineIndex, l.targetBookId AS sourceBookId, b.title
+            FROM link l
+            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            JOIN line sl ON sl.id = l.sourceLineId
+            LEFT JOIN book b ON b.id = l.sourceBookId
+            WHERE l.targetLineId IN ({InPlaceholders("p", count)})
+              AND l.sourceBookId != l.targetBookId{HiddenSideFilter(schema, LinkSide.Target)}
+            ORDER BY l.targetLineId, la.charStart";
 
         /// <summary>All connection type ids and names.</summary>
         public const string GetAllConnectionTypes = "SELECT id, name FROM connection_type";

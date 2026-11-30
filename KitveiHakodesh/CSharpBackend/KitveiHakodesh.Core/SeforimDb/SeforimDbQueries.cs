@@ -543,6 +543,19 @@ namespace KitveiHakodesh.Core.SeforimDb
             using var cmd = conn.CreateCommand();
             cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(lineIds.Count, SchemaOf(conn).LinkHasTargetLineIndex);
             BindList(cmd, "p", lineIds);
+            AddWordLinkAnchorRows(cmd, result);
+
+            // The same lines seen from the TARGET end of a link (side-1 anchors): the letters a
+            // commentary prints that point back at its base text.
+            using var incoming = conn.CreateCommand();
+            incoming.CommandText = SeforimDbSqlStrings.GetIncomingWordLinkAnchorsForLines(SchemaOf(conn), lineIds.Count);
+            BindList(incoming, "p", lineIds);
+            AddWordLinkAnchorRows(incoming, result);
+            return result;
+        }
+
+        private static void AddWordLinkAnchorRows(SqliteCommand cmd, WordLinkAnchorsResult result)
+        {
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -559,7 +572,6 @@ namespace KitveiHakodesh.Core.SeforimDb
                     TargetBookTitle = r.IsDBNull(8) ? null : r.GetString(8),
                 });
             }
-            return result;
         }
 
         /// <summary>Inline notes (footnotes) for a batch of lines, one query. Bodies are stored like
@@ -595,7 +607,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var result = new WordLinkTargetsResult { Supported = true };
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorTargetsForBook;
+            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorTargetsForBook(SchemaOf(conn));
             cmd.Parameters.AddWithValue("@bookId", bookId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
