@@ -248,8 +248,6 @@ watch([() => search.query.value, () => notesSearch.query.value], ([text, notesTe
 const notesSearchSlot = computed<CommentarySlot>(() =>
   effectiveNotesPlace.value === 'right' ? 'side' : effectiveNotesPlace.value === 'left' ? 'side-left' : 'bottom')
 const isNotesSearch = computed(() => slotForSearchMode(searchMode.value) != null)
-// The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
-watch(notesSearchSlot, (slot) => { if (isNotesSearch.value) searchMode.value = ('commentary-' + slot) as SearchMode })
 const activeSearch = computed(() => (isNotesSearch.value ? notesSearch : search))
 function openSearch() {
   searchVisible.value = true
@@ -601,6 +599,8 @@ const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
+// The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
+watch(notesSearchSlot, (slot) => { if (isNotesSearch.value) searchMode.value = ('commentary-' + slot) as SearchMode })
 /** The notes split button's main half: opens / closes the pane in the chosen place. */
 function toggleNotes() {
   if (!hasNotes.value) return
