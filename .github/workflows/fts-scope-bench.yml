@@ -6,11 +6,14 @@ name: FTS scope bench
 # one category and one book. Read the SIZE / BENCH lines at the end of each job's log.
 
 on:
+  # A push to this branch runs it with the defaults (dispatch needs the file on the default branch).
+  push:
+    branches: [fts-scope-bench]
   workflow_dispatch:
     inputs:
       base_ref:
         description: "The commit/branch without scope tokens (size reference)"
-        default: "f02759ef~1"
+        default: "39e8f9d8db40fa9811046226bc5dc451efe544e0"
       compare_ref:
         description: "The commit/branch with scope tokens (size + search times)"
         default: "master"
@@ -34,7 +37,7 @@ jobs:
           submodules: recursive
           path: code
           fetch-depth: 0
-          ref: "${{ matrix.side == 'base' && inputs.base_ref || inputs.compare_ref }}"
+          ref: "${{ matrix.side == 'base' && (inputs.base_ref || '39e8f9d8db40fa9811046226bc5dc451efe544e0') || (inputs.compare_ref || github.sha) }}"
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - name: Download Otzaria seforim.db (streamed)
