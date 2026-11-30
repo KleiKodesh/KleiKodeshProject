@@ -12,6 +12,7 @@ import { pasteIntoWord } from '@/webview-host/bridge'
 import { showToast } from '@/composables/useToast'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
 import { selectionToHtml, selectionToText } from './pdfSelectionText'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The PDF view's right-click / long-press menu (the old viewer's items): copy, copy into Word,
@@ -69,7 +70,7 @@ export function usePdfReaderContextMenu(
     if (!text.trim()) return
     capturedText = text
     // Word is told to paste only once the clipboard really holds the text.
-    if (!copySelection(() => void pasteIntoWord().catch(() => {}))) showToast(t('pdfReader.menu.copyFailed'))
+    if (!copySelection(() => void pasteIntoWord().catch(logged('usePdfReaderContextMenu: pasteIntoWord')))) showToast(t('pdfReader.menu.copyFailed'))
   }
 
   function searchSelection(text = selectedText(), inCatalog = false) {

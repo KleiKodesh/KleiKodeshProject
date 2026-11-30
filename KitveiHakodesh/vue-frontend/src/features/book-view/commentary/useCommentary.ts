@@ -9,6 +9,7 @@ import {
   getPrimaryConnectionType,
   isStaticFilterConnectionType,
 } from './commentaryConnectionTypes'
+import { logged } from '@/utils/errorLog'
 
 export interface CommentaryLine {
   lineId: number
@@ -270,7 +271,7 @@ export function useCommentary(
     for (const id of ids) {
       contentFetches.set(id, fetching)
     }
-    void fetching.catch(() => {}).finally(() => {
+    void fetching.catch(logged('useCommentary: for')).finally(() => {
       for (const id of ids) if (contentFetches.get(id) === fetching) contentFetches.delete(id)
     })
     return fetching

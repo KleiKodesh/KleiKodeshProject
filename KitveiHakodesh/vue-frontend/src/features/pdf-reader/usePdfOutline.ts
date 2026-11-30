@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { TreeNodeItem } from '@/components/treeTypes'
+import { logged } from '@/utils/errorLog'
 
 /** One TOC row for a PDF outline item; `pageIndex` is filled once its destination is resolved. */
 export interface PdfOutlineNode extends TreeNodeItem {
@@ -122,7 +123,7 @@ export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNum
     rowCache = new Map()
     nodes.value = []
     if (!doc) return
-    const outline = (await doc.getOutline().catch(() => null)) ?? []
+    const outline = (await doc.getOutline().catch(logged('usePdfOutline: doc.getOutline', null))) ?? []
     if (pdfDocument.value !== doc) return
     roots = build(outline)
     stampSources(roots)

@@ -32,6 +32,7 @@
 import { defineStore } from 'pinia'
 import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbUpdate } from '@/utils/persistence'
 import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
+import { logged } from '@/utils/errorLog'
 
 export interface SearchCacheEntry {
   results: FullTextSearchResult[]
@@ -264,7 +265,7 @@ async function deleteEntry(key: string): Promise<void> {
 let lruChain: Promise<unknown> = Promise.resolve()
 function serial<T>(work: () => Promise<T>): Promise<T> {
   const run = lruChain.then(work)
-  lruChain = run.catch(() => {})
+  lruChain = run.catch(logged('searchCacheStore: serial'))
   return run
 }
 

@@ -15,6 +15,7 @@ import {
 import { normalizeHeadingText } from './homeDailyLearningBookMatch'
 import { t } from '@/i18n'
 import type { HomeDailyLearningItem } from './homeDailyLearningTypes'
+import { logError } from '@/utils/errorLog'
 
 /**
  * Builds today's daily-learning items from @hebcal/learning + the weekly parsha
@@ -52,7 +53,7 @@ export async function computeHomeDailyLearningItems(today: Date): Promise<HomeDa
     try {
       const item = build()
       if (item) items.push(item)
-    } catch {}
+    } catch (err) { logError('homeDailyLearningItems: tryAdd', err) }
   }
 
   tryAdd(() => {

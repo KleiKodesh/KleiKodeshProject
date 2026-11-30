@@ -21,6 +21,7 @@ import { applyWordLinkAnchors } from '@/features/book-view/lines/wordLinkAnchors
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 import { decodeNoteLine, isNoteId, sourceBookOf, sourceLineOf } from './noteIds'
 import { snippetHtmlOf } from './fullTextSearchSnippets'
+import { logError } from '@/utils/errorLog'
 
 export interface PreviewLine {
   id: number
@@ -100,7 +101,7 @@ export function useFullTextSearchPreview() {
         if (!list) byLine.set(row.lineId, (list = []))
         list.push(row)
       }
-    } catch { /* best-effort */ }
+    } catch (err) { logError('useFullTextSearchPreview: fetchNotes', err) /* best-effort */ }
     return byLine
   }
 
@@ -113,7 +114,7 @@ export function useFullTextSearchPreview() {
         if (!list) byLine.set(row.lineId, (list = []))
         list.push(row)
       }
-    } catch { /* best-effort */ }
+    } catch (err) { logError('useFullTextSearchPreview: fetchAnchors', err) /* best-effort */ }
     return byLine
   }
 

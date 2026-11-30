@@ -6,6 +6,7 @@ import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
 import { SNIPPET_SHORT_CHARS, plainTextOfHtml, snippetFromMarkedHtml } from '@/utils/searchSnippet'
 import type { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
+import { logged } from '@/utils/errorLog'
 
 /** Lines kept for result rows - the rows near the list's window, never the book. */
 const CACHE_LINES = 400
@@ -65,7 +66,7 @@ export function useBookViewSearchResults(options: {
       const shortIds = versionId ? [] : rows.filter((row) => plainTextOfRaw(row.content).length < SNIPPET_SHORT_CHARS).map((row) => row.id)
       const [paths, neighbours] = await Promise.all([
         getTocPathsForLines(rows.map((row) => row.id)).catch(() => new Map<number, string>()),
-        shortIds.length ? ftsSnippetTexts([], shortIds).catch(() => []) : Promise.resolve([]),
+        shortIds.length ? ftsSnippetTexts([], shortIds).catch(logged('useBookViewSearchResults: ftsSnippetTexts', [])) : Promise.resolve([]),
       ])
       if (myGeneration !== generation) return
       // Tags and {X} markers stripped as the FTS page does (plainTextOfRaw), then entities (&nbsp;

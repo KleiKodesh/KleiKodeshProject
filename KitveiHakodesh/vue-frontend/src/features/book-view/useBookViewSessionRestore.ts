@@ -37,6 +37,7 @@ import {
   hydrateCommentaryCheckState,
   isCommentaryBookUnchecked,
 } from './commentary/uncheckedCommentaryBooks'
+import { logged } from '@/utils/errorLog'
 
 /** The slice of a commentary panel that session restore writes into. */
 export interface RestorableCommentaryPanel {
@@ -109,7 +110,7 @@ export function useBookViewSessionRestore(
       })()
 
   // A failed read still opens the book - at the requested line, or at the top.
-  _idbPromise.catch(() => {}).then(() => { idbResolved.value = true })
+  _idbPromise.catch(logged('useBookViewSessionRestore: useBookViewSessionRestore')).then(() => { idbResolved.value = true })
 
   function _applyRestoreData(
     bookSaved: Awaited<ReturnType<typeof tabStore.getBookViewState>>,

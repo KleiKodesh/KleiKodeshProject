@@ -13,6 +13,7 @@ import { ServiceUnavailableError, isPersistentReason } from './serviceAvailabili
 import { showToast } from '@/composables/useToast'
 import { hostDiagLog } from './hostDiagLog'
 import { t } from '@/i18n'
+import { logged } from '@/utils/errorLog'
 
 declare global {
   interface Window {
@@ -499,7 +500,7 @@ export async function restoreHbPdf(
  */
 export function disposeLocalFileHost(filePath: string): void {
   if (!hasHostBridge || !filePath) return
-  action('disposeLocalFileHost', { filePath }).catch(() => {})
+  action('disposeLocalFileHost', { filePath }).catch(logged('bridge: action'))
 }
 
 /**
@@ -512,7 +513,7 @@ export function disposeLocalFileHost(filePath: string): void {
  */
 export function reportSiteFrameFocus(focused: boolean): void {
   if (typeof window.__webviewAction !== 'function') return
-  void action('siteFrameFocus', { focused }).catch(() => {})
+  void action('siteFrameFocus', { focused }).catch(logged('bridge: action'))
 }
 
 /**
@@ -555,8 +556,8 @@ export async function resetHostApp(): Promise<void> {
     // and the whole kitvei-hakodesh.* localStorage namespace before calling this. A raw
     // localStorage.clear() used to sit here, which both duplicated that work and reached
     // outside the app's namespace.
-    await serviceCall('ftsResetIndex').catch(() => {})
-    await serviceCall('resetDocumentLocatorIndex').catch(() => {})
+    await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
+    await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
     // Forget the saved database path, exactly as the hosted 'resetSettings' step below does
     // by deleting the whole settings subtree. Without this, dev kept the registry value and
     // the resolver's first step (saved choice, file still present) short-circuited before it
@@ -573,7 +574,7 @@ export async function resetHostApp(): Promise<void> {
     // behind depending on the mode. This is the only one dev can observe and act on; the rest
     // of the subtree (window geometry, title-bar colours) is hosted-only and meaningless here,
     // and HebrewBooks/CsvLastUpdated has no dev-reachable clear — it only re-downloads a CSV.
-    await clearHbLocalFolder().catch(() => {})
+    await clearHbLocalFolder().catch(logged('bridge: clearHbLocalFolder'))
     window.location.reload()
     return
   }
@@ -672,7 +673,7 @@ export type CatalogTocIndexStatus = {
 
 /** Catalog TOC index status. Polled only while a build is known to run. */
 export function catalogTocIndexStatus(): Promise<CatalogTocIndexStatus | null> {
-  return serviceCall<CatalogTocIndexStatus>('catalogTocStatus').catch(() => null)
+  return serviceCall<CatalogTocIndexStatus>('catalogTocStatus').catch(logged('bridge: catalogTocIndexStatus', null))
 }
 
 /**
@@ -767,7 +768,7 @@ export async function catalogTitleSearch(query: string): Promise<CatalogTitleSea
  * cannot catch: an index corrupted in place.
  */
 export async function resetCatalogTocIndex(): Promise<void> {
-  await serviceCall('catalogTocResetIndex').catch(() => {})
+  await serviceCall('catalogTocResetIndex').catch(logged('bridge: serviceCall'))
 }
 
 /**
@@ -778,7 +779,7 @@ export async function resetCatalogTocIndex(): Promise<void> {
  * localFileIndexStatus() reports that a build is in progress.
  */
 export async function resetDocumentLocatorIndex(): Promise<void> {
-  await serviceCall('resetDocumentLocatorIndex').catch(() => {})
+  await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
 }
 
 /**
@@ -808,7 +809,7 @@ export async function setExcludedFolders(folders: string[]): Promise<string[]> {
  * Wipe the FTS index so the service rebuilds it from the seforim DB.
  */
 export async function resetSearchIndex(): Promise<void> {
-  await serviceCall('ftsResetIndex').catch(() => {})
+  await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
 }
 
 /**
@@ -836,7 +837,7 @@ export async function getDiagnostics(): Promise<Record<string, string> | null> {
  */
 export async function toggleFullscreen(): Promise<void> {
   if (!hasHostBridge) return
-  await action('toggleFullscreen').catch(() => {})
+  await action('toggleFullscreen').catch(logged('bridge: action'))
 }
 
 /**
@@ -982,7 +983,7 @@ export async function cancelWordExport(requestId: string): Promise<boolean> {
 export async function pasteIntoWord(requestId?: string): Promise<{ ok?: boolean; error?: string; cancelled?: boolean }> {
   const result = await runPasteIntoWord(requestId)
   // Reported HERE rather than at the call sites: all five of them fire this as
-  // `pasteIntoWord().catch(() => {})` from inside a copy event, where there is no
+  // `pasteIntoWord().catch(logged('bridge: pasteIntoWord'))` from inside a copy event, where there is no
   // sensible place to await an answer. Surfacing the failure centrally is what turns
   // "the button does nothing" into a message naming the reason — the C# side now
   // returns one instead of swallowing it into a Release-mode no-op.
@@ -1053,7 +1054,7 @@ export function setTheme(
     ...(chromeColor ? { chromeColor } : {}),
     ...(accentColor ? { accentColor } : {}),
     ...(borderColor ? { borderColor } : {}),
-  }).catch(() => {})
+  }).catch(logged('bridge: setTheme'))
 }
 
 // ── Native chrome tabs mirror ────────────────────────────────────────────────
@@ -1082,7 +1083,7 @@ export interface TabsSnapshot {
  */
 export function notifyTabsChanged(snapshot: TabsSnapshot): void {
   if (typeof window.__webviewAction !== 'function') return
-  action('tabsChanged', { ...snapshot }).catch(() => {})
+  action('tabsChanged', { ...snapshot }).catch(logged('bridge: action'))
 }
 
 /**
@@ -1101,7 +1102,7 @@ export function notifyTabsChanged(snapshot: TabsSnapshot): void {
  */
 export function toggleChromeTabList(quickSwitchStep = 0): void {
   if (typeof window.__webviewAction !== 'function') return
-  action('toggleChromeTabList', { quickSwitchStep }).catch(() => {})
+  action('toggleChromeTabList', { quickSwitchStep }).catch(logged('bridge: action'))
 }
 
 /**
@@ -1112,7 +1113,7 @@ export function toggleChromeTabList(quickSwitchStep = 0): void {
  */
 export function notifyTabIcons(icons: { key: string; png: string }[]): void {
   if (typeof window.__webviewAction !== 'function') return
-  action('tabIcons', { icons }).catch(() => {})
+  action('tabIcons', { icons }).catch(logged('bridge: action'))
 }
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
@@ -1235,7 +1236,7 @@ export function cancelHbDownload(bookId: string): void {
  */
 export function cancelLocalFileConversion(sourcePath: string): void {
   if (!sourcePath) return
-  void desktopOp('cancelLocalFileConversion', { filePath: sourcePath }).catch(() => {})
+  void desktopOp('cancelLocalFileConversion', { filePath: sourcePath }).catch(logged('bridge: desktopOp'))
 }
 
 /**

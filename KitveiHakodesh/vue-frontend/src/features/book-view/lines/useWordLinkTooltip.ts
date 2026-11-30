@@ -39,6 +39,7 @@ import {
   WORD_LINK_SELECTOR,
   type WordLinkTarget,
 } from './wordLinkAnchors'
+import { logged } from '@/utils/errorLog'
 
 export interface WordLinkTooltipData {
   /** Unique per hover — used as component key so a new target remounts/re-measures. */
@@ -181,10 +182,10 @@ export function useWordLinkTooltip(
           if (!target) return
           // The hover already asked for this line's preview (held in recentPreviews), and
           // it carries the book's title: the new tab's name.
-          const bookTitle = (await previewFor(target.lineId).catch(() => null))?.bookTitle ?? ''
+          const bookTitle = (await previewFor(target.lineId).catch(logged('useWordLinkTooltip: previewFor', null)))?.bookTitle ?? ''
           opts.onNavigate(target, bookTitle)
         })
-        .catch(() => {})
+        .catch(logged('useWordLinkTooltip: preview'))
     },
   })
   return { wordLinkTooltip: linkPreview, closeWordLinkTooltip: closeLinkPreview, keepOpen, releaseOpen, beginSelection }
@@ -304,7 +305,7 @@ export function useLinkPreviewTooltip(scrollerEl: Ref<HTMLElement | null>, sourc
   const linkKey = source.linkKey
 
   async function show(el: Element, token: number) {
-    const content = await source.preview(el, () => token === hoverToken).catch(() => null)
+    const content = await source.preview(el, () => token === hoverToken).catch(logged('useWordLinkTooltip: source.preview', null))
     if (!content || token !== hoverToken) return
     wordLinkTooltip.value = { ...content, id: token, anchorRect: el.getBoundingClientRect() }
   }

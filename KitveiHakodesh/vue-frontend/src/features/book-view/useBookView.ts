@@ -58,6 +58,7 @@ import type { Note } from './lines/useBookViewNotes'
 import { createWordLinkTreatments } from './lines/useWordLinkAnchors'
 import { injectBookWordLinkTargets } from './lines/bookWordLinkTargets'
 import type { LineNote, TocEntry, WordLinkAnchor } from '@/webview-host/queries.types'
+import { logged } from '@/utils/errorLog'
 export type { SearchMode } from './bookViewTypes'
 
 // Component instance types — used only for ref typing
@@ -310,7 +311,7 @@ export function useBookView(
     const target = current + delta
     if (target < 0 || target >= lines.value.length) return
     if ((lines.value.at(target)?.id ?? 0) <= 0) {
-      await ensureLineIds(target, target + 1).catch(() => {})
+      await ensureLineIds(target, target + 1).catch(logged('useBookView: ensureLineIds'))
     }
     const lineId = lines.value.at(target)?.id ?? 0
     if (lineId <= 0) return

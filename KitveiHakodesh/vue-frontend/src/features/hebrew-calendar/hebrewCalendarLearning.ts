@@ -26,6 +26,7 @@ import {
   perekYomi,
   DirshuAmudYomiEvent,
 } from '@hebcal/learning'
+import { logError } from '@/utils/errorLog'
 
 // ── Hebrew tractate names ─────────────────────────────────────────────────────
 
@@ -169,41 +170,41 @@ export function getDailyLearning(hd: HDate): DailyLearning {
 
   try {
     dafYomi = clean(new DafYomi(hd).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     const myIdx = new MishnaYomiIndex()
     mishnaYomi = formatMishnaYomi(myIdx.lookup(hd) as Array<{ k: string; v: string }>)
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     const nyIdx = new NachYomiIndex()
     nachYomi = clean(new NachYomiEvent(hd, nyIdx.lookup(hd)).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     const reading = yerushalmiYomi(hd, vilna)
     if (reading) yerushalmiVilna = clean(new YerushalmiYomiEvent(hd, reading).renderBrief('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     rambam1 = clean(new DailyRambamEvent(hd, dailyRambam1(hd)).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     rambam3 = numsToGem(new DailyRambam3Event(hd, dailyRambam3(hd)).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     const r = kitzurShulchanAruch(hd)
     if (r) kitzurShulchanAruchVal = clean(new KitzurShulchanAruchEvent(hd, r).renderBrief('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     chofetzChaimVal = numsToGem(new ChofetzChaimEvent(hd, chofetzChaim(hd)).renderBrief('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     psalms = numsToGem(new PsalmsEvent(hd, dailyPsalms(hd)).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     perekYomiVal = clean(new PerekYomiEvent(hd, perekYomi(hd)).render('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
   try {
     dirshuAmudYomi = clean(new DirshuAmudYomiEvent(hd).renderBrief('he'))
-  } catch {}
+  } catch (err) { logError('hebrewCalendarLearning: getDailyLearning', err) }
 
   return {
     dafYomi,

@@ -47,6 +47,7 @@ import { useBookViewScrollbarTocTooltip } from '../lines/useBookViewScrollbarToc
 import { useBookViewAbbrevTooltip } from '../lines/useBookViewAbbrevTooltip'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { teamimFontStyle } from '@/utils/teamimFont'
+import { logged } from '@/utils/errorLog'
 
 const props = defineProps<{
   /**
@@ -277,7 +278,7 @@ const { isSelectAll, selectAllInContainer } = useScopedKeys(scrollerEl, {
   // Ctrl+C is intercepted so it takes the same path as the menu's copy: the export
   // warm-up has to be awaited before the clipboard event fires (see prepareAndCopy).
   onCtrlC: () => onCommentaryCopy(),
-  onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(() => {}), hostWindow.document),
+  onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(logged('CommentaryView: pasteIntoWord')), hostWindow.document),
   onCtrlShiftC: () => onCommentarySearchInRepository(),
 })
 
@@ -513,7 +514,7 @@ async function openList() {
     return row
   }
   const fetchAround = (row: CommentaryRow) =>
-    props.ensureLineContents(lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)).catch(() => {})
+    props.ensureLineContents(lineIdsIn(row.index - SWAP_ROWS_ABOVE, row.index + SWAP_ROWS_BELOW, items)).catch(logged('CommentaryView: lineIdsIn'))
   let start = decideStart()
   await fetchAround(start)
   if (token !== openToken) return

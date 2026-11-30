@@ -1,4 +1,5 @@
 import { toRaw } from 'vue'
+import { logError } from '@/utils/errorLog'
 /**
  * Storage driver. Moves bytes in and out of localStorage and IndexedDB.
  *
@@ -88,7 +89,7 @@ function setItemOrReclaim(fullKey: string, raw: string): void {
     if (isQuotaError(err) && !_reclaiming) {
       _reclaiming = true
       for (const reclaim of _reclaimers) {
-        try { reclaim() } catch { /* a failing reclaimer must not stop the others */ }
+        try { reclaim() } catch (err) { logError('persistence: setItemOrReclaim', err) /* a failing reclaimer must not stop the others */ }
       }
       _reclaiming = false
       try {
@@ -111,7 +112,7 @@ export function lsSet<T>(key: string, value: T): void {
 }
 
 export function lsDelete(key: string): void {
-  try { localStorage.removeItem(LS_PREFIX + key) } catch {}
+  try { localStorage.removeItem(LS_PREFIX + key) } catch (err) { logError('persistence: lsDelete', err) }
 }
 
 /** Every key in this app's namespace, unprefixed. Callers filter; the driver does not. */
@@ -144,7 +145,7 @@ export function lsSetRaw(key: string, value: string): void {
 }
 
 export function lsDeleteRaw(key: string): void {
-  try { localStorage.removeItem(key) } catch {}
+  try { localStorage.removeItem(key) } catch (err) { logError('persistence: lsDeleteRaw', err) }
 }
 
 // ── DB handles ────────────────────────────────────────────────────────────────
@@ -186,7 +187,7 @@ function openDb(name: string): Promise<IDBDatabase> {
     req.onsuccess = () => {
       if ((openEpoch[name] ?? 0) !== epoch) {
         // Dropped while we were opening — close rather than publish.
-        try { req.result.close() } catch { /* already closing */ }
+        try { req.result.close() } catch (err) { logError('persistence: openDb', err) /* already closing */ }
         reject(new Error(`database ${name} was dropped while opening`))
         return
       }

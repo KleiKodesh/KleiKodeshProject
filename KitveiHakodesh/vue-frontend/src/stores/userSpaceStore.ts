@@ -11,6 +11,7 @@ import { ref } from 'vue'
 import { dbGet, dbSet } from '@/utils/persistence'
 import { folderDisplayName } from '@/utils/filePath'
 import { checkUserSpaceFolder, claimDefaultUserSpaceFolders, userSpaceRootTitles, type UserSpaceFolderReason } from '@/webview-host/bridge'
+import { logged } from '@/utils/errorLog'
 
 export type UserSpaceRoot = { kind: 'computer'; path: string; title: string }
 
@@ -48,8 +49,8 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     loading ??= Promise.all([
       dbGet<UserSpaceRoot[]>(USER_SPACE_DB, ROOTS_KEY),
       // Separate fallbacks: an unreadable memory of the defaults must not blank the roots (the next add would overwrite them).
-      dbGet<string[]>(USER_SPACE_DB, DEFAULTS_ADDED_KEY).catch(() => null),
-      dbGet<string[]>(USER_SPACE_DB, DEFAULTS_REMOVED_KEY).catch(() => null),
+      dbGet<string[]>(USER_SPACE_DB, DEFAULTS_ADDED_KEY).catch(logged('userSpaceStore: ensureLoaded', null)),
+      dbGet<string[]>(USER_SPACE_DB, DEFAULTS_REMOVED_KEY).catch(logged('userSpaceStore: ensureLoaded', null)),
     ])
       .then(([stored, added, removed]) => {
         // Catalog roots of the old separate page are left out: the catalog page shows the whole catalog.
@@ -93,13 +94,13 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
   }
 
   function persist() {
-    dbSet(USER_SPACE_DB, ROOTS_KEY, roots.value.map((r) => ({ ...r }))).catch(() => {})
+    dbSet(USER_SPACE_DB, ROOTS_KEY, roots.value.map((r) => ({ ...r }))).catch(logged('userSpaceStore: roots.value.map'))
   }
 
   function forgetRemoval(path: string) {
     if (!removedFolders.includes(path)) return
     removedFolders = removedFolders.filter((p) => p !== path)
-    dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(() => {})
+    dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(logged('userSpaceStore: dbSet'))
   }
 
   /** Adds a root at the end. False when it is already there. */
@@ -157,7 +158,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
       if (!defaultsAdded.includes(key)) defaultsAdded = [...defaultsAdded, key]
       changed = true
     }
-    if (changed) dbSet(USER_SPACE_DB, DEFAULTS_ADDED_KEY, [...defaultsAdded]).catch(() => {})
+    if (changed) dbSet(USER_SPACE_DB, DEFAULTS_ADDED_KEY, [...defaultsAdded]).catch(logged('userSpaceStore: dbSet'))
     return rejected
   }
 
@@ -165,7 +166,7 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     const gone = roots.value.find((r) => userSpaceRootKey(r) === key)
     if (gone && !removedFolders.includes(gone.path.toLowerCase())) {
       removedFolders = [...removedFolders, gone.path.toLowerCase()]
-      dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(() => {})
+      dbSet(USER_SPACE_DB, DEFAULTS_REMOVED_KEY, [...removedFolders]).catch(logged('userSpaceStore: dbSet'))
     }
     roots.value = roots.value.filter((r) => userSpaceRootKey(r) !== key)
     persist()

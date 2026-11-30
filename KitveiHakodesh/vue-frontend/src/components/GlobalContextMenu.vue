@@ -25,6 +25,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { wrapRtlHtml, htmlToPlainText } from '@/composables/useLineCopy'
 import { useI18n } from 'vue-i18n'
+import { logged } from '@/utils/errorLog'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -60,7 +61,7 @@ function onPasteIntoWord(): void {
   // clean-text listener below rewrites the payload, the clipboard is committed by
   // the time onCopy returns. Only then ask C# to open Word and paste, so Word can
   // never paste a stale clipboard.
-  if (onCopy()) pasteIntoWord().catch(() => {})
+  if (onCopy()) pasteIntoWord().catch(logged('GlobalContextMenu: pasteIntoWord'))
 }
 
 const items = computed<ContextMenuItem[]>(() => [

@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
+import { logged } from '@/utils/errorLog'
 
 interface OwnLibraryInfo {
   path: string
@@ -21,7 +22,7 @@ function ask(sizeBytes: number): Promise<boolean> {
       sizeBytes,
       answer: (freeIt) => {
         ownLibraryOffer.value = null
-        if (!freeIt) void serviceCall('declineOwnSeforimLibraryDeletion', {}).catch(() => {})
+        if (!freeIt) void serviceCall('declineOwnSeforimLibraryDeletion', {}).catch(logged('ownLibraryOffer: serviceCall'))
         resolve(freeIt)
       },
     }

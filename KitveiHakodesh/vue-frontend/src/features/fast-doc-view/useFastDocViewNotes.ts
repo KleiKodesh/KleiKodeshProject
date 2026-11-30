@@ -2,6 +2,7 @@ import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { isFastDocViewSourceChangedError, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import type { FastDocViewPlacedNote } from './useFastDocViewDocument'
+import { logged } from '@/utils/errorLog'
 
 /** Notes kept near the notes pane's window (each a note's HTML). Several windows; never all notes. */
 export const FAST_DOC_VIEW_NOTE_CACHE_CAPACITY = 300
@@ -242,7 +243,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     await whenBlockNotesKnown(blockIndex)
     const [first, end] = notesOfBlock(blockIndex)
     if (first >= end) return null
-    await ensureNotes(first, end).catch(() => {})
+    await ensureNotes(first, end).catch(logged('useFastDocViewNotes: ensureNotes'))
     for (let index = first; index < end; index++) {
       const note = cache.get(index)
       if (note && matches(note)) return index

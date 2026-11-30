@@ -9,6 +9,7 @@ import {
   type TabStateRecords,
 } from '@/stores/tabStatePersistence'
 import { capturePositionsForTab } from './persistenceFlush'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Moving a tab between desktop-app windows (a tab dragged onto another window's strip,
@@ -52,7 +53,7 @@ export async function packTab(tabId: string): Promise<MovedTab> {
   if (!entry) throw new Error('no such tab')
   const [records, searchCacheKey] = await Promise.all([
     readAllStateForTab(tabId),
-    useSearchCacheStore().pinnedKey(searchCachePinOwner(tabId)).catch(() => null),
+    useSearchCacheStore().pinnedKey(searchCachePinOwner(tabId)).catch(logged('tabMove: searchCachePinOwner', null)),
   ])
   // A JSON round trip: no reactive proxies or live handles may leave the page.
   return JSON.parse(JSON.stringify({ format: 1, entry, records, searchCacheKey })) as MovedTab
@@ -71,7 +72,7 @@ export async function unpackTab(moved: MovedTab, position: number): Promise<stri
     writes = writeAllStateForTab(newTabId, moved.records ?? { tabState: null, bookStates: [] })
   })
   const pin = moved.searchCacheKey
-    ? useSearchCacheStore().pin(searchCachePinOwner(tab.id), moved.searchCacheKey).catch(() => undefined)
+    ? useSearchCacheStore().pin(searchCachePinOwner(tab.id), moved.searchCacheKey).catch(logged('tabMove: searchCachePinOwner'))
     : Promise.resolve()
   // A local file reopens through the same path a restart takes (a HebrewBooks book is
   // found in its cache or downloaded again). Nothing to do when restoreLocalFileTabsLazily

@@ -48,6 +48,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppNavigation } from '@/composables/useAppNavigation'
 import { asWebAddress, displayHost, loadWebsites, matchWebsites, websiteForUrl, websiteName, type Website } from '@/features/websites/websitesList'
 import { addressBarPath, locationPath, fileFromAddress, parseBookAddress, isDiskPath, looksLikeFile, normalizePastedPath, resolveCatalogPath } from './addressBarPath'
+import { logged } from '@/utils/errorLog'
 
 const hostWindow = useHostWindow()
 
@@ -461,7 +462,7 @@ function onSelectHebrewBook(book: HebrewBook, openInNewTab = false) {
     tabId,
     settingsStore.hebrewBooksLocalFolder || undefined,
     navigator.onLine,
-  ).catch(() => {})
+  ).catch(logged('AddressBar: onSelectHebrewBook'))
   close()
 }
 

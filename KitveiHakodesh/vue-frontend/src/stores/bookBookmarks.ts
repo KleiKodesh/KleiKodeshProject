@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { applyUserBookmarkEdits, getUserBookmarks, type UserBookmarkRow } from '@/webview-host/userSettingsDb'
+import { logError, logged } from '@/utils/errorLog'
 
 /**
  * The app's bookmarks — the places a reader marked in a book, like
@@ -15,7 +16,7 @@ import { applyUserBookmarkEdits, getUserBookmarks, type UserBookmarkRow } from '
  */
 
 // The old IndexedDB home of bookmarks; started fresh, so it is just removed.
-try { globalThis.indexedDB?.deleteDatabase('app-bookmarks') } catch { /* no IndexedDB */ }
+try { globalThis.indexedDB?.deleteDatabase('app-bookmarks') } catch (err) { logError('bookBookmarks', err) /* no IndexedDB */ }
 
 export interface BookBookmark {
   /** Unique within the book; the creation time, so it also orders bookmarks made on the same line. */
@@ -118,7 +119,7 @@ export function updateBookBookmarks(
   change: (bookmarks: BookBookmark[]) => BookBookmark[],
 ): Promise<BookBookmark[]> {
   const previous = pendingUpdates.get(bookId) ?? Promise.resolve()
-  const next = previous.catch(() => {}).then(async () => {
+  const next = previous.catch(logged('bookBookmarks: updateBookBookmarks')).then(async () => {
     const stored = await readStored(bookId)
     const before = new Map(stored.map((b) => [b.id, { ...b }]))
     const sorted = sortBookmarks(change(stored))
@@ -145,6 +146,6 @@ export function updateBookBookmarks(
   pendingUpdates.set(bookId, next)
   void next.finally(() => {
     if (pendingUpdates.get(bookId) === next) pendingUpdates.delete(bookId)
-  }).catch(() => {})
+  }).catch(logged('bookBookmarks: for'))
   return next
 }

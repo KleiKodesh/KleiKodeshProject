@@ -59,6 +59,7 @@ import BookViewPublisherBanner from '../BookViewPublisherBanner.vue'
 import { exportToWord, pasteIntoWord } from '@/webview-host/bridge'
 import { showToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
+import { logError, logged } from '@/utils/errorLog'
 
 const hostWindow = useHostWindow()
 
@@ -249,7 +250,7 @@ const { isSelectAll, selectAllInContainer } = useScopedKeys(scrollerEl, {
   // Ctrl+C is intercepted so it takes the same path as the menu's copy: the export
   // warm-up has to be awaited before the clipboard event fires (see prepareAndCopy).
   onCtrlC: () => onCopy(),
-  onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(() => {})),
+  onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(logged('BookViewLinesContent: pasteIntoWord'))),
   onCtrlShiftC: () => onSearchInRepository(),
 })
 
@@ -271,7 +272,7 @@ const {
 watch(
   () => selectedRowIndexRange(),
   (range) => {
-    if (range) void props.ensureLines(range.firstRowIndex, range.lastRowIndex + 1).catch(() => {})
+    if (range) void props.ensureLines(range.firstRowIndex, range.lastRowIndex + 1).catch(logged('BookViewLinesContent: props.ensureLines'))
   },
 )
 
@@ -778,12 +779,12 @@ const PASTE_INTO_WORD_MAX_HTML_CHARS = 6_000_000
 async function pasteAllIntoWord(requestId?: string, isCancelled: () => boolean = () => false): Promise<{ failedHtml?: string }> {
   // The whole book is exported, and lines are kept only near the reader: read it now.
   let rows: LineItem[] = []
-  try { rows = await wholeBookReady() } catch { /* export what is loaded */ }
+  try { rows = await wholeBookReady() } catch (err) { logError('BookViewLinesContent: pasteAllIntoWord', err) /* export what is loaded */ }
   // Cancelled while the book loaded: nothing reached Word yet, so nothing is sent.
   if (isCancelled()) return {}
   selectAllInContainer()
   if (settingsStore.copyWithNotes) {
-    try { await prepareForLines(rows.map((l) => l.id)) } catch { /* export degrades; proceed */ }
+    try { await prepareForLines(rows.map((l) => l.id)) } catch (err) { logError('BookViewLinesContent: pasteAllIntoWord', err) /* export degrades; proceed */ }
   }
   if (isCancelled()) {
     hostWindow.getSelection()?.removeAllRanges()

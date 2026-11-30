@@ -10,6 +10,7 @@ import {
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
+import { logged } from '@/utils/errorLog'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 400
@@ -120,7 +121,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const openId = pendingOpenId
     if (!openId) return
     pendingOpenId = null
-    void api.cancelOpen?.(openId).catch(() => {})
+    void api.cancelOpen?.(openId).catch(logged('useFastDocViewDocument: cancelPendingOpen'))
   }
 
   async function open(path: string, openOptions: { reachIndex?: number } = {}, isRetry = false): Promise<void> {
@@ -136,7 +137,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     try {
       const opened = await openInService(path)
       if (generation !== openGeneration) {
-        void api.close(opened.documentId).catch(() => {})
+        void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
         return
       }
       let summaryToShow = opened
@@ -146,7 +147,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       while (!complete && known <= reachIndex) {
         const state = await api.scan(opened.documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN)
         if (generation !== openGeneration) {
-          void api.close(opened.documentId).catch(() => {})
+          void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
           return
         }
         complete = state.isIndexComplete
@@ -260,10 +261,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         const staleDocumentId = summary.value?.documentId
         const opened = await openInService(path)
         if (generation !== openGeneration) {
-          void api.close(opened.documentId).catch(() => {})
+          void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
           return
         }
-        if (staleDocumentId) void api.close(staleDocumentId).catch(() => {})
+        if (staleDocumentId) void api.close(staleDocumentId).catch(logged('useFastDocViewDocument: api.close'))
         applySummary(opened)
         contentVersion.value++
         void loadOutline(opened.documentId, generation)
@@ -457,7 +458,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     isIndexComplete.value = true
     indexBuildFailed.value = false
     cache.clear()
-    if (documentId) await api.close(documentId).catch(() => {})
+    if (documentId) await api.close(documentId).catch(logged('useFastDocViewDocument: api.close'))
   }
 
   onScopeDispose(() => {

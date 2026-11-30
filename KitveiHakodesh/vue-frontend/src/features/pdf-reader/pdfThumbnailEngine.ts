@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import type { EventBus, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Page thumbnails for one open document, shared by everything that shows them (the viewer's
@@ -171,7 +172,7 @@ export class PdfThumbnailEngine {
       let resolve!: (image: ThumbnailImage) => void
       let reject!: (reason: unknown) => void
       const promise = new Promise<ThumbnailImage>((res, rej) => { resolve = res; reject = rej })
-      promise.catch(() => {})
+      promise.catch(logged('pdfThumbnailEngine: if'))
       job = { pageIndex, rotation, width, wanters: 0, showing: 0, running: false, task: null, promise, resolve, reject, resume: null, taken: false, done: false }
       this.jobs.set(key, job)
       this.queue.push(job)
@@ -187,7 +188,7 @@ export class PdfThumbnailEngine {
       if (held) held.holders++
       return image
     })
-    promise.catch(() => {})
+    promise.catch(logged('pdfThumbnailEngine: if'))
     this.pump()
     return {
       image: null,

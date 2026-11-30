@@ -8,6 +8,7 @@ import { serviceCall } from '@/webview-host/serviceClient'
 import { pickFolder } from '@/webview-host/bridge'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
+import { logged } from '@/utils/errorLog'
 
 interface LogResult { marks: Array<{ cycle: string; times: number; reviews: number[] }>; path: string; error?: string | null }
 
@@ -77,7 +78,7 @@ export function useDailyLearningLog(days: Ref<string[]>) {
   async function chooseFolder(): Promise<boolean> {
     const folder = await pickFolder(t('home.learningLog.pickFolder'))
     if (!folder) return false
-    const r = await serviceCall<LogResult>('dailyLearningMoveTo', { value: folder }).catch(() => null)
+    const r = await serviceCall<LogResult>('dailyLearningMoveTo', { value: folder }).catch(logged('dailyLearningLog: chooseFolder', null))
     if (!r) { showToast(t('home.learningLog.failed'), { variant: 'error' }); return false }
     path.value = r.path
     if (r.error) { showError(r.error); return false }

@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { logError } from '@/utils/errorLog'
 
 export interface HomeDateInfo {
   hebrewDate: string
@@ -40,7 +41,7 @@ export async function loadDateInfo(reference: Date = new Date()): Promise<void> 
   let dafYomi: string | null = null
   try {
     dafYomi = new DafYomi(hd).render('he').replace(/[׳״]/g, '')
-  } catch {}
+  } catch (err) { logError('homeDateInfo: loadDateInfo', err) }
 
   dateInfo.value = { hebrewDate: `${day} ${monthName} ${year}`, dafYomi }
 }

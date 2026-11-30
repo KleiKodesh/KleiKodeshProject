@@ -3,6 +3,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { AnnotationEditorParamsType, CSSConstants, PDFDateString, SignatureExtractor, applyOpacity, findContrastColor } from 'pdfjs-dist'
 import type { EventBus } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { t } from '@/i18n'
+import { logError } from '@/utils/errorLog'
 
 /**
  * Our Vue side of PDF.js's SignatureManager and CommentManager: the objects PDF.js's
@@ -69,7 +70,7 @@ export function createPdfEditManagers(eventBus: EventBus) {
           const lines: SignatureLines = { curves: d.outlines.map((points: number[]) => ({ points })), areContours: d.areContours, thickness: d.thickness, width: d.width, height: d.height }
           const preview = signaturePreview(lines)
           if (preview) out.push({ uuid: s.uuid, description: s.description, lines, ...preview })
-        } catch { /* a damaged entry is skipped */ }
+        } catch (err) { logError('pdfEditManagers: loadSignatures', err) /* a damaged entry is skipped */ }
       }
       saved.value = out
     })()

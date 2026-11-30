@@ -6,6 +6,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePdfOcrStore } from '@/stores/pdfOcrStore'
 import { joinOcrWorkerPool, ocrWorker, ocrWorkerUsed } from './ocrWorkerPool'
 import type { OcrScript, OcrSelectionResult } from './pdfOcrTypes'
+import { logged } from '@/utils/errorLog'
 
 /** Output resolution for the re-rendered area: 300 DPI (PDF units are 1/72 inch). */
 const OCR_RENDER_SCALE = 300 / 72
@@ -94,7 +95,7 @@ export function usePdfReaderOcr(
 
   // Warm the chosen script's worker while OCR mode is on.
   watch([isActive, () => store.script], ([active, s]) => {
-    if (active) ocrWorker(s).catch(() => {})
+    if (active) ocrWorker(s).catch(logged('usePdfReaderOcr: ocrWorker'))
   })
 
   // ── Selection rectangle ──
@@ -309,7 +310,7 @@ export function usePdfReaderOcr(
     lastArea = area
     const generation = ++runGeneration
     if (!force) {
-      const text = await extractText(area).catch(() => null)
+      const text = await extractText(area).catch(logged('usePdfReaderOcr: extractText', null))
       if (generation !== runGeneration || disposed) return
       if (text && !isGibberish(text)) {
         result.value = { text, isOcr: false, forced: false }

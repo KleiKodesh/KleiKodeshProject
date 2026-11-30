@@ -2,6 +2,7 @@ import { shallowRef, watch, type Ref } from 'vue'
 import { PDFDateString, type PDFDocumentProxy } from 'pdfjs-dist'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfNotes } from './usePdfNotes'
+import { logged } from '@/utils/errorLog'
 
 /** One comment in the side panel: an annotation with text, from the file or made in this session. */
 export interface PdfComment {
@@ -133,7 +134,7 @@ export function usePdfComments(pdf: PdfScroller, active: Ref<boolean>, notes: Pi
     const gen = ++generation
     if (fileDoc !== doc || !fileRead) {
       fileDoc = doc
-      fileRead = readFile(doc).catch(() => [])
+      fileRead = readFile(doc).catch(logged('usePdfComments: readFile', []))
       void notes.loadAll()
     }
     loading.value = true

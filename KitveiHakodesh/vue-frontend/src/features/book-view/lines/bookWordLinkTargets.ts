@@ -11,6 +11,7 @@
 import { getCurrentInstance, inject, onScopeDispose, provide, type InjectionKey } from 'vue'
 import { getWordLinkTargetsForBook } from '@/webview-host/seforimApi'
 import type { WordLinkTargetRow } from '@/webview-host/queries.types'
+import { logged } from '@/utils/errorLog'
 
 type Targets = WordLinkTargetRow[] | null
 
@@ -24,7 +25,7 @@ const liveViews = new Set<Map<number, Promise<Targets>>>()
 
 function ask(bookId: number): Promise<Targets> {
   // A transport error answers like a null result: "could not ask".
-  return getWordLinkTargetsForBook(bookId).catch(() => null)
+  return getWordLinkTargetsForBook(bookId).catch(logged('bookWordLinkTargets: getWordLinkTargetsForBook', null))
 }
 
 /** One per book view (BookViewPage): its children share it through inject. */

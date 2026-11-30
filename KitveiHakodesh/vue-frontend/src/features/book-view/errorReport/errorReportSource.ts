@@ -17,6 +17,7 @@
 import { getBookSourceName, getLibraryDbVersion, getLineRefAndContent } from '@/webview-host/seforimApi'
 import { htmlToText } from '@/utils/htmlText'
 import { reportReachesOtzaria } from './errorReportRouting'
+import { logged } from '@/utils/errorLog'
 
 /** What Otzaria sends when the library build cannot be identified. */
 export const UNKNOWN_LIBRARY_VERSION = 'unknown'
@@ -79,10 +80,10 @@ export interface ResolveSourceInput {
  * database hiccup must not cost the user the text they just typed.
  */
 export async function resolveErrorReportSource(input: ResolveSourceInput): Promise<ErrorReportSource> {
-  const libraryVersion = (await getLibraryDbVersion().catch(() => undefined)) ?? UNKNOWN_LIBRARY_VERSION
+  const libraryVersion = (await getLibraryDbVersion().catch(logged('errorReportSource: getLibraryDbVersion'))) ?? UNKNOWN_LIBRARY_VERSION
   const rawSourceName = input.bookId == null
     ? undefined
-    : await getBookSourceName(input.bookId).catch(() => undefined)
+    : await getBookSourceName(input.bookId).catch(logged('errorReportSource: getBookSourceName'))
   // The prefix is KEPT, deliberately. Stripping it turns "Personal::Dicta notes" into
   // "Dicta notes", which the recipient map matches on `dicta` and mails to a corpus
   // maintainer — someone else's private book forwarded to a third party. Left intact,
@@ -108,7 +109,7 @@ export async function resolveErrorReportSource(input: ResolveSourceInput): Promi
   if (input.bookId == null || input.lineIndex < 0) return base
   if (input.activeVersionId != null && input.activeVersionId > 0) return base
 
-  const stored = await getLineRefAndContent(input.bookId, input.lineIndex).catch(() => undefined)
+  const stored = await getLineRefAndContent(input.bookId, input.lineIndex).catch(logged('errorReportSource: getLineRefAndContent'))
   if (!stored || !isSameLine(stored.content ?? '', input.displayedLine)) return base
 
   return {

@@ -26,9 +26,15 @@ import { checkAndExecPendingDbSwitchCleanup } from './webview-host/dbSwitchClean
 import { installBrowserPersistenceFlush, installHostPersistenceFlush } from './webview-host/persistenceFlush'
 import { whenStartupContentDrawn } from './webview-host/serviceIdle'
 import { installTabMoveHost, markLocalFileRestoreReady } from './webview-host/tabMove'
-import { onNextHostFrame } from './composables/detachedWindow/hostWindow'
+import { onDetachedWindowOpened, onNextHostFrame } from './composables/detachedWindow/hostWindow'
 import { hostDiagLog } from './webview-host/hostDiagLog'
 import { registerFileStreamWorker } from './webview-host/fileStreamWorker'
+import { installErrorConsole, installVueErrorConsole } from './utils/errorLog'
+
+// First thing: every error reaches the console with full details - this window's and every
+// app window opened later (uncaught errors, unhandled rejections, Vue's own errors below).
+installErrorConsole(window)
+onDetachedWindowOpened(installErrorConsole)
 
 // Synchronous localStorage check — zero cost on normal boots.
 // Only opens IDB if a reset was scheduled (rare safety net).
@@ -49,6 +55,7 @@ const pinia = createPinia()
 document.documentElement.lang = uiLanguage
 document.documentElement.dir = uiLanguage === 'en' ? 'ltr' : 'rtl'
 const app = createApp(App).use(pinia).use(i18n)
+installVueErrorConsole(app)
 // Every windowed scroller: its drawn bar follows the hidden-scrollbars mode (shown while
 // hovered), and a scroller opening deep in a slow list shows the app's loading dots.
 app.use(VueWindowedScroller, { onBarHover: revealScrollbarOnHover, openingIndicator: LoadingAnimation })

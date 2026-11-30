@@ -30,6 +30,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
 import { awaitWithinActivationWindow } from '@/utils/clipboard'
+import { logError, logged } from '@/utils/errorLog'
 
 /** The bits of a CommentaryGroup this composable needs: a title to cite, plus
  *  enough identity to look its TOC path up. */
@@ -645,7 +646,7 @@ export function useCommentaryCopy(
             )
           }
         }
-      } catch { /* the copy goes ahead with the text that arrived */ }
+      } catch (err) { logError('useCommentaryCopy: prepareAndCopy', err) /* the copy goes ahead with the text that arrived */ }
     }
     if (settingsStore.copyWithNotes && exportData) {
       // A failed warm-up costs endnotes, not the copy itself.
@@ -663,7 +664,7 @@ export function useCommentaryCopy(
           ? exportData.prepareForLines(exportData.getAllLineIds())
           : exportData.prepareForRenderedHtml(selectionHtml())
         await awaitWithinActivationWindow(prepared)
-      } catch { /* export degrades; proceed */ }
+      } catch (err) { logError('useCommentaryCopy: prepareAndCopy', err) /* export degrades; proceed */ }
     }
     triggerCopy(afterCopy, hostWindow.document)
   }
@@ -675,7 +676,7 @@ export function useCommentaryCopy(
     watch(isSelectAll, (on) => {
       if (!on) return
       // The document's text, which the model holds only for the lines shown so far.
-      void virtualizedSelection?.ensureAllContents().catch(() => {})
+      void virtualizedSelection?.ensureAllContents().catch(logged('useCommentaryCopy: virtualizedSelection?.ensureAllContents'))
       if (!settingsStore.copyWithNotes || !exportData) return
       void exportData.prepareForLines(exportData.getAllLineIds())
     })
@@ -689,7 +690,7 @@ export function useCommentaryCopy(
   // writes the formatted HTML to the clipboard — then calls pasteIntoWord() from inside
   // the copy event handler, after the clipboard write is guaranteed complete.
   function onPasteIntoWord(): void {
-    void prepareAndCopy(() => pasteIntoWord().catch(() => {}))
+    void prepareAndCopy(() => pasteIntoWord().catch(logged('useCommentaryCopy: pasteIntoWord')))
   }
 
   function onSearchInRepository(): void {

@@ -127,6 +127,7 @@ import {
   type ElokimMode,
   type OtherNameKey,
 } from '@/utils/censorDivineNames'
+import { logged } from '@/utils/errorLog'
 
 /**
  * When the app holds the screen awake (no dimming, no sleep). Each value matches a
@@ -491,7 +492,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     document.fonts.forEach((face) => {
       const name = face.family.replace(/^['"]|['"]$/g, '').toLowerCase()
-      if (wanted.has(name) && face.status === 'unloaded') void face.load().catch(() => {})
+      if (wanted.has(name) && face.status === 'unloaded') void face.load().catch(logged('settingsStore: face.load'))
     })
     // The stylesheet declaring the faces may not be applied yet this early: once more
     // when the page has loaded.
@@ -623,7 +624,7 @@ export const useSettingsStore = defineStore('settings', () => {
         .then((folder) => {
           if (folder && !hebrewBooksLocalFolder.value) hebrewBooksLocalFolder.value = folder
         })
-        .catch(() => {})
+        .catch(logged('settingsStore: if'))
     }
     loadSetting(KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, linesContentMaxWidth)
     loadSetting(KEYS.SETTINGS_LINES_LAYOUT, linesLayout)

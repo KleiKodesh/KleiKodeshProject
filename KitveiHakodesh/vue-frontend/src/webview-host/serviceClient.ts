@@ -31,6 +31,7 @@ import {
   ServiceUnavailableError,
   type ServiceUnavailableReason,
 } from './serviceAvailability'
+import { logged } from '@/utils/errorLog'
 
 // Cached endpoint of the service's HTTP host — base URL + the per-instance bearer token every
 // data request must carry (the host 401s without it) — discovered once from /khs-endpoint and
@@ -218,7 +219,7 @@ async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal
   const res = await postRpc('/rpc', encodeRequest(op, args), signal)
   if (!res.ok) {
     const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
-    console.error(`[service] ${msg}\n${await res.text().catch(() => '')}`)
+    console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)
     throw new Error(msg)
   }
   const env = mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
@@ -246,7 +247,7 @@ export async function serviceGetUrl(path: string): Promise<string | null> {
 
 /** Fire-and-forget variant (warmups etc.) — swallows every error. */
 export function serviceCallVoid(op: string, args: object = {}): void {
-  postRpc('/rpc', encodeRequest(op, args)).catch(() => {})
+  postRpc('/rpc', encodeRequest(op, args)).catch(logged('serviceClient: encodeRequest'))
 }
 
 /**
@@ -330,7 +331,7 @@ async function* hostedRelayStream<T>(
     const n = unacked
     unacked = 0
     fetch(`${HOSTED_RELAY_ENDPOINT.base}/rpc-stream-ack?id=${encodeURIComponent(streamId)}&n=${n}`, { method: 'POST' })
-      .catch(() => {})
+      .catch(logged('serviceClient: ack'))
   }
   const onAbort = () => { ended = true; notify() }
   signal?.addEventListener('abort', onAbort, { once: true })
@@ -362,7 +363,7 @@ async function* hostedRelayStream<T>(
     // service keeps streaming into nobody. A stream that ended on its own is already closed.
     if (!ended || signal?.aborted)
       fetch(`${HOSTED_RELAY_ENDPOINT.base}/rpc-stream-cancel?id=${encodeURIComponent(streamId)}`, { method: 'POST' })
-        .catch(() => {})
+        .catch(logged('serviceClient: if'))
   }
 }
 
@@ -414,6 +415,6 @@ export async function* serviceStream<T = unknown>(
       }
     }
   } finally {
-    reader.cancel().catch(() => {})
+    reader.cancel().catch(logged('serviceClient: reader.cancel'))
   }
 }

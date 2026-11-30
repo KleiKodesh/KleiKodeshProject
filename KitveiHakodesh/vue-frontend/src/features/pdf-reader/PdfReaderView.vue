@@ -67,6 +67,7 @@ import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
+import { logError } from '@/utils/errorLog'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -525,7 +526,7 @@ async function printViaFrame(): Promise<boolean> {
   let src: string | null = null
   try {
     if (address != null && new URL(address, win.location.href).origin === win.location.origin) src = address
-  } catch { /* not an address */ }
+  } catch (err) { logError('PdfReaderView: printViaFrame', err) /* not an address */ }
   if (!src) src = await streamedAddressOf(address)
   if (!src) return false
   removePrintFrame()

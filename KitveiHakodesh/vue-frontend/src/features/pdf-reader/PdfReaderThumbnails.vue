@@ -15,6 +15,7 @@ import type { PdfPageEdits } from './usePdfPageEdits'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import PdfThumbImage from './PdfThumbImage.vue'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Page thumbnails: one WindowedScroller row per page, so only the rows near the view are in
@@ -62,7 +63,7 @@ watch(
       if (doc !== props.document || rotation !== props.rotation) return
       const v = p.getViewport({ scale: 1, rotation: (p.rotate + rotation) % 360 })
       defaultAspect.value = v.width / v.height
-    }).catch(() => {})
+    }).catch(logged('PdfReaderThumbnails: docKey'))
   },
   { immediate: true },
 )

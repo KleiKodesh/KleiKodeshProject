@@ -2,6 +2,7 @@ import { nextTick } from 'vue'
 import { AnnotationEditorType, AnnotationType } from 'pdfjs-dist'
 import type { PdfScroller } from './usePdfScroller'
 import { highlightBoxes, highlightTouches, type Box } from './pdfHighlightHitTest'
+import { logError } from '@/utils/errorLog'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Obj = any
@@ -59,7 +60,7 @@ export function usePdfHighlightDelete(pdf: PdfScroller, setSilentMode: (on: bool
         if (editor.editorType !== 'highlight' || editor.deleted || editor.isEmpty?.()) continue
         if (editor.annotationElementId) withEditor.add(editor.annotationElementId)
         let data: Obj = null
-        try { data = editor.serialize() } catch { /* no geometry: its saved annotation's below */ }
+        try { data = editor.serialize() } catch (err) { logError('usePdfHighlightDelete: find', err) /* no geometry: its saved annotation's below */ }
         if (!data && editor.annotationElementId) data = annotationLayer?.getEditableAnnotation(editor.annotationElementId)?.data
         if (data && highlightTouches(highlightBoxes(data.quadPoints, data.rect), probes)) targets.editors.push(editor)
       }

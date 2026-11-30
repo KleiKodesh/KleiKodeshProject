@@ -12,6 +12,7 @@ import { specialDayRows } from './specialDayZmanim'
 import { altFastTime, fastSign, fastTime } from './fastTimes'
 import type { CalendarDay, CalendarWeek } from './calendarTypes'
 import { GREG_MONTHS } from './useMonthlyView'
+import { logError } from '@/utils/errorLog'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -244,7 +245,7 @@ export function useWeeklyView(city: { value: Place | null }) {
   watch([chosenCommunity, () => city.value?.id ?? JERUSALEM_ID], async ([chosen, placeId]) => {
     const mine = ++generation
     let groups: PrimaryGroups = {}
-    try { groups = await primaryGroupsFor(chosen, placeId) } catch { /* no preset: defaults below */ }
+    try { groups = await primaryGroupsFor(chosen, placeId) } catch (err) { logError('useWeeklyView: useWeeklyView', err) /* no preset: defaults below */ }
     if (mine === generation) primary.value = groups
   }, { immediate: true })
 

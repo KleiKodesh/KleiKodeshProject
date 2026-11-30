@@ -10,6 +10,7 @@ import { IconAdd20Regular, IconDelete20Regular, IconDismiss20Regular, IconSpeake
 import { serviceCall } from '@/webview-host/serviceClient'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
+import { logged } from '@/utils/errorLog'
 
 const props = defineProps<{ date: Date }>()
 const emit = defineEmits<{ close: [] }>()
@@ -51,7 +52,7 @@ let generation = 0
 async function load() {
   const mine = ++generation
   const day = isoDay(props.date)
-  const r = await serviceCall<RemindersResult>('remindersList', { from: day, to: day }).catch(() => null)
+  const r = await serviceCall<RemindersResult>('remindersList', { from: day, to: day }).catch(logged('DayRemindersDialog: load', null))
   if (mine !== generation) return
   reminders.value = r?.reminders ?? []
   // Nothing on this day yet: the form is open at once - adding is what the user came for.
@@ -87,14 +88,14 @@ async function save() {
   const r = await serviceCall<RemindersResult>('reminderSave', {
     id: editing.value ?? '', title: title.value.trim(), note: note.value.trim(), time: `${isoDay(props.date)}T${time.value}`,
     sound: sound.value, style: style.value, snooze: snooze.value,
-  }).catch(() => null)
+  }).catch(logged('DayRemindersDialog: save', null))
   if (!r || r.error) { failed(r?.error); return }
   editing.value = null
   void load()
 }
 
 async function remove(id: string) {
-  const r = await serviceCall<RemindersResult>('reminderDelete', { value: id }).catch(() => null)
+  const r = await serviceCall<RemindersResult>('reminderDelete', { value: id }).catch(logged('DayRemindersDialog: remove', null))
   if (!r || r.error) { failed(r?.error); return }
   if (editing.value === id) editing.value = null
   void load()

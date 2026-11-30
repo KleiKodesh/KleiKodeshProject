@@ -4,6 +4,7 @@ import { AnnotationEditorType, PDFDateString, type PDFDocumentProxy } from 'pdfj
 import { t } from '@/i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { PdfScroller } from './usePdfScroller'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Notes on the pages: small speech bubbles, saved in the PDF as standard sticky notes (Text
@@ -119,7 +120,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
     const doc = pdf.pdfDocument.value
     if (!doc) return Promise.resolve()
     return (loadingAll ??= (async () => {
-      for (let i = 0; i < doc.numPages && pdf.pdfDocument.value === doc; i++) await loadPage(i, doc).catch(() => {})
+      for (let i = 0; i < doc.numPages && pdf.pdfDocument.value === doc; i++) await loadPage(i, doc).catch(logged('usePdfNotes: loadPage'))
     })())
   }
 
@@ -161,7 +162,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
     const doc = pdf.pdfDocument.value
     renderPage(i)
     bump()
-    if (doc && !loadedPages.has(i)) void loadPage(i, doc).catch(() => {})
+    if (doc && !loadedPages.has(i)) void loadPage(i, doc).catch(logged('usePdfNotes: loadPage'))
   }
   pdf.eventBus.on('pagerendered', onPageDrawn)
   pdf.eventBus.on('annotationlayerrendered', onPageDrawn)

@@ -2,6 +2,7 @@ import type { Ref, ShallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { EventBus, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The old viewer's memory tuning (legacy-pdf/public-pdfjs/CUSTOMIZATIONS.md), done through the public API
@@ -64,7 +65,7 @@ export function usePdfPageMemory(
     if (!v || !doc) return
     v.cleanup()
     // Refused while a page (e.g. a thumbnail) is still drawing; the next idle tries again.
-    void doc.cleanup().catch(() => {})
+    void doc.cleanup().catch(logged('usePdfPageMemory: doc.cleanup'))
   }
   eventBus.on('pagesinit', () => {
     const queue = viewer.value?.renderingQueue

@@ -11,6 +11,7 @@ import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import type { RecentLocation } from '@/stores/recentLocations'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Turns a selection in the home search dropdown (or a recently-opened tile) into
@@ -63,7 +64,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
       tabId,
       settingsStore.hebrewBooksLocalFolder || undefined,
       navigator.onLine,
-    ).catch(() => {})
+    ).catch(logged('useHomeSearchNavigation: onSelectHebrewBook'))
   }
 
   async function onSelectFile(item: FileSearchResult, openInNewTab = false) {

@@ -7,6 +7,7 @@ import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
 import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The book view's text context menu (useBookViewLineCopyMenu) for a Word document: the same
@@ -31,7 +32,7 @@ export function useFastDocViewContextMenu(options: {
 
   /** As the book view: the clipboard is committed by the synchronous copy, then Word pastes. */
   function onPasteIntoWord(): void {
-    if (onCopy()) pasteIntoWord().catch(() => {})
+    if (onCopy()) pasteIntoWord().catch(logged('useFastDocViewContextMenu: pasteIntoWord'))
   }
 
   /** The selection's Hebrew words as a library search, in this tab (the book view's own query rule). */

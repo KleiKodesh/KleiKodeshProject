@@ -13,6 +13,7 @@
 import { ref, computed, watch } from 'vue'
 import type { TocEntry } from '@/webview-host/queries.types'
 import type { LinesTable } from './lines/linesTable'
+import { logged } from '@/utils/errorLog'
 
 export function useBookViewLineSelection(
   lines: () => LinesTable,
@@ -88,7 +89,7 @@ export function useBookViewLineSelection(
       return [tocEntry.lineIndex, nextEntry?.lineIndex ?? lines().length] as const
     },
     (range) => {
-      if (range) void ensureLineIds(range[0], range[1]).catch(() => {})
+      if (range) void ensureLineIds(range[0], range[1]).catch(logged('useBookViewLineSelection: ensureLineIds'))
     },
   )
 

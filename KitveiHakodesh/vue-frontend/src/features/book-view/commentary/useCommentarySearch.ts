@@ -3,6 +3,7 @@ import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { linesSubstringSearch } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { CommentaryGroup } from './useCommentary'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The commentary panel's search: every occurrence of the query as a SUBSTRING of the
@@ -136,7 +137,7 @@ export function useCommentarySearch(
     if (isStale()) return
     const places = narrowing ? narrowing.map((flatIndex) => placeAt.get(flatIndex)!) : [...placeAt.values()]
     const request = places.length
-      ? linesSubstringSearch(searchQuery, runsOf(places), 0).catch(() => null)
+      ? linesSubstringSearch(searchQuery, runsOf(places), 0).catch(logged('useCommentarySearch: runsOf', null))
       : Promise.resolve({ bookIds: [], lineIndexes: [], counts: [] })
     // Whatever this search finds is what an extended query narrows from — keep it reachable
     // for the next keystroke even if this one is superseded before it lands.

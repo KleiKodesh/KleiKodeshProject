@@ -8,6 +8,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 import { triggerHbDownload, triggerHbSaveAs, deleteHbLocalFile, checkHbLocalFiles, revealHbLocalFile } from '@/webview-host/bridge'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Where an edition opened from a text book lands: a new tab. Side by side in the book view's left
@@ -141,7 +142,7 @@ export function useHebrewBooks() {
       tabId,
       settings.hebrewBooksLocalFolder || undefined,
       navigator.onLine,
-    ).catch(() => {})
+    ).catch(logged('useHebrewBooks: startBookDownload'))
   }
 
   async function downloadBook(book: HebrewBook) {
@@ -188,7 +189,7 @@ export function useHebrewBooks() {
   function revealInFolder(book: HebrewBook) {
     const folder = settings.hebrewBooksLocalFolder
     if (!folder) return
-    revealHbLocalFile(String(book.id), folder).catch(() => {})
+    revealHbLocalFile(String(book.id), folder).catch(logged('useHebrewBooks: String'))
   }
 
   const displayedBooks = computed(() => books.value)

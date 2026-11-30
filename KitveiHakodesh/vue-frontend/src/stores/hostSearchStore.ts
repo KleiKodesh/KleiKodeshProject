@@ -8,6 +8,7 @@ import { getAllTocEntries, getBookSummaries, getLinePosition, resolveCatalogBook
 import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
 import type { ParsedBookLink } from '@/utils/appDeepLink'
 import { t } from '@/i18n'
+import { logError } from '@/utils/errorLog'
 
 /**
  * Receives "navigate from the VSTO host" pushes and routes them to a page.
@@ -119,7 +120,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
         const row = await getLinePosition(link.lineId)
         // Trust the DB's book for the line over the one in the link.
         if (row) { lineIndex = row.lineIndex; bookId = row.bookId }
-      } catch { /* open the book at its start */ }
+      } catch (err) { logError('hostSearchStore: openBookLink', err) /* open the book at its start */ }
     }
     if (bookId == null && link.title) bookId = await bookIdByTitle(link.title)
     if (bookId == null) return false
@@ -129,7 +130,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
     try {
       book = (await resolveCatalogBook(bookId, null)) ?? undefined
       if (!book) return false
-    } catch { /* open it untitled */ }
+    } catch (err) { logError('hostSearchStore: openBookLink', err) /* open it untitled */ }
 
     if (lineIndex == null && link.headings?.length) lineIndex = await lineIndexOfHeadings(bookId, link.headings)
     tabStore.openTab({
@@ -152,7 +153,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
       // The first book with this exact title in catalog order (as the old catalogue scan).
       const exact = (await resolveCatalogBook(null, title))?.id
       if (exact != null) return exact
-    } catch { /* try the loose match */ }
+    } catch (err) { logError('hostSearchStore: bookIdByTitle', err) /* try the loose match */ }
     try {
       const candidates = (await searchBookTitleIds(normalizeTitle(title))) ?? []
       if (!candidates.length) return undefined

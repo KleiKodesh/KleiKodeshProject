@@ -7,6 +7,7 @@ import type { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_vie
 import { PDFSearchIndexStore } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { ViewHistory } from './pdfjs/view_history.js'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Every PDF reopens where it was left (the old viewer's behaviour): PDF.js's own ViewHistory
@@ -45,7 +46,7 @@ export function createViewHistory(fingerprint: string) {
   void history._initializedPromise.then(() => {
     const files = (history.database as { files?: { fingerprint: string }[] }).files ?? []
     return PDFSearchIndexStore.retainOnly(searchIndexKeysFor(files.map((f) => f.fingerprint)))
-  }).catch(() => {})
+  }).catch(logged('usePdfViewHistory: createViewHistory'))
   return history
 }
 
@@ -63,7 +64,7 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
   let applySidePanel: ((open: boolean, mode: string | null) => void) | null = null
 
   const canSave = () => !!store && initialViewSet && !suspended()
-  const write = (properties: Record<string, unknown>) => void store?.setMultiple(properties).catch(() => {})
+  const write = (properties: Record<string, unknown>) => void store?.setMultiple(properties).catch(logged('usePdfViewHistory: store?.setMultiple'))
 
   // The view area moves with every scroll frame: written once the scroll ends (scrollend), not per
   // frame. A change without a scroll (zoom, rotation keeping the top) is written at once.

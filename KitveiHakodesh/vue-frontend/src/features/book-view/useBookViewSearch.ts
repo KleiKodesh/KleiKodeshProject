@@ -2,6 +2,7 @@ import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
 import { linesSubstringSearch } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
+import { logged } from '@/utils/errorLog'
 
 /**
  * In-book search: every occurrence of the query as a SUBSTRING of the book's text
@@ -129,7 +130,7 @@ export function useBookViewSearch(options: {
     if (isStale()) return
     if (narrowing) {
       const answer = narrowing.length
-        ? await linesSubstringSearch(scanQuery, runsOf(bookId, narrowing), versionId).catch(() => null)
+        ? await linesSubstringSearch(scanQuery, runsOf(bookId, narrowing), versionId).catch(logged('useBookViewSearch: runsOf', null))
         : { lineIndexes: [], counts: [] }
       if (isStale() || !answer) return
       lastSearch = { key, needle, lineIndexes: answer.lineIndexes }
@@ -140,7 +141,7 @@ export function useBookViewSearch(options: {
     // The whole book, in one request: the service answers it from the index in tens of
     // milliseconds, so a first request for the lines around the reader only cost a second
     // round trip.
-    const answer = linesSubstringSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId).catch(() => null)
+    const answer = linesSubstringSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId).catch(logged('useBookViewSearch: linesSubstringSearch', null))
     const pending = { key, needle, answer }
     pendingWholeSearch = pending
     const whole = await answer

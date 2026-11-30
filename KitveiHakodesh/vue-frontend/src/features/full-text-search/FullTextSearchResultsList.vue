@@ -30,6 +30,7 @@ import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
 import { bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
+import { logError } from '@/utils/errorLog'
 
 const hostWindow = useHostWindow()
 
@@ -153,7 +154,7 @@ watch(
     if (visible && results.length) {
       const end = Math.min(range!.end, results.length)
       const start = Math.max(0, Math.min(range!.start, end - visible))
-      try { await ensureSnippets(results.slice(start, end)) } catch { /* show what there is */ }
+      try { await ensureSnippets(results.slice(start, end)) } catch (err) { logError('FullTextSearchResultsList: catch', err) /* show what there is */ }
     }
     if (token !== swapToken) return
     shownGeneration.value = generation

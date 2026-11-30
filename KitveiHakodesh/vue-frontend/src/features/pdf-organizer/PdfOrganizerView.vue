@@ -40,6 +40,7 @@ import { baseName, pdfBlob, pickOutputFolder, saveBlobAs } from './organizerFile
 import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
+import { logError } from '@/utils/errorLog'
 
 const props = defineProps<{
   document: PDFDocumentProxy
@@ -74,7 +75,7 @@ function readThumbWidth(): number {
 const thumbWidth = ref(readThumbWidth())
 function onThumbWidth(e: Event) {
   thumbWidth.value = Number((e.target as HTMLInputElement).value)
-  try { hostWindow.sessionStorage.setItem('pdfOrganizer.thumbWidth', String(thumbWidth.value)) } catch { /* private mode */ }
+  try { hostWindow.sessionStorage.setItem('pdfOrganizer.thumbWidth', String(thumbWidth.value)) } catch (err) { logError('PdfOrganizerView: onThumbWidth', err) /* private mode */ }
 }
 
 // -- The grid: a WindowedScroller of rows of `perRow` cards, so only the rows near the view are

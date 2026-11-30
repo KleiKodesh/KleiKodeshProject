@@ -10,6 +10,7 @@ import SidePanelSearchBar from '@/components/SidePanelSearchBar.vue'
 import { matchesAllWords } from './sideBarFilter'
 import { useInputDir } from '@/composables/useInputDir'
 import { loadBookBookmarks, loadedBookBookmarks, updateBookBookmarks, type BookBookmark } from '@/stores/bookBookmarks'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The readers' side bar bookmarks tab (PDF view, book view): the app's bookmarks store
@@ -28,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [bookmark: BookBookmark] }>()
 const { t } = useI18n()
 
-watch(() => props.owner, (owner) => void loadBookBookmarks(owner).catch(() => {}), { immediate: true })
+watch(() => props.owner, (owner) => void loadBookBookmarks(owner).catch(logged('SideBarBookmarks: loadBookBookmarks')), { immediate: true })
 const allBookmarks = computed(() => loadedBookBookmarks(props.owner) ?? [])
 /** The search box's text: the list shows the bookmarks whose name or TOC path holds it. */
 const filter = ref('')

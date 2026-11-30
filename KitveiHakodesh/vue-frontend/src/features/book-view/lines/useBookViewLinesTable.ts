@@ -6,6 +6,7 @@ import type { BookProtection, BookVersionRow, HebrewBooksEdition, LineNote, Word
 import { applyWordLinkTreatments, type WordLinkTreatmentsFor } from './useWordLinkAnchors'
 import { LinesTable } from './linesTable'
 import type { LineItem } from './linesTable'
+import { logged } from '@/utils/errorLog'
 
 export { LinesTable }
 export type { LineItem }
@@ -213,7 +214,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   function prefetch(lineIndex: number) {
     focusStart = Math.max(0, lineIndex - PREFETCH_LINES / 2)
     focusEnd = focusStart + PREFETCH_LINES
-    void ensureRange(focusStart, focusEnd).catch(() => {})
+    void ensureRange(focusStart, focusEnd).catch(logged('useBookViewLinesTable: ensureRange'))
   }
 
   /**

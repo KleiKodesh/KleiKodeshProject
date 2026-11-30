@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { ensureSearchIndex, type PDFFindController } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { logError, logged } from '@/utils/errorLog'
 
 /**
  * The open document's search index (our PDF.js fork, pdf_search_index_store.js): loaded from
@@ -37,7 +38,7 @@ export function linkPdfSearchIndex(doc: PDFDocumentProxy, findController: PDFFin
       const keys = readKeys()
       keys[fingerprint] = key
       localStorage.setItem(KEYS_STORAGE, JSON.stringify(keys))
-    } catch { /* no storage: the index is only kept for this session */ }
+    } catch (err) { logError('pdfSearchIndexLink: linkPdfSearchIndex', err) /* no storage: the index is only kept for this session */ }
     if (!isCurrent()) return
     await ensureSearchIndex(doc, key, {
       isCurrent,
@@ -45,7 +46,7 @@ export function linkPdfSearchIndex(doc: PDFDocumentProxy, findController: PDFFin
         if (isCurrent()) fc.textIndex = index
       },
     })
-  })().catch(() => {})
+  })().catch(logged('pdfSearchIndexLink: linkPdfSearchIndex'))
   return () => {
     fc.textIndex = null
   }

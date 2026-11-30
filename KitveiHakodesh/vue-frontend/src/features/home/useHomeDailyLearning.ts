@@ -10,6 +10,7 @@ import type { HomeSuggestionCard } from './homeSuggestionCard'
 import { bookResumePath } from './homeResumePath'
 import { bookCategoryPath, bookTitle } from '@/stores/bookSummaries'
 import type { Tab } from '@/stores/tabStore'
+import { logged } from '@/utils/errorLog'
 
 const DROPDOWN_ONLY_KEYS = new Set<HomeDailyLearningItem['key']>([
   'rambam-1',
@@ -61,7 +62,7 @@ export async function dailyLearningTab(date: Date, key: HomeDailyLearningItem['k
   if (!dbReady.value) return null
   const item = (await computeHomeDailyLearningItems(date)).find((i) => i.key === key)
   if (!item) return null
-  const resolved = await resolveHomeDailyLearningTarget(item.target).catch(() => null)
+  const resolved = await resolveHomeDailyLearningTarget(item.target).catch(logged('useHomeDailyLearning: resolveHomeDailyLearningTarget', null))
   if (!resolved) return null
   return {
     route: '/book-view',
@@ -98,7 +99,7 @@ function loadTodayItems(dateKey: string): Promise<DailyLearningItemWithTarget[]>
   const promise = (async () => {
     const items = await computeHomeDailyLearningItems(new Date())
     // Every cycle's book and place in ONE call; a failure marks every item 'failed' (retried on open).
-    const places = await resolveHomeDailyLearningTargets(items.map((item) => item.target)).catch(() => null)
+    const places = await resolveHomeDailyLearningTargets(items.map((item) => item.target)).catch(logged('useHomeDailyLearning: items.map', null))
     const withTargets: DailyLearningItemWithTarget[] = items.map((item, index) => ({
       ...item,
       resolved: places === null ? 'failed' : (places[index] ?? null),
@@ -153,7 +154,7 @@ function useDailyLearningState() {
         settled.value = true
         return
       }
-      const items = await loadTodayItems(todayKey.value).catch(() => [])
+      const items = await loadTodayItems(todayKey.value).catch(logged('useHomeDailyLearning: loadTodayItems', []))
       if (currentGeneration !== generation) return
       allItems.value = items
       settled.value = true
@@ -191,7 +192,7 @@ function useDailyLearningState() {
             ? (openInNewTab: boolean) => {
                 void resolveHomeDailyLearningTarget(item.target)
                   .then((retried) => retried && openResolved(retried, openInNewTab))
-                  .catch(() => {})
+                  .catch(logged('useHomeDailyLearning: openResolved'))
               }
             : resolved
               ? (openInNewTab: boolean) => openResolved(resolved, openInNewTab)

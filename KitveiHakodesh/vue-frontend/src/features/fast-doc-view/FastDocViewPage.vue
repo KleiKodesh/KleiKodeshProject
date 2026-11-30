@@ -55,6 +55,7 @@ import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 import { isSavedForFile } from './fastDocViewFileKey'
 import { useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
+import { logged } from '@/utils/errorLog'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -103,7 +104,7 @@ function patchTabState(patch: Record<string, unknown>): Promise<void> {
   tabStateWrites = tabStateWrites.then(async () => {
     const existing = (await tabStore.getTabViewState(tabId)) ?? {}
     tabStore.setTabViewState(tabId, { ...existing, ...patch })
-  }).catch(() => {})
+  }).catch(logged('FastDocViewPage: patchTabState'))
   return tabStateWrites
 }
 
@@ -875,9 +876,9 @@ async function goToBookmark(href: string) {
   // a changed file reopens, then the lookup runs once more on the reopened document
   const lookUp = (id: string) => fastDocViewApi.bookmark(id, name)
   const blockIndex = await lookUp(documentId).catch(async (caught: unknown) => {
-    if (!(await fastDocument.reopenIfSourceChanged(caught, documentId))) return null
+    if (!(await fastDocument.reopenIfSourceChanged(caught, documentId))) return logged('FastDocViewPage: fastDocViewApi.bookmark', null)(caught)
     const reopenedId = fastDocument.summary.value?.documentId
-    return reopenedId && reopenedId !== documentId ? lookUp(reopenedId).catch(() => null) : null
+    return reopenedId && reopenedId !== documentId ? lookUp(reopenedId).catch(logged('FastDocViewPage: fastDocViewApi.bookmark', null)) : null
   })
   if (blockIndex == null) {
     showToast(t('fastDocView.bookmarkNotFound'))

@@ -1,5 +1,6 @@
 import type { Worker } from 'tesseract.js'
 import type { OcrScript } from './pdfOcrTypes'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Tesseract models per script, all from /tesseract/ beside the app (public/tesseract).
@@ -30,7 +31,7 @@ function terminate(script: OcrScript) {
   const t = idleTimers.get(script)
   if (t != null) clearTimeout(t)
   idleTimers.delete(script)
-  if (w) void w.then((worker) => worker.terminate()).catch(() => {})
+  if (w) void w.then((worker) => worker.terminate()).catch(logged('ocrWorkerPool: worker.terminate'))
 }
 
 function touch(script: OcrScript) {

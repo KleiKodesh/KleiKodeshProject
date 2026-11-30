@@ -28,6 +28,7 @@ import { WORD_OPTIONS, applyWordOptions } from './queryWordSyntax'
 import type { AllWords, PerWord, WordOption } from './queryWordSyntax'
 import type { FullTextSearchResult, SearchFailReason, FullTextSearchSortOrder } from './fullTextSearchTypes'
 import { sourceBookOf } from './noteIds'
+import { logged } from '@/utils/errorLog'
 
 // Flush cadence. A flush publishes the hits appended since the last one: the result
 // array is ONE array grown in place for the whole stream, and `resultsVersion` is what
@@ -332,7 +333,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     const indexingComplete = !isIndexing?.()
     let terms = searchTerms
     const resumeAfter = resumeFrom ? acc[acc.length - 1]?.lineId ?? 0 : 0
-    const resumed = resumeAfter > 0 && await cache.resume(cacheKey, terms).catch(() => false)
+    const resumed = resumeAfter > 0 && await cache.resume(cacheKey, terms).catch(logged('useFullTextSearch: cache.resume', false))
     if (isSuperseded()) return // superseded while the cache answered
     if (!resumed && acc.length) {
       // Nothing to continue (the entry went meanwhile): start over, or every hit would show twice.
@@ -501,7 +502,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string)
     await cancelSearch()
     const runId = currentRunId
     if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
-    const cached = await cache.get(cacheKey, q).catch(() => null)
+    const cached = await cache.get(cacheKey, q).catch(logged('useFullTextSearch: cache.get', null))
     if (runId !== currentRunId) return true
     if (!cached || (cached.results.length === 0 && cached.complete === false)) return false
     results.value = cached.results

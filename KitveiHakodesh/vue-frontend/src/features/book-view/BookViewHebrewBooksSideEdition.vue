@@ -17,6 +17,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
 import { editionAsHebrewBook } from '@/features/hebrewbooks/useHebrewBooks'
 import PdfReaderView from '@/features/pdf-reader/PdfReaderView.vue'
+import { logged } from '@/utils/errorLog'
 
 const props = defineProps<{
   edition: HebrewBooksEdition
@@ -44,7 +45,7 @@ async function loadEdition(edition: HebrewBooksEdition) {
   pdfUrl.value = null
   errorMessage.value = null
   const target = props.getOutlineTarget() ?? null
-  historyStore.trackAccess(editionAsHebrewBook(edition)).catch(() => {})
+  historyStore.trackAccess(editionAsHebrewBook(edition)).catch(logged('BookViewHebrewBooksSideEdition: editionAsHebrewBook'))
   const result = await fetchHbPdfUrl(
     String(edition.id),
     settingsStore.hebrewBooksLocalFolder || undefined,

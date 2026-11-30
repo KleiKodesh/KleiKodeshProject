@@ -22,6 +22,7 @@ import { getRelatedBooks, resolveRelatedTarget } from '@/webview-host/seforimApi
 import type { RelatedBook, RelatedBooksSection } from '@/webview-host/queries.types'
 import { displayCommentaryLabel } from './commentary/commentaryLabelDisplay'
 import { useI18n } from 'vue-i18n'
+import { logged } from '@/utils/errorLog'
 
 const { t } = useI18n()
 
@@ -122,7 +123,7 @@ async function onBookClick(book: RelatedBook) {
   setOpen(false)
   try {
     // A failed lookup still opens the book (at its start) rather than nothing.
-    const target = await resolveRelatedTarget(fromBookId, topLineIndex, book).catch(() => null)
+    const target = await resolveRelatedTarget(fromBookId, topLineIndex, book).catch(logged('BookViewRelatedBooksDropdown: resolveRelatedTarget', null))
     paneNavigation.openTab({
       route: '/book-view',
       title: book.title,

@@ -1,6 +1,7 @@
 import type { Tab } from '@/stores/tabStore'
 import { bookCategoryPath, bookTitle } from '@/stores/bookSummaries'
 import { resolveCatalogPath as resolveCatalogPathInCore } from '@/webview-host/seforimApi'
+import { logError } from '@/utils/errorLog'
 
 /**
  * The address bar's Explorer-style full path. Catalog books live in a SQLite db,
@@ -44,7 +45,7 @@ export function normalizePastedPath(text: string): string {
       let p = decodeURIComponent(u.pathname).replace(/^\/(?=[a-zA-Z]:)/, '')
       if (u.host) p = `\\\\${u.host}${p}`
       s = p.replace(/\//g, '\\')
-    } catch { /* keep as typed */ }
+    } catch (err) { logError('addressBarPath: normalizePastedPath', err) /* keep as typed */ }
   }
   return s
 }

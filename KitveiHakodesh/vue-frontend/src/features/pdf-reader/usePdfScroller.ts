@@ -17,6 +17,7 @@ import { linkPdfSearchIndex } from './pdfSearchIndexLink'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
+import { logged } from '@/utils/errorLog'
 
 // A file of its own beside the page (vite.config.ts pdfjsResourcesPlugin), never inlined: an inlined worker had a
 // ~1.8 MB data: url, which every console message of the worker carried to the app's DevTools listener
@@ -397,7 +398,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         if (!labels || labels.length !== doc.numPages || labels.every((l, i) => l === String(i + 1))) return v.setPageLabels(null)
         pageLabels.value = labels
         v.setPageLabels(labels)
-      }).catch(() => {})
+      }).catch(logged('usePdfScroller: getPageLabels'))
       eventBus.on('pagesinit', () => {
         if (!keep) {
           void stored!.then((view) => {
@@ -522,7 +523,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     loadingTask = null
     const held = pdfWorker
     pdfWorker = null
-    void (task ? task.destroy().catch(() => {}) : Promise.resolve()).finally(() => { if (held) releasePdfWorker() })
+    void (task ? task.destroy().catch(logged('usePdfScroller: task.destroy')) : Promise.resolve()).finally(() => { if (held) releasePdfWorker() })
   })
 
   return {

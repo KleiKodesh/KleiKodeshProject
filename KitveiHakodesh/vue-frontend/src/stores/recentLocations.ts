@@ -9,6 +9,7 @@ import {
   VISIT_POINTS,
   type PopularityScored,
 } from './popularityScore'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The `app-recent-tabs` slice - locations the reader has visited, persisted per
@@ -51,7 +52,7 @@ function key(wsId: string): string {
 export function loadRecentLocations(wsId: string): Promise<RecentLocation[]> {
   return dbGet<PersistedRecentLocations>(RECENT_DB, key(wsId))
     .then((v) => withScores((v?.tabs ?? []).filter(isWellFormed)))
-    .catch(() => [])
+    .catch(logged('recentLocations: loadRecentLocations', []))
 }
 
 /**
@@ -145,7 +146,7 @@ export function isLibraryDependent(loc: NavLocation): boolean {
 
 /** Drops library-dependent entries from every workspace's stored list. */
 export async function pruneStoredLibraryLocations(): Promise<void> {
-  const entries = await dbListEntriesWithPrefix<PersistedRecentLocations>(RECENT_DB, 'recent:').catch(() => [])
+  const entries = await dbListEntriesWithPrefix<PersistedRecentLocations>(RECENT_DB, 'recent:').catch(logged('recentLocations: pruneStoredLibraryLocations', []))
   await Promise.all(
     entries.map(([k, v]) => {
       const kept = (v?.tabs ?? []).filter((l) => !isLibraryDependent(l))

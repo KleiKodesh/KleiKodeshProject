@@ -34,6 +34,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
 import { awaitWithinActivationWindow } from '@/utils/clipboard'
+import { logError, logged } from '@/utils/errorLog'
 
 type TabStore = ReturnType<typeof useTabStore>
 
@@ -596,9 +597,9 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
           ? wholeBookReady().then((rows) => options.prepareForLines?.(rows.map((l) => l.id)))
           : options.prepareForRenderedHtml?.(selectionHtml())
         if (prepared) await awaitWithinActivationWindow(prepared)
-      } catch { /* export degrades; proceed */ }
+      } catch (err) { logError('useBookViewLineCopyMenu: prepareAndCopy', err) /* export degrades; proceed */ }
     } else if (isSelectAll.value) {
-      try { await awaitWithinActivationWindow(wholeBookReady()) } catch { /* copy what is loaded */ }
+      try { await awaitWithinActivationWindow(wholeBookReady()) } catch (err) { logError('useBookViewLineCopyMenu: prepareAndCopy', err) /* copy what is loaded */ }
     }
     triggerCopy(afterCopy)
   }
@@ -645,7 +646,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
   // writes the formatted HTML to the clipboard — then calls pasteIntoWord() from inside
   // the copy event handler, after the clipboard write is guaranteed complete.
   function onPasteIntoWord(): void {
-    void prepareAndCopy(() => pasteIntoWord().catch(() => {}))
+    void prepareAndCopy(() => pasteIntoWord().catch(logged('useBookViewLineCopyMenu: pasteIntoWord')))
   }
 
   /** Searches the selection in the catalog (book titles) - the PDF reader's "copy to catalog search". */

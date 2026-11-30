@@ -1,5 +1,6 @@
 import { nextTick } from 'vue'
 import { sealLocalStorageKeys } from '@/utils/persistence'
+import { logError, logged } from '@/utils/errorLog'
 
 /**
  * Everything that still owes a persistence write, so it can all be written at once
@@ -53,7 +54,7 @@ export function registerPendingWriter(flush: Flusher): () => void {
 export function capturePositionsForTab(tabId: string): void {
   for (const [capture, owner] of positionCaptures) {
     if (owner !== tabId) continue
-    try { void capture() } catch { /* one broken saver must not stop the close */ }
+    try { void capture() } catch (err) { logError('persistenceFlush: capturePositionsForTab', err) /* one broken saver must not stop the close */ }
   }
 }
 
@@ -62,7 +63,7 @@ function runAll(set: Iterable<Flusher>, into: Promise<unknown>[]): void {
     try {
       const result = fn()
       // A rejected write must not hide the others from the host's ack.
-      if (result) into.push(result.catch(() => undefined))
+      if (result) into.push(result.catch(logged('persistenceFlush: into.push')))
     } catch {
       // One broken saver must not stop the rest from flushing.
     }
@@ -133,7 +134,7 @@ export function installHostPersistenceFlush(discardWindowData: () => Promise<voi
     void flushAllPersistence()
       .then(() => discardWindowData())
       .then(() => sealLocalStorageKeys(''))
-      .catch(() => undefined)
+      .catch(logged('persistenceFlush: ack'))
       .finally(ack)
     return 'pending'
   }

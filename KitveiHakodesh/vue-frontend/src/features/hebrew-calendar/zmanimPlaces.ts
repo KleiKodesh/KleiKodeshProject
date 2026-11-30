@@ -10,6 +10,7 @@ import {
 import { uiLanguage } from '@/i18n'
 import { ELEVATED_ZMANIM, type CalendarZmanim } from './calendarTypes'
 import { roundSign, type RoundSign } from './zmanRounding'
+import { logged } from '@/utils/errorLog'
 
 export { roundSign, type RoundSign }
 
@@ -41,7 +42,7 @@ export function findPlaces(query: string): Promise<Array<{ id: number, name: str
 
 /** A place with its terrain horizon attached (for the terrain sunrise/sunset lines; null where it has none). */
 async function withTerrain(place: Place): Promise<Place> {
-  const terrainHorizon = await getTerrainHorizon(place.id).catch(() => null)
+  const terrainHorizon = await getTerrainHorizon(place.id).catch(logged('zmanimPlaces: getTerrainHorizon', null))
   return { ...place, terrainHorizon }
 }
 
