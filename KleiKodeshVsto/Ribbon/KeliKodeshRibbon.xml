@@ -15,7 +15,7 @@
 								getImage="getImage"
 								onAction="button_Click"/>
 
-						<menu itemSize="large">
+						<menu itemSize="normal">
 
 							<!-- Shown only while a downloaded update waits; its colour follows its age. tag="paneAction": the
 								 side-pane switcher lists it too (as an action row), but it is never a pane to open. -->
@@ -92,6 +92,25 @@
 								getSupertip="getSupertip"
 								getImage="getImage"
 								onAction="button_Click"/>
+
+							<!-- Another program in a pane of its own: under a heading saying it is the user's own responsibility. -->
+							<menuSeparator id="UserResponsibility" getTitle="getLabel"/>
+
+							<button id="ProgramInPane"
+									getLabel="getLabel"
+									getScreentip="getLabel"
+									getSupertip="getSupertip"
+									imageMso="ComAddInsDialog"
+									onAction="button_Click"/>
+
+							<button id="ExeInPane"
+									getLabel="getLabel"
+									getScreentip="getLabel"
+									getSupertip="getSupertip"
+									imageMso="FileOpen"
+									onAction="button_Click"/>
+
+							<menuSeparator id="AfterUserResponsibility"/>
 
 							<!--<button id="OpenChildDoc"
 							label="פתח מסמך בחלונית משנה"

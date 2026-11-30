@@ -162,6 +162,31 @@ namespace OfficePaneChrome
             catch (Exception ex) { Log("ShowView " + id + ": " + ex.Message); return null; }
         }
 
+        /// <summary>
+        /// Takes <paramref name="view"/> out of its side pane and disposes it. The side pane then shows the view shown
+        /// before it, or hides when none is left (the ribbon brings it back).
+        /// </summary>
+        public static async void RemoveView(Control view)
+        {
+          try
+          {
+            var side = All.FirstOrDefault(s => s.Views.ContainsValue(view));
+            if (side == null) { if (!view.IsDisposed) view.Dispose(); return; }
+            string id = side.Views.First(kv => kv.Value == view).Key;
+            side.Views.Remove(id);
+            side.Titles.Remove(id);
+            view.Visible = false;                                         // gone at once, not after the flush
+            try { await ViewClosing(view); } catch (Exception ex) { Log("ViewClosing " + id + ": " + ex); }   // as the side pane's own X
+            try { side.Host.Views.Controls.Remove(view); view.Dispose(); } catch (Exception ex) { Log("RemoveView " + id + ": " + ex); }
+            if (side.ActiveId != id) return;
+            side.ActiveId = null;
+            string next = side.Views.Keys.LastOrDefault();
+            if (next != null) Activate(side, next);
+            else { side.Strip?.Repaint(); try { side.Pane.Visible = false; } catch (Exception ex) { Log("RemoveView hide: " + ex); } }
+          }
+          catch (Exception ex) { Log("RemoveView: " + ex); }                 // async void: nothing may escape into Word
+        }
+
         /// <summary>Opens another side pane in the active window, showing the current view there too.</summary>
         public static void OpenNewPane()
         {
@@ -331,6 +356,8 @@ namespace OfficePaneChrome
                 {
                     Text = e.Title, Image = e.Icon, DisposeImage = e.OwnsIcon, Current = e.Id == side.ActiveId, Tip = e.Tip, SuperTip = e.SuperTip,
                     Click = () => { if (e.Id == side.ActiveId || side.Closing) return; _current = side; OpenInto(side, e); },
+                    // Open in this side pane: an X on hover closes just this view.
+                    Close = side.Views.TryGetValue(e.Id, out var open) && !open.IsDisposed ? () => RemoveView(open) : (Action)null,
                 });
             }
             rows.Add(PaneMenu.Row.Separator);

@@ -36,7 +36,9 @@ namespace KleiKodesh.ProgramInPane
 
         public AppPicker()
         {
-            Text = "Open in pane";
+            Text = KleiKodesh.Helpers.AddinUiLanguage.T("פתיחה בחלונית", "Open in pane");
+            RightToLeft = KleiKodesh.Helpers.AddinUiLanguage.IsEnglish ? RightToLeft.No : RightToLeft.Yes;
+            RightToLeftLayout = RightToLeft == RightToLeft.Yes;
             Font = new Font("Segoe UI", 9f);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -54,9 +56,9 @@ namespace KleiKodesh.ProgramInPane
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var title = new Label { Text = "Choose an app to open in the pane", AutoSize = true, Font = new Font("Segoe UI Semibold", 12f), Margin = new Padding(0, 0, 0, S(10)) };
+            var title = new Label { Text = KleiKodesh.Helpers.AddinUiLanguage.T("בחר אפליקציה לפתיחה בחלונית", "Choose an app to open in the pane"), AutoSize = true, Font = new Font("Segoe UI Semibold", 12f), Margin = new Padding(0, 0, 0, S(10)) };
             _search = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, S(8)) };
-            _search.HandleCreated += (s, e) => SendMessage(_search.Handle, 0x1501 /*EM_SETCUEBANNER*/, (IntPtr)1, "Search apps");
+            _search.HandleCreated += (s, e) => SendMessage(_search.Handle, 0x1501 /*EM_SETCUEBANNER*/, (IntPtr)1, KleiKodesh.Helpers.AddinUiLanguage.T("חיפוש", "Search"));
             _search.TextChanged += (s, e) => Fill();
             _search.KeyDown += (s, e) =>
             {
@@ -80,11 +82,11 @@ namespace KleiKodesh.ProgramInPane
             buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var browse = new LinkLabel { Text = "Browse for a program...", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+            var browse = new LinkLabel { Text = KleiKodesh.Helpers.AddinUiLanguage.T("בחר תוכנה מהמחשב...", "Browse for a program..."), AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
             browse.LinkClicked += (s, e) => Browse();
-            _open = new Button { Text = "Open", AutoSize = true, MinimumSize = new Size(S(84), 0), FlatStyle = FlatStyle.System, Enabled = false, Margin = new Padding(0, 0, S(8), 0) };
+            _open = new Button { Text = KleiKodesh.Helpers.AddinUiLanguage.T("פתח", "Open"), AutoSize = true, MinimumSize = new Size(S(84), 0), FlatStyle = FlatStyle.System, Enabled = false, Margin = new Padding(0, 0, S(8), 0) };
             _open.Click += (s, e) => Accept();
-            var cancel = new Button { Text = "Cancel", AutoSize = true, MinimumSize = new Size(S(84), 0), FlatStyle = FlatStyle.System, DialogResult = DialogResult.Cancel, Margin = new Padding(0) };
+            var cancel = new Button { Text = KleiKodesh.Helpers.AddinUiLanguage.T("ביטול", "Cancel"), AutoSize = true, MinimumSize = new Size(S(84), 0), FlatStyle = FlatStyle.System, DialogResult = DialogResult.Cancel, Margin = new Padding(0) };
             buttons.Controls.Add(browse, 0, 0);
             buttons.Controls.Add(_open, 1, 0);
             buttons.Controls.Add(cancel, 2, 0);
@@ -142,7 +144,7 @@ namespace KleiKodesh.ProgramInPane
               catch (Exception ex)
               {
                   ProgramHost.Log("app list failed: " + ex);
-                  Post(() => { _progress.Visible = false; MessageBox.Show(this, "The list of apps could not be read: " + ex.Message, Text); });
+                  Post(() => { _progress.Visible = false; MessageBox.Show(this, KleiKodesh.Helpers.AddinUiLanguage.T("לא ניתן לקרוא את רשימת התוכנות: ", "The list of programs could not be read: ") + ex.Message, Text); });
               }
             }) { IsBackground = true, Name = "App picker list" };
             thread.SetApartmentState(System.Threading.ApartmentState.STA);
@@ -162,7 +164,7 @@ namespace KleiKodesh.ProgramInPane
             _list.Items.Clear();
             foreach (var a in _all)
                 if (q.Length == 0 || a.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0)
-                    _list.Items.Add(new ListViewItem(new[] { a.Name, a.IsStoreApp ? "Store app" : "Program" }) { Tag = a, ImageKey = _icons.Images.ContainsKey(a.IconName) ? a.IconName : null });
+                    _list.Items.Add(new ListViewItem(new[] { a.Name, a.IsStoreApp ? KleiKodesh.Helpers.AddinUiLanguage.T("אפליקציה", "App") : KleiKodesh.Helpers.AddinUiLanguage.T("תוכנה", "Program") }) { Tag = a, ImageKey = _icons.Images.ContainsKey(a.IconName) ? a.IconName : null });
             _list.EndUpdate();
             if (q.Length > 0) Select(0);
             _open.Enabled = _list.SelectedItems.Count > 0;
@@ -178,7 +180,7 @@ namespace KleiKodesh.ProgramInPane
 
         void Browse()
         {
-            using (var dialog = new OpenFileDialog { Filter = "Programs (*.exe)|*.exe", Title = "Choose a program to open in the task pane" })
+            using (var dialog = new OpenFileDialog { Filter = KleiKodesh.Helpers.AddinUiLanguage.T("תוכנות", "Programs") + " (*.exe)|*.exe", Title = KleiKodesh.Helpers.AddinUiLanguage.T("בחר תוכנה לפתיחה בחלונית", "Choose a program to open in the pane") })
                 if (dialog.ShowDialog(this) == DialogResult.OK) { BrowsedExe = dialog.FileName; DialogResult = DialogResult.OK; }
         }
 

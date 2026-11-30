@@ -1,8 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using KleiKodesh.Helpers;
-using Microsoft.Office.Tools;
 
 namespace KleiKodesh.ProgramInPane
 {
@@ -14,10 +13,26 @@ namespace KleiKodesh.ProgramInPane
     /// </summary>
     public static class ProgramInPane
     {
-        static readonly List<CustomTaskPane> Panes = new List<CustomTaskPane>();
+        /// <summary>A program open in the side pane: its view id, title and host.</summary>
+        public sealed class OpenProgram { public string Id, Title; public ProgramHost Host; }
+        static readonly List<OpenProgram> Programs = new List<OpenProgram>();
+        static int _count;
         static bool _unloadHooked;
 
-        /// <summary>The menu row: pick an app, then open it in a pane.</summary>
+        /// <summary>The programs open now (in opening order), for the side pane's switcher.</summary>
+        public static List<OpenProgram> OpenPrograms()
+        {
+            Programs.RemoveAll(p => p.Host.IsDisposed);
+            return new List<OpenProgram>(Programs);
+        }
+
+        /// <summary>Swaps a program's view in (the switcher's row).</summary>
+        public static void Reveal(OpenProgram program)
+        {
+            if (!program.Host.IsDisposed) TaskPaneManager.Show(program.Id, () => program.Host, program.Title);
+        }
+
+        /// <summary>The ribbon button: pick an app, then open it in a pane.</summary>
         public static void PickAndOpen()
         {
             try
@@ -33,6 +48,25 @@ namespace KleiKodesh.ProgramInPane
             catch (Exception ex) { ProgramHost.Log("open failed: " + ex); MessageBox.Show(ex.Message, "Klei Kodesh"); }
         }
 
+        /// <summary>The other entry: any program file, picked from disk.</summary>
+        public static void PickExeAndOpen()
+        {
+            try
+            {
+                using (var dialog = new OpenFileDialog { Filter = "Programs (*.exe)|*.exe", Title = AddinUiLanguage.T("בחר תוכנה לפתיחה בחלונית", "Choose a program to open in the pane") })
+                {
+                    if (dialog.ShowDialog() != DialogResult.OK) return;
+                    string exe = dialog.FileName;
+                    Open(System.IO.Path.GetFileNameWithoutExtension(exe), h => h.Start(exe));
+                }
+            }
+            catch (Exception ex) { ProgramHost.Log("open failed: " + ex); MessageBox.Show(ex.Message, "Klei Kodesh"); }
+        }
+
+        /// <summary>
+        /// The program as a view of the side pane (with the switcher, pop-out, docking - like every pane): one view per
+        /// program opened. A start that fails takes its view out again; closing the side pane closes the program.
+        /// </summary>
         static void Open(string title, Action<ProgramHost> start)
         {
             if (!_unloadHooked)
@@ -41,29 +75,19 @@ namespace KleiKodesh.ProgramInPane
                 _unloadHooked = true;
                 AppDomain.CurrentDomain.DomainUnload += (s, e) => ProgramHost.CloseAll();
             }
-            var host = new ProgramHost();
-            var pane = Globals.ThisAddIn.CustomTaskPanes.Add(host, title);
-            Panes.Add(pane);
-            pane.Width = 600;
-            pane.Visible = true;
-            bool closed = false;
-            void Close()
-            {
-                if (closed) return;
-                closed = true;
-                host.CloseProgram();
-                Panes.Remove(pane);
-                try { Globals.ThisAddIn.CustomTaskPanes.Remove(pane); } catch (Exception ex) { ProgramHost.Log("pane remove: " + ex.Message); }
-            }
-            pane.VisibleChanged += (s, e) => { try { if (!pane.Visible) Close(); } catch (Exception ex) { ProgramHost.Log("pane hide: " + ex.Message); } };
-            host.Failed += why =>
+            var opened = new OpenProgram { Id = "ProgramInPane:" + (++_count), Title = title, Host = new ProgramHost() };
+            Programs.Add(opened);
+            opened.Host.Disposed += (s, e) => Programs.Remove(opened);
+            opened.Host.Failed += why =>
             {
                 ProgramHost.Log("failed: " + why);
                 MessageBox.Show(why, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                Close();
+                OfficePaneChrome.SidePanes.RemoveView(opened.Host);
             };
-            try { start(host); }
-            catch { Close(); throw; }
+            if (TaskPaneManager.Show(opened.Id, () => opened.Host, title) == null) { opened.Host.Dispose(); return; }
+            try { start(opened.Host); }
+            catch { OfficePaneChrome.SidePanes.RemoveView(opened.Host); throw; }
         }
+
     }
 }

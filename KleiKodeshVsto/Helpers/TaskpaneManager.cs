@@ -43,17 +43,19 @@ namespace KleiKodesh.Helpers
                 catch { return System.Globalization.CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft; }
             };
             SidePanes.NewPaneSuperTip = rtl => KleiKodesh.Ribbon.AddinText.Tip("NewPane");
-            // Another program in a pane of its own: under a heading that says it is the user's own responsibility.
-            SidePanes.MoreRows = rtl => new List<PaneMenu.Row>
+            // The programs / apps open right now in panes of their own (ProgramInPane; opened from the ribbon), under
+            // a heading that says they are the user's own responsibility. None open: no group at all.
+            SidePanes.MoreRows = rtl =>
             {
-                PaneMenu.Row.Separator,
-                PaneMenu.Row.Heading(AddinUiLanguage.T("באחריות המשתמש בלבד", "At your own responsibility")),
-                new PaneMenu.Row
+                var open = KleiKodesh.ProgramInPane.ProgramInPane.OpenPrograms();
+                if (open.Count == 0) return null;
+                var rows = new List<PaneMenu.Row> { PaneMenu.Row.Separator, PaneMenu.Row.Heading(KleiKodesh.Ribbon.AddinText.Label("UserResponsibility")) };
+                foreach (var p in open)
                 {
-                    Text = KleiKodesh.Ribbon.AddinText.Label("ProgramInPane"), Glyph = '\uE71D',   // Fluent "all apps"
-                    SuperTip = KleiKodesh.Ribbon.AddinText.Tip("ProgramInPane"),
-                    Click = KleiKodesh.ProgramInPane.ProgramInPane.PickAndOpen,
-                },
+                    var program = p;
+                    rows.Add(new PaneMenu.Row { Text = program.Title, Glyph = '\uE71D' /* Fluent "all apps" */, Click = () => KleiKodesh.ProgramInPane.ProgramInPane.Reveal(program), Close = () => SidePanes.RemoveView(program.Host) });
+                }
+                return rows;
             };
 
             try

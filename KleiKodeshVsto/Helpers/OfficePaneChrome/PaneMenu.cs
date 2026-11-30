@@ -22,6 +22,8 @@ namespace OfficePaneChrome
             public string Tip, SuperTip;
             /// <summary>The menu disposes <see cref="Image"/> when it closes (an image made fresh for this menu).</summary>
             public bool DisposeImage;
+            /// <summary>Set: the row shows a close X at its end while hovered; clicking the X runs this instead of <see cref="Click"/>.</summary>
+            public Action Close;
             /// <summary>A shaded band with bold text, as the menu's header - for a group further down the menu.</summary>
             public bool Header;
             public static Row Separator => new Row();
@@ -81,7 +83,18 @@ namespace OfficePaneChrome
                 if (row.Header) { menu.Items.Add(new ToolStripLabel(row.Text) { AutoSize = false, Height = Px(HeaderDip), Font = HeaderFont, Margin = Padding.Empty }); continue; }
                 var r = row;
                 var item = new ToolStripMenuItem(row.Text) { AutoSize = false, Height = Px(RowDip), Margin = Padding.Empty, Checked = row.Current, Tag = (object)row.Image ?? (row.Glyph != '\0' ? (object)row.Glyph : null) };
-                item.Click += (s, e) => r.Click?.Invoke();
+                if (r.Close != null)
+                {
+                    // The X at the row's end: tracked while the mouse is over the row, it takes the click.
+                    c.Closable.Add(item);
+                    bool downOnX = false;
+                    item.MouseMove += (s, e) => { bool over = CloseRect(item, c).Contains(e.Location); if (over != (c.OverX == item)) { c.OverX = over ? item : null; item.Invalidate(); } };
+                    item.MouseLeave += (s, e) => { downOnX = false; if (c.OverX == item) { c.OverX = null; item.Invalidate(); } };
+                    item.MouseDown += (s, e) => downOnX = CloseRect(item, c).Contains(e.Location);
+                    item.MouseUp += (s, e) => { if (!CloseRect(item, c).Contains(e.Location)) downOnX = false; };   // pressed on the X, released off it: no close
+                    item.Click += (s, e) => { if (downOnX) { downOnX = false; r.Close(); } else r.Click?.Invoke(); };
+                }
+                else item.Click += (s, e) => r.Click?.Invoke();
                 if (!string.IsNullOrWhiteSpace(r.SuperTip) || !string.IsNullOrWhiteSpace(r.Tip))
                 {
                     // Beside the menu, at the hovered row (Office shows a menu item's supertip there too).
@@ -133,7 +146,19 @@ namespace OfficePaneChrome
             menu.Show(new Point(x, y), ToolStripDropDownDirection.BelowRight);
         }
 
-        sealed class Colors { public Color Back, Text, HeaderBack, HeaderText, Hover, Separator, Border; public float Scale; public bool Rtl; }
+        sealed class Colors
+        {
+            public Color Back, Text, HeaderBack, HeaderText, Hover, Separator, Border; public float Scale; public bool Rtl;
+            public readonly HashSet<ToolStripItem> Closable = new HashSet<ToolStripItem>();
+            public ToolStripItem OverX;
+        }
+
+        /// <summary>The close X of a row: an icon-sized box at the row's reading end.</summary>
+        static Rectangle CloseRect(ToolStripItem item, Colors c)
+        {
+            int box = (int)Math.Round((IconDip + 4) * c.Scale), inset = (int)Math.Round(2 * c.Scale);
+            return new Rectangle(c.Rtl ? inset : item.Width - inset - box, (item.Height - box) / 2, box, box);
+        }
 
         sealed class Renderer : ToolStripRenderer
         {
@@ -177,6 +202,13 @@ namespace OfficePaneChrome
                 if (item.Tag is Image img) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(img, iconRect); }
                 else if (item.Tag is char glyph) Fluent.Glyph(g, glyph, iconRect, c.Text, 12 * c.Scale);
                 int start = Px(TextStartDip), end = Px(TextEndDip);
+                if (c.Closable.Contains(item) && item.Selected)
+                {
+                    var x = CloseRect(item, c);
+                    if (c.OverX == item) using (var b = new SolidBrush(ControlPaint.Dark(c.Hover, 0.05f))) g.FillRectangle(b, x);
+                    Fluent.Glyph(g, Fluent.Close, x, c.Text, 9 * c.Scale);
+                    end = Math.Max(end, x.Width + Px(4));
+                }
                 var textRect = new Rectangle(c.Rtl ? end : start, 0, w - start - end, h);
                 TextRenderer.DrawText(g, item.Text, RowFont, textRect, c.Text,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | align);

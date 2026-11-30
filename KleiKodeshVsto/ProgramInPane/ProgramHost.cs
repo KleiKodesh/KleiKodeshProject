@@ -33,7 +33,7 @@ namespace KleiKodesh.ProgramInPane
         volatile bool _overlay;
         bool _storeApp;
         int _inset;                              // a title bar we can't remove (Store apps): kept above the pane, cut off
-        IntPtr _wordTop, _hookWord, _hookFg, _hookMin;
+        IntPtr _wordTop, _hookWord, _hookFg, _hookMin, _hookShown;
         WinEventProc _onWordEvent;
         DateTime _takenAt; uint _takenPid; bool _restarted;
         const string SettingsSection = "ProgramInPane";
@@ -85,6 +85,9 @@ namespace KleiKodesh.ProgramInPane
             _worker = new Thread(() => { foreach (var a in _work.GetConsumingEnumerable()) { try { a(); } catch (Exception ex) { Log("worker: " + ex.Message); } } })
                 { IsBackground = true, Name = "ExeInPane worker" };
             _worker.Start();
+            // A view of the side pane: swapped out (hidden), popped out (another top-level window) - the window follows.
+            VisibleChanged += (s, e) => { if (_overlay && _taken) Safe("shown/hidden", () => Place(false)); };
+            ParentChanged += (s, e) => { if (_overlay && _taken) Safe("moved", () => Place(false)); };
             Disposed += (s, e) => { Hosts.Remove(this); CloseProgram(); _tick.Dispose(); _work.CompleteAdding(); _slotThread?.Dispose(); };
         }
 
@@ -540,6 +543,9 @@ namespace KleiKodesh.ProgramInPane
                 _hookWord = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, _onWordEvent, wordPid, 0, WINEVENT_OUTOFCONTEXT);
                 _hookFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _onWordEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
                 _hookMin = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _onWordEvent, wordPid, 0, WINEVENT_OUTOFCONTEXT);
+                // Word's windows shown / hidden: the side pane hidden or closed (our hide button, our X), popped out into
+                // its own window or back in - whatever window holds the pane now, the program's window follows it.
+                _hookShown = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, IntPtr.Zero, _onWordEvent, wordPid, 0, WINEVENT_OUTOFCONTEXT);
             }
             bool store = _storeApp;
             Queue(() =>
@@ -597,6 +603,11 @@ namespace KleiKodesh.ProgramInPane
             // Word came forward: a window Word can't own is put back right above it (an owned one is there already).
             if (evt == EVENT_SYSTEM_FOREGROUND) { if (hwnd == _wordTop && _ownerRefused) Place(false); return; }
             if (evt == EVENT_SYSTEM_MINIMIZESTART || evt == EVENT_SYSTEM_MINIMIZEEND) { if (hwnd == _wordTop) Place(evt == EVENT_SYSTEM_MINIMIZEEND); return; }
+            if (evt == EVENT_OBJECT_SHOW || evt == EVENT_OBJECT_HIDE)
+            {
+                if (idObject == 0 && (hwnd == _wordTop || hwnd == _mixedHandle || IsChild(hwnd, _mixedHandle))) Place(false);
+                return;
+            }
             // Word or the pane moved or changed size: follow.
             if (idObject == 0 && (hwnd == _wordTop || hwnd == _mixedHandle || IsChild(hwnd, _mixedHandle))) Place(false);
         }
@@ -630,7 +641,16 @@ namespace KleiKodesh.ProgramInPane
         {
             IntPtr w = _window;
             if (w == IntPtr.Zero || _mixedHandle == IntPtr.Zero) return;
-            if (IsIconic(_wordTop) || !IsWindowVisible(_mixedHandle))
+            // The pane may now sit in another top-level window (popped out): that one owns the program's window.
+            // Not while the view is out of its pane (being closed: its root is itself, or a parking window).
+            IntPtr root = IsHandleCreated ? GetAncestor(Handle, GA_ROOT) : IntPtr.Zero;
+            if (root != IntPtr.Zero && root != _wordTop && root != Handle && IsWindowVisible(root))
+            {
+                _wordTop = root;
+                Queue(() => { if (w == _window) SetOwner(w, root); });
+            }
+            // Hidden while it can't be seen: Word minimized, the side pane hidden, or another view swapped in.
+            if (IsIconic(_wordTop) || !IsWindowVisible(_mixedHandle) || !IsHandleCreated || !IsWindowVisible(Handle))
             {
                 if (_placeLogs++ < 20) Log("  place: hide (Word minimized " + IsIconic(_wordTop) + ", pane visible " + IsWindowVisible(_mixedHandle) + ")");
                 SetWindowPos(w, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS);
@@ -694,6 +714,7 @@ namespace KleiKodesh.ProgramInPane
             if (_hookWord != IntPtr.Zero) { UnhookWinEvent(_hookWord); _hookWord = IntPtr.Zero; }
             if (_hookFg != IntPtr.Zero) { UnhookWinEvent(_hookFg); _hookFg = IntPtr.Zero; }
             if (_hookMin != IntPtr.Zero) { UnhookWinEvent(_hookMin); _hookMin = IntPtr.Zero; }
+            if (_hookShown != IntPtr.Zero) { UnhookWinEvent(_hookShown); _hookShown = IntPtr.Zero; }
             if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
             if (_hook2 != IntPtr.Zero) { UnhookWinEvent(_hook2); _hook2 = IntPtr.Zero; }
             _hookedPid = 0;
@@ -763,6 +784,7 @@ namespace KleiKodesh.ProgramInPane
         }
 
         const int GWL_HWNDPARENT = -8, GWL_STYLE = -16, GWL_EXSTYLE = -20, SW_SHOW = 5, SW_RESTORE = 9;
+        const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_HIDE = 0x8003;
         const uint GA_ROOT = 2, EVENT_SYSTEM_FOREGROUND = 0x3, EVENT_SYSTEM_MINIMIZESTART = 0x16, EVENT_SYSTEM_MINIMIZEEND = 0x17,
             SWP_NOMOVE = 0x2, SWP_NOSIZE = 0x1, SWP_HIDEWINDOW = 0x80;
         const long WS_EX_TOOLWINDOW = 0x80;
