@@ -15,7 +15,7 @@
     "setDefaultSort": "Set as default",
     "setDefaultSortHint": "Rebuild the search index in this order, so results arrive in it",
     "setDefaultSortConfirmTitle": "Make \"{label}\" the default order?",
-    "setDefaultSortConfirmDesc": "From now on, search results will arrive in this order with no sorting step.\nThe search index will be rebuilt; until it finishes, searches find only part of the library.",
+    "setDefaultSortConfirmDesc": "From now on, search results will arrive in this order.\nThe search index will be rebuilt; until it finishes, searches find only part of the library.",
     "setDefaultSortConfirmOk": "Rebuild",
     "setDefaultSortAlready": "This is already the default order",
     "setDefaultSortRelevance": "Relevance depends on the search, so it cannot be the default order"
