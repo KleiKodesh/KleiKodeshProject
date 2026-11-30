@@ -393,13 +393,17 @@ export const useTabStore = defineStore('tabs', () => {
     const from = tab.windowKey ?? ''
     const to = toWindow ?? freeWindowKey()
     if (from === to) return to
-    tabs.value.splice(tabs.value.indexOf(tab), 1)
+    // One change of the list, never "removed, then added": the tab's file registration (tabFileRegistrations, which
+    // sees every change on its own) would take a removal as the tab going away and release its file - a moved PDF
+    // tab then got 404 for its own file in the new window.
+    const rest = tabs.value.filter((t) => t !== tab)
     const moved: Tab = { ...tab }
     if (to === '') delete moved.windowKey
     else moved.windowKey = to
-    const inTarget = tabs.value.filter((t) => (t.windowKey ?? '') === to)
+    const inTarget = rest.filter((t) => (t.windowKey ?? '') === to)
     const before = position >= 0 && position < inTarget.length ? inTarget[position] : undefined
-    tabs.value.splice(before ? tabs.value.indexOf(before) : tabs.value.length, 0, moved)
+    rest.splice(before ? rest.indexOf(before) : rest.length, 0, moved)
+    tabs.value = rest
     activeByWindow.value = { ...activeByWindow.value, [to]: tabId }
     focusedWindow.value = to
     leaveWindowIfEmpty(from, tabId)

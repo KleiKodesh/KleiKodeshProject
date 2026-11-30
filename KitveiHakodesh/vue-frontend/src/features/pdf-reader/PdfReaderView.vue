@@ -25,6 +25,7 @@ import { usePdfNotes } from './usePdfNotes'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
+import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
 import type { PdfOutlineEntry as BridgeOutlineEntry } from '@/stores/bookViewStore'
 import { usePdfSave } from './usePdfSave'
@@ -67,7 +68,6 @@ import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
-import { logError } from '@/utils/errorLog'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -513,7 +513,11 @@ const printHostWindow = useHostWindow()
  * call. Returns false when nothing could be printed this way, true once print() was called.
  */
 let printFrame: HTMLIFrameElement | null = null
+/** Stops listening for the host's 'printPreviewClosed' of the current print frame. */
+let printFrameWatch: (() => void) | null = null
 function removePrintFrame() {
+  printFrameWatch?.()
+  printFrameWatch = null
   printFrame?.remove()
   printFrame = null
 }
@@ -526,7 +530,7 @@ async function printViaFrame(): Promise<boolean> {
   let src: string | null = null
   try {
     if (address != null && new URL(address, win.location.href).origin === win.location.origin) src = address
-  } catch (err) { logError('PdfReaderView: printViaFrame', err) /* not an address */ }
+  } catch { /* not an address */ }
   if (!src) src = await streamedAddressOf(address)
   if (!src) return false
   removePrintFrame()
@@ -558,31 +562,27 @@ async function printViaFrame(): Promise<boolean> {
         if (printFrame === frame) removePrintFrame()
         return resolve(false)
       }
-      // The frame holds the whole document (~1 GB on a big scan): it goes as soon as the preview is closed, printed or
-      // cancelled. print() that returned only after a while waited for the preview: it is closed, the frame goes now.
-      // Otherwise the preview is still up: the frame goes at afterprint (cancelling was measured NOT to reach the frame's
-      // own listener) or at the first input the window gets again (the preview covers the window while it is up).
+      // The frame holds the whole document (~1 GB on a big scan) and must live while the preview is up: removing it
+      // closes the preview (measured, right after it opened and after its pages showed). The page itself gets no
+      // signal when the preview closes (measured: print() returns at once, afterprint goes to the PDF viewer inside the
+      // frame, focus coming back is unreliable); the desktop host sees the preview page close and says so
+      // (PrintPreviewWatch.cs, 'printPreviewClosed', on every close, also while minimized). The frame goes then.
+      // print() that returned only after a while waited for the preview (a browser without the host).
       if (printReturnedAfter > 300) {
         hostDiagLog('print', `print() returned after ${Math.round(printReturnedAfter)} ms (the preview is closed): frame removed`)
         if (printFrame === frame) removePrintFrame()
         return resolve(true)
       }
-      hostDiagLog('print', `print() returned after ${Math.round(printReturnedAfter)} ms: the frame goes when the preview closes`)
-      const events = ['afterprint', 'focus', 'pointerdown', 'keydown', 'wheel'] as const
-      const done = (e: Event) => {
-        hostDiagLog('print', `preview over (${e.type}): frame removed`)
-        for (const name of events) win.removeEventListener(name, done, true)
+      // Previews of other windows may still be up: which one closed is not told, so this frame goes only when none is
+      // left open (removing a frame closes its preview).
+      const stopWatching = onWebviewEvent((msg: { event?: string; stillOpen?: number }) => {
+        if (msg?.event !== 'printPreviewClosed' || (msg.stillOpen ?? 0) > 0) return
+        stopWatching()
+        hostDiagLog('print', 'preview closed: frame removed')
         if (printFrame === frame) removePrintFrame()
-      }
-      try { frame.contentWindow?.addEventListener('afterprint', done, { once: true }) } catch { /* not reachable */ }
-      // Armed a moment later: the click that started the print must not count as "back from the preview". Focus leaves
-      // the frame first: measured, keys went into the focused frame and never reached this window's listeners.
-      win.setTimeout(() => {
-        if (printFrame !== frame) return
-        if (win.document.activeElement === frame) frame.blur()
-        win.focus()
-        for (const name of events) win.addEventListener(name, done, true)
-      }, 500)
+      })
+      // A frame removed another way (the next print, the viewer closing) stops listening too.
+      printFrameWatch = stopWatching
       resolve(true)
     }, { once: true })
     win.document.body.appendChild(frame)

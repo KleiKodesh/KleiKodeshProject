@@ -115,14 +115,18 @@ export function onWebviewEvent(fn: EventListener): () => void {
  * finishes with an hbPdfReady/hbPdfCancelled push) call this after their service round-trip
  * so the existing store listeners fire unchanged. No-op semantics are identical to a C# push.
  */
+/** Every listener of the moment gets the event: over a copy, so one that unsubscribes while handling it (a print
+ *  frame removed on 'printPreviewClosed') does not make the next listener be skipped. */
+function dispatchWebviewEvent(msg: Record<string, unknown>): void {
+  for (const fn of [..._listeners]) fn(msg)
+}
+
 export function emitWebviewEvent(msg: Record<string, unknown>): void {
-  for (const fn of _listeners) fn(msg)
+  dispatchWebviewEvent(msg)
 }
 
 // Only the C# host pushes events into this channel; in dev the bridge functions call
 // emitWebviewEvent directly after their service round-trip.
 if (hasHostBridge) {
-  window.__onWebviewEvent = (msg) => {
-    for (const fn of _listeners) fn(msg)
-  }
+  window.__onWebviewEvent = (msg) => dispatchWebviewEvent(msg)
 }

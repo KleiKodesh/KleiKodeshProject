@@ -252,6 +252,7 @@
     <Compile Include="Pdf\LocalFileHandler.cs" />
     <Compile Include="Pdf\PdfFilePrinter.cs" />
     <Compile Include="Pdf\PdfViewerReady.cs" />
+    <Compile Include="Pdf\PrintPreviewWatch.cs" />
     <Compile Include="Pdf\PdfOpenLog.cs" />
     <Compile Include="Pdf\WindowsRecentDocuments.cs" />
     <Compile Include="Pdf\WordToPdfConverter.cs" />

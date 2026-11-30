@@ -67,3 +67,22 @@ describe('tabStore position saves for a closed tab', () => {
     expect(idb.puts).toEqual([])
   })
 })
+
+/**
+ * A tab moved to another window keeps its file: the move is one change of the list, never "removed, then added"
+ * (tabFileRegistrations sees each change on its own and released the file of a moved PDF tab, which then got 404).
+ */
+describe('tabStore move to another window', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('does not release the moved tab\'s file', async () => {
+    const { disposeLocalFileHost } = await import('@/webview-host/bridge')
+    const store = useTabStore()
+    const tab = store.openTab({ route: '/pdf-view', title: 'a.pdf', localFilePath: 'C:\a.pdf', localFileVirtualUrl: 'http://kitvei-localfile-open/t/a.pdf' })
+    vi.mocked(disposeLocalFileHost).mockClear()
+    store.moveTabToWindow(tab.id, null)
+    expect(disposeLocalFileHost).not.toHaveBeenCalled()
+    store.closeTab(tab.id)
+    expect(disposeLocalFileHost).toHaveBeenCalledTimes(1)
+  })
+})

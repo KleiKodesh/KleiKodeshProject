@@ -1043,6 +1043,7 @@ namespace KitveiHakodeshLib
 
             PdfOpenLog.Begin();
             PdfOpenLog.WatchPage(_webView.CoreWebView2);
+            PrintPreviewWatch.Start(_webView.CoreWebView2, _bridge);
             _webView.CoreWebView2.WebMessageReceived += OnMessageReceived;
             _webView.CoreWebView2.ProcessFailed += OnPageProcessFailed;
             _webView.CoreWebView2.DownloadStarting += OnDownloadStarting;
