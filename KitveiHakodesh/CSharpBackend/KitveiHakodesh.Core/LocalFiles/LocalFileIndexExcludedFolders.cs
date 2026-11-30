@@ -88,7 +88,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             var migrated = ReadOrEmpty(legacy);
             if (migrated.Count > 0)
             {
-                try { Save(indexPath, migrated); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexExcludedFolders.Load", swallowed); /* best effort */ }
+                try { Save(indexPath, migrated); } catch { /* best effort */ }
             }
             return migrated;
         }
@@ -164,10 +164,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                     }
                     catch
                     {
-                        try { File.Move(backup, file); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexExcludedFolders.Save", swallowed); /* restore failed — .bak remains */ }
+                        try { File.Move(backup, file); } catch { /* restore failed — .bak remains */ }
                         throw;
                     }
-                    try { File.Delete(backup); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexExcludedFolders.Save", swallowed); /* harmless leftover */ }
+                    try { File.Delete(backup); } catch { /* harmless leftover */ }
                 }
             }
             catch
@@ -175,7 +175,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // Only clean up the staging file while the real one is still there. If `file`
                 // is missing, this .tmp may be the only copy of the list left — keep it.
                 try { if (File.Exists(file) && File.Exists(temp)) File.Delete(temp); }
-                catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexExcludedFolders.Save", swallowed); /* best effort */ }
+                catch { /* best effort */ }
                 throw;
             }
         }

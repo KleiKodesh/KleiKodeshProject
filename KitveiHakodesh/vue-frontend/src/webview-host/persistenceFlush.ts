@@ -1,6 +1,6 @@
 import { nextTick } from 'vue'
 import { sealLocalStorageKeys } from '@/utils/persistence'
-import { logError, logged } from '@/utils/errorLog'
+import { logged } from '@/utils/errorLog'
 
 /**
  * Everything that still owes a persistence write, so it can all be written at once
@@ -54,7 +54,7 @@ export function registerPendingWriter(flush: Flusher): () => void {
 export function capturePositionsForTab(tabId: string): void {
   for (const [capture, owner] of positionCaptures) {
     if (owner !== tabId) continue
-    try { void capture() } catch (err) { logError('persistenceFlush: capturePositionsForTab', err) /* one broken saver must not stop the close */ }
+    try { void capture() } catch { /* one broken saver must not stop the close */ }
   }
 }
 

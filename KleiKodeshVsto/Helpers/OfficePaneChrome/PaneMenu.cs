@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace OfficePaneChrome
 {
@@ -51,7 +52,7 @@ namespace OfficePaneChrome
         public static void Show(string header, IList<Row> rows, Rectangle anchor, IntPtr owner, Color titleBack, bool rtl, float scale, Action closed = null)
         {
             MenuPalette p = null;
-            try { p = Palette(); } catch { }
+            try { p = Palette(); } catch (Exception swallowed) { HostErrorLog.Report("PaneMenu.Show", swallowed); }
             if (p == null) p = Fluent.IsDark(titleBack) ? MenuPalette.Dark : MenuPalette.Light;
             var c = new Colors
             {
@@ -123,7 +124,7 @@ namespace OfficePaneChrome
             {
                 tip?.Dispose();
                 foreach (var row in rows) if (row.DisposeImage) row.Image?.Dispose();
-                try { closed?.Invoke(); } catch { }
+                try { closed?.Invoke(); } catch (Exception swallowed) { HostErrorLog.Report("PaneMenu.Show", swallowed); }
                 menu.BeginInvoke((Action)menu.Dispose);
             };
             menu.Show(new Point(x, y), ToolStripDropDownDirection.BelowRight);

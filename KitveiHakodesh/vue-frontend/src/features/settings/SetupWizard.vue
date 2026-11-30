@@ -14,7 +14,6 @@ import SetupWizardStepDivineNames from './SetupWizardStepDivineNames.vue'
 import SetupWizardStepShortcuts from './SetupWizardStepShortcuts.vue'
 import SetupWizardStepTerms from './SetupWizardStepTerms.vue'
 import UiLanguageToggle from './UiLanguageToggle.vue'
-import { logError } from '@/utils/errorLog'
 
 const settings = useSettingsStore()
 
@@ -55,7 +54,7 @@ function readTermsTick(): boolean {
 }
 const termsAgreed = ref(settings.termsAccepted || readTermsTick())
 watch(termsAgreed, v => {
-  try { sessionStorage.setItem(TERMS_KEY, v ? '1' : '0') } catch (err) { logError('SetupWizard: readTermsTick', err) /* ignore */ }
+  try { sessionStorage.setItem(TERMS_KEY, v ? '1' : '0') } catch { /* ignore */ }
 })
 
 const steps = computed<Step[]>(() => {
@@ -136,7 +135,7 @@ function readSavedStep(): number {
 }
 const stepIndex = ref(readSavedStep())
 watch(stepIndex, () => {
-  try { sessionStorage.setItem(STEP_KEY, steps.value[stepIndex.value] ?? '') } catch (err) { logError('SetupWizard: readSavedStep', err) /* ignore */ }
+  try { sessionStorage.setItem(STEP_KEY, steps.value[stepIndex.value] ?? '') } catch { /* ignore */ }
 })
 // `steps` is never empty (it always starts with 'welcome') and stepIndex only ever
 // moves within it, so the fallback is unreachable — it is here to keep the type
@@ -149,7 +148,7 @@ watch(dismissed, d => {
   if (d) try {
     sessionStorage.removeItem(STEP_KEY)
     sessionStorage.removeItem(TERMS_KEY)
-  } catch (err) { logError('SetupWizard: readSavedStep', err) /* ignore */ }
+  } catch { /* ignore */ }
 })
 
 const progressPct = computed(() =>

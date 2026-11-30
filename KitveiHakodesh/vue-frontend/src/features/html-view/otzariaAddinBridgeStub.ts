@@ -40,7 +40,7 @@ export function buildBridgeStubScript(): string {
     }
     if (data.type === 'otzaria-event') {
       var handlers = eventHandlers[data.event]; if (!handlers) return;
-      for (var i = 0; i < handlers.length; i++) { try { handlers[i](data.payload); } catch (_) {} }
+      for (var i = 0; i < handlers.length; i++) { try { handlers[i](data.payload); } catch (err) { console.error('[otzaria addin handler]', err); } }
     }
   });
 

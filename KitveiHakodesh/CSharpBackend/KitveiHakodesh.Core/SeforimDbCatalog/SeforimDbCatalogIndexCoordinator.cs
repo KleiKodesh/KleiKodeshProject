@@ -509,7 +509,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
                         _log(CatalogIndexLogLevel.Warning,
                             "catalog TOC reset: build still unwinding after 30s — waiting before deleting the index",
                             null);
-                    try { build.Wait(); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.ResetIndexCore", swallowed); /* cancelled or faulted */ }
+                    try { build.Wait(); } catch { /* cancelled or faulted */ }
                 }
 
                 // Searches run outside the lock, so cancel the in-flight one BEFORE disposing
@@ -555,9 +555,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         private void CancelActiveSearch()
         {
             try { Interlocked.Exchange(ref _searchCts, null)?.Cancel(); }
-            catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.CancelActiveSearch", swallowed); /* that search already finished and disposed it */ }
+            catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
             try { Interlocked.Exchange(ref _scopedSearchCts, null)?.Cancel(); }
-            catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.CancelActiveSearch", swallowed); /* that search already finished and disposed it */ }
+            catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
         }
 
         /// <summary>
@@ -603,7 +603,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             if (build != null)
             {
                 try { build.Wait(buildWaitTimeout ?? TimeSpan.FromSeconds(25)); }
-                catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.Shutdown", swallowed); /* cancelled or faulted */ }
+                catch { /* cancelled or faulted */ }
             }
         }
 

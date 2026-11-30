@@ -83,7 +83,7 @@ namespace KitveiHakodeshLib
                 // for DarkNet's initial registration of the window handle.
                 DarkNet.Instance.SetWindowThemeForms(hostForm, isDark ? Theme.Dark : Theme.Light);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerTheme.OnHostFormHandleCreated", swallowed); /* best-effort — VSTO or other hosts may not support this */ }
+            catch { /* best-effort — VSTO or other hosts may not support this */ }
         }
 
         /// <summary>
@@ -102,7 +102,7 @@ namespace KitveiHakodeshLib
                 _webView.CoreWebView2.Profile.PreferredColorScheme =
                     isDark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerTheme.ApplyBrowserUiColorScheme", swallowed); /* best-effort — older runtimes may lack the profile API */ }
+            catch { /* best-effort — older runtimes may lack the profile API */ }
         }
 
         private void ApplyTitleBarTheme(bool isDark)
@@ -115,7 +115,7 @@ namespace KitveiHakodeshLib
                 // is shown — this is the documented live-toggle API per the DarkNet README.
                 DarkNet.Instance.SetWindowThemeForms(hostForm, isDark ? Theme.Dark : Theme.Light);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerTheme.ApplyTitleBarTheme", swallowed); /* best-effort — no-op if DarkNet can't apply the theme */ }
+            catch { /* best-effort — no-op if DarkNet can't apply the theme */ }
         }
 
         /// <summary>

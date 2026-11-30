@@ -403,7 +403,7 @@ namespace KitveiHakodeshLib
                 if (SetPopupOwner != null) DarkNet.Instance.SetCurrentProcessTheme(Theme.Auto); // VSTO only
                 DarkNet.Instance.SetWindowThemeForms(form, isDark ? Theme.Dark : Theme.Light);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerPopup.SetPopupTheme", swallowed); /* best-effort */ }
+            catch { /* best-effort */ }
         }
 
         // VSTO task pane has no host Form to borrow an icon from — the add-in's own icon file.

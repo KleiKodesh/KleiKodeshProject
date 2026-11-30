@@ -154,7 +154,7 @@ namespace FtsLib.Indexing
                 if (_priorityRaised)
                 {
                     try { Thread.CurrentThread.Priority = _priorityToRestore; }
-                    catch (Exception) { }
+                    catch (Exception swallowed) { HandledErrors.Report("BackgroundPriorityScope.Dispose", swallowed); }
                     return;
                 }
                 if (!_ended) return;
@@ -162,7 +162,7 @@ namespace FtsLib.Indexing
                 // the rest of that scope runs at normal priority — slower for everyone else,
                 // never incorrect.
                 try { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); }
-                catch (Exception) { }
+                catch (Exception swallowed) { HandledErrors.Report("BackgroundPriorityScope.Dispose", swallowed); }
             }
         }
 
@@ -178,12 +178,12 @@ namespace FtsLib.Indexing
             if (_osModeBegun)
             {
                 try { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END); }
-                catch (Exception) { /* nothing left to restore */ }
+                catch { /* nothing left to restore */ }
             }
             else if (_managedPriorityChanged)
             {
                 try { Thread.CurrentThread.Priority = _managedPriorityToRestore; }
-                catch (Exception) { /* thread is exiting — the priority dies with it */ }
+                catch { /* thread is exiting — the priority dies with it */ }
             }
         }
     }

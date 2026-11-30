@@ -125,6 +125,6 @@ internal sealed class UpdaterService(
             Directory.CreateDirectory(Updater.DownloadFolder);
             File.WriteAllText(StampPath, DateTime.UtcNow.ToString("o"));
         }
-        catch (Exception swallowed) { HandledErrorLog.Report("UpdaterService.WriteStamp", swallowed); /* a missing stamp only means checking again sooner */ }
+        catch { /* a missing stamp only means checking again sooner */ }
     }
 }

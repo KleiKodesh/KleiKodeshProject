@@ -81,7 +81,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
             if (!_downloads.TryGetValue(bookId, out var cancellation)) return false;
 
             try { cancellation.Cancel(); }
-            catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.Cancel", swallowed); /* the download already ended — same outcome */ }
+            catch (ObjectDisposedException) { /* the download already ended — same outcome */ }
             return true;
         }
 
@@ -329,7 +329,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 {
                     if (File.Exists(Path.Combine(localFolder, bookId + ".pdf"))) present.Add(bookId);
                 }
-                catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.WhichAreDownloaded", swallowed); /* disconnected drive or permission — skip this one */ }
+                catch { /* disconnected drive or permission — skip this one */ }
             }
 
             return present;
@@ -378,7 +378,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                     Directory.CreateDirectory(localFolder);
                     return Path.Combine(localFolder, bookId + ".pdf");
                 }
-                catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.ChooseDestination", swallowed); /* unwritable — the cache below still works */ }
+                catch { /* unwritable — the cache below still works */ }
             }
 
             Directory.CreateDirectory(_cacheDirectory);
@@ -504,10 +504,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 for (int i = 0; i < cached.Length - MaxCachedPdfs; i++)
                 {
                     try { cached[i].Delete(); }
-                    catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.EvictCache", swallowed); /* open or already gone */ }
+                    catch { /* open or already gone */ }
                 }
             }
-            catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.EvictCache", swallowed); /* the cache folder vanished — nothing to evict */ }
+            catch { /* the cache folder vanished — nothing to evict */ }
         }
 
         /// <summary>Clears .part files left by a download that was killed rather than cancelled
@@ -520,10 +520,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 foreach (string part in Directory.EnumerateFiles(_cacheDirectory, "*.part"))
                 {
                     try { File.Delete(part); }
-                    catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.SweepStaleParts", swallowed); /* open or already gone */ }
+                    catch { /* open or already gone */ }
                 }
             }
-            catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksDownloader.SweepStaleParts", swallowed); /* the cache folder vanished — nothing to sweep */ }
+            catch { /* the cache folder vanished — nothing to sweep */ }
         }
 
         /// <summary>Deletes a file, retrying briefly. A just-cancelled async FileStream can

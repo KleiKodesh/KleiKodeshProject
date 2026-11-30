@@ -25,7 +25,7 @@ namespace KitveiHakodeshLib.LocalFile
         {
             if (!Enabled || string.IsNullOrEmpty(filePath)) return;
             try { SHAddToRecentDocs(SHARD_PATHW, filePath); }
-            catch (Exception swallowed) { HostErrorLog.Report("WindowsRecentDocuments.Add", swallowed); /* best-effort: a missing Recent entry costs nothing else */ }
+            catch { /* best-effort: a missing Recent entry costs nothing else */ }
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]

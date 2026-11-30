@@ -444,10 +444,10 @@ namespace KitveiHakodeshLib
                         if (Directory.GetCreationTimeUtc(dir) > cutoff) continue;
                         Directory.Delete(dir, true);
                     }
-                    catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PurgeOldExports", swallowed); /* still open in Word, or not ours to delete */ }
+                    catch { /* still open in Word, or not ours to delete */ }
                 }
             }
-            catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PurgeOldExports", swallowed); /* the sweep is never worth failing an export over */ }
+            catch { /* the sweep is never worth failing an export over */ }
         }
 
         private static string BuildSafeFileName(string title)

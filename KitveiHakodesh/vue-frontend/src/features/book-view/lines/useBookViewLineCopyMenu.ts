@@ -34,7 +34,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
 import { awaitWithinActivationWindow } from '@/utils/clipboard'
-import { logError, logged } from '@/utils/errorLog'
+import { logged } from '@/utils/errorLog'
 
 type TabStore = ReturnType<typeof useTabStore>
 
@@ -597,9 +597,9 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
           ? wholeBookReady().then((rows) => options.prepareForLines?.(rows.map((l) => l.id)))
           : options.prepareForRenderedHtml?.(selectionHtml())
         if (prepared) await awaitWithinActivationWindow(prepared)
-      } catch (err) { logError('useBookViewLineCopyMenu: prepareAndCopy', err) /* export degrades; proceed */ }
+      } catch { /* export degrades; proceed */ }
     } else if (isSelectAll.value) {
-      try { await awaitWithinActivationWindow(wholeBookReady()) } catch (err) { logError('useBookViewLineCopyMenu: prepareAndCopy', err) /* copy what is loaded */ }
+      try { await awaitWithinActivationWindow(wholeBookReady()) } catch { /* copy what is loaded */ }
     }
     triggerCopy(afterCopy)
   }

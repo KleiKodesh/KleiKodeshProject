@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Management;
 using System.Security.Principal;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 public static class OfficeThemeWatcher
 {
@@ -163,7 +164,7 @@ public static class OfficeThemeWatcher
             _watcher.Stop();
             _watcher.Dispose();
         }
-        catch { }
+        catch (Exception swallowed) { HostErrorLog.Report("OfficeThemeWatcher.StopWatcher", swallowed); }
 
         _watcher = null;
         _watcherRunning = false;

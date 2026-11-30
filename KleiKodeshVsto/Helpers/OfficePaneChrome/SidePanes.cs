@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Office.Tools;
+using KitveiHakodeshLib.Bridge;
 
 namespace OfficePaneChrome
 {
@@ -242,7 +243,7 @@ namespace OfficePaneChrome
                 side.PopOut.Activate();
                 return;
             }
-            try { side.Pane.Visible = true; } catch { }
+            try { side.Pane.Visible = true; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.Reveal", swallowed); }
         }
 
         static int Window() { try { return _activeWindow?.Invoke() ?? 0; } catch { return 0; } }
@@ -262,7 +263,7 @@ namespace OfficePaneChrome
         /// <summary>The pop-out's place to remember; not its full-screen size.</summary>
         static void RememberBounds(PopOutWindow win)
         {
-            try { if (!win.IsFullScreen) SavePopOutBounds(win.WindowState == FormWindowState.Normal ? win.Bounds : win.RestoreBounds); } catch { }
+            try { if (!win.IsFullScreen) SavePopOutBounds(win.WindowState == FormWindowState.Normal ? win.Bounds : win.RestoreBounds); } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.RememberBounds", swallowed); }
         }
 
         static SidePane CreateSidePane(int window)
@@ -275,7 +276,7 @@ namespace OfficePaneChrome
             var side = new SidePane { Pane = pane, Host = host, Window = window };
             All.Add(side);
             try { PaneCreated(pane); } catch (Exception ex) { Log("PaneCreated: " + ex.Message); }
-            try { pane.Width = LoadPaneWidth() ?? DefaultWidth; } catch { }   // once, before it is first shown
+            try { pane.Width = LoadPaneWidth() ?? DefaultWidth; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.CreateSidePane", swallowed); }   // once, before it is first shown
             int savedWidth = 0;
             host.SizeChanged += (s, e) =>                                     // the user's drag: remember it
             {
@@ -286,7 +287,7 @@ namespace OfficePaneChrome
                     int w = pane.Width;
                     if (w >= 150 && w != savedWidth) SavePaneWidth(savedWidth = w);   // not every layout pass, not a collapsing pane
                 }
-                catch { }
+                catch (Exception swallowed) { HostErrorLog.Report("SidePanes.CreateSidePane", swallowed); }
             };
             host.Views.Enter += (s, e) => MakeCurrent(side);                  // focus moved into this side pane
             AttachStrip(side);
@@ -301,17 +302,17 @@ namespace OfficePaneChrome
             side.Closing = true;
             All.Remove(side);
             if (_current == side) _current = All.LastOrDefault(s => s.Window == side.Window);
-            if (side.IsPoppedOut) { RememberBounds(side.PopOut); try { side.PopOut.Hide(); } catch { } }   // gone at once, not after the flush
+            if (side.IsPoppedOut) { RememberBounds(side.PopOut); try { side.PopOut.Hide(); } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.Close", swallowed); } }   // gone at once, not after the flush
             foreach (var v in side.Views.Values.ToList())
                 try { if (!v.IsDisposed) await ViewClosing(v); } catch (Exception ex) { Log("ViewClosing: " + ex.Message); }
             if (side.IsPoppedOut)
             {
                 side.PopOut.AllowClose = true;
-                try { side.PopOut.Dispose(); } catch { }
+                try { side.PopOut.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.Close", swallowed); }
             }
             side.Strip?.Dispose();
-            try { _panes.Remove(side.Pane); } catch { }
-            try { side.Host.Dispose(); } catch { }
+            try { _panes.Remove(side.Pane); } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.Close", swallowed); }
+            try { side.Host.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.Close", swallowed); }
             Log("side pane closed; " + All.Count + " left");
         }
 
@@ -380,7 +381,7 @@ namespace OfficePaneChrome
                 win.Content.Controls.Add(panel);
                 Place(win, side);
                 try { PopOutCreated(win); } catch (Exception ex) { Log("PopOutCreated: " + ex.Message); }
-                try { side.Pane.Visible = false; } catch { }            // code hide: not the X
+                try { side.Pane.Visible = false; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopOut", swallowed); }            // code hide: not the X
                 win.SetOwner(frame != IntPtr.Zero && frame != side.Host.Handle ? frame : (IntPtr)side.Window);   // right before showing
                 win.Show();
                 win.Activate();                                       // hiding the pane handed activation back to Word
@@ -391,9 +392,9 @@ namespace OfficePaneChrome
                 // Never leave the views stranded in a window that isn't there: back into the pane.
                 Log("pop-out failed: " + ex.Message);
                 side.PopOut = null;
-                try { if (panel.Parent != side.Host) { panel.Parent?.Controls.Remove(panel); side.Host.Controls.Add(panel); } } catch { }
-                try { if (win != null) { win.AllowClose = true; win.Dispose(); } } catch { }
-                try { side.Pane.Visible = true; } catch { }
+                try { if (panel.Parent != side.Host) { panel.Parent?.Controls.Remove(panel); side.Host.Controls.Add(panel); } } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopOut", swallowed); }
+                try { if (win != null) { win.AllowClose = true; win.Dispose(); } } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopOut", swallowed); }
+                try { side.Pane.Visible = true; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopOut", swallowed); }
             }
         }
 
@@ -410,8 +411,8 @@ namespace OfficePaneChrome
             win.Close();
             win.Dispose();
             if (!side.Host.IsDisposed && side.Host.IsHandleCreated)
-                side.Host.BeginInvoke((Action)(() => { try { if (!side.Closing) side.Pane.Visible = true; } catch { } }));
-            else try { side.Pane.Visible = true; } catch { }
+                side.Host.BeginInvoke((Action)(() => { try { if (!side.Closing) side.Pane.Visible = true; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopIn", swallowed); } }));
+            else try { side.Pane.Visible = true; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.PopIn", swallowed); }
             Log("popped in " + side.ActiveId);
         }
 
@@ -443,7 +444,7 @@ namespace OfficePaneChrome
                     ShowMenu(side, strip.SelectorScreenRect(), strip.OwnerWindow, strip.Background, strip.RightToLeft, strip.Scale, () => strip.SetMenuOpen(false));
                 };
                 strip.PopOutClicked += () => TogglePopOut(side);
-                strip.HideClicked += () => { try { side.Pane.Visible = false; } catch { } };   // a hide: views kept
+                strip.HideClicked += () => { try { side.Pane.Visible = false; } catch (Exception swallowed) { HostErrorLog.Report("SidePanes.AttachStrip", swallowed); } };   // a hide: views kept
                 strip.CloseClicked += () => { Log("X: closing side pane"); Close(side); };     // our X closes for real
 
                 EventHandler onVisible = null;

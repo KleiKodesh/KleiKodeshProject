@@ -49,7 +49,7 @@ namespace KitveiHakodeshLib.Bridge
                     if (!_control.IsDisposed && !_webView.IsDisposed && _webView.CoreWebView2 != null)
                         _webView.CoreWebView2.PostWebMessageAsJson(json);
                 }
-                catch (Exception ex) { /* WebView2 torn down during shutdown */ HostErrorLog.Report("WebBridge.Post", ex); }
+                catch (Exception) { /* WebView2 torn down during shutdown */ }
             }
 
             try
@@ -62,7 +62,7 @@ namespace KitveiHakodeshLib.Bridge
                 else
                     Send();
             }
-            catch (Exception ex) { /* Control disposed between check and invoke */ HostErrorLog.Report("WebBridge.Post", ex); }
+            catch (Exception) { /* Control disposed between check and invoke */ }
         }
     }
 }

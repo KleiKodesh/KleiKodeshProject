@@ -49,7 +49,7 @@ public sealed class SeforimLibraryDownloadService(
                 await Task.Delay(UpdateCheckPoll, stoppingToken);
             }
         }
-        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("SeforimLibraryDownloadService.ExecuteAsync", swallowed); /* stopping */ }
+        catch (OperationCanceledException) { /* stopping */ }
     }
 
     public override void Dispose()
@@ -99,9 +99,9 @@ public sealed class SeforimLibraryDownloadService(
                 await emit(_downloader.Progress);
             }
         }
-        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("SeforimLibraryDownloadService.StreamProgressAsync", swallowed); /* client left */ }
-        catch (IOException swallowed) { HandledErrorLog.Report("SeforimLibraryDownloadService.StreamProgressAsync", swallowed); /* client disconnected mid-stream */ }
-        catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimLibraryDownloadService.StreamProgressAsync", swallowed); /* connection torn down under us */ }
+        catch (OperationCanceledException) { /* client left */ }
+        catch (IOException) { /* client disconnected mid-stream */ }
+        catch (ObjectDisposedException) { /* connection torn down under us */ }
         finally
         {
             lock (_subscribers) _subscribers.Remove(changed);

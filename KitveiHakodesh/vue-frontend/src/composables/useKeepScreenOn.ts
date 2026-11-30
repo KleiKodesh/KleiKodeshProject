@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { isWindowFullscreen } from '@/utils/isWindowFullscreen'
-import { logError, logged } from '@/utils/errorLog'
+import { logged } from '@/utils/errorLog'
 
 /** Tabs that count as "reading" for the 'reading' mode. */
 const READING_ROUTES = new Set(['/book-view', '/fast-doc-view', '/pdf-view', '/html-view'])
@@ -73,7 +73,7 @@ export function useKeepScreenOn() {
   function onFrameLoad(e: Event) {
     if (!(e.target instanceof HTMLIFrameElement)) return
     let frameDocument: Document | null = null
-    try { frameDocument = e.target.contentDocument } catch (err) { logError('useKeepScreenOn: onFrameLoad', err) /* cross-origin */ }
+    try { frameDocument = e.target.contentDocument } catch { /* cross-origin */ }
     if (!frameDocument) return
     for (const type of ACTIVITY_EVENTS)
       frameDocument.addEventListener(type, markActive, { capture: true, passive: true })

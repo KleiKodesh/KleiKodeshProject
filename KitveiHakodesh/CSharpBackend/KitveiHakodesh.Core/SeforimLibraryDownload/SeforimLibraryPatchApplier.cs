@@ -66,7 +66,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 }
                 catch
                 {
-                    try { db.Rollback(); } catch (SqliteException swallowed) { HandledErrorLog.Report("SeforimLibraryPatchApplier.Apply", swallowed); /* already rolled back */ }
+                    try { db.Rollback(); } catch (SqliteException) { /* already rolled back */ }
                     throw;
                 }
             }

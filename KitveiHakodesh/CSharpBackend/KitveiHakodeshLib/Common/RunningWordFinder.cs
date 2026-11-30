@@ -173,7 +173,7 @@ namespace KitveiHakodeshLib.Common
             if (application == null || source == Source.Host) return;
 
             try { Marshal.ReleaseComObject(application); }
-            catch (Exception swallowed) { HostErrorLog.Report("RunningWordFinder.ReleaseIfNotHost", swallowed); /* already released, or the instance is gone */ }
+            catch { /* already released, or the instance is gone */ }
         }
     }
 }

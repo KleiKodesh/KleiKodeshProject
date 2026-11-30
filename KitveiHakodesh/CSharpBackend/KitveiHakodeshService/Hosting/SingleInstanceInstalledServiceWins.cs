@@ -74,7 +74,7 @@ public static class SingleInstanceInstalledServiceWins
                     if (sharedOwners.Contains(process.Id)) process.WaitForExit(ShutdownGraceMs);
                     if (!process.HasExited) { process.Kill(); process.WaitForExit(5_000); }
                 }
-                catch (Exception swallowed) { HandledErrorLog.Report("SingleInstanceInstalledServiceWins.EndOtherCopies", swallowed); /* already gone */ }
+                catch { /* already gone */ }
             }
         }
         finally { foreach (var process in victims) process.Dispose(); }

@@ -89,7 +89,7 @@ function setItemOrReclaim(fullKey: string, raw: string): void {
     if (isQuotaError(err) && !_reclaiming) {
       _reclaiming = true
       for (const reclaim of _reclaimers) {
-        try { reclaim() } catch (err) { logError('persistence: setItemOrReclaim', err) /* a failing reclaimer must not stop the others */ }
+        try { reclaim() } catch { /* a failing reclaimer must not stop the others */ }
       }
       _reclaiming = false
       try {
@@ -187,7 +187,7 @@ function openDb(name: string): Promise<IDBDatabase> {
     req.onsuccess = () => {
       if ((openEpoch[name] ?? 0) !== epoch) {
         // Dropped while we were opening — close rather than publish.
-        try { req.result.close() } catch (err) { logError('persistence: openDb', err) /* already closing */ }
+        try { req.result.close() } catch { /* already closing */ }
         reject(new Error(`database ${name} was dropped while opening`))
         return
       }

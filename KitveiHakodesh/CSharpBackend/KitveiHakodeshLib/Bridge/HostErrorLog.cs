@@ -19,7 +19,13 @@ namespace KitveiHakodeshLib.Bridge
         [ThreadStatic] private static bool _reporting;
 
         // Core files the app compiles (linked) report their handled errors here too.
-        static HostErrorLog() => KitveiHakodesh.Core.Common.HandledErrorLog.Sink = Report;
+        // So do the tab strip's (FluentChromeTabs).
+        static HostErrorLog()
+        {
+            KitveiHakodesh.Core.Common.HandledErrorLog.Sink = Report;
+            FluentChromeTabs.ChromeTabsHandledErrors.Sink = Report;
+            foreach (var early in FluentChromeTabs.ChromeTabsHandledErrors.Drain()) Report(early.Key, early.Value);
+        }
 
         /// <summary>Report an exception that is otherwise handled (the caller carries on).</summary>
         public static void Report(string where, Exception ex) =>

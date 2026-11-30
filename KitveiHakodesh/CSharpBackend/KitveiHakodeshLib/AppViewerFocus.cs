@@ -60,7 +60,7 @@ namespace KitveiHakodeshLib
                 }
                 _webView.Focus();
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerFocus.FocusWebContent", swallowed); /* best-effort — focus is a nicety, never fatal */ }
+            catch { /* best-effort — focus is a nicety, never fatal */ }
         }
 
         private void OnHostFormActivated(object sender, EventArgs e) => FocusWebContent();
@@ -91,7 +91,7 @@ namespace KitveiHakodeshLib
             if (IsMouseDownMessage(m.Msg))
             {
                 try { NotifyChromePressedIfOutsideWebView(m.HWnd); }
-                catch (Exception swallowed) { HostErrorLog.Report("AppViewerFocus.IsMouseDownMessage", swallowed); /* best-effort */ }
+                catch { /* best-effort */ }
                 return false; // never consume — the strip still handles its own gesture
             }
 
@@ -108,7 +108,7 @@ namespace KitveiHakodeshLib
                 short delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
                 ForwardHorizontalWheel(delta);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerFocus.IsMouseDownMessage", swallowed); /* best-effort */ }
+            catch { /* best-effort */ }
             return false; // never consume — let default processing continue
         }
 
@@ -174,7 +174,7 @@ namespace KitveiHakodeshLib
             string js = "document.dispatchEvent(new WheelEvent('wheel',{deltaX:" + dx +
                         ",deltaY:0,bubbles:true,cancelable:true}));";
             try { _ = _webView.CoreWebView2.ExecuteScriptAsync(js); }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewerFocus.ForwardHorizontalWheel", swallowed); /* best-effort */ }
+            catch { /* best-effort */ }
         }
     }
 }

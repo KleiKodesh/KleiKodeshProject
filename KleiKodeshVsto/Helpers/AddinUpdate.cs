@@ -18,6 +18,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using KitveiHakodeshLib.Bridge;
 using Office = Microsoft.Office.Core;
 using Wpf = System.Windows.Controls;
 using WinForms = System.Windows.Forms;
@@ -574,7 +575,7 @@ namespace KleiKodesh.Helpers.AddinUpdate
             AddinUpdateState.CaptureUi();
             AddinUpdateState.Changed += () =>
             {
-                try { ribbon?.Invalidate(); } catch { }
+                try { ribbon?.Invalidate(); } catch (Exception swallowed) { HostErrorLog.Report("AddinUpdate.Attach", swallowed); }
             };
         }
 

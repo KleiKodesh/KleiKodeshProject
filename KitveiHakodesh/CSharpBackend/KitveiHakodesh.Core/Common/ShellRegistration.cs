@@ -157,14 +157,14 @@ namespace KitveiHakodesh.Core.Common
                 if (progIds == null) continue;
 
                 try { progIds.DeleteValue(_progId, throwOnMissingValue: false); }
-                catch (Exception swallowed) { HandledErrorLog.Report("ShellRegistration.RemoveFromExtensions", swallowed); /* another handler's key, or a permission — leave it alone */ }
+                catch { /* another handler's key, or a permission — leave it alone */ }
             }
         }
 
         private static void TryDeleteSubKeyTree(RegistryKey parent, string subKey)
         {
             try { parent.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false); }
-            catch (Exception swallowed) { HandledErrorLog.Report("ShellRegistration.TryDeleteSubKeyTree", swallowed); /* already gone, or in use — the end state is what matters */ }
+            catch { /* already gone, or in use — the end state is what matters */ }
         }
 
         /// <summary>
@@ -175,7 +175,7 @@ namespace KitveiHakodesh.Core.Common
         private static void NotifyShell()
         {
             try { SHChangeNotify(AssociationsChanged, NotifyByIdList, IntPtr.Zero, IntPtr.Zero); }
-            catch (Exception swallowed) { HandledErrorLog.Report("ShellRegistration.NotifyShell", swallowed); /* the entries are written; Explorer catches up on its own */ }
+            catch { /* the entries are written; Explorer catches up on its own */ }
         }
 
         [DllImport("shell32.dll")]

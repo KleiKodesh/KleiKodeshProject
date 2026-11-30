@@ -3,7 +3,6 @@ import { showToast } from '@/composables/useToast'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { copyImageToClipboard } from '@/webview-host/bridge'
 import type { PdfScroller } from './usePdfScroller'
-import { logError } from '@/utils/errorLog'
 
 // Copy-as-image: the largest scale whose longest side stays within 4000px (~360 DPI on letter), as the old viewer.
 const MAX_IMAGE_DIMENSION = 4000
@@ -62,7 +61,7 @@ export function usePdfReaderOutput(pdf: PdfScroller, fileName: () => string | nu
     if (typeof window.__webviewAction === 'function') {
       try {
         if ((await copyImageToClipboard(canvas.toDataURL('image/png')))?.ok) return copied()
-      } catch (err) { logError('usePdfReaderOutput: copied', err) /* fall back to the browser clipboard */ }
+      } catch { /* fall back to the browser clipboard */ }
     }
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob) return showToast(t('pdfReader.menu.imageFailed'))

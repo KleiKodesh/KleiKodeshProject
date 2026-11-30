@@ -433,7 +433,7 @@ namespace KitveiHakodeshLib
             if (form == null || form.IsDisposed) return;
             _unsavedQuitApproved = true;
             try { form.BeginInvoke(new Action(() => { if (!form.IsDisposed) form.Close(); })); }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.UnsavedQuitConfirmed", swallowed); /* the form went away */ }
+            catch { /* the form went away */ }
         }
 
         /// <summary>
@@ -464,7 +464,7 @@ namespace KitveiHakodeshLib
                 if (first == script && script.Status == TaskStatus.RanToCompletion && script.Result == "\"pending\"")
                     await Task.WhenAny(ack.Task, deadline);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.RunPersistenceScriptAsync", swallowed); /* WebView2 torn down mid-flight: nothing left to flush */ }
+            catch { /* WebView2 torn down mid-flight: nothing left to flush */ }
             finally
             {
                 _persistenceFlushAck = null;
@@ -542,7 +542,7 @@ namespace KitveiHakodeshLib
                 // Closed by the user again while we waited: nothing left to do.
                 if (!form.IsDisposed) form.Close();
             }
-            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.CloseAfterPersistenceFlush", swallowed); /* the form went away during the wait */ }
+            catch { /* the form went away during the wait */ }
         }
 
         /// <summary>
@@ -742,7 +742,7 @@ namespace KitveiHakodeshLib
             if (_webView.IsHandleCreated) return;
             IntPtr previous = IntPtr.Zero;
             try { previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Handle)); }
-            catch (EntryPointNotFoundException swallowed) { HostErrorLog.Report("AppViewer.CreateWebViewWindowUnderThis", swallowed); /* before Windows 10 1607: one context per process */ }
+            catch (EntryPointNotFoundException) { /* before Windows 10 1607: one context per process */ }
             try { var _ = _webView.Handle; }
             finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
         }
@@ -1034,7 +1034,7 @@ namespace KitveiHakodeshLib
                     await serviceLauncher.EnsureRunningAsync(System.Threading.CancellationToken.None);
                     KitveiHakodeshLib.Service.KitveiHakodeshServiceOwnership.RegisterNow();
                 }
-                catch (Exception swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); /* the page's first request reports it */ }
+                catch { /* the page's first request reports it */ }
             });
 
             _localFile = new LocalFileHandler(_bridge, _webView);

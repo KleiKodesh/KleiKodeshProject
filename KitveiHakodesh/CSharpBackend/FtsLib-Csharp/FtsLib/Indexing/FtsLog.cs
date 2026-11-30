@@ -41,7 +41,7 @@ namespace FtsLib.Indexing
                     File.AppendAllText(LogPath, line + Environment.NewLine);
                 }
             }
-            catch { }
+            catch (Exception swallowed) { HandledErrors.Report("FtsLog.Write", swallowed); }
         }
 
         /// <summary>Write a categorised message: [Category] message.</summary>
@@ -52,7 +52,7 @@ namespace FtsLib.Indexing
         public static void Clear()
         {
             try { lock (_lock) { if (File.Exists(LogPath)) File.Delete(LogPath); } }
-            catch { }
+            catch (Exception swallowed) { HandledErrors.Report("FtsLog.Clear", swallowed); }
         }
     }
 }

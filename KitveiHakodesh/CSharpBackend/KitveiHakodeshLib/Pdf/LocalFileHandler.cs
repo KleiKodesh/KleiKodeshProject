@@ -696,7 +696,7 @@ namespace KitveiHakodeshLib.LocalFile
             {
                 foreach (var r in PdfSaveJournal.RecoverAll()) ReportJournalRecovery(r.Key, r.Value);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.RecoverUnfinishedSaves", swallowed); /* a journal problem never stops the app */ }
+            catch { /* a journal problem never stops the app */ }
         }
 
         private string RegisterFolder(string filePath)

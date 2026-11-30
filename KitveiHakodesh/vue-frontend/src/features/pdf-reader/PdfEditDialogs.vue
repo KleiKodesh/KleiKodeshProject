@@ -9,7 +9,6 @@ import { useI18n } from 'vue-i18n'
 import { onClickOutside, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { SIGNATURE_HEIGHT_IN_PAGE, type PdfEditManagers } from './pdfEditManagers'
-import { logError } from '@/utils/errorLog'
 
 /**
  * The dialogs PDF.js's editors ask for, in the app's look (PDF.js's own are in its app, not in
@@ -198,7 +197,7 @@ watch(m.commentDialog, async (d) => {
   if (d.defaultPosition) {
     const pd = d.parent
     let buttonWidth = 0
-    try { buttonWidth = (d.editor.commentButtonWidth ?? 0) * (pd?.width ?? 0) } catch (err) { logError('PdfEditDialogs: tintedForeground', err) /* no comment button */ }
+    try { buttonWidth = (d.editor.commentButtonWidth ?? 0) * (pd?.width ?? 0) } catch { /* no comment button */ }
     if (pd) {
       if (isLtr() && x + width > Math.min(pd.x + pd.width, innerWidth)) x -= width - buttonWidth
       else if (!isLtr()) x = x - width < Math.max(0, pd.x) ? Math.max(0, x) : x - width + buttonWidth
@@ -259,7 +258,7 @@ const popupStyle = computed(() => {
     const ltr = isLtr()
     if ((ltr && x + widthRatio > 1) || (!ltr && x - widthRatio >= 0)) {
       let buttonWidth = 0
-      try { buttonWidth = editor.commentButtonWidth ?? 0 } catch (err) { logError('PdfEditDialogs: stop', err) /* none */ }
+      try { buttonWidth = editor.commentButtonWidth ?? 0 } catch { /* none */ }
       x -= widthRatio - buttonWidth
     }
     const margin = 0.01

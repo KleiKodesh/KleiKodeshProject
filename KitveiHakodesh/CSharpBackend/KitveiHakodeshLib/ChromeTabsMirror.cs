@@ -425,7 +425,7 @@ namespace KitveiHakodeshLib
                         }
                 }
             }
-            catch (Exception swallowed) { HostErrorLog.Report("ChromeTabsMirror.SaveSession", swallowed); /* a missing session only means an empty strip at startup */ }
+            catch { /* a missing session only means an empty strip at startup */ }
         }
 
         public void RestoreSession(string path)

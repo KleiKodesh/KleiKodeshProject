@@ -1,6 +1,7 @@
 using Microsoft.Win32;
 using System;
 using System.IO;
+using KitveiHakodeshLib.Bridge;
 
 namespace KleiKodesh.Helpers
 {
@@ -44,7 +45,7 @@ namespace KleiKodesh.Helpers
                         if (key?.GetValue("STARTUP-PATH") is string custom && Directory.Exists(custom))
                             return custom;
                 }
-                catch { }
+                catch (Exception swallowed) { HostErrorLog.Report("VbaMacrosTemplate", swallowed); }
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                                     @"Microsoft\Word\STARTUP");
             }
@@ -114,7 +115,7 @@ namespace KleiKodesh.Helpers
                         return;
                     }
             }
-            catch { }
+            catch (Exception swallowed) { HostErrorLog.Report("VbaMacrosTemplate.RefreshIfInstalled", swallowed); }
         }
 
         /// <summary>Deletes every flavour from Word's STARTUP folder (uninstall / repair).</summary>

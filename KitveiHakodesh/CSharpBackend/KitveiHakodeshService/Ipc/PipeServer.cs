@@ -94,7 +94,7 @@ public sealed class PipeServer(
                 // throw straight out of the accept loop, fault Task.WhenAll in ExecuteAsync, and
                 // turn an ordinary shutdown into a host-level failure. The while-condition
                 // already ends the loop on the next pass.
-                try { await Task.Delay(200, CancellationToken.None); } catch (Exception swallowed) { HandledErrorLog.Report("PipeServer.AcceptLoopAsync", swallowed); /* nothing to do */ }
+                try { await Task.Delay(200, CancellationToken.None); } catch { /* nothing to do */ }
             }
         }
     }

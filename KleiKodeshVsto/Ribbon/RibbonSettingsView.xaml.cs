@@ -3,6 +3,7 @@ using KleiKodesh.Helpers.AddinUpdate;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using KitveiHakodeshLib.Bridge;
 
 namespace KleiKodesh.Ribbon
 {
@@ -103,7 +104,7 @@ namespace KleiKodesh.Ribbon
             if (AddinUiLanguage.Current == lang) return;
             AddinUiLanguage.Set(lang);
             ApplyTexts();
-            try { _ribbon?.Invalidate(); } catch { }
+            try { _ribbon?.Invalidate(); } catch (System.Exception swallowed) { HostErrorLog.Report("RibbonSettingsView.SwitchLanguage", swallowed); }
             MessageBox.Show(
                 AddinUiLanguage.T("ייתכן שחלק מההגדרות יחולו רק לאחר הפעלה מחדש של Word.",
                                   "Some settings may only take effect after Word is restarted."),
@@ -166,7 +167,7 @@ namespace KleiKodesh.Ribbon
                 string language = AddinUiLanguage.Current;
                 SettingsManager.ClearAll();
                 AddinUiLanguage.Set(language);
-                try { _ribbon?.Invalidate(); } catch { }
+                try { _ribbon?.Invalidate(); } catch (System.Exception swallowed) { HostErrorLog.Report("RibbonSettingsView.InitializeControls", swallowed); }
                 MessageBox.Show(AddinUiLanguage.T("התוכנה אופסה בהצלחה - אנא התחל את וורד מחדש",
                                                   "The add-in was reset - please restart Word"));
             };

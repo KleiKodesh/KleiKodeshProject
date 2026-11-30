@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace OfficePaneChrome
 {
@@ -136,7 +137,7 @@ namespace OfficePaneChrome
                 // with it; release the control (and its tooltip) too.
                 Native.RemoveWindowSubclass(hWnd, _proc, id);
                 var dead = _control; _control = null;
-                try { dead?.Dispose(); } catch { }
+                try { dead?.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("OfficeTitleStrip.Reattach", swallowed); }
                 _bar = _workPane = IntPtr.Zero;
                 if (!_disposed && !_content.IsDisposed && _content.IsHandleCreated) _content.BeginInvoke((Action)Attach);
                 return Native.DefSubclassProc(hWnd, msg, wParam, lParam);
@@ -201,7 +202,7 @@ namespace OfficePaneChrome
         {
             _retry?.Dispose(); _retry = null;
             var control = _control; _control = null;
-            if (control != null && !control.IsDisposed) try { control.Dispose(); } catch { }
+            if (control != null && !control.IsDisposed) try { control.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("OfficeTitleStrip.Reattach", swallowed); }
             if (_bar != IntPtr.Zero) { Native.RemoveWindowSubclass(_bar, _proc, (UIntPtr)1); Native.InvalidateRect(_bar, IntPtr.Zero, true); }
             _bar = _workPane = IntPtr.Zero;
         }

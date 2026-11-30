@@ -314,9 +314,9 @@ public static unsafe partial class AotWordConverter
             cancelRegistration.Dispose();   // waits for a running terminate; none fires after this
             bool ended = cancellation.IsCancellationRequested && ownProcess != 0;
             // A terminated Word cannot answer: skip Close / Quit (each would only wait for the RPC to fail).
-            if (doc != 0) { if (!ended) { try { InvokeMethodVoid(doc, "Close", [I4(0)]); } catch { } } Release(doc); }
+            if (doc != 0) { if (!ended) { try { InvokeMethodVoid(doc, "Close", [I4(0)]); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.Convert", swallowed); } } Release(doc); }
             if (docs != 0) Release(docs);
-            if (app != 0) { if (!ended) { try { InvokeMethodVoid(app, "Quit", []); } catch { } } Release(app); }
+            if (app != 0) { if (!ended) { try { InvokeMethodVoid(app, "Quit", []); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.Convert", swallowed); } } Release(app); }
             if (ownProcess != 0) CloseHandle(ownProcess);
             if (coInit) CoUninitialize();
         }
@@ -423,7 +423,7 @@ public static unsafe partial class AotWordConverter
                 // ("" restores Word's own) before the user sees the window.
                 string? caption = CaptionOf(app);
                 ownProcess = OpenOwnWordProcess(app, wordsBefore);
-                if (caption is not null) { try { PropPut(app, "Caption", Bstr(caption)); } catch { } }
+                if (caption is not null) { try { PropPut(app, "Caption", Bstr(caption)); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.ExportHtml", swallowed); } }
                 if (ownProcess != 0)
                 {
                     nint processToEnd = ownProcess;
@@ -443,13 +443,13 @@ public static unsafe partial class AotWordConverter
             {
                 // Cancelled while Word was opening it (a Word that was not ours to end): take back
                 // only what this export added - its own document, unsaved.
-                try { InvokeMethodVoid(doc, "Close", [I4(0)]); } catch { }   // wdDoNotSaveChanges
+                try { InvokeMethodVoid(doc, "Close", [I4(0)]); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.ExportHtml", swallowed); }   // wdDoNotSaveChanges
                 throw new OperationCanceledException("Word export cancelled", cancellation);
             }
             opened = true;
             cancelRegistration.Dispose();   // done: a late cancel must not end the Word now showing the export
 
-            try { InvokeMethodVoid(app, "Activate", []); } catch { }
+            try { InvokeMethodVoid(app, "Activate", []); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.ExportHtml", swallowed); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException && cancellation.IsCancellationRequested)
         {
@@ -465,10 +465,10 @@ public static unsafe partial class AotWordConverter
             // automation reference is released, so it would linger as a hidden
             // "WINWORD /Automation -Embedding". app came from our own CoCreateInstance, which
             // always starts a new Word, so this is never the user's. One the cancel ended cannot answer.
-            if (startedWord && !opened && !terminated && app != 0) { try { InvokeMethodVoid(app, "Quit", [I4(0)]); } catch { } }   // wdDoNotSaveChanges
+            if (startedWord && !opened && !terminated && app != 0) { try { InvokeMethodVoid(app, "Quit", [I4(0)]); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.ExportHtml", swallowed); } }   // wdDoNotSaveChanges
             // Only clean up if Word never got it open (after the Quit, so Word no longer holds it);
             // otherwise leave it for the next run's PurgeOldExports — deleting it would break the user's Save.
-            if (!opened) { try { System.IO.Directory.Delete(exportDir, true); } catch { } }
+            if (!opened) { try { System.IO.Directory.Delete(exportDir, true); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.ExportHtml", swallowed); } }
             if (doc != 0) Release(doc);
             if (docs != 0) Release(docs);
             // Quit (above) only before the export is open — after that the user is looking at it.
@@ -554,7 +554,7 @@ public static unsafe partial class AotWordConverter
             {
                 string? caption = CaptionOf(app);
                 ownProcess = OpenOwnWordProcess(app, wordsBefore);
-                if (caption is not null) { try { PropPut(app, "Caption", Bstr(caption)); } catch { } }
+                if (caption is not null) { try { PropPut(app, "Caption", Bstr(caption)); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.PasteAtCursor", swallowed); } }
                 if (ownProcess != 0)
                 {
                     nint processToEnd = ownProcess;
@@ -587,7 +587,7 @@ public static unsafe partial class AotWordConverter
             pasted = true;
             cancelRegistration.Dispose();   // done: a late cancel must not end the Word now showing the paste
 
-            try { InvokeMethodVoid(app, "Activate", []); } catch { }
+            try { InvokeMethodVoid(app, "Activate", []); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.PasteAtCursor", swallowed); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException && cancellation.IsCancellationRequested)
         {
@@ -600,7 +600,7 @@ public static unsafe partial class AotWordConverter
             if (ownProcess != 0) CloseHandle(ownProcess);
             // A Word this paste STARTED that never received the paste is Quit (see ExportHtml): it
             // would otherwise linger hidden. Never the user's - app came from our own CoCreateInstance.
-            if (startedWord && !pasted && !terminated && app != 0) { try { InvokeMethodVoid(app, "Quit", [I4(0)]); } catch { } }   // wdDoNotSaveChanges
+            if (startedWord && !pasted && !terminated && app != 0) { try { InvokeMethodVoid(app, "Quit", [I4(0)]); } catch (Exception swallowed) { HandledErrors.Report("AotWordConverter.PasteAtCursor", swallowed); } }   // wdDoNotSaveChanges
             if (selection != 0) Release(selection);
             if (window != 0) Release(window);
             if (doc != 0) Release(doc);

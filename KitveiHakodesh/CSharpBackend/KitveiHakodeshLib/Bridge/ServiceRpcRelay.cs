@@ -358,7 +358,7 @@ namespace KitveiHakodeshLib.Bridge
                 // consumer throws instead of waiting forever.
                 CloseStream(streamId);
                 try { _bridge.PushEvent(new { @event = "serviceStreamEnd", streamId, error = "stream delivery failed: " + ex.Message }); }
-                catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.PostFramesToPage", swallowed); /* the WebView is gone: nobody is waiting */ }
+                catch { /* the WebView is gone: nobody is waiting */ }
             }
         }
 

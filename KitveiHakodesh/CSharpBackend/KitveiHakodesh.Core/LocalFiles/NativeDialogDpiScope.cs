@@ -30,7 +30,7 @@ internal readonly struct NativeDialogDpiScope : IDisposable
     {
         nint previous = 0;
         try { previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2); }
-        catch (EntryPointNotFoundException swallowed) { HandledErrorLog.Report("NativeDialogDpiScope.Enter", swallowed); /* pre-1607 Windows: nothing to do */ }
+        catch (EntryPointNotFoundException) { /* pre-1607 Windows: nothing to do */ }
         return new NativeDialogDpiScope(previous);
     }
 

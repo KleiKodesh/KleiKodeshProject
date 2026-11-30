@@ -51,7 +51,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
                     string path = Path.Combine(folder, fileName);
                     if (File.Exists(path)) return path;
                 }
-                catch (Exception swallowed) { HandledErrorLog.Report("TalmudBavliPdfLocator.TalmudPdfPathOf", swallowed); /* unreadable folder - try the next one */ }
+                catch { /* unreadable folder - try the next one */ }
             }
             return null;
         }

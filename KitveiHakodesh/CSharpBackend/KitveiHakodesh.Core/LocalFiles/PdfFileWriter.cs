@@ -52,7 +52,7 @@ public static class PdfFileWriter
         finally
         {
             if (deleteTemp)
-                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception swallowed) { HandledErrorLog.Report("PdfFileWriter.Write", swallowed); /* best effort */ }
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
         }
     }
 
@@ -91,7 +91,7 @@ public static class PdfFileWriter
         finally
         {
             if (deleteTemp)
-                try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception swallowed) { HandledErrorLog.Report("PdfFileWriter.CopyWithTail", swallowed); /* best effort */ }
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
         }
     }
 
@@ -119,7 +119,7 @@ public static class PdfFileWriter
     /// <summary>Swap the complete, flushed temp file in over (or as) the target.</summary>
     private static string? SwapIn(string temp, string path, bool exists, ref bool deleteTemp)
     {
-        try { File.SetAttributes(temp, FileAttributes.Hidden); } catch (Exception swallowed) { HandledErrorLog.Report("PdfFileWriter.SwapIn", swallowed); /* cosmetic only */ }
+        try { File.SetAttributes(temp, FileAttributes.Hidden); } catch { /* cosmetic only */ }
         if (!exists)
         {
             File.Move(temp, path);
@@ -167,7 +167,7 @@ public static class PdfFileWriter
                 + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ").pdf";
             string kept = Path.Combine(Path.GetDirectoryName(path)!, name);
             File.Move(temp, kept);
-            try { File.SetAttributes(kept, File.GetAttributes(kept) & ~FileAttributes.Hidden); } catch (Exception swallowed) { HandledErrorLog.Report("PdfFileWriter.KeepRecoverableCopy", swallowed); /* cosmetic only */ }
+            try { File.SetAttributes(kept, File.GetAttributes(kept) & ~FileAttributes.Hidden); } catch { /* cosmetic only */ }
             return " - the new version is kept at: " + kept;
         }
         catch

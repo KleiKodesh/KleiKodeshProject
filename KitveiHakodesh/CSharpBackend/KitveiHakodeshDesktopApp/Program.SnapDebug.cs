@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 using FluentChromeTabs;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshDesktopApp
 {
@@ -76,7 +77,7 @@ namespace KitveiHakodeshDesktopApp
             {
                 timer.Dispose();
                 try { File.AppendAllText(SnapDebugFile, log + SnapDebugDump() + Environment.NewLine); }
-                catch (Exception) { }
+                catch (Exception swallowed) { HostErrorLog.Report("Program.SnapDebug.TryRunSnapDebug", swallowed); }
             };
             timer.Start();
             return true;

@@ -147,7 +147,7 @@ namespace KitveiHakodesh.Core.Common
                 catch { continue; }
 
                 try { if (File.Exists(candidate)) return candidate; }
-                catch (Exception swallowed) { HandledErrorLog.Report("AppFileLocator.FindFile", swallowed); /* unreachable root, e.g. disconnected drive — try the next */ }
+                catch { /* unreachable root, e.g. disconnected drive — try the next */ }
             }
             return null;
         }

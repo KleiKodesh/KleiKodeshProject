@@ -31,7 +31,7 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
     public void RequestCheck()
     {
         try { CheckRequested.Release(); }
-        catch (SemaphoreFullException swallowed) { HandledErrorLog.Report("Updater.RequestCheck", swallowed); /* one is already pending */ }
+        catch (SemaphoreFullException) { /* one is already pending */ }
     }
 
     /// <summary>A check/download pass is running; the service must not stop under it
@@ -89,9 +89,9 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
                 await emit(ProgressSnapshot());
             }
         }
-        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("Updater.StreamProgressAsync", swallowed); /* client left */ }
-        catch (IOException swallowed) { HandledErrorLog.Report("Updater.StreamProgressAsync", swallowed); /* client disconnected mid-stream */ }
-        catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("Updater.StreamProgressAsync", swallowed); /* connection torn down under us */ }
+        catch (OperationCanceledException) { /* client left */ }
+        catch (IOException) { /* client disconnected mid-stream */ }
+        catch (ObjectDisposedException) { /* connection torn down under us */ }
         finally
         {
             lock (progressSubs) progressSubs.Remove(ch);
@@ -210,7 +210,7 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         }
         finally
         {
-            try { if (File.Exists(partial)) File.Delete(partial); } catch (Exception swallowed) { HandledErrorLog.Report("Updater.FindOrDownloadNewerInstallerUnguardedAsync", swallowed); /* next pass retries */ }
+            try { if (File.Exists(partial)) File.Delete(partial); } catch { /* next pass retries */ }
         }
     }
 
@@ -279,7 +279,7 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
             int variantDash = tag.IndexOf('-');
             if (variantDash > 0) tag = tag.Substring(0, variantDash);
             if (CompareVersions(tag, installed) > 0) continue;
-            try { File.Delete(file); } catch (Exception swallowed) { HandledErrorLog.Report("Updater.DeleteInstallersNotNewerThan", swallowed); /* locked by a running installer - next pass */ }
+            try { File.Delete(file); } catch { /* locked by a running installer - next pass */ }
         }
     }
 
@@ -289,7 +289,7 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         foreach (string file in Directory.EnumerateFiles(DownloadFolder, "KleiKodeshSetup-*.exe"))
         {
             if (string.Equals(file, keep, StringComparison.OrdinalIgnoreCase)) continue;
-            try { File.Delete(file); } catch (Exception swallowed) { HandledErrorLog.Report("Updater.DeleteOtherInstallers", swallowed); /* locked by a running installer - next pass */ }
+            try { File.Delete(file); } catch { /* locked by a running installer - next pass */ }
         }
     }
 

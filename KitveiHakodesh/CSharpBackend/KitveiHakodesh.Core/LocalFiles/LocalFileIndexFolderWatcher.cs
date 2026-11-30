@@ -105,7 +105,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             // or renamed INTO a skipped name must not be crawled.
             if (LocalFileIndexMftCrawler.IsInSkippedDirectory(path + "\\_")) return;
             lock (_queueLock) _queue.Add(new Change(kind, path));
-            try { _signal.Set(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("LocalFileIndexFolderWatcher.Enqueue", swallowed); /* disposed */ }
+            try { _signal.Set(); } catch (ObjectDisposedException) { /* disposed */ }
         }
 
         private void OnWatcherError(Exception ex)
@@ -127,7 +127,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 }
             }
             lock (_queueLock) _rescanPending = true;
-            try { _signal.Set(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("LocalFileIndexFolderWatcher.OnWatcherError", swallowed); /* disposed */ }
+            try { _signal.Set(); } catch (ObjectDisposedException) { /* disposed */ }
         }
 
         private void WorkerLoop()
@@ -166,7 +166,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         public void Dispose()
         {
-            try { _watcher.EnableRaisingEvents = false; } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexFolderWatcher.Dispose", swallowed); /* best effort */ }
+            try { _watcher.EnableRaisingEvents = false; } catch { /* best effort */ }
             _watcher.Dispose();
             // The worker wakes on the cancelled token (the index cancels it before disposing).
             if (_worker != Thread.CurrentThread) _worker.Join(TimeSpan.FromSeconds(2));

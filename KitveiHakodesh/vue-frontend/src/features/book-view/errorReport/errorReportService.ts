@@ -22,7 +22,6 @@ import {
   ERROR_REPORT_TIMEOUT_MS,
   hasErrorReportEndpoint,
 } from './errorReportEndpoint'
-import { logError } from '@/utils/errorLog'
 
 /** Namespaced `area.name` like every other key in this app — see utils/persistence. */
 const PENDING_REPORTS_KEY = 'errorReport.pending'
@@ -184,7 +183,7 @@ async function postReport(
     let parsed: ErrorReportResponse = {}
     try {
       parsed = (await response.json()) as ErrorReportResponse
-    } catch (err) { logError('errorReportService: postReport', err) /* no body; the 200 is the answer */ }
+    } catch { /* no body; the 200 is the answer */ }
     return {
       outcome: parsed.duplicate ? 'duplicate' : 'sent',
       correctionSupported: parsed.correction_supported,

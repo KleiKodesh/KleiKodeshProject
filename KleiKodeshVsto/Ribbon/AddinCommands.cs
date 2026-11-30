@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 using Office = Microsoft.Office.Core;
 
 namespace KleiKodesh.Ribbon
@@ -227,7 +228,7 @@ namespace KleiKodesh.Ribbon
                         if (key?.GetValue("Products") is string products)
                             installed = products.Split(',').Any(p => p.Trim() == "kitvei");
                 }
-                catch { }
+                catch (Exception swallowed) { HostErrorLog.Report("AddinCommands.IsKitveiHakodeshInstalled", swallowed); }
                 _kitveiInstalled = installed;
             }
             return _kitveiInstalled.Value;

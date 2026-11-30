@@ -58,7 +58,7 @@ public sealed class WordDocumentRenderer
         string key = NormalizeKey(sourcePath);
         if (_renders.TryGetValue(key, out var cts))
         {
-            try { cts.Cancel(); } catch (Exception swallowed) { HandledErrorLog.Report("WordDocumentRenderer.Cancel", swallowed); /* already disposed/cancelled */ }
+            try { cts.Cancel(); } catch { /* already disposed/cancelled */ }
             return true;
         }
         return false;
@@ -188,7 +188,7 @@ public sealed class WordDocumentRenderer
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch (Exception swallowed) { HandledErrorLog.Report("WordDocumentRenderer.TryDelete", swallowed); /* in use / gone */ }
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* in use / gone */ }
     }
 
     private string CachePathFor(string sourcePath, string ext)
@@ -209,7 +209,7 @@ public sealed class WordDocumentRenderer
             if (files.Length <= MaxCachedRenders) return;
             Array.Sort(files, (a, b) => a.LastAccessTimeUtc.CompareTo(b.LastAccessTimeUtc));
             for (int i = 0; i < files.Length - MaxCachedRenders; i++)
-                try { files[i].Delete(); } catch (Exception swallowed) { HandledErrorLog.Report("WordDocumentRenderer.EvictCache", swallowed); /* in use / gone */ }
+                try { files[i].Delete(); } catch { /* in use / gone */ }
         }
         catch (Exception ex) { _log(WordDocumentRenderLogLevel.Debug, "word-cache eviction failed", ex); }
     }

@@ -99,7 +99,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             foreach (string file in Directory.GetFiles(folder))
             {
                 try { total += new FileInfo(file).Length; }
-                catch (IOException swallowed) { HandledErrorLog.Report("OwnSeforimLibrary.SizeOnDisk", swallowed); /* vanished while counting */ }
+                catch (IOException) { /* vanished while counting */ }
             }
             return total;
         }

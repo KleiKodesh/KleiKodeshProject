@@ -30,7 +30,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
 import { awaitWithinActivationWindow } from '@/utils/clipboard'
-import { logError, logged } from '@/utils/errorLog'
+import { logged } from '@/utils/errorLog'
 
 /** The bits of a CommentaryGroup this composable needs: a title to cite, plus
  *  enough identity to look its TOC path up. */
@@ -646,7 +646,7 @@ export function useCommentaryCopy(
             )
           }
         }
-      } catch (err) { logError('useCommentaryCopy: prepareAndCopy', err) /* the copy goes ahead with the text that arrived */ }
+      } catch { /* the copy goes ahead with the text that arrived */ }
     }
     if (settingsStore.copyWithNotes && exportData) {
       // A failed warm-up costs endnotes, not the copy itself.
@@ -664,7 +664,7 @@ export function useCommentaryCopy(
           ? exportData.prepareForLines(exportData.getAllLineIds())
           : exportData.prepareForRenderedHtml(selectionHtml())
         await awaitWithinActivationWindow(prepared)
-      } catch (err) { logError('useCommentaryCopy: prepareAndCopy', err) /* export degrades; proceed */ }
+      } catch { /* export degrades; proceed */ }
     }
     triggerCopy(afterCopy, hostWindow.document)
   }

@@ -55,7 +55,7 @@ public static class ToratEmetFolders
 
         var roots = new List<string>();
         try { foreach (var root in probe.RegisteredInstallRoots()) if (!string.IsNullOrWhiteSpace(root)) roots.Add(root); }
-        catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.Locate", swallowed); /* records unreadable: the defaults still apply */ }
+        catch { /* records unreadable: the defaults still apply */ }
         foreach (var root in roots) Add(Path.Combine(root, "Books"), needsTxt: false);
         foreach (var root in roots)
         {
@@ -124,7 +124,7 @@ public static class ToratEmetFolders
         foreach (string software in new[] { @"Software", @"Software\WOW6432Node" })
         {
             try { ReadRecords(UserProfile.Hive, software, roots); }
-            catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.ReadRegisteredInstallRoots", swallowed); /* a hive that cannot be read has no records for us */ }
+            catch { /* a hive that cannot be read has no records for us */ }
         }
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {

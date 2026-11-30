@@ -59,7 +59,7 @@ namespace KitveiHakodeshLib.Service
             }
             // Synchronous, bounded: this runs while the window is closing.
             try { Task.Run(() => SendAsync("releaseOwner")).Wait(TimeSpan.FromSeconds(2)); }
-            catch (Exception swallowed) { HostErrorLog.Report("KitveiHakodeshServiceOwnership.WindowClosed", swallowed); /* the service's own poll notices */ }
+            catch { /* the service's own poll notices */ }
         }
 
         private static void Send(string op)
@@ -76,7 +76,7 @@ namespace KitveiHakodeshLib.Service
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
                     await channel.CallAsync(OwnerRequest(op, Process.GetCurrentProcess().Id), timeout.Token).ConfigureAwait(false);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("KitveiHakodeshServiceOwnership.SendAsync", swallowed); /* not running right now - nothing to tell */ }
+            catch { /* not running right now - nothing to tell */ }
         }
 
         /// <summary>

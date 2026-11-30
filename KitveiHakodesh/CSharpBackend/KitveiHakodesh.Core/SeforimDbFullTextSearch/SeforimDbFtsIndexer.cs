@@ -353,7 +353,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 // and finds nothing to do — which is why this is not worth failing a
                 // successful build over.
                 try { index.DeleteBuildProgressFile(); }
-                catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexer.Build", swallowed); /* see above */ }
+                catch { /* see above */ }
             }
 
             return completed;

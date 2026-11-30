@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { applyUserBookmarkEdits, getUserBookmarks, type UserBookmarkRow } from '@/webview-host/userSettingsDb'
-import { logError, logged } from '@/utils/errorLog'
+import { logged } from '@/utils/errorLog'
 
 /**
  * The app's bookmarks — the places a reader marked in a book, like
@@ -16,7 +16,7 @@ import { logError, logged } from '@/utils/errorLog'
  */
 
 // The old IndexedDB home of bookmarks; started fresh, so it is just removed.
-try { globalThis.indexedDB?.deleteDatabase('app-bookmarks') } catch (err) { logError('bookBookmarks', err) /* no IndexedDB */ }
+try { globalThis.indexedDB?.deleteDatabase('app-bookmarks') } catch { /* no IndexedDB */ }
 
 export interface BookBookmark {
   /** Unique within the book; the creation time, so it also orders bookmarks made on the same line. */

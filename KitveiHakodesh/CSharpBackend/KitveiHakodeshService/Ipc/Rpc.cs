@@ -694,16 +694,25 @@ public sealed class DictAbbrevResult
 /// result bytes (nested bin); Err carries the message.</summary>
 internal static class RpcResponse
 {
-    // Every reply also carries the errors the service handled since the last one (HandledErrorLog).
-    public static byte[] Ok(byte[]? resultBytes) => MsgPack.Ser(new RpcEnvelope { Ok = true, Result = resultBytes, HandledErrors = HandledErrorLog.Drain() });
+    // Every reply also carries the errors handled since the last one: Core's and the service's
+    // (HandledErrorLog) and the libraries' own queues. Null when there are none.
+    private static List<string>? AllHandledErrors()
+    {
+        var all = HandledErrorLog.Drain() ?? new List<string>();
+        all.AddRange(global::FtsLib.HandledErrors.Drain());
+        all.AddRange(global::DocConvertLib.HandledErrors.Drain());
+        return all.Count == 0 ? null : all;
+    }
+
+    public static byte[] Ok(byte[]? resultBytes) => MsgPack.Ser(new RpcEnvelope { Ok = true, Result = resultBytes, HandledErrors = AllHandledErrors() });
 
     /// <summary>A reply that carries an op-level failure in its result (e.g. Error = ex.Message):
     /// the whole exception rides on the envelope so the client console still shows it.</summary>
     public static byte[] OkWithFailure(byte[]? resultBytes, string op, Exception ex) =>
-        MsgPack.Ser(new RpcEnvelope { Ok = true, Result = resultBytes, Detail = $"op '{op}' failed:\n{ex}", HandledErrors = HandledErrorLog.Drain() });
+        MsgPack.Ser(new RpcEnvelope { Ok = true, Result = resultBytes, Detail = $"op '{op}' failed:\n{ex}", HandledErrors = AllHandledErrors() });
 
     public static byte[] Err(string message, string? detail = null) =>
-        MsgPack.Ser(new RpcEnvelope { Ok = false, Error = message, Detail = detail, HandledErrors = HandledErrorLog.Drain() });
+        MsgPack.Ser(new RpcEnvelope { Ok = false, Error = message, Detail = detail, HandledErrors = AllHandledErrors() });
 
     /// <summary>An op threw: short message for callers, the whole exception for the console.</summary>
     public static byte[] Err(string op, Exception ex) => Err(ex.Message, $"op '{op}' threw:\n{ex}");

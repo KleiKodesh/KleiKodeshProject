@@ -1,5 +1,4 @@
 import { dbDelete, dbGet, dbUpdate } from '@/utils/persistence'
-import { logError } from '@/utils/errorLog'
 
 /**
  * The recovery draft of a PDF's unsaved edits (marks, notes, outline): PDF.js's update section
@@ -101,5 +100,5 @@ export async function readPdfDrafts(filePath: string): Promise<PdfDraft[]> {
 
 /** Remove drafts of a file: one session's (it saved or was given up) or one decided entry. */
 export async function deletePdfDrafts(filePath: string, drop: (d: PdfDraft) => boolean): Promise<void> {
-  try { await update(filePath, (list) => withoutDrafts(list, drop)) } catch (err) { logError('pdfDraft: deletePdfDrafts', err) /* nothing to delete */ }
+  try { await update(filePath, (list) => withoutDrafts(list, drop)) } catch { /* nothing to delete */ }
 }

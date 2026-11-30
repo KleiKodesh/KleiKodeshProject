@@ -93,7 +93,7 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
                 _queries.Warmup();
                 logger.LogInformation("seforim DB warm-up complete (client-triggered)");
             }
-            catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbService.Warmup", swallowed); /* best-effort — the first real query will warm instead */ }
+            catch { /* best-effort — the first real query will warm instead */ }
         });
     }
 

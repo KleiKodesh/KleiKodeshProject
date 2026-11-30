@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Threading;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshDesktopApp
 {
@@ -65,7 +66,7 @@ namespace KitveiHakodeshDesktopApp
             Application.ThreadException += (s, e) =>
             {
                 try { System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "snap-debug.txt"), "UNHANDLED " + e.Exception + Environment.NewLine); }
-                catch (Exception) { }
+                catch (Exception swallowed) { HostErrorLog.Report("Program.Main", swallowed); }
                 MessageBox.Show(e.Exception.ToString());
             };
 #endif
@@ -93,7 +94,7 @@ namespace KitveiHakodeshDesktopApp
                 if (createdNew)
                 {
                     RunFirstInstance();
-                    try { mutex.ReleaseMutex(); } catch { }
+                    try { mutex.ReleaseMutex(); } catch (Exception swallowed) { HostErrorLog.Report("Program.Main", swallowed); }
                 }
                 else
                 {
@@ -109,7 +110,7 @@ namespace KitveiHakodeshDesktopApp
                     // running instance's. Links pass through untouched.
                     if (!newWindow && !string.IsNullOrEmpty(request) && request.IndexOf("://", StringComparison.Ordinal) < 0
                         && !request.StartsWith("--", StringComparison.Ordinal))
-                        try { request = Path.GetFullPath(request); } catch { }
+                        try { request = Path.GetFullPath(request); } catch (Exception swallowed) { HostErrorLog.Report("Program.Main", swallowed); }
                     if (!string.IsNullOrEmpty(request))
                     {
                         // Hand our foreground rights to the already-running instance BEFORE
