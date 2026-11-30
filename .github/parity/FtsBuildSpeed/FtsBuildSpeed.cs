@@ -93,6 +93,7 @@ static class FtsBuildSpeed
         // 2 = final term dictionary (phase marks come from BuildIndex's onMergeProgress).
         long peak = 0; int phase = 0;
         var phasePeak = new long[3]; var phaseHeap = new long[3]; var phaseStart = new double[3];
+        var phasePrivate = new long[3]; var phasePrivateSum = new double[3]; var phaseSamples = new long[3];
         var clock = Stopwatch.StartNew();
         using var sampler = new Timer(_ =>
         {
@@ -101,6 +102,11 @@ static class FtsBuildSpeed
             peak = Math.Max(peak, ws);
             phasePeak[phase] = Math.Max(phasePeak[phase], ws);
             phaseHeap[phase] = Math.Max(phaseHeap[phase], heap);
+            // Private bytes: what Task Manager's default "Memory" column shows (mapped file
+            // pages, which Windows can drop any time, are not in it; working set includes them).
+            long priv = p.PrivateMemorySize64;
+            phasePrivate[phase] = Math.Max(phasePrivate[phase], priv);
+            phasePrivateSum[phase] += priv; phaseSamples[phase]++;
         }, null, 0, 200);
         TimeSpan cpu0 = Process.GetCurrentProcess().TotalProcessorTime;
         var sw = Stopwatch.StartNew();
@@ -112,7 +118,8 @@ static class FtsBuildSpeed
         });
         for (int i = 0; i < 3; i++)
             Console.WriteLine($"PHASE {label} | {(i == 0 ? "insert lines" : i == 1 ? "optimize+vacuum" : "term dictionary")} | from {phaseStart[i]:F0}s | " +
-                              $"peak RAM {phasePeak[i] / 1048576.0:F0} MB | of it .NET heap {phaseHeap[i] / 1048576.0:F0} MB");
+                              $"peak RAM {phasePeak[i] / 1048576.0:F0} MB | of it .NET heap {phaseHeap[i] / 1048576.0:F0} MB | " +
+                              $"private: peak {phasePrivate[i] / 1048576.0:F0} MB, average {phasePrivateSum[i] / Math.Max(1, phaseSamples[i]) / 1048576.0:F0} MB");
         double secs = sw.Elapsed.TotalSeconds;
         double cores = (Process.GetCurrentProcess().TotalProcessorTime - cpu0).TotalSeconds / secs;
         SqliteConnection.ClearAllPools();
