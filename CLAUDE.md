@@ -46,3 +46,10 @@ portable, dev). Registry settings and file associations are outside this rule; a
   SendMessage; none found: ask the user); then commit only your hunks (patch + `git apply --cached`).
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
+
+# Replies
+
+- **Replies: full information, few words** (user, 2026-11-30: "I can't read a megillah for
+  each response"). First line = the answer. Then only the facts that matter, as short bullets
+  or a small table; numbers, file:line and caveats kept, said once. No restating the question,
+  no background the user knows, no narration of steps. More detail only when asked.
