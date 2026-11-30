@@ -11,7 +11,7 @@ import PageCard from '@/components/PageCard.vue'
  *
  * Slots: `bar` (the search bar - moved into the card while it shows), `options` (the
  * options dropdown under the bar), `card-options` (the options inside the clean-page
- * card), `results` (the results column), `filter` (the filter dropdown under the bar -
+ * card), `card-bar-end` (controls beside the bar in the card), `results` (the results column), `filter` (the filter dropdown under the bar -
  * it travels with the bar), `overlay` (anything over the whole page).
  */
 const props = defineProps<{
@@ -84,14 +84,18 @@ const cardFilterStyle = computed(() => {
     <div ref="resultsAreaRef" class="results-area">
       <!-- v-show, not v-if: the Teleport target must stay in the DOM while the bar moves out. -->
       <PageCard v-show="showOptionsCard">
-        <!-- Height bound only while the dropdown is open, like the dock's. -->
-        <div
-          :id="cardBarSlotId"
-          ref="cardBarSlotRef"
-          class="card-bar-slot"
-          :class="{ 'filter-anchored': !!cardFilterAnchor }"
-          :style="cardFilterStyle"
-        />
+        <!-- The bar and, beside it, the card's own controls (the library page's filter dropdown). -->
+        <div class="card-bar-row">
+          <!-- Height bound only while the dropdown is open, like the dock's. -->
+          <div
+            :id="cardBarSlotId"
+            ref="cardBarSlotRef"
+            class="card-bar-slot"
+            :class="{ 'filter-anchored': !!cardFilterAnchor }"
+            :style="cardFilterStyle"
+          />
+          <slot name="card-bar-end" />
+        </div>
         <slot name="card-options" />
       </PageCard>
       <div v-if="!showOptionsCard" class="results-list-wrap">
@@ -151,8 +155,14 @@ const cardFilterStyle = computed(() => {
 }
 /* Room around the bar inside the card (TopSearchBar's own 8px/6px is tuned for the
    page edge, too tight in the card). */
-.card-bar-slot {
+.card-bar-row {
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
+}
+.card-bar-slot {
+  flex: 1;
+  min-width: 0;
   padding: 4px 0;
 }
 /* The card owns the frame; the panel inside is just its lower section. */

@@ -117,8 +117,6 @@ function onContextWordsInput(event: Event) {
           {{ $t('fullTextSearch.options.syntax') }}
         </button>
       </div>
-      <!-- The card puts controls of its own on the tab row (the library page's filter dropdown). -->
-      <slot name="header-end" />
       <button v-if="!asCard" class="close-btn" :title="$t('fullTextSearch.close')" @click="emit('close')">
         <IconDismiss20Regular />
       </button>
