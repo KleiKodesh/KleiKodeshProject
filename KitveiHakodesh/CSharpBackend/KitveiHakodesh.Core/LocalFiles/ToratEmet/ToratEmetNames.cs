@@ -120,6 +120,27 @@ public static class ToratEmetNames
         return IsInterleaveFile(rest[rest.Length - 1]) ? InterleaveTitle(book.Title, book.Forced) : book.Title;
     }
 
+    /// <summary>
+    /// The book file titled <paramref name="title"/> in the install whose "Books" folder holds <paramref name="pathInBooks"/> (a cross-book link's
+    /// target, as the program's exported pages link them): that book, never its combined view of the same title; first in path order when
+    /// several remain. From the built-in title table - no file is read. Null when the install has no book of that title.
+    /// </summary>
+    public static string? BookPathByTitle(string? pathInBooks, string title)
+    {
+        var rest = SegmentsUnderInstallBooks(pathInBooks);
+        if (rest == null || string.IsNullOrWhiteSpace(title)) return null;
+        string full = pathInBooks!.Replace('/', '\\');
+        string booksFolder = full.Substring(0, full.Length - string.Join("\\", rest).Length).TrimEnd('\\');
+        string wanted = title.Trim();
+        string? best = null;
+        foreach (var (relative, book) in Data.Value.BookTitles)
+        {
+            if (!string.Equals(book.Title.Trim(), wanted, StringComparison.Ordinal) || IsInterleaveFile(relative)) continue;
+            if (best == null || string.CompareOrdinal(relative, best) < 0) best = relative;
+        }
+        return best == null ? null : booksFolder + "\\" + best;
+    }
+
     /// <summary>A Torat Emet interleave ("combined view") file: name ends in "interleave" (+ an optional digit), e.g. z_Interleave2.txt.</summary>
     internal static bool IsInterleaveFile(string fileName)
     {
