@@ -100,7 +100,9 @@ export function useHomeSearchBar(options: {
   function computeAnchor() {
     if (!searchBarRef.value) return
     const rect = searchBarRef.value.getBoundingClientRect()
-    anchorTop.value = rect.bottom + 6
+    // Merged (as the address bar's panel): flush against the pill's bottom edge. Floored, so
+    // a fractional edge at non-integral zoom overlaps by a subpixel instead of leaving a hairline.
+    anchorTop.value = Math.floor(rect.bottom)
     anchorLeft.value = rect.left
     anchorRight.value = hostWindow.innerWidth - rect.right
     maxHeight.value = Math.max(120, hostWindow.innerHeight - rect.bottom - 12)

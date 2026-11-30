@@ -176,13 +176,13 @@ onMounted(focusSearchInput)
 
 <template>
   <div class="home-page">
-    <div ref="homeInnerRef" class="home-inner" :class="{ 'home-inner--pending': !cardsReady }" :style="{ '--home-content-width': `${contentLayout.width}px`, '--home-columns': contentLayout.columns }">
+    <div ref="homeInnerRef" class="home-inner" :class="{ 'home-inner--pending': !cardsReady, 'home-inner--list': settingsStore.homeView === 'list' }" :style="{ '--home-content-width': `${contentLayout.width}px`, '--home-columns': contentLayout.columns }">
       <div class="home-search-blanket">
         <div
-          ref="searchBarRef"
           class="home-search-bar-wrapper"
           >
-          <div class="home-search-bar">
+          <!-- The dropdown hangs off the pill itself and continues it (as the address bar's). -->
+          <div ref="searchBarRef" class="home-search-bar" :class="{ 'is-merged': searchBar.isDropdownOpen.value }">
             <input
               ref="searchBarInputRef"
               v-model="homeSearchQuery"
@@ -213,6 +213,7 @@ onMounted(focusSearchInput)
           <GlobalSearchDropdown
             v-if="searchBar.isDropdownOpen.value"
             ref="searchDropdownRef"
+            merge-with-anchor
             :catalog-results="catalogResults"
             :catalog-toc-results="catalogTocResults"
             :hebrew-books-results="hebrewBooksResults"
@@ -307,9 +308,25 @@ onMounted(focusSearchInput)
   opacity: 0;
 }
 
+/* List view: as the catalog's list - the full pane width from the top, rows from the
+   right edge, no centered column. */
+.home-inner--list {
+  padding-inline: 0;
+}
+.home-inner--list .home-cards,
+.home-inner--list .home-search-bar-wrapper {
+  max-width: none;
+}
+.home-inner--list .home-search-bar-wrapper {
+  padding-inline: var(--page-gutter, 12px);
+}
+
 @container (min-width: 480px) {
   .home-inner {
     justify-content: safe center;
+  }
+  .home-inner--list {
+    justify-content: flex-start;
   }
 }
 
@@ -384,17 +401,25 @@ onMounted(focusSearchInput)
   /* Same insets and inset shadow as TopSearchBar, so the button sits where the FTS
      bar's does. */
   padding-inline: 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--border-color);
+  /* The catalog bar's (TopSearchBar) fill and border: a hovered button's fill, no outline.
+     Its round ends stay. */
+  background: var(--hover-bg);
+  border: 1px solid transparent;
   border-radius: 999px;
-  box-shadow: inset 0 1px 1px color-mix(in srgb, var(--text-primary) 6%, transparent);
-  transition: background 150ms;
   overflow: hidden;
   min-width: 0;
 }
 
-.home-search-bar:focus-within {
-  background: var(--input-bg-focus);
+/* Open: the pill and the dropdown read as one surface (AddressBar's .is-merged). */
+.home-search-bar.is-merged {
+  background: var(--bg-secondary);
+  border-color: var(--border-color);
+  border-bottom: none;
+  /* The dropdown's 8px corners, not the closed pill's round ends. */
+  border-start-start-radius: 8px;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 0;
+  border-end-start-radius: 0;
 }
 
 .home-search-bar__field {

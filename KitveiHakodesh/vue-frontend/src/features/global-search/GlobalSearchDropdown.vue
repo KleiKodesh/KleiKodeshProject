@@ -482,6 +482,8 @@ const hostWindow = useHostWindow()
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25), 0 1px 4px rgba(0, 0, 0, 0.12);
   max-height: var(--dropdown-max-height); /* CSS, not inline: the viewport fit clears inline max-height */
   overflow-y: auto;
+  /* Never sideways: the pills' hidden full-width measuring row (FilterPills) is wider than the panel. */
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
   /* Above the book-view search bar (9999), which is anchored inside the pane:
