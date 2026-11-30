@@ -154,6 +154,8 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
   await check('no console errors during the API scenario', async () => {
     // a PDF page's font warnings are PDF.js noise, not ours
     const ours = consoleErrors.filter((e) => !/Warning: |TT: |fontfile/i.test(e))
+    for (const err of ours) console.log('[rig] console error:' + '
+' + err)
     if (ours.length) throw new Error(ours.slice(0, 5).join(' | '))
     return 'none'
   })

@@ -403,8 +403,9 @@ async function main() {
   try {
     const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
     const consoleErrors = []
-    page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()) })
-    page.on('pageerror', (e) => consoleErrors.push(String(e)))
+    // Errors keep where they came from: a console error its source line, an uncaught one its stack.
+    page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
+    page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
