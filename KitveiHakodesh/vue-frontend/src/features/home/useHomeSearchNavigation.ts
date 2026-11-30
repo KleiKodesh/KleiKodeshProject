@@ -5,7 +5,7 @@ import { useTabStore } from '@/stores/tabStore'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
-import { restoreLocalFile, triggerHbDownload } from '@/webview-host/bridge'
+import { openLocalFile, triggerHbDownload } from '@/webview-host/bridge'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
@@ -68,7 +68,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
 
   async function onSelectFile(item: FileSearchResult, openInNewTab = false) {
     resetSearch()
-    // Dev opens local files too now: restoreLocalFile authorizes the path with the service and
+    // Dev opens local files too now: openLocalFile authorizes the path with the service and
     // serves it through the same-origin /khs-file proxy (hosted keeps its C# path).
 
     const { fullPath, fileName } = item
@@ -82,12 +82,12 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
     : isHtmlLike ? '/html-view' : '/pdf-view'
 
     // The addin name is known synchronously, so the placeholder tab gets it too —
-    // otherwise a Ctrl/⌘-clicked addin reads "index" for as long as restoreLocalFile
+    // otherwise a Ctrl/⌘-clicked addin reads "index" for as long as openLocalFile
     // takes, which is the very title this treatment exists to replace.
     const displayTitle = item.addinName ? addinDisplayTitle(item.addinName) : (item.displayName || titleWithoutExtension)
 
     // Capture the target tab id up front (a new tab for Ctrl/⌘-click, else the
-    // current active tab) and patch it by id — restoreLocalFile awaits, and the
+    // current active tab) and patch it by id — openLocalFile awaits, and the
     // active tab may change during that await.
     const targetTabId = openInNewTab
       ? paneNavigation.openTab({ route, title: displayTitle }).id
@@ -105,7 +105,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
       return
     }
 
-    const restored = await restoreLocalFile(fullPath)
+    const restored = await openLocalFile(fullPath)
     if (!restored?.url) return
     // Route by what is actually served (dev Word docs may render to HTML via the fallback).
     const servedRoute =

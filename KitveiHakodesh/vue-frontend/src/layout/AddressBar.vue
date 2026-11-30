@@ -34,7 +34,7 @@ import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useDropdownViewportFit } from '@/composables/useDropdownViewportFit'
 import { useAppShellPane } from '@/composables/useAppShellPane'
-import { restoreLocalFile, triggerHbDownload, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { openLocalFile, triggerHbDownload, hasNativeChromeTabs } from '@/webview-host/bridge'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { sortedByRecency } from '@/stores/recentLocations'
@@ -167,7 +167,7 @@ async function onSelectLocation(id: string, openInNewTab = false) {
   // A file location carries only its path — the virtual host registration that
   // served it lives and dies with the tab that opened it, so any URL the target
   // tab still holds belongs to a different document. Clear it, apply the patch,
-  // and re-register the file (restoreTab → restoreLocalFile/restoreHbPdf writes
+  // and re-register the file (restoreTab → openLocalFile/restoreHbPdf writes
   // the fresh localFileVirtualUrl onto the tab), same as the home-page recents
   // and native dropdown paths.
   const targetTabId = openInNewTab
@@ -466,7 +466,7 @@ function onSelectHebrewBook(book: HebrewBook, openInNewTab = false) {
 }
 
 async function onSelectFile(item: FileSearchResult, openInNewTab = false) {
-  // Dev opens local files too now (restoreLocalFile → service capability + /khs-file proxy).
+  // Dev opens local files too now (openLocalFile → service capability + /khs-file proxy).
   const { fullPath, fileName } = item
   const extension = fileName.substring(fileName.lastIndexOf('.')).toLowerCase()
   const dotIndex = fileName.lastIndexOf('.')
@@ -478,11 +478,11 @@ async function onSelectFile(item: FileSearchResult, openInNewTab = false) {
     : isHtmlLike ? '/html-view' : '/pdf-view'
 
   // The addin name is known synchronously, so the placeholder tab gets it too —
-  // otherwise a Ctrl/⌘-clicked addin reads "index" until restoreLocalFile returns.
+  // otherwise a Ctrl/⌘-clicked addin reads "index" until openLocalFile returns.
   const displayTitle = item.addinName ? addinDisplayTitle(item.addinName) : (item.displayName || titleWithoutExtension)
 
   // Capture the target tab id up front (a new tab for Ctrl/⌘-click, else the
-  // active tab) and patch it by id — restoreLocalFile awaits, and the active tab
+  // active tab) and patch it by id — openLocalFile awaits, and the active tab
   // may change during that await.
   const targetTabId = openInNewTab
     ? pane.openTab({ route, title: displayTitle }).id
@@ -501,7 +501,7 @@ async function onSelectFile(item: FileSearchResult, openInNewTab = false) {
     return
   }
 
-  const restored = await restoreLocalFile(fullPath)
+  const restored = await openLocalFile(fullPath)
   if (!restored?.url) { close(); return }
   // Route by what is actually served (dev Word docs may render to HTML via the fallback).
   const servedRoute =

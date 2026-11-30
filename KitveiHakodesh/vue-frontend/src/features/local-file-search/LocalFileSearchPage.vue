@@ -20,7 +20,7 @@ import { addinDisplayTitle } from './otzariaAddins'
 import type { LocalFileSearchSortOrder, LocalFileSearchResult } from './useLocalFileSearch'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { restoreLocalFile } from '@/webview-host/bridge'
+import { openLocalFile } from '@/webview-host/bridge'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { wantsNewTab } from '@/composables/useOpenInNewTab'
@@ -150,7 +150,7 @@ function onSearchKeydown(event: KeyboardEvent) {
 
 // No isHosted guard: it is TRUE in dev so it never gated anything, and opening a local file
 // works in both modes (hosted serves it from its virtual host, dev from the service's
-// capability-gated /khs-file proxy — restoreLocalFile picks the path).
+// capability-gated /khs-file proxy — openLocalFile picks the path).
 async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
   openingFile.value = true
 
@@ -165,11 +165,11 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
     : isHtmlLike ? '/html-view' : '/pdf-view'
 
     // The addin name is known synchronously, so the placeholder tab gets it too —
-    // otherwise a Ctrl/⌘-clicked addin reads "index" until restoreLocalFile returns.
+    // otherwise a Ctrl/⌘-clicked addin reads "index" until openLocalFile returns.
     const displayTitle = item.addinName ? addinDisplayTitle(item.addinName) : (item.displayName || titleWithoutExtension)
 
     // For a Ctrl/⌘-click, open a fresh tab up front and patch it by id. The PDF/
-    // HTML path awaits restoreLocalFile, during which the active tab may change,
+    // HTML path awaits openLocalFile, during which the active tab may change,
     // so we must never rely on "the active tab" after the await — always target
     // the captured id. .txt has no async step but takes the same path for parity.
     const targetTabId = openInNewTab
@@ -188,7 +188,7 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
       return
     }
 
-    const restored = await restoreLocalFile(item.fullPath)
+    const restored = await openLocalFile(item.fullPath)
     if (!restored?.url) return
 
     // Route by what is actually served: dev Word docs may come back as HTML

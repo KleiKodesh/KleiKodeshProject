@@ -117,7 +117,7 @@ namespace KitveiHakodeshLib
                             break;
                         case "pickFile": _localFile.HandlePickFile(root, id, this); break;
                         case "pickFolder": _localFile.HandlePickFolder(id, this); break;
-                        case "restoreLocalFile": await _localFile.HandleRestoreLocalFile(root, id); break;
+                        case "openLocalFile": await _localFile.HandleOpenLocalFile(root, id); break;
                         // The conversion cancel button: ends only the Word instance the converter started.
                         case "cancelLocalFileConversion":
                             _bridge.Reply(id, new

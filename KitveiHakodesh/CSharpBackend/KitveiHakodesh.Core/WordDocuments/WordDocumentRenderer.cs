@@ -43,7 +43,7 @@ public sealed class WordDocumentRenderer
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>Cancellation source per in-flight render, keyed by source path. <see cref="Cancel"/>
-    /// (the cancelConversion op) trips it: a queued render stops waiting; a running Word conversion
+    /// (the cancelLocalFileConversion op) trips it: a queued render stops waiting; a running Word conversion
     /// ends the Word instance it started (never another) so the blocked COM call fails at once; then
     /// the partial cache file is deleted and the queue moves on. The HTML fallback (ConvertToHtml)
     /// is observed when it returns.</summary>
@@ -84,7 +84,7 @@ public sealed class WordDocumentRenderer
         if (File.Exists(pdf)) return (pdf, false);
         if (WordDisabled && File.Exists(html)) return (html, true);
 
-        // Register a cancellation source linked to the request ct so the separate cancelConversion
+        // Register a cancellation source linked to the request ct so the separate cancelLocalFileConversion
         // op (the ביטול button) can abort THIS render. Registered BEFORE the gate wait so a cancel
         // while queued behind another conversion is honoured too.
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -4,7 +4,7 @@
  * the real relay -> service -> Core path with Playwright over CDP. See README.md beside this file.
  *
  *   node e2e-hosted/run-hosted-rig.mjs [--aot] [--host-dir <folder>] [--keep] [--doc <file.docx>] [--pictures <file.docx>]
- *   node e2e-hosted/run-hosted-rig.mjs --api [--pdf <file.pdf>] [--big-pdf <file.pdf>]   PDF opening + the simple-API ops (api-scenario.mjs)
+ *   node e2e-hosted/run-hosted-rig.mjs --api [--pdf-only] [--pdf <file.pdf>] [--big-pdf <file.pdf>]   PDF opening + the simple-API ops (api-scenario.mjs)
  *
  *   --aot: publish and test the native AOT service (what the app ships) instead of the JIT build.
  *
@@ -47,6 +47,8 @@ const keep = flag('--keep')
 const aot = flag('--aot')
 // --api: launch with a PDF and run api-scenario.mjs (PDF opening, dictionary, daily learning, line reads)
 const api = flag('--api')
+// --pdf-only (with --api): only the PDF opening checks - for a machine without the library (GitHub Actions)
+const pdfOnly = flag('--pdf-only')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
@@ -417,7 +419,7 @@ async function main() {
       await waitFor('test hooks after seeding', () => page.evaluate(() => !!window.__khTest), 60_000)
     }
     log(`attached to ${page.url()}`)
-    if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors })
+    if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
   } finally {
     await browser.close().catch(() => {})

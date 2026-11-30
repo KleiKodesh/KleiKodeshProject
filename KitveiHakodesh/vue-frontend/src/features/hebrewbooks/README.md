@@ -37,7 +37,7 @@ The dedicated download button (`download-clicked`) calls `triggerHbSaveAs` inste
 
 Offline (`isOnline: false`), only the first two can answer; otherwise the reply is `NoInternet`. `restoreHbPdf` (a tab restored after a restart) also never downloads: a miss makes the page run `triggerHbDownload` again.
 
-The reply carries a capability handle and the file path. `servedPdfUrl` turns it into the address the viewer loads: `/khs-file/<handle>` in dev, or, in the desktop app, the host action `restoreLocalFile`, which registers the file with `OpenedFileServer` (`LocalFileHandler.cs`) and returns `http://kitvei-localfile-open/<token>/<name>` — the same path a PDF opened from disk takes. The viewer then reads it with Range requests only.
+The reply carries a capability handle and the file path. `servedPdfUrl` turns it into the address the viewer loads: `/khs-file/<handle>` in dev, or, in the desktop app, the host action `openLocalFile`, which registers the file with `OpenedFileServer` (`LocalFileHandler.cs`) and returns `http://kitvei-localfile-open/<token>/<name>` — the same path a PDF opened from disk takes. The viewer then reads it with Range requests only.
 
 All book files — both in the user's local folder and in the app cache — are named `{bookId}.pdf` with no title in the filename. This is consistent between the local folder hit path, the cache hit path, and fresh downloads.
 

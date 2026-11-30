@@ -77,11 +77,10 @@ export interface LocalFileResult {
   filePath: string
 }
 
-export interface LocalFileRestoreResult {
+export interface LocalFileOpenResult {
   url: string
-  /** Dev only: what the service actually serves for this file. Word-family docs render to
-   *  'pdf' (Word conversion) or 'html' (Office-free fallback with wiki-style footnotes) —
-   *  the caller must route /html-view for 'html'. Undefined in hosted mode (always PDF). */
+  /** What is served: a Word-family doc comes back as 'pdf' (Word conversion) or, in dev, as
+   *  'html' (Office-free fallback) - the caller routes /html-view for 'html'. */
   kind?: 'pdf' | 'html'
 }
 
@@ -150,34 +149,19 @@ export async function pickLocalFile(
       // placeholder first, exactly as the hosted localFileConversionStarted push does.
       if (!isDirect) emitWebviewEvent({ event: 'localFileConversionStarted', fileName, filePath, openInNewTab })
 
-      const r = await serviceCall<{
-        handle?: string
-        folderHandle?: string
-        isOtzariaAddin?: boolean
-        fileName?: string
-        cancelled?: boolean
-        error?: string
-      }>('openLocalFile', { path: filePath })
-      if (!r?.handle) {
-        if (r?.cancelled) return null // user pressed ביטול — tab already reset, stay quiet
-        console.error('[bridge] openLocalFile returned no handle', { filePath, reply: r })
+      const r = await openLocalFileOp(filePath)
+      if (!r?.url) {
+        if (r?.cancelled) return null // the user stopped the conversion - tab already reset, stay quiet
+        console.error('[bridge] openLocalFile returned no address', { filePath, reply: r })
         if (!isDirect)
           emitWebviewEvent({ event: 'localFileError', filePath, message: r?.error || t('webviewHost.fileOpenFailed') })
         return null
       }
-
-      // The service reports what it will actually serve (docx → .pdf via Word, or .html via
-      // the Office-free fallback) — the served name drives the viewer route.
+      // The service reports what it actually serves (docx -> .pdf via Word, or .html via the
+      // Office-free fallback); the served name drives the viewer route.
       const servedName = r.fileName || fileName
-      const servedExt = servedName.substring(servedName.lastIndexOf('.')).toLowerCase()
-      const isHtmlFile = servedExt === '.html' || servedExt === '.htm'
-
-      // HTML files: use the folder-scoped handle so sibling CSS/JS/images load correctly.
-      // The URL is /khs-file/<folderHandle>/filename.html — the same "whole folder" model
-      // that the hosted C# SetVirtualHostNameToFolderMapping already provides.
-      const url = isHtmlFile && r.folderHandle
-        ? `/khs-file/${r.folderHandle}/${encodeURIComponent(servedName)}`
-        : `/khs-file/${r.handle}`
+      const isHtmlFile = r.kind === 'html'
+      const url = r.url
 
       if (isDirect) {
         emitWebviewEvent({
@@ -244,55 +228,43 @@ export async function pickLocalFilePath(options: { pdfOnly?: boolean } = {}): Pr
   }
 }
 
+/** The reply of the `openLocalFile` op, the same in the app and the service. */
+type OpenLocalFileReply = {
+  url?: string
+  kind?: 'pdf' | 'html'
+  fileName?: string
+  /** Dev only: an HTML file whose folder holds manifest.json (Otzaria addin). */
+  isOtzariaAddin?: boolean
+  /** The user stopped a Word conversion (the tab is already reset). */
+  cancelled?: boolean
+  error?: string
+}
+
+/** One op for "serve this file": the app (its own hosts, a Word file converted to PDF) or, in dev,
+ *  the service (a capability on the /khs-file proxy). Each call is one host registration. */
+function openLocalFileOp(filePath: string): Promise<OpenLocalFileReply> {
+  return desktopOp<OpenLocalFileReply>('openLocalFile', { filePath })
+}
+
 /**
- * Restore/open a local file tab from a file PATH.
- *
- * Hosted: C# re-registers the virtual host and returns the URL.
- * Dev: authorize the path with the KitveiHakodesh service — it validates the path and mints
- * an unguessable capability handle — then serve it through the same-origin `/khs-file` proxy,
- * which range-streams it so pdf.js loads the PDF progressively (never the whole file in
- * memory). Because we persist the PATH (not the URL) and rebuild this on every open, session
- * reload and recents work even though the service's port/token change each restart.
+ * Restore/open a local file tab from a file PATH: the address to load and the viewer
+ * (`kind`: a Word file is served as a PDF, or in dev possibly as HTML). Null on failure.
+ * The PATH is persisted, not the URL, so reloads and recents work across restarts.
  */
-export async function restoreLocalFile(filePath: string): Promise<LocalFileRestoreResult | null> {
-  // Dev is detected by the ABSENCE of the C# bridge (isHosted is also true in dev, so it can't
-  // distinguish — see pickLocalFile). In dev, authorize the path with the service and serve it
-  // via the same-origin /khs-file proxy.
-  if (typeof window.__webviewAction !== 'function') {
-    try {
-      const r = await serviceCall<{ handle: string; folderHandle?: string; fileName: string; error?: string }>(
-        'openLocalFile',
-        { path: filePath },
-      )
-      if (!r?.handle) {
-        console.error('[bridge] restoreLocalFile: openLocalFile returned no handle', { filePath, reply: r })
-        return null
-      }
-      // The service reports what it will actually serve: a converted Word doc comes back as
-      // *.pdf (Word) or *.html (Office-free fallback) — the viewer route must follow suit.
-      const servedExt = r.fileName?.toLowerCase().endsWith('.html') ? '.html' : '.pdf'
-      const kind = servedExt === '.html' ? ('html' as const) : ('pdf' as const)
-      // HTML files get a folder-scoped URL so siblings load; PDF gets single-file handle.
-      // Encoded per segment: the host percent-DECODES the relative path (so a name with a
-      // space or a non-ASCII character resolves), which means a literal '%' in a filename
-      // has to arrive escaped or it decodes into a different name.
-      const url = kind === 'html' && r.folderHandle
-        ? `/khs-file/${r.folderHandle}/${encodeURIComponent(r.fileName ?? '')}`
-        : `/khs-file/${r.handle}`
-      return { url, kind }
-    } catch (err) {
-      console.error('[bridge] restoreLocalFile failed', { filePath }, err)
+export async function openLocalFile(filePath: string): Promise<LocalFileOpenResult | null> {
+  hostDiagLog('open', `openLocalFile asked: ${filePath}`)
+  try {
+    const r = await openLocalFileOp(filePath)
+    hostDiagLog('open', `openLocalFile answered: ${r?.error ? `error ${r.error}` : r?.url}`)
+    if (!r?.url) {
+      console.error('[bridge] openLocalFile: no address', { filePath, reply: r })
       return null
     }
-  }
-  hostDiagLog('open', `restoreLocalFile asked: ${filePath}`)
-  const res = await action<{ url?: string; error?: string }>('restoreLocalFile', { filePath })
-  hostDiagLog('open', `restoreLocalFile answered: ${res.error ? `error ${res.error}` : res.url}`)
-  if (res.error || !res.url) {
-    console.error('[bridge] restoreLocalFile failed in the host', { filePath, reply: res })
+    return { url: r.url, kind: r.kind }
+  } catch (err) {
+    console.error('[bridge] openLocalFile failed', { filePath }, err)
     return null
   }
-  return { url: res.url }
 }
 
 /**
@@ -478,13 +450,13 @@ export async function openUrlInSystemBrowser(url: string): Promise<boolean> {
  * A served PDF result from the service (`triggerHbDownload` / `restoreHbPdf`): the URL the
  * viewer can load. Dev loads it through the same-origin `/khs-file` proxy by capability
  * handle; the hosted page has no HTTP host, so the C# host serves the file's PATH from a
- * WebView2 virtual host instead (the same `restoreLocalFile` action every local file uses).
+ * WebView2 virtual host instead (the same `openLocalFile` op every local file uses).
  */
 async function servedPdfUrl(r: { handle?: string; path?: string }): Promise<string | null> {
   if (!r.handle) return null
   if (typeof window.__webviewAction !== 'function') return `/khs-file/${r.handle}`
   if (!r.path) return null
-  const hosted = await action<{ url?: string; error?: string }>('restoreLocalFile', { filePath: r.path })
+  const hosted = await openLocalFileOp(r.path)
   if (!hosted?.url) console.error('[hb-download] host could not serve the PDF', { path: r.path, reply: hosted })
   return hosted?.url || null
 }
@@ -1258,17 +1230,12 @@ export function cancelHbDownload(bookId: string): void {
 
 /**
  * Abort an in-flight Word/document conversion (the cancel button). Both legs end only the Word
- * instance the converter itself started and delete the partial output: dev through the service's
- * cancelConversion op, hosted through the C# host's cancelLocalFileConversion action
- * (KitveiHakodeshLib WordToPdfConverter). Fire-and-forget.
+ * instance the converter itself started and delete the partial output: op `cancelLocalFileConversion`
+ * (desktopOp: the app's WordToPdfConverter, or the service in dev). Fire-and-forget.
  */
 export function cancelLocalFileConversion(sourcePath: string): void {
   if (!sourcePath) return
-  if (typeof window.__webviewAction === 'function') {
-    void action('cancelLocalFileConversion', { filePath: sourcePath }).catch(() => {})
-    return
-  }
-  serviceCallVoid('cancelConversion', { path: sourcePath })
+  void desktopOp('cancelLocalFileConversion', { filePath: sourcePath }).catch(() => {})
 }
 
 /**

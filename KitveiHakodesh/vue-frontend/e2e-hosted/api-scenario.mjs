@@ -28,7 +28,7 @@ async function waitForPdf(page, waitFor, what) {
   }, 90_000, 300)
 }
 
-export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors }) {
+export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly = false }) {
   const call = (op, args) => page.evaluate(([o, a]) => window.__khTest.serviceCall(o, a), [op, args])
 
   // ── PDF opening ────────────────────────────────────────────────────────────
@@ -80,73 +80,76 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
     return `${lines.length} log lines, nothing stuck`
   })
 
-  // ── Dictionary: one call ──────────────────────────────────────────────────
-  await check('dictLookup: an exact word', async () => {
-    const r = await call('dictLookup', { term: 'שלום' })
-    if (!r?.isExact) throw new Error(`not exact: ${JSON.stringify(r)?.slice(0, 200)}`)
-    if (!r.senses.length) throw new Error('no senses')
-    return `senses ${r.senses.length}, malbim ${r.malbim.length}, links ${r.links.length}, synonyms ${r.synonyms.length}`
-  })
-  await check('dictLookup: reference works from seforim.db', async () => {
-    const r = await call('dictLookup', { term: 'אבן' })
-    const works = r.metzudat.length + r.malbim.length + r.menachemRows.length + r.aruchRows.length
-    if (!works) throw new Error('no reference-work entries')
-    if (r.metzudat.some((m) => !m.definition || !m.bookId)) throw new Error('an entry without definition or book')
-    return `metzudat ${r.metzudat.length}, malbim ${r.malbim.length}, menachem ${r.menachemRows.length}, aruch ${r.aruchRows.length}`
-  })
-  await check('dictLookup: a typo gets suggestions', async () => {
-    const r = await call('dictLookup', { term: 'שלומק' })
-    if (r.isExact) throw new Error('typo was exact')
-    if (!r.suggestions.length) throw new Error('no suggestions')
-    return `${r.suggestions.length} suggestions`
-  })
-  await check('dictAbbrevSenses still answers', async () => {
-    const r = await call('dictAbbrevSenses', { candidates: ['רש"י', 'רשי'] })
-    return r?.matched ? `matched ${r.matched}, ${r.rows.length} rows` : 'no match (allowed)'
-  })
-
-  // ── Daily learning: one call ──────────────────────────────────────────────
-  await check('resolveDailyLearning: cards resolve in one call', async () => {
-    const r = await call('resolveDailyLearning', {
-      targets: [
-        { books: [{ title: 'ברכות', section: 'תלמוד בבלי' }], tocPath: [{ patterns: ['דף ה.', 'דף ה'], anySpelling: false }] },
-        { books: [{ title: 'בראשית', section: 'תנ"ך' }], tocPath: [{ patterns: ['פרשת לך לך', 'לך לך'], anySpelling: true }] },
-        { books: [{ title: 'אין ספר כזה' }], tocPath: [] },
-      ],
+  // The library checks need seforim.db; --pdf-only (GitHub runners have no library) skips them.
+  if (!pdfOnly) {
+    // ── Dictionary: one call ──────────────────────────────────────────────────
+    await check('dictLookup: an exact word', async () => {
+      const r = await call('dictLookup', { term: 'שלום' })
+      if (!r?.isExact) throw new Error(`not exact: ${JSON.stringify(r)?.slice(0, 200)}`)
+      if (!r.senses.length) throw new Error('no senses')
+      return `senses ${r.senses.length}, malbim ${r.malbim.length}, links ${r.links.length}, synonyms ${r.synonyms.length}`
     })
-    const [a, b, c] = r.places
-    if (!a.bookId || a.lineIndex < 0) throw new Error(`ברכות: ${JSON.stringify(a)}`)
-    if (!b.bookId || b.lineIndex < 0) throw new Error(`בראשית: ${JSON.stringify(b)}`)
-    if (c.bookId) throw new Error('a missing book resolved')
-    return `ברכות line ${a.lineIndex}, לך לך line ${b.lineIndex}`
-  })
-  await check('dailyLearningDays: several days in one call', async () => {
-    const r = await call('dailyLearningDays', { dates: ['2026-11-29', '2026-11-30'] })
-    if (r?.days?.length !== 2) throw new Error(JSON.stringify(r))
-    return `2 days (log path ${r.days[0].path ? 'set' : 'not set'})`
-  })
+    await check('dictLookup: reference works from seforim.db', async () => {
+      const r = await call('dictLookup', { term: 'אבן' })
+      const works = r.metzudat.length + r.malbim.length + r.menachemRows.length + r.aruchRows.length
+      if (!works) throw new Error('no reference-work entries')
+      if (r.metzudat.some((m) => !m.definition || !m.bookId)) throw new Error('an entry without definition or book')
+      return `metzudat ${r.metzudat.length}, malbim ${r.malbim.length}, menachem ${r.menachemRows.length}, aruch ${r.aruchRows.length}`
+    })
+    await check('dictLookup: a typo gets suggestions', async () => {
+      const r = await call('dictLookup', { term: 'שלומק' })
+      if (r.isExact) throw new Error('typo was exact')
+      if (!r.suggestions.length) throw new Error('no suggestions')
+      return `${r.suggestions.length} suggestions`
+    })
+    await check('dictAbbrevSenses still answers', async () => {
+      const r = await call('dictAbbrevSenses', { candidates: ['רש"י', 'רשי'] })
+      return r?.matched ? `matched ${r.matched}, ${r.rows.length} rows` : 'no match (allowed)'
+    })
 
-  // ── Batched line reads ────────────────────────────────────────────────────
-  let bookId = 0
-  await check('getLinesByIndexes + getLinePositions round trip', async () => {
-    const places = (await call('resolveDailyLearning', { targets: [{ books: [{ title: 'ברכות', section: 'תלמוד בבלי' }], tocPath: [] }] })).places
-    bookId = places[0].bookId
-    const lines = (await call('getLinesByIndexes', { bookId, lineIndexes: [0, 1, 2], versionId: 0 })).rows
-    const pos = (await call('getLinePositions', { lineIds: lines.map((l) => l.id) })).rows
-    const ok = lines.length === 3 && lines.every((l) => pos.some((p) => p.lineId === l.id && p.bookId === bookId && p.lineIndex === l.lineIndex))
-    if (!ok) throw new Error(JSON.stringify({ lines: lines.length, pos }))
-    return `book ${bookId}: 3 lines, positions match`
-  })
+    // ── Daily learning: one call ──────────────────────────────────────────────
+    await check('resolveDailyLearning: cards resolve in one call', async () => {
+      const r = await call('resolveDailyLearning', {
+        targets: [
+          { books: [{ title: 'ברכות', section: 'תלמוד בבלי' }], tocPath: [{ patterns: ['דף ה.', 'דף ה'], anySpelling: false }] },
+          { books: [{ title: 'בראשית', section: 'תנ"ך' }], tocPath: [{ patterns: ['פרשת לך לך', 'לך לך'], anySpelling: true }] },
+          { books: [{ title: 'אין ספר כזה' }], tocPath: [] },
+        ],
+      })
+      const [a, b, c] = r.places
+      if (!a.bookId || a.lineIndex < 0) throw new Error(`ברכות: ${JSON.stringify(a)}`)
+      if (!b.bookId || b.lineIndex < 0) throw new Error(`בראשית: ${JSON.stringify(b)}`)
+      if (c.bookId) throw new Error('a missing book resolved')
+      return `ברכות line ${a.lineIndex}, לך לך line ${b.lineIndex}`
+    })
+    await check('dailyLearningDays: several days in one call', async () => {
+      const r = await call('dailyLearningDays', { dates: ['2026-11-29', '2026-11-30'] })
+      if (r?.days?.length !== 2) throw new Error(JSON.stringify(r))
+      return `2 days (log path ${r.days[0].path ? 'set' : 'not set'})`
+    })
 
-  await check('a book opens in the book view and shows its text', async () => {
-    const id = await page.evaluate((b) => window.__khTest.tabStore.openTab({ route: '/book-view', title: 'book', bookId: b }).id, bookId)
-    await waitFor('book tab active', async () => (await activeTab(page))?.id === id, 20_000)
-    const chars = await waitFor('book text', () => page.evaluate(() => {
-      const n = [...document.querySelectorAll('.line')].filter((e) => e.offsetParent !== null).map((e) => e.textContent.trim().length).reduce((a, b) => a + b, 0)
-      return n > 50 ? n : false
-    }), 60_000)
-    return `${chars} characters shown`
-  })
+    // ── Batched line reads ────────────────────────────────────────────────────
+    let bookId = 0
+    await check('getLinesByIndexes + getLinePositions round trip', async () => {
+      const places = (await call('resolveDailyLearning', { targets: [{ books: [{ title: 'ברכות', section: 'תלמוד בבלי' }], tocPath: [] }] })).places
+      bookId = places[0].bookId
+      const lines = (await call('getLinesByIndexes', { bookId, lineIndexes: [0, 1, 2], versionId: 0 })).rows
+      const pos = (await call('getLinePositions', { lineIds: lines.map((l) => l.id) })).rows
+      const ok = lines.length === 3 && lines.every((l) => pos.some((p) => p.lineId === l.id && p.bookId === bookId && p.lineIndex === l.lineIndex))
+      if (!ok) throw new Error(JSON.stringify({ lines: lines.length, pos }))
+      return `book ${bookId}: 3 lines, positions match`
+    })
+
+    await check('a book opens in the book view and shows its text', async () => {
+      const id = await page.evaluate((b) => window.__khTest.tabStore.openTab({ route: '/book-view', title: 'book', bookId: b }).id, bookId)
+      await waitFor('book tab active', async () => (await activeTab(page))?.id === id, 20_000)
+      const chars = await waitFor('book text', () => page.evaluate(() => {
+        const n = [...document.querySelectorAll('.line')].filter((e) => e.offsetParent !== null).map((e) => e.textContent.trim().length).reduce((a, b) => a + b, 0)
+        return n > 50 ? n : false
+      }), 60_000)
+      return `${chars} characters shown`
+    })
+  }
 
   await check('no console errors during the API scenario', async () => {
     // a PDF page's font warnings are PDF.js noise, not ours

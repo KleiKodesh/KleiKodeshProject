@@ -249,7 +249,7 @@ namespace KitveiHakodeshLib.LocalFile
         /// The event that opens a supported <paramref name="filePath"/> in the page. Text and the
         /// Word family open in the page's FastDocView (windowed reading through the service): the
         /// page is told the path only - never the file's content - and no Word -> PDF conversion
-        /// starts. "Open as PDF" on that page converts on request (restoreLocalFile). PDF and HTML
+        /// starts. "Open as PDF" on that page converts on request (openLocalFile). PDF and HTML
         /// are served from a virtual host, whose url comes back in <paramref name="url"/> (null for
         /// the others). The page's localFileStore routes these events by extension.
         /// Call on the UI thread (RegisterFolder touches CoreWebView2).
@@ -313,13 +313,13 @@ namespace KitveiHakodeshLib.LocalFile
             return watcher;
         }
 
-        public async Task HandleRestoreLocalFile(JsonElement root, string id)
+        public async Task HandleOpenLocalFile(JsonElement root, string id)
         {
             try
             {
                 string filePath = root.GetProperty("filePath").GetString();
-                PdfOpenLog.Log("host", "restoreLocalFile " + filePath);
-                if (!File.Exists(filePath)) { PdfOpenLog.Log("host", "restoreLocalFile: file not found"); _bridge.Reply(id, new { error = HostText.FileNotFound }); return; }
+                PdfOpenLog.Log("host", "openLocalFile " + filePath);
+                if (!File.Exists(filePath)) { PdfOpenLog.Log("host", "openLocalFile: file not found"); _bridge.Reply(id, new { error = HostText.FileNotFound }); return; }
 
                 string ext = Path.GetExtension(filePath).ToLowerInvariant();
                 if (!LocalFileOpenRules.IsSupported(filePath, out _)) { _bridge.Reply(id, new { error = ext == ".xml" ? HostText.NotAWordXmlFile : HostText.FileTypeNotSupported }); return; }
@@ -334,19 +334,19 @@ namespace KitveiHakodeshLib.LocalFile
                 if (ext == ".pdf" || ext == ".htm" || ext == ".html")
                 {
                     string openUrl = await RegisterFolderAsync(filePath);
-                    PdfOpenLog.Log("host", "restoreLocalFile -> " + openUrl + " (" + new FileInfo(filePath).Length + " bytes)");
-                    _bridge.Reply(id, new { url = openUrl });
+                    PdfOpenLog.Log("host", "openLocalFile -> " + openUrl + " (" + new FileInfo(filePath).Length + " bytes)");
+                    _bridge.Reply(id, new { url = openUrl, kind = ext == ".pdf" ? "pdf" : "html", fileName = Path.GetFileName(filePath) });
                     return;
                 }
 
                 string cached = GetCachePath(filePath);
                 if (!File.Exists(cached)) cached = await ConvertToPdfAsync(filePath);
                 if (cached == null) { _bridge.Reply(id, new { error = HostText.CannotConvertFile }); return; }
-                _bridge.Reply(id, new { url = "http://kitveihakodesh-app/word-cache/" + Path.GetFileName(cached) });
+                _bridge.Reply(id, new { url = "http://kitveihakodesh-app/word-cache/" + Path.GetFileName(cached), kind = "pdf", fileName = Path.GetFileName(cached) });
             }
             catch (Exception ex)
             {
-                PdfOpenLog.LogException("host", "restoreLocalFile", ex);
+                PdfOpenLog.LogException("host", "openLocalFile", ex);
                 _bridge.Reply(id, new { error = ex.Message });
             }
         }

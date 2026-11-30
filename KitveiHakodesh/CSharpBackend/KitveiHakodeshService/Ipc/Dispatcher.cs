@@ -117,7 +117,7 @@ public sealed class Dispatcher(
                 case "openLocalFile":
                 {
                     var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
-                    if (!localFileGrants.TryValidateSource(a.Path, out string full, out bool needsConvert, out string error))
+                    if (!localFileGrants.TryValidateSource(a.FilePath, out string full, out bool needsConvert, out string error))
                         return RpcResponse.Ok(MsgPack.Ser(new OpenLocalFileResult { Error = error }));
 
                     // Word-family types are rendered first — PDF via Word, or the Office-free
@@ -153,8 +153,15 @@ public sealed class Dispatcher(
                         isOtzariaAddin = LocalFileOpenRules.IsOtzariaAddinFolder(folder);
                     }
 
+                    // The page loads it through the dev server's /khs-file proxy (service path /file/...):
+                    // HTML by its folder grant so sibling files load, everything else by its own grant.
+                    string url = isHtmlFile && folderHandle.Length > 0
+                        ? "/khs-file/" + folderHandle + "/" + Uri.EscapeDataString(fileName)
+                        : "/khs-file/" + fileHandle;
                     return RpcResponse.Ok(MsgPack.Ser(new OpenLocalFileResult
                     {
+                        Url = url,
+                        Kind = isHtmlFile ? "html" : "pdf",
                         Handle = fileHandle,
                         FileName = fileName,
                         FolderHandle = folderHandle,
@@ -752,10 +759,10 @@ public sealed class Dispatcher(
                 // Abort an in-flight Word/document conversion (the ביטול button). Trips the
                 // per-source cancellation so RenderAsync discards the result and deletes the partial
                 // cache file; Word self-Quits inside the converter, so nothing orphans. Idempotent.
-                case "cancelConversion":
+                case "cancelLocalFileConversion":
                 {
                     var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
-                    bool cancelled = wordConversion.Cancel(a.Path ?? "");
+                    bool cancelled = wordConversion.Cancel(a.FilePath ?? "");
                     return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
                 }
 

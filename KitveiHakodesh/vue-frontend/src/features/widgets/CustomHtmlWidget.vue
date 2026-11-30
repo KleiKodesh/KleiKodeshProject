@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import { disposeLocalFileHost, restoreLocalFile } from '@/webview-host/bridge'
+import { disposeLocalFileHost, openLocalFile } from '@/webview-host/bridge'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 
 // The HTML viewer reads its page off the (stand-in) tab, exactly as in a real tab.
@@ -18,7 +18,7 @@ let held: string | null = null
 let gone = false
 
 async function show(filePath: string) {
-  const restored = await restoreLocalFile(filePath)
+  const restored = await openLocalFile(filePath)
   if (gone || filePath !== props.filePath) {
     // Unmounted, or the widget moved on to another file while this one was being served: give it straight back.
     if (restored?.url) disposeLocalFileHost(filePath)

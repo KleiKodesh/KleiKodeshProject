@@ -2,7 +2,7 @@
  * Which file each tab holds a host registration for, and the ONE release that goes with it.
  *
  * The host counts registrations per file (LocalFileHandler: an HTML folder's origin, an opened PDF): every served
- * address it hands out (restoreLocalFile, the open events) is one count, and disposeLocalFileHost gives one back.
+ * address it hands out (openLocalFile, the open events) is one count, and disposeLocalFileHost gives one back.
  * Before this ledger only closing a tab gave a count back, so a tab that moved to another file in place (the address
  * bar, a catalog row, recents, Back/Forward, Save As) kept its earlier files registered for good - an HTML folder
  * then could never give its page origin up.
@@ -14,7 +14,7 @@
  * - a tab leaves files altogether (no localFilePath any more: home, a book, a cancelled conversion) -> released;
  * - a tab goes away (closed, all closed, moved out) -> released.
  * So each tab releases each registration exactly once, and only when it really drops it. Back/Forward to a file
- * clears the address and re-serves it through restoreLocalFile (tabStore.showLocationWithoutRecording), which is a
+ * clears the address and re-serves it through openLocalFile (tabStore.showLocationWithoutRecording), which is a
  * new registration like any other. Unsaved-PDF guards run before a tab's fields change, so nothing here releases a
  * file whose leaving was refused.
  */

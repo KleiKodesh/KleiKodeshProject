@@ -20,7 +20,7 @@ Push event names in use: `dbPathPicked` (`seforimDb.ts`, setup wizard); the loca
 
 **bridge.ts** — the `__webviewAction` wrapper (`action<T>(name, args)`, positional variant `callBridgeAction<T>(name, ...params)`), env flags, and the named host actions. Import from here for any native interaction; all actions have dev-mode fallbacks.
 
-- Files: `pickFile`, `restoreLocalFile`, `readTxtFileContent`, `restoreHbPdf`, `disposeLocalFileHost`, `pickFolder`
+- Files: `pickFile`, `openLocalFile`, `readTxtFileContent`, `restoreHbPdf`, `disposeLocalFileHost`, `pickFolder`
 - HebrewBooks: `hbSearch`, `triggerHbDownload`, `checkHbLocalFiles`, `deleteHbLocalFile`, `revealHbLocalFile`, `triggerHbSaveAs`, `clearHbLocalFolder`
 - Word/clipboard: `exportToWord`, `pasteIntoWord`, `copyImageToClipboard`. `pasteIntoWord` works in BOTH modes — hosted drives Word through the Office PIA (`WordExporter`), dev through the service over raw COM/IDispatch (`AotWordPaste`, since the PIA and `dynamic` are unavailable under native AOT). The clipboard is already set by the copy event, so no HTML crosses the wire either way.
 - Search/indexes: `fileSystemSearchWarmup`, `fileSystemSearch`, `openExcludedFoldersManager` (hosted: native WinForms dialog) / `getExcludedFolders` + `setExcludedFolders` (dev: the Vue dialog persists through the service to the same `excluded_folders.json`), `DeleteFtsIndex`, `ResetFtsIndex`, `ResetDocumentLocatorIndex`

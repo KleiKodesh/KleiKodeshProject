@@ -20,7 +20,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useFastDocViewCommands } from '@/composables/fastDocViewCommands'
 import { useTabStore } from '@/stores/tabStore'
 import { fastDocViewApi, parseFastDocViewOpenFailure } from '@/webview-host/fastDocViewApi'
-import { cancelLocalFileConversion, openFileInDefaultApp, openUrlInSystemBrowser, restoreLocalFile } from '@/webview-host/bridge'
+import { cancelLocalFileConversion, openFileInDefaultApp, openUrlInSystemBrowser, openLocalFile } from '@/webview-host/bridge'
 import { useI18n } from 'vue-i18n'
 import { showToast } from '@/composables/useToast'
 import { isLibraryAppLink, parseBookLink, parseSearchLink, type ParsedBookLink } from '@/utils/appDeepLink'
@@ -626,7 +626,7 @@ async function openAsPdf() {
   pdfState.value = 'busy'
   showToast(t('fastDocView.convertingToast'))
   const generation = ++openAsPdfGeneration
-  const restored = await restoreLocalFile(filePath)
+  const restored = await openLocalFile(filePath)
   if (generation !== openAsPdfGeneration) return
   if (!restored?.url) {
     pdfState.value = 'idle'

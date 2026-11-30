@@ -33,7 +33,7 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { pickLocalFilePath, restoreLocalFile, writePdfFile } from '@/webview-host/bridge'
+import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
 import { usePdfOrganizer } from './usePdfOrganizer'
 import { PRIMARY_SOURCE, openPdfSource, type OrganizerPage } from './pdfPageAssembly'
 import { baseName, pdfBlob, pickOutputFolder, saveBlobAs } from './organizerFiles'
@@ -280,7 +280,7 @@ async function insertFromFile() {
   if (!picked) return
   await run(t('pdfOrganizer.loading'), async () => {
     try {
-      const served = await restoreLocalFile(picked.filePath)
+      const served = await openLocalFile(picked.filePath)
       if (!served?.url) throw new Error('file could not be opened')
       if (!props.document) throw new Error('no document')
       // Read by random access in the viewer's worker: only the pages shown or copied are read.

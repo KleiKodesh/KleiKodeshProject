@@ -28,11 +28,11 @@ public sealed class LocateDocumentsArgs
     public int Max { get; set; }
 }
 
-/// <summary>Args for <c>openLocalFile</c> — a local file path to authorize for serving.</summary>
+/// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving) and <c>cancelLocalFileConversion</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenLocalFileArgs
 {
-    public string? Path { get; set; }
+    public string? FilePath { get; set; }
 }
 
 /// <summary>Result of <c>openLocalFile</c>: an opaque capability <see cref="Handle"/> for
@@ -51,6 +51,10 @@ public sealed class OpenLocalFileArgs
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OpenLocalFileResult
 {
+    /// <summary>The address the page loads (through the dev server's /khs-file proxy); "" when rejected.</summary>
+    public string Url { get; set; } = "";
+    /// <summary>The viewer: "pdf" or "html" (a Word file is served as one of them).</summary>
+    public string Kind { get; set; } = "";
     public string Handle { get; set; } = "";
     public string FileName { get; set; } = "";
     /// <summary>Folder-scoped handle — set for HTML files. Serves the whole containing folder

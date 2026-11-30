@@ -8,7 +8,7 @@
  */
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { restoreLocalFile } from '@/webview-host/bridge'
+import { openLocalFile as serveLocalFile } from '@/webview-host/bridge'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { useUpdateNavState } from '@/composables/useUpdateNavState'
 
@@ -18,7 +18,7 @@ export function installDevTestHook() {
 
   async function openLocalFile(fullPath: string, asOtzariaAddin = false): Promise<string | null> {
     const fileName = fullPath.split(/[\\/]/).pop() ?? fullPath
-    const restored = await restoreLocalFile(fullPath)
+    const restored = await serveLocalFile(fullPath)
     if (!restored?.url) return null
     const route = restored.kind === 'html' ? '/html-view' : '/pdf-view'
     const tab = tabStore.openTab({ route, title: fileName })

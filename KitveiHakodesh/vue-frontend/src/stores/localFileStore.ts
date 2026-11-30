@@ -4,7 +4,7 @@ import { useTabStore } from './tabStore'
 import type { Tab, TabRoute } from './tabStore'
 import { useBookViewStore } from './bookViewStore'
 import {
-  restoreLocalFile,
+  openLocalFile,
   restoreHbPdf,
   getHbDownloadProgress,
   // Aliased: the store's own cancelHbDownload (the hbPdfCancelled handler below) would otherwise
@@ -549,7 +549,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
         tabStore.updateTab(tabId, { route: '/fast-doc-view' })
       } else {
         const filePath = tab.localFilePath
-        const res = await restoreLocalFile(filePath)
+        const res = await openLocalFile(filePath)
         // A second quick pick can retarget this tab during the await — a late
         // result for the OLD file must not overwrite the new document's URL.
         const liveTab = tabStore.tabs.find((t) => t.id === tabId)
@@ -633,7 +633,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
       const isHtmlLike = ext === '.htm' || ext === '.html'
       const fileRoute: import('@/stores/tabStore').TabRoute = isHtmlLike ? '/html-view' : '/pdf-view'
       const tabId = placeTab({ route: fileRoute, title, localFileName: entry.localFileName ?? title, localFilePath, localFileVirtualUrl: undefined, localFileConverting: false })
-      const res = await restoreLocalFile(localFilePath)
+      const res = await openLocalFile(localFilePath)
       // Supersede guard + no history frame — same reasons as in restoreTab: a late
       // result must not overwrite a newer pick's document, and this patch completes
       // the navigation placeTab already recorded rather than making a new one.
