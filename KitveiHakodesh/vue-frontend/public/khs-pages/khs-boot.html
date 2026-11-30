@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title></title></head><body>
+<script>
+// The anchor of one local HTML page origin (http://kitvei-pages-<n>): a hidden frame in the main view
+// (htmlPageAnchors.ts). It makes sure the origin's service worker (khs-sw.js) is registered and controls this frame,
+// then tells its parent - only after that are the page frames of this origin made, so every page request is served.
+// It stays open while pages of the origin are: the worker's requests reach the host only while the main view holds
+// one of its clients (measured, WebView2 158).
+(function () {
+  function tell(message) {
+    message.type = 'khs-pages-boot'
+    try { parent.postMessage(message, '*') } catch (e) { /* no parent */ }
+  }
+  if (!('serviceWorker' in navigator)) { tell({ state: 'failed', error: 'no service worker (not a secure origin?)' }); return }
+  var sw = navigator.serviceWorker
+  function ready() { tell({ state: 'ready' }) }
+  if (sw.controller) { ready(); return }
+  // clients.claim() in the worker's activate hands this frame to it: controllerchange.
+  sw.addEventListener('controllerchange', function once() { sw.removeEventListener('controllerchange', once); ready() })
+  sw.register('/khs-sw.js', { scope: '/' }).catch(function (error) { tell({ state: 'failed', error: String(error && error.message || error) }) })
+})()
+</script>
+</body></html>

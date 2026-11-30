@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title></title></head><body>
+<script>
+// Checks that a page origin (http://kitvei-pages-<n>) holds no data before the host gives it to another folder
+// (LocalFileHandler.ClearOriginAsync loads it, hidden, in the main view right after clearing the origin). Read from
+// inside the origin itself: localStorage, cookies, IndexedDB databases, Cache Storage, service worker registrations.
+// Writes nothing. Posts { type: 'khs-pages-check', localStorage, cookies, indexedDB, caches, serviceWorkers }.
+(function () {
+  function count(promise) { return Promise.resolve(promise).then(function (list) { return list ? list.length : 0 }, function () { return -1 }) }
+  var result = { type: 'khs-pages-check' }
+  try { result.localStorage = localStorage.length } catch (e) { result.localStorage = -1 }
+  result.cookies = document.cookie ? document.cookie.split(';').length : 0
+  Promise.all([
+    count(window.indexedDB && indexedDB.databases ? indexedDB.databases() : []),
+    count(window.caches ? caches.keys() : []),
+    count(navigator.serviceWorker ? navigator.serviceWorker.getRegistrations() : []),
+  ]).then(function (n) {
+    result.indexedDB = n[0]; result.caches = n[1]; result.serviceWorkers = n[2]
+    parent.postMessage(result, '*')
+  })
+})()
+</script>
+</body></html>

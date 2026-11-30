@@ -48,6 +48,15 @@ export function onDetachedWindowOpened(callback: (detached: HostWindow) => void)
   return () => { detachedWindowOpenedCallbacks.delete(callback) }
 }
 
+/**
+ * The page's own window - in the desktop app the hidden page host (AppViewer.IsPageHost, the main view), never a
+ * window the reader sees. Only for what must live in the main view itself (htmlPageAnchors.ts); UI uses
+ * useHostWindow() / activeHostWindow().
+ */
+export function pageHostWindow(): HostWindow {
+  return window
+}
+
 /** The app's own window and every detached window open now. */
 export function allHostWindows(): HostWindow[] {
   return [window, ...[...openDetachedWindows].filter((detached) => !detached.closed)]

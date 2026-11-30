@@ -4,7 +4,6 @@ import { useTabStore } from './tabStore'
 import type { Tab, TabRoute } from './tabStore'
 import { useBookViewStore } from './bookViewStore'
 import {
-  disposeLocalFileHost,
   restoreLocalFile,
   restoreHbPdf,
   getHbDownloadProgress,
@@ -296,9 +295,8 @@ export const useLocalFileStore = defineStore('localFile', () => {
         localFileConverting: false,
       })
     } else {
-      // Conversion failed — dispose any virtual host that was registered for this tab
-      // before navigating away, so the mapping is not left open.
-      if (tab.localFilePath) disposeLocalFileHost(tab.localFilePath)
+      // Conversion failed: the tab leaves its file, and its registration (if any) is given back by the
+      // tab ledger (tabFileRegistrations.ts) - once.
       tabStore.updateTab(tabId, {
         route: '/',
         title: t('stores.tabTitle.home'),
@@ -340,8 +338,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
     // Word/document conversion in flight → tell the service to abort it (kills Word, deletes partial).
     else if (tab?.localFilePath) {
       cancelLocalFileConversion(tab.localFilePath)
-      // Dispose the virtual host before clearing localFilePath so the mapping is released.
-      disposeLocalFileHost(tab.localFilePath)
+      // Its registration (if any) is given back by the tab ledger as the tab leaves the file below.
     }
     tabStore.updateTab(tabId, {
       route: '/',

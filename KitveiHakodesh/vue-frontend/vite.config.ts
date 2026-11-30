@@ -816,7 +816,7 @@ function devSqlitePlugin(): Plugin {
               // exist; the post-load injection in useOtzariaAddinBridge is too late
               // for them. The stub is inert on non-addin pages (the Vue bridge only
               // answers tabs flagged isOtzariaAddin), so every served HTML page gets
-              // it, exactly like hosted's kitvei-localhtml frames.
+              // it, exactly like hosted's kitvei-pages-<n> frames.
               if (String(pres.headers['content-type'] ?? '').includes('text/html')) {
                 const chunks: Buffer[] = []
                 pres.on('data', (chunk) => chunks.push(chunk))

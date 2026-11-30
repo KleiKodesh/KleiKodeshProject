@@ -69,6 +69,13 @@ namespace KitveiHakodeshLib
         private async Task OnMessageReceivedAsync(CoreWebView2WebMessageReceivedEventArgs e)
         {
             string id = null;
+            // Only the app's own document talks to the host (this view's top document; frames have no way here, and
+            // a navigation away from the app - e.g. a download page - must not reach it either).
+            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out Uri source) || !IsAppShellUrl(source))
+            {
+                Log("message from a non-app document ignored: " + e.Source);
+                return;
+            }
             try
             {
                 using (var doc = JsonDocument.Parse(e.WebMessageAsJson))

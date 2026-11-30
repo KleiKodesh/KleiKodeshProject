@@ -151,6 +151,7 @@ namespace KitveiHakodeshLib
             // The name as the app set it (the iframe's name attribute), read once: Frame.Name follows
             // window.name, which a site's own script may change.
             string name = e.Frame.Name ?? "";
+            if (WatchLocalHtmlPageFrame(name, e.Frame)) return;
             if (!name.StartsWith(SiteFrameNamePrefix, StringComparison.Ordinal)) return;
             e.Frame.NavigationStarting += (s, args) => OnSiteFrameNavigationStarting(name, args);
         }

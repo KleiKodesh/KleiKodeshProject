@@ -57,6 +57,7 @@ namespace KitveiHakodeshLib
 
         // ── Local files ──
         public static string FileNotFound => T("הקובץ לא נמצא", "File not found");
+        public static string NoFreeHtmlPageOrigin => T("יותר מדי תיקיות של דפי HTML פתוחות כעת. סגור חלק מהן ונסה שוב", "Too many HTML page folders are open right now. Close some of them and try again");
         public static string FileTypeNotSupported => T("סוג קובץ זה אינו נתמך", "This file type is not supported");
         public static string NotAWordXmlFile => T("קובץ ה-XML הזה אינו מסמך Word", "This XML file is not a Word document");
         public static string CannotConvertFile => T("לא ניתן להמיר את הקובץ", "The file could not be converted");

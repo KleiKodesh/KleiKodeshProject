@@ -41,6 +41,15 @@ namespace KitveiHakodeshLib
         /// </summary>
         public static bool WordPane => IsOn && Environment.GetEnvironmentVariable(WordPaneEnvironmentVariable) == "1";
 
+        public const string HtmlPageHostsEnvironmentVariable = "KH_TEST_HTML_PAGE_HOSTS";
+
+        /// <summary>
+        /// Test mode only: a smaller pool of local HTML page origins (1..64), so the rig can fill it and see the
+        /// least recently used folder give its origin up. Null: the normal size.
+        /// </summary>
+        public static int? HtmlPageHosts =>
+            IsOn && int.TryParse(Environment.GetEnvironmentVariable(HtmlPageHostsEnvironmentVariable), out int n) && n >= 1 && n <= 64 ? n : (int?)null;
+
         /// <summary>
         /// The rig's own profile folder in test mode; null otherwise (callers keep their
         /// normal location). Test mode without a profile folder falls back to a temp one,

@@ -24,7 +24,7 @@ import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
-import { cancelPrintPdfFile, disposeLocalFileHost, openUrlInSystemBrowser, printPdfFile, restoreLocalFile } from '@/webview-host/bridge'
+import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, restoreLocalFile } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
 import type { PdfOutlineEntry as BridgeOutlineEntry } from '@/stores/bookViewStore'
 import { usePdfSave } from './usePdfSave'
@@ -414,7 +414,6 @@ const saving = usePdfSave(pdf, outlineEdit, notes, {
   url: () => props.url ?? null,
   onSavedAs: async (filePath, fileName) => {
     if (!props.tabId) return null
-    const old = props.filePath
     const restored = await restoreLocalFile(filePath)
     adoptedUrl = restored?.url ?? null
     tabStore.updateTabWithoutHistory(props.tabId, {
@@ -425,7 +424,8 @@ const saving = usePdfSave(pdf, outlineEdit, notes, {
       localFileHbBookTitle: undefined,
       ...(restored?.url ? { localFileVirtualUrl: restored.url } : {}),
     })
-    if (old && old !== filePath) disposeLocalFileHost(old)
+    // The old file's registration is given back by the tab ledger now that the new address is set
+    // (tabFileRegistrations.ts): once, and only after the new one is registered.
     return restored?.url ?? null
   },
 })

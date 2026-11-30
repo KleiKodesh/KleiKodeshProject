@@ -5,7 +5,7 @@
  * calls `onIframeLoaded()` from this composable after the iframe fires onload.
  * This makes sure the official `window.Otzaria` SDK stub exists in the iframe —
  * injected here in dev (same-origin /khs-file proxy), pre-injected by C# in hosted
- * mode (cross-origin kitvei-localhtml-N host, JsBridge.OtzariaAddinBridgeStubScript)
+ * mode (cross-origin kitvei-pages-<n> origin (one per folder), JsBridge.OtzariaAddinBridgeStubScript)
  * — fires the plugin.boot event, and routes every stub call back to the Vue app via
  * postMessage, answering with the official `{ success, data, error }` envelope.
  *
@@ -32,7 +32,7 @@ export function useOtzariaAddinBridge(
   /** The addin's plugin-folder name (used to scope its sandboxed storage). */
   addinIdRef: Ref<string>,
   /**
-   * Hosted mode pre-injects the stub into EVERY kitvei-localhtml frame — plain local
+   * Hosted mode pre-injects the stub into EVERY kitvei-pages-<n> frame — plain local
    * HTML pages included, since C# cannot know at document creation which frame is an
    * addin. This flag is the actual gate: calls are only answered for tabs flagged
    * isOtzariaAddin, so on a plain page the stub stays inert.
@@ -104,7 +104,7 @@ export function useOtzariaAddinBridge(
 
       // The stub is normally pre-injected before the addin's own scripts run —
       // addins that touch window.Otzaria at startup need it to already exist:
-      //  • Hosted: C# injects it on document creation (the kitvei-localhtml-N frame
+      //  • Hosted: C# injects it on document creation (the kitvei-pages-<n> frame
       //    is cross-origin, contentDocument is null here, and injection from this
       //    side is impossible anyway) — see JsBridge.OtzariaAddinBridgeStubScript.
       //  • Dev: the same-origin /khs-file vite proxy inserts it into the served HTML

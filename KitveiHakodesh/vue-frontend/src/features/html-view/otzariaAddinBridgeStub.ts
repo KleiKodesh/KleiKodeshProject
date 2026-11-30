@@ -14,7 +14,7 @@
  *
  * This copy is only injected in DEV (same-origin /khs-file iframe). Hosted mode
  * cannot inject from the Vue side — addins live on the cross-origin
- * kitvei-localhtml-N host — so C# pre-injects the stub on document creation instead.
+ * kitvei-pages-<n> origin (one per folder) — so C# pre-injects the stub on document creation instead.
  * MUST STAY IN SYNC with JsBridge.OtzariaAddinBridgeStubScript in
  * CSharpBackend/KitveiHakodeshLib/Bridge/JsBridge.cs (that copy adds two frame/host
  * guard lines at the top; the body is otherwise identical).

@@ -16,6 +16,8 @@ import { shallowRef } from 'vue'
 import { useOtzariaAddinBridge } from './useOtzariaAddinBridge'
 import { useIframeScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import MessageBanner from '@/components/MessageBanner.vue'
+import { HTML_PAGE_SANDBOX, hostedPageOrigin } from './htmlPageAddress'
+import { acquirePageAnchor, releasePageAnchor } from './htmlPageAnchors'
 
 const localFileStore = useLocalFileStore()
 const settingsStore = useSettingsStore()
@@ -26,13 +28,50 @@ const paneNavigation = usePaneNavigation()
 const hostWindow = useHostWindow()
 
 const src = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
+
 const htmlMaskEnabled = computed(() => settingsStore.pdfPageFilters)
 
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const loaded = ref(false)
 const error = ref<string | null>(null)
 const loading = ref(false)
-let loadTimeoutId: number | null = null
+
+// What the frame shows. Desktop app: the page on its folder's own origin (http://kitvei-pages-<n>/<name>, see
+// htmlPageAddress.ts), cross-origin to the app and to every other folder, sandboxed (HTML_PAGE_SANDBOX): it cannot
+// reach this page's DOM, the app's storage, files or host bridge; its storage is the browser's own, per folder.
+// The frame is made only once the origin's anchor says its service worker serves it (htmlPageAnchors.ts).
+// Dev server: the same-origin /khs-file proxy, as is.
+const pageOrigin = computed(() => hostedPageOrigin(src.value))
+const frameSrc = ref<string | null>(null)
+const frameSandbox = computed(() => (pageOrigin.value ? HTML_PAGE_SANDBOX : undefined))
+let heldOrigin: string | null = null
+
+function releaseHeldOrigin() {
+  if (heldOrigin) releasePageAnchor(heldOrigin)
+  heldOrigin = null
+}
+
+async function showFrame(url: string | null) {
+  const origin = hostedPageOrigin(url)
+  if (!origin) { releaseHeldOrigin(); frameSrc.value = url; return }
+  frameSrc.value = null
+  const previous = heldOrigin
+  heldOrigin = origin
+  try {
+    await acquirePageAnchor(origin)
+  } catch (failure) {
+    // A failed anchor is gone already (htmlPageAnchors.ts): nothing is held.
+    if (heldOrigin === origin) heldOrigin = null
+    if (src.value !== url) return
+    loading.value = false
+    error.value = t('htmlView.notLoaded') + ' (' + (failure instanceof Error ? failure.message : String(failure)) + ')'
+    return
+  } finally {
+    if (previous) releasePageAnchor(previous)
+  }
+  if (src.value === url) frameSrc.value = url
+}
+watch(src, showFrame, { immediate: true })
 
 const tabId = paneNavigation.activeTabId
 let scrollSaveTimer: number | null = null
@@ -55,38 +94,20 @@ const iframeScrollbars = useIframeScrollbarsHidden(() => iframeRef.value)
 
 // ── Load handling ─────────────────────────────────────────────────────────────
 
-function clearLoadTimer() {
-  if (loadTimeoutId !== null) {
-    clearTimeout(loadTimeoutId)
-    loadTimeoutId = null
-  }
-}
-
+// Loading ends with the frame's own load event, which fires for every outcome (the page, a 404 / 502 answer, a
+// file the frame cannot show); a hosted origin that cannot serve says so through its anchor (above).
 watch(src, (url) => {
   loaded.value = false
   error.value = null
-  if (!url) {
-    loading.value = false
-    clearLoadTimer()
-    return
-  }
-  loading.value = true
-  clearLoadTimer()
-  loadTimeoutId = window.setTimeout(() => {
-    if (!loaded.value) {
-      loading.value = false
-      error.value = t('htmlView.notLoaded')
-    }
-  }, 8000)
+  loading.value = !!url
 })
 
 function onIframeLoad() {
   loaded.value = true
   loading.value = false
   error.value = null
-  clearLoadTimer()
   // Direct access to the frame's window only when it is really the same origin (browser dev
-  // mode). Hosted, the file is on its own kitvei-localhtml-N origin: wheel, swipe and title
+  // mode). Hosted, the page is on its folder's own kitvei-pages-<n> origin: wheel, swipe and title
   // come from the injected IframeScrollScript as messages (onWindowMessage).
   const sameOrigin = frameIsSameOrigin()
   iframeContentWindow.value = sameOrigin ? (iframeRef.value?.contentWindow ?? null) : null
@@ -131,6 +152,8 @@ async function retry() {
   error.value = null
   loading.value = true
   await localFileStore.restoreTab(tabId)
+  // The same address again (an origin whose anchor failed): try it once more.
+  if (!frameSrc.value) await showFrame(src.value)
 }
 
 // ── Scroll persistence via postMessage ────────────────────────────────────────
@@ -236,16 +259,7 @@ function detachIframeWheelRelay() {
 onMounted(() => {
   hostWindow.addEventListener('message', onWindowMessage)
   startThemeObserver()
-  if (src.value) {
-    loading.value = true
-    clearLoadTimer()
-    loadTimeoutId = window.setTimeout(() => {
-      if (!loaded.value) {
-        loading.value = false
-        error.value = t('htmlView.notLoaded')
-      }
-    }, 8000)
-  }
+  if (src.value) loading.value = true
 })
 
 onBeforeUnmount(() => {
@@ -253,7 +267,7 @@ onBeforeUnmount(() => {
   iframeContentWindow.value = null
   detachIframeWheelRelay()
   themeObserver?.disconnect()
-  clearLoadTimer()
+  releaseHeldOrigin()
   if (scrollSaveTimer !== null) {
     clearTimeout(scrollSaveTimer)
     scrollSaveTimer = null
@@ -312,9 +326,15 @@ const htmlFilter = computed(() => {
       <span>{{ $t('htmlView.noFileOpen') }}</span>
     </div>
     <div v-else style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;">
+      <!-- sandbox and name before src, and a new frame per address: both must be in place before the first navigation
+           (the host keeps a "khs-page" frame on its own origin: AppViewerPopup.WatchLocalHtmlPageFrame). -->
       <iframe
+        v-if="frameSrc"
+        :key="frameSrc"
         ref="iframeRef"
-        :src="src"
+        :sandbox="frameSandbox"
+        :name="frameSandbox ? 'khs-page' : undefined"
+        :src="frameSrc"
         class="html-frame"
         @load="onIframeLoad"
       />

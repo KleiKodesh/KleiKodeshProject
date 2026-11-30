@@ -197,6 +197,9 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfIncrementalSaveWriter.cs">
       <Link>Core\LocalFiles\PdfIncrementalSaveWriter.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\LocalHtmlPages.cs">
+      <Link>Core\LocalFiles\LocalHtmlPages.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\LocalFileContentTypes.cs">
       <Link>Core\LocalFiles\LocalFileContentTypes.cs</Link>
     </Compile>

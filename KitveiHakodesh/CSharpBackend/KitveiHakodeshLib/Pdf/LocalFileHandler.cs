@@ -7,6 +7,7 @@ using Microsoft.Web.WebView2.WinForms;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -39,16 +40,19 @@ namespace KitveiHakodeshLib.LocalFile
         // writePdfFile accepts.
         private readonly Dictionary<string, int> _openedFiles =
             new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        // HTML folders are served by us rather than by SetVirtualHostNameToFolderMapping -
-        // see RegisterServedFolder.
+        // Local HTML folders, ONE ORIGIN EACH (LocalHtmlPages, HtmlPageHostPool): the open folders (ref-counted) and
+        // the slot -> folder of each. A served host answers only an open folder's slot.
         private readonly Dictionary<string, FolderMapping> _servedHosts =
             new Dictionary<string, FolderMapping>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, string> _servedFolderByHost =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        private bool _servedHandlerInstalled;
-        private int _hostCounter = 0;
+        private readonly Dictionary<int, string> _servedFolderBySlot = new Dictionary<int, string>();
+        // Which folder holds which page origin, saved beside the app; one per process.
+        private static readonly Lazy<HtmlPageHostPool> HtmlHosts = new Lazy<HtmlPageHostPool>(() => HtmlPageHostPool.ForApp(AppViewer.HtmlPageHostCount, AppViewer.HtmlPagesProfile));
+        // One origin cleared at a time (PrepareFreeHtmlHostAsync).
+        private readonly SemaphoreSlim _htmlHostClearing = new SemaphoreSlim(1, 1);
+        // The views whose served-host filter and handler this handler set (removed with the view).
+        private readonly HashSet<CoreWebView2> _servedCores = new HashSet<CoreWebView2>();
 
-        private struct FolderMapping { public string HostName; public int RefCount; }
+        private struct FolderMapping { public int Slot; public int RefCount; }
 
         public LocalFileHandler(WebBridge bridge, WebView2 webView)
         {
@@ -56,6 +60,26 @@ namespace KitveiHakodeshLib.LocalFile
             _webView = webView;
             // Before the page loads: the page's fetch() only sees interception set up by then.
             _files.Attach(_webView.CoreWebView2);
+            AttachServedFolders(_webView.CoreWebView2);
+        }
+
+        // Every served folder's host (kitvei-localhtml-<slot>), with ONE filter set before the page loads. Measured: a
+        // filter added when a folder opened later was not raised for the pages' service worker (its requests failed),
+        // while one set at startup was. A wildcard is fine in a filter (only the secure-origin flag needs exact hosts).
+        private const string ServedHostFilter = "http://" + LocalHtmlPages.ServedHostPrefix + "*";
+
+        private void AttachServedFolders(CoreWebView2 core)
+        {
+            if (core == null || !_servedCores.Add(core)) return;
+            core.AddWebResourceRequestedFilter(ServedHostFilter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += OnServedResourceRequested;
+        }
+
+        private void DetachServedFolders(CoreWebView2 core)
+        {
+            if (core == null || !_servedCores.Remove(core)) return;
+            try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
+            try { core.RemoveWebResourceRequestedFilter(ServedHostFilter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All); } catch { }
         }
 
         /// <summary>
@@ -178,7 +202,10 @@ namespace KitveiHakodeshLib.LocalFile
                     return;
                 }
 
-                object readyEvent = ReadyEvent(filePath, needsConvert, openInNewTab, out string url);
+                // HTML: its origin is acquired (freeing one if needed) before the event is built.
+                string served = !needsConvert && !LocalFileOpenRules.IsText(filePath) && LocalHtmlPages.IsHtml(filePath)
+                    ? await RegisterServedFolderAsync(filePath) : null;
+                object readyEvent = ReadyEvent(filePath, needsConvert, openInNewTab, out string url, served);
                 if (readyEvent != null)
                 {
                     _bridge.PushEvent(readyEvent);
@@ -227,7 +254,7 @@ namespace KitveiHakodeshLib.LocalFile
         /// the others). The page's localFileStore routes these events by extension.
         /// Call on the UI thread (RegisterFolder touches CoreWebView2).
         /// </summary>
-        private object ReadyEvent(string filePath, bool needsConvert, bool openInNewTab, out string url)
+        private object ReadyEvent(string filePath, bool needsConvert, bool openInNewTab, out string url, string registeredUrl = null)
         {
             url = null;
             WindowsRecentDocuments.Add(filePath);
@@ -235,7 +262,7 @@ namespace KitveiHakodeshLib.LocalFile
             if (LocalFileOpenRules.IsText(filePath) || needsConvert)
                 return new { @event = "localFileTxtReady", fileName, filePath, openInNewTab };
 
-            url = RegisterFolder(filePath);
+            url = registeredUrl ?? RegisterFolder(filePath);
             bool isOtzariaAddin = LocalFileOpenRules.IsOtzariaAddinFolder(LocalFileOpenRules.AssetFolderOf(filePath));
             return new { @event = "localFileReady", url, fileName, filePath, openInNewTab, isOtzariaAddin };
         }
@@ -306,7 +333,7 @@ namespace KitveiHakodeshLib.LocalFile
                 }
                 if (ext == ".pdf" || ext == ".htm" || ext == ".html")
                 {
-                    string openUrl = RegisterFolder(filePath);
+                    string openUrl = await RegisterFolderAsync(filePath);
                     PdfOpenLog.Log("host", "restoreLocalFile -> " + openUrl + " (" + new FileInfo(filePath).Length + " bytes)");
                     _bridge.Reply(id, new { url = openUrl });
                     return;
@@ -583,15 +610,17 @@ namespace KitveiHakodeshLib.LocalFile
             if (ext.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
                 ext.Equals(".htm", StringComparison.OrdinalIgnoreCase))
             {
-                if (_servedHosts.TryGetValue(folder, out var s))
+                string key = HtmlPageHostPool.FolderKey(folder);
+                if (_servedHosts.TryGetValue(key, out var s))
                 {
                     s.RefCount--;
                     if (s.RefCount <= 0)
                     {
-                        _servedHosts.Remove(folder);
-                        _servedFolderByHost.Remove(s.HostName);
+                        _servedHosts.Remove(key);
+                        _servedFolderBySlot.Remove(s.Slot);
+                        EndHtmlLease(s.Slot);
                     }
-                    else _servedHosts[folder] = s;
+                    else _servedHosts[key] = s;
                 }
             }
             else
@@ -623,9 +652,7 @@ namespace KitveiHakodeshLib.LocalFile
             if (core == null || _extraCores.Contains(core)) return;
             _extraCores.Add(core);
             _files.Attach(core);
-            if (_servedHandlerInstalled) core.WebResourceRequested += OnServedResourceRequested;
-            foreach (string host in _servedFolderByHost.Keys)
-                core.AddWebResourceRequestedFilter("http://" + host + "/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            AttachServedFolders(core);
         }
 
         /// <summary>The extra app window closed.</summary>
@@ -633,7 +660,7 @@ namespace KitveiHakodeshLib.LocalFile
         {
             if (!_extraCores.Remove(core)) return;
             _files.Detach(core);
-            try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
+            DetachServedFolders(core);
         }
 
         /// <summary>
@@ -643,19 +670,12 @@ namespace KitveiHakodeshLib.LocalFile
         public void DisposeAllHosts()
         {
             _files.Clear();
-            // Served hosts are backed by a WebResourceRequested handler rather than a folder
-            // mapping, so clearing the dictionaries is not enough — the handler keeps this
-            // instance rooted on the long-lived CoreWebView2. Reset the flag too, or a later
-            // RegisterServedFolder would skip re-subscribing and silently serve nothing.
-            if (_servedHandlerInstalled)
-            {
-                foreach (var core in AllCores())
-                    try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
-                _servedHandlerInstalled = false;
-            }
+            // Shutdown: the handler keeps this instance rooted on the long-lived CoreWebView2.
+            foreach (var core in new List<CoreWebView2>(_servedCores)) DetachServedFolders(core);
             _openedFiles.Clear();
+            foreach (var m in _servedHosts.Values) EndHtmlLease(m.Slot);
             _servedHosts.Clear();
-            _servedFolderByHost.Clear();
+            _servedFolderBySlot.Clear();
         }
 
         private readonly HashSet<string> _journalDoubtTold = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -698,82 +718,315 @@ namespace KitveiHakodeshLib.LocalFile
         }
 
         /// <summary>
-        /// Registers an HTML folder on a virtual host that we serve ourselves from
-        /// <see cref="OnServedResourceRequested"/>, instead of handing the folder to
-        /// SetVirtualHostNameToFolderMapping.
-        ///
-        /// Reason: WebView2 serves a mapped folder below the WebResourceRequested layer — the
-        /// event does not fire for those URLs at all (verified against runtime 151), so there is
-        /// no way to attach a Content-Type to a mapped file. With no Content-Type and no
-        /// &lt;meta charset&gt; in the page, Chromium sniffs and falls back to windows-1252, which
-        /// renders UTF-8 Hebrew as mojibake — the Otzaria-addin gibberish bug. Addin pages
-        /// frequently omit the meta tag, which is why only *some* addins were affected.
-        ///
-        /// Serving the folder ourselves lets us declare the encoding we actually detected.
-        /// PDFs stay on the native mapping (RegisterFolder) — they need no charset and benefit
-        /// from WebView2's range-request handling.
+        /// Registers an HTML file's folder and returns the page's address on the folder's own origin,
+        /// http://kitvei-pages-&lt;slot&gt;/&lt;name&gt; (HtmlPageHostPool: the folder keeps its slot across runs). The page
+        /// frame (HtmlViewPage.vue) shows it through the pages' service worker, which reads the folder from
+        /// <see cref="OnServedResourceRequested"/> - served by us, not by a folder mapping, for the detected charset,
+        /// the containment checks and the Content-Security-Policy.
+        /// Throws when no origin is free: call <see cref="EnsureHtmlHostAsync"/> first where awaiting is possible.
         /// </summary>
         private string RegisterServedFolder(string filePath)
         {
-            string folder = Path.GetDirectoryName(filePath);
+            string key = HtmlPageHostPool.FolderKey(Path.GetDirectoryName(filePath));
 
-            if (!_servedHosts.TryGetValue(folder, out var m))
+            if (!_servedHosts.TryGetValue(key, out var m))
             {
-                if (!_servedHandlerInstalled)
-                {
-                    foreach (var core in AllCores()) core.WebResourceRequested += OnServedResourceRequested;
-                    _servedHandlerInstalled = true;
-                }
-                string host = "kitvei-localhtml-" + (++_hostCounter);
-                // The 3-arg overload with SourceKinds is REQUIRED: the legacy 2-arg filter
-                // only raised WebResourceRequested for the document navigation itself, so
-                // every CSS/JS/image subresource of a served addin page fell through to
-                // real DNS and died with ERR_NAME_NOT_RESOLVED — pages rendered unstyled,
-                // scriptless HTML (diagnosed live 2026-08-27).
-                foreach (var core in AllCores())
-                    core.AddWebResourceRequestedFilter(
-                        "http://" + host + "/*", CoreWebView2WebResourceContext.All,
-                        CoreWebView2WebResourceRequestSourceKinds.All);
-                m = new FolderMapping { HostName = host, RefCount = 0 };
-                _servedFolderByHost[host] = folder;
+                int slot = HtmlHosts.Value.Acquire(key);
+                if (slot < 0) throw new HtmlPageOriginsFullException();
+                m = new FolderMapping { Slot = slot, RefCount = 0 };
+                _servedFolderBySlot[slot] = key;
+                PdfOpenLog.Log("html", "folder " + key + " -> " + LocalHtmlPages.PagesOrigin(slot));
+                // Keep one cleared origin ready for the next new folder.
+                if (HtmlHosts.Value.FreeCount() == 0) _ = PrepareFreeHtmlHostAsync();
             }
             m.RefCount++;
-            _servedHosts[folder] = m;
+            _servedHosts[key] = m;
 
-            return "http://" + m.HostName + "/" + Path.GetFileName(filePath);
+            // Escaped: a name with '#', '?' or '%' would otherwise cut the address (the handler decodes it back).
+            return LocalHtmlPages.PagesOrigin(m.Slot) + "/" + Uri.EscapeDataString(Path.GetFileName(filePath));
+        }
+
+        private static void EndHtmlLease(int slot)
+        {
+            try { HtmlHosts.Value.EndLease(slot); }
+            catch (Exception ex) { PdfOpenLog.LogException("html", "end lease of slot " + slot, ex); }
         }
 
         /// <summary>
-        /// Answers every request under a served host from disk. Requests for paths outside the
-        /// registered folder, or for hosts whose last tab has been disposed, are left unhandled
-        /// (WebView2 then fails them) rather than served.
+        /// The page reloads: every HTML folder registration it held is gone with it (it registers again what it
+        /// restores). Their leases end; the folders keep their origins.
+        /// </summary>
+        public void ForgetServedFolders()
+        {
+            if (_servedHosts.Count == 0) return;
+            PdfOpenLog.Log("html", "page reload: " + _servedHosts.Count + " HTML folder registrations dropped");
+            foreach (var m in _servedHosts.Values) EndHtmlLease(m.Slot);
+            _servedHosts.Clear();
+            _servedFolderBySlot.Clear();
+        }
+
+        /// <summary>No page origin is free and none could be freed (every one is open).</summary>
+        private sealed class HtmlPageOriginsFullException : InvalidOperationException
+        {
+            public HtmlPageOriginsFullException() : base(HostText.NoFreeHtmlPageOrigin) { }
+        }
+
+        /// <summary>
+        /// <see cref="RegisterServedFolder"/>, freeing an origin first when none is free: the least recently used folder
+        /// that is not open gives its origin up (its data cleared and checked). The acquire itself is synchronous on the
+        /// UI thread, so two folders opened at once never take one slot; the one that finds none free waits for a clear
+        /// and tries again (each clear frees one slot, so a few rounds cover openers racing for the same freed slot).
+        /// </summary>
+        private async Task<string> RegisterServedFolderAsync(string filePath)
+        {
+            for (int round = 0; ; round++)
+            {
+                try { return RegisterServedFolder(filePath); }
+                catch (HtmlPageOriginsFullException) when (round < 4)
+                {
+                    if (!await PrepareFreeHtmlHostAsync()) throw;
+                }
+            }
+        }
+
+        /// <summary>Registers any opened file: HTML through <see cref="RegisterServedFolderAsync"/>, the rest at once.</summary>
+        private Task<string> RegisterFolderAsync(string filePath) =>
+            LocalHtmlPages.IsHtml(filePath) ? RegisterServedFolderAsync(filePath) : Task.FromResult(RegisterFolder(filePath));
+
+        /// <summary>
+        /// Frees one origin: a dirty one, else the least recently used folder's that no tab has open. Its browser data
+        /// (localStorage, IndexedDB, cookies, caches, service worker) is cleared and then checked; only a checked
+        /// origin is given out again. False when nothing could be freed.
+        /// </summary>
+        private async Task<bool> PrepareFreeHtmlHostAsync()
+        {
+            await _htmlHostClearing.WaitAsync();
+            try
+            {
+                if (HtmlHosts.Value.FreeCount() > 0) return true;
+                int slot = HtmlHosts.Value.PickToClear(s => _servedFolderBySlot.ContainsKey(s));
+                if (slot < 0) { PdfOpenLog.Log("html", "no page origin can be freed: every one is open"); return false; }
+                string origin = LocalHtmlPages.PagesOrigin(slot);
+                string why = await ClearOriginAsync(origin);
+                if (why != null) { PdfOpenLog.Log("html", "clear " + origin + " FAILED: " + why); return false; }
+                HtmlHosts.Value.MarkFree(slot);
+                PdfOpenLog.Log("html", "cleared " + origin + " (checked): free again");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                PdfOpenLog.LogException("html", "free a page origin", ex);
+                return false;
+            }
+            finally { _htmlHostClearing.Release(); }
+        }
+
+        /// <summary>
+        /// Clears every kind of data <paramref name="origin"/> holds in the browser profile (DevTools protocol
+        /// Storage.clearDataForOrigin, "all": cookies, local storage, IndexedDB, cache storage, service workers ...),
+        /// then checks it: no quota usage, no localStorage items, no cookies, no service worker. Null when clean,
+        /// else what is left.
+        /// </summary>
+        private const int CheckAfterLoadMs = 10000, CheckTotalMs = 20000;
+
+        private async Task<string> ClearOriginAsync(string origin)
+        {
+            CoreWebView2 core = _webView.CoreWebView2;
+            if (core == null) return "no view";
+            string o = JsonSerializer.Serialize(origin);
+            await core.CallDevToolsProtocolMethodAsync("Storage.clearDataForOrigin", "{\"origin\":" + o + ",\"storageTypes\":\"all\"}");
+            // A page frame is a third-party frame of the app (every window's top document is the app's), so the browser
+            // keeps its data under a PARTITIONED storage key - origin + "/^0" + the app's site. clearDataForOrigin leaves
+            // that partition untouched (measured: localStorage 3, IndexedDB 1, service worker 1 still there).
+            await core.CallDevToolsProtocolMethodAsync("Storage.clearDataForStorageKey", "{\"storageKey\":" +
+                JsonSerializer.Serialize(origin + "/^0http://kitveihakodesh-app") + ",\"storageTypes\":\"all\"}");
+
+            using (var usage = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Storage.getUsageAndQuota", "{\"origin\":" + o + "}")))
+                if (usage.RootElement.GetProperty("usage").GetDouble() > 0) return "usage " + usage.RootElement.GetProperty("usage").GetDouble();
+            using (var cookies = JsonDocument.Parse(await core.CallDevToolsProtocolMethodAsync("Network.getCookies", "{\"urls\":[" + JsonSerializer.Serialize(origin + "/") + "]}")))
+                if (cookies.RootElement.GetProperty("cookies").GetArrayLength() > 0) return "cookies left";
+
+            // Read from inside the origin (DevTools reads localStorage only through a frame in its own target, and a
+            // page origin's frame is another target: "Frame not found for the given storage id", measured): the
+            // origin's khs-check.html, hidden in the main view, counts what is left and posts it; removed after.
+            // Bounded: no answer means "not proven clean" - the slot stays dirty and is tried again on the next need.
+            // The frame's load event is the real signal that the check page runs; from then on its work is a few
+            // storage calls, so it gets CheckAfterLoadMs to answer. A page that never even loads ends at CheckTotalMs.
+            // The C# side waits a little longer than both, in case the page host itself is gone.
+            string check = "new Promise(function (done) { var f = document.createElement('iframe'); f.id = 'khs-clear-check';" +
+                " f.setAttribute('sandbox', 'allow-scripts allow-same-origin'); f.style.display = 'none'; var timer = 0, total = 0;" +
+                " function finish(v) { removeEventListener('message', on); clearTimeout(timer); clearTimeout(total); f.remove(); done(v) }" +
+                " function on(e) { if (e.source !== f.contentWindow || !e.data || e.data.type !== 'khs-pages-check') return; finish(JSON.stringify(e.data)) }" +
+                " total = setTimeout(function () { finish('timeout: the check page did not load') }, " + CheckTotalMs + ");" +
+                " f.onload = function () { timer = setTimeout(function () { finish('timeout: the check page loaded but did not answer') }, " + CheckAfterLoadMs + ") };" +
+                " addEventListener('message', on); f.src = " + JsonSerializer.Serialize(origin + "/khs-check.html") + "; document.body.appendChild(f) })";
+            Task<string> evaluation = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                "{\"expression\":" + JsonSerializer.Serialize(check) + ",\"awaitPromise\":true,\"returnByValue\":true}");
+            if (await Task.WhenAny(evaluation, Task.Delay(CheckTotalMs + 5000)) != evaluation)
+            {
+                _ = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", "{\"expression\":\"var f = document.getElementById('khs-clear-check'); if (f) f.remove()\"}");
+                return "the check did not answer (page host busy or gone)";
+            }
+            string reply = await evaluation;
+            using (var doc = JsonDocument.Parse(reply))
+            {
+                string json = doc.RootElement.GetProperty("result").GetProperty("value").GetString();
+                PdfOpenLog.Log("html", "check " + origin + ": " + json);
+                if (json == null || !json.StartsWith("{", StringComparison.Ordinal)) return json ?? "no answer";
+                using (var left = JsonDocument.Parse(json))
+                    foreach (string kind in new[] { "localStorage", "cookies", "indexedDB", "caches", "serviceWorkers" })
+                        if (left.RootElement.GetProperty(kind).GetInt32() != 0) return kind + " left (" + left.RootElement.GetProperty(kind).GetInt32() + ")";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Answers every request to a served host, http://kitvei-localhtml-&lt;slot&gt;/&lt;path&gt;, from the folder that holds
+        /// the slot - only for that slot's own origin (the pages' service worker of http://kitvei-pages-&lt;slot&gt;), only
+        /// while a tab has the folder open, and only a file really inside it (symbolic links and junctions resolved).
+        /// Streams the file; one Range (206 / 416) is honoured. Every response carries the pages' CSP.
         /// </summary>
         private void OnServedResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
         {
+            string asked = null;
+            var core = sender as CoreWebView2 ?? _webView.CoreWebView2;
             try
             {
-                var uri = new Uri(e.Request.Uri);
-                if (!_servedFolderByHost.TryGetValue(uri.Host, out var folder)) return;
-                if (!_servedHosts.ContainsKey(folder)) return;      // released
+                asked = e.Request.Uri;
+                if (!Uri.TryCreate(asked, UriKind.Absolute, out Uri uri) || !uri.Host.StartsWith(LocalHtmlPages.ServedHostPrefix, StringComparison.OrdinalIgnoreCase)) return;
+                int slot = LocalHtmlPages.SlotOf(uri.Host, LocalHtmlPages.ServedHostPrefix, AppViewer.HtmlPageHostCount);
+                // An unknown or closed slot: a plain 404 (left unanswered, the made-up host would go to DNS).
+                if (slot < 0 || !_servedFolderBySlot.TryGetValue(slot, out string folder))
+                {
+                    e.Response = Plain(core, 404, "Not Found", "", "not open");
+                    return;
+                }
+                string pageOrigin = LocalHtmlPages.PagesOrigin(slot);
+                string cors = "Access-Control-Allow-Origin: " + pageOrigin + "\r\nVary: Origin\r\n";
+                // Only the slot's own origin (its service worker's fetch always carries Origin): another folder's
+                // page, the app, a website or a navigation without an Origin is refused.
+                string origin = HeaderOrEmpty(e.Request, "Origin");
+                if (!origin.Equals(pageOrigin, StringComparison.OrdinalIgnoreCase))
+                {
+                    PdfOpenLog.Log("html", "403 origin '" + origin + "' " + asked);
+                    e.Response = Plain(core, 403, "Forbidden", "", "forbidden");
+                    return;
+                }
+                string method = e.Request.Method.ToUpperInvariant();
+                if (method == "OPTIONS")
+                {
+                    e.Response = Plain(core, 204, "No Content", cors +
+                        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nAccess-Control-Max-Age: 86400\r\n", null);
+                    return;
+                }
+                if (method != "GET" && method != "HEAD")
+                {
+                    e.Response = Plain(core, 405, "Method Not Allowed", cors + "Allow: GET, HEAD, OPTIONS\r\n", "");
+                    return;
+                }
 
-                string relative = uri.LocalPath.TrimStart('/', '\\').Replace('/', '\\');
-                string full = Path.GetFullPath(Path.Combine(folder, relative));
-                // Containment check — a page can request "../../secrets.txt".
-                string root = Path.GetFullPath(folder);
-                if (!root.EndsWith("\\")) root += "\\";
-                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return;
-                if (!File.Exists(full)) return;
+                // Containment (LocalHtmlPages.OpenContained): "../", encoded forms, drives, streams and links that
+                // lead outside the folder are all a 404.
+                FileStream file = LocalHtmlPages.OpenContained(folder, uri.LocalPath, out string full);
+                if (file == null)
+                {
+                    PdfOpenLog.Log("html", "404 " + asked);
+                    e.Response = Plain(core, 404, "Not Found", cors, "not found");
+                    return;
+                }
 
-                byte[] bytes = File.ReadAllBytes(full);
-                e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                    new MemoryStream(bytes), 200, "OK",
-                    "Content-Type: " + LocalFileContentTypes.For(full, bytes, truncated: false) + "\r\n" +
-                    "Content-Length: " + bytes.Length);
+                // The handle is ours until a response stream takes it: disposed on every other way out.
+                bool handedOver = false;
+                try
+                {
+                    long length = file.Length;
+                    string contentType = ContentTypeOf(file, full, length);
+
+                    long start = 0, end = length - 1;
+                    bool partial = false;
+                    string range = HeaderOrEmpty(e.Request, "Range");
+                    // One valid range: 206 (or 416 past the end). A range header that cannot be read: ignored, the whole
+                    // file (RFC 9110 14.2: a server MAY ignore Range).
+                    if (range.Length > 0 && OpenedFileServer.TryParseRange(range, length, out long from, out long to, out bool satisfiable))
+                    {
+                        if (!satisfiable)
+                        {
+                            e.Response = Plain(core, 416, "Range Not Satisfiable", cors + "Accept-Ranges: bytes\r\nContent-Range: bytes */" + length + "\r\n", "");
+                            return;
+                        }
+                        start = from; end = to; partial = true;
+                    }
+                    long count = length == 0 ? 0 : end - start + 1;
+                    string headers = cors + PageHeaders + ExposedHeaders +
+                        "Content-Type: " + contentType + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + count + "\r\n" +
+                        (partial ? "Content-Range: bytes " + start + "-" + end + "/" + length + "\r\n" : "");
+                    Stream body = null;
+                    if (method != "HEAD" && count > 0) { body = new FileRangeStream(file, start, count); handedOver = true; }
+                    e.Response = core.Environment.CreateWebResourceResponse(body, partial ? 206 : 200, partial ? "Partial Content" : "OK", headers);
+                }
+                finally
+                {
+                    if (!handedOver) file.Dispose();
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                // Leave e.Response null — WebView2 fails the request, same as a missing file.
+                PdfOpenLog.LogException("html", "serve " + asked, ex);
+                try { e.Response = Plain(core, 500, "Internal Server Error", "", "error"); } catch { }
             }
+        }
+
+        // Content types of text files by (path, last write, length): the charset is detected once per file version,
+        // not on every request (a Range request of a big text file re-read its head every time). Bounded.
+        private readonly Dictionary<string, string> _servedContentTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private const int ServedContentTypesMax = 512;
+
+        /// <summary>
+        /// The Content-Type of an opened served file. Text: its charset from the head of the file (an HTML document
+        /// whole, up to 4 MB; other text 64 KB), detected once per file version. Leaves the file at position 0.
+        /// </summary>
+        private string ContentTypeOf(FileStream file, string full, long length)
+        {
+            if (!LocalFileContentTypes.IsText(full)) return LocalFileContentTypes.For(full, null, truncated: false);
+            string key = full + "|" + File.GetLastWriteTimeUtc(full).Ticks + "|" + length;
+            lock (_servedContentTypes)
+                if (_servedContentTypes.TryGetValue(key, out string known)) return known;
+            int headSize = (int)Math.Min(length, LocalHtmlPages.IsHtml(full) ? 4 * 1024 * 1024 : 64 * 1024);
+            byte[] head = new byte[headSize];
+            int read = 0, n;
+            while (read < headSize && (n = file.Read(head, read, headSize - read)) > 0) read += n;
+            if (read < headSize) Array.Resize(ref head, read);
+            file.Seek(0, SeekOrigin.Begin);
+            string type = LocalFileContentTypes.For(full, head, truncated: read < length);
+            lock (_servedContentTypes)
+            {
+                if (_servedContentTypes.Count >= ServedContentTypesMax) _servedContentTypes.Clear();
+                _servedContentTypes[key] = type;
+            }
+            return type;
+        }
+
+        /// <summary>
+        /// What the service worker may read of the host's cross-origin answer and hand on to the page. Without it a
+        /// CORS reply hides the CSP (measured: the worker saw none and the page got the worker's own "default-src 'none'").
+        /// </summary>
+        private const string ExposedHeaders =
+            "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, Content-Security-Policy, X-Content-Type-Options\r\n";
+
+        /// <summary>Headers every page-origin response carries (the service worker keeps them).</summary>
+        private const string PageHeaders =
+            "Content-Security-Policy: " + LocalHtmlPages.ContentSecurityPolicy + "\r\n" +
+            "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n";
+
+        private static CoreWebView2WebResourceResponse Plain(CoreWebView2 core, int status, string reason, string headers, string text) =>
+            core.Environment.CreateWebResourceResponse(text == null ? null : new MemoryStream(Encoding.UTF8.GetBytes(text)), status, reason,
+                headers + PageHeaders + ExposedHeaders + (text == null ? "" : "Content-Type: text/plain; charset=utf-8\r\n"));
+
+        /// <summary>A request header, or "" (GetHeader throws for an absent one: see OpenedFileServer.HeaderOrEmpty).</summary>
+        private static string HeaderOrEmpty(CoreWebView2WebResourceRequest request, string name)
+        {
+            try { return request.Headers.GetHeader(name) ?? ""; }
+            catch (System.Runtime.InteropServices.COMException) { return ""; }
         }
 
         private static async Task<string> ConvertToPdfAsync(string sourceFilePath)
@@ -956,7 +1209,15 @@ namespace KitveiHakodeshLib.LocalFile
         }
 
         // One range: bytes=a-b, a-, -n. Anything else (several ranges, junk) is ignored: the whole file.
-        private static bool TryParseRange(string header, long length, out long start, out long end, out bool satisfiable)
+        // On false, start / end are the whole file again (a half-read "bytes=5-2" left start 5, end 2: count -2, a 500).
+        internal static bool TryParseRange(string header, long length, out long start, out long end, out bool satisfiable)
+        {
+            if (TryParseRangeCore(header, length, out start, out end, out satisfiable)) return true;
+            start = 0; end = length - 1; satisfiable = true;
+            return false;
+        }
+
+        private static bool TryParseRangeCore(string header, long length, out long start, out long end, out bool satisfiable)
         {
             start = 0; end = length - 1; satisfiable = true;
             header = header.Trim();
@@ -992,9 +1253,13 @@ namespace KitveiHakodeshLib.LocalFile
         private bool _closed;
 
         public FileRangeStream(string path, long start, long count)
-        {
             // Shared with writers and deleters: a PDF open in another program stays readable.
-            _file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+            : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan), start, count) { }
+
+        /// <summary>Over an already opened file (it then belongs to this stream).</summary>
+        public FileRangeStream(FileStream file, long start, long count)
+        {
+            _file = file;
             try { _file.Seek(start, SeekOrigin.Begin); } catch { _file.Dispose(); throw; }
             _remaining = count;
             _length = count;

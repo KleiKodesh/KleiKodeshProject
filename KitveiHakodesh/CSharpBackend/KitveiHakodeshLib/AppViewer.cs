@@ -4,6 +4,7 @@ using KitveiHakodeshLib.Diagnostics;
 using KitveiHakodeshLib.Dictionary;
 using KitveiHakodeshLib.HebrewBooks;
 using KitveiHakodeshLib.LocalFile;
+using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.Settings;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -47,7 +48,14 @@ namespace KitveiHakodeshLib
 
         // Test mode (HostTestMode): the rig's own profile folder, never the user's.
         private static string UserDataFolderFor(string webCacheFolder)
-            => Path.Combine(HostTestMode.ProfileDir ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KitveiHakodesh"), webCacheFolder);
+        {
+            // The local HTML page origins' pool is kept per browser profile (HtmlPageHostPool.ForApp).
+            HtmlPagesProfile = webCacheFolder;
+            return Path.Combine(HostTestMode.ProfileDir ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KitveiHakodesh"), webCacheFolder);
+        }
+
+        /// <summary>The browser profile's name (the WebView2 user data folder's), for the page origins' pool.</summary>
+        internal static string HtmlPagesProfile { get; private set; } = "";
 
         private static Task<CoreWebView2Environment> GetSharedEnv(string userDataFolder)
         {
@@ -109,7 +117,9 @@ namespace KitveiHakodeshLib
                         // is one either - so the Kiwix reader (Websites page, https://kiwix-app) lost
                         // navigator.serviceWorker and fell back to its restricted mode. Treating the
                         // app's own local origin as secure restores it; nothing on the web is affected.
-                        "--unsafely-treat-insecure-origin-as-secure=http://kitveihakodesh-app" +
+                        // http://kitvei-pages-<n>: local HTML pages' origins, one per folder - a service worker serves
+                        // them and needs a secure origin. Exact hosts only: the flag takes no wildcards (measured).
+                        "--unsafely-treat-insecure-origin-as-secure=http://kitveihakodesh-app," + PagesOriginList() +
                         // Hosted e2e rig only (HostTestMode, off unless KH_TEST_CDP_PORT is set).
                         (HostTestMode.IsOn ? " --remote-debugging-port=" + HostTestMode.CdpPort : ""),
 
@@ -127,6 +137,32 @@ namespace KitveiHakodeshLib
                     options: options);
             }
             return _sharedEnvTask;
+        }
+
+        /// <summary>
+        /// Local HTML pages' origins, one per folder: http://kitvei-pages-0 .. -(n-1) (LocalHtmlPages, HtmlPageHostPool).
+        /// Each one's folder mapping holds only the app's khs-pages folder (the boot page, the service worker and its
+        /// route script); the pages themselves come from the host's served folders through that worker
+        /// (LocalFileHandler, vue-frontend/public/khs-pages/). Fixed at startup: the secure-origin list is a browser
+        /// argument, and a mapping must exist on a view before its frames use the host.
+        /// </summary>
+        internal static readonly int HtmlPageHostCount = HostTestMode.HtmlPageHosts ?? HtmlPageHostPool.DefaultSize;
+
+        private static string PagesOriginList()
+        {
+            var list = new System.Text.StringBuilder();
+            for (int i = 0; i < HtmlPageHostCount; i++) list.Append(i == 0 ? "" : ",").Append(LocalHtmlPages.PagesOrigin(i));
+            return list.ToString();
+        }
+
+        /// <summary>Every page origin mapped on <paramref name="core"/> (the main view and each app window's view).</summary>
+        private void MapPagesOrigins(CoreWebView2 core)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            string folder = Path.Combine(AppDir, "khs-pages");
+            for (int i = 0; i < HtmlPageHostCount; i++)
+                core.SetVirtualHostNameToFolderMapping(LocalHtmlPages.PagesHost(i), folder, CoreWebView2HostResourceAccessKind.DenyCors);
+            PdfOpenLog.Log("html", HtmlPageHostCount + " page origins mapped in " + timer.ElapsedMilliseconds + " ms");
         }
 
         // ── Fields ──────────────────────────────────────────────────────────────────
@@ -937,6 +973,7 @@ namespace KitveiHakodeshLib
 
             _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "kitveihakodesh-app", AppDir, CoreWebView2HostResourceAccessKind.Allow);
+            MapPagesOrigins(_webView.CoreWebView2);
             MapKiwixIfInstalled();
 
             // Merge both scripts into one AddScriptToExecuteOnDocumentCreatedAsync call —

@@ -217,10 +217,20 @@ namespace KitveiHakodeshLib.Bridge
             document.documentElement.style.setProperty('--iframe-bg', c.bgPrimary || '');
             document.documentElement.style.setProperty('--iframe-text', c.textPrimary || '');
             document.documentElement.style.setProperty('--iframe-text-secondary', c.textSecondary || '');
-            // Apply directly to body so it works regardless of whether a <style> was injected
+            // The app's colours on the body - only for a page that has no background of its own (a plain
+            // document): a designed page keeps its own background and text colours. Checked once, before
+            // the first time this script colours the body (after that the inline colour is ours).
             if (document.body) {
-                document.body.style.background = c.bgPrimary || '';
-                document.body.style.color = c.textPrimary || '';
+                if (window.__khsOwnBackground === undefined) {
+                    var none = function (v) { return !v || v === 'transparent' || v === 'rgba(0, 0, 0, 0)'; };
+                    var bodyStyle = getComputedStyle(document.body), rootStyle = getComputedStyle(document.documentElement);
+                    window.__khsOwnBackground = !(none(bodyStyle.backgroundColor) && bodyStyle.backgroundImage === 'none'
+                        && none(rootStyle.backgroundColor) && rootStyle.backgroundImage === 'none');
+                }
+                if (!window.__khsOwnBackground) {
+                    document.body.style.background = c.bgPrimary || '';
+                    document.body.style.color = c.textPrimary || '';
+                }
             }
             // Inject scrollbar styling to match the app's thin scrollbar appearance.
             // Uses the resolved color value sent from the parent (textSecondary).
@@ -244,7 +254,7 @@ namespace KitveiHakodeshLib.Bridge
 
         /// <summary>
         /// Otzaria addin SDK stub, injected on document creation into every frame and
-        /// self-limited to addin frames: child frames served from a kitvei-localhtml-N
+        /// self-limited to addin frames: child frames on a kitvei-pages-<n> origin
         /// virtual host (see LocalFileHandler.RegisterServedFolder).
         ///
         /// Those hosts are cross-origin from the Vue app, so the Vue side cannot inject
@@ -263,7 +273,10 @@ namespace KitveiHakodeshLib.Bridge
         public const string OtzariaAddinBridgeStubScript = @"
 (function () {
     if (window === window.top) return;
-    if (location.hostname.indexOf('kitvei-localhtml-') !== 0) return;
+    // A local HTML page: its folder's own origin http://kitvei-pages-<n> (HtmlViewPage.vue, LocalHtmlPages).
+    if (!/^kitvei-pages-\d+$/.test(location.hostname)) return;
+    // The host bridge is the app's alone: a page's frame (and every frame inside it) gets none.
+    try { if (window.chrome && window.chrome.webview) { delete window.chrome.webview; if (window.chrome.webview) Object.defineProperty(window.chrome, 'webview', { value: undefined }); } } catch (e) { }
     if (window.Otzaria) return;
     var callIdCounter = 0, pendingCalls = {}, eventHandlers = {};
 

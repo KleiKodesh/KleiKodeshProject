@@ -17,6 +17,7 @@ import {
 } from './tabStatePersistence'
 import { getLastReadPos, setLastReadPos } from './bookLastRead'
 import { useLocalFileStore } from './localFileStore'
+import { trackTabFileRegistrations } from './tabFileRegistrations'
 import { clearSettingsViewState } from '@/features/settings/settingsViewMemory'
 import {
   loadRecentLocations,
@@ -48,7 +49,6 @@ import {
 } from './navHistory'
 import { useBookViewStore } from './bookViewStore'
 import {
-  disposeLocalFileHost,
   navigatesDestinationsInPlace,
   hasNativeChromeTabs,
   isVstoEnvironment,
@@ -325,6 +325,8 @@ function assertWatched(saved: Tab): void {
 
 export const useTabStore = defineStore('tabs', () => {
   const tabs = ref<Tab[]>([DEFAULT_TAB])
+  // Each tab's host registration is given back exactly once, when the tab really drops its file (tabFileRegistrations.ts).
+  trackTabFileRegistrations(tabs)
   let nextId = 1
 
   // ── Windows ───────────────────────────────────────────────────────────────
@@ -1173,7 +1175,6 @@ export const useTabStore = defineStore('tabs', () => {
     if (guardPdfClose(closing, () => closeAllTabs())) return
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
-      if (tab.localFilePath) disposeLocalFileHost(tab.localFilePath)
       disposeClosedTab(tab.id)
     }
     const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/' }
@@ -1246,7 +1247,6 @@ export const useTabStore = defineStore('tabs', () => {
     const tab = tabs.value[idx]!
     if (guardPdfClose([tab], () => closeTab(id))) return
     releasePdfCloseState(id)
-    if (tab.localFilePath) disposeLocalFileHost(tab.localFilePath)
     disposeClosedTab(id)
     // The next active tab is the closed tab's neighbour in its own window.
     const windowKey = tab.windowKey ?? ''

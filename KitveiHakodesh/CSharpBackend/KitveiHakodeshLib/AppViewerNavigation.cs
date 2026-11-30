@@ -121,7 +121,14 @@ namespace KitveiHakodeshLib
                 if (url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     if (url.StartsWith("http://kitveihakodesh-app/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // A reload of the page: it loses its tabs' registrations and makes them again as it restores
+                        // them (restoreLocalFile), so the old ones go now - else every reload left HTML folders open
+                        // for good (their origins could never be freed). Not on the first load: a file the app was
+                        // started with is registered just before it (StartupOpenEvent).
+                        if (_firstNavigationSettled) _localFile?.ForgetServedFolders();
                         PageNavigationStarting?.Invoke(this, EventArgs.Empty);
+                    }
                     return;
                 }
             }

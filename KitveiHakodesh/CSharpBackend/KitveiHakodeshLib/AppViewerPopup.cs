@@ -1,3 +1,4 @@
+using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodeshLib.Bridge;
 using Dark.Net;
 using KitveiHakodesh.Core.Settings;
@@ -77,6 +78,20 @@ namespace KitveiHakodeshLib
             {
                 e.Handled = true;
                 OpenBookFromHost(bookLink);
+                return;
+            }
+            // From a local HTML page, or any frame inside one (http://kitvei-pages-<n>, sandboxed with allow-popups):
+            // never a window over the app. A web address opens in the system browser; anything else (its own files,
+            // script popups, other app hosts) opens nowhere. Which sources count: IsFromLocalHtmlPage.
+            if (IsFromLocalHtmlPage(e.OriginalSourceFrameInfo?.Source))
+            {
+                e.Handled = true;
+                bool web = Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri target)
+                    && (target.Scheme == Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttp)
+                    && !target.Host.StartsWith("kitvei", StringComparison.OrdinalIgnoreCase)
+                    && !target.Host.Equals("kiwix-app", StringComparison.OrdinalIgnoreCase);
+                if (web) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = target.AbsoluteUri, UseShellExecute = true });
+                PdfOpenLog.Log("html", "page popup " + (web ? "-> system browser " : "dropped ") + e.Uri);
                 return;
             }
             var features = e.WindowFeatures;
@@ -245,6 +260,60 @@ namespace KitveiHakodeshLib
             }
         }
 
+        /// <summary>The name HtmlViewPage.vue gives a local HTML page's frame (read once, as the frame is created).</summary>
+        private const string LocalHtmlPageFrameName = "khs-page";
+
+        /// <summary>
+        /// A local HTML page's frame (named <see cref="LocalHtmlPageFrameName"/>) may show only its own origin: the
+        /// first kitvei-pages-&lt;n&gt; address it loads fixes n. Any other navigation of the frame - the app
+        /// (http://kitveihakodesh-app would run the real app inside the page frame), another folder's origin, any
+        /// kitvei-* host - is cancelled; a web address opens in the system browser instead. Its nested frames are held
+        /// by the page's CSP (frame-src 'self'). True when the frame is a page frame.
+        /// </summary>
+        private bool WatchLocalHtmlPageFrame(string name, CoreWebView2Frame frame)
+        {
+            if (!name.Equals(LocalHtmlPageFrameName, StringComparison.Ordinal)) return false;
+            string ownHost = null;
+            frame.NavigationStarting += (s, e) =>
+            {
+                Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri uri);
+                if (uri != null && uri.Scheme == "about" && uri.AbsolutePath.Equals("blank", StringComparison.OrdinalIgnoreCase)) return;
+                bool page = uri != null && uri.Scheme == Uri.UriSchemeHttp && uri.IsDefaultPort
+                    && LocalHtmlPages.SlotOf(uri.Host, LocalHtmlPages.PagesHostPrefix, HtmlPageHostCount) >= 0;
+                if (page && ownHost == null) ownHost = uri.Host.ToLowerInvariant();
+                if (page && uri.Host.Equals(ownHost, StringComparison.OrdinalIgnoreCase)) return;
+                e.Cancel = true;
+                bool web = uri != null && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+                    && !uri.Host.StartsWith("kitvei", StringComparison.OrdinalIgnoreCase)
+                    && !uri.Host.Equals("kiwix-app", StringComparison.OrdinalIgnoreCase);
+                if (web)
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true }); }
+                    catch (Exception ex) { Log("page frame: could not open " + uri + " externally: " + ex.Message); }
+                }
+                PdfOpenLog.Log("html", "page frame navigation " + (web ? "-> system browser " : "blocked ") + e.Uri + " (frame of " + (ownHost ?? "?") + ")");
+            };
+            return true;
+        }
+
+        /// <summary>
+        /// The frame that opens a popup is a local HTML page or a frame inside one (see OnNewWindowRequested).
+        /// - A kitvei-pages-&lt;n&gt; document: a page, or one of its nested frames (its CSP lets it frame only its own files).
+        /// - about:srcdoc: only a page makes those (the app has none).
+        /// - about:blank: a page's script-made child frame, or an app window's own document (the app's windows are
+        ///   about:blank popups). The app opens only web addresses from those (About page links), which go to the
+        ///   system browser under this rule too, so judging every about:blank source this way changes nothing for the app.
+        /// blob: and data: sources are NOT pages: a page's CSP (frame-src 'self') never lets it frame them, so they
+        /// can only be the app's own frames (PDF viewer, downloads), which keep the usual handling.
+        /// </summary>
+        internal static bool IsFromLocalHtmlPage(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return false;
+            if (source.Equals("about:srcdoc", StringComparison.OrdinalIgnoreCase) || source.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)) return true;
+            return Uri.TryCreate(source, UriKind.Absolute, out Uri uri)
+                && LocalHtmlPages.SlotOf(uri.Host, LocalHtmlPages.PagesHostPrefix, HtmlPageHostCount) >= 0;
+        }
+
         /// <summary>
         /// An extra app window's view gets what the main view has for the frames inside it:
         /// the app's own folder, files opened in tabs, the Torah websites (frame headers,
@@ -254,6 +323,7 @@ namespace KitveiHakodeshLib
         {
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.SetVirtualHostNameToFolderMapping("kitveihakodesh-app", AppDir, CoreWebView2HostResourceAccessKind.Allow);
+            MapPagesOrigins(core);
             MapKiwixIfInstalled(core);
             _ = core.AddScriptToExecuteOnDocumentCreatedAsync(JsBridge.IframeScrollScript + "\n" + JsBridge.OtzariaAddinBridgeStubScript);
             _ = core.AddScriptToExecuteOnDocumentCreatedAsync(SiteFrameActivityScript);

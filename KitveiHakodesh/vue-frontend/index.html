@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>כתבי הקודש</title>
+    <script>
+      // The app never runs framed by another origin (a local HTML page's frame, a website): its folder mapping
+      // cannot send frame-ancestors / X-Frame-Options, so it refuses here, before any of its code loads.
+      if (window !== window.top) {
+        var framedByOther = true
+        try { framedByOther = window.parent.location.origin !== location.origin } catch (e) { framedByOther = true }
+        if (framedByOther) { window.stop(); document.documentElement.innerHTML = ''; throw new Error('framed by another origin') }
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
