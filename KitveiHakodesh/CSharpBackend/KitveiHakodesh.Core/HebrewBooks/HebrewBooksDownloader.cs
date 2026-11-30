@@ -53,6 +53,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _downloads =
             new ConcurrentDictionary<string, CancellationTokenSource>();
 
+        /// <summary>The running download per book id, shared by every caller asking for it.</summary>
+        private readonly ConcurrentDictionary<string, Lazy<Task<HebrewBookAcquireResult>>> _inFlight =
+            new ConcurrentDictionary<string, Lazy<Task<HebrewBookAcquireResult>>>();
+
         /// <summary>0 until stale .part files have been swept. A service that was killed
         /// mid-download leaves them behind, so the first acquire after a launch cleans up.</summary>
         private int _sweptStaleParts;
@@ -115,7 +119,30 @@ namespace KitveiHakodesh.Core.HebrewBooks
             if (!allowDownload)
                 return HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.NotCachedAndDownloadDisallowed);
 
-            return await DownloadAsync(bookId, localFolder, cached, cancellationToken).ConfigureAwait(false);
+            // One download per book: two windows (or a window and the Word add-in) opening the
+            // same uncached book share it instead of racing on the same .part file. The shared
+            // download runs on its own token - only Cancel stops it - and each caller stops
+            // waiting through its own request token.
+            Lazy<Task<HebrewBookAcquireResult>> shared = _inFlight.GetOrAdd(bookId,
+                id => new Lazy<Task<HebrewBookAcquireResult>>(() => RunSharedDownloadAsync(id, localFolder, cached)));
+            return await shared.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<HebrewBookAcquireResult> RunSharedDownloadAsync(string bookId, string? localFolder, string cached)
+        {
+            try
+            {
+                // A download that finished between the caller's disk check and this entry.
+                string? inUserFolder = HebrewBooksLocalFolder.LocalFolderHit(localFolder, bookId);
+                if (inUserFolder != null) return HebrewBookAcquireResult.Success(inUserFolder);
+                if (File.Exists(cached)) return HebrewBookAcquireResult.Success(cached);
+
+                return await DownloadAsync(bookId, localFolder, cached, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                _inFlight.TryRemove(bookId, out _);
+            }
         }
 
         private async Task<HebrewBookAcquireResult> DownloadAsync(

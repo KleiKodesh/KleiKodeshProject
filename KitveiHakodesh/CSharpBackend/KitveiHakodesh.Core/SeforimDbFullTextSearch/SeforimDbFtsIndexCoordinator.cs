@@ -1036,23 +1036,32 @@ public sealed class SeforimDbFtsIndexCoordinator
                 // this cannot deadlock.
                 bool resultsSent = false;
                 string? stageSinceLastResults = null;
+                // Stage frames are written in order without blocking a pool thread on the pipe;
+                // each results frame waits for the stage frames queued before it.
+                Task pendingStages = Task.CompletedTask;
                 var unreadable = new SeforimDbFtsUnreadableRows();
                 var scope = ScopeOf(selection, atBookIds, searchedScopes);
                 await RunSearchCoreAsync(query, maxWordDistance, requireOrdered, contextWords, afterPosition,
                     linked.Token,
-                    (built, newTerms, snippetTexts, unreadableIds) =>
+                    async (built, newTerms, snippetTexts, unreadableIds) =>
                     {
                         resultsSent = true;
                         string? stage = stageSinceLastResults;
                         stageSinceLastResults = null;
-                        return emit(new FtsStreamChunk { Results = built, NewTerms = newTerms, SnippetTexts = snippetTexts, Stage = stage, UnreadableLineIds = unreadableIds });
+                        await pendingStages;
+                        await emit(new FtsStreamChunk { Results = built, NewTerms = newTerms, SnippetTexts = snippetTexts, Stage = stage, UnreadableLineIds = unreadableIds });
                     },
                     stage =>
                     {
                         if (resultsSent) stageSinceLastResults = stage;
-                        else emit(new FtsStreamChunk { Stage = stage }).GetAwaiter().GetResult();
+                        else
+                        {
+                            Task previous = pendingStages;
+                            pendingStages = EmitAfterAsync(previous, emit, new FtsStreamChunk { Stage = stage });
+                        }
                     }, unreadable, matchMode, scope,
                     skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null);
+                await pendingStages;
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
                 await emit(new FtsStreamChunk { Done = true, UnreadableRowCount = unreadable.Count, UnreadableError = unreadable.FirstError });
@@ -1153,6 +1162,13 @@ public sealed class SeforimDbFtsIndexCoordinator
         MergePassesExpected = _mergePassesExpected,
         BookOrder = BookOrder,
     };
+
+    /// <summary>Writes <paramref name="chunk"/> once <paramref name="previous"/> is written.</summary>
+    private static async Task EmitAfterAsync(Task previous, Func<FtsStreamChunk, Task> emit, FtsStreamChunk chunk)
+    {
+        await previous.ConfigureAwait(false);
+        await emit(chunk).ConfigureAwait(false);
+    }
 
     /// <summary>Push the current status immediately, then a fresh snapshot on every
     /// progress signal, until the build reaches a terminal state.</summary>

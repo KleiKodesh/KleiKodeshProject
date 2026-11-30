@@ -32,10 +32,11 @@ public sealed class DictionaryService
     }
 
     /// <summary>The dictionary page: everything shown for one word, in one call.</summary>
-    public CoreDictionary.DictionaryWordPage WordPage(string word)
+    public async Task<CoreDictionary.DictionaryWordPage> WordPageAsync(string word, CancellationToken ct)
     {
         if (_wordLookup is null) return new CoreDictionary.DictionaryWordPage { Headword = word.Trim() };
-        try { return _wordLookup.Lookup(word); }
+        try { return await _wordLookup.LookupAsync(word, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             _logger.LogError(ex, "dictLookup failed");

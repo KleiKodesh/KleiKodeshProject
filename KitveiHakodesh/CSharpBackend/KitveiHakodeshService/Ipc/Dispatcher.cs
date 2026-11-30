@@ -921,7 +921,7 @@ public sealed class Dispatcher(
                 // ── Dictionary (Dictionary.db) ──────────────────
                 // The dictionary page's one lookup (Core DictionaryWordLookup).
                 case "dictLookup":
-                    return RpcResponse.Ok(MsgPack.Ser(dictionary.WordPage(Term(req.Args))));
+                    return RpcResponse.Ok(MsgPack.Ser(await dictionary.WordPageAsync(Term(req.Args), ct)));
 
                 case "dictAbbrevSenses":
                     return RpcResponse.Ok(MsgPack.Ser(dictionary.AbbrevSenses(Candidates(req.Args))));

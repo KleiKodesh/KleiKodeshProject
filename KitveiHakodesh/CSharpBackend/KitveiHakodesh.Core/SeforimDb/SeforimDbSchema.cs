@@ -31,8 +31,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// every connection to the same path sees the same answer, so probing once per path
         /// keeps the cost off the hot read paths. Keyed by full path, case-insensitively.
         /// </summary>
-        private static readonly ConcurrentDictionary<string, SeforimDbSchema> SchemasByDatabasePath =
-            new ConcurrentDictionary<string, SeforimDbSchema>(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, Lazy<SeforimDbSchema>> SchemasByDatabasePath =
+            new ConcurrentDictionary<string, Lazy<SeforimDbSchema>>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Name of the column flagging a link as a DECLARED base-text relationship. The two
@@ -120,7 +120,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             // Probe every time rather than risk handing one database's shape to another.
             if (cacheKey == null) return Probe(connection);
 
-            return SchemasByDatabasePath.GetOrAdd(cacheKey, _ => Probe(connection));
+            // Lazy: requests arriving together share one probe instead of each running it.
+            var lazy = SchemasByDatabasePath.GetOrAdd(cacheKey, _ => new Lazy<SeforimDbSchema>(() => Probe(connection)));
+            try { return lazy.Value; }
+            catch
+            {
+                // A failed probe (locked DB, mid-switch) must not stay cached - the next call probes again.
+                SchemasByDatabasePath.TryRemove(new KeyValuePair<string, Lazy<SeforimDbSchema>>(cacheKey, lazy));
+                throw;
+            }
         }
 
         /// <summary>

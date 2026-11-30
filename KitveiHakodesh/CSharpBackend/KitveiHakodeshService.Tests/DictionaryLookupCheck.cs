@@ -26,7 +26,7 @@ internal static class DictionaryLookupCheck
         foreach (string word in words)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var p = lookup.Lookup(word);
+            var p = lookup.LookupAsync(word, default).GetAwaiter().GetResult();
             Console.WriteLine($"\n{word}: exact={p.IsExact} {sw.ElapsedMilliseconds} ms");
             Console.WriteLine($"  senses {p.Senses.Count}, radak {p.Radak.Count}, metzudat {p.Metzudat.Count}, malbim {p.Malbim.Count}");
             Console.WriteLine($"  menachem {p.MenachemRows.Count}, aruch {p.AruchRows.Count}, micropedia {p.MicropediaRows.Count}");

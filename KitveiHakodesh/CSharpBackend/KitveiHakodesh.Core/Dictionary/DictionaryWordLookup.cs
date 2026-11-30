@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodesh.Core.SeforimDb;
 
@@ -35,7 +36,7 @@ namespace KitveiHakodesh.Core.Dictionary
             _works = new DictionaryReferenceWorks(seforim);
         }
 
-        public DictionaryWordPage Lookup(string word)
+        public async Task<DictionaryWordPage> LookupAsync(string word, CancellationToken cancellationToken)
         {
             string term = word.Trim();
             var page = new DictionaryWordPage { Headword = term };
@@ -51,6 +52,7 @@ namespace KitveiHakodesh.Core.Dictionary
             List<DictionaryBoldEntry> metzudat = new(), malbim = new();
             foreach (var mode in new[] { "exact", "prefix", "contains" })
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var m = Task.Run(() => hasLibrary ? _works.Bold("metzudat", term, mode) : new List<DictionaryBoldEntry>());
                 var b = Task.Run(() => hasLibrary ? _works.Bold("malbim", term, mode) : new List<DictionaryBoldEntry>());
                 bool wordExists = false;
@@ -61,8 +63,8 @@ namespace KitveiHakodesh.Core.Dictionary
                     wordExists = exact.WordExists;
                 }
                 else senses = mode == "prefix" ? _dictionary.Prefix(term) : _dictionary.Contains(term);
-                metzudat = m.Result;
-                malbim = b.Result;
+                metzudat = await m.ConfigureAwait(false);
+                malbim = await b.ConfigureAwait(false);
 
                 if (mode == "exact")
                 {
@@ -76,9 +78,10 @@ namespace KitveiHakodesh.Core.Dictionary
             page.Radak = senses.Where(s => s.SourceId == RadakSourceId).ToList();
             page.Metzudat = metzudat;
             page.Malbim = malbim;
-            page.MenachemRows = menachem.Result;
-            page.AruchRows = aruch.Result;
-            page.MicropediaRows = micropedia.Result;
+            page.MenachemRows = await menachem.ConfigureAwait(false);
+            page.AruchRows = await aruch.ConfigureAwait(false);
+            page.MicropediaRows = await micropedia.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (page.IsExact)
             {
