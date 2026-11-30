@@ -89,17 +89,20 @@ namespace FtsLib.Fts5
                    Enumerable.Range(n - MergeFanout, MergeFanout).All(i => manifest.Dictionaries[i].Level == manifest.Dictionaries[n - 1].Level))
             {
                 int level = manifest.Dictionaries[n - 1].Level;
-                var mergedTerms = ReadTerms(dir, manifest.Dictionaries[n - MergeFanout].Name);
-                for (int i = n - MergeFanout + 1; i < n; i++)
-                    mergedTerms = MergeSorted(mergedTerms, ReadTerms(dir, manifest.Dictionaries[i].Name));
                 string merged = NextName(manifest);
-                Write(dir, merged, mergedTerms);
+                // Streamed: the inputs are read row by row and merged on the fly, so only the
+                // merged term STRINGS (which the FM index needs) are in memory, never whole lists.
+                Write(dir, merged, MergeStreams(Enumerable.Range(n - MergeFanout, MergeFanout)
+                    .Select(i => ReadTerms(dir, manifest.Dictionaries[i].Name)).ToList()));
                 manifest.Dictionaries.RemoveRange(n - MergeFanout, MergeFanout);
                 manifest.Dictionaries.Add((merged, level + 1));
                 Save(dir, manifest);
                 merges++;
             }
             DeleteUnlisted(dir, manifest);
+            // The batch's counts and the merge's terms are garbage now - hundreds of MB late in a
+            // build. Hand them back to the OS instead of letting them sit until GC pressure.
+            ReleaseMemory();
             FtsLib.Indexing.FtsLog.Write("Fts5TermDictionaries",
                 $"batch {documentCounts.Count:N0} terms, {merges} merges, {manifest.Dictionaries.Count} live, {clock.ElapsedMilliseconds} ms");
         }
@@ -122,12 +125,13 @@ namespace FtsLib.Fts5
 
         // ── Files ─────────────────────────────────────────────────────
 
-        static void Write(string dir, string name, List<(string Term, long Count)> sortedTerms)
+        static void Write(string dir, string name, IEnumerable<(string Term, long Count)> sortedTerms)
         {
             // A crash between writing a dictionary and listing it in the manifest leaves its
             // files behind under a name the resumed build will pick again.
             foreach (string leftover in new[] { Db(dir, name), Dat(dir, name), Fmi(dir, name) })
                 if (File.Exists(leftover)) File.Delete(leftover);
+            var terms = new List<string>();
             using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder
                    { DataSource = Db(dir, name), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ConnectionString))
             {
@@ -152,6 +156,7 @@ namespace FtsLib.Fts5
                     {
                         pTerm.Value = term; pCount.Value = count;
                         insert.ExecuteNonQuery();
+                        terms.Add(term);
                     }
                     tx.Commit();
                 }
@@ -161,37 +166,54 @@ namespace FtsLib.Fts5
             }
             File.WriteAllBytes(Dat(dir, name), Array.Empty<byte>());
 
-            var terms = new List<string>(sortedTerms.Count);
-            var rowIds = new List<int>(sortedTerms.Count);
-            for (int i = 0; i < sortedTerms.Count; i++) { terms.Add(sortedTerms[i].Term); rowIds.Add(i + 1); }
+            var rowIds = new List<int>(terms.Count);
+            for (int i = 0; i < terms.Count; i++) rowIds.Add(i + 1);
             if (terms.Count > 0) FmIndex.Build(Fmi(dir, name), terms, rowIds);
         }
 
-        static List<(string Term, long Count)> ReadTerms(string dir, string name)
+        /// <summary>A dictionary's rows in term order, read lazily.</summary>
+        static IEnumerable<(string Term, long Count)> ReadTerms(string dir, string name)
         {
-            var result = new List<(string, long)>();
             using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Db(dir, name), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT term, count FROM term_index ORDER BY rowid";
             using var r = cmd.ExecuteReader();
-            while (r.Read()) result.Add((r.GetString(0), r.GetInt64(1)));
-            return result;
+            while (r.Read()) yield return (r.GetString(0), r.GetInt64(1));
         }
 
-        static List<(string Term, long Count)> MergeSorted(List<(string Term, long Count)> a, List<(string Term, long Count)> b)
+        /// <summary>K-way merge of term-ordered streams; a term found in several sums its counts.</summary>
+        static IEnumerable<(string Term, long Count)> MergeStreams(List<IEnumerable<(string Term, long Count)>> sources)
         {
-            var merged = new List<(string, long)>(a.Count + b.Count);
-            int i = 0, j = 0;
-            while (i < a.Count || j < b.Count)
+            var cursors = sources.Select(s => s.GetEnumerator()).ToList();
+            try
             {
-                int c = i == a.Count ? 1 : j == b.Count ? -1 : string.CompareOrdinal(a[i].Term, b[j].Term);
-                if (c < 0) merged.Add(a[i++]);
-                else if (c > 0) merged.Add(b[j++]);
-                else { merged.Add((a[i].Term, a[i].Count + b[j].Count)); i++; j++; }
+                var live = cursors.Where(c => c.MoveNext()).ToList();
+                while (live.Count > 0)
+                {
+                    string min = live[0].Current.Term;
+                    for (int k = 1; k < live.Count; k++)
+                        if (string.CompareOrdinal(live[k].Current.Term, min) < 0) min = live[k].Current.Term;
+                    long sum = 0;
+                    for (int k = live.Count - 1; k >= 0; k--)
+                    {
+                        if (!string.Equals(live[k].Current.Term, min, StringComparison.Ordinal)) continue;
+                        sum += live[k].Current.Count;
+                        if (!live[k].MoveNext()) live.RemoveAt(k);
+                    }
+                    yield return (min, sum);
+                }
             }
-            return merged;
+            finally { foreach (var c in cursors) c.Dispose(); }
+        }
+
+        /// <summary>A blocking, compacting full collection (large objects included) that hands
+        /// freed memory back to the OS. Milliseconds; a handful of times per build.</summary>
+        internal static void ReleaseMemory()
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
         }
 
         static string NextName(Manifest manifest)
