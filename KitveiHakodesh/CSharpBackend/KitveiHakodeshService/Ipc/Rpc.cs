@@ -534,6 +534,11 @@ public sealed class UserSpaceFolderTextSearchStartArgs
     public List<string>? Folders { get; set; }
     public List<string>? Skipped { get; set; }
     public bool MatchCase { get; set; }
+    /// <summary>The "word distance" option: how many words may lie between the first and last word of a multi-word query.
+    /// Null = no limit.</summary>
+    public int? MaxWordDistance { get; set; }
+    /// <summary>The "ordered" option: a multi-word query's words must appear in the typed order.</summary>
+    public bool RequireOrdered { get; set; }
     /// <summary>Scopes this query already searched (a widened filter): their files are left out.</summary>
     public List<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchScope>? Searched { get; set; }
 }

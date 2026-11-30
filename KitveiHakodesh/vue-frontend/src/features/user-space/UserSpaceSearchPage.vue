@@ -9,6 +9,7 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
 import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
 import FullTextSearchOptionsPanel from '@/features/full-text-search/FullTextSearchOptionsPanel.vue'
+import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch'
 import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFullTextSearchPanelsClose'
@@ -117,7 +118,9 @@ function startSearch(term: string) {
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
   searchedKey = scopeKey({ folders, skipped })
-  void folderSearch.start(term, folders, skipped)
+  // The options panel's choices reach the service as query syntax, as on the library search (applyWordOptions).
+  const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
+  void folderSearch.start(term, folders, skipped, { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value })
 }
 
 
@@ -486,6 +489,15 @@ function onPanelCheckAll() {
 function onPanelUncheckAll() {
   uncheckAll()
 }
+
+// An option changed after a search (word signs, distance, order): the same words are searched again under it.
+watchDebounced(
+  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value] as const,
+  () => {
+    if (searched.value && folderSearch.query.value) startSearch(folderSearch.query.value)
+  },
+  { debounce: 600, deep: true },
+)
 
 // A filter change after a search: a wider scope searches what it adds; a narrower one only hides.
 watchDebounced(

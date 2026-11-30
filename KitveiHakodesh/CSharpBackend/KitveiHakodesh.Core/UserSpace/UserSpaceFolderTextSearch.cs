@@ -24,6 +24,9 @@ public sealed class UserSpaceFolderTextSearchPreview
 {
     public int BlockIndex { get; set; }
     public string Text { get; set; } = "";
+    /// <summary>The words of <see cref="Text"/> a query language matched, as (start, length) pairs; empty for a plain word
+    /// (the page marks the typed text itself).</summary>
+    public int[] Marks { get; set; } = Array.Empty<int>();
     /// <summary>True for a footnote / endnote hit.</summary>
     public bool IsNote { get; set; }
     public bool IsEndnote { get; set; }
@@ -85,14 +88,14 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     /// <paramref name="folders"/> the user unchecked. <paramref name="searched"/>: scopes an earlier search of the
     /// same query already read - their files are left out.</summary>
     public string Start(string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
-        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null)
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null, int maxWordDistance = int.MaxValue, bool requireOrdered = false)
     {
         ForgetOldRuns();
         string id = Guid.NewGuid().ToString("N");
         var run = new Run();
         _runs[id] = run;
         Directory.CreateDirectory(FastDocViewOpenDocuments.IndexCacheDirectory);
-        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase, searched), run.Cancellation.Token,
+        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered), run.Cancellation.Token,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
         return id;
     }
@@ -121,10 +124,13 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     }
 
     private void Execute(Run run, string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
-        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched)
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched, int maxWordDistance, bool requireOrdered)
     {
         CancellationToken token = run.Cancellation.Token;
-        var options = new WordDocumentSearchOptions(MatchCase: matchCase);
+        // The query language (wildcards, fuzzy, several words...) is read once for the whole search; a single plain word has none
+        // and keeps FastDocView's substring pass (UserSpaceFolderSearchQuery).
+        UserSpaceFolderSearchQuery? language = UserSpaceFolderSearchQuery.TryCompile(query, maxWordDistance, requireOrdered);
+        var options = new WordDocumentSearchOptions(MatchCase: matchCase, Query: language);
         // Speed first in this mode (user 2026-11-30: "max out the system, within reasonable limits").
         // Producer / consumers: this thread lists the files into a bounded queue while the workers search them,
         // so searching starts with the first file found, not after the whole tree is listed. Workers = 2 x cores:
@@ -145,7 +151,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                     {
                         UserSpaceFolderTextSearchFile? found = null;
                         bool failed = false;
-                        try { found = SearchFile(path, query, options, token); }
+                        try { found = SearchFile(path, query, options, language, token); }
                         catch (OperationCanceledException) { return; }
                         // A file that cannot be read never stops the search; the page counts it and prints the full error.
                         catch (Exception exception) { failed = true; HandledErrorLog.Report($"Folder search: could not read {path}", exception); }
@@ -261,17 +267,22 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     /// text as the search read it, with no index and no render; what it cannot decide alone (notes, fields that need
     /// the index, other formats) opens the file and searches it as before - the same hits either way (FastDocView's
     /// equality harness, quick-search-bench.yml).</summary>
-    private UserSpaceFolderTextSearchFile? SearchFile(string path, string query, WordDocumentSearchOptions options, CancellationToken token)
+    private UserSpaceFolderTextSearchFile? SearchFile(string path, string query, WordDocumentSearchOptions options, UserSpaceFolderSearchQuery? language, CancellationToken token)
     {
         var hits = new List<UserSpaceFolderTextSearchPreview>();
-        WordDocumentQuickSearch.AllHits(path, query, options, hit => hits.Add(new UserSpaceFolderTextSearchPreview
+        WordDocumentQuickSearch.AllHits(path, query, options, hit =>
         {
-            BlockIndex = Math.Max(0, hit.BlockIndex),
-            Text = PreviewAround(Spaces.Replace(hit.Text, " ").Trim(), query, options.MatchCase),
-            IsNote = hit.IsNote,
-            IsEndnote = hit.IsNote && hit.NoteKind == WordDocumentNoteKind.Endnote,
-            NoteLabel = hit.NoteLabel,
-        }), token, _policy);
+            string preview = PreviewAround(Spaces.Replace(hit.Text, " ").Trim(), query, options.MatchCase, language);
+            hits.Add(new UserSpaceFolderTextSearchPreview
+            {
+                BlockIndex = Math.Max(0, hit.BlockIndex),
+                Text = preview,
+                Marks = language?.MatchRanges(preview) ?? Array.Empty<int>(),
+                IsNote = hit.IsNote,
+                IsEndnote = hit.IsNote && hit.NoteKind == WordDocumentNoteKind.Endnote,
+                NoteLabel = hit.NoteLabel,
+            });
+        }, token, _policy);
         return hits.Count == 0 ? null : new UserSpaceFolderTextSearchFile { Path = path, Hits = hits };
     }
 
@@ -280,8 +291,19 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     /// <summary>The text around the first match: niqqud and cantillation (U+0591-U+05C7 marks) are passed over
     /// when looking, as the search does; the text itself is kept as written. No match found here (the search's
     /// own rules are wider) = the paragraph's start.</summary>
-    internal static string PreviewAround(string text, string query, bool matchCase)
+    internal static string PreviewAround(string text, string query, bool matchCase, UserSpaceFolderSearchQuery? language = null)
     {
+        // A query language: the first matching WORD is the centre (the typed text, with its signs, is not in the paragraph).
+        if (language is not null)
+        {
+            int word = language.FirstMatchStart(text);
+            int from = Math.Max(0, (word < 0 ? 0 : word) - PreviewRadiusChars);
+            int to = Math.Min(text.Length, (word < 0 ? 0 : word) + PreviewRadiusChars);
+            if (word < 0) to = Math.Min(text.Length, 2 * PreviewRadiusChars);
+            while (from > 0 && !char.IsWhiteSpace(text[from - 1])) from--;
+            while (to < text.Length && !char.IsWhiteSpace(text[to])) to++;
+            return (from > 0 ? "… " : "") + text[from..to].Trim() + (to < text.Length ? " …" : "");
+        }
         var bare = new StringBuilder(text.Length);
         var map = new List<int>(text.Length);
         for (int i = 0; i < text.Length; i++)

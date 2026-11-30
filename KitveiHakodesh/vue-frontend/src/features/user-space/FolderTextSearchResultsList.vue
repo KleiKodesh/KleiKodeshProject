@@ -84,7 +84,19 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 function hitHtml(hit: FolderTextSearchHit): string {
-  return highlightFastDocViewSearchMatches(escapeHtml(hit.text), props.query)
+  // A query language (wildcards, fuzzy, several words...): the service names the matched words; a plain word is marked by its text.
+  const marks = hit.marks
+  if (!marks?.length) return highlightFastDocViewSearchMatches(escapeHtml(hit.text), props.query)
+  let html = ''
+  let at = 0
+  for (let i = 0; i + 1 < marks.length; i += 2) {
+    const start = marks[i]!
+    const end = start + marks[i + 1]!
+    if (start < at || end > hit.text.length) continue
+    html += escapeHtml(hit.text.slice(at, start)) + '<mark class="search-match">' + escapeHtml(hit.text.slice(start, end)) + '</mark>'
+    at = end
+  }
+  return html + escapeHtml(hit.text.slice(at))
 }
 </script>
 

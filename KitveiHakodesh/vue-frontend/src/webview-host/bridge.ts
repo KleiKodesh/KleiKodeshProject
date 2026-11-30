@@ -704,7 +704,7 @@ export async function userSpaceSearch(query: string, roots: UserSpaceSearchRoot[
 }
 
 /** One hit of a folder search: the block FastDocView opens at (a note's: the block that refers to it) and its text. */
-export type FolderTextSearchHit = { blockIndex: number; text: string; isNote: boolean; isEndnote: boolean; noteLabel: string }
+export type FolderTextSearchHit = { blockIndex: number; text: string; marks?: number[]; isNote: boolean; isEndnote: boolean; noteLabel: string }
 
 /** One file with hits: every hit paragraph and note, in document order (body, then notes); each is a row of its own. */
 export type FolderTextSearchFile = { path: string; hits: FolderTextSearchHit[] }
@@ -728,8 +728,8 @@ export type FolderTextSearchProgress = {
 export type FolderTextSearchScope = { folders: string[]; skipped: string[] }
 
 /** `searched`: scopes this query already read (a widened filter) - their files are left out. */
-export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = []): Promise<string> {
-  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase, searched })).value
+export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = [], maxWordDistance?: number, requireOrdered = false): Promise<string> {
+  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered })).value
 }
 
 export async function folderTextSearchPoll(searchId: string, fromFile: number): Promise<FolderTextSearchProgress> {

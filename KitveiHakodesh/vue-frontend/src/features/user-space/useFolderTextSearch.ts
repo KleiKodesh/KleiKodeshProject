@@ -9,6 +9,14 @@ import { scopeCoveredBy } from './folderSearchScope'
  */
 const POLL_MS = 150
 
+/** What the service searches for: the query with the options panel's choices written onto its words (applyWordOptions), and the
+ *  distance / order a multi-word query is matched under. The shown query stays as typed. */
+export interface FolderWordSearch {
+  query: string
+  maxWordDistance: number
+  requireOrdered: boolean
+}
+
 /**
  * Full-text search of computer folders without an index (Core UserSpaceFolderTextSearch): the service
  * searches the files in the background; this polls for the files found so far.
@@ -60,13 +68,17 @@ export function useFolderTextSearch() {
     error.value = null
   }
 
-  async function start(text: string, folders: string[], skipped: string[]) {
+  /** This search's word options (the options panel's, already written onto `query`); the distance and order apply to a multi-word query. */
+  let wordSearch: FolderWordSearch | null = null
+
+  async function start(text: string, folders: string[], skipped: string[], options?: FolderWordSearch) {
     // the token moves BEFORE the await: a poll loop waking during cancel() must already see it is stale
     runToken++
     await cancel()
     reset()
     searched.length = 0
     query.value = text.trim()
+    wordSearch = options ?? null
     await run(folders, skipped)
   }
 
@@ -88,7 +100,7 @@ export function useFolderTextSearch() {
     running.value = true
     let received = 0
     try {
-      const id = await folderTextSearchStart(query.value, folders, skipped, false, already)
+      const id = await folderTextSearchStart(wordSearch?.query ?? query.value, folders, skipped, false, already, wordSearch?.maxWordDistance, wordSearch?.requireOrdered ?? false)
       if (mine !== runToken) {
         void folderTextSearchCancel(id)
         return
