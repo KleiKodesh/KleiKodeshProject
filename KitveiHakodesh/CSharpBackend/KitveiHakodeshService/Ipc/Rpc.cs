@@ -534,6 +534,8 @@ public sealed class UserSpaceFolderTextSearchStartArgs
     public List<string>? Folders { get; set; }
     public List<string>? Skipped { get; set; }
     public bool MatchCase { get; set; }
+    /// <summary>Scopes this query already searched (a widened filter): their files are left out.</summary>
+    public List<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchScope>? Searched { get; set; }
 }
 
 /// <summary>Args for <c>userSpaceFolderTextSearchPoll</c> / <c>userSpaceFolderTextSearchCancel</c>.</summary>

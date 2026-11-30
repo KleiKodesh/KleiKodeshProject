@@ -1339,7 +1339,7 @@ public sealed class Dispatcher(
                 case "userSpaceFolderTextSearchStart":
                 {
                     var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
-                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched);
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
                 }
                 case "userSpaceFolderTextSearchPoll":

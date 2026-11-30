@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, watch } from 'vue'
+import { watchDebounced } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
@@ -13,7 +14,13 @@ import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFul
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useUserSpace } from './useUserSpace'
 import { useFolderTextSearch } from './useFolderTextSearch'
-import { pickFolder } from '@/webview-host/bridge'
+import { pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
+import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
+import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
+import type { SearchBook } from '@/stores/bookSummaries'
+import { logError } from '@/utils/errorLog'
+import { buildFolderSearchResultTree } from './folderSearchResultTree'
+import { isSameOrUnder, scopeIncludes, scopeKey, type SearchScope } from './folderSearchScope'
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 
@@ -48,27 +55,92 @@ useFullTextSearchPanelsClose({ searchBarRef, filterPanelRef, optionsPanelRef, is
 
 // There is no UserSpace index yet, so every search (Enter, the search button, the folder button) is the
 // folder search: FastDocView's own search over every file in the checked folders, file by file.
-function onSearch(q: string) {
-  if (!q.trim()) return
-  searched.value = true
-  const { folders, skipped } = searchScope()
-  void folderSearch.start(q, folders, skipped)
+// "words @name @name" as on the library search: the @ tokens pick files by name (the panel's @ field).
+async function onSearch(q: string) {
+  const { term, atFilters: tokens } = parseSearchQuery(q)
+  if (tokens.length) {
+    searchQuery.value = term
+    setAtFilters([...atFilters.value, ...tokens])
+  }
+  if (!term.trim()) return
+  pickedFolder.value = null
+  if (atFilters.value.length) await atResolving
+  startSearch(term)
 }
 // The folder button: the user picks any folder on the computer, and its files are searched.
 async function onFolderSearch(q: string) {
   if (!q.trim()) return
   const folder = await pickFolder()
   if (!folder) return
-  searched.value = true
-  void folderSearch.start(q, [folder], [])
+  pickedFolder.value = folder
+  startSearch(q)
 }
 function onClear() {
   searched.value = false
   folderSearch.clear()
 }
 
+// ── The filter after a search ─────────────────────────────────────────────────
+// The filter is the search's scope. Narrowing it only hides the results outside it; widening it
+// searches ONLY the newly added files (the scopes already read are left out, Core
+// UserSpaceFolderTextSearch) and their results join the shown ones in tree order.
+/** The folder the folder button picked; null = the UserSpace filter. */
+const pickedFolder = ref<string | null>(null)
+/** Result-tree folders the user unchecked, by path (the UserSpace tree keeps its own by node id). */
+const uncheckedResultFolders = ref(new Set<string>())
+/** Folders in the order they first joined the scope: the results' order (append only). */
+let orderFolders: string[] = []
+
+function currentScope(): SearchScope {
+  const base = pickedFolder.value
+    ? { folders: [pickedFolder.value], skipped: [...uncheckedFilePaths.value] }
+    : searchScope()
+  return { folders: base.folders, skipped: [...base.skipped, ...uncheckedResultFolders.value] }
+}
+const scope = computed(currentScope)
+
+function noteOrder(folders: string[]) {
+  for (const f of folders) if (!orderFolders.some((o) => o.toLowerCase() === f.toLowerCase())) orderFolders.push(f)
+}
+function orderIndex(path: string): number {
+  const i = orderFolders.findIndex((f) => isSameOrUnder(path, f))
+  return i < 0 ? orderFolders.length : i
+}
+function compareResultPaths(a: string, b: string): number {
+  return orderIndex(a) - orderIndex(b) || a.localeCompare(b, 'he', { numeric: true, sensitivity: 'base' })
+}
+
+let searchedKey = ''
+function startSearch(term: string) {
+  searched.value = true
+  uncheckedResultFolders.value = new Set()
+  const { folders, skipped } = currentScope()
+  orderFolders = []
+  noteOrder(folders)
+  searchedKey = scopeKey({ folders, skipped })
+  void folderSearch.start(term, folders, skipped, compareResultPaths)
+}
+
+// A filter change after a search: a wider scope searches what it adds; a narrower one only hides.
+watchDebounced(
+  () => scopeKey(scope.value),
+  (key) => {
+    if (!searched.value || !folderSearch.query.value || key === searchedKey) return
+    searchedKey = key
+    const { folders, skipped } = scope.value
+    if (folderSearch.covers(folders, skipped)) return
+    noteOrder(folders)
+    void folderSearch.extend(folders, skipped)
+  },
+  { debounce: 300 },
+)
+
 /** The checked roots, and what the user unchecked under them (folders by path, files by path). */
 function searchScope(): { folders: string[]; skipped: string[] } {
+  // @ tokens: only the files they matched (and the user left checked).
+  if (atFilters.value.length) {
+    return { folders: atFiles.value.map((f) => f.path).filter((p) => !uncheckedAtPaths.value.has(p)), skipped: [...uncheckedFilePaths.value] }
+  }
   const folders: string[] = []
   for (const root of ROOT.value.children) {
     const path = pathOf(root)
@@ -211,6 +283,154 @@ watch(allBookIds, (ids, before) => {
   checkedBookIds.value = new Set([...[...checkedBookIds.value].filter((id) => kept.has(id)), ...added])
 })
 
+// ── @ filter: files under the UserSpace roots, by name (Core UserSpaceSearch, its file half) ──
+// The folder search reads files only, so catalog books are not offered. A file's row in the
+// panel's list is a SearchBook with a negative id (never a catalog id), kept per path.
+const atFilters = ref<string[]>([])
+const atFiles = shallowRef<{ path: string; id: number }[]>([])
+const uncheckedAtPaths = ref(new Set<string>())
+const atIdByPath = new Map<string, number>()
+const atPathById = new Map<number, string>()
+/** Bumped when a path gets its row id (the maps are plain). */
+const atRowsVersion = ref(0)
+let atResolving: Promise<void> = Promise.resolve()
+let atGeneration = 0
+
+function folderOfPath(path: string): string {
+  return path.substring(0, Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')))
+}
+function atRow(path: string, title?: string, folder?: string): SearchBook {
+  let id = atIdByPath.get(path)
+  if (id === undefined) {
+    id = -(atIdByPath.size + 1)
+    atIdByPath.set(path, id)
+    atPathById.set(id, path)
+    atRowsVersion.value++
+  }
+  return { id, title: title || fileName(path), authors: '', parentPath: folder || folderOfPath(path) }
+}
+function folderRoots(): UserSpaceSearchRoot[] {
+  return ROOT.value.children.map((r) => pathOf(r)).filter((p): p is string => !!p).map((folder) => ({ folder }))
+}
+async function matchFiles(token: string, isStale: () => boolean = () => false): Promise<SearchBook[] | null> {
+  const roots = folderRoots()
+  if (!roots.length || !token.trim()) return []
+  const res = await userSpaceSearch(token.trim(), roots)
+  if (isStale()) return null
+  return (res.hits ?? []).filter((h) => h.filePath).map((h) => atRow(h.filePath, h.title, h.displayFolder))
+}
+function setAtFilters(tokens: string[]) {
+  atFilters.value = tokens
+  const mine = ++atGeneration
+  atResolving = (async () => {
+    try {
+      const per = await Promise.all(tokens.map((t) => matchFiles(t)))
+      if (mine !== atGeneration) return
+      const seen = new Set<number>()
+      const files: { path: string; id: number }[] = []
+      for (const row of per.flatMap((rows) => rows ?? [])) {
+        if (seen.has(row.id)) continue
+        seen.add(row.id)
+        files.push({ path: atPathById.get(row.id)!, id: row.id })
+      }
+      atFiles.value = files
+    } catch (e) {
+      logError('user space search: @ filter', e)
+    }
+  })()
+}
+// The panel's boxes: catalog books plus the @ list's checked files.
+const panelCheckedIds = computed(() => {
+  const ids = new Set(checkedBookIds.value)
+  void atRowsVersion.value
+  for (const [id, path] of atPathById) if (!uncheckedAtPaths.value.has(path)) ids.add(id)
+  return ids
+})
+function onToggleBook(id: number) {
+  const path = atPathById.get(id)
+  if (path === undefined) return toggleBook(id)
+  const next = new Set(uncheckedAtPaths.value)
+  if (!next.delete(path)) next.add(path)
+  uncheckedAtPaths.value = next
+}
+function onCheckVisible(ids: number[]) {
+  const next = new Set(uncheckedAtPaths.value)
+  for (const id of ids) {
+    const path = atPathById.get(id)
+    if (path !== undefined) next.delete(path)
+  }
+  uncheckedAtPaths.value = next
+}
+function onNavigateToBook(id: number) {
+  const path = atPathById.get(id)
+  if (path !== undefined) void openHit(path, 0)
+}
+
+// ── Results filter: after a search the panel shows the folders of the files found ──
+// Its boxes are the filter itself (see "The filter after a search").
+const pathDisplay = useLocalPathDisplayStore()
+const resultsMode = computed(() => searched.value && folderSearch.files.value.length > 0)
+const resultPaths = computed(() => { void folderSearch.version.value; return folderSearch.files.value.map((f) => f.path) })
+const resultTree = computed(() =>
+  buildFolderSearchResultTree(resultPaths.value, {
+    folderTitle: (p) => pathDisplay.titleOf(p, true),
+    fileTitle: (p) => pathDisplay.titleOf(p, false),
+  }),
+)
+// Hebrew names of the Torat Emet folders on the result paths.
+watch(resultPaths, (paths) => {
+  const folders = new Set<string>()
+  for (const p of paths) {
+    let folder = folderOfPath(p)
+    while (folder.length > 3 && !folders.has(folder)) {
+      folders.add(folder)
+      folder = folderOfPath(folder)
+    }
+  }
+  void pathDisplay.request([...folders].map((path) => ({ path, isFolder: true })))
+})
+// The results shown: those inside the filter's current scope.
+const shownResultPaths = computed(() => new Set(resultPaths.value.filter((p) => scopeIncludes(scope.value, p))))
+const shownFiles = computed(() => { void folderSearch.version.value; return folderSearch.files.value.filter((f) => shownResultPaths.value.has(f.path)) })
+const shownVersion = ref(0)
+watch(shownFiles, () => { shownVersion.value++ })
+const resultSelectAll = computed(() => {
+  const shown = shownResultPaths.value.size
+  return { checked: shown > 0 && shown === resultPaths.value.length, indet: shown > 0 && shown < resultPaths.value.length }
+})
+
+// The result tree's boxes change the same scope: a file by path, a folder by path.
+function onPanelToggleFile(path: string) {
+  toggleFile(path)
+}
+function onPanelToggleCategory(node: CategoryNode, on: boolean) {
+  if (!resultsMode.value) return onToggleCategory(node, on)
+  const folder = resultTree.value.folderPathOf(node)
+  if (!folder) return
+  const folders = new Set(uncheckedResultFolders.value)
+  const files = new Set(uncheckedFilePaths.value)
+  if (on) {
+    for (const f of [...folders]) if (isSameOrUnder(f, folder)) folders.delete(f)
+    for (const f of [...files]) if (isSameOrUnder(f, folder)) files.delete(f)
+  } else folders.add(folder)
+  uncheckedResultFolders.value = folders
+  uncheckedFilePaths.value = files
+}
+function onPanelExpand(node: CategoryNode) {
+  if (!resultsMode.value) void onExpandNode(node)
+}
+function onPanelCollapse(node: CategoryNode) {
+  if (!resultsMode.value) onCollapseNode(node)
+}
+function onPanelCheckAll() {
+  uncheckedResultFolders.value = new Set()
+  checkAll()
+}
+function onPanelUncheckAll() {
+  if (pickedFolder.value) uncheckedResultFolders.value = new Set([pickedFolder.value])
+  else uncheckAll()
+}
+
 onMounted(async () => {
   await load()
   checkAll()
@@ -234,8 +454,8 @@ onMounted(async () => {
         :result-count="0"
         :total-result-count="0"
         show-folder-search
-        :filter-count="checkedBookIds.size + checkedFilePaths.size"
-        :at-filter-count="0"
+        :filter-count="resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
+        :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
         :show-options-toggle="!showOptionsCard"
@@ -288,14 +508,14 @@ onMounted(async () => {
         <div v-if="searched" class="folder-search__status">
           <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
           <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
-          <span v-if="folderSearch.files.value.length">{{ $t('userSpace.folderSearchSummary', { files: folderSearch.files.value.length }) }}</span>
+          <span v-if="shownFiles.length">{{ $t('userSpace.folderSearchSummary', { files: shownFiles.length }) }}</span>
           <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
           <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
         </div>
         <FolderTextSearchResultsList
           v-if="folderSearch.files.value.length"
-          :files="folderSearch.files.value"
-          :version="folderSearch.version.value"
+          :files="shownFiles"
+          :version="shownVersion"
           :generation="folderSearch.generation.value"
           :query="folderSearch.query.value"
           @open="openHit"
@@ -305,21 +525,25 @@ onMounted(async () => {
     <template #filter>
       <FullTextSearchFilterPanel
         ref="filterPanelRef"
-        :nodes="ROOT.children"
-        :checked-book-ids="checkedBookIds"
-        :checked-file-paths="checkedFilePaths"
-        :unchecked-folder-ids="uncheckedPanelFolderIds"
-        :select-all-state="selectAllState"
-        :book-title-search="false"
+        :nodes="resultsMode ? resultTree.roots : ROOT.children"
+        :checked-book-ids="panelCheckedIds"
+        :checked-file-paths="resultsMode ? shownResultPaths : checkedFilePaths"
+        :unchecked-folder-ids="resultsMode ? undefined : uncheckedPanelFolderIds"
+        :category-totals="resultsMode ? resultTree.totals : undefined"
+        :select-all-state="resultsMode ? resultSelectAll : selectAllState"
+        :title-search="matchFiles"
         :result-counts="noResultCounts"
-        :at-filters="[]"
-        @toggle-book="toggleBook"
-        @toggle-file="toggleFile"
-        @toggle-category="onToggleCategory"
-        @expand-node="onExpandNode"
-        @collapse-node="onCollapseNode"
-        @check-all="checkAll"
-        @uncheck-all="uncheckAll"
+        :at-filters="atFilters"
+        @update:at-filters="setAtFilters"
+        @toggle-book="onToggleBook"
+        @check-visible="onCheckVisible"
+        @navigate-to-book="onNavigateToBook"
+        @toggle-file="onPanelToggleFile"
+        @toggle-category="onPanelToggleCategory"
+        @expand-node="onPanelExpand"
+        @collapse-node="onPanelCollapse"
+        @check-all="onPanelCheckAll"
+        @uncheck-all="onPanelUncheckAll"
         @close="isFilterOpen = false"
       />
     </template>

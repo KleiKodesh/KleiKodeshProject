@@ -732,8 +732,12 @@ export type FolderTextSearchProgress = {
  * FastDocView reads under `folders` (minus `skipped`) is searched with FastDocView's own search, in the
  * background. Returns the search id; poll it with folderTextSearchPoll, stop it with folderTextSearchCancel.
  */
-export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false): Promise<string> {
-  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase })).value
+/** A scope a folder search covered: its folders (or single files) less what was skipped under them. */
+export type FolderTextSearchScope = { folders: string[]; skipped: string[] }
+
+/** `searched`: scopes this query already read (a widened filter) - their files are left out. */
+export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = []): Promise<string> {
+  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase, searched })).value
 }
 
 export async function folderTextSearchPoll(searchId: string, fromFile: number): Promise<FolderTextSearchProgress> {

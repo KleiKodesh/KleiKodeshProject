@@ -5,6 +5,7 @@ import { IconChevronDown20Regular } from '@iconify-prerendered/vue-fluent'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { logError } from '@/utils/errorLog'
+import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { folderTextSearchMoreHits, type FolderTextSearchFile, type FolderTextSearchHit, type FolderTextSearchPosition } from '@/webview-host/bridge'
 
 /**
@@ -25,6 +26,19 @@ const emit = defineEmits<{ open: [path: string, blockIndex: number] }>()
 const MORE_PAGE = 20
 
 const count = computed(() => { props.version; return props.files.length })
+
+// Torat Emet files and folders show their Hebrew names (Core LocalPathDisplay), as everywhere else; display only.
+const pathDisplay = useLocalPathDisplayStore()
+watch(
+  () => [props.generation, props.version],
+  () => {
+    void pathDisplay.request(props.files.flatMap((f) => [
+      { path: f.path, isFolder: false },
+      { path: folderOf(f.path), isFolder: true },
+    ]))
+  },
+  { immediate: true },
+)
 
 /** Further hits read per file (by path), and where the next page starts. Cleared with each search. */
 type Expanded = { hits: FolderTextSearchHit[]; next: FolderTextSearchPosition; loading: boolean; error?: string }
@@ -60,6 +74,13 @@ async function loadMore(file: FolderTextSearchFile) {
 }
 
 function fileName(path: string): string {
+  return pathDisplay.titleOf(path, false) || rawFileName(path)
+}
+function folderText(path: string): string {
+  const folder = folderOf(path)
+  return pathDisplay.pathOf(folder, true) || folder
+}
+function rawFileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
 function folderOf(path: string): string {
@@ -88,7 +109,7 @@ function hitHtml(hit: FolderTextSearchHit): string {
           <div class="result-header" :title="files[index]!.path" @click="emit('open', files[index]!.path, files[index]!.first.blockIndex)">
             <span class="file-title">{{ fileName(files[index]!.path) }}</span>
             <span class="sep">›</span>
-            <span class="folder-text">{{ folderOf(files[index]!.path) }}</span>
+            <span class="folder-text">{{ folderText(files[index]!.path) }}</span>
           </div>
           <div class="hit" @click="emit('open', files[index]!.path, files[index]!.first.blockIndex)">
             <span v-if="files[index]!.first.isNote" class="note-label">{{

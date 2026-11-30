@@ -48,8 +48,10 @@ const props = withDefaults(defineProps<{
   uncheckedFolderIds?: Set<number>
   /** The select-all box's state, for a tree that is not the catalog. Absent = counted over the catalog's books. */
   selectAllState?: { checked: boolean; indet: boolean }
-  /** The footer's @ field, which picks books by title from the catalog. Off for user space. */
+  /** The footer's @ field, which picks books by title from the catalog (or by `titleSearch`). */
   bookTitleSearch?: boolean
+  /** What one @ token matches, instead of catalog titles (user space: its files). Null = stale. */
+  titleSearch?: (token: string, isStale: () => boolean) => Promise<SearchBook[] | null>
 }>(), { bookTitleSearch: true })
 const emit = defineEmits<{
   /** The book, and for a catalog tree row its category chain (root first). */
@@ -91,7 +93,7 @@ const loading = computed(() => props.catalog?.loading.value ?? false)
 const canExpandAll = computed(() => (props.catalog ? !!props.hasSearched : props.nodes === undefined))
 
 const resultTotals = computed(() =>
-  props.catalog ? (props.categoryTotals ?? new Map<number, number>()) : categoryResultTotals(treeNodes.value, props.resultCounts),
+  props.categoryTotals ?? (props.catalog ? new Map<number, number>() : categoryResultTotals(treeNodes.value, props.resultCounts)),
 )
 const checkStates = computed(() =>
   props.catalog
@@ -279,15 +281,18 @@ async function computeFilteredBooks(tokens: string[], currentInput: string, isSt
     ...(currentInput.trim().length >= 2 ? [currentInput.trim()] : []),
   ]
   if (!allTokens.length) return []
-  const perToken = await Promise.all(allTokens.map((token) => searchBookTitleIds(token.trim(), isStale)))
+  const titleSearch = props.titleSearch
+  const perToken = titleSearch
+    ? await Promise.all(allTokens.map((token) => titleSearch(token.trim(), isStale)))
+    : (await Promise.all(allTokens.map((token) => searchBookTitleIds(token.trim(), isStale)))).map((ids) => (ids ?? []).map(summaryBook))
   if (isStale()) return null
   const seen = new Set<number>()
   const result: SearchBook[] = []
-  for (const ids of perToken) {
-    for (const id of ids ?? []) {
-      if (!seen.has(id)) {
-        seen.add(id)
-        result.push(summaryBook(id))
+  for (const books of perToken) {
+    for (const book of books ?? []) {
+      if (!seen.has(book.id)) {
+        seen.add(book.id)
+        result.push(book)
       }
     }
   }

@@ -50,6 +50,15 @@ public sealed class UserSpaceFolderTextSearchPreview
     public string NoteLabel { get; set; } = "";
 }
 
+/// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up
+/// search with a wider filter passes the scopes already searched, so only the newly added files are read.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderTextSearchScope
+{
+    public List<string> Folders { get; set; } = new();
+    public List<string> Skipped { get; set; } = new();
+}
+
 /// <summary>A running search's state since <c>fromFile</c>: the files with hits found after that point,
 /// how many files were searched of how many, and whether it finished.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
@@ -93,15 +102,17 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     private readonly WordIndexPolicy _policy = new() { CacheDirectory = FastDocViewOpenDocuments.IndexCacheDirectory, IndexesOnDemand = true };
 
     /// <summary>Starts a search and returns its id. <paramref name="skipped"/>: folders and files under
-    /// <paramref name="folders"/> the user unchecked.</summary>
-    public string Start(string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase)
+    /// <paramref name="folders"/> the user unchecked. <paramref name="searched"/>: scopes an earlier search of the
+    /// same query already read - their files are left out.</summary>
+    public string Start(string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null)
     {
         ForgetOldRuns();
         string id = Guid.NewGuid().ToString("N");
         var run = new Run();
         _runs[id] = run;
         Directory.CreateDirectory(FastDocViewOpenDocuments.IndexCacheDirectory);
-        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase), run.Cancellation.Token,
+        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase, searched), run.Cancellation.Token,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
         return id;
     }
@@ -129,7 +140,8 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         if (_runs.TryRemove(id, out Run? run)) run.Cancellation.Cancel();
     }
 
-    private void Execute(Run run, string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase)
+    private void Execute(Run run, string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched)
     {
         CancellationToken token = run.Cancellation.Token;
         var options = new WordDocumentSearchOptions(MatchCase: matchCase);
@@ -173,7 +185,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         try
         {
             int listed = 0;
-            foreach (string path in ListFiles(folders, skipped, token))
+            foreach (string path in ListFiles(folders, skipped, token, searched))
             {
                 queue.Add(path, token);
                 listed++;
@@ -196,24 +208,41 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
     };
 
-    /// <summary>Every searchable file under the folders, once, in folder order; Office lock files ("~$") and
+    /// <summary>Every searchable file under the folders (an entry may also be one file), once, in folder order; Office lock files ("~$") and
     /// anything under a skipped folder or equal to a skipped file left out.</summary>
-    internal static IEnumerable<string> ListFiles(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, CancellationToken token)
+    internal static IEnumerable<string> ListFiles(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, CancellationToken token,
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null)
     {
         var skippedFull = skipped.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
+        var searchedFull = (searched ?? Array.Empty<UserSpaceFolderTextSearchScope>())
+            .Select(s => (Folders: FullPaths(s.Folders), Skipped: FullPaths(s.Skipped))).ToList();
+        bool SearchedBefore(string path) => searchedFull.Any(s =>
+            s.Folders.Any(f => IsSameOrUnder(path, f)) && !s.Skipped.Any(k => IsSameOrUnder(path, k)));
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string folder in folders)
         {
-            if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder) || !Directory.Exists(folder)) continue;
+            if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder)) continue;
+            // A single file (the page's @ filter picks files by name) is searched on its own.
+            if (File.Exists(folder))
+            {
+                string file = Path.GetFullPath(folder);
+                if (FastDocViewFileTypes.IsSupported(file) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
+                continue;
+            }
+            if (!Directory.Exists(folder)) continue;
             foreach (string path in Directory.EnumerateFiles(folder, "*", Walk))
             {
                 token.ThrowIfCancellationRequested();
                 if (!FastDocViewFileTypes.IsSupported(path) || Path.GetFileName(path).StartsWith("~$", StringComparison.Ordinal)) continue;
-                if (skippedFull.Any(s => IsSameOrUnder(path, s)) || !seen.Add(path)) continue;
+                if (skippedFull.Any(s => IsSameOrUnder(path, s)) || SearchedBefore(path) || !seen.Add(path)) continue;
                 yield return path;
             }
         }
     }
+
+    private static List<string> FullPaths(IEnumerable<string>? paths) =>
+        (paths ?? Enumerable.Empty<string>()).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathRooted(p))
+            .Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
 
     private static bool IsSameOrUnder(string path, string skippedPath) =>
         path.Equals(skippedPath, StringComparison.OrdinalIgnoreCase)
