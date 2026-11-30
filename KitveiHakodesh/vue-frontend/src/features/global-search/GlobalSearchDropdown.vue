@@ -104,17 +104,17 @@ const catalogCategoryIds = defineModel<number[]>('catalogCategoryIds')
 const catalogShelves = useCatalogShelves()
 const { t } = useI18n()
 
-// ONE pill strip picks what the results show: websites, add-ins, computer files and
+// ONE pill strip picks what the results show: websites and add-ins (one pill), computer files and
 // HebrewBooks, then the catalog's top-level shelves. Nothing picked = everything. A shelf
 // narrows the catalog (in the index); picking only other pills hides the catalog, picking
 // only shelves hides the rest.
-type PillSource = 'websites' | 'addins' | 'files' | 'hebrewbooks'
+type PillSource = 'websitesAddins' | 'files' | 'hebrewbooks'
 const selectedSourceKeys = ref<string[]>([])
 const sourcePills = computed(() => {
   const pills: { key: PillSource; label: string }[] = []
-  if (props.websiteResults) pills.push({ key: 'websites', label: t('websites.settingsTitle') })
   pills.push(
-    { key: 'addins', label: t('globalSearch.addins') },
+    // One pill for both, as the app's own "websites and add-ins" page.
+    { key: 'websitesAddins', label: t('layout.nav.globe.label') },
     { key: 'files', label: t('globalSearch.files') },
     { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
   )
@@ -139,7 +139,7 @@ function isShown(source: SearchSourcePriority | PillSource): boolean {
 }
 // Pages have no pill: they show only while nothing is picked.
 const visiblePageResults = computed(() => (selectedPillKeys.value.length ? [] : props.pageResults ?? []))
-const visibleWebsiteResults = computed(() => (isShown('websites') ? props.websiteResults ?? [] : []))
+const visibleWebsiteResults = computed(() => (isShown('websitesAddins') ? props.websiteResults ?? [] : []))
 // Only with a search on screen (results, a pending source, or a pick that emptied them).
 const showPills = computed(
   () =>
@@ -174,8 +174,8 @@ const { statusText: fileIndexStatusText, isUnavailable: isFileIndexUnavailable }
 const visibleCatalogResults = computed(() => (isShown('catalog') ? props.catalogResults : []))
 const visibleCatalogTocResults = computed(() => (isShown('catalog') ? props.catalogTocResults : []))
 const visibleHebrewBooksResults = computed(() => (isShown('hebrewbooks') ? props.hebrewBooksResults : []))
-// Add-ins come from the file search too; their own pill picks them.
-const visibleFileResults = computed(() => props.fileResults.filter((f) => isShown(f.addinName ? 'addins' : 'files')))
+// Add-ins come from the file search too; the websites-and-add-ins pill picks them.
+const visibleFileResults = computed(() => props.fileResults.filter((f) => isShown(f.addinName ? 'websitesAddins' : 'files')))
 
 // Torat Emet recents show their Hebrew title (Core, one batch; display only).
 watch(
