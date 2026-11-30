@@ -372,8 +372,8 @@ async function navigateToSection(sectionId: string) {
 <!-- Section cards and headers consumed by all child section components -->
 <style>
 [data-section] {
-  background: var(--hover-bg);
-  border: 1px solid transparent;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 8px 24px 16px;
   margin-bottom: 24px;
@@ -388,14 +388,13 @@ async function navigateToSection(sectionId: string) {
   position: sticky;
   top: var(--settings-toolbar-h, 0px);
   z-index: 5;
-  /* The card's translucent fill over the page, made opaque so content scrolls under it. */
-  background: linear-gradient(var(--hover-bg), var(--hover-bg)), var(--bg-primary);
+  background: var(--bg-secondary);
   /* Overlays the card top edge exactly (card padding 8px + border 1px), so when
      stuck it still reads as the rounded top of the card. */
   margin-top: -9px;
   margin-inline: -25px;
   padding-inline: 24px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border-color);
   border-radius: 8px 8px 0 0;
   font-weight: 600;
   color: var(--text-primary);
