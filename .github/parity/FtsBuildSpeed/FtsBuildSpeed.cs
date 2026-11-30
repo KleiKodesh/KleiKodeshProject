@@ -138,7 +138,8 @@ static class FtsBuildSpeed
             fingerprint += " positions " + s;
         }
         Console.WriteLine($"REAL {label} | total {secs:F1}s | peak RAM {peak / 1048576.0:F0} MB | avg cores {cores:F2} of {Environment.ProcessorCount} | " +
-                          $"UI task slowdown {(1 - busy / idle) * 100:F0}% | terms {termCount:N0} | index {fingerprint}");
+                          $"UI task slowdown {(1 - busy / idle) * 100:F0}% | terms {termCount:N0} | " +
+                          $"size {new DirectoryInfo(dir).GetFiles().Sum(f => f.Length) / 1048576.0:F0} MB | index {fingerprint}");
         return 0;
     }
 

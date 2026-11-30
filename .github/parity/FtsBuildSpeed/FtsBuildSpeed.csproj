@@ -8,8 +8,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AssemblyName>FtsBuildSpeed</AssemblyName>
+    <!-- The service's GC settings (KitveiHakodeshService.csproj), so RAM reads as in the app. -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
   </ItemGroup>
