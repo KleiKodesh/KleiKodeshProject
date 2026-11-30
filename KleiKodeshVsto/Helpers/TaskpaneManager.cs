@@ -43,13 +43,13 @@ namespace KleiKodesh.Helpers
                 catch { return System.Globalization.CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft; }
             };
             SidePanes.NewPaneSuperTip = rtl => KleiKodesh.Ribbon.AddinText.Tip("NewPane");
-            // The programs / apps open right now in panes of their own (ProgramInPane; opened from the ribbon), under
-            // a heading that says they are the user's own responsibility. None open: no group at all.
+            // The programs / apps open right now as views (ProgramInPane; opened from the ribbon), listed with the
+            // panes - no heading here: the ribbon's "own risk" separator says it where they are opened.
             SidePanes.MoreRows = rtl =>
             {
                 var open = KleiKodesh.ProgramInPane.ProgramInPane.OpenPrograms();
                 if (open.Count == 0) return null;
-                var rows = new List<PaneMenu.Row> { PaneMenu.Row.Separator, PaneMenu.Row.Warning(KleiKodesh.Ribbon.AddinText.Label("UserResponsibility")) };
+                var rows = new List<PaneMenu.Row>();
                 foreach (var p in open)
                 {
                     var program = p;

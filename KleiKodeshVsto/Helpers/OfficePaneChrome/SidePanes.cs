@@ -56,7 +56,7 @@ namespace OfficePaneChrome
         /// <summary>The pop-out window's icon (Alt+Tab, system menu).</summary>
         public static Icon PopOutIcon;
 
-        /// <summary>The host's own rows at the end of the selector's menu (e.g. a group under a heading); null for none.</summary>
+        /// <summary>The host's own rows, listed right after the panes in the selector's menu (e.g. more open views); null for none.</summary>
         public static Func<bool, IList<PaneMenu.Row>> MoreRows = _ => null;
         /// <summary>Called once for each new side pane (dock position, theme, ...).</summary>
         public static Action<CustomTaskPane> PaneCreated = _ => { };
@@ -360,6 +360,7 @@ namespace OfficePaneChrome
                     Close = side.Views.TryGetValue(e.Id, out var open) && !open.IsDisposed ? () => RemoveView(open) : (Action)null,
                 });
             }
+            try { var more = MoreRows(rtl); if (more != null) rows.AddRange(more); } catch (Exception ex) { Log("MoreRows: " + ex); }
             rows.Add(PaneMenu.Row.Separator);
             rows.Add(new PaneMenu.Row { Text = NewPaneText(rtl), Glyph = Fluent.NewPane, SuperTip = NewPaneSuperTip(rtl), Click = () => { if (!side.Closing) OpenNewPane(side); } });
             var dock = DockOf(side);
@@ -367,7 +368,6 @@ namespace OfficePaneChrome
                 Click = () => Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionRight) });
             rows.Add(new PaneMenu.Row { Text = DockLeftText(rtl), Glyph = Fluent.DockLeft, Current = !side.IsPoppedOut && dock == Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionLeft,
                 Click = () => Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionLeft) });
-            try { var more = MoreRows(rtl); if (more != null) rows.AddRange(more); } catch (Exception ex) { Log("MoreRows: " + ex.Message); }
             PaneMenu.Show(MenuTitle(rtl), rows, anchor, owner, titleBack, rtl, scale, closed);
         }
 
