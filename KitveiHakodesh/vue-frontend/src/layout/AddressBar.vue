@@ -69,10 +69,10 @@ const hebrewBooksHistoryStore = useHebrewBooksHistoryStore()
 // A book's path comes from the book-summary cache (Core), so it can read the tab title first
 // and the full path once the summary lands: the field follows it while still untouched.
 const appNavigation = useAppNavigation()
-const openedTab = pane.activeTab.value
-const initialPathRef = computed(() => addressBarPath(openedTab))
+const openedTab = computed(() => pane.activeTab.value)
+const initialPathRef = computed(() => addressBarPath(openedTab.value))
 // The path without the TOC section: an edit that keeps it reopens just the book/file.
-const initialLocationRef = computed(() => locationPath(openedTab))
+const initialLocationRef = computed(() => locationPath(openedTab.value))
 const searchQuery = ref(initialPathRef.value)
 const searchTerm = ref('')
 watch(initialPathRef, (now, before) => { if (searchQuery.value === before) searchQuery.value = now })
