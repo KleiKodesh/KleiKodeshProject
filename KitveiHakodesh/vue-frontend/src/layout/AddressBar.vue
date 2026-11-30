@@ -110,6 +110,7 @@ watch(searchQuery, (v) => (v ? pauseTyping() : resumeTyping()), { immediate: tru
 const {
   catalogResults,
   catalogTocResults,
+  catalogCategoryIds,
   hebrewBooksResults,
   fileResults,
   sourcePriority,
@@ -580,6 +581,7 @@ nextTick(() => {
       :merge-with-anchor="isPanelMerged"
       :catalog-results="catalogResults"
       :catalog-toc-results="catalogTocResults"
+      v-model:catalog-category-ids="catalogCategoryIds"
       :hebrew-books-results="hebrewBooksResults"
       :file-results="fileResults"
       :website-results="websiteMatches"

@@ -6,6 +6,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import HomeSuggestionCard from './HomeSuggestionCard.vue'
+import { APP_NAV_ITEMS, APP_NAV_SETTINGS_ITEM } from '@/layout/appNavItems'
 import { loadWebsites, matchWebsites, websiteName, type Website } from '@/features/websites/websitesList'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import ViewModeDropdown from '@/components/ViewModeDropdown.vue'
@@ -54,6 +55,7 @@ const homeSearchQuery = ref('')
 const {
   catalogResults,
   catalogTocResults,
+  catalogCategoryIds,
   hebrewBooksResults,
   fileResults,
   sourcePriority,
@@ -72,6 +74,18 @@ const {
 // time — neither declaration depends on the other's position.
 void loadWebsites()
 const websiteMatches = computed(() => matchWebsites(homeSearchQuery.value))
+// App pages by name (in the UI language, or the Hebrew routing label).
+const pageMatches = computed(() => {
+  const q = homeSearchQuery.value.trim().toLowerCase()
+  if (q.length < 2) return []
+  return [...APP_NAV_ITEMS.value, APP_NAV_SETTINGS_ITEM].filter(
+    (item) => item.text.toLowerCase().includes(q) || item.label.includes(q),
+  )
+})
+function onSelectPage(label: string) {
+  searchBar.reset()
+  void navigate(label)
+}
 const homePane = usePaneNavigation()
 function onSelectWebsite(site: Website, openInNewTab = false) {
   searchBar.reset()
@@ -83,7 +97,7 @@ const searchBar = useHomeSearchBar({
   searchBarRef,
   // Only real rows open the dropdown: websites matching the query, or search results - never a
   // panel that is only "loading" or an index notice.
-  hasAnyResults: () => hasAnyResults() || websiteMatches.value.length > 0,
+  hasAnyResults: () => hasAnyResults() || websiteMatches.value.length > 0 || pageMatches.value.length > 0,
   isLoadingAny: () => false,
   clearResults,
   onSubmit: (query) => {
@@ -202,9 +216,11 @@ onMounted(focusSearchInput)
             ref="searchDropdownRef"
             :catalog-results="catalogResults"
             :catalog-toc-results="catalogTocResults"
+            v-model:catalog-category-ids="catalogCategoryIds"
             :hebrew-books-results="hebrewBooksResults"
             :file-results="fileResults"
             :website-results="websiteMatches"
+            :page-results="pageMatches"
             :source-priority="sourcePriority"
             :is-loading-catalog-toc="isLoadingCatalogToc"
             :is-loading-hebrew-books="isLoadingHebrewBooks"
@@ -218,6 +234,7 @@ onMounted(focusSearchInput)
             @select-hebrew-book="navigation.onSelectHebrewBook"
             @select-file="navigation.onSelectFile"
             @select-website="onSelectWebsite"
+            @select-page="onSelectPage"
           />
         </div>
       </div>

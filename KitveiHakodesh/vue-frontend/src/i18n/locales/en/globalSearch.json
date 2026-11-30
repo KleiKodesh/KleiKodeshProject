@@ -3,5 +3,7 @@
   "removeFromList": "Remove from list",
   "bookCatalog": "Book catalog",
   "hebrewBooks": "HebrewBooks",
-  "files": "Files"
+  "files": "Computer files",
+  "pages": "Pages",
+  "addins": "Add-ins"
 }

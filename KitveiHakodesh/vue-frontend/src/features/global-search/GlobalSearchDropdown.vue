@@ -6,8 +6,6 @@ import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import {
   IconLibrary20Filled,
   IconBookOpen20Filled,
-  IconArrowSync20Regular,
-  IconChevronDown20Regular,
   IconDismiss20Regular,
   IconDelete20Regular,
 } from '@iconify-prerendered/vue-fluent'
@@ -28,6 +26,10 @@ import type {
 } from './useGlobalSearch'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
+import FilterPills from '@/components/FilterPills.vue'
+import type { AppNavItem } from '@/layout/appNavItems'
+import { useI18n } from 'vue-i18n'
+import { useCatalogShelves } from '@/features/book-catalog/useCatalogShelves'
 import type { NavLocation } from '@/stores/navLocation'
 import WebsiteFavicon from '@/features/websites/WebsiteFavicon.vue'
 import { displayHost, websiteName, type Website } from '@/features/websites/websitesList'
@@ -43,6 +45,8 @@ const props = defineProps<{
   fileResults: FileSearchResult[]
   /** Websites matching the query (matchWebsites): shown first, only when there are any. */
   websiteResults?: Website[]
+  /** App pages whose name matches the query (home search): shown first, only when passed. */
+  pageResults?: AppNavItem[]
   sourcePriority: SearchSourcePriority
   isLoadingCatalogToc: boolean
   isLoadingHebrewBooks: boolean
@@ -85,12 +89,65 @@ const emit = defineEmits<{
   selectHebrewBook: [book: HebrewBook, openInNewTab: boolean]
   selectFile: [item: FileSearchResult, openInNewTab: boolean]
   selectWebsite: [site: Website, openInNewTab: boolean]
+  /** An app page, by its routing label (useAppNavigation). */
+  selectPage: [label: string]
   selectTab: [id: string, openInNewTab: boolean]
   forgetTab: [id: string]
   clearAllTabs: []
 }>()
 
 const dropdownRef = ref<HTMLElement | null>(null)
+
+// Shelf pills under the catalog header (as on the catalog page): narrow the catalog
+// section to some top-level shelves. Optional: only when the parent binds the model.
+const catalogCategoryIds = defineModel<number[]>('catalogCategoryIds')
+const catalogShelves = useCatalogShelves()
+const { t } = useI18n()
+
+// ONE pill strip picks what the results show: websites, add-ins, computer files and
+// HebrewBooks, then the catalog's top-level shelves. Nothing picked = everything. A shelf
+// narrows the catalog (in the index); picking only other pills hides the catalog, picking
+// only shelves hides the rest.
+type PillSource = 'websites' | 'addins' | 'files' | 'hebrewbooks'
+const selectedSourceKeys = ref<string[]>([])
+const sourcePills = computed(() => {
+  const pills: { key: PillSource; label: string }[] = []
+  if (props.websiteResults) pills.push({ key: 'websites', label: t('websites.settingsTitle') })
+  pills.push(
+    { key: 'addins', label: t('globalSearch.addins') },
+    { key: 'files', label: t('globalSearch.files') },
+    { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
+  )
+  return pills
+})
+const isSourceKey = (k: string) => sourcePills.value.some((p) => p.key === k)
+const pillItems = computed(() => [
+  ...sourcePills.value,
+  ...(catalogCategoryIds.value !== undefined ? catalogShelves.value : []),
+])
+const selectedPillKeys = computed({
+  get: () => [...selectedSourceKeys.value, ...(catalogCategoryIds.value ?? []).map(String)],
+  set: (keys: string[]) => {
+    selectedSourceKeys.value = keys.filter(isSourceKey)
+    if (catalogCategoryIds.value !== undefined) catalogCategoryIds.value = keys.filter((k) => !isSourceKey(k)).map(Number)
+  },
+})
+function isShown(source: SearchSourcePriority | PillSource): boolean {
+  if (!selectedPillKeys.value.length) return true
+  if (source === 'catalog') return (catalogCategoryIds.value ?? []).length > 0
+  return selectedSourceKeys.value.includes(source)
+}
+// Pages have no pill: they show only while nothing is picked.
+const visiblePageResults = computed(() => (selectedPillKeys.value.length ? [] : props.pageResults ?? []))
+const visibleWebsiteResults = computed(() => (isShown('websites') ? props.websiteResults ?? [] : []))
+// Only with a search on screen (results, a pending source, or a pick that emptied them).
+const showPills = computed(
+  () =>
+    selectedPillKeys.value.length > 0 ||
+    props.catalogResults.length + props.catalogTocResults.length + props.hebrewBooksResults.length + props.fileResults.length > 0 ||
+    (props.pageResults?.length ?? 0) + (props.websiteResults?.length ?? 0) > 0 ||
+    props.isLoadingCatalogToc || props.isLoadingHebrewBooks || props.isLoadingFiles,
+)
 
 // Positioning: pin left+right to the anchor so the dropdown spans exactly the
 // anchor width.
@@ -110,31 +167,15 @@ const sectionOrder = computed<SearchSourcePriority[]>(() => {
   return [priority, ...all.filter((source) => source !== priority)]
 })
 
-// Every headered section can be folded from its header, to make a long mixed
-// list scannable. Folding hides only the rows — the header stays visible as the
-// handle to reopen. The visible* lists below are what both the template and
-// allItems iterate, so keyboard navigation skips folded rows automatically.
-const collapsedSections = ref(new Set<SearchSourcePriority>())
-
-function isCollapsed(section: SearchSourcePriority) {
-  return collapsedSections.value.has(section)
-}
-
-function toggleSection(section: SearchSourcePriority) {
-  const next = new Set(collapsedSections.value)
-  if (next.has(section)) next.delete(section)
-  else next.add(section)
-  collapsedSections.value = next
-}
-
 // Shown in place of an endless spinner: "building the index (n%)" or why it is unavailable.
 const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } = useSearchIndexStatus('catalogToc')
 const { statusText: fileIndexStatusText, isUnavailable: isFileIndexUnavailable } = useSearchIndexStatus('localFiles')
 
-const visibleCatalogResults = computed(() => (isCollapsed('catalog') ? [] : props.catalogResults))
-const visibleCatalogTocResults = computed(() => (isCollapsed('catalog') ? [] : props.catalogTocResults))
-const visibleHebrewBooksResults = computed(() => (isCollapsed('hebrewbooks') ? [] : props.hebrewBooksResults))
-const visibleFileResults = computed(() => (isCollapsed('files') ? [] : props.fileResults))
+const visibleCatalogResults = computed(() => (isShown('catalog') ? props.catalogResults : []))
+const visibleCatalogTocResults = computed(() => (isShown('catalog') ? props.catalogTocResults : []))
+const visibleHebrewBooksResults = computed(() => (isShown('hebrewbooks') ? props.hebrewBooksResults : []))
+// Add-ins come from the file search too; their own pill picks them.
+const visibleFileResults = computed(() => props.fileResults.filter((f) => isShown(f.addinName ? 'addins' : 'files')))
 
 // Torat Emet recents show their Hebrew title (Core, one batch; display only).
 watch(
@@ -151,11 +192,15 @@ const allItems = computed(() => {
     | { kind: 'hebrewBooks'; book: HebrewBook }
     | { kind: 'file'; item: FileSearchResult }
     | { kind: 'website'; site: Website }
+    | { kind: 'page'; label: string }
   > = []
   for (const tab of props.tabs ?? []) {
     items.push({ kind: 'tab', id: tab.id })
   }
-  for (const site of props.websiteResults ?? []) {
+  for (const page of visiblePageResults.value) {
+    items.push({ kind: 'page', label: page.label })
+  }
+  for (const site of visibleWebsiteResults.value) {
     items.push({ kind: 'website', site })
   }
   for (const source of sectionOrder.value) {
@@ -187,6 +232,7 @@ function activateItem(index: number, openInNewTab = false) {
   else if (item.kind === 'catalogToc') emit('selectCatalogToc', item.item, openInNewTab)
   else if (item.kind === 'hebrewBooks') emit('selectHebrewBook', item.book, openInNewTab)
   else if (item.kind === 'website') emit('selectWebsite', item.site, openInNewTab)
+  else if (item.kind === 'page') emit('selectPage', item.label)
   else emit('selectFile', item.item, openInNewTab)
 }
 
@@ -289,11 +335,42 @@ const hostWindow = useHostWindow()
         </div>
       </template>
 
+      <FilterPills
+        v-if="showPills"
+        v-model="selectedPillKeys"
+        class="global-search-dropdown__source-pills"
+        size="small"
+        one-row
+        :aria-label="$t('userSpace.rootPills')"
+        :items="pillItems"
+        :all-label="$t('userSpace.allRoots')"
+        item-test-id="global-search-source-pill"
+      />
+
+      <!-- ── App pages: only when the query matches one's name ── -->
+      <template v-if="visiblePageResults.length">
+        <div class="global-search-dropdown__section-header ui-chrome">{{ $t('globalSearch.pages') }}</div>
+        <div
+          v-for="page in visiblePageResults"
+          :key="page.label"
+          role="option"
+          class="global-search-dropdown__item"
+          :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'page' && i.label === page.label) }"
+          data-nav-item
+          :title="page.description"
+          @click="emit('selectPage', page.label)"
+        >
+          <component :is="page.icon" class="global-search-dropdown__item-icon" :style="{ color: page.color }" />
+          <span class="global-search-dropdown__item-title">{{ page.text }}</span>
+          <span class="global-search-dropdown__item-path">{{ page.description }}</span>
+        </div>
+      </template>
+
       <!-- ── Websites: only when the query matches one ── -->
-      <template v-if="websiteResults?.length">
+      <template v-if="visibleWebsiteResults.length">
         <div class="global-search-dropdown__section-header ui-chrome">{{ $t('websites.settingsTitle') }}</div>
         <div
-          v-for="site in websiteResults"
+          v-for="site in visibleWebsiteResults"
           :key="site.id"
           role="option"
           class="global-search-dropdown__item"
@@ -312,21 +389,7 @@ const hostWindow = useHostWindow()
       <template v-for="source in sectionOrder" :key="source">
 
         <!-- ── Book catalog section ── -->
-        <template v-if="source === 'catalog' && (catalogResults.length > 0 || catalogTocResults.length > 0)">
-          <div
-            class="global-search-dropdown__section-header ui-chrome"
-            role="button"
-            :aria-expanded="!isCollapsed('catalog')"
-            @mousedown.prevent
-            @click="toggleSection('catalog')"
-          >
-            <IconChevronDown20Regular
-              class="global-search-dropdown__section-chevron"
-              :class="{ 'is-expanded': !isCollapsed('catalog') }"
-            />
-            {{ $t('globalSearch.bookCatalog') }}
-            <IconArrowSync20Regular v-if="isLoadingCatalogToc" class="global-search-dropdown__spinner" />
-          </div>
+        <template v-if="source === 'catalog' && isShown('catalog')">
           <div
             v-if="catalogIndexStatusText && (isLoadingCatalogToc || isCatalogIndexUnavailable)"
             class="global-search-dropdown__index-status ui-chrome"
@@ -372,21 +435,7 @@ const hostWindow = useHostWindow()
         </template>
 
         <!-- ── HebrewBooks section ── -->
-        <template v-if="source === 'hebrewbooks' && hebrewBooksResults.length > 0">
-          <div
-            class="global-search-dropdown__section-header ui-chrome"
-            role="button"
-            :aria-expanded="!isCollapsed('hebrewbooks')"
-            @mousedown.prevent
-            @click="toggleSection('hebrewbooks')"
-          >
-            <IconChevronDown20Regular
-              class="global-search-dropdown__section-chevron"
-              :class="{ 'is-expanded': !isCollapsed('hebrewbooks') }"
-            />
-            {{ $t('globalSearch.hebrewBooks') }}
-            <IconArrowSync20Regular v-if="isLoadingHebrewBooks" class="global-search-dropdown__spinner" />
-          </div>
+        <template v-if="source === 'hebrewbooks' && isShown('hebrewbooks')">
           <div
             v-for="item in visibleHebrewBooksResults"
             :key="item.book.id"
@@ -410,21 +459,7 @@ const hostWindow = useHostWindow()
         </template>
 
         <!-- ── File search section ── -->
-        <template v-if="source === 'files' && fileResults.length > 0">
-          <div
-            class="global-search-dropdown__section-header ui-chrome"
-            role="button"
-            :aria-expanded="!isCollapsed('files')"
-            @mousedown.prevent
-            @click="toggleSection('files')"
-          >
-            <IconChevronDown20Regular
-              class="global-search-dropdown__section-chevron"
-              :class="{ 'is-expanded': !isCollapsed('files') }"
-            />
-            {{ $t('globalSearch.files') }}
-            <IconArrowSync20Regular v-if="isLoadingFiles" class="global-search-dropdown__spinner" />
-          </div>
+        <template v-if="source === 'files' && isShown('files')">
           <div
             v-if="fileIndexStatusText && (isLoadingFiles || isFileIndexUnavailable)"
             class="global-search-dropdown__index-status ui-chrome"
@@ -495,6 +530,14 @@ const hostWindow = useHostWindow()
   box-shadow: 0 24px 20px -20px rgba(0, 0, 0, 0.35);
 }
 
+.global-search-dropdown__source-pills {
+  /* Stays at the top while the results scroll under it. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 4px 12px;
+  background: var(--bg-secondary);
+}
 .global-search-dropdown__section-header {
   /* Sticks to the top of the dropdown's own scroll box while its rows pass
      under it, so the reader always knows which source they are looking at.
@@ -513,25 +556,7 @@ const hostWindow = useHostWindow()
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-secondary));
   border-bottom: 1px solid var(--border-color);
-  cursor: pointer;
   user-select: none;
-}
-
-.global-search-dropdown__section-header:hover {
-  background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
-}
-
-/* Same disclosure grammar as the TOC/filter trees' expanders: down while
-   folded, and the 180° turn points it up while the section is open. */
-.global-search-dropdown__section-chevron {
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  transition: transform 0.15s ease;
-}
-
-.global-search-dropdown__section-chevron.is-expanded {
-  transform: rotate(180deg);
 }
 
 .global-search-dropdown__index-status {
@@ -542,16 +567,6 @@ const hostWindow = useHostWindow()
 
 .global-search-dropdown__index-status.is-error {
   color: var(--status-danger);
-}
-
-.global-search-dropdown__spinner {
-  animation: spin 1s linear infinite;
-  opacity: 0.6;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }
 
 .global-search-dropdown__item {

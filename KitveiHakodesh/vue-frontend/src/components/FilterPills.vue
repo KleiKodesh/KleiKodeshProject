@@ -18,18 +18,21 @@ const props = defineProps<{
   items: FilterPillItem[]
   allLabel: string
   itemTestId?: string
+  /** 'small' for tight places (the search dropdowns): lower, smaller-text pills. */
+  size?: 'normal' | 'small'
+  /** Always one row with a "+N" overflow pill, at any width (not only when narrow). */
+  oneRow?: boolean
 }>()
 const selected = defineModel<string[]>({ required: true })
 
 const NARROW_WIDTH = 480
-const GAP = 6
 /** Room kept for the "+N" pill when some pills overflow. */
-const MORE_PILL_WIDTH = 52
+const MORE_PILL_WIDTH = computed(() => (props.size === 'small' ? 42 : 52))
 
 const rootRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
 const { width: rootWidth } = useHostElementSize(rootRef)
-const isNarrow = computed(() => rootWidth.value > 0 && rootWidth.value < NARROW_WIDTH)
+const isNarrow = computed(() => rootWidth.value > 0 && (props.oneRow || rootWidth.value < NARROW_WIDTH))
 
 // Widths of every pill ("all" first), read from an invisible copy of the full row.
 const pillWidths = ref<number[]>([])
@@ -44,12 +47,13 @@ watch(() => props.items, () => nextTick(measure), { deep: true })
 /** How many items (after "all") fit in one row; the rest go to the dropdown. */
 const visibleCount = computed(() => {
   if (!isNarrow.value) return props.items.length
+  const GAP = props.size === 'small' ? 4 : 6
   const widths = pillWidths.value
   if (widths.length !== props.items.length + 1) return props.items.length
   const total = widths.reduce((sum, w) => sum + w + GAP, -GAP)
   if (total <= rootWidth.value) return props.items.length
   const widthAt = (i: number) => widths[i] ?? 0
-  let used = widthAt(0) + GAP + MORE_PILL_WIDTH
+  let used = widthAt(0) + GAP + MORE_PILL_WIDTH.value
   let count = 0
   while (count < props.items.length && used + widthAt(count + 1) + GAP <= rootWidth.value) {
     used += widthAt(count + 1) + GAP
@@ -83,7 +87,7 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 </script>
 
 <template>
-  <div ref="rootRef" class="filter-pills" :class="{ narrow: isNarrow }" role="group">
+  <div ref="rootRef" class="filter-pills" :class="{ narrow: isNarrow, small: size === 'small' }" role="group">
     <button
       class="filter-pill"
       :class="{ active: !selected.length }"
@@ -165,6 +169,14 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.filter-pills.small { gap: 4px; }
+.filter-pills.small .filter-pill {
+  height: 22px;
+  padding: 0 10px;
+  font-size: 12px;
+  max-width: 180px;
+}
+.filter-pills.small .measure { gap: 4px; }
 .filter-pill:hover,
 .filter-pill.open { background: var(--hover-bg); color: var(--text-primary); }
 /* Same active look as the toolbar / commentary-nav toggle buttons. */
