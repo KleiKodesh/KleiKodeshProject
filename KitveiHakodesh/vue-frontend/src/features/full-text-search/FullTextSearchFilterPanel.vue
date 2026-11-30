@@ -2,7 +2,6 @@
 import { computed, ref, shallowRef, markRaw, onMounted, nextTick, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import {
-  IconMinimize20Regular,
   IconDismiss12Regular,
   IconChevronDoubleDown20Regular,
   IconChevronDoubleUp20Regular,
@@ -391,9 +390,6 @@ function onInputKeydown(e: KeyboardEvent) {
         <IconChevronDoubleUp20Regular v-if="allExpanded" />
         <IconChevronDoubleDown20Regular v-else />
       </button>
-      <button class="close-btn c-pointer hover-bg" :title="$t('fullTextSearch.close')" @click.stop="emit('close')">
-        <IconMinimize20Regular />
-      </button>
     </div>
 
     <div class="panel-body">
@@ -491,17 +487,31 @@ function onInputKeydown(e: KeyboardEvent) {
   display: flex;
   align-items: center;
   /* The commentary filter's "show all" row: 28px, 12px bold. */
-  height: 28px;
-  padding-inline: 2px;
+  gap: 4px;
+  /* "Select all" runs edge to edge like the tree's rows; the expand button keeps a little room. */
+  padding: 0;
+  padding-inline-end: 8px;
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
 }
+/* The expand button wears the search field's pill (.search-inner below): button-hover fill, no outline, 8px corners. */
+.expand-all-btn {
+  height: 24px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--hover-bg);
+  border: 1px solid transparent;
+}
+.expand-all-btn:hover {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+/* "Select all" is a row like the tree's: flat, square, full width, the rows' hover. */
 .header-check {
   display: flex;
   align-items: center;
+  align-self: stretch;
   flex: 1;
-  height: 26px;
-  border-radius: 4px;
+  min-height: 30px;
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
@@ -511,8 +521,8 @@ function onInputKeydown(e: KeyboardEvent) {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .check-col {
-  width: 28px;
-  height: 26px;
+  width: 26px;
+  height: 100%;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -525,24 +535,17 @@ function onInputKeydown(e: KeyboardEvent) {
 .header-check.checked .check-mark { display: block; }
 .header-check.indet   .dash-mark  { display: block; }
 .panel-title { flex: 1; }
-/* Rounded hover bands like every other menu control in the app; square ones fought the
-   panel's own rounded corner right next to them. */
-.close-btn,
 .expand-all-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
   flex-shrink: 0;
-  border-radius: 4px;
+  padding: 0;
   color: var(--text-secondary);
 }
-.expand-all-btn {
-  opacity: 0.55;
-}
 .expand-all-btn:hover {
-  opacity: 1;
+  color: var(--text-primary);
 }
 .expand-all-btn :deep(svg) {
   width: 14px;

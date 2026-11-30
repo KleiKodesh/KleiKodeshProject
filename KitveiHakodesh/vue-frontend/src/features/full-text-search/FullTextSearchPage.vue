@@ -5,7 +5,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { ref, computed, inject, watch, onMounted, onBeforeUnmount, onScopeDispose, nextTick } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { IconFilter20Regular } from '@iconify-prerendered/vue-fluent'
+import FullTextSearchCardFilterButton from '@/features/full-text-search/FullTextSearchCardFilterButton.vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useFullTextSearch, searchScopeKey, WHOLE_LIBRARY, type SearchScope } from './useFullTextSearch'
@@ -182,7 +182,8 @@ const showOptionsCard = computed(
 )
 
 // In the card the filter toggle is the card's own dropdown button, not the bar's.
-const cardFilterBtnRef = ref<HTMLElement | null>(null)
+const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
+const cardFilterBtnRef = computed(() => cardFilterBtn.value?.el ?? null)
 const panelToggles = computed(() => ({
   filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : searchBarRef.value?.filterBtnRef ?? null,
   optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
@@ -639,16 +640,13 @@ onBeforeUnmount(() => {
       />
     </template>
     <template #card-bar-end>
-      <button
-        ref="cardFilterBtnRef"
-        class="card-filter-btn c-pointer hover-bg"
-        :class="{ 'filter-active': filterActive || atFilters.length > 0 }"
-        :aria-expanded="isFilterOpen"
-        @click.stop="isFilterOpen = !isFilterOpen"
-      >
-        <IconFilter20Regular />
-        <span class="card-filter-label">{{ $t('fullTextSearch.bar.filterBooks') }}</span>
-      </button>
+      <FullTextSearchCardFilterButton
+        ref="cardFilterBtn"
+        :label="$t('fullTextSearch.bar.filterBooks')"
+        :active="filterActive || atFilters.length > 0"
+        :expanded="isFilterOpen"
+        @toggle="isFilterOpen = !isFilterOpen"
+      />
     </template>
     <template #results>
       <!-- Always reserved (fixed height) so the results never jump when the text hides. -->
@@ -713,54 +711,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* The card's filter dropdown, beside the search bar: the app's dropdown look (AppSelect). */
-.card-filter-btn {
-  display: flex;
-  align-items: center;
-  align-self: center;
-  gap: 6px;
-  /* Same size as the search bar's pill (TopSearchBar). */
-  height: var(--page-search-height, 28px);
-  /* The bar's padding is 10px above, 4px below: its pill sits 3px under the row's middle. */
-  margin-top: 6px;
-  /* Outer edge lines up with the search bar's pill (TopSearchBar's 12px inline padding). */
-  margin-inline: 0 12px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  /* Flat with a hairline frame; hover fill only, no chevron. */
-  background: none;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  font-size: var(--page-search-font, 13px);
-  color: var(--text-primary);
-  white-space: nowrap;
-  cursor: pointer;
-  /* Shrinks beside the bar (the label ellipsizes) instead of running off the card. */
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 40%;
-  overflow: hidden;
-}
-.card-filter-btn:hover {
-  /* The app's hover fill (.hover-bg); this rule's own background would hide it. */
-  background: var(--hover-bg);
-}
-.card-filter-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.card-filter-btn :deep(svg) {
-  flex-shrink: 0;
-}
-.card-filter-btn :deep(svg) {
-  width: 14px;
-  height: 14px;
-  color: var(--text-secondary);
-}
-.card-filter-btn.filter-active :deep(svg:first-child) {
-  color: var(--accent-color);
-}
 .unreadable-banner {
   flex: none;
   margin: 4px 8px;

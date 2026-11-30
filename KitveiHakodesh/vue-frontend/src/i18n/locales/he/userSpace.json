@@ -27,6 +27,7 @@
   "rootPills": "סינון לפי תיקייה",
   "wholeCatalog": "קטלוג הספרים",
   "searchNotIndexed": "חיפוש תוכן בקבצים אישיים עדיין לא זמין.",
+  "folderSearchFilter": "סינון קבצים",
   "folderSearchHint": "Enter מחפש בקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
   "folderSearchProgress": "נבדקו {searched} מתוך {total} קבצים",
   "folderSearchListing": "נבדקו {searched} קבצים, ממשיך לאסוף קבצים…",

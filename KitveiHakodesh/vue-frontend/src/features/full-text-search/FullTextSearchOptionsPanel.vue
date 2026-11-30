@@ -443,14 +443,31 @@ function onContextWordsInput(event: Event) {
 }
 .distance-input {
   width: var(--control-width);
-  height: 26px;
   font-size: 12px;
 }
 .toggle-btn {
-  height: 26px;
   flex: none;
   width: var(--control-width);
   font-size: 12px;
+}
+/* Every input and button wears the search bar's pill (TopSearchBar): its height, the
+   button-hover fill, no outline, 8px corners. A chosen button keeps the accent fill. */
+.distance-input,
+.toggle-btn {
+  height: var(--page-search-height, 28px);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--hover-bg);
+}
+.distance-input:focus {
+  border-color: transparent;
+}
+.toggle-btn:hover:not(.active) {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.toggle-btn.active {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
 }
 .syntax-row {
   padding: 6px 8px;
@@ -473,9 +490,10 @@ function onContextWordsInput(event: Event) {
   align-items: flex-start;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text-primary) 2%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  /* The search bar's pill look (TopSearchBar), like the Options tab's controls. */
+  border-radius: 8px;
+  background: var(--hover-bg);
+  border: 1px solid transparent;
 }
 .intent {
   flex: 0 0 auto;

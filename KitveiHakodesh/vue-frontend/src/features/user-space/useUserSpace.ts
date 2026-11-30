@@ -306,8 +306,16 @@ export function useUserSpace() {
     return true
   }
 
+  /** A computer folder outside the roots (the search page's picked folder): loads and unloads like a root's. */
+  function folderNode(folderPath: string): CategoryNode {
+    const trimmed = folderPath.replace(/[\\/]+$/, '')
+    const name = trimmed.substring(Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/')) + 1) || trimmed
+    return computerNode(folderPath, name, 0)
+  }
+
   return {
     ROOT,
+    folderNode,
     openFolderPath,
     pathOf,
     path,

@@ -27,6 +27,7 @@
   "rootPills": "Filter by folder",
   "wholeCatalog": "Book catalog",
   "searchNotIndexed": "Searching the content of personal files is not available yet.",
+  "folderSearchFilter": "Filter files",
   "folderSearchHint": "Enter searches the files in the checked folders; the folder button lets you choose any folder.",
   "folderSearchProgress": "Searched {searched} of {total} files",
   "folderSearchListing": "Searched {searched} files, still finding more…",
