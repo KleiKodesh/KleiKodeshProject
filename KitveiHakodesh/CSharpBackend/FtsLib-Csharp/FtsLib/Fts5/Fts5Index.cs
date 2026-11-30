@@ -243,7 +243,8 @@ namespace FtsLib.Fts5
             long session = 0;
             using (var conn = Open(LinesDb(dir), SqliteOpenMode.ReadWriteCreate))
             {
-                Execute(conn, "PRAGMA page_size=65536; PRAGMA journal_mode=WAL; " + WritePragmas);
+                // auto_vacuum, like page_size, only takes effect on a new file (before the first table).
+                Execute(conn, "PRAGMA page_size=65536; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; " + WritePragmas);
                 Execute(conn, "CREATE VIRTUAL TABLE IF NOT EXISTS line_fts USING fts5(terms, content='', detail=none, columnsize=0, tokenize='ascii')");
                 Execute(conn, "CREATE TABLE IF NOT EXISTS build_state(id INTEGER PRIMARY KEY CHECK (id = 1), " +
                               "last_line_id INTEGER NOT NULL, lines_done INTEGER NOT NULL, total_lines INTEGER NOT NULL, complete INTEGER NOT NULL)");
@@ -495,7 +496,12 @@ namespace FtsLib.Fts5
             Log($"optimize {sw.Elapsed.TotalSeconds:F0}s");
             ct.ThrowIfCancellationRequested();
             sw.Restart();
-            Execute(conn, "VACUUM");
+            // INCREMENTAL vacuum (the file is created with auto_vacuum=INCREMENTAL): moves pages
+            // into the free slots and truncates, without the whole-file copy a full VACUUM makes -
+            // which, with temp_store=MEMORY, held the entire index in RAM (CI fts-build-speed:
+            // the build's peak, ~1.7-2 GB). An index made before that setting has no free-page map:
+            // the pragma is a no-op there and the file stays larger until its next rebuild.
+            Execute(conn, "PRAGMA incremental_vacuum");
             Execute(conn, "PRAGMA wal_checkpoint(TRUNCATE)");
             Log($"vacuum {sw.Elapsed.TotalSeconds:F0}s");
         }
