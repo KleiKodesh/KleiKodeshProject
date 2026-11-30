@@ -17,6 +17,12 @@ public static class OfficeThemeWatcher
     private static readonly OfficeTheme _theme = new OfficeTheme();
 
     /* ================= PUBLIC API ================= */
+    /// <summary>The task panes' background and text colours now (empty until a pane is attached).</summary>
+    public static Color BackColor => _theme.BackColor;
+    public static Color ForeColor => _theme.ForeColor;
+    /// <summary>Raised on the UI thread after the Office theme changed and the panes took the new colours.</summary>
+    public static event Action Changed;
+
     public static void Attach(Control root)
     {
         if (root == null || root.IsDisposed)
@@ -192,6 +198,7 @@ public static class OfficeThemeWatcher
         _theme.ButtonHover = newTheme.ButtonHover;
         _theme.ButtonPressed = newTheme.ButtonPressed;
         _theme.ButtonBorder = newTheme.ButtonBorder;
+        Changed?.Invoke();
     }
 
     /* ================= THEME READ ================= */

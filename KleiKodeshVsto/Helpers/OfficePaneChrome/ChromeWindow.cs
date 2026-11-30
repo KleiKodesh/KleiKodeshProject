@@ -189,6 +189,13 @@ namespace OfficePaneChrome
         }
         protected override void Dispose(bool disposing) { if (disposing) _tip?.Dispose(); base.Dispose(disposing); }
 
+        /// <summary>New title colours (a theme change): the title repaints, the frame follows dark/light.</summary>
+        protected void SetTitleColors(Color back, Color ink)
+        {
+            TitleBack = back; TitleInk = ink;
+            if (IsHandleCreated) { ApplyDwmDarkMode(); InvalidateTitle(); }
+        }
+
         void ApplyDwmDarkMode()
         {
             int dark = Fluent.IsDark(TitleBack) ? 1 : 0;
