@@ -8,7 +8,7 @@ import SiteLeavePrompt from './SiteLeavePrompt.vue'
 import { refreshSiteFrameFocus } from './siteFrameFocus'
 import { forgetSiteFrame, reloadSiteFrame, siteFrames, type SiteFrame } from './siteFrames'
 import { displayHost, websiteForUrl, websiteName } from './websitesList'
-import { activeHostWindow, useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useAppWindowKey } from '@/composables/appWindow'
 
 /**
@@ -120,9 +120,7 @@ onWebviewEvent((msg) => {
     tabStore.updateTab(frame.tabId, { webUrl: msg.url })
   }
   if (msg.event === 'siteOpenInNewTab' && typeof msg.url === 'string') {
-    // The site the reader is in: its tab's window gets the new tab (openTab follows the focus).
-    const frame = [...siteFrames.values()].find((f) => f.name === msg.frame) ?? frameOf(activeHostWindow().document.activeElement)
-    if (!frame) return
+    // From a site or from a book / local HTML page: the window the reader is in gets the new tab (openTab follows the focus).
     const site = websiteForUrl(msg.url)
     const tab = { route: '/web-view' as const, title: site ? websiteName(site) : displayHost(msg.url), webUrl: msg.url }
     tabStore.openTab(tab)

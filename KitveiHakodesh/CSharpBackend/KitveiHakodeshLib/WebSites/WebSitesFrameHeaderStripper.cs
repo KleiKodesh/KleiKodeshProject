@@ -96,9 +96,11 @@ namespace KitveiHakodeshLib.WebSites
                         if (site.TryGetProperty("domains", out JsonElement list))
                             foreach (JsonElement d in list.EnumerateArray())
                                 domains.Add(d.GetString().ToLowerInvariant());
-                    if (doc.RootElement.TryGetProperty("loginDomains", out JsonElement logins))
-                        foreach (JsonElement d in logins.EnumerateArray())
-                            domains.Add(d.GetString().ToLowerInvariant());
+                    // Login pages a site sends you to, and the extra sites the Word add-in allows (no tiles).
+                    foreach (string extra in new[] { "loginDomains", "allowedDomains" })
+                        if (doc.RootElement.TryGetProperty(extra, out JsonElement more))
+                            foreach (JsonElement d in more.EnumerateArray())
+                                domains.Add(d.GetString().ToLowerInvariant());
                     return domains.Distinct().ToArray();
                 }
             }
@@ -109,7 +111,7 @@ namespace KitveiHakodeshLib.WebSites
             }
         }
 
-        /// <summary>True for an https address on a websites.json domain (or a login domain).</summary>
+        /// <summary>True for an https address on a websites.json domain (or a login / allowed domain).</summary>
         public bool IsWebsiteAddress(string url) =>
             Uri.TryCreate(url, UriKind.Absolute, out Uri uri) && uri.Scheme == Uri.UriSchemeHttps && IsWhitelisted(uri);
 

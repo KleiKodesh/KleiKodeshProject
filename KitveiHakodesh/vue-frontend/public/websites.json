@@ -2,6 +2,12 @@
   "_comment": "Torah websites the app opens in its own tabs. Read by the Vue Websites page AND by the host (WebSitesFrameHeaderStripper.cs), which lets every listed domain load inside the app's iframe. Optional \"nameEn\": the English name, only for a site that has one (the English UI shows it). Optional \"icon\": the site's icon when it is not at /favicon.ico - an address, or a file in websites-icons/ shipped with the app (for a site whose own icon does not load). Only sites whose content is the books themselves (text or scans).",
   "_loginDomainsComment": "Not sites: login pages a listed site sends you to, which must load inside its frame too (the Otzar HaChochma library login goes through OpenAthens). Read by the host only.",
   "loginDomains": ["openathens.net"],
+  "_allowedDomainsComment": "Not tiles: more sites the Word add-in's Websites pane allows (WebSitesWhitelist.json). A link to them opens inside the app as a tab, like a listed site; they are not shown on the Websites page. Read by the host and the page. Only https addresses can open inside the app.",
+  "allowedDomains": [
+    "kleikodesh.github.io", "dicta.org.il", "huggingface.co", "poskim.org", "genizah.org",
+    "hebrewbooks.pages.dev", "hamichlol.org.il", "halachabrura.org", "tashma.jewishoffice.co.il",
+    "basehasefer.com", "aspaklaria.info", "netivothashas.org.il", "yeshiva.org.il", "betmidrash.org.il"
+  ],
   "sites": [
     { "id": "alhatorah", "name": "על התורה", "nameEn": "AlHaTorah", "url": "https://library.alhatorah.org/", "domains": ["alhatorah.org"] },
     { "id": "otzar-tablet", "name": "אוצר החכמה", "nameEn": "Otzar HaHochma", "url": "https://tablet.otzar.org/", "domains": ["otzar.org"] },

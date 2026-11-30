@@ -70,6 +70,25 @@ namespace KitveiHakodeshLib
 
         private const string AppWindowPrefix = "appwindow-";
 
+        /// <summary>
+        /// A web link opened as a new window, the Word add-in's Websites pane way: a whitelisted site
+        /// (websites.json sites / allowedDomains) opens as an app tab, any other web address in the system browser.
+        /// False for a non-web address.
+        /// </summary>
+        private bool OpenWebLinkLikeWebsitesPane(string url, string sourceFrameName)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri target)
+                || (target.Scheme != Uri.UriSchemeHttps && target.Scheme != Uri.UriSchemeHttp)
+                || target.Host.StartsWith("kitvei", StringComparison.OrdinalIgnoreCase)
+                || target.Host.Equals("kiwix-app", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (_webSites != null && _webSites.IsWebsiteAddress(target.AbsoluteUri))
+                _bridge?.PushEvent(new { @event = "siteOpenInNewTab", url = target.AbsoluteUri, frame = sourceFrameName ?? "" });
+            else
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = target.AbsoluteUri, UseShellExecute = true });
+            return true;
+        }
+
         private async void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
             // A library-app link opened as a new window (target=_blank): open the book here.
@@ -81,17 +100,13 @@ namespace KitveiHakodeshLib
                 return;
             }
             // From a local HTML page, or any frame inside one (http://kitvei-pages-<n>, sandboxed with allow-popups):
-            // never a window over the app. A web address opens in the system browser; anything else (its own files,
-            // script popups, other app hosts) opens nowhere. Which sources count: IsFromLocalHtmlPage.
+            // never a window over the app. A web address opens like in the Websites pane (OpenWebLinkLikeWebsitesPane);
+            // anything else (its own files, script popups, other app hosts) opens nowhere. Which sources count: IsFromLocalHtmlPage.
             if (IsFromLocalHtmlPage(e.OriginalSourceFrameInfo?.Source))
             {
                 e.Handled = true;
-                bool web = Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri target)
-                    && (target.Scheme == Uri.UriSchemeHttps || target.Scheme == Uri.UriSchemeHttp)
-                    && !target.Host.StartsWith("kitvei", StringComparison.OrdinalIgnoreCase)
-                    && !target.Host.Equals("kiwix-app", StringComparison.OrdinalIgnoreCase);
-                if (web) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = target.AbsoluteUri, UseShellExecute = true });
-                PdfOpenLog.Log("html", "page popup " + (web ? "-> system browser " : "dropped ") + e.Uri);
+                bool web = OpenWebLinkLikeWebsitesPane(e.Uri, e.OriginalSourceFrameInfo?.Name);
+                PdfOpenLog.Log("html", "page popup " + (web ? "-> app tab / system browser " : "dropped ") + e.Uri);
                 return;
             }
             var features = e.WindowFeatures;
@@ -100,14 +115,16 @@ namespace KitveiHakodeshLib
             if (!features.HasSize && _webSites != null && _webSites.IsWebsiteAddress(e.OriginalSourceFrameInfo?.Source))
             {
                 e.Handled = true;
-                if (_webSites.IsWebsiteAddress(e.Uri))
-                    _bridge?.PushEvent(new { @event = "siteOpenInNewTab", url = e.Uri, frame = e.OriginalSourceFrameInfo?.Name ?? "" });
-                else if (Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri external) &&
-                         (external.Scheme == Uri.UriSchemeHttp || external.Scheme == Uri.UriSchemeHttps))
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = external.AbsoluteUri, UseShellExecute = true });
+                OpenWebLinkLikeWebsitesPane(e.Uri, e.OriginalSourceFrameInfo?.Name);
                 return;
             }
-            // Only sized popups are ours; plain _blank links keep WebView2's default.
+            // A plain new-window web link anywhere else in the app (a book's link): the same, never a bare browser window.
+            if (!features.HasSize && OpenWebLinkLikeWebsitesPane(e.Uri, e.OriginalSourceFrameInfo?.Name))
+            {
+                e.Handled = true;
+                return;
+            }
+            // Only sized popups are ours; other plain _blank links keep WebView2's default.
             if (!features.HasSize) return;
 
             var deferral = e.GetDeferral();

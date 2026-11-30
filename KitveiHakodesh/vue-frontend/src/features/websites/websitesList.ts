@@ -20,13 +20,18 @@ export interface Website {
 }
 
 const websites = shallowRef<Website[]>([])
+/** websites.json "allowedDomains": more sites links may open inside the app (no tiles). */
+let allowedDomains: string[] = []
 let loading: Promise<Website[]> | null = null
 
 /** The list, loaded once. Reactive: callers render `websitesRef.value` and it fills in. */
 export function loadWebsites(): Promise<Website[]> {
   loading ??= fetch(`${import.meta.env.BASE_URL}websites.json`)
     .then((r) => (r.ok ? r.json() : { sites: [] }))
-    .then((data: { sites?: Website[] }) => (websites.value = [...(data.sites ?? []), ...installedLocalSites()]))
+    .then((data: { sites?: Website[]; allowedDomains?: string[] }) => {
+      allowedDomains = (data.allowedDomains ?? []).map((d) => d.toLowerCase())
+      return (websites.value = [...(data.sites ?? []), ...installedLocalSites()])
+    })
     .catch(() => (websites.value = installedLocalSites()))
   return loading
 }
@@ -69,7 +74,11 @@ export function websiteForUrl(url: string, list: Website[] = websites.value): We
   }
   const matches = list.filter((site) => site.domains.some((d) => host === d || host.endsWith(`.${d}`)))
   // Two entries can share a domain (otzar.org and tablet.otzar.org): the one whose own address is this host names it.
-  return matches.find((site) => new URL(site.url).hostname.toLowerCase() === host) ?? matches[0]
+  const listed = matches.find((site) => new URL(site.url).hostname.toLowerCase() === host) ?? matches[0]
+  if (listed || list !== websites.value) return listed
+  // An allowed (untiled) site: named by its address.
+  const domain = allowedDomains.find((d) => host === d || host.endsWith(`.${d}`))
+  return domain ? { id: `allowed:${domain}`, name: host.replace(/^www\./, ''), url: `https://${host}/`, domains: [domain] } : undefined
 }
 
 /** Turns typed text into an address when it looks like one ("otzar.org/x" → "https://otzar.org/x"). */
