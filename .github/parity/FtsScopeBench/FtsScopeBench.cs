@@ -39,6 +39,7 @@ static class FtsScopeBench
 #if SCOPED
         Bench(engine, db, label);
         Refine(engine, db, label);
+        FtsRangeBench.Run(db, dir, label);
 #endif
         return 0;
     }

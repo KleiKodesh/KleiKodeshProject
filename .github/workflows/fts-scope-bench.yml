@@ -8,7 +8,7 @@ name: FTS scope bench
 on:
   # A push to this branch runs it with the defaults (dispatch needs the file on the default branch).
   push:
-    branches: [fts-scope-bench]
+    branches: [fts-scope-bench, fts-range-bench]
   workflow_dispatch:
     inputs:
       base_ref:
@@ -28,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [base, compare]
+        # fts-range-bench: only the compare side (its index has the scope tokens and the ranges)
+        side: ${{ github.ref_name == 'fts-range-bench' && fromJSON('["compare"]') || fromJSON('["base", "compare"]') }}
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +57,7 @@ jobs:
           dotnet build -c Release .github/parity/FtsScopeBench -o rig -v q -p:Scoped=$scoped \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
           rig/FtsScopeBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/index' '${{ matrix.side }}' | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH|REFINE)' bench.txt
+          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH|REFINE|RANGES)' bench.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "fts-scope-bench-${{ matrix.side }}", path: bench.txt }
