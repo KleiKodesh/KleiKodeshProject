@@ -35,7 +35,7 @@ export function useAppNavigation() {
     'היברו-בוקס': '/hebrewbooks',
     'אתרים ותוספים': '/websites',
     'חיפוש קבצים': '/file-search',
-    'חיפוש תוכן בקבצים אישיים במחשב': '/user-space-search',
+    'חיפוש תוכן בקבצים אישיים': '/user-space-search',
     'אזור אישי': '/user-space',
   }
 
