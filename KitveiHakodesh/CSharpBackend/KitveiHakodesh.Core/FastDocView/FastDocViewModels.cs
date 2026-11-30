@@ -151,6 +151,21 @@ public sealed class FastDocViewBookmarkResult
     public int? BlockIndex { get; set; }
 }
 
+/// <summary>A Torat Emet cross-book link: the book it is in and the book name it names (ToratEmetLinkTargets).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class ToratEmetLinkTargetArgs
+{
+    public string FromPath { get; set; } = "";
+    public string BookName { get; set; } = "";
+}
+
+/// <summary>The file of the linked book, or null when the library has no book of that name.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class ToratEmetLinkTargetResult
+{
+    public string? Path { get; set; }
+}
+
 /// <summary>A run of blocks laid out at one page text width (a Word section): from
 /// <see cref="FirstBlockIndex"/> to the next section's first block. Twips = 1/1440 inch.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
