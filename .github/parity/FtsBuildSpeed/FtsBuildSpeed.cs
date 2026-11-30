@@ -1,7 +1,9 @@
 // CI-only: times the FTS5 full-text index build (FtsLib Fts5Index) with each speed-up idea on/off,
 // all in one process on one machine, over the first N lines of the real corpus in the app's order
-// (Core's SeforimDbFtsCorpus.ReadDocumentsInResultOrder). Prints one result table.
-// Usage: FtsBuildSpeed <seforim.db> <workDir> <lines>
+// (Core's SeforimDbFtsCorpus.ReadDocumentsInResultOrder). Per variant: phase times, peak RAM, the
+// CPU cores the build used on average, and how much a normal-priority task running beside it
+// (a stand-in for the app's UI, in its own process) slowed down. Prints one result table.
+// Usage: FtsBuildSpeed <seforim.db> <workDir> <lines>      |  FtsBuildSpeed probe  (internal)
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -13,8 +15,12 @@ using Microsoft.Data.Sqlite;
 
 static class FtsBuildSpeed
 {
-    sealed record Variant(string Name, bool Background, int TokenizeWorkers, bool BatchDictionaries,
-                          int HashSize, bool Vacuum, bool Load);
+    /// <param name="Workers">0 = read, tokenize and insert on one thread; n = a reader thread and
+    /// n tokenizer threads feed the inserter.</param>
+    /// <param name="DictionaryInterval">Lines between build-time term dictionaries after the first
+    /// 100,000 (which get one per commit); 0 = none at all.</param>
+    sealed record Variant(string Name, bool Background, int Workers, long DictionaryInterval,
+                          int HashSize, bool Vacuum, int CommitEvery, bool SyncOff);
 
     static string _db, _work;
     static long _lines;
@@ -22,50 +28,82 @@ static class FtsBuildSpeed
 
     static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "probe") return Probe();
         Console.OutputEncoding = Encoding.UTF8;
         _db = args[0]; _work = args[1]; _lines = long.Parse(args[2]);
         Directory.CreateDirectory(_work);
         Console.WriteLine($"cores={Environment.ProcessorCount} lines={_lines:N0}");
 
-        // Item 7: what reading alone costs, and reading + tokenizing (one thread).
         Time("read only (app corpus, app order)", () => { foreach (var _ in Read()) { } });
         Time("read + tokenize (1 thread)", () =>
         {
             var tok = new Tokenizer(); long n = 0;
             foreach (var (_, text) in Read()) n += tok.Extract(text).Count;
         });
+        double idleProbe = MeasureProbe(() => Thread.Sleep(15_000));
+        Console.WriteLine($"probe idle: {idleProbe:F0} units/s");
 
-        const int H16 = 16 << 20;
+        const int H64 = 64 << 20, C500 = 500_000, C2M = 2_000_000;
         var variants = new[]
         {
-            new Variant("A  today (baseline)",               true,  0, true,  H16,       true,  false),
-            new Variant("B  normal priority",                false, 0, true,  H16,       true,  false),
-            new Variant("C  parallel tokenize (3 workers)",  true,  3, true,  H16,       true,  false),
-            new Variant("D  no mid-build term lists",        true,  0, false, H16,       true,  false),
-            new Variant("E  hashsize 64 MB",                 true,  0, true,  64 << 20,  true,  false),
-            new Variant("F  hashsize 128 MB",                true,  0, true,  128 << 20, true,  false),
-            new Variant("G  skip VACUUM",                    true,  0, true,  H16,       false, false),
-            new Variant("A' today, CPU busy",                true,  0, true,  H16,       true,  true),
-            new Variant("B' normal priority, CPU busy",      false, 0, true,  H16,       true,  true),
-            new Variant("H  all combined",                   false, 3, false, 128 << 20, false, false),
-            new Variant("A2 today again (noise check)",      true,  0, true,  H16,       true,  false),
+            new Variant("A  branch now (normal prio, term lists /2M, 64MB)", false, 0, 2_000_000, H64, true, C500, false),
+            new Variant("B  + overlap: reader + 1 tokenizer thread",        false, 1, 2_000_000, H64, true, C500, false),
+            new Variant("C  + overlap: reader + 2 tokenizer threads",       false, 2, 2_000_000, H64, true, C500, false),
+            new Variant("D  + no disk sync during build",                   false, 0, 2_000_000, H64, true, C500, true),
+            new Variant("E  + commit every 2M lines",                       false, 0, 2_000_000, H64, true, C2M,  false),
+            new Variant("F  + no mid-build term lists",                     false, 0, 0,         H64, true, C500, false),
+            new Variant("G1 all: overlap 1 + no sync + 2M + no lists",      false, 1, 0,         H64, true, C2M,  true),
+            new Variant("G2 all: overlap 2 + no sync + 2M + no lists",      false, 2, 0,         H64, true, C2M,  true),
+            new Variant("O  old master (background prio, lists/commit)",    true,  0, 1,         16 << 20, true, C500, false),
+            new Variant("A2 branch now again (noise check)",                false, 0, 2_000_000, H64, true, C500, false),
         };
         Console.WriteLine();
-        Console.WriteLine("variant | lines s | optimize s | vacuum s | dictionary s | TOTAL s | vs A | index MB | peak RAM MB");
+        const string header = "variant | lines s | optimize s | vacuum s | dictionary s | TOTAL s | vs A | index MB | peak RAM MB | avg cores used | UI task slowdown";
+        Console.WriteLine(header);
         double baseline = 0;
         foreach (var v in variants)
         {
-            var r = RunVariant(v);
+            Result r = null;
+            double probe = MeasureProbe(() => r = RunVariant(v));
             if (baseline == 0) baseline = r.Total;
             string row = $"{v.Name} | {r.Lines:F1} | {r.Optimize:F1} | {r.Vacuum:F1} | {r.Dictionary:F1} | {r.Total:F1} | " +
-                         $"{(r.Total - baseline) / baseline * 100:+0;-0}% | {r.SizeMb:F0} | {r.PeakMb:F0}";
+                         $"{(r.Total - baseline) / baseline * 100:+0;-0}% | {r.SizeMb:F0} | {r.PeakMb:F0} | {r.Cores:F2} of {Environment.ProcessorCount} | " +
+                         $"{(1 - probe / idleProbe) * 100:F0}%";
             Rows.Add(row);
             Console.WriteLine(row);
         }
         Console.WriteLine();
         Console.WriteLine("RESULTS");
-        foreach (var row in Rows) Console.WriteLine(row);
+        foreach (var row in Rows) Console.WriteLine(row.StartsWith("variant") ? row : row);
+        Console.WriteLine(header);
         return 0;
+    }
+
+    // ── The UI stand-in: a separate process doing fixed work units on one normal-priority thread,
+    // printing units/second. Its rate during a build vs idle = how much the build slows the app.
+    static int Probe()
+    {
+        var sw = Stopwatch.StartNew(); long units = 0; double x = 1;
+        while (true)
+        {
+            for (int i = 0; i < 200_000; i++) x = Math.Sqrt(x + i);
+            units++;
+            if (sw.ElapsedMilliseconds >= 1000) { Console.WriteLine(units / sw.Elapsed.TotalSeconds + (x < 0 ? 1 : 0)); Console.Out.Flush(); units = 0; sw.Restart(); }
+        }
+    }
+
+    static double MeasureProbe(Action during)
+    {
+        var psi = new ProcessStartInfo(Environment.ProcessPath, "probe") { RedirectStandardOutput = true, UseShellExecute = false };
+        using var p = Process.Start(psi);
+        var rates = new ConcurrentQueue<double>();
+        p.OutputDataReceived += (_, e) => { if (double.TryParse(e.Data, out double d)) rates.Enqueue(d); };
+        p.BeginOutputReadLine();
+        Thread.Sleep(1500);
+        while (rates.TryDequeue(out _)) { }   // warm-up seconds out
+        during();
+        p.Kill(); p.WaitForExit();
+        return rates.IsEmpty ? 0 : rates.Average();
     }
 
     static IEnumerable<(long Id, string Text)> Read()
@@ -86,7 +124,8 @@ static class FtsBuildSpeed
         Rows.Add(row); Console.WriteLine(row);
     }
 
-    sealed record Result(double Lines, double Optimize, double Vacuum, double Dictionary, double Total, double SizeMb, double PeakMb);
+    sealed record Result(double Lines, double Optimize, double Vacuum, double Dictionary, double Total,
+                         double SizeMb, double PeakMb, double Cores);
 
     static Result RunVariant(Variant v)
     {
@@ -96,20 +135,15 @@ static class FtsBuildSpeed
         Directory.CreateDirectory(dir);
         GC.Collect(); GC.WaitForPendingFinalizers();
 
-        using var loadStop = new CancellationTokenSource();
-        var load = v.Load ? Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Thread(() =>
-        { double x = 0; while (!loadStop.IsCancellationRequested) x += Math.Sqrt(x + 1); }) { IsBackground = true }).ToList() : new List<Thread>();
-        load.ForEach(t => t.Start());
-
         long peak = 0;
         using var sampler = new Timer(_ => { using var p = Process.GetCurrentProcess(); peak = Math.Max(peak, p.WorkingSet64); }, null, 0, 250);
+        TimeSpan cpu0 = Process.GetCurrentProcess().TotalProcessorTime;
 
         var total = Stopwatch.StartNew();
         var sw = Stopwatch.StartNew();
         using (BackgroundPriorityScope.EnterIf(v.Background)) BuildLines(v, dir);
         double lines = sw.Elapsed.TotalSeconds;
 
-        // Final phase: like Fts5SeforimIndex, it runs out of background mode.
         using var conn = Fts5Index.Open(Fts5Index.LinesDb(dir), SqliteOpenMode.ReadWrite);
         Exec(conn, "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;");
         Exec(conn, "INSERT INTO line_fts(line_fts, rank) VALUES('automerge', 4);INSERT INTO line_fts(line_fts, rank) VALUES('crisismerge', 16);INSERT INTO line_fts(line_fts, rank) VALUES('hashsize', 1048576);");
@@ -121,17 +155,18 @@ static class FtsBuildSpeed
         conn.Close(); SqliteConnection.ClearAllPools();
         sw.Restart(); Fts5Index.BuildDictionary(dir); double dictionary = sw.Elapsed.TotalSeconds;
         double all = total.Elapsed.TotalSeconds;
+        double cores = (Process.GetCurrentProcess().TotalProcessorTime - cpu0).TotalSeconds / all;
 
-        loadStop.Cancel(); load.ForEach(t => t.Join());
         double size = new DirectoryInfo(dir).GetFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) / 1048576.0;
-        return new Result(lines, optimize, vacuum, dictionary, all, size, peak / 1048576.0);
+        return new Result(lines, optimize, vacuum, dictionary, all, size, peak / 1048576.0, cores);
     }
 
     // A copy of Fts5Index.BuildLines (fresh build, no resume) with the ideas as switches.
     static void BuildLines(Variant v, string dir)
     {
         using var conn = Fts5Index.Open(Fts5Index.LinesDb(dir), SqliteOpenMode.ReadWriteCreate);
-        Exec(conn, "PRAGMA page_size=65536; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;");
+        Exec(conn, "PRAGMA page_size=65536; PRAGMA journal_mode=WAL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;");
+        Exec(conn, v.SyncOff ? "PRAGMA synchronous=OFF;" : "PRAGMA synchronous=NORMAL;");
         Exec(conn, "CREATE VIRTUAL TABLE line_fts USING fts5(terms, content='', detail=none, columnsize=0, tokenize='ascii')");
         Exec(conn, "CREATE TABLE line_position(position INTEGER PRIMARY KEY, line_id INTEGER NOT NULL)");
         Exec(conn, "INSERT INTO line_fts(line_fts, rank) VALUES('automerge', 0);INSERT INTO line_fts(line_fts, rank) VALUES('crisismerge', 1000);" +
@@ -152,91 +187,126 @@ static class FtsBuildSpeed
                     Fts5TermDictionaries.AddBatch(dir, counts, covered);
         }, TaskCreationOptions.LongRunning);
 
+        bool counting = v.DictionaryInterval > 0;
         var batchCounts = new Dictionary<string, int>(1 << 16, StringComparer.Ordinal);
-        long done = 0, inBatch = 0;
+        long done = 0, inBatch = 0, dictCovered = 0;
         var tx = conn.BeginTransaction();
-        void Add(long id, string terms, IEnumerable<KeyValuePair<string, int>> counts)
+        void Commit()
         {
-            if (v.BatchDictionaries)
-                foreach (var (t, c) in counts) { batchCounts.TryGetValue(t, out int n); batchCounts[t] = n + c; }
+            tx.Commit(); tx.Dispose(); inBatch = 0;
+            bool early = done < 100_000;
+            if (counting && (early || done - dictCovered >= v.DictionaryInterval))
+            {
+                dictQueue.Add((batchCounts, done)); dictCovered = done;
+                batchCounts = new(1 << 16, StringComparer.Ordinal);
+            }
+            tx = conn.BeginTransaction();
+        }
+        void Insert(long id, string terms)
+        {
             done++;
             pP.Value = done; pT.Value = terms; insert.Transaction = tx; insert.ExecuteNonQuery();
             qP.Value = done; qId.Value = id; insertPos.Transaction = tx; insertPos.ExecuteNonQuery();
-            if (++inBatch >= (done < 100_000 ? 20_000 : 500_000))
-            {
-                tx.Commit(); tx.Dispose(); inBatch = 0;
-                if (v.BatchDictionaries) { dictQueue.Add((batchCounts, done)); batchCounts = new(1 << 16, StringComparer.Ordinal); }
-                tx = conn.BeginTransaction();
-            }
+            if (++inBatch >= (done < 100_000 ? 20_000 : v.CommitEvery)) Commit();
         }
+        void Count(Dictionary<string, int> into, string term) { into.TryGetValue(term, out int n); into[term] = n + 1; }
 
-        if (v.TokenizeWorkers == 0)
+        if (v.Workers == 0)
         {
             var tok = new Tokenizer(); var sb = new StringBuilder(4096);
-            var one = new List<KeyValuePair<string, int>>();
             foreach (var (id, text) in Read())
             {
-                sb.Clear(); one.Clear();
+                sb.Clear();
                 foreach (string term in tok.Extract(text))
                 {
                     if (sb.Length > 0) sb.Append(' ');
-                    sb.Append(term); one.Add(new(term, 1));
+                    sb.Append(term);
+                    if (counting) Count(batchCounts, term);
                 }
-                Add(id, sb.ToString(), one);
+                Insert(id, sb.ToString());
             }
         }
         else
         {
-            // Reader thread cuts chunks; tokenizing runs on pool threads; the inserter takes the
-            // chunks back in order. Bounded, so memory stays flat.
-            var chunks = new BlockingCollection<Task<(long[] Ids, string[] Terms, Dictionary<string, int> Counts)>>(v.TokenizeWorkers * 2);
-            var tokenizers = new ThreadLocal<Tokenizer>(() => new Tokenizer());
+            // Reader thread cuts 2,000-line chunks; n tokenizer threads; the inserter takes them back
+            // in order. Bounded queues, so memory stays flat.
+            const int ChunkLines = 2000;
+            var raw = new BlockingCollection<(int Seq, long[] Ids, string[] Texts)>(v.Workers * 2);
+            var ready = new BlockingCollection<Task<(long[] Ids, string[] Terms, Dictionary<string, int> Counts)>>(v.Workers * 2 + 2);
+            var limited = new LimitedScheduler(v.Workers, v.Background);
             var reader = Task.Factory.StartNew(() =>
             {
                 using (BackgroundPriorityScope.EnterIf(v.Background))
                 {
-                    var ids = new List<long>(2000); var texts = new List<string>(2000);
-                    void Flush()
+                    var ids = new List<long>(ChunkLines); var texts = new List<string>(ChunkLines);
+                    foreach (var (id, text) in Read())
                     {
-                        var i = ids.ToArray(); var t = texts.ToArray(); ids.Clear(); texts.Clear();
-                        chunks.Add(Task.Run(() =>
-                        {
-                            using (BackgroundPriorityScope.EnterIf(v.Background))
-                            {
-                                var tok = tokenizers.Value; var sb = new StringBuilder(4096);
-                                var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-                                var outTerms = new string[t.Length];
-                                for (int k = 0; k < t.Length; k++)
-                                {
-                                    sb.Clear();
-                                    foreach (string term in tok.Extract(t[k]))
-                                    {
-                                        if (sb.Length > 0) sb.Append(' ');
-                                        sb.Append(term);
-                                        if (v.BatchDictionaries) { counts.TryGetValue(term, out int n); counts[term] = n + 1; }
-                                    }
-                                    outTerms[k] = sb.ToString();
-                                }
-                                return (i, outTerms, counts);
-                            }
-                        }));
+                        ids.Add(id); texts.Add(text);
+                        if (ids.Count == ChunkLines) { Hand(ids.ToArray(), texts.ToArray()); ids.Clear(); texts.Clear(); }
                     }
-                    foreach (var (id, text) in Read()) { ids.Add(id); texts.Add(text); if (ids.Count == 2000) Flush(); }
-                    if (ids.Count > 0) Flush();
-                    chunks.CompleteAdding();
+                    if (ids.Count > 0) Hand(ids.ToArray(), texts.ToArray());
+                    ready.CompleteAdding();
                 }
             }, TaskCreationOptions.LongRunning);
-            foreach (var task in chunks.GetConsumingEnumerable())
+            // Each chunk becomes a task on a limited scheduler (v.Workers threads); the ready queue
+            // keeps their ORDER, so the inserter just awaits them one by one.
+            void Hand(long[] ids, string[] texts) =>
+                ready.Add(Task.Factory.StartNew(() =>
+                {
+                    var tok = Tok.Value; var sb = new StringBuilder(4096);
+                    var counts = counting ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
+                    var terms = new string[texts.Length];
+                    for (int k = 0; k < texts.Length; k++)
+                    {
+                        sb.Clear();
+                        foreach (string term in tok.Extract(texts[k]))
+                        {
+                            if (sb.Length > 0) sb.Append(' ');
+                            sb.Append(term);
+                            if (counting) Count(counts, term);
+                        }
+                        terms[k] = sb.ToString();
+                    }
+                    return (ids, terms, counts);
+                }, CancellationToken.None, TaskCreationOptions.None, limited));
+            foreach (var task in ready.GetConsumingEnumerable())
             {
                 var (ids, terms, counts) = task.Result;
-                for (int k = 0; k < ids.Length; k++)
-                    Add(ids[k], terms[k], k == 0 ? counts : Array.Empty<KeyValuePair<string, int>>());
+                if (counting) foreach (var (t, c) in counts) { batchCounts.TryGetValue(t, out int n); batchCounts[t] = n + c; }
+                for (int k = 0; k < ids.Length; k++) Insert(ids[k], terms[k]);
             }
             reader.Wait();
+            limited.Dispose();
         }
         tx.Commit(); tx.Dispose();
-        if (v.BatchDictionaries && batchCounts.Count > 0) dictQueue.Add((batchCounts, done));
+        if (counting && batchCounts.Count > 0) dictQueue.Add((batchCounts, done));
         dictQueue.CompleteAdding(); dictWorker.Wait();
+        if (v.SyncOff) Exec(conn, "PRAGMA synchronous=NORMAL; PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
+    static readonly ThreadLocal<Tokenizer> Tok = new(() => new Tokenizer());
+
+    /// <summary>Runs tasks on exactly n dedicated threads.</summary>
+    sealed class LimitedScheduler : TaskScheduler, IDisposable
+    {
+        readonly BlockingCollection<Task> _queue = new();
+        readonly List<Thread> _threads = new();
+        public LimitedScheduler(int n, bool background)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                var t = new Thread(() =>
+                {
+                    using (BackgroundPriorityScope.EnterIf(background))
+                        foreach (var task in _queue.GetConsumingEnumerable()) TryExecuteTask(task);
+                }) { IsBackground = true };
+                t.Start(); _threads.Add(t);
+            }
+        }
+        protected override void QueueTask(Task task) => _queue.Add(task);
+        protected override bool TryExecuteTaskInline(Task task, bool previouslyQueued) => false;
+        protected override IEnumerable<Task> GetScheduledTasks() => _queue.ToArray();
+        public void Dispose() { _queue.CompleteAdding(); _threads.ForEach(t => t.Join()); }
     }
 
     static void Exec(SqliteConnection c, string sql)
