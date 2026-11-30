@@ -6,15 +6,14 @@ import {
   IconDocument20Regular,
   IconPuzzlePiece20Regular,
   IconHome20Regular,
+  IconSearchSparkle20Filled,
+  IconSearchSparkle24Filled,
   IconLibrary20Filled,
-  IconBookOpen20Filled,
   IconBookLetter20Filled,
   IconCalendarRtl20Filled,
   IconRuler20Filled,
   IconApps20Filled,
   IconFolder20Filled,
-  IconSearch20Filled,
-  IconSearch24Filled,
   IconGlobe20Filled,
   IconGlobe24Filled,
   IconDocumentPdf24Regular,
@@ -24,22 +23,24 @@ import {
   IconPuzzlePiece24Regular,
   IconHome24Regular,
   IconLibrary24Filled,
-  IconBookOpen24Filled,
   IconBookLetter24Filled,
   IconCalendarRtl24Filled,
   IconRuler24Filled,
   IconApps24Filled,
   IconFolder24Filled,
   IconDocumentSearch20Regular,
+  IconFolderSearch20Filled,
+  IconFolderSearch24Filled,
   IconDocumentSearch24Regular,
   IconFolderPerson20Filled,
   IconFolderPerson24Filled,
 } from '@iconify-prerendered/vue-fluent'
-import { IconSearchSparkle24, IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
+import { IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
 import IconBookRtl20 from '@/components/IconBookRtl20.vue'
 import IconBookRtl24 from '@/components/IconBookRtl24.vue'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
 import IconWordDocument24 from '@/components/IconWordDocument24.vue'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 
 /**
  * The one document-icon mapping — favicon-style glyph + brand color per kind of
@@ -97,25 +98,23 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // Destination routes. These mirror the home page's navigation cards
   // (useHomeNavCards) glyph-for-glyph and colour-for-colour, so a tab for one of them
   // is recognisably the same thing as its card.
+  // Sidebar colours: two fixed anchors - library's rust (first) and the classic folder yellow
+  // (open file). Search is deep gold, HebrewBooks its site's orange; after the folder: orange,
+  // teal, blue, violet. Saturation sits between vivid and muted, so the rail blends in.
   library:  { key: 'library',  color: '#B5451B', icon20: IconLibrary20Filled,       icon24: IconLibrary24Filled },
-  hbooks:   { key: 'hbooks',   color: '#D94F1E', icon20: IconBookOpen20Filled,      icon24: IconBookOpen24Filled },
+  hbooks:   { key: 'hbooks',   color: '#F05A14', icon20: IconHebrewBooks,           icon24: IconHebrewBooks },
   dict:     { key: 'dict',     color: '#7b5ea7', icon20: IconBookLetter20Filled,    icon24: IconBookLetter24Filled },
   calendar: { key: 'calendar', color: '#2e7d32', icon20: IconCalendarRtl20Filled,   icon24: IconCalendarRtl24Filled },
   ruler:    { key: 'ruler',    color: '#8b6914', icon20: IconRuler20Filled,         icon24: IconRuler24Filled },
   apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconApps20Filled,          icon24: IconApps24Filled },
-  // Exactly what the tile uses. The CSS var resolves in the page; the rasterizer
-  // resolves it against the live document before baking it into a PNG.
-  folder:   { key: 'folder',   color: 'var(--status-warning)', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
-  userSpace: { key: 'userSpace', color: '#2b8a7e', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
-  // Outline glyph (Regular) in its own blue so it reads apart from the filled icons beside it.
-  userSpaceSearch: { key: 'userSpaceSearch', color: '#2b88d8', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
-  // Self-contained multi-colour icons: they carry their own fills (gradients for
-  // the sparkle), so they are used exactly as the
-  // tiles use them and take no colour of their own.
-  search:   { key: 'search',   color: '',        icon20: IconSearchSparkle24,       icon24: IconSearchSparkle24 },
-  fileSearch: { key: 'fileSearch', color: '#FF7700', icon20: IconSearch20Filled, icon24: IconSearch24Filled },
+  folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
+  userSpace: { key: 'userSpace', color: '#2E91A2', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
+  userSpaceSearch: { key: 'userSpaceSearch', color: '#4572C2', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
+  search:   { key: 'search',   color: '#D99A1A', icon20: IconSearchSparkle20Filled, icon24: IconSearchSparkle24Filled },
+  fileSearch: { key: 'fileSearch', color: '#D97B32', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).
-  globe:    { key: 'globe',    color: '#e0609a', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
+  globe:    { key: 'globe',    color: '#7A5CBA', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
+  // Self-contained multi-colour icon: carries its own fills, takes no colour of its own.
   settings: { key: 'settings', color: '',        icon20: IconSettings24,            icon24: IconSettings24 },
   // Home has no tile of its own — it IS the tile grid — so it keeps a plain
   // theme-coloured glyph.
