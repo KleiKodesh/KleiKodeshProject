@@ -29,6 +29,7 @@ static class FtsBuildSpeed
     static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "probe") return Probe();
+        if (args.Length > 0 && args[0] == "real") return Real(args[1], args[2], long.Parse(args[3]), args[4] == "1", args[5]);
         Console.OutputEncoding = Encoding.UTF8;
         _db = args[0]; _work = args[1]; _lines = long.Parse(args[2]);
         Directory.CreateDirectory(_work);
@@ -76,6 +77,53 @@ static class FtsBuildSpeed
         Console.WriteLine("RESULTS");
         foreach (var row in Rows) Console.WriteLine(row.StartsWith("variant") ? row : row);
         Console.WriteLine(header);
+        return 0;
+    }
+
+    // ── "real": the checked-out commit's OWN build code (Fts5SeforimIndex.BuildIndex, as the app
+    // calls it) over the first N lines, timed with RAM / CPU / UI slowdown, plus a fingerprint of
+    // the finished index (every term and its line count) so two commits can be compared.
+    static int Real(string db, string dir, long lines, bool background, string label)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        _db = db; _lines = lines;
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        double idle = MeasureProbe(() => Thread.Sleep(10_000));
+        long peak = 0;
+        using var sampler = new Timer(_ => { using var p = Process.GetCurrentProcess(); peak = Math.Max(peak, p.WorkingSet64); }, null, 0, 250);
+        TimeSpan cpu0 = Process.GetCurrentProcess().TotalProcessorTime;
+        var sw = Stopwatch.StartNew();
+        double busy = MeasureProbe(() =>
+        {
+            var index = new Fts5SeforimIndex(dir, () => new SeforimDbFtsCorpus(db));
+            index.BuildIndex(limit: (int)lines, backgroundPriority: background);
+        });
+        double secs = sw.Elapsed.TotalSeconds;
+        double cores = (Process.GetCurrentProcess().TotalProcessorTime - cpu0).TotalSeconds / secs;
+        SqliteConnection.ClearAllPools();
+
+        string fingerprint; long termCount;
+        using (var c = Fts5Index.Open(Path.Combine(dir, "terms.db"), SqliteOpenMode.ReadOnly))
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT term, count FROM term_index ORDER BY term";
+            using var r = cmd.ExecuteReader();
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            termCount = 0;
+            while (r.Read()) { sha.AppendData(Encoding.UTF8.GetBytes(r.GetString(0) + "\t" + r.GetInt64(1) + "\n")); termCount++; }
+            fingerprint = Convert.ToHexString(sha.GetHashAndReset())[..16];
+        }
+        long positions;
+        using (var c = Fts5Index.Open(Fts5Index.LinesDb(dir), SqliteOpenMode.ReadOnly))
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT count(*) || ':' || total(line_id * (position % 7919)) FROM line_position";
+            string s = (string)cmd.ExecuteScalar();
+            positions = long.Parse(s.Split(':')[0]);
+            fingerprint += " positions " + s;
+        }
+        Console.WriteLine($"REAL {label} | total {secs:F1}s | peak RAM {peak / 1048576.0:F0} MB | avg cores {cores:F2} of {Environment.ProcessorCount} | " +
+                          $"UI task slowdown {(1 - busy / idle) * 100:F0}% | terms {termCount:N0} | index {fingerprint}");
         return 0;
     }
 
