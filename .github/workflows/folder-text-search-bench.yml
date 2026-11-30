@@ -25,8 +25,22 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build
         run: dotnet build KitveiHakodesh/CSharpBackend/Benchmarks/FolderTextSearchBench/FolderTextSearchBench.csproj -c Release -nologo
-      - name: Run
+      - name: Run (default workstation GC, all variants)
         shell: pwsh
         run: |
           $runs = '${{ github.event.inputs.runs }}'; if (-not $runs) { $runs = '3' }
           dotnet KitveiHakodesh/CSharpBackend/Benchmarks/FolderTextSearchBench/bin/Release/net10.0/FolderTextSearchBench.dll "$PWD/KitveiHakodesh/FastDocView/test-data" $runs
+      - name: Run (server GC, core variants)
+        shell: pwsh
+        env:
+          DOTNET_gcServer: '1'
+        run: |
+          $runs = '${{ github.event.inputs.runs }}'; if (-not $runs) { $runs = '3' }
+          dotnet KitveiHakodesh/CSharpBackend/Benchmarks/FolderTextSearchBench/bin/Release/net10.0/FolderTextSearchBench.dll "$PWD/KitveiHakodesh/FastDocView/test-data" $runs core
+      - name: Run (workstation GC, non-concurrent, core variants)
+        shell: pwsh
+        env:
+          DOTNET_gcConcurrent: '0'
+        run: |
+          $runs = '${{ github.event.inputs.runs }}'; if (-not $runs) { $runs = '3' }
+          dotnet KitveiHakodesh/CSharpBackend/Benchmarks/FolderTextSearchBench/bin/Release/net10.0/FolderTextSearchBench.dll "$PWD/KitveiHakodesh/FastDocView/test-data" $runs core

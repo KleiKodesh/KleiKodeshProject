@@ -10,6 +10,9 @@ using FastDocView;
 
 string folder = args[0];
 int runs = args.Length > 1 ? int.Parse(args[1]) : 3;
+// "core": only the variants that matter for a garbage-collector comparison (run again under another GC mode).
+bool coreOnly = args.Length > 2 && args[2] == "core";
+Console.WriteLine($"GC: server {System.Runtime.GCSettings.IsServerGC}, latency {System.Runtime.GCSettings.LatencyMode}");
 int cores = Environment.ProcessorCount;
 string cacheDir = Path.Combine(AppContext.BaseDirectory, "index-cache");
 Directory.CreateDirectory(cacheDir);
@@ -81,15 +84,30 @@ bool SearchFile(string path, string query, bool firstOnly)
     return (hits, first);
 }
 
-var variants = new List<(string name, Func<string, bool, (int, long)> run)> { ("sequential", (q, fo) => Sequential(q, fo)) };
-foreach (int w in new[] { 2, 4, cores - 1, cores, cores * 2 }.Where(w => w >= 2).Distinct())
+// Opening only (no search): how much of a file's time is the open, not the search.
+(int hits, long firstHitMs) OpenOnly(int workers)
 {
-    int workers = w;
-    variants.Add(($"threadpool x{workers}", (q, fo) => ThreadPoolRun(q, fo, workers)));
-    variants.Add(($"producer-consumer x{workers}", (q, fo) => ProducerConsumer(q, fo, workers, ThreadPriority.Normal)));
+    Parallel.ForEach(ListFiles(), new ParallelOptions { MaxDegreeOfParallelism = workers }, f =>
+    {
+        try { using IWordWindowedDocument document = WordWindowedDocumentOpener.Open(f, policy); } catch { }
+    });
+    return (0, -1);
 }
-int appWorkers = Math.Max(1, cores - 1);
+
+var variants = new List<(string name, Func<string, bool, (int, long)> run)> { ("sequential", (q, fo) => Sequential(q, fo)) };
+int appWorkers = Math.Max(2, cores * 2);
+if (!coreOnly)
+    foreach (int w in new[] { 2, 4, cores - 1, cores, cores * 2, cores * 4 }.Where(w => w >= 2).Distinct())
+    {
+        int workers = w;
+        variants.Add(($"threadpool x{workers}", (q, fo) => ThreadPoolRun(q, fo, workers)));
+        variants.Add(($"producer-consumer x{workers}", (q, fo) => ProducerConsumer(q, fo, workers, ThreadPriority.Normal)));
+    }
+else
+    variants.Add(($"producer-consumer x{cores}", (q, fo) => ProducerConsumer(q, fo, cores, ThreadPriority.Normal)));
 variants.Add(($"producer-consumer x{appWorkers} below-normal (app)", (q, fo) => ProducerConsumer(q, fo, appWorkers, ThreadPriority.BelowNormal)));
+variants.Add(("open only, sequential", (q, fo) => OpenOnly(1)));
+variants.Add(($"open only x{appWorkers}", (q, fo) => OpenOnly(appWorkers)));
 
 var files = ListFiles();
 Console.WriteLine($"{files.Count} files, {files.Sum(f => new FileInfo(f).Length) / (1 << 20)} MB, {cores} cores, {runs} warm runs per variant");
@@ -103,6 +121,7 @@ foreach ((string q, string qName) in new[] { ("the", "common"), ("qqzzqqxx", "ab
     foreach (bool firstOnly in new[] { true, false })
     {
         if (qName == "absent" && firstOnly) continue;   // no hit: both read the whole file
+        if (coreOnly && !(qName == "common" && firstOnly)) continue;   // the app's case only
         for (int r = 0; r < runs; r++)
             foreach (var (name, run) in variants)
             {
