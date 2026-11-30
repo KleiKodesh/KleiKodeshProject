@@ -159,13 +159,20 @@ function onGoHome() {
 }
 
 // A folder to open at, stamped on the tab by a home folder card. One-shot, like the catalog's catalogCategoryId.
+// The bar and content stay hidden until the walk ends, so the root never flashes first.
+const openingFolder = ref(false)
 watch(
   () => paneNavigation.activeTab.userSpaceFolderPath,
   async (folderPath) => {
     if (folderPath === undefined) return
     paneNavigation.updateActiveTab({ userSpaceFolderPath: undefined })
-    if (!(await openFolderPath(folderPath))) return
+    openingFolder.value = true
     editingSearch.value = false
+    try {
+      if (!(await openFolderPath(folderPath))) openSearch()
+    } finally {
+      openingFolder.value = false
+    }
     focusSearchInput()
   },
   { immediate: true },
@@ -178,7 +185,7 @@ onMounted(() => {
   })
   void load()
   // The field only exists while showSearch is true, so swap it in before focusing.
-  openSearch()
+  if (!openingFolder.value) openSearch()
 })
 
 // ── Opening ──────────────────────────────────────────────────────────────────
@@ -286,7 +293,7 @@ function confirmRemove() {
   <SearchPageLayout class="user-space-page">
     <template #bar>
       <BookCatalogTitleBar
-        :class="{ 'matches-grid': isCardsView }"
+        :class="{ 'matches-grid': isCardsView, 'is-opening': openingFolder }"
         :view="view"
         :path="path"
         :show-search="showSearch"
@@ -329,7 +336,7 @@ function confirmRemove() {
       item-test-id="user-space-root-pill"
     />
     <MessageBanner v-if="notice" class="notice" :message="notice" @dismiss="notice = null" />
-    <div ref="contentRef" class="user-space-content">
+    <div ref="contentRef" class="user-space-content" :class="{ 'is-opening': openingFolder }">
       <LoadingAnimation v-if="!rootsLoaded" />
       <p v-else-if="isEmpty" class="empty">{{ $t('userSpace.empty') }}</p>
       <template v-else>
@@ -412,5 +419,10 @@ function confirmRemove() {
   width: 20px;
   height: 20px;
   padding: 0;
+}
+
+/* A home folder card's walk to its folder: nothing shows until it arrives. */
+.is-opening {
+  visibility: hidden;
 }
 </style>
