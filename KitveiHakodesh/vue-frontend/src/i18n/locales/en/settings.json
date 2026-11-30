@@ -432,11 +432,18 @@
     "reading": "While reading",
     "fullscreen": "In full screen",
     "always": "Always",
-    "idleLabel": "Let the screen sleep after (minutes without scrolling)",
+    "idleLabel": "Let the screen sleep after no activity for",
     "idleHint": "No scroll, key or click for this long and the screen may sleep again",
     "never": "Never",
     "toastOn": "Keep screen on: ON",
-    "toastOff": "Keep screen on: OFF"
+    "toastOff": "Keep screen on: OFF",
+    "readingHint": "While a book, PDF or file is open",
+    "fullscreenHint": "Only when the window is full screen",
+    "alwaysHint": "Whenever the app is open",
+    "minutes": "{n} min",
+    "question": "Force the screen to stay on",
+    "offHint": "Windows decides, as usual",
+    "note": "The screen won't dim or lock while the app is in use. It returns to normal when you minimize or close the app."
   },
   "about": {
     "section": "About credits and licenses",
