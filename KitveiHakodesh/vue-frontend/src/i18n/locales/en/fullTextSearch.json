@@ -9,6 +9,7 @@
     "placeholderFilterHint": "Add {'@'} to filter by book or category",
     "filterCount": "Filter: {n} books",
     "filterResults": "Filter results",
+    "filterBooks": "Filter books",
     "searchOptions": "Search options",
     "cancelSearch": "Cancel search",
     "folderSearch": "Choose a folder and search its files",

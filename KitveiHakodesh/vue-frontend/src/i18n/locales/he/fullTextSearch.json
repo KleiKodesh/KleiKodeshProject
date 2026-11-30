@@ -9,6 +9,7 @@
     "placeholderFilterHint": "הוסף {'@'} לסינון לפי ספר או קטגוריה",
     "filterCount": "סינון: {n} ספרים",
     "filterResults": "סינון תוצאות",
+    "filterBooks": "סינון ספרים",
     "searchOptions": "אפשרויות חיפוש",
     "cancelSearch": "ביטול חיפוש",
     "folderSearch": "בחירת תיקייה וחיפוש בקבצים שבה",

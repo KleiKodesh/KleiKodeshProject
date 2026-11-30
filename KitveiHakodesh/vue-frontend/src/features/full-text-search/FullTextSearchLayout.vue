@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useElementBounding } from '@vueuse/core'
 import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 import PageCard from '@/components/PageCard.vue'
@@ -21,13 +21,15 @@ const props = defineProps<{
   isFilterOpen: boolean
   /** Unique per page instance - names the card's slot the bar is teleported into. */
   instanceKey: string
+  /** The card's own filter button: in the card the filter dropdown hangs from it. */
+  cardFilterAnchor?: HTMLElement | null
 }>()
 
 const cardBarSlotId = `fts-card-bar-${props.instanceKey.replace(/[^\w-]/g, '_')}`
 
 // The options and filter dropdowns fill the whole height under the bar, i.e. the results area's.
 const resultsAreaRef = ref<HTMLElement | null>(null)
-const { height: resultsAreaHeight, bottom: resultsAreaBottom, update: updateResultsArea } = useElementBounding(resultsAreaRef)
+const { height: resultsAreaHeight, bottom: resultsAreaBottom, top: resultsAreaTop, left: resultsAreaLeft, width: resultsAreaWidth, update: updateResultsArea } = useElementBounding(resultsAreaRef)
 // VueUse's own observer is the page window's; this one is the app window's (useHostResizeObserver)
 useHostBoundingUpdates(resultsAreaRef, updateResultsArea)
 
@@ -40,6 +42,28 @@ const CARD_BAR_SLOT_PADDING = 4
 const FILTER_BOTTOM_GAP = 8
 const cardFilterHeight = computed(() =>
   Math.max(0, resultsAreaBottom.value - (cardBarSlotBottom.value - CARD_BAR_SLOT_PADDING) - FILTER_BOTTOM_GAP))
+
+// With a card filter button, the dropdown hangs from it instead: its left edge at the
+// button's, its top at the button's bottom (offsets in the results area, its containing block).
+const anchorRef = computed(() => props.cardFilterAnchor ?? null)
+const anchor = useElementBounding(anchorRef)
+useHostBoundingUpdates(anchorRef, anchor.update)
+// Measured afresh on every open: the card was hidden (v-show) when the bounds were first
+// read, and a button that never resizes would keep those stale zeros.
+watch(() => [props.isFilterOpen, props.showOptionsCard, props.cardFilterAnchor], () => {
+  anchor.update()
+  updateResultsArea()
+}, { flush: 'post' })
+const cardFilterStyle = computed(() => {
+  if (!props.isFilterOpen || !props.showOptionsCard) return undefined
+  if (!props.cardFilterAnchor) return { '--card-filter-height': `${cardFilterHeight.value}px` }
+  return {
+    '--card-filter-top': `${anchor.bottom.value - resultsAreaTop.value + 2}px`,
+    // Kept on screen: never past the results area's right edge (8px gap), never left of it.
+    '--card-filter-left': `${Math.max(8, Math.min(anchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(300, resultsAreaWidth.value - 16)))}px`,
+    '--card-filter-height': `${Math.max(0, resultsAreaBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
+  }
+})
 </script>
 
 <template>
@@ -65,7 +89,8 @@ const cardFilterHeight = computed(() =>
           :id="cardBarSlotId"
           ref="cardBarSlotRef"
           class="card-bar-slot"
-          :style="isFilterOpen && showOptionsCard ? { '--card-filter-height': `${cardFilterHeight}px` } : undefined"
+          :class="{ 'filter-anchored': !!cardFilterAnchor }"
+          :style="cardFilterStyle"
         />
         <slot name="card-options" />
       </PageCard>
@@ -110,10 +135,19 @@ const cardFilterHeight = computed(() =>
    containing block stays the results area (the nearest positioned ancestor, outside the
    card), so the card's own clipping does not cut it. The height is measured above. */
 .card-bar-slot :deep(.panel) {
+  /* Over the card's options and tab row, not under them. */
+  z-index: 30;
   top: auto;
   inset-inline-start: auto;
   margin-inline-start: 8px;
   height: var(--card-filter-height, 60vh);
+}
+/* Hung from the card's filter button (offsets measured above). */
+.card-bar-slot.filter-anchored :deep(.panel) {
+  top: var(--card-filter-top);
+  left: var(--card-filter-left);
+  right: auto;
+  margin-inline-start: 0;
 }
 /* Room around the bar inside the card (TopSearchBar's own 8px/6px is tuned for the
    page edge, too tight in the card). */

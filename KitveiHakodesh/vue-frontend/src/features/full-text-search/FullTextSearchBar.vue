@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   isOptionsActive: boolean
   /** False while the options show as the empty page's card: a dropdown of them is redundant. */
   showOptionsToggle?: boolean
+  /** False while the empty page's card shows its own filter dropdown beside its tabs. */
+  showFilterToggle?: boolean
   sortOrder: FullTextSearchSortOrder
   /** The order results stream in (the index's book order) - the one with no sort step.
    *  Pages whose results are not the library index (user space) leave it at catalog order. */
@@ -231,6 +233,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
   <TopSearchBar>
     <template #left>
       <button
+        v-if="showFilterToggle !== false"
         ref="filterBtnRef"
         class="bar-btn"
         :class="{ 'filter-active': filterActive || filterCount > 0 || atFilterCount > 0 }"

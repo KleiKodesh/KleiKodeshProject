@@ -485,7 +485,8 @@ function onInputKeydown(e: KeyboardEvent) {
 .panel-header {
   display: flex;
   align-items: center;
-  height: 32px;
+  /* The commentary filter's "show all" row: 28px, 12px bold. */
+  height: 28px;
   padding-inline: 2px;
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
@@ -497,7 +498,7 @@ function onInputKeydown(e: KeyboardEvent) {
   height: 26px;
   border-radius: 4px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -560,7 +561,9 @@ function onInputKeydown(e: KeyboardEvent) {
    fence the field off from the tree when the panel had no edges of its own; now the
    panel's border does that job. */
 .panel-search {
-  padding: 6px;
+  /* On top, like the commentary filter's search field (CommentaryTreePanel). */
+  order: -1;
+  padding: 6px 8px;
   flex-shrink: 0;
 }
 .search-inner {
@@ -568,18 +571,15 @@ function onInputKeydown(e: KeyboardEvent) {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: var(--input-bg);
-  border: 1px solid var(--border-color);
-  min-height: 26px;
+  /* The commentary filter's field (SidePanelSearchBar's look): button-hover fill, no outline. */
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--hover-bg);
+  border: 1px solid transparent;
+  min-height: 24px;
+  box-sizing: border-box;
+  font-size: 11.5px;
   cursor: text;
-  /* Same inset the top search bar's pill carries (TopSearchBar), so the two fields on
-     the page read as one control at two sizes. */
-  box-shadow: inset 0 1px 1px color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-.search-inner:focus-within {
-  border-color: var(--accent-color);
 }
 .token-pill {
   display: inline-flex;
