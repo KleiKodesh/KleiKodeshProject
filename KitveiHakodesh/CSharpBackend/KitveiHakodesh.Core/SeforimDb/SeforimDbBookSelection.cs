@@ -43,17 +43,35 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>True when every book <paramref name="rules"/> select is also selected by
         /// <paramref name="outer"/> - a filter change that only narrows (the full-text search then
         /// keeps its results and hides the rest instead of searching again).</summary>
-        public bool IsSelectionWithin(List<BookSelectionRule>? rules, List<BookSelectionRule>? outer)
+        public bool IsSelectionWithin(List<BookSelectionRule>? rules, List<BookSelectionRule>? outer) =>
+            IsSelectionWithin(rules, null, new List<(List<BookSelectionRule>?, List<int>?)> { (outer, null) });
+
+        /// <summary>
+        /// True when every book of the selection (<paramref name="rules"/>, narrowed to
+        /// <paramref name="atBookIds"/> when given) lies inside at least one of
+        /// <paramref name="outers"/> (each: rules plus optional '@' books) - the scopes a full-text
+        /// search already ran in. Then a filter change only narrows: the held results are filtered,
+        /// nothing is searched.
+        /// </summary>
+        public bool IsSelectionWithin(List<BookSelectionRule>? rules, List<int>? atBookIds,
+                                      List<(List<BookSelectionRule>? Rules, List<int>? AtBookIds)> outers)
         {
-            if (outer is null || outer.Count == 0) return true;   // the outer selection is everything
-            rules ??= new List<BookSelectionRule>();
-            var (innerBooks, innerCategories) = SplitRules(rules);
-            var (outerBooks, outerCategories) = SplitRules(outer);
-            var all = WithoutHiddenBooks(ReadAllBookIds());
+            if (outers.Count == 0) return false;
+            var inner = SplitRules(rules ?? new List<BookSelectionRule>());
+            var innerAt = atBookIds is null ? null : new HashSet<int>(atBookIds);
+            var outerSets = outers.Select(o => (Rules: SplitRules(o.Rules ?? new List<BookSelectionRule>()),
+                                                At: o.AtBookIds is null ? null : new HashSet<int>(o.AtBookIds))).ToList();
+            // An outer scope with no rules and no '@' books is everything.
+            if (outerSets.Any(o => o.Rules.Books.Count == 0 && o.Rules.Categories.Count == 0 && o.At is null)) return true;
+            var all = WithoutHiddenBooks(innerAt is null ? ReadAllBookIds() : innerAt.ToList());
             foreach (var chain in GetBookCategoryChains(all))
-                if (IsSelected(chain.BookId, chain.CategoryIds, innerBooks, innerCategories)
-                    && !IsSelected(chain.BookId, chain.CategoryIds, outerBooks, outerCategories))
-                    return false;
+            {
+                if (innerAt != null && !innerAt.Contains(chain.BookId)) continue;
+                if (!IsSelected(chain.BookId, chain.CategoryIds, inner.Books, inner.Categories)) continue;
+                bool held = outerSets.Any(o => (o.At is null || o.At.Contains(chain.BookId))
+                                               && IsSelected(chain.BookId, chain.CategoryIds, o.Rules.Books, o.Rules.Categories));
+                if (!held) return false;
+            }
             return true;
         }
 

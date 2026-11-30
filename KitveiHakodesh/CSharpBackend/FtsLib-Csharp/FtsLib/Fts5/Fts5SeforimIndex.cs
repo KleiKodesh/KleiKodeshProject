@@ -64,11 +64,21 @@ namespace FtsLib.Fts5
         public IEnumerable<SearchResult> Search(string query, int cap = 0,
                                                 IEnumerable<long> filterIds = null, CancellationToken ct = default,
                                                 Action<string> onStage = null, Func<int, int> batchSizeAt = null,
-                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null)
+                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null,
+                                                FtsPositionSet skipPositions = null)
         {
             if (!IsBuilt) yield break;
             using var engine = new Fts5SearchEngine(_indexPath, _openCorpus);
-            foreach (var result in engine.Search(query, cap, filterIds, ct, onStage, batchSizeAt, withPlacement, afterPosition, scope))
+            foreach (var result in engine.Search(query, cap, filterIds, ct, onStage, batchSizeAt, withPlacement, afterPosition, scope, skipPositions))
+                yield return result;
+        }
+
+        /// <summary>See <see cref="Fts5SearchEngine.EvaluateLines"/>.</summary>
+        public IEnumerable<SearchResult> EvaluateLines(string query, IReadOnlyList<long> lineIds, CancellationToken ct = default)
+        {
+            if (!IsBuilt) yield break;
+            using var engine = new Fts5SearchEngine(_indexPath, _openCorpus);
+            foreach (var result in engine.EvaluateLines(query, lineIds, ct))
                 yield return result;
         }
 

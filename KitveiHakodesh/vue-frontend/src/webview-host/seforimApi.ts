@@ -602,10 +602,27 @@ export async function filterBooksBySelection(bookIds: number[], rules: BookSelec
   return (await seforimOp<{ bookIds: number[] }>('filterBooksBySelection', { bookIds, rules })).bookIds
 }
 
-/** True when every book `rules` select is also selected by `outer` (a filter change that only narrows). */
-export async function isSelectionWithin(rules: BookSelectionRule[], outer: BookSelectionRule[]): Promise<boolean> {
-  if (!outer.length) return true
-  return (await seforimOp<{ within: boolean }>('isSelectionWithin', { rules, outer })).within
+/**
+ * True when every book of `scope` (its rules, narrowed to its '@' books) lies inside one of
+ * `outers` - the scopes a full-text search already holds: a filter change that only narrows.
+ */
+export async function isScopeWithin(
+  scope: { rules: BookSelectionRule[], atBookIds: number[] | null },
+  outers: { rules: BookSelectionRule[], atBookIds: number[] | null }[],
+): Promise<boolean> {
+  if (outers.some((o) => !o.rules.length && !o.atBookIds)) return true   // one of them is everything
+  return (await seforimOp<{ within: boolean }>('isSelectionWithin', {
+    rules: scope.rules,
+    atBookIds: scope.atBookIds,
+    outers: outers.map((o) => ({ selection: o.rules, atBookIds: o.atBookIds })),
+  })).within
+}
+
+/** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). */
+export async function ftsEvaluateLines(args: {
+  query: string, lineIds: number[], maxWordDistance: number, requireOrdered: boolean, contextWords: number,
+}): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[] }> {
+  return serviceCall('ftsEvaluateLines', args)
 }
 
 /** Title and catalog path of the given books; ids the library does not have are absent. */

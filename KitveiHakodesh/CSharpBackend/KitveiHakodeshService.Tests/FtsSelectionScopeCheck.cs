@@ -41,10 +41,37 @@ internal static class FtsSelectionScopeCheck
             Expect(engine, queries, "@ book 1 (with its note) inside A", new[] { Cat(3, false) }, new[] { 1, 3 }, 1, notes1);
             Expect(engine, queries, "@ no book", new BookSelectionRule[0], new int[0]);
 
+            // Widened filter: only the books not searched before.
+            var delta = SeforimDbFtsSelectionScope.FromSelection(queries, null, null) ?? global::FtsLib.FtsScope.Everything();
+            delta.Without.Add(SeforimDbFtsSelectionScope.FromSelection(queries, new[] { Cat(-1, false), Cat(2, true) }, null));
+            ExpectScope(engine, "whole library minus A (searched)", delta, null, 3);
+            var nothingNew = global::FtsLib.FtsScope.Everything();
+            nothingNew.Without.Add(global::FtsLib.FtsScope.Everything());
+            ExpectScope(engine, "everything already searched", nothingNew, null);
+
+            // Loosened settings: held positions are skipped.
+            var all = Hits(engine, null, null);
+            var bits = new byte[1 + all.Max(h => h.IndexPosition) / 8];
+            foreach (var h in all.Where(h => h.BookId == 1)) bits[h.IndexPosition >> 3] |= (byte)(1 << (int)(h.IndexPosition & 7));
+            Check(all.All(h => h.IndexPosition > 0), "every hit has its index position");
+            ExpectScope(engine, "book 1 held, skipped", null, new global::FtsLib.FtsPositionSet(bits), notes1, 2, 3);
+
+            // Held lines rebuilt under other settings, no search.
+            var evaluated = new SeforimDbFtsSearcher().EvaluateLines(engine, "common", new long[] { 10, 20, 30 }, 50, false, 2, new FtsTermTable());
+            Check(evaluated.Select(h => h.LineId).SequenceEqual(new long[] { 10, 20, 30 }) && evaluated.All(h => h.BookId > 0 && h.SnippetMarks.Length > 0),
+                  "evaluate lines: all three, with book and marks");
+            var none = new SeforimDbFtsSearcher().EvaluateLines(engine, "five", new long[] { 10, 20 }, 50, false, 2, new FtsTermTable());
+            Check(none.Count == 0, "evaluate lines: lines that no longer match are absent");
+
             Check(queries.IsSelectionWithin(new[] { Cat(3, false) }.ToList(), new List<BookSelectionRule>()), "narrowing from everything");
             Check(queries.IsSelectionWithin(new[] { Cat(-1, false), Book(2, true) }.ToList(), new[] { Cat(3, false) }.ToList()), "book 2 within A");
             Check(!queries.IsSelectionWithin(new List<BookSelectionRule>(), new[] { Cat(3, false) }.ToList()), "everything is not within A");
             Check(!queries.IsSelectionWithin(new[] { Cat(2, false) }.ToList(), new[] { Cat(3, false) }.ToList()), "B is not within A");
+            List<BookSelectionRule> onlyA = new() { Cat(-1, false), Cat(2, true) }, onlyB = new() { Cat(-1, false), Cat(3, true) };
+            Check(queries.IsSelectionWithin(new List<BookSelectionRule>(), new List<int> { 2 }, new() { (onlyA, null) }), "@ book 2 within A");
+            Check(!queries.IsSelectionWithin(new List<BookSelectionRule>(), new List<int> { 3 }, new() { (onlyA, null) }), "@ book 3 not within A");
+            Check(queries.IsSelectionWithin(new List<BookSelectionRule>(), null, new() { (onlyA, null), (onlyB, null) }), "everything within A + B");
+            Check(!queries.IsSelectionWithin(onlyB, null, new() { (null, new List<int> { 1, 2 }) }), "B not within @ books 1,2");
         }
         finally
         {
@@ -76,6 +103,20 @@ internal static class FtsSelectionScopeCheck
         foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, "common", 50, false, 5, new FtsTermTable(), scope: scope))
             hits.AddRange(batch.Hits);
         var got = hits.Select(h => h.BookId).Distinct().ToList();
+        Check(got.SequenceEqual(books), $"{what}: books {string.Join(",", got)} (want {string.Join(",", books)})");
+    }
+
+    private static List<FtsHit> Hits(SeforimDbFtsEngine engine, global::FtsLib.FtsScope? scope, global::FtsLib.FtsPositionSet? skip)
+    {
+        var hits = new List<FtsHit>();
+        foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, "common", 50, false, 5, new FtsTermTable(), scope: scope, skipPositions: skip))
+            hits.AddRange(batch.Hits);
+        return hits;
+    }
+
+    private static void ExpectScope(SeforimDbFtsEngine engine, string what, global::FtsLib.FtsScope? scope, global::FtsLib.FtsPositionSet? skip, params long[] books)
+    {
+        var got = Hits(engine, scope, skip).Select(h => h.BookId).Distinct().ToList();
         Check(got.SequenceEqual(books), $"{what}: books {string.Join(",", got)} (want {string.Join(",", books)})");
     }
 

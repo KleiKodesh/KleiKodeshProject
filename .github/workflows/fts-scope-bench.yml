@@ -56,7 +56,7 @@ jobs:
           dotnet build -c Release .github/parity/FtsScopeBench -o rig -v q -p:Scoped=$scoped \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
           rig/FtsScopeBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/index' '${{ matrix.side }}' | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH)' bench.txt
+          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH|REFINE)' bench.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "fts-scope-bench-${{ matrix.side }}", path: bench.txt }

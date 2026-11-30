@@ -20,8 +20,36 @@ namespace FtsLib
         /// (empty = nothing is in scope).</summary>
         public List<string> RequireAny { get; set; }
 
+        /// <summary>Lines inside any of these scopes are left out - the books a widened filter
+        /// already searched, so only the added ones are looked in. One level deep: their own
+        /// Without lists are ignored.</summary>
+        public List<FtsScope> Without { get; } = new List<FtsScope>();
+
         /// <summary>True when no line can be in scope.</summary>
         public bool IsEmpty => AnyOf.Count == 0 || (RequireAny != null && RequireAny.Count == 0);
+
+        /// <summary>True when the scope takes every line.</summary>
+        public bool IsEverything => RequireAny == null && Without.Count == 0
+            && AnyOf.Exists(c => c.Key == null && c.Except.Count == 0);
+
+        /// <summary>Every line.</summary>
+        public static FtsScope Everything() => new FtsScope { AnyOf = { new FtsScopeClause() } };
+    }
+
+    /// <summary>
+    /// A set of index positions as a bitmap (bit p of byte p / 8, least significant bit first):
+    /// the results a caller already holds, which a search then skips - no fetch, no check, no
+    /// snippet. About 1.4 MB for 11 million lines.
+    /// </summary>
+    public sealed class FtsPositionSet
+    {
+        private readonly byte[] _bits;
+        public FtsPositionSet(byte[] bits) { _bits = bits ?? System.Array.Empty<byte>(); }
+        public bool Contains(long position)
+        {
+            long at = position >> 3;
+            return position >= 0 && at < _bits.Length && (_bits[at] & (1 << (int)(position & 7))) != 0;
+        }
     }
 
     public sealed class FtsScopeClause
@@ -46,6 +74,21 @@ namespace FtsLib
         {
             if (scope == null) return query;
             if (scope.IsEmpty) return null;
+            string inside = Inside(query, scope);
+            var without = new StringBuilder();
+            foreach (var searched in scope.Without)
+            {
+                if (searched == null || searched.IsEmpty) continue;
+                if (searched.IsEverything) return null;   // everything was searched already
+                if (without.Length > 0) without.Append(" OR ");
+                without.Append('(').Append(Inside(query, searched)).Append(')');
+            }
+            return without.Length == 0 ? inside : "(" + inside + ") NOT (" + without + ")";
+        }
+
+        /// <summary>The scope's clauses and its RequireAny, without its Without list.</summary>
+        private static string Inside(string query, FtsScope scope)
+        {
             var sb = new StringBuilder();
             foreach (var clause in scope.AnyOf)
             {

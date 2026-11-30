@@ -24,9 +24,9 @@ export interface TabState {
   /** FTS filter selection rules [key 'c<id>'|'b<id>', checked, ancestor chain]; absent = all checked. */
   searchFilterRules?: [string, boolean, number[]][]
   searchAtFilters?: string[]      // @ tokens from the search input, e.g. ["בראשית", "בבלי"]
-  /** The scope the results were SEARCHED in (the filter may have narrowed since): what the cached
-   *  results are keyed by. Absent = the whole library. */
-  searchScope?: import('@/features/full-text-search/useFullTextSearch').SearchScope
+  /** What the results hold (query, settings, scopes searched): what the cached results are keyed
+   *  by. The filter and settings may be narrower since; absent = the current ones. */
+  searchHeld?: import('@/features/full-text-search/useFullTextSearch').HeldSearch
   searchZoom?: number             // per-tab zoom level for the search results page (50–200)
   searchScrollIndex?: number      // virtual scroller item index for scroll restore
   searchScrollOffset?: number     // virtual scroller item offset for scroll restore

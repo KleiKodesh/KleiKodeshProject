@@ -18,6 +18,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     {
         public long LineId { get; set; }
         public long BookId { get; set; }
+        /// <summary>The line's position in the index (result order); 0 for a hit of
+        /// EvaluateLines. The page keys held results by it: a later search skips them
+        /// (skipPositions) and new hits merge in by it.</summary>
+        public long IndexPosition { get; set; }
 
         public int Score { get; set; }
 
@@ -98,6 +102,24 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// handful of distinct terms but millions of marks, so after the first few hits every
     /// <see cref="IdOf"/> is a lookup of a term already there.
     /// </summary>
+    /// <summary>A scope a search already ran in (its results are held): selection rules and
+    /// '@' books, as the search took them.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class FtsSearchedScope
+    {
+        public List<KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? Selection { get; set; }
+        public List<int>? AtBookIds { get; set; }
+    }
+
+    /// <summary>EvaluateLines: the given lines' hits (those that still match) with the term
+    /// table their marks index into.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class FtsEvaluateResult
+    {
+        public List<FtsHit> Hits { get; set; } = new();
+        public List<string> Terms { get; set; } = new();
+    }
+
     public sealed class FtsTermTable
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _ids =

@@ -100,6 +100,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="matchMode">What each hit's snippet holds: the best window (default) or
         /// the whole line with every full occurrence marked (SnippetMatchMode.AllMatches; which
         /// hits pass does not change).</param>
+        /// <param name="skipPositions">Index positions the caller already holds: skipped before
+        /// any fetch, check or snippet (a search widened from one whose results it keeps).</param>
         /// <param name="scope">The book selection to look in, run inside the index
         /// (<see cref="SeforimDbFtsSelectionScope"/>). Null = the whole library.</param>
         public IEnumerable<SeforimDbFtsHitBatch> SearchInBatches(
@@ -115,7 +117,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             SeforimDbFtsUnreadableRows? unreadable = null,
             SnippetMatchMode matchMode = SnippetMatchMode.BestWindow,
             IReadOnlySet<int>? hiddenBookIds = null,
-            FtsScope? scope = null)
+            FtsScope? scope = null,
+            FtsPositionSet? skipPositions = null)
         {
             if (hiddenBookIds is { Count: 0 }) hiddenBookIds = null;
             if (engine == null) throw new ArgumentNullException(nameof(engine));
@@ -146,7 +149,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 using (unreadable.Enter())
                     hits = index.Search(query, cap: 0, ct: cancellationToken,
                                         onStage: stage, batchSizeAt: BatchSizeAt, withPlacement: false,
-                                        afterPosition: afterPosition, scope: scope).GetEnumerator();
+                                        afterPosition: afterPosition, scope: scope, skipPositions: skipPositions).GetEnumerator();
                 while (true)
                 {
                     bool more;
@@ -182,6 +185,27 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 hits?.Dispose();
                 corpus?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// The given lines' hits as a search with these settings would build them - no index walk.
+        /// For held results whose snippets were located under other settings (context size, word
+        /// distance): a line that no longer passes is absent. Snippet texts are not seeded.
+        /// </summary>
+        public List<FtsHit> EvaluateLines(
+            SeforimDbFtsEngine engine, string query, IReadOnlyList<long> lineIds,
+            int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
+            CancellationToken cancellationToken = default)
+        {
+            var results = new List<SearchResult>(engine.Index.EvaluateLines(query, lineIds, cancellationToken));
+            if (results.Count == 0) return new List<FtsHit>();
+            SeforimDbFtsCorpus? corpus = null;
+            try
+            {
+                return BuildBatch(engine.Index, () => corpus ??= engine.OpenCorpus(), results, requireOrdered, contextWords,
+                                  maxWordDistance, terms, 0, cancellationToken).Hits;
+            }
+            finally { corpus?.Dispose(); }
         }
 
         /// <summary>
@@ -303,6 +327,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             built = new FtsHit
             {
                 LineId = hit.LineId,   // BookId: set once the placements are read
+                IndexPosition = hit.IndexPosition,
                 Score = window.Score,
                 WordDistance = window.WordDistance,
             };

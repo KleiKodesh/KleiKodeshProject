@@ -224,7 +224,24 @@ namespace FtsLib.Fts5
         {
             var plan = Plan(query, filterIds, ct);
             if (plan == null) yield break;
-            foreach (long id in StreamIds(plan, ct)) yield return id;
+            foreach (var (_, id) in StreamIds(plan, ct)) yield return id;
+        }
+
+        /// <summary>
+        /// The given lines checked against the query as a search checks its matches - no index
+        /// walk: their text is fetched and phrases are checked; the caller's snippet locate decides
+        /// the rest. For re-locating the snippets of results already held (another context size
+        /// or word distance). Results in the given order; a line the corpus lacks is absent.
+        /// </summary>
+        public IEnumerable<SearchResult> EvaluateLines(string query, IReadOnlyList<long> lineIds,
+                                                      CancellationToken ct = default)
+        {
+            var plan = Plan(query, null, ct);
+            if (plan == null || lineIds.Count == 0) yield break;
+            var prepared = PreparedQueryGroups.FromGroups(plan.MatchedGroups);
+            using var corpus = _openCorpus();
+            foreach (var result in Fetch(corpus, new List<long>(lineIds), null, plan, prepared, false, ct))
+                yield return result;
         }
 
         /// <summary>
@@ -247,10 +264,13 @@ namespace FtsLib.Fts5
         /// its last delivered line continues exactly where it stopped.</param>
         /// <param name="scope">The part of the index to look in, run by FTS5 itself (the index
         /// must have been built from an <see cref="IFtsScopedCorpus"/>). Null = all of it.</param>
+        /// <param name="skipPositions">Positions the caller already holds: skipped before any
+        /// fetch or check. Null = none.</param>
         public IEnumerable<SearchResult> Search(string query, int cap = 0,
                                                 IEnumerable<long> filterIds = null, CancellationToken ct = default,
                                                 Action<string> onStage = null, Func<int, int> batchSizeAt = null,
-                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null)
+                                                bool withPlacement = true, long afterPosition = 0, FtsScope scope = null,
+                                                FtsPositionSet skipPositions = null)
         {
             var plan = Plan(query, filterIds, ct, onStage, scope);
             if (plan == null) yield break;
@@ -263,16 +283,20 @@ namespace FtsLib.Fts5
                 int batchIndex = 0;
                 int batchSize = Math.Max(1, batchSizeAt?.Invoke(batchIndex) ?? DefaultContentBatchSize);
                 var batch = new List<long>(batchSize);
+                var positions = new List<long>(batchSize);
                 int taken = 0;              // cap counts ids
-                foreach (long id in StreamIds(plan, ct, afterPosition))
+                foreach (var (position, id) in StreamIds(plan, ct, afterPosition))
                 {
+                    if (skipPositions != null && skipPositions.Contains(position)) continue;
                     batch.Add(id);
+                    positions.Add(position);
                     bool capReached = cap > 0 && ++taken >= cap;
                     if (batch.Count < batchSize && !capReached) continue;
                     if (corpus == null) onStage?.Invoke("fetch");
                     corpus ??= _openCorpus();
-                    foreach (var result in Fetch(corpus, batch, plan, prepared, withPlacement, ct)) yield return result;
+                    foreach (var result in Fetch(corpus, batch, positions, plan, prepared, withPlacement, ct)) yield return result;
                     batch.Clear();
+                    positions.Clear();
                     if (capReached) yield break;
                     batchSize = Math.Max(1, batchSizeAt?.Invoke(++batchIndex) ?? DefaultContentBatchSize);
                 }
@@ -280,7 +304,7 @@ namespace FtsLib.Fts5
                 {
                     if (corpus == null) onStage?.Invoke("fetch");
                     corpus ??= _openCorpus();
-                    foreach (var result in Fetch(corpus, batch, plan, prepared, withPlacement, ct)) yield return result;
+                    foreach (var result in Fetch(corpus, batch, positions, plan, prepared, withPlacement, ct)) yield return result;
                 }
             }
             finally { corpus?.Dispose(); }
@@ -358,9 +382,12 @@ namespace FtsLib.Fts5
                 (phrases ??= new List<PreparedQueryGroups>()).Add(PreparedQueryGroups.FromGroups(phraseGroups));
             }
 
+            // A scope can take nothing (an empty selection, or everything already searched).
+            string match = FtsScopeTokens.Restrict(BuildMatchExpression(groups), scope);
+            if (match == null) return null;
             return new QueryPlan
             {
-                MatchExpression = FtsScopeTokens.Restrict(BuildMatchExpression(groups), scope),
+                MatchExpression = match,
                 MatchedGroups = groups,
                 OriginalGroupCount = parsed.Groups.Count,
                 Filter = filter,
@@ -373,13 +400,13 @@ namespace FtsLib.Fts5
         /// One FTS5 MATCH for the whole query — FTS5 does the AND across groups and the OR
         /// within each — read lazily. Each call has its own command, so streams may overlap.
         /// </summary>
-        IEnumerable<long> StreamIds(QueryPlan plan, CancellationToken ct, long afterPosition = 0)
+        IEnumerable<(long Position, long Id)> StreamIds(QueryPlan plan, CancellationToken ct, long afterPosition = 0)
         {
             using var cmd = _lines.CreateCommand();
             // rowid is the line's position in result order (catalog order); line_position maps
             // it back to the line id, so the ids come out in that order. A resume is a rowid
             // bound, which FTS5 seeks natively.
-            cmd.CommandText = "SELECT p.line_id FROM line_fts JOIN line_position p ON p.position = line_fts.rowid " +
+            cmd.CommandText = "SELECT p.line_id, line_fts.rowid FROM line_fts JOIN line_position p ON p.position = line_fts.rowid " +
                               "WHERE line_fts MATCH $q" + (afterPosition > 0 ? " AND line_fts.rowid > $after" : "") +
                               " ORDER BY line_fts.rowid";
             cmd.Parameters.AddWithValue("$q", plan.MatchExpression);
@@ -389,11 +416,12 @@ namespace FtsLib.Fts5
             {
                 ct.ThrowIfCancellationRequested();
                 long id = r.GetInt64(0);
-                if (plan.Filter == null || plan.Filter.Contains(id)) yield return id;
+                if (plan.Filter == null || plan.Filter.Contains(id)) yield return (r.GetInt64(1), id);
             }
         }
 
-        static IEnumerable<SearchResult> Fetch(IFtsCorpus corpus, List<long> ids, QueryPlan plan,
+        /// <param name="positions">Each id's index position (same order), or null.</param>
+        static IEnumerable<SearchResult> Fetch(IFtsCorpus corpus, List<long> ids, List<long> positions, QueryPlan plan,
                                                PreparedQueryGroups prepared, bool withPlacement, CancellationToken ct)
         {
             if (ids.Count == 0) yield break;
@@ -408,11 +436,13 @@ namespace FtsLib.Fts5
             else
                 foreach (var (lineId, content, bookTitle) in corpus.FetchDocuments(ids))
                     byId[lineId] = (content, bookTitle, default);
-            foreach (long lineId in ids)
+            for (int i = 0; i < ids.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                long lineId = ids[i];
                 if (byId.TryGetValue(lineId, out var row) && CarriesPhrases(plan, row.Content))
-                    yield return new SearchResult(lineId, row.Title, row.Content, plan.MatchedGroups, plan.OriginalGroupCount, prepared, row.Placement);
+                    yield return new SearchResult(lineId, row.Title, row.Content, plan.MatchedGroups, plan.OriginalGroupCount, prepared, row.Placement)
+                    { IndexPosition = positions?[i] ?? 0 };
             }
         }
 

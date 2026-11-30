@@ -31,6 +31,13 @@ export interface FullTextSearchResult {
   snippetMarks: number[] | Int32Array
   /** Bit flags — see SNIPPET_FLAG_LEADING_ELLIPSIS / _TRAILING_ELLIPSIS / _SHORT. */
   snippetFlags: number
+  /** The line's position in the index (the streamed order). Held results are keyed by it: a
+   *  widened or loosened search skips them and its new hits merge in by it. */
+  indexPosition: number
+  /** The word distance and context size the snippet descriptor was located under (set when the
+   *  hit arrives). A row shown under other settings has its descriptor located again. */
+  snippetDistance: number
+  snippetContext: number
 }
 
 /** "…" before the snippet window — it starts mid-text. */

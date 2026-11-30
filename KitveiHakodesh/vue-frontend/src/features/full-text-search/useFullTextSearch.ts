@@ -18,10 +18,10 @@ import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { orderBooks } from '@/webview-host/seforimApi'
+import { orderBooks, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
-import { seedSnippetTexts, setSnippetContextWords } from './fullTextSearchSnippets'
+import { seedSnippetTexts, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
 import type { FtsSnippetText } from '@/webview-host/seforimApi'
 import { SNIPPET_MARK_STRIDE, matchedTermIdsOf } from './fullTextSearchTypes'
 import { WORD_OPTIONS, applyWordOptions } from './queryWordSyntax'
@@ -30,6 +30,7 @@ import type { FullTextSearchResult, SearchFailReason, FullTextSearchSortOrder } 
 import { sourceBookOf } from './noteIds'
 import type { BookSelectionRule } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
+import { mergeByPosition, positionBitmap } from './heldResults'
 
 // Flush cadence. A flush publishes the hits appended since the last one: the result
 // array is ONE array grown in place for the whole stream, and `resultsVersion` is what
@@ -83,6 +84,27 @@ export interface SearchScope {
   atBookIds: number[] | null
 }
 export const WHOLE_LIBRARY: SearchScope = { rules: [], atBookIds: null }
+
+/**
+ * What the held results are: every hit of `query` (as sent, word options written in) with
+ * `requireOrdered`, within `maxWordDistance`, inside the union of `scopes`. The page shows them
+ * filtered to the current filter and distance; a change reaching past them searches only the
+ * part not held (see refine). Saved with the tab: the cached results are keyed by it.
+ */
+export interface HeldSearch {
+  query: string
+  requireOrdered: boolean
+  maxWordDistance: number
+  scopes: SearchScope[]
+}
+
+/** More scopes than this held at once: a widened filter searches afresh instead. */
+const MAX_HELD_SCOPES = 8
+/** Flush cadence while new hits merge into held ones (each flush rebuilds the merged array). */
+const MERGE_FLUSH_INTERVAL_MS = 1000
+/** Hits per cache write when a merged set is cached whole. */
+const MERGE_CACHE_SLICE = 20000
+
 
 /** A scope as a stable string: the cache key part and the "did it change" test. '' = everything. */
 export function searchScopeKey(scope: SearchScope): string {
@@ -156,22 +178,34 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     return applyWordOptions(normalizedQuery.replace(/\|/g, ' | '), allWords.value, perWord.value)
   }
 
-  /** The scope the current results were searched in (the page filters them further in place
-   *  when the filter only narrows; it is saved with the tab so a restore finds them again). */
-  const searchedScope = shallowRef<SearchScope>(WHOLE_LIBRARY)
+  /** What the current results hold (see HeldSearch). Set when a search or a refinement
+   *  completes; saved with the tab, so a restore finds the cached results by it. */
+  const held = shallowRef<HeldSearch | null>(null)
   /** Searches still resolving their scope: a filter change seen meanwhile belongs to them. */
   const startingSearches = ref(0)
 
-  function _buildCacheKey(normalizedQuery: string, scope: SearchScope): string {
-    const queryToSend = _buildQueryToSend(normalizedQuery)
-    const scopeKey = searchScopeKey(scope)
+  /** A full search of `q` under the current filter and settings. */
+  async function freshHeld(q: string): Promise<HeldSearch> {
+    startingSearches.value++
+    try {
+      return {
+        query: _buildQueryToSend(q.trim().toLowerCase()),
+        requireOrdered: settings.searchRequireOrdered,
+        maxWordDistance: settings.searchMaxWordDistance,
+        scopes: [currentScope ? await currentScope() : WHOLE_LIBRARY],
+      }
+    } finally { startingSearches.value-- }
+  }
+
+  function _buildCacheKey(state: HeldSearch): string {
+    const scopeKeys = state.scopes.map(searchScopeKey)
     return [
-      // Only the scope's books are searched: a result set belongs to its scope.
-      ...(scopeKey ? [scopeKey] : []),
-      queryToSend,
-      `d${settings.searchMaxWordDistance}`,
-      settings.searchRequireOrdered ? 'ord' : '',
-      `ctx${settings.searchContextMarginWords}`,
+      // A result set belongs to the scopes it was searched in (their union).
+      ...(scopeKeys.some(Boolean) ? [scopeKeys.join('+')] : []),
+      state.query,
+      `d${state.maxWordDistance}`,
+      state.requireOrdered ? 'ord' : '',
+      // No context size: it only shapes snippets, which are located again for the rows shown.
       // Results stream in the index's book order (catalog order unless the user made another
       // order the default); entries cached in another order must not match. Catalog keeps its
       // old part, so entries cached before index orders existed still match.
@@ -190,6 +224,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       'desc1',
       // Packed chunks addressed by a numeric id (searchCacheStore); older metas have none.
       'pk1',
+      // Hits carry their index position and the settings their snippet was located under.
+      'pos1',
     ]
       .filter(Boolean)
       .join('|')
@@ -208,6 +244,15 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
   const resultCount = computed(() => { resultsVersion.value; return results.value.length })
   /** The current result set's matched-term table (the hits' mark term ids index into it). */
   let searchTerms: string[] = []
+
+  /** Maps another term table (a merged stream's, an evaluation's) onto this search's,
+   *  adding the terms it lacks: entry i is the local id of their term i. */
+  function mapTerms(terms: readonly string[]): number[] {
+    return terms.map((term) => {
+      const known = searchTerms.indexOf(term)
+      return known >= 0 ? known : searchTerms.push(term) - 1
+    })
+  }
 
   /** The concrete index terms that matched a hit — what the book view highlights. */
   function matchedTermsOf(hit: FullTextSearchResult): string[] {
@@ -327,6 +372,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
 
   async function cancelSearch() {
     currentRunId++
+    runningState = null
     // Closing the stream IS the cancel — the service sees the broken connection.
     if (_streamAbort) {
       _streamAbort.abort()
@@ -342,19 +388,17 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
    * arrives. With `resumeFrom` (an unfinished cached run of the same search) the cached hits
    * are the start of the result set and the stream continues after the last of them —
    * nothing already received is fetched again.
-   * `scope`: the books to search in; absent = the page's current filter (a resume always
-   * passes the scope its cached hits were searched in).
+   * `state`: what to search (query, settings, scope); absent = the current query, filter and
+   * settings (a resume always passes the state its cached hits were searched under).
    */
-  async function executeSearch(q: string, resumeFrom?: SearchCacheEntry, scope?: SearchScope) {
+  async function executeSearch(q: string, resumeFrom?: SearchCacheEntry, state?: HeldSearch) {
     if (!q.trim()) return
-    if (!scope) {
-      startingSearches.value++
-      try { scope = currentScope ? await currentScope() : WHOLE_LIBRARY }
-      finally { startingSearches.value-- }
-    }
+    state ??= await freshHeld(q)
+    const scope = state.scopes[0] ?? WHOLE_LIBRARY
     // Recorded at once (before any further await), so a filter watcher never sees the old one.
-    searchedScope.value = scope
+    held.value = state
     await cancelSearch()
+    runningState = state
     const runId = currentRunId
     const isSuperseded = () => runId !== currentRunId
     rerunWhenIndexed = null
@@ -375,10 +419,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     unreadableRowCount.value = 0
     executedQuery.value = q
 
-    const normalizedQuery = q.trim().toLowerCase()
-    const cacheKey = _buildCacheKey(normalizedQuery, scope)
+    const cacheKey = _buildCacheKey(state)
     if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
-    setSnippetContextWords(settings.searchContextMarginWords)
+    updateSnippetSearch()
+    const contextWords = settings.searchContextMarginWords
     // Every run is cached, batch by batch. One run while the index is still building is
     // marked so: a later visit shows it, then runs it again once the index is ready.
     const indexingComplete = !isIndexing?.()
@@ -400,12 +444,13 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     // A resumed stream numbers its matched terms from 0 again: each frame's new terms are
     // mapped onto this search's table, and the hits' mark term ids rewritten to match.
     const streamTermToLocal: number[] = []
+    let completed = false
     try {
       const stream = serviceStream<SearchStreamChunk>('ftsSearchStream', {
-        query: _buildQueryToSend(normalizedQuery),
-        maxWordDistance: settings.searchMaxWordDistance,
-        requireOrdered: settings.searchRequireOrdered,
-        contextWords: settings.searchContextMarginWords,
+        query: state.query,
+        maxWordDistance: state.maxWordDistance,
+        requireOrdered: state.requireOrdered,
+        contextWords,
         resumeAfterLineId: resumed ? resumeAfter : 0,
         ...(scope.rules.length ? { selection: scope.rules } : {}),
         ...(scope.atBookIds ? { atBookIds: scope.atBookIds } : {}),
@@ -449,6 +494,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         if (hits.length) {
           enterResultsStage()
           if (resumed) for (const hit of hits) remapMarkTerms(hit, streamTermToLocal)
+          stampSnippetSettings(hits, state.maxWordDistance, contextWords)
           for (const c of hits) acc.push(c) // spread-push would overflow on very large chunks
           dirty = true
           if (performance.now() - lastFlushAt >= FLUSH_INTERVAL_MS) flush()
@@ -473,6 +519,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           // not when the loop exits early via supersession/error.
           await finalizeSort()
           await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
+          completed = true
           break
         }
       }
@@ -491,10 +538,201 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       if (_streamAbort === abort) _streamAbort = null
       if (!isSuperseded()) {
         isSearching.value = false
+        runningState = null
         currentStage.value = null
         clearStageLabel()
       }
     }
+    // The filter or settings may have changed while it ran: bring the results up to them.
+    if (completed && !isSuperseded()) void refine()
+  }
+
+  /** The settings a hit's snippet was located under (rows shown under others locate it again). */
+  function stampSnippetSettings(hits: FullTextSearchResult[], maxWordDistance: number, contextWords: number) {
+    for (const hit of hits) {
+      hit.snippetDistance = maxWordDistance
+      hit.snippetContext = contextWords
+    }
+    registerSnippetHits(hits, snippetSearch)
+  }
+
+  /** This search's current query and settings for the snippet builder (rows located under
+   *  others are located again), updated in place; its hits are registered to it. */
+  const snippetSearch: SnippetSearch = {
+    query: '', maxWordDistance: 10, requireOrdered: false, contextWords: 8, mapTerms,
+  }
+  function updateSnippetSearch() {
+    const state = held.value
+    if (state) {
+      snippetSearch.query = state.query
+      snippetSearch.requireOrdered = state.requireOrdered
+    }
+    snippetSearch.maxWordDistance = settings.searchMaxWordDistance
+    snippetSearch.contextWords = settings.searchContextMarginWords
+    snippetSearchChanged()
+  }
+  watch([searchMaxWordDistance, () => settings.searchContextMarginWords], updateSnippetSearch)
+
+  /**
+   * Brings the held results up to the current query, filter and settings with the least work:
+   *  - another query, word option or word order: a full search;
+   *  - a larger word distance: the current scope searched again, skipping the held hits (only
+   *    lines that did not pass before are checked), new hits merged in by index position;
+   *  - a filter reaching books not held: only those books searched (FTS5 leaves the held
+   *    scopes out), new hits merged in;
+   *  - anything else (a narrower filter, a smaller distance, another context size): nothing
+   *    to search - the page filters the held hits and the shown rows locate their snippets again.
+   */
+  async function refine(): Promise<void> {
+    const q = executedQuery.value
+    const state = held.value
+    if (!q || !state || !hasSearched.value) return
+    const run = currentRunId
+    const wanted = await freshHeld(q)
+    if (run !== currentRunId) return   // a search started meanwhile: it runs under the current state
+    if (isSearching.value) {
+      // A run already heading for this state carries on; anything else starts afresh.
+      if (runningState && sameHeld(wanted, runningState)) return
+      return executeSearch(q, undefined, wanted)
+    }
+    if (wanted.query !== state.query || wanted.requireOrdered !== state.requireOrdered)
+      return executeSearch(q, undefined, wanted)
+    const scope = wanted.scopes[0]!
+    if (wanted.maxWordDistance > state.maxWordDistance) {
+      // Loosened: the held hits inside the current scope stay; everything else is checked.
+      const base = await heldInScope(scope)
+      if (run !== currentRunId || isSearching.value) return
+      return mergeSearch(q, base, { ...state, maxWordDistance: wanted.maxWordDistance, scopes: [scope] },
+        { skipPositions: positionBitmap(base) })
+    }
+    const within = await isScopeWithin(scope, state.scopes).catch(logged('useFullTextSearch: isScopeWithin', false))
+    if (run !== currentRunId || within) return
+    if (state.scopes.length >= MAX_HELD_SCOPES) return executeSearch(q, undefined, { ...state, scopes: [scope] })
+    // Widened: only the books not searched yet, under the held settings.
+    return mergeSearch(q, streamedOrder, { ...state, scopes: [...state.scopes, scope] },
+      { scope, searchedScopes: state.scopes })
+  }
+
+  function sameHeld(a: HeldSearch, b: HeldSearch): boolean {
+    return a.query === b.query && a.requireOrdered === b.requireOrdered && a.maxWordDistance === b.maxWordDistance
+      && a.scopes.map(searchScopeKey).join('+') === b.scopes.map(searchScopeKey).join('+')
+  }
+
+  /** The held hits inside `scope`, in index order: Core gives the verdict for their distinct
+   *  books (a footnote counts as its book), the '@' books narrow on top. */
+  async function heldInScope(scope: SearchScope): Promise<FullTextSearchResult[]> {
+    const all = streamedOrder
+    let books: Set<number> | null = null
+    if (scope.rules.length) {
+      const distinct = [...new Set(all.map((r) => sourceBookOf(r.bookId)))]
+      books = new Set(await filterBooksBySelection(distinct, scope.rules))
+    }
+    const at = scope.atBookIds ? new Set(scope.atBookIds) : null
+    if (!books && !at) return all.slice()
+    return all.filter((r) => {
+      const book = sourceBookOf(r.bookId)
+      return (!books || books.has(book)) && (!at || at.has(book) || at.has(r.bookId))
+    })
+  }
+
+  /** The state the running search or merge is heading for (null when idle). */
+  let runningState: HeldSearch | null = null
+
+  /**
+   * Runs the part of a search not held - `options.scope` minus `options.searchedScopes`, or
+   * the scope skipping `options.skipPositions` - and merges its hits into `base` (index order)
+   * as they arrive. On completion `state` is what the results hold and they are cached under
+   * it; a run that does not complete leaves the held state as it was.
+   */
+  async function mergeSearch(q: string, base: FullTextSearchResult[], state: HeldSearch,
+                             options: { scope?: SearchScope, searchedScopes?: SearchScope[], skipPositions?: Uint8Array }) {
+    await cancelSearch()
+    runningState = state
+    const runId = currentRunId
+    const isSuperseded = () => runId !== currentRunId
+    const scope = options.scope ?? state.scopes[0] ?? WHOLE_LIBRARY
+    base = base.slice().sort((a, b) => a.indexPosition - b.indexPosition)
+    isSearching.value = true
+    searchError.value = null
+    results.value = base
+    streamedOrder = base
+    resultsVersion.value++
+    sortOrder.value = streamedIn
+    updateSnippetSearch()
+    const contextWords = settings.searchContextMarginWords
+    const fresh: FullTextSearchResult[] = []
+    const streamTermToLocal: number[] = []
+    const abort = new AbortController()
+    _streamAbort = abort
+    let lastFlushAt = performance.now()
+    const flush = () => {
+      const merged = mergeByPosition(base, fresh)
+      results.value = merged
+      streamedOrder = merged
+      resultsVersion.value++
+      lastFlushAt = performance.now()
+    }
+    try {
+      const stream = serviceStream<SearchStreamChunk>('ftsSearchStream', {
+        query: state.query,
+        maxWordDistance: state.maxWordDistance,
+        requireOrdered: state.requireOrdered,
+        contextWords,
+        resumeAfterLineId: 0,
+        ...(scope.rules.length ? { selection: scope.rules } : {}),
+        ...(scope.atBookIds ? { atBookIds: scope.atBookIds } : {}),
+        ...(options.searchedScopes?.length
+          ? { searchedScopes: options.searchedScopes.map((s) => ({ selection: s.rules, atBookIds: s.atBookIds })) }
+          : {}),
+        ...(options.skipPositions ? { skipPositions: options.skipPositions } : {}),
+      }, abort.signal)
+      for await (const chunk of stream) {
+        if (isSuperseded()) { abort.abort(); return }
+        if (chunk.stage) enterStage(chunk.stage)
+        if (chunk.newTerms?.length) streamTermToLocal.push(...mapTerms(chunk.newTerms))
+        seedSnippetTexts(chunk.snippetTexts)
+        if (chunk.ready === false) { searchError.value = 'indexNotReady'; return }
+        const hits = chunk.results ?? []
+        if (hits.length) {
+          enterResultsStage()
+          for (const hit of hits) remapMarkTerms(hit, streamTermToLocal)
+          stampSnippetSettings(hits, state.maxWordDistance, contextWords)
+          for (const hit of hits) fresh.push(hit)
+          if (performance.now() - lastFlushAt >= MERGE_FLUSH_INTERVAL_MS) flush()
+        }
+        if (chunk.error) { flush(); break }
+        if (chunk.done) {
+          if (chunk.unreadableRowCount) unreadableRowCount.value = chunk.unreadableRowCount
+          flush()
+          held.value = state
+          await finalizeSort()
+          // Cached under the new state, whole: a restore shows it as is.
+          const cacheKey = _buildCacheKey(state)
+          if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
+          await cache.init(cacheKey, q, !isIndexing?.(), searchTerms).catch(() => {/* best-effort */})
+          // In slices, as a stream writes them: chunks of a bounded size.
+          for (let i = 0; i < streamedOrder.length; i += MERGE_CACHE_SLICE)
+            cache.appendBatch(cacheKey, streamedOrder.slice(i, i + MERGE_CACHE_SLICE))
+          cache.flush(cacheKey)
+          await cache.markComplete(cacheKey).catch(() => {/* non-fatal */})
+          break
+        }
+      }
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        console.error('[useFullTextSearch] FTS merge stream failed:', err)
+        searchError.value = streamedOrder.length ? null : 'searchFailed'
+      }
+    } finally {
+      if (_streamAbort === abort) _streamAbort = null
+      if (!isSuperseded()) {
+        isSearching.value = false
+        runningState = null
+        currentStage.value = null
+        clearStageLabel()
+      }
+    }
+    if (!isSuperseded() && held.value === state) void refine()
   }
 
   /** Rewrites a resumed hit's mark term ids (stream-local) onto the search's table. */
@@ -519,10 +757,9 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     rerunWhenIndexed = null
   }
 
-  /** Drops the cached results of `q` as last searched (in the scope they were searched in). */
-  function clearCachedResults(q: string): void {
-    const normalizedQuery = q.trim().toLowerCase()
-    cache.remove(_buildCacheKey(normalizedQuery, searchedScope.value)).catch(() => {/* non-fatal */})
+  /** Drops the cached results the tab shows (keyed by what they hold). */
+  function clearCachedResults(_q: string): void {
+    if (held.value) cache.remove(_buildCacheKey(held.value)).catch(() => {/* non-fatal */})
   }
 
   /** A search shown from a cache entry made while the index was building: run again, from
@@ -534,7 +771,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       if (wasIndexing && !indexing && rerunWhenIndexed && rerunWhenIndexed === executedQuery.value) {
         const q = rerunWhenIndexed
         rerunWhenIndexed = null
-        executeSearch(q, undefined, searchedScope.value).catch((err) => console.error('[useFullTextSearch] re-run after indexing failed:', err))
+        executeSearch(q, undefined, held.value ?? undefined).catch((err) => console.error('[useFullTextSearch] re-run after indexing failed:', err))
       }
     },
   )
@@ -547,13 +784,12 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
    *  - unfinished: resume the stream after the last cached hit;
    *  - finished on a built index: nothing more to do.
    * False when there is nothing cached (the caller searches).
-   * `scope`: the scope the cached hits were searched in (saved with the tab - after a filter
-   * that only narrowed, it is wider than the current filter); absent = the current filter.
+   * `state`: what the cached hits hold (saved with the tab - it may be wider than the current
+   * filter and settings, which refine then applies); absent = the current ones.
    */
-  async function loadCachedResults(q: string, scope?: SearchScope): Promise<boolean> {
-    const normalizedQuery = q.trim().toLowerCase()
-    scope ??= currentScope ? await currentScope() : WHOLE_LIBRARY
-    const cacheKey = _buildCacheKey(normalizedQuery, scope)
+  async function loadCachedResults(q: string, state?: HeldSearch): Promise<boolean> {
+    state ??= await freshHeld(q)
+    const cacheKey = _buildCacheKey(state)
     // Showing another result set stops the running search; a search started while the
     // cache answers wins, and this one then shows nothing (true: the caller must not search).
     await cancelSearch()
@@ -567,22 +803,27 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     streamedOrder = cached.results   // cached in the order it streamed
     streamedIn = indexBookOrder.value   // the cache key carries the index order
     searchTerms = cached.terms
-    setSnippetContextWords(settings.searchContextMarginWords)
     executedQuery.value = q
-    searchedScope.value = scope
+    held.value = state
+    registerSnippetHits(cached.results, snippetSearch)
+    updateSnippetSearch()
     hasSearched.value = true
     searchError.value = null
     if (!cached.indexingComplete) {
       if (isIndexing?.()) rerunWhenIndexed = q
-      else executeSearch(q, undefined, scope).catch((err) => console.error('[useFullTextSearch] re-run of a mid-build search failed:', err))
+      else executeSearch(q, undefined, state).catch((err) => console.error('[useFullTextSearch] re-run of a mid-build search failed:', err))
     } else if (!cached.complete) {
-      executeSearch(q, cached, scope).catch((err) => console.error('[useFullTextSearch] resume after tab restore failed:', err))
+      executeSearch(q, cached, state).catch((err) => console.error('[useFullTextSearch] resume after tab restore failed:', err))
+    } else {
+      // Complete: bring it up to the current filter and settings (often nothing to do).
+      void refine()
     }
     return true
   }
 
   return {
-    searchedScope,
+    held,
+    refine,
     startingSearches,
     results,
     resultsVersion,

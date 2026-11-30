@@ -13,7 +13,8 @@
  * and must produce the very same string for the window — keep the two in step.
  */
 import { shallowRef } from 'vue'
-import { ftsSnippetTexts, type FtsSnippetText } from '@/webview-host/seforimApi'
+import { ftsSnippetTexts, ftsEvaluateLines, type FtsSnippetText } from '@/webview-host/seforimApi'
+import { logged } from '@/utils/errorLog'
 import {
   SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
 } from './fullTextSearchTypes'
@@ -102,8 +103,99 @@ function withContext(windowHtml: string, text: FtsSnippetText, hit: FullTextSear
 /** Words of context per side — the search's setting. Set by useFullTextSearch per search. */
 let contextWords = 8
 
-export function setSnippetContextWords(words: number): void {
-  contextWords = words
+/** A search's CURRENT query and settings - one object per search page, updated in place. A held
+ *  hit whose descriptor was located under another word distance or context size is located
+ *  again (ftsEvaluateLines) before its row shows: the page keeps held results across such
+ *  changes instead of searching. Per search, never global: every window draws from this one
+ *  page, and two search tabs on screen must not locate each other's rows. */
+export interface SnippetSearch {
+  query: string
+  maxWordDistance: number
+  requireOrdered: boolean
+  contextWords: number
+  /** Maps an evaluation's term table onto the search's (entry i = local id of its term i). */
+  mapTerms: (terms: readonly string[]) => number[]
+}
+/** Each hit's search (registered as the hits arrive or are restored). */
+const owners = new WeakMap<FullTextSearchResult, SnippetSearch>()
+
+/** Ties hits to their search, whose current settings their rows show under. */
+export function registerSnippetHits(hits: readonly FullTextSearchResult[], owner: SnippetSearch): void {
+  for (const hit of hits) owners.set(hit, owner)
+}
+
+/** A search's settings changed (its object was updated in place): its rows re-render, and
+ *  those located under the old settings are located again. */
+export function snippetSearchChanged(): void {
+  snippetsVersion.value++
+}
+
+/** The hit's descriptor was located under other settings than its search's current ones. */
+function needsRelocate(hit: FullTextSearchResult): boolean {
+  const owner = owners.get(hit)
+  return !!owner && ((hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
+    || (hit.snippetContext || owner.contextWords) !== owner.contextWords)
+}
+
+/** Locates the given hits' descriptors again under their search's current settings, in place. */
+async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
+  const bySearch = new Map<SnippetSearch, FullTextSearchResult[]>()
+  for (const hit of hits) {
+    const owner = owners.get(hit)
+    if (!owner) continue
+    const list = bySearch.get(owner)
+    if (list) list.push(hit)
+    else bySearch.set(owner, [hit])
+  }
+  for (const [owner, ownHits] of bySearch) await relocateFor(owner, ownHits)
+  snippetsVersion.value++
+}
+
+async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[]): Promise<void> {
+  for (let i = 0; i < hits.length; i += FETCH_BATCH) {
+    const batch = hits.slice(i, i + FETCH_BATCH)
+    const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords }
+    const { hits: located, terms } = await ftsEvaluateLines({
+      query: now.query, lineIds: batch.map((h) => h.lineId),
+      maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx,
+    })
+    // Settings moved on meanwhile: the next pass locates under them.
+    if (owner.query !== now.query || owner.maxWordDistance !== now.d || owner.contextWords !== now.ctx) return
+    const toLocal = owner.mapTerms(terms)
+    const byLine = new Map(located.map((h) => [h.lineId, h]))
+    for (const hit of batch) {
+      const fresh = byLine.get(hit.lineId)
+      if (fresh) {
+        const marks = Array.from(fresh.snippetMarks ?? [])
+        for (let m = SNIPPET_MARK_STRIDE - 1; m < marks.length; m += SNIPPET_MARK_STRIDE) marks[m] = toLocal[marks[m]!] ?? marks[m]!
+        hit.snippetStart = fresh.snippetStart
+        hit.snippetEnd = fresh.snippetEnd
+        hit.snippetFlags = fresh.snippetFlags
+        hit.snippetMarks = marks
+        hit.wordDistance = fresh.wordDistance
+        hit.score = fresh.score
+      }
+      // A line that no longer passes keeps its old descriptor (the page filters it by distance).
+      hit.snippetDistance = now.d
+      hit.snippetContext = now.ctx
+      snippetHtml.delete(hit)
+    }
+  }
+}
+
+/** Rows already on screen when the settings changed: located again, then shown. */
+const relocateQueue = new Set<FullTextSearchResult>()
+let relocateScheduled = false
+function queueRelocate(hit: FullTextSearchResult): void {
+  relocateQueue.add(hit)
+  if (relocateScheduled) return
+  relocateScheduled = true
+  queueMicrotask(() => {
+    relocateScheduled = false
+    const hits = [...relocateQueue]
+    relocateQueue.clear()
+    void relocate(hits).then(() => ensureSnippets(hits)).catch(logged('fullTextSearchSnippets: relocate'))
+  })
 }
 
 function isShort(hit: FullTextSearchResult): boolean {
@@ -149,6 +241,7 @@ function touch<K, V>(map: Map<K, V>, key: K, value: V, cap: number) {
  */
 export function snippetHtmlOf(hit: FullTextSearchResult): string | undefined {
   void snippetsVersion.value
+  if (needsRelocate(hit)) { queueRelocate(hit); return undefined }
   const cached = snippetHtml.get(hit)
   if (cached !== undefined) {
     touch(snippetHtml, hit, cached, SNIPPET_HTML_CAP)
@@ -158,7 +251,7 @@ export function snippetHtmlOf(hit: FullTextSearchResult): string | undefined {
   if (text === undefined) return undefined
   touch(snippetTexts, hit.lineId, text, TEXT_CAP)
   let html = buildSnippetHtml(text.text, hit)
-  if (isShort(hit)) html = withContext(html, text, hit, contextWords)
+  if (isShort(hit)) html = withContext(html, text, hit, owners.get(hit)?.contextWords ?? contextWords)
   touch(snippetHtml, hit, html, SNIPPET_HTML_CAP)
   return html
 }
@@ -185,6 +278,10 @@ export function seedSnippetTexts(texts: readonly FtsSnippetText[] | undefined | 
  * nothing rather than empty rows.
  */
 export async function ensureSnippets(hits: readonly FullTextSearchResult[]): Promise<void> {
+  // Descriptors located under other settings are located again first (their flags decide
+  // whether the text needs neighbour context).
+  const stale = hits.filter(needsRelocate)
+  if (stale.length) await relocate(stale)
   const missing: FullTextSearchResult[] = []
   const waits = new Set<Promise<void>>()
   for (const hit of hits) {

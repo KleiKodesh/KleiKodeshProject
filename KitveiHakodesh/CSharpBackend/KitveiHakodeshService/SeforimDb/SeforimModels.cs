@@ -302,7 +302,14 @@ public sealed class CatalogPathArgs { public List<string> Titles { get; set; } =
 public sealed class BookCategoryChainsResult { public List<BookCategoryChain> Rows { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class IsSelectionWithinArgs { public List<BookSelectionRule> Rules { get; set; } = new(); public List<BookSelectionRule> Outer { get; set; } = new(); }
+public sealed class IsSelectionWithinArgs
+{
+    public List<BookSelectionRule> Rules { get; set; } = new();
+    /// <summary>The '@' books on top of Rules; null = no '@' filter.</summary>
+    public List<int>? AtBookIds { get; set; }
+    /// <summary>The scopes already searched; the selection must lie inside their union.</summary>
+    public List<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsSearchedScope> Outers { get; set; } = new();
+}
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class IsSelectionWithinResult { public bool Within { get; set; } }
@@ -386,6 +393,17 @@ public sealed class FtsSnippetTextsArgs
     public List<long>? ShortLineIds { get; set; }
 }
 
+/// <summary>ftsEvaluateLines: held results' lines rebuilt under the given settings, no search.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsEvaluateLinesArgs
+{
+    public string? Query { get; set; }
+    public List<long>? LineIds { get; set; }
+    public int MaxWordDistance { get; set; } = 10;
+    public bool RequireOrdered { get; set; }
+    public int ContextWords { get; set; } = 8;
+}
+
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class FtsSearchStreamArgs
 {
@@ -401,6 +419,12 @@ public sealed class FtsSearchStreamArgs
     /// <summary>The search bar's '@' filter: only these books, on top of Selection. Null = no
     /// '@' filter; empty = no book.</summary>
     public List<int>? AtBookIds { get; set; }
+    /// <summary>Scopes already searched with these settings whose results the caller keeps (a
+    /// widened filter): left out, so only the added books are searched.</summary>
+    public List<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsSearchedScope>? SearchedScopes { get; set; }
+    /// <summary>Index positions the caller already holds (bitmap: bit p of byte p / 8): skipped
+    /// before any check - a search with loosened settings checks only what did not pass before.</summary>
+    public byte[]? SkipPositions { get; set; }
     // Spelling variants / related forms are per word, in the query: '^' / '+'.
 }
 

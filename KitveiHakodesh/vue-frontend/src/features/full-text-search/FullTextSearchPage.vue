@@ -8,9 +8,7 @@ import { useEventListener } from '@vueuse/core'
 import FullTextSearchCardFilterButton from '@/features/full-text-search/FullTextSearchCardFilterButton.vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
-import { useFullTextSearch, searchScopeKey, WHOLE_LIBRARY, type SearchScope } from './useFullTextSearch'
-import { isSelectionWithin } from '@/webview-host/seforimApi'
-import { logged } from '@/utils/errorLog'
+import { useFullTextSearch, type HeldSearch } from './useFullTextSearch'
 import { useFullTextSearchPanelsClose } from './useFullTextSearchPanelsClose'
 import { useFullTextSearchFilters, parseSearchQuery } from './useFullTextSearchFilters'
 import { useFullTextSearchIndexingStatus, watchFullTextSearchIndexStatus, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
@@ -101,7 +99,8 @@ const {
   clearSearch,
   loadCachedResults,
   clearCachedResults,
-  searchedScope,
+  held,
+  refine,
   startingSearches,
 } = useFullTextSearch(
   () => indexingState.value.isIndexing,
@@ -142,6 +141,8 @@ const {
   matchedTermsOf,
   executeSearch,
   clearSearch,
+  // A smaller word distance filters the held results here, no search.
+  () => maxWordDistance.value,
 )
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
@@ -190,14 +191,16 @@ const panelToggles = computed(() => ({
 }))
 useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
 
-// A search on screen re-runs when an option changes (its results are stale), once per user action.
+// A search on screen follows an option change, once per user action - with the least work:
+// a stricter setting filters the held results, a looser one checks only what is not held,
+// another query or word option searches afresh (useFullTextSearch.refine).
 let rerunScheduled = false
 function scheduleRerun() {
   if (rerunScheduled) return
   rerunScheduled = true
   void nextTick(() => {
     rerunScheduled = false
-    if (hasSearched.value && executedQuery.value) handleSearch(executedQuery.value)
+    if (hasSearched.value && executedQuery.value) void refine()
   })
 }
 
@@ -252,24 +255,14 @@ function resetScrollForNewSearch() {
   resultsListRef.value?.cancelRestore()
 }
 
-// The results hold only the books the search ran in. A filter change that only NARROWS keeps
-// them (the page hides the rest, as before); one that reaches books outside them searches again.
-let scopeCheck = 0
-watch([catalog.selectionVersion, atFilterVersion], async () => {
+// The results hold the books the search ran in. A filter change that only NARROWS keeps them
+// (the page hides the rest); one that reaches books not held searches only those and merges
+// their hits in (useFullTextSearch.refine).
+watch([catalog.selectionVersion, atFilterVersion], () => {
   // Nothing searched yet (also a tab restoring its rules before its search): nothing to redo.
   // A search starting right now (its '@' books just resolved) already runs in the new scope.
   if (!executedQuery.value || startingSearches.value > 0) return
-  const check = ++scopeCheck
-  const searched = searchedScope.value
-  const now = { rules: catalog.coreRules(), atBookIds: atScopeBookIdsNow() }
-  if (searchScopeKey(now) === searchScopeKey(searched)) return
-  const atWithin = !searched.atBookIds
-    || (now.atBookIds != null && now.atBookIds.every((id) => searched.atBookIds!.includes(id)))
-  const within = atWithin && await isSelectionWithin(now.rules, searched.rules)
-    .catch(logged('FullTextSearchPage: isSelectionWithin', false))
-  if (within || check !== scopeCheck) return
-  resetScrollForNewSearch()
-  void handleSearch(executedQuery.value)
+  void refine()
 })
 
 function onSearch(q: string) {
@@ -459,7 +452,7 @@ async function saveFilterState(keepScrollCleared = false) {
   const state = {
     searchFilterRules: rules.length ? rules : undefined,
     searchAtFilters: atFilters.value.length ? [...atFilters.value] : undefined,
-    searchScope: searchScopeKey(searchedScope.value) ? searchedScope.value : undefined,
+    searchHeld: held.value ?? undefined,
     searchScrollIndex: lastScrollIndex,
     searchScrollOffset: lastScrollOffset,
     searchZoom: zoom.value !== ZOOM_CONFIG.DEFAULT ? zoom.value : undefined,
@@ -488,7 +481,7 @@ async function onSetDefaultSortOrder(order: IndexBookOrder) {
   watchFullTextSearchIndexStatus()
 }
 
-async function restoreFromTab(searchedIn?: SearchScope) {
+async function restoreFromTab(heldBefore?: HeldSearch) {
   const savedQuery = paneNavigation.activeTab.searchQuery
   if (!savedQuery) return
   searchQuery.value = savedQuery
@@ -497,7 +490,7 @@ async function restoreFromTab(searchedIn?: SearchScope) {
   paneNavigation.updateActiveTab({ title: t('fullTextSearch.tabTitleQuery', { q: term || savedQuery }) })
   // The results were cached under the scope they were searched in (wider than the filter
   // when it only narrowed since); the page filters them to the current one as before.
-  const fromCache = await loadCachedResults(term || savedQuery, searchedIn ?? WHOLE_LIBRARY)
+  const fromCache = await loadCachedResults(term || savedQuery, heldBefore)
   if (!fromCache) handleSearch(term || savedQuery)
 }
 
@@ -526,7 +519,7 @@ onMounted(async () => {
 
   // Restore search query and results from cache/session. The results list creates its
   // scroller AT the saved row once that row is among the results - nothing scrolls to it.
-  await restoreFromTab(saved?.searchScope)
+  await restoreFromTab(saved?.searchHeld)
 
   // Restore the per-tab sort AFTER restoreFromTab: executeSearch() resets sortOrder to
   // the streamed order synchronously at its start, so setting it here wins. For cache-restored

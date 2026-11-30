@@ -35,6 +35,9 @@ export function useFullTextSearchFilters(
   matchedTermsOf: (result: FullTextSearchResult) => string[],
   executeSearch: (q: string) => Promise<void>,
   clearSearch: () => void,
+  /** The word distance to show: held results searched with a larger one are filtered here
+   *  (a smaller distance never searches again). */
+  maxWordDistance: () => number = () => Number.MAX_SAFE_INTEGER,
 ) {
   const paneNavigation = usePaneNavigation()
   const tabStore = useTabStore()
@@ -164,7 +167,9 @@ export function useFullTextSearchFilters(
     const fresh: number[] = []
     const batch = new Map<number, number>()
     // A note hit counts toward its source book (the tree lists real books only).
+    const maxDistance = maxWordDistance()
     for (let i = from; i < raw.length; i++) {
+      if ((raw[i]!.wordDistance ?? 0) > maxDistance) continue
       const b = sourceBookOf(raw[i]!.bookId)
       const n = m.get(b)
       if (n === undefined) fresh.push(b)
@@ -262,8 +267,10 @@ export function useFullTextSearchFilters(
     }
 
     const atIds = atFilterBookIds
-    const isEffectivelyAll = !atIds && !hasRules()
+    const maxDistance = maxWordDistance()
+    const isEffectivelyAll = !atIds && !hasRules() && maxDistance === Number.MAX_SAFE_INTEGER
     const keep = (r: FullTextSearchResult) => {
+      if ((r.wordDistance ?? 0) > maxDistance) return false
       const book = sourceBookOf(r.bookId)
       if (hasRules() && !verdicts.get(book)) return false
       return !atIds || atIds.has(book) || atIds.has(r.bookId)
@@ -294,6 +301,13 @@ export function useFullTextSearchFilters(
     needsRebuild = true
     foldResults()
   }
+
+  // A smaller word distance filters the held results (and their counts) - no new search.
+  watch(maxWordDistance, () => {
+    countedRaw = null
+    refilter()
+    if (isFilterOpen.value) syncCounts(results())
+  })
 
   // A FINISHED selection change (once per job, after its normalize) → verdicts start over,
   // then refilter. Not per rules assignment: normalize may assign several times.

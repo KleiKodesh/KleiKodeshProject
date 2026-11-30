@@ -38,6 +38,7 @@ static class FtsScopeBench
         Console.WriteLine($"SIZE {label} | {"TOTAL",-20} {total / 1048576.0,10:F1} MB");
 #if SCOPED
         Bench(engine, db, label);
+        Refine(engine, db, label);
 #endif
         return 0;
     }
@@ -73,6 +74,41 @@ static class FtsScopeBench
                 times.Sort(); firsts.Sort();
                 Console.WriteLine($"BENCH {label} | {q,-10} | {name,-18} | hits {hits,9:N0} | first batch {firsts[1],8:F0} ms | all {times[1],9:F0} ms");
             }
+    }
+
+    // Held results kept across a change: a loosened word distance checks only the lines not held
+    // (skipPositions); a widened filter searches only the books not held (Without). Each against
+    // the full search it replaces, with the hit counts checked to add up.
+    static void Refine(SeforimDbFtsEngine engine, string db, string label)
+    {
+        var queries = new SeforimDbQueries(db);
+        int tanach = ScalarInt(db, "SELECT id FROM category WHERE parentId IS NULL AND title LIKE 'תנ%' ORDER BY orderIndex LIMIT 1");
+        var onlyTanach = new List<BookSelectionRule> { new() { CategoryId = -1, Checked = false }, new() { CategoryId = tanach, Checked = true } };
+        foreach (string q in new[] { "אמר", "משה", "רבי יהודה" })
+        {
+            var (near, tNear) = Run(engine, q, 5, null, null);
+            var (far, tFar) = Run(engine, q, 20, null, null);
+            var bits = new byte[1 + near.Max(h => h.IndexPosition) / 8];
+            foreach (var h in near) bits[h.IndexPosition >> 3] |= (byte)(1 << (int)(h.IndexPosition & 7));
+            var (added, tAdded) = Run(engine, q, 20, null, new global::FtsLib.FtsPositionSet(bits));
+            Console.WriteLine($"REFINE {label} | {q,-10} | distance 5 -> 20 | full {tFar,8:F0} ms ({far.Count:N0} hits) | held {near.Count:N0} + checked rest {tAdded,8:F0} ms ({added.Count:N0} new) | {(near.Count + added.Count == far.Count ? "counts add up" : "COUNTS DIFFER")}");
+
+            var (inTanach, _) = Run(engine, q, 10, SeforimDbFtsSelectionScope.FromRules(queries, onlyTanach), null);
+            var rest = global::FtsLib.FtsScope.Everything();
+            rest.Without.Add(SeforimDbFtsSelectionScope.FromRules(queries, onlyTanach));
+            var (outside, tOutside) = Run(engine, q, 10, rest, null);
+            var (whole, tWhole) = Run(engine, q, 10, null, null);
+            Console.WriteLine($"REFINE {label} | {q,-10} | Tanach -> library  | full {tWhole,8:F0} ms ({whole.Count:N0} hits) | held {inTanach.Count:N0} + rest only {tOutside,8:F0} ms ({outside.Count:N0} new) | {(inTanach.Count + outside.Count == whole.Count ? "counts add up" : "COUNTS DIFFER")}");
+        }
+    }
+
+    static (List<FtsHit> Hits, double Ms) Run(SeforimDbFtsEngine engine, string q, int distance, global::FtsLib.FtsScope scope, global::FtsLib.FtsPositionSet skip)
+    {
+        var sw = Stopwatch.StartNew();
+        var hits = new List<FtsHit>();
+        foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, q, distance, false, 5, new FtsTermTable(), scope: scope, skipPositions: skip))
+            hits.AddRange(batch.Hits);
+        return (hits, sw.Elapsed.TotalMilliseconds);
     }
 
     static int ScalarInt(string db, string sql)

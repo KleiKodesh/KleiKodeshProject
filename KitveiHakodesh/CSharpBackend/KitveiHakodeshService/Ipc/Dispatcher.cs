@@ -1175,7 +1175,8 @@ public sealed class Dispatcher(
                 case "isSelectionWithin":
                 {
                     var a = MsgPack.De<IsSelectionWithinArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new IsSelectionWithinResult { Within = seforim.Queries.IsSelectionWithin(a.Rules, a.Outer) }));
+                    var outers = a.Outers.Select(o => (o.Selection, o.AtBookIds)).ToList();
+                    return RpcResponse.Ok(MsgPack.Ser(new IsSelectionWithinResult { Within = seforim.Queries.IsSelectionWithin(a.Rules, a.AtBookIds, outers) }));
                 }
 
                 case "getCommentaryList":
@@ -1303,6 +1304,14 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FtsSnippetTextsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(fts.SnippetTexts(a.LineIds ?? new(), a.ShortLineIds ?? new())));
+                }
+
+                // Held results' lines rebuilt under changed settings (context size, a smaller word
+                // distance) for the rows a page shows - no search.
+                case "ftsEvaluateLines":
+                {
+                    var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords)));
                 }
 
                 case "ftsResetIndex":
@@ -1460,7 +1469,8 @@ public sealed class Dispatcher(
                 await fts.StreamSearch(
                     a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords,
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
-                    selection: a.Selection, atBookIds: a.AtBookIds);
+                    selection: a.Selection, atBookIds: a.AtBookIds,
+                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
                 return true;
             }
 

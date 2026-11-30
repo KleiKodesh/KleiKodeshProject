@@ -74,6 +74,10 @@ interface PackedChunk {
   snippetStart: Int32Array
   snippetEnd: Int32Array
   snippetFlags: Int32Array
+  /** Float64: an index position (up to the library's line count, kept exact). */
+  indexPosition: Float64Array
+  snippetDistance: Int32Array
+  snippetContext: Int32Array
   markEnds: Int32Array
   marks: Int32Array
 }
@@ -84,6 +88,7 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     lineId: new Float64Array(n), bookId: new Float64Array(n), score: new Int32Array(n),
     wordDistance: new Int32Array(n), snippetStart: new Int32Array(n), snippetEnd: new Int32Array(n),
     snippetFlags: new Int32Array(n), markEnds: new Int32Array(n),
+    indexPosition: new Float64Array(n), snippetDistance: new Int32Array(n), snippetContext: new Int32Array(n),
   }
   let markCount = 0
   for (const hit of hits) markCount += hit.snippetMarks?.length ?? 0
@@ -98,6 +103,9 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     columns.snippetStart[i] = hit.snippetStart
     columns.snippetEnd[i] = hit.snippetEnd
     columns.snippetFlags[i] = hit.snippetFlags ?? 0
+    columns.indexPosition[i] = hit.indexPosition ?? 0
+    columns.snippetDistance[i] = hit.snippetDistance ?? 0
+    columns.snippetContext[i] = hit.snippetContext ?? 0
     const hitMarks = hit.snippetMarks ?? []
     marks.set(hitMarks, at)
     at += hitMarks.length
@@ -107,8 +115,8 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
 }
 
 function packedBytes(chunk: PackedChunk): number {
-  // Two 8-byte id columns, six 4-byte columns, and the marks.
-  return chunk.lineId.byteLength * 2 + chunk.score.byteLength * 6 + chunk.marks.byteLength
+  // Three 8-byte columns (ids, position), eight 4-byte columns, and the marks.
+  return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 8 + chunk.marks.byteLength
 }
 
 function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
@@ -123,6 +131,9 @@ function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
       snippetStart: chunk.snippetStart[i]!,
       snippetEnd: chunk.snippetEnd[i]!,
       snippetFlags: chunk.snippetFlags[i]!,
+      indexPosition: chunk.indexPosition[i]!,
+      snippetDistance: chunk.snippetDistance[i]!,
+      snippetContext: chunk.snippetContext[i]!,
       // A view into the chunk's one marks array — no copy per hit.
       snippetMarks: chunk.marks.subarray(from, to),
     })

@@ -894,6 +894,45 @@ public sealed class SeforimDbFtsIndexCoordinator
         }
     }
 
+    /// <summary>The search's scope: its selection and '@' books, minus the scopes already
+    /// searched. Null = the whole library.</summary>
+    private FtsLib.FtsScope? ScopeOf(IReadOnlyList<BookSelectionRule>? selection, IReadOnlyCollection<int>? atBookIds,
+                                     IReadOnlyList<FtsSearchedScope>? searchedScopes)
+    {
+        if (_dbPath == null) return null;
+        var db = new SeforimDbQueries(_dbPath);
+        var scope = SeforimDbFtsSelectionScope.FromSelection(db, selection, atBookIds);
+        if (searchedScopes is not { Count: > 0 }) return scope;
+        scope ??= FtsLib.FtsScope.Everything();
+        foreach (var searched in searchedScopes)
+            scope.Without.Add(SeforimDbFtsSelectionScope.FromSelection(db, searched.Selection, searched.AtBookIds)
+                              ?? FtsLib.FtsScope.Everything());
+        return scope;
+    }
+
+    /// <summary>
+    /// Held results' hits rebuilt under other settings (context size, word distance) without a
+    /// search: the lines are checked and their snippets located as a search would. A line that
+    /// no longer passes is absent. Errors are logged and rethrown to the caller.
+    /// </summary>
+    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds,
+                                           int maxWordDistance, bool requireOrdered, int contextWords)
+    {
+        if (!HasDb || !_isReady || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
+        if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
+        try
+        {
+            var terms = new FtsTermTable();
+            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms);
+            return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
+        }
+        catch (Exception ex)
+        {
+            _log(FtsIndexLogLevel.Error, "FTS evaluate lines failed", ex);
+            throw;
+        }
+    }
+
     private string RewriteRelated(string query) =>
         _expander is null ? query : _expander.RewriteQuery(query, SeforimDbFtsRelatedFormExpander.PerTermLimit);
 
@@ -928,11 +967,17 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// the books they select, inside the index (SeforimDbFtsSelectionScope). Null or empty = all.</param>
     /// <param name="atBookIds">The search bar's '@' filter: only these books (on top of the rules).
     /// Null = no '@' filter; empty = no book.</param>
+    /// <param name="searchedScopes">Scopes the caller already searched with these settings and
+    /// keeps the results of (a widened filter): their books are left out, inside the index.</param>
+    /// <param name="skipPositions">Index positions the caller already holds (a bitmap,
+    /// <see cref="FtsLib.FtsPositionSet"/>): skipped before any fetch or check - a search whose
+    /// settings were loosened only checks the lines that did not pass before.</param>
     public async Task StreamSearch(
         string query, int maxWordDistance, bool requireOrdered, int contextWords,
         Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0,
         FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
-        IReadOnlyList<BookSelectionRule>? selection = null, IReadOnlyCollection<int>? atBookIds = null)
+        IReadOnlyList<BookSelectionRule>? selection = null, IReadOnlyCollection<int>? atBookIds = null,
+        IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null)
     {
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query))
@@ -992,9 +1037,7 @@ public sealed class SeforimDbFtsIndexCoordinator
                 bool resultsSent = false;
                 string? stageSinceLastResults = null;
                 var unreadable = new SeforimDbFtsUnreadableRows();
-                var scope = (selection is { Count: > 0 } || atBookIds != null) && _dbPath != null
-                    ? SeforimDbFtsSelectionScope.FromSelection(new SeforimDbQueries(_dbPath), selection, atBookIds)
-                    : null;
+                var scope = ScopeOf(selection, atBookIds, searchedScopes);
                 await RunSearchCoreAsync(query, maxWordDistance, requireOrdered, contextWords, afterPosition,
                     linked.Token,
                     (built, newTerms, snippetTexts, unreadableIds) =>
@@ -1008,7 +1051,8 @@ public sealed class SeforimDbFtsIndexCoordinator
                     {
                         if (resultsSent) stageSinceLastResults = stage;
                         else emit(new FtsStreamChunk { Stage = stage }).GetAwaiter().GetResult();
-                    }, unreadable, matchMode, scope);
+                    }, unreadable, matchMode, scope,
+                    skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null);
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
                 await emit(new FtsStreamChunk { Done = true, UnreadableRowCount = unreadable.Count, UnreadableError = unreadable.FirstError });
@@ -1047,7 +1091,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         CancellationToken ct, Func<List<FtsHit>, List<string>, List<FtsSnippetText>, List<long>, Task> onBatch,
         Action<string>? onStage = null, SeforimDbFtsUnreadableRows? unreadable = null,
         FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
-        FtsLib.FtsScope? scope = null)
+        FtsLib.FtsScope? scope = null, FtsLib.FtsPositionSet? skipPositions = null)
     {
         // Backpressure is why this awaits per batch rather than collecting: each batch is
         // written to the caller's pipe before the next one is built. Each batch goes out with
@@ -1057,7 +1101,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         var terms = new FtsTermTable();
         foreach (var batch in Searcher.SearchInBatches(
                      GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, onStage, afterPosition, unreadable,
-                     matchMode, HiddenBookIds(), scope))
+                     matchMode, HiddenBookIds(), scope, skipPositions))
         {
             await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
         }
