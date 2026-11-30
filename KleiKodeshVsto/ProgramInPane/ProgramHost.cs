@@ -15,7 +15,7 @@ namespace KleiKodesh.ProgramInPane
     /// Word's UI thread never waits on the program: every call to the program's window runs on a worker thread,
     /// and a watchdog lets the window go if the program hangs (a hung window inside Word's pane hangs Word).
     /// </summary>
-    internal sealed class ProgramHost : UserControl
+    public sealed class ProgramHost : UserControl
     {
         static readonly List<ProgramHost> Hosts = new List<ProgramHost>();
         static readonly List<System.Threading.Tasks.Task> Closing = new List<System.Threading.Tasks.Task>();
