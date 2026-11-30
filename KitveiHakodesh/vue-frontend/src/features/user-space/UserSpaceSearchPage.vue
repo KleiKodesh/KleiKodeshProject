@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, triggerRef, computed, onMounted, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import FullTextSearchCardFilterButton from '@/features/full-text-search/FullTextSearchCardFilterButton.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -15,14 +15,14 @@ import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFul
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useUserSpace } from './useUserSpace'
 import { useFolderTextSearch } from './useFolderTextSearch'
-import { pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
+import { pickFolder, userSpaceSearch, type FolderTextSearchFile, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import type { SearchBook } from '@/stores/bookSummaries'
 import { logError } from '@/utils/errorLog'
-import { buildFolderSearchResultTree } from './folderSearchResultTree'
+import { buildFolderSearchResultTree, type FolderIds } from './folderSearchResultTree'
 import { categoryCheckStates } from '@/features/full-text-search/fullTextSearchFilterTree'
-import { isSameOrUnder, scopeIncludes, scopeKey, type SearchScope } from './folderSearchScope'
+import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folderSearchScope'
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 
@@ -310,6 +310,13 @@ async function matchFiles(token: string, isStale: () => boolean = () => false): 
 }
 function setAtFilters(tokens: string[]) {
   atFilters.value = tokens
+  // No tokens: their rows and boxes go, so the maps hold only what the current tokens matched.
+  if (!tokens.length) {
+    atIdByPath.clear()
+    atPathById.clear()
+    atRowsVersion.value++
+    uncheckedAtPaths.value = new Set()
+  }
   const mine = ++atGeneration
   atResolving = (async () => {
     try {
@@ -359,34 +366,83 @@ function onNavigateToBook(id: number) {
 // Its boxes are the filter itself (see "The filter after a search").
 const pathDisplay = useLocalPathDisplayStore()
 const resultsMode = computed(() => searched.value && folderSearch.files.value.length > 0)
-const resultPaths = computed(() => { void folderSearch.version.value; return folderSearch.files.value.map((f) => f.path) })
-const resultTree = computed(() =>
-  buildFolderSearchResultTree(resultPaths.value, {
-    folderTitle: (p) => pathDisplay.titleOf(p, true),
-    fileTitle: (p) => pathDisplay.titleOf(p, false),
-  }),
-)
-// Hebrew names of the Torat Emet folders on the result paths.
-watch(resultPaths, (paths) => {
-  const folders = new Set<string>()
-  for (const p of paths) {
-    let folder = folderOfPath(p)
-    while (folder.length > 3 && !folders.has(folder)) {
-      folders.add(folder)
-      folder = folderOfPath(folder)
+
+// The results shown: those inside the filter's current scope. Kept in place, a poll costing only its
+// NEW files (`seen` says how far `folderSearch.files` was read); a scope change or a new search reads
+// them all again, once.
+const shownFiles = shallowRef<FolderTextSearchFile[]>([])
+const shownResultPaths = shallowRef(new Set<string>())
+const shownHitCount = ref(0)
+const shownVersion = ref(0)
+const resultCount = ref(0)
+/** Folders whose Hebrew names were asked for in this search. */
+const askedFolders = new Set<string>()
+/** The result tree's folder ids, for one search. */
+let resultFolderIds: FolderIds = new Map()
+let seen = 0
+let seenGeneration = -1
+let inScope = scopeMatcher({ folders: [], skipped: [] })
+
+function readResults(fromStart: boolean) {
+  const all = folderSearch.files.value
+  if (folderSearch.generation.value !== seenGeneration) {
+    seenGeneration = folderSearch.generation.value
+    askedFolders.clear()
+    resultFolderIds = new Map()
+    fromStart = true
+  }
+  if (fromStart) {
+    seen = 0
+    shownFiles.value = []
+    shownResultPaths.value = new Set()
+    shownHitCount.value = 0
+  }
+  const shown = shownFiles.value
+  const paths = shownResultPaths.value
+  const newFolders: string[] = []
+  for (; seen < all.length; seen++) {
+    const file = all[seen]!
+    if (inScope(file.path)) {
+      shown.push(file)
+      paths.add(file.path)
+      shownHitCount.value += file.hits.length
+    }
+    // Hebrew names of the Torat Emet folders on the result's path.
+    for (let folder = folderOfPath(file.path); folder.length > 3 && !askedFolders.has(folder); folder = folderOfPath(folder)) {
+      askedFolders.add(folder)
+      newFolders.push(folder)
     }
   }
-  void pathDisplay.request([...folders].map((path) => ({ path, isFolder: true })))
+  resultCount.value = all.length
+  if (newFolders.length) void pathDisplay.request(newFolders.map((path) => ({ path, isFolder: true })))
+  triggerRef(shownFiles)
+  triggerRef(shownResultPaths)
+  shownVersion.value++
+}
+watch(() => folderSearch.version.value, () => readResults(false))
+// The scope object is remade whenever the tree it reads changes (a folder opened, loaded); only a
+// real change of scope re-reads the results.
+let matcherKey: string | null = null
+watch(scope, (s) => {
+  const key = scopeKey(s)
+  if (key === matcherKey) return
+  matcherKey = key
+  inScope = scopeMatcher(s)
+  readResults(true)
+}, { immediate: true })
+
+// The result tree: built only while the filter panel is open (it is what the panel draws).
+const resultTree = computed(() => {
+  void shownVersion.value
+  const paths = isFilterOpen.value && resultsMode.value ? folderSearch.files.value.map((f) => f.path) : []
+  return buildFolderSearchResultTree(paths, {
+    folderTitle: (p) => pathDisplay.titleOf(p, true),
+    fileTitle: (p) => pathDisplay.titleOf(p, false),
+  }, resultFolderIds)
 })
-// The results shown: those inside the filter's current scope.
-const shownResultPaths = computed(() => new Set(resultPaths.value.filter((p) => scopeIncludes(scope.value, p))))
-const shownFiles = computed(() => { void folderSearch.version.value; return folderSearch.files.value.filter((f) => shownResultPaths.value.has(f.path)) })
-const shownHitCount = computed(() => shownFiles.value.reduce((n, f) => n + f.hits.length, 0))
-const shownVersion = ref(0)
-watch(shownFiles, () => { shownVersion.value++ })
 const resultSelectAll = computed(() => {
   const shown = shownResultPaths.value.size
-  return { checked: shown > 0 && shown === resultPaths.value.length, indet: shown > 0 && shown < resultPaths.value.length }
+  return { checked: shown > 0 && shown === resultCount.value, indet: shown > 0 && shown < resultCount.value }
 })
 
 // The result tree's boxes change the same scope: a file by path, a folder by path.
@@ -414,6 +470,17 @@ function onPanelCollapse(node: CategoryNode) {
 }
 function onPanelCheckAll() {
   uncheckedResultFolders.value = new Set()
+  // After a search of a picked folder, "all" is that folder: the User Space folders stay as they are
+  // (re-checking them would widen the search to all of them).
+  if (resultsMode.value && pickedNode.value) {
+    const picked = pickedNode.value
+    const folders = new Set(uncheckedFolderIds.value)
+    for (const id of computerFolderIds(picked)) folders.delete(id)
+    uncheckedFolderIds.value = folders
+    const pickedPath = pathOf(picked)
+    if (pickedPath) uncheckedFilePaths.value = new Set([...uncheckedFilePaths.value].filter((p) => !isSameOrUnder(p, pickedPath)))
+    return
+  }
   checkAll()
 }
 function onPanelUncheckAll() {

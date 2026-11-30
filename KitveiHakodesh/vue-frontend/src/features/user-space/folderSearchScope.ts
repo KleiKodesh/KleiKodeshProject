@@ -23,6 +23,17 @@ export function scopeIncludes(scope: SearchScope, path: string): boolean {
   return scope.folders.some((f) => isSameOrUnder(path, f)) && !scope.skipped.some((k) => isSameOrUnder(path, k))
 }
 
+/** `scopeIncludes` for many paths: the scope's paths are normalised once, here, not per path. */
+export function scopeMatcher(scope: SearchScope): (path: string) => boolean {
+  const folders = scope.folders.map(norm)
+  const skipped = scope.skipped.map(norm)
+  const under = (p: string, f: string) => p === f || (p.length > f.length && p.startsWith(f) && p[f.length] === '\\')
+  return (path) => {
+    const p = norm(path)
+    return folders.some((f) => under(p, f)) && !skipped.some((k) => under(p, k))
+  }
+}
+
 /**
  * True when every file of `scope` was in one of `done`: each folder lies inside a done scope's folder, and
  * whatever that scope skipped inside it is skipped here too. Conservative: false means "maybe new files".

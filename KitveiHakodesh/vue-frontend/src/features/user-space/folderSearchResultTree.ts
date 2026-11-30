@@ -5,23 +5,23 @@ export interface FolderSearchResultTree {
   roots: CategoryNode[]
   /** Result files per folder node, over its whole subtree. */
   totals: Map<number, number>
-  /** Every result file path under a folder node (its subtree). */
-  filePathsOf: (node: CategoryNode) => string[]
   /** The folder a node stands for. */
   folderPathOf: (node: CategoryNode) => string
 }
 
 type Display = { folderTitle: (path: string) => string; fileTitle: (path: string) => string }
 
-// One id per folder path for the app's life: the panel keeps rows and open folders by id, and the tree is
-// rebuilt as results arrive.
-const idByFolder = new Map<string, number>()
-function folderId(folderPath: string): number {
+/**
+ * One id per folder path, kept by the caller for one search (the panel keeps rows and open folders by id,
+ * and the tree is rebuilt as results arrive); a new search starts a new map.
+ */
+export type FolderIds = Map<string, number>
+function folderId(ids: FolderIds, folderPath: string): number {
   const key = folderPath.toLowerCase()
-  let id = idByFolder.get(key)
+  let id = ids.get(key)
   if (id === undefined) {
-    id = -(idByFolder.size + 1)
-    idByFolder.set(key, id)
+    id = -(ids.size + 1)
+    ids.set(key, id)
   }
   return id
 }
@@ -34,9 +34,9 @@ function splitPath(path: string): string[] {
  * Groups the result files by their folders. The folders every result shares are left out (the tree starts
  * where the results part ways). Ids are negative and stable per folder, never clashing with UserSpace's own nodes.
  */
-export function buildFolderSearchResultTree(paths: readonly string[], display: Display): FolderSearchResultTree {
+export function buildFolderSearchResultTree(paths: readonly string[], display: Display, ids: FolderIds): FolderSearchResultTree {
   const makeNode = (title: string, folderPath: string): CategoryNode & { folderPath: string } => ({
-    id: folderId(folderPath), parentId: null, title, level: 0, children: [], books: [], files: [], folderPath,
+    id: folderId(ids, folderPath), parentId: null, title, level: 0, children: [], books: [], files: [], folderPath,
   })
   const top = makeNode('', '')
   const childByKey = new Map<string, CategoryNode & { folderPath: string }>()
@@ -64,23 +64,20 @@ export function buildFolderSearchResultTree(paths: readonly string[], display: D
   const roots = start === top ? top.children : start.files!.length ? [start] : start.children
 
   const totals = new Map<number, number>()
-  const filesUnder = new Map<number, string[]>()
-  const visit = (node: CategoryNode, level: number, parentId: number | null): string[] => {
+  const visit = (node: CategoryNode, level: number, parentId: number | null): number => {
     node.level = level
     node.parentId = parentId
     const shown = display.folderTitle((node as CategoryNode & { folderPath: string }).folderPath)
     if (shown) node.title = shown
-    const all = [...node.files!.map((f) => f.path)]
-    for (const child of node.children) all.push(...visit(child, level + 1, node.id))
-    totals.set(node.id, all.length)
-    filesUnder.set(node.id, all)
-    return all
+    let count = node.files!.length
+    for (const child of node.children) count += visit(child, level + 1, node.id)
+    totals.set(node.id, count)
+    return count
   }
   roots.forEach((r) => visit(r, 0, null))
   return {
     roots,
     totals,
-    filePathsOf: (node) => filesUnder.get(node.id) ?? [],
     folderPathOf: (node) => (node as CategoryNode & { folderPath?: string }).folderPath ?? '',
   }
 }
