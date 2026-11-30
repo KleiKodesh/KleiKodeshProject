@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import UnreachableBadge from './UnreachableBadge.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import type { Component } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -61,7 +60,6 @@ const placed = ref(false)
 interface OverflowRow {
   key: string
   label: string
-  unreachable?: boolean
   icon: Component
   color?: string
   shortcut?: string
@@ -82,7 +80,7 @@ function overflowRow(key: string): OverflowRow {
   }
   // A destination, keyed by its label - settings included.
   const item = APP_NAV_ITEMS.value.find((navItem) => navItem.label === key) ?? APP_NAV_SETTINGS_ITEM
-  return { key, label: item.text, shortcut: item.shortcut, icon: item.icon, color: item.color, unreachable: item.unreachable, title: `${item.text}${item.shortcut ? ` (${item.shortcut})` : ''}
+  return { key, label: item.text, shortcut: item.shortcut, icon: item.icon, color: item.color, title: `${item.text}${item.shortcut ? ` (${item.shortcut})` : ''}
 ${item.description}` }
 }
 
@@ -191,7 +189,6 @@ watch(
       >
         <span class="menu-icon">
           <component :is="row.icon" :style="row.color ? { color: row.color } : {}" />
-          <UnreachableBadge v-if="row.unreachable" />
         </span>
         <span class="menu-label">{{ row.label }}</span>
         <span v-if="row.shortcut" class="menu-shortcut">{{ row.shortcut }}</span>

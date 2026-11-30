@@ -13,8 +13,6 @@ export interface HomeSuggestionCard {
   path: string
   icon: Component
   color?: string
-  /** External destination that can't be reached right now: broken-connection badge. */
-  unreachable?: boolean
   open: (openInNewTab: boolean) => void
   /** A remove-only action (no pin), e.g. a UserSpace root. Called at once, no exit
    *  animation: the caller may still ask to confirm. */

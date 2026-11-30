@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import UnreachableBadge from '@/layout/UnreachableBadge.vue'
 import { ref, computed } from 'vue'
 import { IconPin12Filled, IconDelete16Filled, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
@@ -159,7 +158,6 @@ function onRemove() {
     >
       <span class="card-icon-wrap">
         <component :is="card.icon" class="card-icon" :style="card.color ? { color: card.color } : undefined" />
-        <UnreachableBadge v-if="card.unreachable" />
       </span>
       <span class="card-text">
         <span class="card-title">{{ card.title }}</span>

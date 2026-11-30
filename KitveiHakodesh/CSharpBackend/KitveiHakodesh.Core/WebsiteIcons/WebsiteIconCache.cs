@@ -222,7 +222,7 @@ public sealed class WebsiteIconCache
 
     /// <summary>Connects only to a public internet address; loopback, private, link-local and
     /// other non-public ranges are refused.</summary>
-    private static async ValueTask<Stream> ConnectToPublicAddressOnlyAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    internal static async ValueTask<Stream> ConnectToPublicAddressOnlyAsync(SocketsHttpConnectionContext context, CancellationToken ct)
     {
         IPAddress[] addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
         IPAddress? target = addresses.FirstOrDefault(IsPublic)

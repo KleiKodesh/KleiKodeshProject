@@ -250,6 +250,13 @@ public sealed class Dispatcher(
                     var icon = await websiteIcons.GetAsync(a.Url, ct);
                     return RpcResponse.Ok(icon is null ? null : MsgPack.Ser(icon));
                 }
+                case "websiteReachable":
+                {
+                    // The site's own server answering (not a filter's block page) - the icon's broken-link badge.
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconArgs>(req.Args);
+                    bool reachable = await global::KitveiHakodesh.Core.WebsiteIcons.WebsiteReachabilityProbe.IsReachableAsync(a.Url, ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.WebsiteIcons.WebsiteReachable { Reachable = reachable }));
+                }
                 // The Websites & add-ins page: Otzaria's installed addins, read from its plugins folder (no index wait).
                 case "otzariaInstalledAddins":
                     return RpcResponse.Ok(MsgPack.SerList(global::KitveiHakodesh.Core.LocalFiles.OtzariaInstalledAddins.List()));
@@ -1348,7 +1355,7 @@ public sealed class Dispatcher(
                 case "userSpaceFolderTextSearchStart":
                 {
                     var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
-                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered);
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
                 }
                 case "userSpaceFolderTextSearchPoll":

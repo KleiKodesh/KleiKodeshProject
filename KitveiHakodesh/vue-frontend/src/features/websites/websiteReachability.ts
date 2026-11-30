@@ -1,12 +1,13 @@
 import { computed, reactive, type ComputedRef } from 'vue'
 import { useOnline } from '@vueuse/core'
+import { serviceCall } from '@/webview-host/serviceClient'
 
 /**
- * Whether a website can be reached, for the red broken-link badge on its icon (same badge
- * and same method the Hameshiv nav button used).
+ * Whether a website can be reached, for the red broken-link badge on its icon.
  *
- * A no-cors fetch resolves (opaque) whenever the server answered at all and rejects only on
- * a network failure - DNS, refused, offline, or our timeout. One check per site address,
+ * The service asks (Core WebsiteReachabilityProbe): a page fetch is opaque and a content filter's
+ * block page would look like a working site. Unreachable = network failure, timeout, or the
+ * filter's block answer (418). One check per site address,
  * shared by every icon of that site. Offline is known at once from the OS online state.
  * Re-checked every minute while unreachable (the badge clears without a restart) and every
  * 10 minutes while reachable.
@@ -24,10 +25,13 @@ async function check(origin: string): Promise<void> {
   inFlight.add(origin)
   let ok: boolean
   try {
-    await fetch(`${origin}/`, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) })
-    ok = true
+    const reply = await serviceCall<{ reachable: boolean }>('websiteReachable', { url: origin }, AbortSignal.timeout(TIMEOUT_MS + 4000))
+    ok = reply.reachable
   } catch {
-    ok = false
+    // The service itself did not answer: say nothing about the site (its own banner covers that).
+    inFlight.delete(origin)
+    checkedAt[origin] = Date.now()
+    return
   }
   inFlight.delete(origin)
   answered[origin] = ok
