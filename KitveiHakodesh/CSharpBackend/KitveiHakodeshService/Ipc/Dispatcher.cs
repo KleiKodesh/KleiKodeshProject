@@ -46,6 +46,9 @@ public sealed class Dispatcher(
     /// until a reply carries a DIFFERENT id before it reloads (see DbPathResult.InstanceId).</summary>
     private static readonly string InstanceId = Guid.NewGuid().ToString("N");
 
+    /// <summary>The running folder searches (no index); the dispatcher is a singleton, so they live as long as the service.</summary>
+    private readonly global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearch userSpaceFolderTextSearch = new();
+
     /// <summary>Ops a host sends on a timer or to poll state, not because the user did
     /// something. They never touch the idle clock (see DispatchAsync).</summary>
     private static bool IsHousekeepingOp(string op) => op is
@@ -1319,6 +1322,30 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(catalogToc.Status()));
 
                 // ── UserSpace: one ranked search over the user's catalog categories + folders ──
+                // Full-text search of computer folders without an index (Core UserSpaceFolderTextSearch):
+                // start returns an id, the page polls for the files found so far, cancel stops it.
+                case "userSpaceFolderTextSearchStart":
+                {
+                    var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase);
+                    return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
+                }
+                case "userSpaceFolderTextSearchPoll":
+                {
+                    var a = MsgPack.De<UserSpaceFolderTextSearchPollArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSpaceFolderTextSearch.Poll(a.SearchId ?? "", a.FromFile)));
+                }
+                case "userSpaceFolderTextSearchMoreHits":
+                {
+                    var a = MsgPack.De<UserSpaceFolderTextSearchMoreHitsArgs>(req.Args);
+                    if (!localFileGrants.TryValidateFastDocViewSource(a.Path, out string full, out string error))
+                        return RpcResponse.Err(error);
+                    var from = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchPosition { NextBlock = a.NextBlock, NextNote = a.NextNote };
+                    return RpcResponse.Ok(MsgPack.Ser(userSpaceFolderTextSearch.MoreHits(full, a.Query ?? "", from, a.Max, a.MatchCase, ct)));
+                }
+                case "userSpaceFolderTextSearchCancel":
+                    userSpaceFolderTextSearch.Cancel(MsgPack.De<UserSpaceFolderTextSearchPollArgs>(req.Args).SearchId ?? "");
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
                 case "userSpaceSearch":
                 {
                     var a = MsgPack.De<UserSpaceSearchArgs>(req.Args);

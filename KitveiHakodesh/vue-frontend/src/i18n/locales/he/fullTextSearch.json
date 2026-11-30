@@ -11,6 +11,7 @@
     "filterResults": "סינון תוצאות",
     "searchOptions": "אפשרויות חיפוש",
     "cancelSearch": "ביטול חיפוש",
+    "folderSearch": "בחירת תיקייה וחיפוש בקבצים שבה",
     "search": "חיפוש",
     "setDefaultSort": "קבע כברירת מחדל",
     "setDefaultSortHint": "בונה מחדש את אינדקס החיפוש בסדר זה, כך שהתוצאות יגיעו בסדר הזה",

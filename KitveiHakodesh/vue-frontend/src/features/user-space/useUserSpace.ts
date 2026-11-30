@@ -133,10 +133,16 @@ export function useUserSpace() {
     return folderErrors.value.get(node.id) ?? null
   }
 
+  /** A computer folder node's path on disk, or undefined for anything else. */
+  function pathOf(node: CategoryNode): string | undefined {
+    return computerPathById.get(node.id)
+  }
+
   return {
     ROOT,
     rootNodes,
     isComputerNode,
+    pathOf,
     rootKeyOf,
     errorOf,
     ensureLoaded,

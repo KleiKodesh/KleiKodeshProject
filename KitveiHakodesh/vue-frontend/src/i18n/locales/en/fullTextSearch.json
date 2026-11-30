@@ -11,6 +11,7 @@
     "filterResults": "Filter results",
     "searchOptions": "Search options",
     "cancelSearch": "Cancel search",
+    "folderSearch": "Choose a folder and search its files",
     "search": "Search",
     "setDefaultSort": "Set as default",
     "setDefaultSortHint": "Rebuild the search index in this order, so results arrive in it",

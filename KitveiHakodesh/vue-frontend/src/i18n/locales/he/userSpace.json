@@ -16,5 +16,14 @@
   "allRoots": "הכל",
   "rootPills": "סינון לפי תיקייה",
   "wholeCatalog": "קטלוג הספרים",
-  "searchNotIndexed": "חיפוש תוכן בקבצים אישיים עדיין לא זמין."
+  "searchNotIndexed": "חיפוש תוכן בקבצים אישיים עדיין לא זמין.",
+  "folderSearchHint": "Enter מחפש בקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
+  "folderSearchProgress": "נבדקו {searched} מתוך {total} קבצים",
+  "folderSearchListing": "נבדקו {searched} קבצים, ממשיך לאסוף קבצים…",
+  "folderSearchSummary": "תוצאות ב-{files} קבצים",
+  "folderSearchFailed": "{n} קבצים לא נפתחו",
+  "folderSearchNone": "לא נמצאו תוצאות.",
+  "folderSearchMoreInFile": "עוד תוצאות בקובץ זה",
+  "folderSearchFootnote": "הערת שוליים {label}:",
+  "folderSearchEndnote": "הערת סיום {label}:"
 }

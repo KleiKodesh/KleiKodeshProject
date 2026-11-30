@@ -16,5 +16,14 @@
   "allRoots": "All",
   "rootPills": "Filter by folder",
   "wholeCatalog": "Book catalog",
-  "searchNotIndexed": "Searching the content of personal files is not available yet."
+  "searchNotIndexed": "Searching the content of personal files is not available yet.",
+  "folderSearchHint": "Enter searches the files in the checked folders; the folder button lets you choose any folder.",
+  "folderSearchProgress": "Searched {searched} of {total} files",
+  "folderSearchListing": "Searched {searched} files, still finding more…",
+  "folderSearchSummary": "{files} files with results",
+  "folderSearchFailed": "{n} files could not be read",
+  "folderSearchNone": "No matches found.",
+  "folderSearchMoreInFile": "More results in this file",
+  "folderSearchFootnote": "Footnote {label}:",
+  "folderSearchEndnote": "Endnote {label}:"
 }

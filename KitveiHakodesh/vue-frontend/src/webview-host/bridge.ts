@@ -703,6 +703,47 @@ export async function userSpaceSearch(query: string, roots: UserSpaceSearchRoot[
   return serviceCall<UserSpaceSearchResult>('userSpaceSearch', { query, roots })
 }
 
+/** One hit of a folder search: the block FastDocView opens at (a note's: the block that refers to it) and its text. */
+export type FolderTextSearchHit = { blockIndex: number; text: string; isNote: boolean; isEndnote: boolean; noteLabel: string }
+
+/** Where a file's further hits start (-1 = that part read). */
+export type FolderTextSearchPosition = { nextBlock: number; nextNote: number; done: boolean }
+
+/** One file with a hit: the search stops at the file's FIRST hit; the rest come from folderTextSearchMoreHits. */
+export type FolderTextSearchFile = { path: string; first: FolderTextSearchHit; next: FolderTextSearchPosition }
+
+/** A file's next hits after `next` (the "more in this file" expander). */
+export async function folderTextSearchMoreHits(path: string, query: string, next: FolderTextSearchPosition, max = 20): Promise<{ hits: FolderTextSearchHit[]; next: FolderTextSearchPosition }> {
+  return serviceCall('userSpaceFolderTextSearchMoreHits', { path, query, nextBlock: next.nextBlock, nextNote: next.nextNote, max, matchCase: false })
+}
+
+/** A folder search's files found after `fromFile`, and how far it got (filesTotal -1 = still listing). */
+export type FolderTextSearchProgress = {
+  files: FolderTextSearchFile[]
+  filesSearched: number
+  filesTotal: number
+  filesFailed: number
+  done: boolean
+  found: boolean
+}
+
+/**
+ * Full-text search of computer folders WITHOUT an index (Core UserSpaceFolderTextSearch): every file
+ * FastDocView reads under `folders` (minus `skipped`) is searched with FastDocView's own search, in the
+ * background. Returns the search id; poll it with folderTextSearchPoll, stop it with folderTextSearchCancel.
+ */
+export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false): Promise<string> {
+  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase })).value
+}
+
+export async function folderTextSearchPoll(searchId: string, fromFile: number): Promise<FolderTextSearchProgress> {
+  return serviceCall<FolderTextSearchProgress>('userSpaceFolderTextSearchPoll', { searchId, fromFile })
+}
+
+export async function folderTextSearchCancel(searchId: string): Promise<void> {
+  await serviceCall('userSpaceFolderTextSearchCancel', { searchId })
+}
+
 /** Why a computer folder cannot be a UserSpace root yet ("" when it can). */
 export type UserSpaceFolderReason = '' | 'notFound' | 'notIndexedDrive' | 'excluded' | 'systemFolder'
 

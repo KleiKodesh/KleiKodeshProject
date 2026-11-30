@@ -12,6 +12,10 @@ import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch
 import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFullTextSearchPanelsClose'
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useUserSpace } from './useUserSpace'
+import { useFolderTextSearch } from './useFolderTextSearch'
+import { pickFolder } from '@/webview-host/bridge'
+import { useTabStore } from '@/stores/tabStore'
+import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 
 /**
  * Full-text search over UserSpace: the library search's page (same frame, bar, options and
@@ -23,7 +27,9 @@ import { useUserSpace } from './useUserSpace'
 const paneNavigation = usePaneNavigation()
 const tabId = paneNavigation.activeTabId
 const settings = useSettingsStore()
-const { ROOT, ensureLoaded, unload, load } = useUserSpace()
+const { ROOT, ensureLoaded, unload, load, pathOf } = useUserSpace()
+const folderSearch = useFolderTextSearch()
+const tabStore = useTabStore()
 
 // Only the option state is used - nothing is searched until the index exists.
 const { maxWordDistance, requireOrdered, allWords, setAllWords, perWord, isOptionsActive } = useFullTextSearch()
@@ -40,12 +46,58 @@ const filterPanelRef = ref<HTMLElement | null>(null)
 const optionsPanelRef = ref<HTMLElement | null>(null)
 useFullTextSearchPanelsClose({ searchBarRef, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
 
+// There is no UserSpace index yet, so every search (Enter, the search button, the folder button) is the
+// folder search: FastDocView's own search over every file in the checked folders, file by file.
 function onSearch(q: string) {
   if (!q.trim()) return
   searched.value = true
+  const { folders, skipped } = searchScope()
+  void folderSearch.start(q, folders, skipped)
+}
+// The folder button: the user picks any folder on the computer, and its files are searched.
+async function onFolderSearch(q: string) {
+  if (!q.trim()) return
+  const folder = await pickFolder()
+  if (!folder) return
+  searched.value = true
+  void folderSearch.start(q, [folder], [])
 }
 function onClear() {
   searched.value = false
+  folderSearch.clear()
+}
+
+/** The checked roots, and what the user unchecked under them (folders by path, files by path). */
+function searchScope(): { folders: string[]; skipped: string[] } {
+  const folders: string[] = []
+  for (const root of ROOT.value.children) {
+    const path = pathOf(root)
+    if (path && !uncheckedFolderIds.value.has(root.id)) folders.push(path)
+  }
+  const skipped: string[] = [...uncheckedFilePaths.value]
+  const walk = (node: CategoryNode) => {
+    const path = pathOf(node)
+    if (path && uncheckedFolderIds.value.has(node.id)) skipped.push(path)
+    else node.children.forEach(walk)
+  }
+  ROOT.value.children.forEach((root) => root.children.forEach(walk))
+  return { folders, skipped }
+}
+
+function fileName(path: string): string {
+  return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
+}
+
+/** Opens the file in FastDocView at the hit paragraph, in a new tab so the results stay. */
+async function openHit(path: string, blockIndex: number) {
+  const name = fileName(path)
+  const dot = name.lastIndexOf('.')
+  const title = dot > 0 ? name.substring(0, dot) : name
+  const route = '/fast-doc-view' as const
+  const targetTabId = paneNavigation.openTab({ route, title }).id
+  // The page reads its start block from the tab's view state when it mounts.
+  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0 })
+  tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 
 // ── Filter: every book and file in UserSpace, checked by default ─────────────
@@ -178,15 +230,18 @@ onMounted(async () => {
         ref="searchBarRef"
         v-model:search-query="searchQuery"
         v-model:sort-order="sortOrder"
-        :is-searching="false"
+        :is-searching="folderSearch.running.value"
         :result-count="0"
         :total-result-count="0"
+        show-folder-search
         :filter-count="checkedBookIds.size + checkedFilePaths.size"
         :at-filter-count="0"
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
         :show-options-toggle="!showOptionsCard"
         @search="onSearch"
+        @folder-search="onFolderSearch"
+        @cancel="folderSearch.cancel()"
         @clear="onClear"
         @toggle-filter="isFilterOpen = !isFilterOpen"
         @toggle-options="isOptionsOpen = !isOptionsOpen"
@@ -227,7 +282,25 @@ onMounted(async () => {
       />
     </template>
     <template #results>
-      <MessageBanner class="not-indexed" severity="info" :dismissible="false" :message="$t('userSpace.searchNotIndexed')" />
+      <div class="folder-search">
+        <MessageBanner v-if="!searched" class="folder-search__banner" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
+        <MessageBanner v-if="folderSearch.error.value" class="folder-search__banner" severity="error" :dismissible="false" :message="folderSearch.error.value" />
+        <div v-if="searched" class="folder-search__status">
+          <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
+          <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
+          <span v-if="folderSearch.files.value.length">{{ $t('userSpace.folderSearchSummary', { files: folderSearch.files.value.length }) }}</span>
+          <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
+          <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
+        </div>
+        <FolderTextSearchResultsList
+          v-if="folderSearch.files.value.length"
+          :files="folderSearch.files.value"
+          :version="folderSearch.version.value"
+          :generation="folderSearch.generation.value"
+          :query="folderSearch.query.value"
+          @open="openHit"
+        />
+      </div>
     </template>
     <template #filter>
       <FullTextSearchFilterPanel
@@ -254,8 +327,26 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.not-indexed {
-  flex: none;
-  margin: 12px;
+.folder-search {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
+.folder-search__banner {
+  margin: 8px 12px 0;
+}
+.folder-search__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px var(--page-gutter, 14px);
+  color: var(--text-secondary);
+  font-size: 0.9em;
+}
+.folder-search__failed {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+
 </style>

@@ -9,6 +9,7 @@ import {
   IconOptions20Regular,
   IconArrowSort20Regular,
   IconCheckmark20Regular,
+  IconFolderSearch20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -45,9 +46,12 @@ const props = withDefaults(defineProps<{
    * consumed the key — see onInputKeydown for where in the order it runs.
    */
   resultsKeydown?: (event: KeyboardEvent) => boolean
+  /** Shows the folder-search button: searches the files in the page's folders without an index. */
+  showFolderSearch?: boolean
 }>(), { indexSortOrder: 'catalogOrder' })
 const emit = defineEmits<{
   search: [string]
+  folderSearch: [string]
   cancel: []
   toggleFilter: []
   toggleOptions: []
@@ -160,6 +164,12 @@ function handleSearch() {
   if (localQuery.value.trim()) {
     recents.record() // commit the query to recent-searches history
     emit('search', localQuery.value)
+  }
+}
+function handleFolderSearch() {
+  if (localQuery.value.trim()) {
+    recents.record()
+    emit('folderSearch', localQuery.value)
   }
 }
 function handleClear() {
@@ -311,6 +321,16 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         @confirm="confirmSetDefaultSortOrder"
         @cancel="confirmDefaultOrder = null"
       />
+      <button
+        v-if="showFolderSearch && !isSearching"
+        class="bar-btn"
+        type="button"
+        :disabled="disabled || !localQuery.trim()"
+        :title="$t('fullTextSearch.bar.folderSearch')"
+        @click="handleFolderSearch"
+      >
+        <IconFolderSearch20Regular />
+      </button>
       <button
         class="bar-btn"
         type="button"

@@ -525,6 +525,37 @@ public sealed class UserSpaceSearchArgs
     public List<UserSpaceRootArg>? Roots { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderTextSearchStart</c>: the folders to search without an index, the
+/// folders and files under them the user unchecked, and the query.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderTextSearchStartArgs
+{
+    public string? Query { get; set; }
+    public List<string>? Folders { get; set; }
+    public List<string>? Skipped { get; set; }
+    public bool MatchCase { get; set; }
+}
+
+/// <summary>Args for <c>userSpaceFolderTextSearchPoll</c> / <c>userSpaceFolderTextSearchCancel</c>.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderTextSearchPollArgs
+{
+    public string? SearchId { get; set; }
+    public int FromFile { get; set; }
+}
+
+/// <summary>Args for <c>userSpaceFolderTextSearchMoreHits</c>: a file's further hits from where its last page ended.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderTextSearchMoreHitsArgs
+{
+    public string? Path { get; set; }
+    public string? Query { get; set; }
+    public int NextBlock { get; set; }
+    public int NextNote { get; set; }
+    public int Max { get; set; } = 20;
+    public bool MatchCase { get; set; }
+}
+
 /// <summary>One UserSpace root: a catalog category id OR an absolute folder path.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceRootArg
