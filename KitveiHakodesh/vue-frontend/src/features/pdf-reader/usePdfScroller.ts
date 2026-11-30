@@ -17,9 +17,11 @@ import { linkPdfSearchIndex } from './pdfSearchIndexLink'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
-GlobalWorkerOptions.workerSrc = workerUrl
+// A file of its own beside the page (vite.config.ts pdfjsResourcesPlugin), never inlined: an inlined worker had a
+// ~1.8 MB data: url, which every console message of the worker carried to the app's DevTools listener
+// (PdfOpenLog.WatchPage) at ~75 ms of the page's main thread each - tab switches stalled for seconds.
+GlobalWorkerOptions.workerSrc = `${PDF_RESOURCES_URL}build/pdf.worker.min.mjs`
 // The date of a note's popup in the viewer is the Hebrew date, as everywhere in the app (utils/hebrewDateTime.ts; the fork's hook).
 AnnotationLayer.dateFormatter = (date) => formatHebrewDateTime(date)
 

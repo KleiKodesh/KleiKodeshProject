@@ -884,6 +884,10 @@ function pdfjsResourcesPlugin(): Plugin {
   // The form-script sandbox (pdf-reader/pdfScripting.ts; scripts run in QuickJS from wasm/), made from
   // build/pdf.sandbox.mjs with its Sandbox class exported, so each viewer gives it its own window stand-in.
   const SANDBOX = 'build/pdf.sandbox.kh.mjs'
+  // The PDF.js worker, a file of its own (never inlined into the page by the single-file build): its script url
+  // travels with every console message the worker sends, and as a 1.8 MB data: url that stalled the page for
+  // seconds on a tab switch (usePdfScroller.ts). Copied with the rest of dist into every build (KitveiHakodesh.targets).
+  const WORKER = 'build/pdf.worker.min.mjs'
   const sandboxSource = () =>
     fs.readFileSync(path.join(root, 'build/pdf.sandbox.mjs'), 'utf8').replace(/^\/\/# sourceMappingURL=.*$/m, '') +
     '\nexport { Sandbox as KhSandbox };\n'
@@ -905,7 +909,7 @@ function pdfjsResourcesPlugin(): Plugin {
           return res.end(sandboxSource())
         }
         const file = path.resolve(root, rel)
-        if (!file.startsWith(root + path.sep) || !DIRS.includes(rel.split('/')[0]!) || !fs.existsSync(file)) {
+        if (!file.startsWith(root + path.sep) || !(DIRS.includes(rel.split('/')[0]!) || rel === WORKER) || !fs.existsSync(file)) {
           res.statusCode = 404
           return res.end()
         }
@@ -917,6 +921,7 @@ function pdfjsResourcesPlugin(): Plugin {
       for (const d of DIRS) fs.cpSync(path.join(root, d), path.join(outDir, 'pdfjs-dist-res', d), { recursive: true })
       fs.mkdirSync(path.join(outDir, 'pdfjs-dist-res', 'build'), { recursive: true })
       fs.writeFileSync(path.join(outDir, 'pdfjs-dist-res', SANDBOX), sandboxSource())
+      fs.copyFileSync(path.join(root, WORKER), path.join(outDir, 'pdfjs-dist-res', WORKER))
     },
   }
 }
