@@ -313,10 +313,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         resumeOffset: resumeOffset,
                         forceMergeOnComplete: true,
                         ct: cancellationToken,
-                        // Lowest CPU + very-low I/O priority for the whole build, so it
-                        // never contends with searches or the other index rebuilds that
-                        // run alongside it. Same policy as both current hosts.
-                        backgroundPriority: true,
+                        // Normal priority. Background mode (lowest CPU + very-low I/O) made the
+                        // build ~2x slower on an idle PC and starved it for hours on a busy one
+                        // (CI fts-build-speed: 3.4 min -> 4.8 h with the CPU kept busy).
+                        backgroundPriority: false,
                         onMergeProgress: onMergeProgress);
                     break;
                 }

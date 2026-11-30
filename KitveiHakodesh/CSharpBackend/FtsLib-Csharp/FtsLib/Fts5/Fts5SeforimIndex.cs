@@ -191,6 +191,8 @@ namespace FtsLib.Fts5
                     Fts5Index.BuildLines(_openCorpus, _indexPath, limit, totalLines, onProgress, onFlush, ct, backgroundPriority);
                 }
                 ct.ThrowIfCancellationRequested();
+                // The insert pipeline's garbage goes back to the OS before the final phase.
+                Fts5TermDictionaries.ReleaseMemory();
                 onMergeProgress?.Invoke(0, 2);
                 using (BackgroundPriorityScope.Suspend())
                 {
@@ -198,6 +200,7 @@ namespace FtsLib.Fts5
                     onMergeProgress?.Invoke(1, 2);
                     Fts5Index.BuildDictionary(_indexPath);
                 }
+                Fts5TermDictionaries.ReleaseMemory();   // the final dictionary's terms and FM index
                 Fts5Index.MarkComplete(_indexPath);
                 onMergeProgress?.Invoke(2, 2);
             }
