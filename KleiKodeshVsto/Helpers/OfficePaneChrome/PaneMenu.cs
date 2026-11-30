@@ -22,7 +22,10 @@ namespace OfficePaneChrome
             public string Tip, SuperTip;
             /// <summary>The menu disposes <see cref="Image"/> when it closes (an image made fresh for this menu).</summary>
             public bool DisposeImage;
+            /// <summary>A shaded band with bold text, as the menu's header - for a group further down the menu.</summary>
+            public bool Header;
             public static Row Separator => new Row();
+            public static Row Heading(string text) => new Row { Text = text, Header = true };
             internal bool IsSeparator => Text == null;
         }
 
@@ -75,6 +78,7 @@ namespace OfficePaneChrome
             foreach (var row in rows)
             {
                 if (row.IsSeparator) { menu.Items.Add(new ToolStripSeparator { AutoSize = false, Height = 1, Margin = Padding.Empty }); continue; }   // one device pixel, as Office
+                if (row.Header) { menu.Items.Add(new ToolStripLabel(row.Text) { AutoSize = false, Height = Px(HeaderDip), Font = HeaderFont, Margin = Padding.Empty }); continue; }
                 var r = row;
                 var item = new ToolStripMenuItem(row.Text) { AutoSize = false, Height = Px(RowDip), Margin = Padding.Empty, Checked = row.Current, Tag = (object)row.Image ?? (row.Glyph != '\0' ? (object)row.Glyph : null) };
                 item.Click += (s, e) => r.Click?.Invoke();

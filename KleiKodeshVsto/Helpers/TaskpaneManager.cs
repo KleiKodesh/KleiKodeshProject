@@ -43,6 +43,18 @@ namespace KleiKodesh.Helpers
                 catch { return System.Globalization.CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft; }
             };
             SidePanes.NewPaneSuperTip = rtl => KleiKodesh.Ribbon.AddinText.Tip("NewPane");
+            // Another program in a pane of its own: under a heading that says it is the user's own responsibility.
+            SidePanes.MoreRows = rtl => new List<PaneMenu.Row>
+            {
+                PaneMenu.Row.Separator,
+                PaneMenu.Row.Heading(AddinUiLanguage.T("באחריות המשתמש בלבד", "At your own responsibility")),
+                new PaneMenu.Row
+                {
+                    Text = KleiKodesh.Ribbon.AddinText.Label("ProgramInPane"), Glyph = '\uE71D',   // Fluent "all apps"
+                    SuperTip = KleiKodesh.Ribbon.AddinText.Tip("ProgramInPane"),
+                    Click = KleiKodesh.ProgramInPane.ProgramInPane.PickAndOpen,
+                },
+            };
 
             try
             {

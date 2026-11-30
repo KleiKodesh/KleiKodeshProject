@@ -56,6 +56,8 @@ namespace OfficePaneChrome
         /// <summary>The pop-out window's icon (Alt+Tab, system menu).</summary>
         public static Icon PopOutIcon;
 
+        /// <summary>The host's own rows at the end of the selector's menu (e.g. a group under a heading); null for none.</summary>
+        public static Func<bool, IList<PaneMenu.Row>> MoreRows = _ => null;
         /// <summary>Called once for each new side pane (dock position, theme, ...).</summary>
         public static Action<CustomTaskPane> PaneCreated = _ => { };
         /// <summary>Called once for each new view, after it is created and before it is shown (theme, owners, ...).</summary>
@@ -338,6 +340,7 @@ namespace OfficePaneChrome
                 Click = () => Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionRight) });
             rows.Add(new PaneMenu.Row { Text = DockLeftText(rtl), Glyph = Fluent.DockLeft, Current = !side.IsPoppedOut && dock == Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionLeft,
                 Click = () => Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionLeft) });
+            try { var more = MoreRows(rtl); if (more != null) rows.AddRange(more); } catch (Exception ex) { Log("MoreRows: " + ex.Message); }
             PaneMenu.Show(MenuTitle(rtl), rows, anchor, owner, titleBack, rtl, scale, closed);
         }
 

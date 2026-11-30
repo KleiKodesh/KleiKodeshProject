@@ -41,6 +41,7 @@ namespace KleiKodesh.Ribbon
             { "DocDesign", new Entry("עיצוב תורני", "Torah Design", "כלים לעיצוב ספרי קודש", "Tools for laying out seforim") },
             { "Nakdan", new Entry("נקדן דיקטה", "Dicta Nakdan", "נקדן דיקטה עם אפשרויות משודרגות (דרוש חיבור לאינטרנט)", "Dicta Nakdan with extended options (requires an internet connection)") },
             { "RegexFind", new Entry("חיפוש רגקס", "Regex Find", "חיפוש רגקס בוורד עם אפשרויות עיצוב קלות לשימוש", "Regex search in Word with easy-to-use formatting options") },
+            { "ProgramInPane", new Entry("פתח תוכנה בחלונית", "Open App in Pane", "פותח תוכנה או אפליקציה מהמחשב בחלונית נפרדת בתוך Word. התוכנה אינה חלק מכלי קודש", "Opens a program or app from this computer in its own pane inside Word. The program is not part of Klei Kodesh") },
             { "NewPane", new Entry("פתח חלונית צד חדשה", "Open New Side Pane", "פותח חלונית צד נוספת עם התצוגה הנוכחית, כדי לעבוד עם שתי חלוניות בו זמנית", "Opens another side pane with the current view, to work with two side panes at once") },
             { "Settings", new Entry("הגדרות", "Settings", "הגדרות כלי קודש", "Klei Kodesh settings") },
             { "Update", new Entry("עדכון זמין", "Update available", "גרסה חדשה של כלי קודש הורדה ומוכנה להתקנה. לחיצה תתקין אותה.", "A new version of Klei Kodesh is downloaded and ready. Click to install it.") },

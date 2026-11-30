@@ -297,6 +297,10 @@
     <Compile Include="Helpers\SettingsManager.cs" />
     <Compile Include="Helpers\AddinUpdate.cs" />
     <Compile Include="Helpers\TaskpaneManager.cs" />
+    <Compile Include="ProgramInPane\AppPicker.cs" />
+    <Compile Include="ProgramInPane\ProgramHost.cs" />
+    <Compile Include="ProgramInPane\ProgramInPane.cs" />
+    <Compile Include="ProgramInPane\SlotThread.cs" />
     <Compile Include="Helpers\OfficePaneChrome\Native.cs" />
     <Compile Include="Helpers\OfficePaneChrome\Fluent.cs" />
     <Compile Include="Helpers\OfficePaneChrome\ChromeWindow.cs" />
