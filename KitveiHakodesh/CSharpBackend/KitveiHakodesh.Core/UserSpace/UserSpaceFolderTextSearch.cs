@@ -203,12 +203,12 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
 
     private static readonly EnumerationOptions Walk = new()
     {
-        RecurseSubdirectories = true,
         IgnoreInaccessible = true,
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
     };
 
-    /// <summary>Every searchable file under the folders (an entry may also be one file), once, in folder order; Office lock files ("~$") and
+    /// <summary>Every searchable file under the folders (an entry may also be one file), once, as Explorer shows them: in each
+    /// folder its subfolders (each walked whole) before its own files; Office lock files ("~$") and
     /// anything under a skipped folder or equal to a skipped file left out.</summary>
     internal static IEnumerable<string> ListFiles(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, CancellationToken token,
         IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null)
@@ -230,7 +230,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                 continue;
             }
             if (!Directory.Exists(folder)) continue;
-            foreach (string path in Directory.EnumerateFiles(folder, "*", Walk))
+            foreach (string path in FilesSubfoldersFirst(folder, skippedFull, token))
             {
                 token.ThrowIfCancellationRequested();
                 if (!FastDocViewFileTypes.IsSupported(path) || Path.GetFileName(path).StartsWith("~$", StringComparison.Ordinal)) continue;
@@ -238,6 +238,33 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                 yield return path;
             }
         }
+    }
+
+    /// <summary>A folder's files, its subfolders' first (depth first); a skipped subfolder is never opened. A folder
+    /// that cannot be listed is reported (the page prints it) and left out.</summary>
+    private static IEnumerable<string> FilesSubfoldersFirst(string folder, List<string> skippedFull, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        IEnumerable<string> subfolders;
+        try { subfolders = Directory.EnumerateDirectories(folder, "*", Walk).ToList(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            HandledErrorLog.Report($"Folder search: could not list the folders in {folder}", e);
+            yield break;
+        }
+        foreach (string sub in subfolders)
+        {
+            if (skippedFull.Any(s => IsSameOrUnder(sub, s))) continue;
+            foreach (string path in FilesSubfoldersFirst(sub, skippedFull, token)) yield return path;
+        }
+        List<string> files;
+        try { files = Directory.EnumerateFiles(folder, "*", Walk).ToList(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            HandledErrorLog.Report($"Folder search: could not list the files in {folder}", e);
+            yield break;
+        }
+        foreach (string path in files) yield return path;
     }
 
     private static List<string> FullPaths(IEnumerable<string>? paths) =>

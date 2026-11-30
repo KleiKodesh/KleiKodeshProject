@@ -17,9 +17,8 @@ const POLL_MS = 150
  * `version` is what the list reacts to, so a poll costs O(new files), never a copy of everything; the list
  * is windowed, so only the rows on screen are drawn. A new search or `cancel` stops the running one.
  *
- * Files are kept in `order` (the filter tree's order), each found file inserted in its place, so a widened
- * filter's search (`extend`: only the newly added files, the scopes already searched left out) adds its files
- * among the ones shown, never re-reading them.
+ * Files are listed in the order they are found. A widened filter's search (`extend`: only the newly added
+ * files, the scopes already searched left out) adds its files after the ones shown, never re-reading them.
  */
 export function useFolderTextSearch() {
   const files = shallowRef<FolderTextSearchFile[]>([])
@@ -40,21 +39,12 @@ export function useFolderTextSearch() {
   /** Scopes this query has read in full (a cut-short one is not: its files are read again, kept once). */
   const searched: FolderTextSearchScope[] = []
   const shownPaths = new Set<string>()
-  let order: (a: string, b: string) => number = () => 0
 
-  function insert(found: FolderTextSearchFile[]) {
-    const list = files.value
+  function append(found: FolderTextSearchFile[]) {
     for (const file of found) {
       if (shownPaths.has(file.path)) continue
       shownPaths.add(file.path)
-      let lo = 0
-      let hi = list.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        if (order(list[mid]!.path, file.path) <= 0) lo = mid + 1
-        else hi = mid
-      }
-      list.splice(lo, 0, file)
+      files.value.push(file)
     }
   }
 
@@ -70,12 +60,10 @@ export function useFolderTextSearch() {
     error.value = null
   }
 
-  /** A new search. `compare` orders the files (the page's tree order). */
-  async function start(text: string, folders: string[], skipped: string[], compare: (a: string, b: string) => number) {
+  async function start(text: string, folders: string[], skipped: string[]) {
     await cancel()
     reset()
     searched.length = 0
-    order = compare
     query.value = text.trim()
     await run(folders, skipped)
   }
@@ -110,7 +98,7 @@ export function useFolderTextSearch() {
         if (mine !== runToken) return
         if (progress.files.length) {
           received += progress.files.length
-          insert(progress.files)
+          append(progress.files)
           version.value++
         }
         filesSearched.value = progress.filesSearched

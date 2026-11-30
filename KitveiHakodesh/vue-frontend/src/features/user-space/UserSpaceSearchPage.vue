@@ -101,11 +101,9 @@ function onClear() {
 // ── The filter after a search ─────────────────────────────────────────────────
 // The filter is the search's scope. Narrowing it only hides the results outside it; widening it
 // searches ONLY the newly added files (the scopes already read are left out, Core
-// UserSpaceFolderTextSearch) and their results join the shown ones in tree order.
+// UserSpaceFolderTextSearch) and their results are added after the shown ones.
 /** Result-tree folders the user unchecked, by path (the UserSpace tree keeps its own by node id). */
 const uncheckedResultFolders = ref(new Set<string>())
-/** Folders in the order they first joined the scope: the results' order (append only). */
-let orderFolders: string[] = []
 
 function currentScope(): SearchScope {
   const base = searchScope()
@@ -113,26 +111,13 @@ function currentScope(): SearchScope {
 }
 const scope = computed(currentScope)
 
-function noteOrder(folders: string[]) {
-  for (const f of folders) if (!orderFolders.some((o) => o.toLowerCase() === f.toLowerCase())) orderFolders.push(f)
-}
-function orderIndex(path: string): number {
-  const i = orderFolders.findIndex((f) => isSameOrUnder(path, f))
-  return i < 0 ? orderFolders.length : i
-}
-function compareResultPaths(a: string, b: string): number {
-  return orderIndex(a) - orderIndex(b) || a.localeCompare(b, 'he', { numeric: true, sensitivity: 'base' })
-}
-
 let searchedKey = ''
 function startSearch(term: string) {
   searched.value = true
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
-  orderFolders = []
-  noteOrder(folders)
   searchedKey = scopeKey({ folders, skipped })
-  void folderSearch.start(term, folders, skipped, compareResultPaths)
+  void folderSearch.start(term, folders, skipped)
 }
 
 
@@ -442,7 +427,6 @@ watchDebounced(
     searchedKey = key
     const { folders, skipped } = scope.value
     if (folderSearch.covers(folders, skipped)) return
-    noteOrder(folders)
     void folderSearch.extend(folders, skipped)
   },
   { debounce: 300 },
