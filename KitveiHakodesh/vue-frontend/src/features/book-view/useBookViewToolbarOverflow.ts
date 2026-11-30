@@ -75,7 +75,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   // The reader's own marks on the book (the left group, RTL): add a bookmark, the bookmarks list.
   { key: 'bookmark-add', group: 'annotate', zone: 'end' },
   { key: 'note-add', group: 'annotate', zone: 'end' },
-  { key: 'clean-text', group: 'view', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
   { key: 'lines-layout', group: 'view', zone: 'end' },
   { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },

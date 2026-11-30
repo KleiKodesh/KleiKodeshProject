@@ -60,13 +60,8 @@ describe('widthOf', () => {
     for (const key of PAIRS) expect(widthOf(key)).toBe(2)
   })
 
-  it('charges the clean-text combo for its eraser plus chevron', () => {
-    expect(widthOf('clean-text')).toBeGreaterThan(1)
-    expect(widthOf('clean-text')).toBeLessThan(2)
-  })
-
   it('charges every other control one button', () => {
-    for (const key of ALL.filter((k) => !PAIRS.includes(k) && k !== 'clean-text')) expect(widthOf(key)).toBe(1)
+    for (const key of ALL.filter((k) => !PAIRS.includes(k))) expect(widthOf(key)).toBe(1)
   })
 })
 

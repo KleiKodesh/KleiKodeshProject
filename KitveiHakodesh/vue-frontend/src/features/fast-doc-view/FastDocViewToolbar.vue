@@ -124,7 +124,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // The notes split button has the clean-text combo's shape (button + chevron).
   { key: 'notes', group: 'notes', zone: 'center', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'notes', zone: 'center' },
-  { key: 'clean-text', group: 'view', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
   { key: 'ignore-margins', group: 'view', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },

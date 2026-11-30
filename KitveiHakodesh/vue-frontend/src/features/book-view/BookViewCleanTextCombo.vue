@@ -77,6 +77,7 @@ defineExpose({ moreMenuRow, open })
   <ToolbarSplitDropdown
     ref="dropdownRef"
     class="clean-text-combo"
+    single
     :active="cleanTextFlags !== 0"
     :main-title="`${$t('bookView.toolbar.cleanTextOptions')} (Ctrl+D)`"
     :options-title="$t('bookView.toolbar.cleanTextOptions')"

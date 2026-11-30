@@ -5,18 +5,20 @@
  * FastDocView's notes-place button, so both look and behave the same. The dropdown's rows go in
  * the default slot as `.option-row` elements (28 px rows, 180-300 px wide).
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { IconChevronDown12Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useDropdownViewportFit } from '@/composables/useDropdownViewportFit'
 import { useBookViewStore } from '@/stores/bookViewStore'
 
-defineProps<{
+const props = defineProps<{
   active: boolean
   mainTitle: string
   optionsTitle: string
   disabled?: boolean
+  /** One plain button that opens the dropdown: no chevron half, no separators. */
+  single?: boolean
 }>()
 const emit = defineEmits<{ toggle: [] }>()
 
@@ -25,9 +27,10 @@ const { toolbarPosition } = storeToRefs(useBookViewStore())
 const isOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
 const toggleButtonRef = ref<HTMLElement | null>(null)
+const mainButtonRef = ref<HTMLElement | null>(null)
 
 const { justClosed } = useDropdownClose(dropdownRef, () => (isOpen.value = false), {
-  toggleButton: toggleButtonRef,
+  toggleButton: computed(() => (props.single ? mainButtonRef.value : toggleButtonRef.value)),
 })
 useDropdownViewportFit(dropdownRef)
 
@@ -44,12 +47,13 @@ defineExpose({ close, toggleOpen })
 <template>
   <div
     class="split-dropdown"
-    :class="{ active, vertical: toolbarPosition === 'left' || toolbarPosition === 'right' }"
+    :class="{ active, single, vertical: toolbarPosition === 'left' || toolbarPosition === 'right' }"
   >
-    <button class="split-dropdown-main" :disabled="disabled" :title="mainTitle" @click="emit('toggle')">
+    <button ref="mainButtonRef" class="split-dropdown-main" :disabled="disabled" :title="mainTitle" @click="emit('toggle')">
       <slot name="icon" />
     </button>
     <button
+      v-if="!single"
       ref="toggleButtonRef"
       class="split-dropdown-chevron"
       :class="{ open: isOpen }"
@@ -111,6 +115,14 @@ button {
 }
 .split-dropdown-chevron.open {
   color: var(--accent-color);
+}
+.split-dropdown.single {
+  border-inline: none;
+  padding-inline: 0;
+}
+.vertical.single {
+  border-block: none;
+  padding-block: 0;
 }
 .active .split-dropdown-main {
   color: var(--accent-color);
