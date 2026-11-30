@@ -418,6 +418,9 @@ async function main() {
     if (seeded) {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await waitFor('test hooks after seeding', () => page.evaluate(() => !!window.__khTest), 60_000)
+      // The reload tore the first page down mid-start (a launch PDF still loading): its errors are
+      // the rig's own doing, not the app's - shown, not counted.
+      for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
     log(`attached to ${page.url()}`)
     if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
