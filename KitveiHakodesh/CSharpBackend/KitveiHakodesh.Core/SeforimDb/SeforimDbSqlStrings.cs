@@ -1508,6 +1508,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                   AND l.sourceBookId = @base
                   {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
 
+        /// <summary>Every link target of @sourceLineId in @targetBookId, with its reference and link type.</summary>
+        internal const string RelatedLinkTargets = @"
+                SELECT ln.id, ln.lineIndex, ln.heRef, ct.name
+                FROM link lk
+                JOIN line ln ON ln.id = lk.targetLineId
+                LEFT JOIN connection_type ct ON ct.id = lk.connectionTypeId
+                WHERE lk.sourceLineId = @sourceLineId AND lk.targetBookId = @targetBookId";
+
+        internal const string RelatedLineHeRef = "SELECT heRef FROM line WHERE id = @id";
+
         /// <summary>The nearest line of @fromBookId ahead of (or behind) @lineIndex with any link to
         /// @targetBookId, probed by (sourceLineId, targetBookOrderIndex).</summary>
         internal static string RelatedNearestLinkedLine(bool ahead) => $@"

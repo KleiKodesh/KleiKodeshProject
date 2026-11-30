@@ -169,18 +169,73 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         private LinkedLine? LinkedLineFrom(int fromBookId, LinkedLine from, int targetBookId)
         {
-            if (LinkTarget(from.LineId, targetBookId) is { } direct) return direct;
-            foreach (bool ahead in new[] { true, false })
-                if (_db.ReadNearestLinkedLineId(fromBookId, targetBookId, from.LineIndex, ahead) is int lineId
-                    && LinkTarget(lineId, targetBookId) is { } near)
-                    return near;
-            return null;
+            // The reader's place as a reference ("בראשית, יז, י"): every candidate is judged against
+            // it, whichever neighbouring line the links are read from.
+            string? readerRef = _db.ReadLineHeRef(from.LineId);
+            if (LinkTarget(from.LineId, targetBookId, readerRef) is { } direct) return direct;
+
+            // No usable link of its own: the nearest linked line on either side. The closer one
+            // wins, the earlier on a tie (the lines above are already on screen).
+            LinkedLine? behindFound = null, aheadFound = null;
+            int behindIndex = 0, aheadIndex = 0;
+            foreach (bool ahead in new[] { false, true })
+            {
+                int probeFrom = from.LineIndex;
+                for (int hop = 0; hop < NeighbourLinkedLineHops; hop++)
+                {
+                    if (_db.ReadNearestLinkedLineId(fromBookId, targetBookId, probeFrom, ahead) is not int lineId) break;
+                    if (_db.ReadLineIndexOfLine(lineId, fromBookId) is not long index) break;
+                    if (LinkTarget(lineId, targetBookId, readerRef) is { } near)
+                    {
+                        if (ahead) { aheadFound = near; aheadIndex = (int)index; }
+                        else { behindFound = near; behindIndex = (int)index; }
+                        break;
+                    }
+                    probeFrom = (int)index;
+                }
+            }
+            if (behindFound == null) return aheadFound;
+            if (aheadFound == null) return behindFound;
+            return from.LineIndex - behindIndex <= aheadIndex - from.LineIndex ? behindFound : aheadFound;
         }
 
-        /// <summary>GetLinkTargetForSourceLineAndBook: commentary-shaped links first, then the
-        /// earliest target line.</summary>
-        private LinkedLine? LinkTarget(int sourceLineId, int targetBookId) =>
-            _db.ReadLinkTarget(sourceLineId, targetBookId) is { } t ? new LinkedLine(t.LineId, t.LineIndex) : null;
+        /// <summary>How many linked neighbours are tried on each side before giving up (a
+        /// neighbour whose only links are cross-references to other chapters has no answer).</summary>
+        private const int NeighbourLinkedLineHops = 8;
+
+        /// <summary>
+        /// The line a source line links to in the target book. Commentary-shaped links come first
+        /// (a REFERENCE link to some other passage is not the commentary on this one). Among them,
+        /// the target nearest the reader's chapter and verse - the same-chapter one at or before
+        /// the verse first - and only without a readable reference, the earliest line. A
+        /// non-commentary link into another chapter is no answer (null), so the neighbours decide.
+        /// </summary>
+        private LinkedLine? LinkTarget(int sourceLineId, int targetBookId, string? readerRef)
+        {
+            var all = _db.ReadLinkTargets(sourceLineId, targetBookId);
+            if (all.Count == 0) return null;
+            bool Shaped((int LineId, int LineIndex, string? HeRef, string? TypeName) t) =>
+                t.TypeName is "COMMENTARY" or "SUPER_COMMENTARY" or "TARGUM";
+            var pool = all.Any(Shaped) ? all.Where(Shaped).ToList() : all;
+            var reader = ReferenceChapterVerse.Parse(readerRef);
+
+            (int LineId, int LineIndex)? best = null;
+            (int, int, int, int) bestKey = default;
+            foreach (var t in pool)
+            {
+                var at = ReferenceChapterVerse.Parse(t.HeRef);
+                (int, int, int, int) key;
+                if (reader != null && at != null)
+                {
+                    if (!Shaped(t) && at.Value.Chapter != reader.Value.Chapter) continue;
+                    int d = at.Value.Verse - reader.Value.Verse;
+                    key = (Math.Abs(at.Value.Chapter - reader.Value.Chapter), d > 0 ? 1 : 0, Math.Abs(d), t.LineIndex);
+                }
+                else key = (int.MaxValue, 0, 0, t.LineIndex);
+                if (best == null || key.CompareTo(bestKey) < 0) { best = (t.LineId, t.LineIndex); bestKey = key; }
+            }
+            return best is { } b ? new LinkedLine(b.LineId, b.LineIndex) : null;
+        }
 
         // The nearest linked line (ReadNearestLinkedLineId) walks the lines, probing each one's
         // links by (sourceLineId, targetBookOrderIndex) - an index seek to the target's links

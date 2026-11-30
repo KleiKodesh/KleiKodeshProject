@@ -2287,15 +2287,26 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return rows;
             }
 
-            /// <summary>GetLinkTargetForSourceLineAndBook's first row: (line id, lineIndex - 0 when NULL).</summary>
-            internal (int LineId, int LineIndex)? ReadLinkTarget(int sourceLineId, int targetBookId)
+            /// <summary>Every link target of a source line in a target book: (line id, lineIndex - 0 when NULL, reference, link type name).</summary>
+            internal List<(int LineId, int LineIndex, string? HeRef, string? TypeName)> ReadLinkTargets(int sourceLineId, int targetBookId)
             {
+                var list = new List<(int, int, string?, string?)>();
                 using var cmd = _conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.GetLinkTargetForSourceLineAndBook;
+                cmd.CommandText = SeforimDbSqlStrings.RelatedLinkTargets;
                 cmd.Parameters.AddWithValue("@sourceLineId", sourceLineId);
                 cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
                 using var r = cmd.ExecuteReader();
-                return r.Read() ? (r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1)) : null;
+                while (r.Read())
+                    list.Add((r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+                return list;
+            }
+
+            internal string? ReadLineHeRef(int lineId)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.RelatedLineHeRef;
+                cmd.Parameters.AddWithValue("@id", lineId);
+                return cmd.ExecuteScalar() as string;
             }
 
             internal int? ReadNearestLinkedLineId(int fromBookId, int targetBookId, int lineIndex, bool ahead)
