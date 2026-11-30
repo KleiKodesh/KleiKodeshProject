@@ -1,0 +1,32 @@
+name: Folder search language bench
+
+# Speed of the folder text search (no index) with the library query language against the plain-word path, over
+# FastDocView's test-data, on one machine. Runs by hand or on a push to bench/**.
+on:
+  push:
+    branches: ['bench/**']
+    paths: ['KitveiHakodesh/CSharpBackend/Benchmarks/FolderSearchLanguageBench/**', '.github/workflows/folder-search-language-bench.yml']
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Warm runs per query
+        default: '3'
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out FastDocView (code + test-data) only
+        run: git submodule update --init --recursive KitveiHakodesh/FastDocView
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build KitveiHakodesh/CSharpBackend/Benchmarks/FolderSearchLanguageBench/FolderSearchLanguageBench.csproj -c Release -nologo
+      - name: Run
+        shell: pwsh
+        run: |
+          $runs = '${{ github.event.inputs.runs }}'; if (-not $runs) { $runs = '3' }
+          dotnet KitveiHakodesh/CSharpBackend/Benchmarks/FolderSearchLanguageBench/bin/Release/net10.0-windows/FolderSearchLanguageBench.dll "$PWD/KitveiHakodesh/FastDocView/test-data" $runs
