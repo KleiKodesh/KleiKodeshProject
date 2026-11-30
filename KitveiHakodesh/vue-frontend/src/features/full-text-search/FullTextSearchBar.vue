@@ -90,9 +90,10 @@ function toggleSortDropdown() {
   if (justClosed.value) return
   isSortDropdownOpen.value = !isSortDropdownOpen.value
 }
+// The menu stays open on a pick: the user sees the results re-sort behind it and can then
+// make the order the default without reopening it. A click outside closes it.
 function selectSortOrder(value: FullTextSearchSortOrder) {
   emit('update:sortOrder', value)
-  isSortDropdownOpen.value = false
 }
 
 // ── Default order ─────────────────────────────────────────────────────────────
