@@ -7,7 +7,6 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using KitveiHakodeshLib.Bridge;
 using DockPosition = Microsoft.Office.Core.MsoCTPDockPosition;
 using Word = Microsoft.Office.Interop.Word;
 
@@ -50,7 +49,7 @@ namespace KleiKodesh.Helpers
                 var icon = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KleiKodesh_Main.ico");
                 if (File.Exists(icon)) SidePanes.PopOutIcon = new Icon(icon);
             }
-            catch (Exception swallowed) { HostErrorLog.Report("TaskpaneManager.EnsureConfigured", swallowed); }
+            catch { }
 
             SidePanes.PaneCreated = OnPaneCreated;
             SidePanes.ViewCreated = OnViewCreated;
@@ -108,7 +107,7 @@ namespace KleiKodesh.Helpers
         static void OnPaneCreated(Microsoft.Office.Tools.CustomTaskPane pane)
         {
             // A fresh pane: the moment the weekly update check may run (in the background).
-            try { KleiKodesh.Helpers.AddinUpdate.AddinUpdateState.PaneOpened(); } catch (Exception swallowed) { HostErrorLog.Report("TaskpaneManager.OnPaneCreated", swallowed); }
+            try { KleiKodesh.Helpers.AddinUpdate.AddinUpdateState.PaneOpened(); } catch { }
 
             RestoreDockPosition(pane);
             OfficeThemeWatcher.Attach(pane.Control);
@@ -139,7 +138,7 @@ namespace KleiKodesh.Helpers
             if (setReopen != null)
             {
                 Word.Document doc = null;
-                try { doc = Globals.ThisAddIn.Application.ActiveWindow.Document; } catch (Exception swallowed) { HostErrorLog.Report("TaskpaneManager.OnViewCreated", swallowed); }
+                try { doc = Globals.ThisAddIn.Application.ActiveWindow.Document; } catch { }
                 if (doc != null)
                     setReopen.Invoke(view, new object[] { new Func<bool>(() => ReopenUnelevated(doc)) });
             }
