@@ -105,7 +105,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const openId = `${Date.now().toString(36)}-${++openCounter}-${Math.random().toString(36).slice(2)}`
     pendingOpenId = openId
     try {
-      return await api.open(path, openId)
+      try {
+        return await api.open(path, openId)
+      } catch (caught) {
+        // the file changed again while the open read it (a first lookup, e.g. its stylesheet): open it once more
+        if (!isFastDocViewSourceChangedError(caught) || pendingOpenId !== openId) throw caught
+        return await api.open(path, openId)
+      }
     } finally {
       if (pendingOpenId === openId) pendingOpenId = null
     }
@@ -117,7 +123,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     void api.cancelOpen?.(openId).catch(() => {})
   }
 
-  async function open(path: string, openOptions: { reachIndex?: number } = {}): Promise<void> {
+  async function open(path: string, openOptions: { reachIndex?: number } = {}, isRetry = false): Promise<void> {
     const generation = ++openGeneration
     cancelPendingOpen()
     await closeCurrent()
@@ -151,6 +157,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       void loadOutline(opened.documentId, generation)
       if (!summaryToShow.isIndexComplete) void buildIndexInBackground(opened.documentId, generation)
     } catch (caught) {
+      // changed on disk while the first open scanned to the restored block: open it again, once
+      if (generation === openGeneration && !isRetry && isFastDocViewSourceChangedError(caught)) return await open(path, openOptions, true)
       if (generation === openGeneration) error.value = caught
     } finally {
       if (generation === openGeneration) isLoading.value = false
@@ -174,15 +182,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (generation !== openGeneration || summary.value?.documentId !== documentId) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
-    } catch {
-      // The outline is a convenience: the text reads without it.
+    } catch (caught) {
+      // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
+      void reopenIfSourceChanged(caught, documentId)
     }
   }
 
   /**
    * A first open returns after its first blocks: keep building the index, one scan call at a
    * time, until it is complete. Stops when the document is replaced, closed or a call fails
-   * (a changed file reopens through the next blocks fetch). On completion the outline and
+   * (a changed file reopens). On completion the outline and
    * weights are fetched again in full.
    */
   function withScanState(current: FastDocViewSummary, state: FastDocViewScanState): FastDocViewSummary {
@@ -210,9 +219,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         state = await api.scan(documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN)
         failures = 0
       } catch (caught) {
-        // A changed file (or a forgotten id) reopens through the next blocks fetch, which
-        // starts a new build; anything else is retried with backoff, then reported.
-        if (isFastDocViewSourceChangedError(caught) || !isCurrent()) return
+        // A changed file (or a forgotten id) reopens, which starts a new build; anything
+        // else is retried with backoff, then reported.
+        if (!isCurrent()) return
+        if (isFastDocViewSourceChangedError(caught)) {
+          void reopenIfSourceChanged(caught, documentId)
+          return
+        }
         if (failures >= FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS.length) {
           console.error('[FastDocView] index build stopped after retries', caught)
           indexBuildFailed.value = true
@@ -260,6 +273,30 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     })()
     return reopening
+  }
+
+  /**
+   * Any call on the open document (notes, search, outline, bookmark, details, scan) that failed: a "source changed"
+   * error for the document still shown reopens it (once for all waiters) and resolves true - the caller's rows and
+   * results follow the new summary. A failed reopen (moved, deleted) shows the read error with its retry, as a block
+   * fetch does. Other errors resolve false (the caller handles them).
+   */
+  async function reopenIfSourceChanged(caught: unknown, documentId: string | null | undefined): Promise<boolean> {
+    if (!isFastDocViewSourceChangedError(caught)) return false
+    // a reopen still finishing would hand back its own promise: wait for it, then decide on the document it left
+    if (reopening) await reopening.catch(() => {})
+    if (!documentId || summary.value?.documentId !== documentId) return true   // already reopened or replaced
+    const generation = openGeneration
+    try {
+      await reopen()
+    } catch (reopenFailure) {
+      if (generation === openGeneration && !(reopenFailure instanceof FastDocViewStaleFetchError) && readError.value == null) {
+        console.error('[FastDocView] reopening after a change on disk failed', reopenFailure)
+        readError.value = reopenFailure
+        readErrorNeedsReopen = true
+      }
+    }
+    return true
   }
 
   async function fetchSpan(first: number, end: number, focus: readonly [number, number]) {
@@ -452,6 +489,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     blockAt,
     /** Opens the same file again (as after a change on disk) - diagnostics. */
     reopen,
+    reopenIfSourceChanged,
     /** For tests and diagnostics: how many blocks are held. */
     cachedBlockCount: () => cache.size,
   }

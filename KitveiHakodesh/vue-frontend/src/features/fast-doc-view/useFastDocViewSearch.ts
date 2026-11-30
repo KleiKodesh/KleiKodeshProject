@@ -28,6 +28,8 @@ export interface FastDocViewSearchOptions {
    * the same signal that refetches provisional blocks - and their hits replaced. Omitted: always final.
    */
   isIndexComplete?: () => boolean
+  /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
+  reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
 }
 
 /** One match: the block it is in and which occurrence of the query within that block (the book view's BookViewMatch). */
@@ -166,14 +168,19 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
         }
         replaceMatches(matches.value.withRowsRecounted(recounted, counts))
       }
-    } catch {
-      // A failed recount leaves the matches found so far; the reader can search again.
+    } catch (caught) {
+      // A failed recount leaves the matches found so far; the reader can search again. A changed file reopens (the search runs again).
+      void options.reopenIfSourceChanged?.(caught, documentId)
     } finally {
       isRecountingProvisional = false
       // a newer run noted blocks while this (older) recount was still waiting for the service
       if (myGeneration !== generation && provisionalBlocks.size > 0) void recountProvisional()
     }
   }
+  // A reopen (the file changed on disk) gives the document a new id: the query runs again on it, from the reader's block.
+  watch(options.documentId, (documentId, previous) => {
+    if (documentId && previous && documentId !== previous && query.value.trim()) void run(query.value)
+  })
   if (options.isIndexComplete) watch(options.isIndexComplete, (complete) => { if (complete) void recountProvisional() })
 
   async function run(text: string) {
@@ -214,8 +221,9 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
         if (step.nextBlock < 0 || step.nextBlock <= from) break
         from = step.nextBlock
       }
-    } catch {
-      // A failed step leaves the matches found so far; the reader can search again.
+    } catch (caught) {
+      // A failed step leaves the matches found so far; the reader can search again. A changed file reopens (the search runs again).
+      void options.reopenIfSourceChanged?.(caught, documentId)
     } finally {
       if (myGeneration === generation) isSearching.value = false
     }

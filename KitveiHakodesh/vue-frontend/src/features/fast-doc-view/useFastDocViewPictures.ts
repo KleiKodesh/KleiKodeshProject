@@ -27,13 +27,19 @@ function encodeAttribute(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 }
 
-export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'>, documentId: () => string | undefined) {
+/**
+ * `onMissing`: a picture came back empty (hosted: the service answers empty for a document that changed on disk and
+ * closed, too) - once per document, so the page can check the document is still open and reopen it if not.
+ */
+export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'>, documentId: () => string | undefined,
+                                       onMissing?: (documentId: string) => void) {
   /** pictureId -> source, for the current document; replaced (not mutated) so renders that read it re-run. */
   const sources = shallowRef(new Map<string, string>())
   /** pictureId -> its load under way */
   const pending = new Map<string, Promise<void>>()
   const failed = new Set<string>()
   let sourcesDocumentId: string | undefined
+  let missingReportedFor: string | undefined
 
   function revoke(source: string) {
     if (source.startsWith('blob:')) URL.revokeObjectURL(source)
@@ -68,7 +74,11 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
       const source = await api.pictureSource(id, pictureId)
       if (documentId() !== id) { if (source) revoke(source); return }
       // no such picture (or the document closed meanwhile): the sized empty box stays, silently
-      if (!source) { failed.add(pictureId); return }
+      if (!source) {
+        failed.add(pictureId)
+        if (missingReportedFor !== id) { missingReportedFor = id; onMissing?.(id) }
+        return
+      }
       const next = new Map(sources.value)
       next.set(pictureId, source)
       while (next.size > MAX_PICTURE_SOURCES) {

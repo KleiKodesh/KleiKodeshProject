@@ -18,6 +18,8 @@ export interface FastDocViewNotesOptions {
   summary: Ref<FastDocViewSummary | null>
   /** The notes pane's mounted rows: never evicted. */
   retainedRanges?: () => ReadonlyArray<readonly [number, number]>
+  /** A failed call: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
+  reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
 }
 
 /**
@@ -58,8 +60,9 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
         noteBlocks.value = blocks
         noteCount.value = blocks.length
       }
-    } catch {
-      // The notes pane is a convenience: the text reads without it.
+    } catch (caught) {
+      // The notes pane is a convenience: the text reads without it. A changed file reopens (the new summary reloads the list).
+      void options.reopenIfSourceChanged?.(caught, documentId)
     }
   }
 
@@ -197,11 +200,13 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     await whenNoteKnown(start)
     const clampedEnd = Math.min(end, noteCount.value)
     const focus = [start, clampedEnd] as const
+    const documentId = options.summary.value?.documentId
     try {
       for (const [spanStart, spanEnd] of cache.missingSpans(start, clampedEnd)) await fetchSpan(spanStart, spanEnd, focus)
     } catch (caught) {
-      // A changed file reopens through the text's next blocks fetch; the new summary resets these rows.
+      // A changed file reopens; the new summary resets these rows.
       if (!isFastDocViewSourceChangedError(caught)) throw caught
+      if (documentId) void options.reopenIfSourceChanged?.(caught, documentId)
     }
   }
 

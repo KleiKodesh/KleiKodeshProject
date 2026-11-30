@@ -10,7 +10,12 @@ import { useI18n } from 'vue-i18n'
 import DetailsDialog, { type DetailsRow, type DetailsSection } from '@/components/DetailsDialog.vue'
 import { fastDocViewApi, type FastDocViewProperties, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 
-const props = defineProps<{ filePath: string | null; summary: FastDocViewSummary | null }>()
+const props = defineProps<{
+  filePath: string | null
+  summary: FastDocViewSummary | null
+  /** A failed read: reopens on a "source changed" error (the new document id reads the properties again). */
+  reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
+}>()
 const emit = defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
 
@@ -31,7 +36,7 @@ watch(
       const read = await fastDocViewApi.properties(documentId)
       if (!stale) properties.value = read
     } catch (error) {
-      if (!stale) console.warn('[FastDocView] properties', error)
+      if (!stale && !(await props.reopenIfSourceChanged?.(error, documentId))) console.warn('[FastDocView] properties', error)
     } finally {
       if (!stale) loading.value = false
     }

@@ -218,6 +218,7 @@ const search = useFastDocViewSearch({
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
   isIndexComplete: () => fastDocument.isIndexComplete.value,
+  reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
 // The notes (footnotes, endnotes) are searched SEPARATELY, in the notes pane - as the book view
 // searches its commentary panel apart from its lines. A match in a note is never a match on the
@@ -229,6 +230,7 @@ const notesSearch = useFastDocViewSearch({
   currentBlock: () => notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? 0,
   scope: 'notes',
   isIndexComplete: () => fastDocument.isIndexComplete.value,
+  reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
 const searchMode = ref<SearchMode>('content')
 /** The search bar's slot for the notes pane: where it sits (bottom, right, left). */
@@ -291,7 +293,10 @@ async function onSearchStep(direction: 'forward' | 'backward') {
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
-const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId)
+// An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
+const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
+  void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
+})
 function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
@@ -726,6 +731,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
 const fastNotes = useFastDocViewNotes({
   api: fastDocViewApi,
   summary: fastDocument.summary,
+  reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
   retainedRanges: () => {
     const range = notesPaneRef.value?.renderedRange()
     return range ? [[range.start, range.end]] : []
@@ -866,7 +872,13 @@ async function goToBookmark(href: string) {
   if (!documentId) return
   let name: string
   try { name = decodeURIComponent(href.slice('#bookmark-'.length)) } catch { name = href.slice('#bookmark-'.length) }
-  const blockIndex = await fastDocViewApi.bookmark(documentId, name).catch(() => null)
+  // a changed file reopens, then the lookup runs once more on the reopened document
+  const lookUp = (id: string) => fastDocViewApi.bookmark(id, name)
+  const blockIndex = await lookUp(documentId).catch(async (caught: unknown) => {
+    if (!(await fastDocument.reopenIfSourceChanged(caught, documentId))) return null
+    const reopenedId = fastDocument.summary.value?.documentId
+    return reopenedId && reopenedId !== documentId ? lookUp(reopenedId).catch(() => null) : null
+  })
   if (blockIndex == null) {
     showToast(t('fastDocView.bookmarkNotFound'))
     return
@@ -926,7 +938,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @go-to-start="goToDocumentEdge('start')"
       @go-to-end="goToDocumentEdge('end')"
     />
-    <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" @close="detailsOpen = false" />
+    <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div
       ref="sidePanelResizeArea"
       class="fast-doc-view-body"
