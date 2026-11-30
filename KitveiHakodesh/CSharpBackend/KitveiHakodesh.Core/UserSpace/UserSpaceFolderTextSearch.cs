@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using KitveiHakodesh.Core.Common;
@@ -67,7 +66,6 @@ public sealed class UserSpaceFolderTextSearchProgress
 /// </summary>
 public sealed class UserSpaceFolderTextSearch : IDisposable
 {
-    private const int BlocksPerSearchBatch = 2000;
     private const int PreviewRadiusChars = 90;
     private static readonly TimeSpan ForgetFinishedAfter = TimeSpan.FromMinutes(10);
 
@@ -258,75 +256,26 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         || (path.Length > skippedPath.Length && path.StartsWith(skippedPath, StringComparison.OrdinalIgnoreCase)
             && (path[skippedPath.Length] == '\\' || path[skippedPath.Length] == '/'));
 
-    /// <summary>Every hit of the file (body first, then notes), or null when it has none.</summary>
+    /// <summary>Every hit of the file (body first, then notes), or null when it has none. FastDocView's no-index
+    /// read (WordDocumentQuickSearch.AllHits): one streaming pass over a .docx's main part gives each hit paragraph's
+    /// text as the search read it, with no index and no render; what it cannot decide alone (notes, fields that need
+    /// the index, other formats) opens the file and searches it as before - the same hits either way (FastDocView's
+    /// equality harness, quick-search-bench.yml).</summary>
     private UserSpaceFolderTextSearchFile? SearchFile(string path, string query, WordDocumentSearchOptions options, CancellationToken token)
     {
-        using IWordWindowedDocument document = WordWindowedDocumentOpener.Open(path, _policy, cancellation: token);
-        List<UserSpaceFolderTextSearchPreview> hits = ReadHits(document, query, options, token);
+        var hits = new List<UserSpaceFolderTextSearchPreview>();
+        WordDocumentQuickSearch.AllHits(path, query, options, hit => hits.Add(new UserSpaceFolderTextSearchPreview
+        {
+            BlockIndex = Math.Max(0, hit.BlockIndex),
+            Text = PreviewAround(Spaces.Replace(hit.Text, " ").Trim(), query, options.MatchCase),
+            IsNote = hit.IsNote,
+            IsEndnote = hit.IsNote && hit.NoteKind == WordDocumentNoteKind.Endnote,
+            NoteLabel = hit.NoteLabel,
+        }), token, _policy);
         return hits.Count == 0 ? null : new UserSpaceFolderTextSearchFile { Path = path, Hits = hits };
     }
 
-    /// <summary>All hits: body blocks first, then notes.</summary>
-    private static List<UserSpaceFolderTextSearchPreview> ReadHits(IWordWindowedDocument document, string query, WordDocumentSearchOptions options, CancellationToken token)
-    {
-        var hits = new List<UserSpaceFolderTextSearchPreview>();
-        int from = 0;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            WordDocumentSearchBatch batch = document.Search(query, options, from, BlocksPerSearchBatch);
-            foreach (int block in batch.HitBlocks) hits.Add(BodyHit(document, block, query, options.MatchCase));
-            if (batch.ReachedEnd || batch.NextBlock < 0) break;
-            from = batch.NextBlock;
-        }
-        IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
-        if (references.Count == 0) return hits;
-        int fromNote = 0;
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            WordDocumentSearchBatch batch = document.SearchNotes(query, options, fromNote, BlocksPerSearchBatch);
-            foreach (int note in batch.HitBlocks) hits.Add(NoteHit(document, references, note, query, options.MatchCase));
-            if (batch.ReachedEnd || batch.NextBlock < 0) break;
-            // the body search above completed the index, so the notes search always moves on; guard anyway
-            if (batch.NextBlock == fromNote && !document.IsIndexComplete) document.ScanAhead(BlocksPerSearchBatch);
-            fromNote = batch.NextBlock;
-        }
-        return hits;
-    }
-
-    private static UserSpaceFolderTextSearchPreview BodyHit(IWordWindowedDocument document, int block, string query, bool matchCase)
-    {
-        string text = "";
-        foreach (WordDocumentBlockHtml rendered in document.RenderBlocks(block, 1))
-            text = PreviewAround(PlainText(rendered.Html), query, matchCase);
-        return new UserSpaceFolderTextSearchPreview { BlockIndex = block, Text = text };
-    }
-
-    /// <summary>A note hit opens at the block that refers to the note (note index = place in NoteReferences).</summary>
-    private static UserSpaceFolderTextSearchPreview NoteHit(IWordWindowedDocument document, IReadOnlyList<WordDocumentNoteReference> references, int note, string query, bool matchCase)
-    {
-        string text = "", label = "";
-        foreach (WordDocumentNoteHtml rendered in document.RenderNotes(note, 1))
-        {
-            text = PreviewAround(PlainText(rendered.Html), query, matchCase);
-            label = rendered.Label;
-        }
-        bool known = note < references.Count;
-        return new UserSpaceFolderTextSearchPreview
-        {
-            BlockIndex = known ? references[note].BlockIndex : 0,
-            Text = text,
-            IsNote = true,
-            IsEndnote = known && references[note].Kind == WordDocumentNoteKind.Endnote,
-            NoteLabel = label,
-        };
-    }
-
-    private static readonly Regex Tags = new("<[^>]*>", RegexOptions.Compiled);
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
-
-    internal static string PlainText(string html) => Spaces.Replace(WebUtility.HtmlDecode(Tags.Replace(html, " ")), " ").Trim();
 
     /// <summary>The text around the first match: niqqud and cantillation (U+0591-U+05C7 marks) are passed over
     /// when looking, as the search does; the text itself is kept as written. No match found here (the search's

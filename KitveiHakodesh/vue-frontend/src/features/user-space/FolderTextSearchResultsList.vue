@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { ref, shallowRef, triggerRef, watch } from 'vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
@@ -23,26 +23,49 @@ const emit = defineEmits<{ open: [path: string, blockIndex: number] }>()
 
 type Row = { path: string; hit: FolderTextSearchHit }
 
-/** The files' hits as rows, in found order. Only references are copied (the hits stay in their files). */
-const rows = computed<Row[]>(() => {
-  void props.version
-  const out: Row[] = []
-  for (const file of props.files) for (const hit of file.hits) out.push({ path: file.path, hit })
-  return out
-})
+/**
+ * The files' hits as rows, in found order, kept in place: a version bump appends only the NEW files' rows
+ * (`filesRead` says how far `files` was read), so a poll costs its new hits, never all of them. A new search
+ * (generation) or a new `files` array (the page's scope changed) starts over, once.
+ */
+const rows = shallowRef<Row[]>([])
+const rowCount = ref(0)
+let filesRead = 0
+let readArray: FolderTextSearchFile[] | null = null
+let readGeneration = -1
 
 // Torat Emet files and folders show their Hebrew names (Core LocalPathDisplay), as everywhere else; display only.
 const pathDisplay = useLocalPathDisplayStore()
-watch(
-  () => [props.generation, props.version],
-  () => {
-    void pathDisplay.request(props.files.flatMap((f) => [
-      { path: f.path, isFolder: false },
-      { path: folderOf(f.path), isFolder: true },
-    ]))
-  },
-  { immediate: true },
-)
+const askedPaths = new Set<string>()
+
+function readRows() {
+  if (props.generation !== readGeneration) askedPaths.clear()
+  if (props.files !== readArray || props.generation !== readGeneration) {
+    readArray = props.files
+    readGeneration = props.generation
+    filesRead = 0
+    rows.value = []
+  }
+  const out = rows.value
+  const names: { path: string; isFolder: boolean }[] = []
+  for (; filesRead < props.files.length; filesRead++) {
+    const file = props.files[filesRead]!
+    for (const hit of file.hits) out.push({ path: file.path, hit })
+    if (!askedPaths.has(file.path)) {
+      askedPaths.add(file.path)
+      names.push({ path: file.path, isFolder: false })
+      const folder = folderOf(file.path)
+      if (!askedPaths.has(folder)) {
+        askedPaths.add(folder)
+        names.push({ path: folder, isFolder: true })
+      }
+    }
+  }
+  if (names.length) void pathDisplay.request(names)
+  rowCount.value = out.length
+  triggerRef(rows)
+}
+watch(() => [props.generation, props.version, props.files], readRows, { immediate: true })
 
 function fileName(path: string): string {
   return pathDisplay.titleOf(path, false) || rawFileName(path)
@@ -70,7 +93,7 @@ function hitHtml(hit: FolderTextSearchHit): string {
     <WindowedScroller
       :key="generation"
       class="scroller"
-      :count="rows.length"
+      :count="rowCount"
       :end-padding-em="1"
       :row-source-version="version"
       tabindex="0"
