@@ -63,7 +63,7 @@ namespace FtsLib.Fts5
         /// <summary>Lines between two build-time term dictionaries (after the first 100,000,
         /// which get one per commit so wildcard works early). CI fts-build-speed: one per
         /// commit cost ~45% of the insert time.</summary>
-        const long DictionaryInterval = 2_000_000;
+        const long DictionaryInterval = 1_000_000;
 
         /// <summary>Lines the reader hands the tokenizer, and the tokenizer the inserter, at a time.</summary>
         const int ChunkLines = 1000;
@@ -83,13 +83,13 @@ namespace FtsLib.Fts5
         /// Insert-time FTS5 tuning, applied at every build start (the values are stored in the
         /// table, so a resumed build has them too). No merging while lines go in: automerge off
         /// and crisis merging pushed out of reach, so each segment is written once and merged
-        /// once, by the 'optimize' in <see cref="CompactLines"/>. A 64 MB pending-terms buffer
-        /// (default 1 MB) means far fewer, larger segments (CI fts-build-speed: -6% vs 16 MB).
+        /// once, by the 'optimize' in <see cref="CompactLines"/>. A 32 MB pending-terms buffer
+        /// (default 1 MB) means far fewer, larger segments; 64 MB was ~6% faster but costs RAM.
         /// </summary>
         const string BuildTuning =
             "INSERT INTO line_fts(line_fts, rank) VALUES('automerge', 0);" +
             "INSERT INTO line_fts(line_fts, rank) VALUES('crisismerge', 1000);" +
-            "INSERT INTO line_fts(line_fts, rank) VALUES('hashsize', 67108864);";
+            "INSERT INTO line_fts(line_fts, rank) VALUES('hashsize', 33554432);";
 
         /// <summary>FTS5's defaults, restored once the build is over (see BuildTuning).</summary>
         const string DefaultTuning =
@@ -99,11 +99,11 @@ namespace FtsLib.Fts5
 
         /// <summary>
         /// Per-connection write PRAGMAs. page_size only takes effect on a new file (before the
-        /// first table, and before WAL). 64 MB cache: the build doesn't re-read pages, and a
+        /// first table, and before WAL). 16 MB cache: the build doesn't re-read pages, and a
         /// larger cache only shows up as idle-looking RAM during the build.
         /// </summary>
         const string WritePragmas =
-            "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;";
+            "PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16384; PRAGMA temp_store=MEMORY;";
 
         // ── Resume state ──────────────────────────────────────────────
 
