@@ -89,15 +89,30 @@ static class FtsBuildSpeed
         _db = db; _lines = lines;
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         double idle = MeasureProbe(() => Thread.Sleep(10_000));
-        long peak = 0;
-        using var sampler = new Timer(_ => { using var p = Process.GetCurrentProcess(); peak = Math.Max(peak, p.WorkingSet64); }, null, 0, 250);
+        // Peak working set and peak .NET heap per phase: 0 = inserting lines, 1 = optimize + vacuum,
+        // 2 = final term dictionary (phase marks come from BuildIndex's onMergeProgress).
+        long peak = 0; int phase = 0;
+        var phasePeak = new long[3]; var phaseHeap = new long[3]; var phaseStart = new double[3];
+        var clock = Stopwatch.StartNew();
+        using var sampler = new Timer(_ =>
+        {
+            using var p = Process.GetCurrentProcess();
+            long ws = p.WorkingSet64, heap = GC.GetGCMemoryInfo().HeapSizeBytes;
+            peak = Math.Max(peak, ws);
+            phasePeak[phase] = Math.Max(phasePeak[phase], ws);
+            phaseHeap[phase] = Math.Max(phaseHeap[phase], heap);
+        }, null, 0, 200);
         TimeSpan cpu0 = Process.GetCurrentProcess().TotalProcessorTime;
         var sw = Stopwatch.StartNew();
         double busy = MeasureProbe(() =>
         {
             var index = new Fts5SeforimIndex(dir, () => new SeforimDbFtsCorpus(db));
-            index.BuildIndex(limit: (int)lines, backgroundPriority: background);
+            index.BuildIndex(limit: (int)lines, backgroundPriority: background,
+                onMergeProgress: (done, _) => { if (done < 2) { phase = done + 1; phaseStart[phase] = clock.Elapsed.TotalSeconds; } });
         });
+        for (int i = 0; i < 3; i++)
+            Console.WriteLine($"PHASE {label} | {(i == 0 ? "insert lines" : i == 1 ? "optimize+vacuum" : "term dictionary")} | from {phaseStart[i]:F0}s | " +
+                              $"peak RAM {phasePeak[i] / 1048576.0:F0} MB | of it .NET heap {phaseHeap[i] / 1048576.0:F0} MB");
         double secs = sw.Elapsed.TotalSeconds;
         double cores = (Process.GetCurrentProcess().TotalProcessorTime - cpu0).TotalSeconds / secs;
         SqliteConnection.ClearAllPools();
