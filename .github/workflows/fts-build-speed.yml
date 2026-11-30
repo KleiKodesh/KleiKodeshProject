@@ -1,0 +1,43 @@
+name: FTS build speed
+
+# Times the full-text (FTS5) index build with each speed-up idea on/off (.github/parity/FtsBuildSpeed),
+# every variant in ONE job on one machine so the numbers compare. Results table in the log + artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: "Lines of the corpus to index per variant (app order, from the start)"
+        default: "3000000"
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Time the build variants
+        run: |
+          set -o pipefail
+          dotnet run -c Release --project .github/parity/FtsBuildSpeed \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core" \
+            -- 'C:/dlwork/seforim.db' 'C:/dlwork/speed' '${{ inputs.lines }}' | tee fts-build-speed.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fts-build-speed, path: fts-build-speed.txt }
