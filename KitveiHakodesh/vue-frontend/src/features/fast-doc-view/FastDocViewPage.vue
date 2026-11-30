@@ -234,14 +234,22 @@ const notesSearch = useFastDocViewSearch({
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? 0,
   scope: 'notes',
+  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
 const searchMode = ref<SearchMode>('content')
+// Once the bar's text is no longer the opened query, the query language is dropped (retyping the same text later is a plain search).
+watch([() => search.query.value, () => notesSearch.query.value], ([text, notesText]) => {
+  const opened = openedSearch.value
+  if (opened && text.trim() !== opened.query && notesText.trim() !== opened.query) openedSearch.value = null
+})
 /** The search bar's slot for the notes pane: where it sits (bottom, right, left). */
 const notesSearchSlot = computed<CommentarySlot>(() =>
   effectiveNotesPlace.value === 'right' ? 'side' : effectiveNotesPlace.value === 'left' ? 'side-left' : 'bottom')
 const isNotesSearch = computed(() => slotForSearchMode(searchMode.value) != null)
+// The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
+watch(notesSearchSlot, (slot) => { if (isNotesSearch.value) searchMode.value = ('commentary-' + slot) as SearchMode })
 const activeSearch = computed(() => (isNotesSearch.value ? notesSearch : search))
 function openSearch() {
   searchVisible.value = true
@@ -306,7 +314,7 @@ function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
   const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
-  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.markWords.value) : html
+  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.isLanguageSearch.value ? search.markWords.value : null) : html
   return pictures.withPictureSources(marked)
 }
 
@@ -345,8 +353,13 @@ onMounted(async () => {
   const pendingSearch = fileState?.fastDocViewPendingSearch
   if (pendingSearch?.query) {
     void patchTabState({ fastDocViewPendingSearch: undefined })
-    openedSearch.value = pendingSearch
-    search.query.value = pendingSearch.query
+    openedSearch.value = { ...pendingSearch, query: pendingSearch.query.trim() }
+    if (pendingSearch.inNotes) {
+      // a footnote / endnote hit: the notes pane opens and its own search holds the query
+      notesVisible.value = true
+      searchMode.value = ('commentary-' + notesSearchSlot.value) as SearchMode
+      notesSearch.query.value = openedSearch.value.query
+    } else search.query.value = openedSearch.value.query
     searchVisible.value = true
   }
   const pendingBookmark = fileState?.fastDocViewPendingBookmark
@@ -1151,6 +1164,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               :font-px="notesFontPx"
               :with-picture-sources="pictures.withPictureSources"
               :search-query="searchVisible && isNotesSearch ? notesSearch.query.value : ''"
+              :search-words="notesSearch.isLanguageSearch.value ? notesSearch.markWords.value : null"
               @close="notesVisible = false"
               @go-to-reference="goToNoteReference"
             />

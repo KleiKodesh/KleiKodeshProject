@@ -19,7 +19,7 @@ const props = defineProps<{
   generation: number
   query: string
 }>()
-const emit = defineEmits<{ open: [path: string, blockIndex: number] }>()
+const emit = defineEmits<{ open: [path: string, blockIndex: number, isNote: boolean] }>()
 
 type Row = { path: string; hit: FolderTextSearchHit }
 
@@ -111,7 +111,7 @@ function hitHtml(hit: FolderTextSearchHit): string {
       tabindex="0"
     >
       <template #row="{ index }">
-        <div v-if="rows[index]" class="result-item" @click="emit('open', rows[index]!.path, rows[index]!.hit.blockIndex)">
+        <div v-if="rows[index]" class="result-item" @click="emit('open', rows[index]!.path, rows[index]!.hit.blockIndex, rows[index]!.hit.isNote)">
           <div class="result-header" :title="rows[index]!.path">
             <span class="file-title">{{ fileName(rows[index]!.path) }}</span>
             <span class="sep">›</span>

@@ -149,7 +149,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
             WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
-                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [] };
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
         });
 
     /// <summary>
@@ -157,13 +157,15 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// searches its commentary panel apart from its lines: up to <paramref name="maxNotes"/> notes from
     /// <paramref name="fromNote"/>, in the notes pane's order. The result's blocks are note indexes.
     /// </summary>
-    public FastDocViewSearchResult SearchNotes(string documentId, string query, bool matchCase, int fromNote, int maxNotes) =>
+    public FastDocViewSearchResult SearchNotes(string documentId, string query, bool matchCase, int fromNote, int maxNotes,
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
         Use(documentId, document =>
         {
-            WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase),
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                                  Math.Max(0, fromNote), Math.Clamp(maxNotes, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
-                                                 ProvisionalBlocks = batch.ProvisionalBlocks };
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
         });
 
     /// <summary>The block holding bookmark <paramref name="name"/> (an internal link's target); an index

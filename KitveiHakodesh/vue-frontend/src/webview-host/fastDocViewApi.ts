@@ -105,6 +105,8 @@ export interface FastDocViewHeading {
 export interface FastDocViewSearchStep {
   /** The words a query language matched in this step's hit blocks (wildcards, fuzzy, grammatical forms...): what the page marks. Absent for a plain search. */
   words?: string[]
+  /** True when a query language matched this step (the page marks `words`, never the typed text). */
+  language?: boolean
   hitBlocks: number[]
   hitCounts: number[]
   nextBlock: number
@@ -157,7 +159,7 @@ export interface FastDocViewApi {
    * commentary panel search is separate from its lines): up to `maxNotes` notes from `fromNote`, in
    * the notes pane's own order. `hitBlocks` are note indexes; `nextBlock` the next note to continue from.
    */
-  searchNotes(documentId: string, query: string, matchCase: boolean, fromNote: number, maxNotes: number): Promise<FastDocViewSearchStep>
+  searchNotes(documentId: string, query: string, matchCase: boolean, fromNote: number, maxNotes: number, language?: FastDocViewSearchLanguage | null): Promise<FastDocViewSearchStep>
   /** The block holding bookmark `name` (an internal link's target), or null when there is none. */
   bookmark(documentId: string, name: string): Promise<number | null>
   /** A Torat Emet cross-book link: the file of the book named `bookName` in the library of `fromPath` (null: no such book). */
@@ -249,8 +251,8 @@ export const fastDocViewApi: FastDocViewApi = {
   search: async (documentId, query, matchCase, fromBlock, maxBlocks, language) =>
     (await serviceCall<FastDocViewSearchStep>('fastDocViewSearch', { documentId, query, matchCase, fromBlock, maxBlocks, language: !!language, maxWordDistance: language?.maxWordDistance, requireOrdered: language?.requireOrdered ?? false })) ??
     { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
-  searchNotes: async (documentId, query, matchCase, fromNote, maxNotes) =>
-    (await serviceCall<FastDocViewSearchStep>('fastDocViewSearchNotes', { documentId, query, matchCase, fromNote, maxNotes })) ??
+  searchNotes: async (documentId, query, matchCase, fromNote, maxNotes, language) =>
+    (await serviceCall<FastDocViewSearchStep>('fastDocViewSearchNotes', { documentId, query, matchCase, fromNote, maxNotes, language: !!language, maxWordDistance: language?.maxWordDistance, requireOrdered: language?.requireOrdered ?? false })) ??
     { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
   bookmark: async (documentId, name) =>
     (await serviceCall<{ blockIndex?: number | null }>('fastDocViewBookmark', { documentId, name }))?.blockIndex ?? null,

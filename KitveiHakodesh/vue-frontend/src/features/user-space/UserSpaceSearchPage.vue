@@ -150,7 +150,7 @@ function fileName(path: string): string {
 }
 
 /** Opens the file in FastDocView at the hit paragraph, in a new tab so the results stay. */
-async function openHit(path: string, blockIndex: number) {
+async function openHit(path: string, blockIndex: number, isNote = false) {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
@@ -159,7 +159,7 @@ async function openHit(path: string, blockIndex: number) {
   // The page reads its start block from the tab's view state when it mounts.
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
-  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, ...(opened ? { fastDocViewPendingSearch: opened } : {}) })
+  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote } } : {}) })
   tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 

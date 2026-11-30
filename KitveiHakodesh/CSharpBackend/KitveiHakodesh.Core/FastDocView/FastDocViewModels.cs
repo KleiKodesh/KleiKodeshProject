@@ -133,6 +133,10 @@ public sealed class FastDocViewSearchNotesArgs
     public bool MatchCase { get; set; }
     public int FromNote { get; set; }
     public int MaxNotes { get; set; }
+    /// <summary>As on <see cref="FastDocViewSearchArgs"/>: read the query in the library search's language.</summary>
+    public bool Language { get; set; }
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
 }
 
 /// <summary>One bounded search step: the hit blocks of the scanned range (ascending) with, parallel to them, how
@@ -150,6 +154,8 @@ public sealed class FastDocViewSearchResult
     public int[] ProvisionalBlocks { get; set; } = [];
     /// <summary>The words a query language matched in this step's hit blocks (the page marks them); empty for a substring search.</summary>
     public string[] Words { get; set; } = [];
+    /// <summary>True when the step was matched by a query language (so the page marks <see cref="Words"/>, never the typed text); false for a substring search.</summary>
+    public bool Language { get; set; }
 }
 
 /// <summary>The block holding a bookmark (an internal link's target), or null when there is none.</summary>
