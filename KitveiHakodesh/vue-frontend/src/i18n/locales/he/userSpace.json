@@ -1,11 +1,21 @@
 {
   "addComputerFolder": "הוסף תיקייה מהמחשב",
-  "removeRoot": "הסר מהקטלוג",
+  "addCatalogFolder": "הוסף תיקייה מהקטלוג",
+  "removeRoot": "הסר מהאזור האישי",
   "moveRoot": "גרור לשינוי הסדר",
-  "removeConfirm": "להסיר את \"{title}\" מהקטלוג?",
-  "removeConfirmDesc": "רק הקישור יוסר. הקבצים עצמם לא יימחקו.",
-  "alreadyAdded": "התיקייה כבר נמצאת בקטלוג",
+  "removeConfirm": "להסיר את \"{title}\" מהאזור האישי?",
+  "removeConfirmDesc": "רק הקישור יוסר. הספרים והקבצים עצמם לא יימחקו.",
+  "searchPlaceholder": "חיפוש באזור האישי",
+  "empty": "האזור האישי ריק. הוסף תיקייה מהקטלוג או מהמחשב בכפתורים שבסרגל העליון.",
+  "alreadyAdded": "התיקייה כבר נמצאת באזור האישי",
   "folderReadError": "לא ניתן לקרוא את התיקייה: {error}",
+  "picker": {
+    "title": "בחר תיקייה מהקטלוג",
+    "back": "חזרה",
+    "addThis": "הוסף את \"{title}\"",
+    "noSubfolders": "אין תיקיות משנה",
+    "addWholeCatalog": "הוסף את כל הקטלוג"
+  },
   "folderNotSupported": "בשלב זה אפשר להוסיף רק תיקיות שחיפוש הקבצים מכסה, כדי שהחיפוש יגיע אליהן.",
   "folderReason": {
     "notFound": "התיקייה לא נמצאה.",

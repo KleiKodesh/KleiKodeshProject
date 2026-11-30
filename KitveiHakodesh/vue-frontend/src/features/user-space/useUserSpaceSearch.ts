@@ -1,6 +1,8 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { refDebounced } from '@vueuse/core'
+import { getCategoryContents } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
+import type { UserSpaceRoot } from '@/stores/userSpaceStore'
 import { userSpaceSearch, type UserSpaceSearchHit, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { SearchFsItem } from '@/features/book-catalog/useBookCatalogSearch'
@@ -9,20 +11,49 @@ import type { SearchFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 const INDEX_NOT_READY_RETRY_MS = 1200
 
 /**
- * The catalog page's search while the user has computer folders: ONE `userSpaceSearch` call
- * searches the catalog under the given categories and the computer under the given folders,
- * filtered inside each index, and returns one list ranked by the catalog search's own rules
- * (files rank as if they were catalog books). The order is the service's and is kept as-is.
- * Same debounce, retry and index-status handling as the catalog search (useBookCatalogSearch).
- * Searches only while `enabled` is true.
+ * UserSpace search: ONE `userSpaceSearch` call searches the catalog under the root categories
+ * and the computer under the root folders, filtered inside each index, and returns one list
+ * ranked by the catalog search's own rules (files rank as if they were catalog books). The
+ * order is the service's and is kept as-is. Same debounce, retry and index-status handling as
+ * the catalog search (useBookCatalogSearch).
  */
-export function useUserSpaceSearch(searchQuery: Ref<string>, searchRoots: Ref<UserSpaceSearchRoot[]>, enabled: Ref<boolean>) {
+export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpaceRoot[]>) {
+  // The catalog's top-level shelf ids (Core GetCategoryContents(null)), asked for once a
+  // whole-catalog root is there. Null until they arrive.
+  const topCategoryIds = ref<number[] | null>(null)
+  let topRequested = false
+  let disposed = false
+  onScopeDispose(() => { disposed = true })
+  const wantsTopIds = () => topCategoryIds.value === null && roots.value.some((r) => r.kind === 'catalogAll')
+  // Asked while a whole-catalog root needs them; a failed read is asked again shortly, and on
+  // every new search while still missing.
+  function fetchTopIds() {
+    if (disposed || topRequested || !wantsTopIds()) return
+    topRequested = true
+    getCategoryContents(null).then(
+      (c) => { topCategoryIds.value = c.folders.map((f) => f.id) },
+      () => {
+        topRequested = false
+        setTimeout(fetchTopIds, INDEX_NOT_READY_RETRY_MS)
+      },
+    )
+  }
+  watch([roots, () => searchQuery.value], fetchTopIds, { immediate: true })
   const debouncedQuery = refDebounced(searchQuery, 150)
   const results = ref<SearchFsItem[]>([])
   const searching = ref(false)
   const isSearching = computed(() => debouncedQuery.value.trim().length > 1)
 
   let searchGeneration = 0
+
+  // The whole catalog searches as its top-level shelves: the service filters by category, and
+  // every catalog book sits under one of them.
+  const searchRoots = computed((): UserSpaceSearchRoot[] =>
+    roots.value.flatMap((r): UserSpaceSearchRoot[] => {
+      if (r.kind === 'catalogAll') return (topCategoryIds.value ?? []).map((id) => ({ categoryId: id }))
+      return [r.kind === 'catalog' ? { categoryId: r.categoryId } : { folder: r.path }]
+    }),
+  )
 
   function toItems(hits: UserSpaceSearchHit[]): SearchFsItem[] {
     const items: SearchFsItem[] = []
@@ -61,11 +92,11 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, searchRoots: Ref<Us
   })
 
   watch(
-    [debouncedQuery, searchRoots, enabled],
-    async ([rawQuery, rootList, on]) => {
+    [debouncedQuery, searchRoots],
+    async ([rawQuery, rootList]) => {
       const generation = ++searchGeneration
       const query = rawQuery.trim()
-      if (!on || query.length < 2 || !rootList.length) {
+      if (query.length < 2 || !rootList.length) {
         results.value = []
         searching.value = false
         return

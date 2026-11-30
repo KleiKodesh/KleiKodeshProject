@@ -36,6 +36,7 @@ export function useAppNavigation() {
     'אתרים ותוספים': '/websites',
     'חיפוש קבצים': '/file-search',
     'חיפוש תוכן בקבצים אישיים במחשב': '/user-space-search',
+    'אזור אישי': '/user-space',
   }
 
   // ── Shared side-effect actions ────────────────────────────────────────────

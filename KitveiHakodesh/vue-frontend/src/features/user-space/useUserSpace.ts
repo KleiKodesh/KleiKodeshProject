@@ -1,21 +1,29 @@
-import { computed, reactive, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useUserSpaceStore, userSpaceRootKey, type UserSpaceRoot } from '@/stores/userSpaceStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
+import type { FsItem } from '@/features/book-catalog/useBookCatalog'
 import { listLocalFolder } from '@/webview-host/bridge'
+import { getCategoryContents, getCategoryChain } from '@/webview-host/seforimApi'
+import { summaryBook } from '@/stores/bookSummaries'
+import type { BookRow } from '@/webview-host/queries.types'
+import { t } from '@/i18n'
 
 /**
- * The user's computer folders (Torat Emet and folders they add) as catalog-shaped nodes, so the
- * catalog's own views render them beside the catalog's top-level folders.
+ * UserSpace as a catalog-shaped tree, so the catalog's own views render it.
  *
- * Every folder is filled the first time it is opened (`ensureLoaded`), one level at a time from
- * the service (listLocalFolder), and emptied again when it is closed (`unload`).
+ * Its root's children are the user's roots. Every folder - a catalog category or a computer
+ * folder - is filled the first time it is opened (`ensureLoaded`), one level at a time: a
+ * catalog folder from Core (GetCategoryContents), a computer folder from the service
+ * (listLocalFolder). The page never holds the whole catalog.
  */
 
 // Ids of computer-folder nodes: far below anything the catalog uses (its own categories are
 // positive, user-defined ones small negatives), so the views' id-keyed state never mixes them.
 const FIRST_COMPUTER_NODE_ID = -1_000_000_000
 const AREA_ROOT_ID = Number.MIN_SAFE_INTEGER
+// The whole-catalog root: below the computer-folder ids, which count down from FIRST_COMPUTER_NODE_ID.
+const WHOLE_CATALOG_ID = Number.MIN_SAFE_INTEGER + 1
 
 function joinPath(folder: string, name: string): string {
   return `${folder.replace(/[\\/]+$/, '')}\\${name}`
@@ -25,9 +33,9 @@ export function useUserSpace() {
   const store = useUserSpaceStore()
   const { roots } = storeToRefs(store)
 
+  // ── Computer folders ──────────────────────────────────────────────────────
   // One node per folder path for the page's lifetime, so a folder keeps its id (and with it
-  // the tree's open/closed state) however often the root list is rebuilt. Reactive, so filling
-  // one in place redraws the views.
+  // the tree's open/closed state) however often the root list is rebuilt.
   let nextComputerId = FIRST_COMPUTER_NODE_ID
   const computerNodes = new Map<string, CategoryNode>()
   const computerPathById = new Map<number, string>()
@@ -35,26 +43,25 @@ export function useUserSpace() {
   const loadingIds = new Set<number>()
   /** Folders that could not be read, by node id. */
   const folderErrors = shallowRef(new Map<number, string>())
+  // Bumped whenever a computer folder's contents arrive. The nodes are filled in place, so
+  // this is what tells the views to read them again.
+  const version = ref(0)
 
   function computerNode(path: string, title: string, level: number): CategoryNode {
     const key = path.toLowerCase()
     let node = computerNodes.get(key)
     if (!node) {
       const id = nextComputerId--
-      node = reactive<CategoryNode>({ id, parentId: null, title, level, children: [], books: [], files: [] }) as CategoryNode
+      node = { id, parentId: null, title, level, children: [], books: [], files: [] }
       computerNodes.set(key, node)
       computerPathById.set(id, path)
     }
     return node
   }
 
-  /** A computer folder node (any depth), as opposed to a catalog category. */
-  function isComputerNode(node: CategoryNode): boolean {
-    return computerPathById.has(node.id)
-  }
-
-  /** Reads a computer folder's contents from disk when it is opened. */
+  /** Reads a folder's contents when it is opened: a catalog folder from Core, a computer folder from disk. */
   async function ensureLoaded(node: CategoryNode): Promise<void> {
+    if (isCatalogNode(node)) return loadCatalogFolder(node)
     const path = computerPathById.get(node.id)
     if (path === undefined || loadedIds.has(node.id) || loadingIds.has(node.id)) return
     loadingIds.add(node.id)
@@ -67,6 +74,7 @@ export function useUserSpace() {
     setError(node.id, listing.error)
     // A failed read is retried the next time the folder is opened.
     if (!listing.error) loadedIds.add(node.id)
+    version.value++
   }
 
   function setError(id: number, error: string | undefined) {
@@ -89,6 +97,7 @@ export function useUserSpace() {
     loadedIds.delete(node.id)
     loadingIds.delete(node.id)
     setError(node.id, undefined)
+    version.value++
   }
 
   function forget(node: CategoryNode) {
@@ -102,35 +111,163 @@ export function useUserSpace() {
     setError(node.id, undefined)
   }
 
-  /** Root node id → the stored root it shows, for removing and moving it. */
-  const rootKeyById = new Map<number, string>()
+  /** Every root's contents - the bar's home button closes everything. */
+  function unloadAll() {
+    for (const node of ROOT.value.children) unload(node)
+  }
 
-  function rootNode(root: UserSpaceRoot): CategoryNode {
-    const node = computerNode(root.path, store.rootTitle(root), 0)
-    node.title = store.rootTitle(root)   // the Hebrew name may arrive after the node was made
+  // ── Catalog folders ───────────────────────────────────────────────────────
+  // Read one folder at a time from Core (GetCategoryContents, thin: subfolders + book ids),
+  // like the catalog page (useBookCatalog). Book details load per rendered row (summaryBook).
+  // One node per category id, so a category root and the same category inside the
+  // whole-catalog root are one node, as before. Catalog contents do not change while the page
+  // is open, so an opened catalog folder stays filled (only folders the user opened are held).
+  const catalogNodes = new Map<number, CategoryNode>()
+  const catalogLoads = new Map<number, Promise<void>>()
+  let wholeCatalogNode: CategoryNode | null = null
+
+  function catalogNode(id: number, parentId: number | null, title: string, level: number, bookCount?: number): CategoryNode {
+    let node = catalogNodes.get(id)
+    if (!node) {
+      node = { id, parentId, title, level, bookCount, children: [], books: [] }
+      catalogNodes.set(id, node)
+    } else if (bookCount !== undefined) node.bookCount = bookCount
     return node
   }
 
-  /** The user's roots, in their order. */
-  const rootNodes = computed<CategoryNode[]>(() => {
+  function isCatalogNode(node: CategoryNode): boolean {
+    return node === wholeCatalogNode || catalogNodes.get(node.id) === node
+  }
+
+  function loadCatalogFolder(node: CategoryNode): Promise<void> {
+    let load = catalogLoads.get(node.id)
+    if (!load) {
+      load = (async () => {
+        const whole = node.id === WHOLE_CATALOG_ID
+        const contents = await getCategoryContents(whole ? null : node.id)
+        node.children = contents.folders.map((f) => catalogNode(f.id, whole ? null : node.id, f.title, node.level + 1, f.bookCount))
+        node.books = contents.bookIds.map((id) => {
+          const book = summaryBook(id)
+          Object.defineProperty(book, 'categoryId', { value: node.id, enumerable: true })
+          return book as unknown as BookRow
+        })
+        if (whole) node.bookCount = contents.folders.reduce((sum, f) => sum + (f.bookCount ?? 0), 0)
+        setError(node.id, undefined)
+        version.value++
+      })()
+      // A failed read shows as the folder's error (same banner as a computer folder) and is
+      // retried the next time the folder is opened.
+      load.catch((e) => {
+        catalogLoads.delete(node.id)
+        setError(node.id, (e instanceof Error && e.message) || t('stores.loadError'))
+      })
+      catalogLoads.set(node.id, load)
+    }
+    return load.catch(() => {})
+  }
+
+  // A category root: its title and count come from Core (the category's chain, then its
+  // parent's contents for the count). Asked once per category id.
+  const resolvedCategoryIds = new Set<number>()
+  async function resolveCategoryRoot(node: CategoryNode) {
+    if (resolvedCategoryIds.has(node.id)) return
+    resolvedCategoryIds.add(node.id)
+    try {
+      const chain = await getCategoryChain(node.id)
+      // A category the current database no longer has stays listed (empty) so it can be removed.
+      if (!chain.length) return
+      node.title = chain[chain.length - 1]!.title
+      const parentId = chain.length > 1 ? chain[chain.length - 2]!.id : null
+      node.parentId = parentId
+      const parent = await getCategoryContents(parentId)
+      const entry = parent.folders.find((f) => f.id === node.id)
+      if (entry) node.bookCount = entry.bookCount
+      version.value++
+    } catch {
+      resolvedCategoryIds.delete(node.id)
+    }
+  }
+
+  // ── The tree ──────────────────────────────────────────────────────────────
+  /** Root node id → the stored root it shows, for removing it. */
+  const rootKeyById = new Map<number, string>()
+
+  function rootNode(root: UserSpaceRoot): CategoryNode {
+    if (root.kind === 'computer') {
+      const node = computerNode(root.path, store.rootTitle(root), 0)
+      node.title = store.rootTitle(root)   // the Hebrew name may arrive after the node was made
+      return node
+    }
+    // The catalog's own shelves, as the catalog page browses them (Core leaves hidden ones out).
+    if (root.kind === 'catalogAll') {
+      wholeCatalogNode ??= { id: WHOLE_CATALOG_ID, parentId: null, title: root.title, level: 0, children: [], books: [] }
+      wholeCatalogNode.title = root.title
+      void loadCatalogFolder(wholeCatalogNode)   // top level only: its shelves and their counts
+      return wholeCatalogNode
+    }
+    const node = catalogNode(root.categoryId, null, root.title, 0)
+    void resolveCategoryRoot(node)
+    return node
+  }
+
+  const ROOT = computed<CategoryNode>(() => {
+    void version.value
     rootKeyById.clear()
-    return roots.value.map((root) => {
+    const children = roots.value.map((root) => {
       const node = rootNode(root)
       rootKeyById.set(node.id, userSpaceRootKey(root))
       return node
     })
+    return { id: AREA_ROOT_ID, parentId: null, title: '', level: -1, children, books: [] }
   })
 
-  /** A node holding just the roots - the full-text search page's filter tree. */
-  const ROOT = computed<CategoryNode>(() => ({ id: AREA_ROOT_ID, parentId: null, title: '', level: -1, children: rootNodes.value, books: [] }))
+  const path = shallowRef<CategoryNode[]>([ROOT.value])
+  watch(ROOT, (root) => {
+    path.value = [root, ...path.value.slice(1)]
+  })
 
-  /** The stored root a node IS, or null. */
+  const currentNode = computed(() => path.value[path.value.length - 1]!)
+  const currentError = computed(() => folderErrors.value.get(currentNode.value.id) ?? null)
+
+  const treeItems = computed((): FsItem[] => {
+    void version.value
+    const node = currentNode.value
+    return [
+      ...node.children.map((n) => ({ uid: `f-${n.id}`, kind: 'folder' as const, node: n })),
+      ...node.books.map((b) => ({ uid: `b-${b.id}`, kind: 'book' as const, book: b })),
+      ...(node.files ?? []).map((f) => ({ uid: `p-${f.path}`, kind: 'file' as const, file: f })),
+    ]
+  })
+
+  /** The stored root a node IS (a direct child of the UserSpace root), or null. Identity, not
+   *  id: a category inside the whole-catalog root can share its id with a root of its own. */
   function rootKeyOf(node: CategoryNode): string | null {
-    return rootNodes.value.includes(node) ? rootKeyById.get(node.id) ?? null : null
+    return ROOT.value.children.includes(node) ? rootKeyById.get(node.id) ?? null : null
   }
 
-  function errorOf(node: CategoryNode): string | null {
-    return folderErrors.value.get(node.id) ?? null
+  // The flat views hold open exactly the folders on the path: one left behind is closed
+  // (unloaded), and the one arrived at is read afresh.
+  function setPath(next: CategoryNode[]) {
+    for (const node of path.value) if (!next.includes(node)) unload(node)
+    const target = next[next.length - 1]!
+    unload(target)
+    path.value = next
+    void ensureLoaded(target)
+  }
+
+  function enter(node: CategoryNode) {
+    setPath([...path.value, node])
+  }
+  function navigateTo(index: number) {
+    setPath(path.value.slice(0, index + 1))
+  }
+  function navigateToSibling(index: number, node: CategoryNode) {
+    setPath([...path.value.slice(0, index), node])
+  }
+
+  function removeRoot(key: string) {
+    store.remove(key)
+    setPath([ROOT.value])
   }
 
   /** A computer folder node's path on disk, or undefined for anything else. */
@@ -140,13 +277,18 @@ export function useUserSpace() {
 
   return {
     ROOT,
-    rootNodes,
-    isComputerNode,
     pathOf,
+    path,
+    treeItems,
+    currentError,
     rootKeyOf,
-    errorOf,
     ensureLoaded,
     unload,
+    unloadAll,
+    enter,
+    navigateTo,
+    navigateToSibling,
+    removeRoot,
     load: () => store.ensureLoaded(),
   }
 }

@@ -77,6 +77,7 @@ export type TabRoute =
   | '/web-view'
   | '/file-search'
   | '/widget'
+  | '/user-space'
   | '/user-space-search'
 
 export interface Tab {
@@ -601,6 +602,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/hebrewbooks',
     '/websites',
     '/file-search',
+    '/user-space',
     '/user-space-search',
   ]
   const DESTINATION_TITLES: Record<string, string> = {
@@ -609,6 +611,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/hebrewbooks': t('stores.tabTitle.hebrewbooks'),
     '/websites': t('stores.tabTitle.websites'),
     '/file-search': t('stores.tabTitle.fileSearch'),
+    '/user-space': t('stores.tabTitle.userSpace'),
     '/user-space-search': t('stores.tabTitle.userSpaceSearch'),
   }
 

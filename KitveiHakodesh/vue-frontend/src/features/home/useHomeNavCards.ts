@@ -49,6 +49,7 @@ export function useHomeNavCards(navigate: (label: string) => unknown) {
       navDestination('hbooks', 'היברו-בוקס'),
       navDestination('folder', 'פתח קובץ'),
       navDestination('fileSearch', 'חיפוש קבצים'),
+      navDestination('userSpace', 'אזור אישי'),
       navDestination('globe', 'אתרים ותוספים'),
       navDestination('settings', 'הגדרות'),
     ]

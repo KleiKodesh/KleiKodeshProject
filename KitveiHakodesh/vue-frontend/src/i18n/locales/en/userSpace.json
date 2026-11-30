@@ -1,11 +1,21 @@
 {
   "addComputerFolder": "Add a folder from this computer",
-  "removeRoot": "Remove from the catalog",
+  "addCatalogFolder": "Add a folder from the catalog",
+  "removeRoot": "Remove from UserSpace",
   "moveRoot": "Drag to change the order",
-  "removeConfirm": "Remove \"{title}\" from the catalog?",
-  "removeConfirmDesc": "Only the link is removed. The files themselves are not deleted.",
-  "alreadyAdded": "This folder is already in the catalog",
+  "removeConfirm": "Remove \"{title}\" from UserSpace?",
+  "removeConfirmDesc": "Only the link is removed. The books and files themselves are not deleted.",
+  "searchPlaceholder": "Search UserSpace",
+  "empty": "Your UserSpace is empty. Add a folder from the catalog or from this computer with the buttons in the top bar.",
+  "alreadyAdded": "This folder is already in UserSpace",
   "folderReadError": "Cannot read this folder: {error}",
+  "picker": {
+    "title": "Choose a catalog folder",
+    "back": "Back",
+    "addThis": "Add \"{title}\"",
+    "noSubfolders": "No subfolders",
+    "addWholeCatalog": "Add the whole catalog"
+  },
   "folderNotSupported": "For now, only folders covered by file search can be added, so search can reach them.",
   "folderReason": {
     "notFound": "The folder was not found.",

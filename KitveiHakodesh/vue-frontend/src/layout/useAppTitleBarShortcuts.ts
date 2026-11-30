@@ -78,8 +78,7 @@ export function useAppTitleBarShortcuts(options: {
     'היברו-בוקס',
     'פתח קובץ',
     'חיפוש קבצים',
-    // Ctrl+6 is free: the computer folders live on the catalog page now.
-    '',
+    'אזור אישי',
     // In development, like its menu row (appNavItems).
     import.meta.env.DEV ? 'חיפוש תוכן בקבצים אישיים במחשב' : '',
     '',
@@ -243,11 +242,13 @@ export function useAppTitleBarShortcuts(options: {
         } else if (isFastDocViewActive.value) sendFastDocViewCommand(e.shiftKey ? 'toggleSearchPanel' : 'toggleToc')
         return true
       case 'KeyU':
-        // Ctrl+U — taken only to keep the browser's view-source away.
+        // Ctrl+U — UserSpace in a new tab, same as Ctrl+6 (also keeps
+        // the browser's view-source away).
         // Ctrl+Shift+U — toggle the current book's word-link marker signs (all visible →
         // hide all; otherwise show all). No-op on books without markers and on
         // schema-v1 DBs.
-        if (e.shiftKey && isBookViewActive.value && activeTab.value?.bookId != null)
+        if (!e.shiftKey) navigateInNewTab('אזור אישי')
+        else if (isBookViewActive.value && activeTab.value?.bookId != null)
           void settingsStore.toggleWordLinkMarkersForBook(activeTab.value.bookId)
         return true
       case 'KeyF':
