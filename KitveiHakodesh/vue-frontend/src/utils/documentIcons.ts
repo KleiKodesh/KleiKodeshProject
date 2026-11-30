@@ -6,14 +6,14 @@ import {
   IconDocument20Regular,
   IconPuzzlePiece20Regular,
   IconHome20Regular,
-  IconSearchSparkle20Filled,
-  IconSearchSparkle24Filled,
   IconLibrary20Filled,
   IconBookLetter20Filled,
   IconCalendarRtl20Filled,
   IconRuler20Filled,
   IconApps20Filled,
   IconFolder20Filled,
+  IconFolderSearch20Filled,
+  IconFolderSearch24Filled,
   IconGlobe20Filled,
   IconGlobe24Filled,
   IconDocumentPdf24Regular,
@@ -29,8 +29,6 @@ import {
   IconApps24Filled,
   IconFolder24Filled,
   IconDocumentSearch20Regular,
-  IconFolderSearch20Filled,
-  IconFolderSearch24Filled,
   IconDocumentSearch24Regular,
   IconFolderPerson20Filled,
   IconFolderPerson24Filled,
@@ -41,6 +39,7 @@ import IconBookRtl24 from '@/components/IconBookRtl24.vue'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
 import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 
 /**
  * The one document-icon mapping — favicon-style glyph + brand color per kind of
@@ -98,22 +97,23 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // Destination routes. These mirror the home page's navigation cards
   // (useHomeNavCards) glyph-for-glyph and colour-for-colour, so a tab for one of them
   // is recognisably the same thing as its card.
-  // Sidebar colours: two fixed anchors - library's rust (first) and the classic folder yellow
-  // (open file). Search is deep gold, HebrewBooks its site's orange; after the folder: orange,
-  // teal, blue, violet. Saturation sits between vivid and muted, so the rail blends in.
+  // Sidebar colours: Microsoft 365 / Outlook app colours, with two fixed anchors - library's
+  // rust (first) and the classic folder gold (open file). Search: Outlook-blue glass with
+  // gold sparkles; HebrewBooks PowerPoint orange; file search orange; user space Fluent
+  // teal; document search To Do blue; websites Teams purple.
   library:  { key: 'library',  color: '#B5451B', icon20: IconLibrary20Filled,       icon24: IconLibrary24Filled },
-  hbooks:   { key: 'hbooks',   color: '#F05A14', icon20: IconHebrewBooks,           icon24: IconHebrewBooks },
+  hbooks:   { key: 'hbooks',   color: '#D35230', icon20: IconHebrewBooks,           icon24: IconHebrewBooks },
   dict:     { key: 'dict',     color: '#7b5ea7', icon20: IconBookLetter20Filled,    icon24: IconBookLetter24Filled },
   calendar: { key: 'calendar', color: '#2e7d32', icon20: IconCalendarRtl20Filled,   icon24: IconCalendarRtl24Filled },
   ruler:    { key: 'ruler',    color: '#8b6914', icon20: IconRuler20Filled,         icon24: IconRuler24Filled },
   apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconApps20Filled,          icon24: IconApps24Filled },
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
-  userSpace: { key: 'userSpace', color: '#2E91A2', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
-  userSpaceSearch: { key: 'userSpaceSearch', color: '#4572C2', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
-  search:   { key: 'search',   color: '#D99A1A', icon20: IconSearchSparkle20Filled, icon24: IconSearchSparkle24Filled },
-  fileSearch: { key: 'fileSearch', color: '#D97B32', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
+  userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
+  userSpaceSearch: { key: 'userSpaceSearch', color: '#2564CF', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
+  search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
+  fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).
-  globe:    { key: 'globe',    color: '#7A5CBA', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
+  globe:    { key: 'globe',    color: '#5B5FC7', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
   // Self-contained multi-colour icon: carries its own fills, takes no colour of its own.
   settings: { key: 'settings', color: '',        icon20: IconSettings24,            icon24: IconSettings24 },
   // Home has no tile of its own — it IS the tile grid — so it keeps a plain
