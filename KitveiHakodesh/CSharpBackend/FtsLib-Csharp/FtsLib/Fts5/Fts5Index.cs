@@ -583,7 +583,17 @@ namespace FtsLib.Fts5
                 Execute(terms, "CREATE VIRTUAL TABLE temp.dictionary_vocab USING fts5vocab(lines, line_fts, row)");
                 // BINARY (UTF-8 memcmp) order = ordinal for BMP text, so rowid order is ordinal
                 // term order, like a force-merged FtsLib segment.
-                Execute(terms, "INSERT INTO term_index(term, count) SELECT term, doc FROM temp.dictionary_vocab ORDER BY term");
+                // Scope tokens (FtsScopeTokens: a line's book and categories) are in line_fts but
+                // are not words: left out, as the build-time dictionaries leave them out, so
+                // wildcard and fuzzy never offer them.
+                using (var insertTerms = terms.CreateCommand())
+                {
+                    insertTerms.CommandText = "INSERT INTO term_index(term, count) SELECT term, doc FROM temp.dictionary_vocab " +
+                                              "WHERE substr(term, 1, 1) <> $scopePrefix ORDER BY term";
+                    insertTerms.Parameters.AddWithValue("$scopePrefix", FtsScopeTokens.Token(""));
+                    insertTerms.CommandTimeout = 0;
+                    insertTerms.ExecuteNonQuery();
+                }
                 Execute(terms, "CREATE UNIQUE INDEX idx_term ON term_index(term)");
                 Execute(terms, "ANALYZE");
             }
