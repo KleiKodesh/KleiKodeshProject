@@ -29,6 +29,13 @@ namespace KitveiHakodeshLib.Bridge
     window.chrome.webview.addEventListener('message', function (e) {
         const msg = e.data;
 
+        // An error inside the app with no request to answer (HostErrorLog): print it in full.
+        if (msg.event === 'hostError') {
+            console.error('[host] ' + msg.where + ': ' + msg.error + (msg.detail ? '
+' + msg.detail : ''));
+            return;
+        }
+
         // Push events have no pending id — dispatch to the event handler
         if (msg.event || msg.type) {
             if (typeof window.__onWebviewEvent === 'function') window.__onWebviewEvent(msg);
@@ -38,7 +45,13 @@ namespace KitveiHakodeshLib.Bridge
         const cb = pending.get(msg.id);
         if (!cb) return;
         pending.delete(msg.id);
-        msg.error ? cb.reject(new Error(msg.error)) : cb.resolve(msg);
+        if (!msg.error) { cb.resolve(msg); return; }
+        // Every failed action prints in full here, whatever the caller does with it.
+        console.error('[host] ' + cb.action + ' failed: ' + msg.error + (msg.detail ? '
+' + msg.detail : ''));
+        const err = new Error(msg.error);
+        if (msg.detail) err.detail = msg.detail;
+        cb.reject(err);
     });
 
     window.__onWebviewEvent = null;
@@ -46,7 +59,7 @@ namespace KitveiHakodeshLib.Bridge
     function post(payload) {
         return new Promise(function (resolve, reject) {
             const id = String(nextId++);
-            pending.set(id, { resolve: resolve, reject: reject });
+            pending.set(id, { resolve: resolve, reject: reject, action: payload.action });
             window.chrome.webview.postMessage(Object.assign({ id: id }, payload));
         });
     }
@@ -276,7 +289,7 @@ namespace KitveiHakodeshLib.Bridge
     // A local HTML page: its folder's own origin http://kitvei-pages-<n> (HtmlViewPage.vue, LocalHtmlPages).
     if (!/^kitvei-pages-\d+$/.test(location.hostname)) return;
     // The host bridge is the app's alone: a page's frame (and every frame inside it) gets none.
-    try { if (window.chrome && window.chrome.webview) { delete window.chrome.webview; if (window.chrome.webview) Object.defineProperty(window.chrome, 'webview', { value: undefined }); } } catch (e) { }
+    try { if (window.chrome && window.chrome.webview) { delete window.chrome.webview; if (window.chrome.webview) Object.defineProperty(window.chrome, 'webview', { value: undefined }); } } catch (e) { console.error('[app script]', e); }
     if (window.Otzaria) return;
     var callIdCounter = 0, pendingCalls = {}, eventHandlers = {};
 
@@ -294,7 +307,7 @@ namespace KitveiHakodeshLib.Bridge
         }
         if (data.type === 'otzaria-event') {
             var handlers = eventHandlers[data.event]; if (!handlers) return;
-            for (var i = 0; i < handlers.length; i++) { try { handlers[i](data.payload); } catch (_) {} }
+            for (var i = 0; i < handlers.length; i++) { try { handlers[i](data.payload); } catch (_) { console.error('[app script]', _); } }
         }
     });
 

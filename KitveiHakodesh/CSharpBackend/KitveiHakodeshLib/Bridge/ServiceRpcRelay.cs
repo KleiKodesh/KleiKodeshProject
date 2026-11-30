@@ -99,8 +99,8 @@ namespace KitveiHakodeshLib.Bridge
 
         public void Detach()
         {
-            try { _core.WebResourceRequested -= OnWebResourceRequested; } catch { }
-            try { _core.NavigationStarting -= OnNavigationStarting; } catch { }
+            try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
+            try { _core.NavigationStarting -= OnNavigationStarting; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
         }
 
@@ -149,7 +149,7 @@ namespace KitveiHakodeshLib.Bridge
             {
                 // This handler is async void: anything thrown here ends the host process - which,
                 // in the Word add-in, is Word.
-                try { deferral.Complete(); } catch { }
+                try { deferral.Complete(); } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.OnWebResourceRequested", swallowed); }
             }
         }
 
@@ -193,7 +193,7 @@ namespace KitveiHakodeshLib.Bridge
                     string streamId = StreamIdOf(uri);
                     int.TryParse(QueryValue(uri, "n"), out int n);
                     if (streamId != null && n > 0 && _streamCredits.TryGetValue(streamId, out SemaphoreSlim credits))
-                        try { credits.Release(n); } catch (SemaphoreFullException) { } catch (ObjectDisposedException) { }
+                        try { credits.Release(n); } catch (SemaphoreFullException swallowed) { HostErrorLog.Report("ServiceRpcRelay.BuildResponseAsync", swallowed); } catch (ObjectDisposedException swallowed) { HostErrorLog.Report("ServiceRpcRelay.BuildResponseAsync", swallowed); }
                     return TextResponse(200, "OK", "");
                 }
                 case "/rpc-stream-cancel":
@@ -235,6 +235,8 @@ namespace KitveiHakodeshLib.Bridge
                 // A cancelled stream (CloseStream disposed the pipe under us) ends here too; the
                 // page has already stopped listening, so the error it carries is never shown.
                 error = ex.Message;
+                // A real failure prints in full; a cancelled stream is not one.
+                if (!(ex is ObjectDisposedException || ex is OperationCanceledException)) HostErrorLog.Report("ServiceRpcRelay stream " + streamId, ex);
             }
             finally
             {
@@ -356,7 +358,7 @@ namespace KitveiHakodeshLib.Bridge
                 // consumer throws instead of waiting forever.
                 CloseStream(streamId);
                 try { _bridge.PushEvent(new { @event = "serviceStreamEnd", streamId, error = "stream delivery failed: " + ex.Message }); }
-                catch { /* the WebView is gone: nobody is waiting */ }
+                catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.PostFramesToPage", swallowed); /* the WebView is gone: nobody is waiting */ }
             }
         }
 
@@ -364,11 +366,11 @@ namespace KitveiHakodeshLib.Bridge
         private bool CloseStream(string streamId)
         {
             if (!_openStreams.TryRemove(streamId, out Stream stream)) return false;
-            try { stream.Dispose(); } catch { }
+            try { stream.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.CloseStream", swallowed); }
             // Wake a pump parked on credits; its next read hits the disposed pipe and it ends.
             // Not disposed: the pump may still be waiting on it.
             if (_streamCredits.TryRemove(streamId, out SemaphoreSlim credits))
-                try { credits.Release(StreamFrameWindow); } catch (SemaphoreFullException) { }
+                try { credits.Release(StreamFrameWindow); } catch (SemaphoreFullException swallowed) { HostErrorLog.Report("ServiceRpcRelay.CloseStream", swallowed); }
             return true;
         }
 
@@ -398,7 +400,7 @@ namespace KitveiHakodeshLib.Bridge
         /// request is left to fail on its own rather than the exception escaping async void.</summary>
         private static void TrySetResponse(CoreWebView2WebResourceRequestedEventArgs e, Func<CoreWebView2WebResourceResponse> build)
         {
-            try { e.Response = build(); } catch { }
+            try { e.Response = build(); } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.TrySetResponse", swallowed); }
         }
 
         private CoreWebView2WebResourceResponse TextResponse(int status, string reason, string text, string extraHeaders = "")

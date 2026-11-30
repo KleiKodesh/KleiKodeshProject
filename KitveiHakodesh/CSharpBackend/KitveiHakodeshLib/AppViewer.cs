@@ -433,7 +433,7 @@ namespace KitveiHakodeshLib
             if (form == null || form.IsDisposed) return;
             _unsavedQuitApproved = true;
             try { form.BeginInvoke(new Action(() => { if (!form.IsDisposed) form.Close(); })); }
-            catch (Exception) { /* the form went away */ }
+            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.UnsavedQuitConfirmed", swallowed); /* the form went away */ }
         }
 
         /// <summary>
@@ -464,7 +464,7 @@ namespace KitveiHakodeshLib
                 if (first == script && script.Status == TaskStatus.RanToCompletion && script.Result == "\"pending\"")
                     await Task.WhenAny(ack.Task, deadline);
             }
-            catch (Exception) { /* WebView2 torn down mid-flight: nothing left to flush */ }
+            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.RunPersistenceScriptAsync", swallowed); /* WebView2 torn down mid-flight: nothing left to flush */ }
             finally
             {
                 _persistenceFlushAck = null;
@@ -542,7 +542,7 @@ namespace KitveiHakodeshLib
                 // Closed by the user again while we waited: nothing left to do.
                 if (!form.IsDisposed) form.Close();
             }
-            catch (Exception) { /* the form went away during the wait */ }
+            catch (Exception swallowed) { HostErrorLog.Report("AppViewer.CloseAfterPersistenceFlush", swallowed); /* the form went away during the wait */ }
         }
 
         /// <summary>
@@ -742,7 +742,7 @@ namespace KitveiHakodeshLib
             if (_webView.IsHandleCreated) return;
             IntPtr previous = IntPtr.Zero;
             try { previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Handle)); }
-            catch (EntryPointNotFoundException) { /* before Windows 10 1607: one context per process */ }
+            catch (EntryPointNotFoundException swallowed) { HostErrorLog.Report("AppViewer.CreateWebViewWindowUnderThis", swallowed); /* before Windows 10 1607: one context per process */ }
             try { var _ = _webView.Handle; }
             finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
         }
@@ -948,8 +948,8 @@ namespace KitveiHakodeshLib
             {
                 settings.IsReputationCheckingRequired = false;
             }
-            catch (InvalidCastException) { }      // interface missing from this Runtime
-            catch (NotImplementedException) { }   // some Runtime builds report it this way
+            catch (InvalidCastException swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); }      // interface missing from this Runtime
+            catch (NotImplementedException swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); }   // some Runtime builds report it this way
 
             // Disable the default right-click context menu — the app provides its own
             // context menus where needed. The browser menu exposes irrelevant items
@@ -1001,6 +1001,7 @@ namespace KitveiHakodeshLib
             _dbInjectionScriptId = bridgeScript.Result;
 
             _bridge = new WebBridge(_webView, this);
+            HostErrorLog.Attach(_bridge); // the app's background errors print in this page's console
             // The service is a hard dependency: the channel starts it when no instance is
             // listening (KitveiHakodeshServiceLauncher) and retries the call once. A short
             // connect timeout: when the pipe is absent, net48's Connect spins for the whole
@@ -1033,7 +1034,7 @@ namespace KitveiHakodeshLib
                     await serviceLauncher.EnsureRunningAsync(System.Threading.CancellationToken.None);
                     KitveiHakodeshLib.Service.KitveiHakodeshServiceOwnership.RegisterNow();
                 }
-                catch { /* the page's first request reports it */ }
+                catch (Exception swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); /* the page's first request reports it */ }
             });
 
             _localFile = new LocalFileHandler(_bridge, _webView);
@@ -1106,6 +1107,7 @@ namespace KitveiHakodeshLib
         {
             if (disposing)
             {
+                if (_bridge != null) HostErrorLog.Detach(_bridge);
                 UninstallHorizontalWheelFilter();
 
                 // Unsubscribe all CoreWebView2 event handlers before the control is

@@ -71,7 +71,7 @@ public sealed partial class SeforimDbCatalogIndex
             if (!ReferenceEquals(reader, _reader))
                 SwapReaderLocked(_dir, reader);
         }
-        catch { /* keep serving the current reader */ }
+        catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogSearcher.RefreshNrtLocked", swallowed); /* keep serving the current reader */ }
     }
 
     /// <summary>Install a new reader/searcher, disposing the previous reader. The

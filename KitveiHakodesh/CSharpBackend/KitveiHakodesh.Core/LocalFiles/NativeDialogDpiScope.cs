@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Runtime.InteropServices;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.LocalFiles;
 
@@ -29,7 +30,7 @@ internal readonly struct NativeDialogDpiScope : IDisposable
     {
         nint previous = 0;
         try { previous = SetThreadDpiAwarenessContext(PerMonitorAwareV2); }
-        catch (EntryPointNotFoundException) { /* pre-1607 Windows: nothing to do */ }
+        catch (EntryPointNotFoundException swallowed) { HandledErrorLog.Report("NativeDialogDpiScope.Enter", swallowed); /* pre-1607 Windows: nothing to do */ }
         return new NativeDialogDpiScope(previous);
     }
 

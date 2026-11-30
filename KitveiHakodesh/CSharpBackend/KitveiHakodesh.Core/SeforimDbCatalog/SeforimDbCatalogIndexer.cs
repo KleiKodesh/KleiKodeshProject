@@ -280,14 +280,14 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
 
         // A completed index is only claimed by the ver file; clear it up front so a
         // build interrupted midway is never mistaken for fresh on the next run.
-        try { if (File.Exists(VerFile)) File.Delete(VerFile); } catch { /* best effort */ }
+        try { if (File.Exists(VerFile)) File.Delete(VerFile); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexer.BuildAndSwitch", swallowed); /* best effort */ }
 
         // Sweep any pre-v9 slot directories (a/b) left by the old two-slot layout.
         foreach (var slot in new[] { "a", "b" })
         {
             string old = Path.Combine(rootPath, slot);
             try { if (System.IO.Directory.Exists(old)) System.IO.Directory.Delete(old, recursive: true); }
-            catch { /* harmless leftovers */ }
+            catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexer.BuildAndSwitch", swallowed); /* harmless leftovers */ }
         }
 
         try

@@ -13,6 +13,7 @@ using KitveiHakodeshService.Http;
 using KitveiHakodeshService.LocalFiles;
 using KitveiHakodeshService.SeforimDb;
 using KitveiHakodeshService.UserSettings;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.Ipc;
 
@@ -1403,7 +1404,7 @@ public sealed class Dispatcher(
         {
             // Send the failure as a frame so the client console shows the whole exception
             // instead of a dropped connection. A broken pipe makes that write fail too — ignore.
-            try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); } catch { }
+            try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); } catch (Exception swallowed) { HandledErrorLog.Report("Dispatcher.TryDispatchStreamAsync", swallowed); }
             return true;
         }
     }

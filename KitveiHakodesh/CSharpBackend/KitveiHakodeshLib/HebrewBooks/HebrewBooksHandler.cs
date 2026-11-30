@@ -78,7 +78,7 @@ namespace KitveiHakodeshLib.HebrewBooks
                 _pendingSaveAs = new HbSaveAsInfo { BookId = bookId, BookTitle = bookTitle, ReplyId = id };
                 if (!NavigateSafe(url)) NotifySaveAsNavigationFailed("navigation unavailable");
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         public void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs e)
@@ -127,9 +127,9 @@ namespace KitveiHakodeshLib.HebrewBooks
             catch (Exception ex)
             {
                 Log("OnDownloadStarting exception: " + ex.Message);
-                if (_pendingSaveAs.HasValue) { FinishSaveAs(_pendingSaveAs.Value.ReplyId, new { error = ex.Message }); _pendingSaveAs = null; }
+                if (_pendingSaveAs.HasValue) { FinishSaveAs(_pendingSaveAs.Value.ReplyId, new { error = ex.Message, detail = ex.ToString() }); _pendingSaveAs = null; }
                 // Cancel the download rather than leaving state inconsistent
-                try { e.Cancel = true; } catch { }
+                try { e.Cancel = true; } catch (Exception swallowed) { HostErrorLog.Report("HebrewBooksHandler.OnDownloadStarting", swallowed); }
             }
         }
 
@@ -162,7 +162,7 @@ namespace KitveiHakodeshLib.HebrewBooks
                 Process.Start("explorer.exe", "/select,\"" + filePath + "\"");
                 _bridge.Reply(id, new { ok = true });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         /// <summary>
@@ -189,7 +189,7 @@ namespace KitveiHakodeshLib.HebrewBooks
                     : outcome == RecycleBinOutcome.NoRecycleBin ? (object)new { noRecycleBin = true }
                     : new { error = "delete failed" });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         private static void Log(string msg) => Debug.WriteLine("[HbHandler] " + msg);
@@ -210,7 +210,7 @@ namespace KitveiHakodeshLib.HebrewBooks
                     }
                 }));
             }
-            catch (Exception) { }
+            catch (Exception swallowed) { HostErrorLog.Report("HebrewBooksHandler.NavigateSafe", swallowed); }
             return started;
         }
 

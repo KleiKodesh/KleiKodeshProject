@@ -28,6 +28,11 @@ namespace KitveiHakodeshLib.Bridge
             Post(withId);
         }
 
+        /// <summary>A failed request: the short message for the page, and the full exception (type, stack,
+        /// inner exceptions) that the page prints to its console.</summary>
+        public void ReplyError(string id, Exception ex) =>
+            Reply(id, new { error = ex.Message, detail = ex.ToString() });
+
         public void PushEvent(object payload)
         {
             Post(JsonPayloadWriter.ToJson(payload));
@@ -44,7 +49,7 @@ namespace KitveiHakodeshLib.Bridge
                     if (!_control.IsDisposed && !_webView.IsDisposed && _webView.CoreWebView2 != null)
                         _webView.CoreWebView2.PostWebMessageAsJson(json);
                 }
-                catch (Exception) { /* WebView2 torn down during shutdown */ }
+                catch (Exception ex) { /* WebView2 torn down during shutdown */ HostErrorLog.Report("WebBridge.Post", ex); }
             }
 
             try
@@ -57,7 +62,7 @@ namespace KitveiHakodeshLib.Bridge
                 else
                     Send();
             }
-            catch (Exception) { /* Control disposed between check and invoke */ }
+            catch (Exception ex) { /* Control disposed between check and invoke */ HostErrorLog.Report("WebBridge.Post", ex); }
         }
     }
 }

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodeshLib.Pdf;
+using KitveiHakodeshLib.Bridge;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace KitveiHakodeshLib
@@ -215,13 +216,13 @@ namespace KitveiHakodeshLib
                     {
                         // Still hidden: tag our own Word so a cancel ends exactly it, never the user's.
                         string caption = null;
-                        try { caption = app.Caption; } catch { }
+                        try { caption = app.Caption; } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); }
                         ownProcess = OwnWordProcess(app, wordsBefore);
-                        if (caption != null) { try { app.Caption = caption; } catch { } }   // its own caption back
+                        if (caption != null) { try { app.Caption = caption; } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); } }   // its own caption back
                         if (ownProcess != null)
                         {
                             var processToEnd = ownProcess;
-                            cancelRegistration = cancellation.Register(() => { try { processToEnd.Kill(); } catch { } });
+                            cancelRegistration = cancellation.Register(() => { try { processToEnd.Kill(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); } });
                         }
                     }
                     cancellation.ThrowIfCancellationRequested();
@@ -240,7 +241,7 @@ namespace KitveiHakodeshLib
                     {
                         // Cancelled while a Word that is not ours to end opened it: take back only this
                         // export's document, unsaved. The user's Word and documents stay as they were.
-                        try { doc.Close(false); } catch { }
+                        try { doc.Close(false); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); }
                         throw new OperationCanceledException(cancellation);
                     }
                     opened = doc != null;
@@ -252,7 +253,7 @@ namespace KitveiHakodeshLib
                     // catch below and Quit a Word we spawned — with DisplayAlerts suppressed,
                     // discarding the user's freshly exported document without a save prompt.
                     // A throw here (Word still finishing the HTML import) is routine.
-                    try { app.Activate(); } catch { }
+                    try { app.Activate(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); }
                 }
                 catch (Exception ex)
                 {
@@ -261,7 +262,7 @@ namespace KitveiHakodeshLib
                     // Word the cancel ended cannot answer, so it is not asked.
                     cancelRegistration.Dispose();
                     bool ended = ownProcess != null && cancellation.IsCancellationRequested;
-                    if (ownsApp && !ended) { try { app.Quit(); } catch { } }
+                    if (ownsApp && !ended) { try { app.Quit(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); } }
                     if (cancellation.IsCancellationRequested && !(ex is OperationCanceledException))
                         throw new OperationCanceledException("Word export cancelled", ex, cancellation);
                     throw;
@@ -273,7 +274,7 @@ namespace KitveiHakodeshLib
                     // Only clean up if Word never got it open. On success Word holds the file,
                     // and deleting it out from under the user breaks Save — so the successful
                     // export's directory is left for the next run's PurgeOldExports to collect.
-                    if (!opened) { try { Directory.Delete(exportDir, true); } catch { } }
+                    if (!opened) { try { Directory.Delete(exportDir, true); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.ExportCore", swallowed); } }
                 }
             }
         }
@@ -294,13 +295,13 @@ namespace KitveiHakodeshLib
                     {
                         // A Word started for this paste (none was running): a cancel ends exactly it.
                         string caption = null;
-                        try { caption = app.Caption; } catch { }
+                        try { caption = app.Caption; } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PasteAtCursorCore", swallowed); }
                         ownProcess = OwnWordProcess(app, wordsBefore);
-                        if (caption != null) { try { app.Caption = caption; } catch { } }
+                        if (caption != null) { try { app.Caption = caption; } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PasteAtCursorCore", swallowed); } }
                         if (ownProcess != null)
                         {
                             var processToEnd = ownProcess;
-                            cancelRegistration = cancellation.Register(() => { try { processToEnd.Kill(); } catch { } });
+                            cancelRegistration = cancellation.Register(() => { try { processToEnd.Kill(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PasteAtCursorCore", swallowed); } });
                         }
                     }
                     cancellation.ThrowIfCancellationRequested();
@@ -348,7 +349,7 @@ namespace KitveiHakodeshLib
                     // Cosmetic, and AFTER the paste has already committed into the document.
                     // Letting it throw would reach the catch below and Quit a spawned Word,
                     // discarding the content we just pasted. See ExportCore.
-                    try { app.Activate(); } catch { }
+                    try { app.Activate(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PasteAtCursorCore", swallowed); }
                 }
                 catch (Exception ex)
                 {
@@ -356,7 +357,7 @@ namespace KitveiHakodeshLib
                     // a Word the cancel ended cannot answer, so it is not asked.
                     cancelRegistration.Dispose();
                     bool ended = ownProcess != null && cancellation.IsCancellationRequested;
-                    if (ownsApp && !ended) { try { app.Quit(); } catch { } }
+                    if (ownsApp && !ended) { try { app.Quit(); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PasteAtCursorCore", swallowed); } }
                     if (cancellation.IsCancellationRequested && !(ex is OperationCanceledException))
                         throw new OperationCanceledException("Word paste cancelled", ex, cancellation);
                     throw;
@@ -443,10 +444,10 @@ namespace KitveiHakodeshLib
                         if (Directory.GetCreationTimeUtc(dir) > cutoff) continue;
                         Directory.Delete(dir, true);
                     }
-                    catch { /* still open in Word, or not ours to delete */ }
+                    catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PurgeOldExports", swallowed); /* still open in Word, or not ours to delete */ }
                 }
             }
-            catch { /* the sweep is never worth failing an export over */ }
+            catch (Exception swallowed) { HostErrorLog.Report("WordExporter.PurgeOldExports", swallowed); /* the sweep is never worth failing an export over */ }
         }
 
         private static string BuildSafeFileName(string title)
@@ -502,10 +503,10 @@ namespace KitveiHakodeshLib
                 if (running != null)
                 {
                     if (KitveiHakodeshLib.Common.RunningWordFinder.IsAlive(running)) return running;
-                    try { Marshal.ReleaseComObject(running); } catch { }
+                    try { Marshal.ReleaseComObject(running); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.AcquireWordApplication", swallowed); }
                 }
             }
-            catch (COMException) { }
+            catch (COMException swallowed) { HostErrorLog.Report("WordExporter.AcquireWordApplication", swallowed); }
 
             // Spawn a new Word instance.
             ownsApp = true;
@@ -553,7 +554,7 @@ namespace KitveiHakodeshLib
                 {
                     object comObject = _tracked[i];
                     if (_doNotRelease.Contains(comObject)) continue;
-                    try { Marshal.ReleaseComObject(comObject); } catch { }
+                    try { Marshal.ReleaseComObject(comObject); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.Dispose", swallowed); }
                 }
                 _tracked.Clear();
                 _doNotRelease.Clear();

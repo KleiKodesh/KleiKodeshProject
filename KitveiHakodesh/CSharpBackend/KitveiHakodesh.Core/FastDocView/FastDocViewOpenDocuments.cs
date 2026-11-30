@@ -244,8 +244,8 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                     result.FileModified = DateText(file.LastWriteTimeUtc);
                 }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException swallowed) { HandledErrorLog.Report("FastDocViewOpenDocuments.Properties", swallowed); }
+            catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("FastDocViewOpenDocuments.Properties", swallowed); }
             return result;
         });
 
@@ -289,7 +289,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         // the open may have registered between the lookup and here
         if (_pendingOpens.TryGetValue(openId, out CancellationTokenSource? late))
         {
-            try { late.Cancel(); } catch (ObjectDisposedException) { }
+            try { late.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("FastDocViewOpenDocuments.RememberEarlyCancel", swallowed); }
         }
     }
 

@@ -657,7 +657,7 @@ public sealed class SeforimDbFtsIndexCoordinator
             // iterating — it is already gone, which is the state we are asking for.
             foreach (var kv in _sessions)
             {
-                try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
+                try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.DoReset", swallowed); }
             }
             for (int i = 0; i < 50 && !_sessions.IsEmpty; i++) Thread.Sleep(100); // bounded: up to 5s
             if (!_sessions.IsEmpty)
@@ -767,10 +767,10 @@ public sealed class SeforimDbFtsIndexCoordinator
         // stop live searches too; already-disposed means already finished (see ResetIndex)
         foreach (var kv in _sessions)
         {
-            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.Shutdown", swallowed); }
         }
         try { build?.Wait(TimeSpan.FromSeconds(25)); }
-        catch { /* OperationCanceledException / AggregateException on cancel */ }
+        catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.Shutdown", swallowed); /* OperationCanceledException / AggregateException on cancel */ }
         _log(FtsIndexLogLevel.Information, "FTS build stopped for graceful shutdown", null);
     }
 
@@ -932,7 +932,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query))
         {
-            try { await emit(new FtsStreamChunk { Stage = "rewrite" }); } catch { /* client gone */ }
+            try { await emit(new FtsStreamChunk { Stage = "rewrite" }); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); /* client gone */ }
             query = RewriteRelated(query);
         }
         if (!HasDb || !_isReady) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
@@ -961,7 +961,7 @@ public sealed class SeforimDbFtsIndexCoordinator
                 // StreamSearch call with a linked source built off this token. It disposes its
                 // CTS in its own finally once it unwinds — which it may already have done
                 // between our TryRemove and this call, hence the guard.
-                try { prev.Cts.Cancel(); } catch (ObjectDisposedException) { }
+                try { prev.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); }
             }
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(clientCt, session.Cts.Token);
@@ -1005,12 +1005,12 @@ public sealed class SeforimDbFtsIndexCoordinator
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
                 await emit(new FtsStreamChunk { Done = true, UnreadableRowCount = unreadable.Count, UnreadableError = unreadable.FirstError });
             }
-            catch (OperationCanceledException) { /* superseded, reset, or client left */ }
-            catch (IOException) { /* client disconnected mid-stream — that IS the cancel signal */ }
+            catch (OperationCanceledException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); /* superseded, reset, or client left */ }
+            catch (IOException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); /* client disconnected mid-stream — that IS the cancel signal */ }
             catch (Exception ex)
             {
                 _log(FtsIndexLogLevel.Error, "FTS streaming search failed", ex);
-                try { await emit(new FtsStreamChunk { Done = true, Error = ex.Message }); } catch { /* client gone */ }
+                try { await emit(new FtsStreamChunk { Done = true, Error = ex.Message }); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); /* client gone */ }
             }
         }
         finally
@@ -1127,8 +1127,8 @@ public sealed class SeforimDbFtsIndexCoordinator
                 await emit(last);
             }
         }
-        catch (OperationCanceledException) { /* client left */ }
-        catch (IOException) { /* client disconnected mid-stream */ }
+        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamIndexingProgress", swallowed); /* client left */ }
+        catch (IOException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamIndexingProgress", swallowed); /* client disconnected mid-stream */ }
         catch (Exception ex)
         {
             // A frame write can also fail as ObjectDisposedException (connection torn down

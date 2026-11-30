@@ -106,7 +106,7 @@ public static class LocalHtmlPages
             string? real = FinalPath(stream.SafeFileHandle);
             if (real != null && IsUnder(real, realRoot)) return stream;
         }
-        catch (Exception) { }
+        catch (Exception swallowed) { HandledErrorLog.Report("LocalHtmlPages.OpenContained", swallowed); }
         stream?.Dispose();
         full = null;
         return null;

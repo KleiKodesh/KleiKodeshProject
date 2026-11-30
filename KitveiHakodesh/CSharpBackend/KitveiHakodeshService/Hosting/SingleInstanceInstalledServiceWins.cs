@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using KitveiHakodeshService.Ipc;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.Hosting;
 
@@ -73,7 +74,7 @@ public static class SingleInstanceInstalledServiceWins
                     if (sharedOwners.Contains(process.Id)) process.WaitForExit(ShutdownGraceMs);
                     if (!process.HasExited) { process.Kill(); process.WaitForExit(5_000); }
                 }
-                catch { /* already gone */ }
+                catch (Exception swallowed) { HandledErrorLog.Report("SingleInstanceInstalledServiceWins.EndOtherCopies", swallowed); /* already gone */ }
             }
         }
         finally { foreach (var process in victims) process.Dispose(); }

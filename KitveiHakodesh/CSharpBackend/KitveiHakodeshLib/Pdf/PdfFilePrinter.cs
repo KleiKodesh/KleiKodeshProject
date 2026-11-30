@@ -7,6 +7,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib.Pdf
 {
@@ -115,7 +116,7 @@ namespace KitveiHakodeshLib.Pdf
                         }
                     }
                 }
-                catch (Exception ex) when (!(ex is OperationCanceledException)) { System.Diagnostics.Debug.WriteLine("[PdfPrint] probe " + attempt + " failed: " + ex.Message); }
+                catch (Exception ex) when (!(ex is OperationCanceledException)) { HostErrorLog.Report("PdfPrint probe " + attempt, ex); }
                 System.Diagnostics.Debug.WriteLine("[PdfPrint] fallback probe " + attempt + ": last page " + expectedPages + " gave " + pages + " page(s)");
                 if (pages == 1) return;
                 // Early attempts fail fast: back off between them (probe cadence only; the

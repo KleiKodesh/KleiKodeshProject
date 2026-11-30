@@ -6,6 +6,7 @@ using System.ServiceProcess;
 using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodesh.Core.Settings;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib.Service
 {
@@ -89,7 +90,7 @@ namespace KitveiHakodeshLib.Service
                     if (string.Equals(Path.GetFileName(pipe), _pipeName, StringComparison.OrdinalIgnoreCase))
                         return true;
             }
-            catch { /* listing refused - treat as not listening */ }
+            catch (Exception swallowed) { HostErrorLog.Report("KitveiHakodeshServiceLauncher.IsListening", swallowed); /* listing refused - treat as not listening */ }
             return false;
         }
 
@@ -170,7 +171,7 @@ namespace KitveiHakodeshLib.Service
                             if (await StartRegisteredAndWaitRunningAsync(cancellationToken).ConfigureAwait(false)
                                 && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) return;
                         }
-                        catch (KitveiHakodeshServiceUnavailableException) { /* declined or failed: fall back below */ }
+                        catch (KitveiHakodeshServiceUnavailableException swallowed) { HostErrorLog.Report("KitveiHakodeshServiceLauncher.EnsureRunningAsync", swallowed); /* declined or failed: fall back below */ }
                     }
 
                     // No service: a console copy of the installed exe serves this user meanwhile,

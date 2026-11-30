@@ -5,6 +5,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib.Pdf
 {
@@ -199,7 +200,7 @@ namespace KitveiHakodeshLib.Pdf
                     log("output probe printed the last page @" + sw.ElapsedMilliseconds + "ms");
                     end.TrySetResult(Result.Unverified);
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException swallowed) { HostErrorLog.Report("PdfViewerReady.ProbeAsync", swallowed); }
                 catch (Exception ex)
                 {
                     log("output probe gave up: " + ex.Message);

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using KitveiHakodesh.Core.SeforimDb;
 using Microsoft.Data.Sqlite;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -65,7 +66,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 }
                 catch
                 {
-                    try { db.Rollback(); } catch (SqliteException) { /* already rolled back */ }
+                    try { db.Rollback(); } catch (SqliteException swallowed) { HandledErrorLog.Report("SeforimLibraryPatchApplier.Apply", swallowed); /* already rolled back */ }
                     throw;
                 }
             }

@@ -297,7 +297,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
                 _log(LocalFileIndexLogLevel.Error, "[LocalFileIndex] Build/watcher start failed; index stays searchable", ex);
                 return index;
             }
-            try { index.Dispose(); } catch { /* best effort */ }
+            try { index.Dispose(); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexCoordinator.BuildIndex", swallowed); /* best effort */ }
             throw;
         }
 
@@ -305,7 +305,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         // (it has its own watcher threads).
         bool orphaned;
         lock (_useLock) orphaned = generation != _generation && !ReferenceEquals(_index, index);
-        if (orphaned) { try { index.Dispose(); } catch { /* best effort */ } }
+        if (orphaned) { try { index.Dispose(); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexCoordinator.BuildIndex", swallowed); /* best effort */ } }
         return index;
     }
 
@@ -629,10 +629,10 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
     public void Dispose()
     {
-        try { _buildCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _buildCts?.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("LocalFileIndexCoordinator.Dispose", swallowed); }
         // Let a running build reach its next cancellation check before the writer is closed
         // under it. Bounded: one drive's write does not check the token, and shutdown must not hang.
-        try { _buildTask?.Wait(TimeSpan.FromSeconds(5)); } catch { /* cancelled or failed */ }
+        try { _buildTask?.Wait(TimeSpan.FromSeconds(5)); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexCoordinator.Dispose", swallowed); /* cancelled or failed */ }
         _index?.Dispose();
         _index = null;
         _buildGate.Dispose();

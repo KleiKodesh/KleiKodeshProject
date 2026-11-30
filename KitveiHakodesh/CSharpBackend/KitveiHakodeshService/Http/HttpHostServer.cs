@@ -6,6 +6,7 @@ using System.Text;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodeshService.Diagnostics;
 using KitveiHakodeshService.Ipc;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.Http;
 
@@ -100,7 +101,7 @@ public sealed class HttpHostServer(
                 {
                     Interlocked.Decrement(ref _activeConnections);
                     logger.LogDebug("HTTP connection refused: {Max} already in flight", MaxConcurrentConnections);
-                    try { socket.Dispose(); } catch { /* already gone */ }
+                    try { socket.Dispose(); } catch (Exception swallowed) { HandledErrorLog.Report("HttpHostServer.ExecuteAsync", swallowed); /* already gone */ }
                     continue;
                 }
 
@@ -110,13 +111,13 @@ public sealed class HttpHostServer(
         }
         finally
         {
-            try { listener.Stop(); } catch { /* stopping */ }
+            try { listener.Stop(); } catch (Exception swallowed) { HandledErrorLog.Report("HttpHostServer.ExecuteAsync", swallowed); /* stopping */ }
         }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        try { _listener?.Stop(); } catch { /* ignore */ }
+        try { _listener?.Stop(); } catch (Exception swallowed) { HandledErrorLog.Report("HttpHostServer.StopAsync", swallowed); /* ignore */ }
         await base.StopAsync(cancellationToken);
     }
 
@@ -241,7 +242,7 @@ public sealed class HttpHostServer(
 
                 await HttpProtocol.WriteStatusAsync(stream, 404, "Not Found", req.Origin, ct);
             }
-            catch (OperationCanceledException) { /* service stopping */ }
+            catch (OperationCanceledException swallowed) { HandledErrorLog.Report("HttpHostServer.HandleCoreAsync", swallowed); /* service stopping */ }
             catch (Exception ex)
             {
                 // A client abort (tab closed, search superseded) surfaces as a broken socket —

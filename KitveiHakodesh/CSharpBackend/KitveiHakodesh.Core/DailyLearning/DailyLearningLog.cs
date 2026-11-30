@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using KitveiHakodesh.Core.Settings;
 using MessagePack;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.DailyLearning;
 
@@ -313,7 +314,7 @@ public static class DailyLearningLog
 
     private static bool IsLocked(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33; // sharing / lock violation
 
-    private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+    private static void TryDelete(string path) { try { File.Delete(path); } catch (Exception swallowed) { HandledErrorLog.Report("DailyLearningLog.TryDelete", swallowed); } }
 
     /// <param name="Day">The civil day as yyyymmdd, computed from the Hebrew date.</param>
     /// <param name="Raw">The line as read; written back untouched while the row is unchanged.</param>

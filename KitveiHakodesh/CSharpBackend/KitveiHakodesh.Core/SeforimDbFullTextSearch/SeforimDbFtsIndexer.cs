@@ -5,6 +5,7 @@ using FtsLib.Indexing;
 using FtsLib.SeforimDb;
 using FtsLib.Fts5;
 using KitveiHakodesh.Core.SeforimDb;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 {
@@ -352,7 +353,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 // and finds nothing to do — which is why this is not worth failing a
                 // successful build over.
                 try { index.DeleteBuildProgressFile(); }
-                catch (Exception) { /* see above */ }
+                catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexer.Build", swallowed); /* see above */ }
             }
 
             return completed;

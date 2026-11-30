@@ -1,5 +1,6 @@
 using KitveiHakodesh.Core.Settings;
 using KitveiHakodeshService.Hosting;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.KitveiHakodesh;
 
@@ -124,6 +125,6 @@ internal sealed class UpdaterService(
             Directory.CreateDirectory(Updater.DownloadFolder);
             File.WriteAllText(StampPath, DateTime.UtcNow.ToString("o"));
         }
-        catch { /* a missing stamp only means checking again sooner */ }
+        catch (Exception swallowed) { HandledErrorLog.Report("UpdaterService.WriteStamp", swallowed); /* a missing stamp only means checking again sooner */ }
     }
 }

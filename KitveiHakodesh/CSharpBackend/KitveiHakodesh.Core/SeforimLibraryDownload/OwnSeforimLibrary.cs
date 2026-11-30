@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using KitveiHakodesh.Core.Settings;
 using MessagePack;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -98,7 +99,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             foreach (string file in Directory.GetFiles(folder))
             {
                 try { total += new FileInfo(file).Length; }
-                catch (IOException) { /* vanished while counting */ }
+                catch (IOException swallowed) { HandledErrorLog.Report("OwnSeforimLibrary.SizeOnDisk", swallowed); /* vanished while counting */ }
             }
             return total;
         }

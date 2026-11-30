@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib.WebSites
 {
@@ -80,7 +81,7 @@ namespace KitveiHakodeshLib.WebSites
 
         public void Detach()
         {
-            try { _core.WebResourceRequested -= OnWebResourceRequested; } catch { }
+            try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("WebSitesFrameHeaderStripper.Detach", swallowed); }
         }
 
         private static string[] ReadDomains(string path)
@@ -262,7 +263,7 @@ namespace KitveiHakodeshLib.WebSites
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("[WebSites] cookie not stored: " + ex.Message);
+                HostErrorLog.Report("WebSites cookie not stored", ex);
             }
         }
     }

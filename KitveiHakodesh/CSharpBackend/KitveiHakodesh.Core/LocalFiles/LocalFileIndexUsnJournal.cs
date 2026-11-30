@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {
@@ -332,7 +333,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             // Cancellation: close the handle so DeviceIoControl returns immediately.
             CancellationTokenRegistration reg = ct.Register(() =>
             {
-                try { CloseHandle(hVol); } catch { }
+                try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
             });
 
             try
@@ -391,7 +392,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 reg.Dispose();
                 // Only close the handle if cancellation didn't already do it.
                 if (!ct.IsCancellationRequested)
-                    try { CloseHandle(hVol); } catch { }
+                    try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
             }
         }
 

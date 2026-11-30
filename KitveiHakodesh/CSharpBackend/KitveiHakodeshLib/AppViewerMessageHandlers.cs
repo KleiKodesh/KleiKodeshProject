@@ -8,6 +8,7 @@ using System;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -353,7 +354,7 @@ namespace KitveiHakodeshLib
         /// </summary>
         private void HandleResetSettings(string id)
         {
-            try { Microsoft.VisualBasic.Interaction.DeleteSetting("KitveiHakodesh"); } catch { }
+            try { Microsoft.VisualBasic.Interaction.DeleteSetting("KitveiHakodesh"); } catch (Exception swallowed) { HostErrorLog.Report("AppViewerMessageHandlers.HandleResetSettings", swallowed); }
             if (InvokeRequired)
                 Invoke(new Action(() => ApplyTitleBarTheme(false)));
             else
@@ -385,7 +386,7 @@ namespace KitveiHakodeshLib
                 });
                 _bridge.Reply(id, new { ok = true });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         private void HandleAppReady(string id)
@@ -527,7 +528,7 @@ namespace KitveiHakodeshLib
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine("[Clipboard] SetImage failed: " + ex.Message);
+                    HostErrorLog.Report("Clipboard SetImage", ex);
                 }
             });
             thread.SetApartmentState(System.Threading.ApartmentState.STA);

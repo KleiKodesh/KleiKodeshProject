@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Security.Principal;
 using KitveiHakodesh.Core.Settings;
 using KitveiHakodeshService.Ipc;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.Hosting;
 
@@ -89,10 +90,10 @@ public sealed class UserSessionBinding(
             // Ends when the data host stops itself or the SCM stops us.
             await _dataHost.WaitForShutdownAsync(stoppingToken);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("UserSessionBinding.ExecuteAsync", swallowed); }
         finally
         {
-            try { await _dataHost.StopAsync(CancellationToken.None); } catch { }
+            try { await _dataHost.StopAsync(CancellationToken.None); } catch (Exception swallowed) { HandledErrorLog.Report("UserSessionBinding.ExecuteAsync", swallowed); }
             _dataHost.Dispose();
             _dataHost = null;
             // The data host restarted itself: let the SCM see us stopped so the next host
@@ -127,7 +128,7 @@ public sealed class UserSessionBinding(
                 byte[] response = await dispatcher.DispatchAsync(request, ct);
                 await FrameProtocol.WriteFrameAsync(pipe, response, ct);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException swallowed) { HandledErrorLog.Report("UserSessionBinding.AnswerAsync", swallowed); }
             catch (Exception ex)
             {
                 logger.LogError(ex, "First request after binding failed");

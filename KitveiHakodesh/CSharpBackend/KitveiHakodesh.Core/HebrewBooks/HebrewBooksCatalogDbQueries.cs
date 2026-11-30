@@ -114,7 +114,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 if (stampLocalFiles)
                 {
                     try { book.HasLocalFile = File.Exists(Path.Combine(localFolder!, book.Id + ".pdf")); }
-                    catch (Exception) { /* disconnected drive or permission — leave it false */ }
+                    catch (Exception swallowed) { HandledErrorLog.Report("HebrewBooksCatalogDbQueries.Search", swallowed); /* disconnected drive or permission — leave it false */ }
                 }
 
                 books.Add(book);

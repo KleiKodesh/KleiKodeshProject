@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using KitveiHakodeshLib.Bridge;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace KitveiHakodeshLib.Pdf
@@ -87,7 +88,7 @@ namespace KitveiHakodeshLib.Pdf
                 {
                     ((ICollection<KeyValuePair<string, CancellationTokenSource>>)_conversions)
                         .Remove(new KeyValuePair<string, CancellationTokenSource>(key, linked));
-                    try { if (File.Exists(partial)) File.Delete(partial); } catch { }
+                    try { if (File.Exists(partial)) File.Delete(partial); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.ConvertWordToPdfAsync", swallowed); }
                 }
             }
         }
@@ -137,7 +138,7 @@ namespace KitveiHakodeshLib.Pdf
                 if (_ownProcess != null)
                 {
                     var own = _ownProcess;
-                    _cancelRegistration = ct.Register(() => { try { own.Kill(); } catch { } });
+                    _cancelRegistration = ct.Register(() => { try { own.Kill(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Convert", swallowed); } });
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -150,7 +151,7 @@ namespace KitveiHakodeshLib.Pdf
                 Log("Open: " + sw.ElapsedMilliseconds + "ms");
                 _doc.Fields.Unlink();
                 Log("Fields.Unlink: " + sw.ElapsedMilliseconds + "ms");
-                foreach (Word.Hyperlink hl in _doc.Hyperlinks) try { hl.Delete(); } catch { }
+                foreach (Word.Hyperlink hl in _doc.Hyperlinks) try { hl.Delete(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Convert", swallowed); }
                 Log("Links cleared: " + sw.ElapsedMilliseconds + "ms");
 
                 ct.ThrowIfCancellationRequested();
@@ -201,7 +202,7 @@ namespace KitveiHakodeshLib.Pdf
 
                 if (_doc != null)
                 {
-                    if (!ended) try { _doc.Close(false); } catch { }
+                    if (!ended) try { _doc.Close(false); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Dispose", swallowed); }
                     Marshal.ReleaseComObject(_doc);
                     _doc = null;
                 }
@@ -210,7 +211,7 @@ namespace KitveiHakodeshLib.Pdf
                 {
                     if (_ownsApp)
                     {
-                        if (!ended) try { _app.Quit(); } catch { }
+                        if (!ended) try { _app.Quit(); } catch (Exception swallowed) { HostErrorLog.Report("WordToPdfConverter.Dispose", swallowed); }
                         Marshal.ReleaseComObject(_app);
                     }
                     _app = null;

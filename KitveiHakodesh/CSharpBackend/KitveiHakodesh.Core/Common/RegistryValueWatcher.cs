@@ -134,7 +134,7 @@ namespace KitveiHakodesh.Core.Common
             // Closing the watched key releases the blocked RegNotifyChangeKeyValue wait, which
             // is the only way to wake that thread.
             try { _watchedKey?.Dispose(); }
-            catch (Exception) { /* already closed by the loop's finally */ }
+            catch (Exception swallowed) { HandledErrorLog.Report("RegistryValueWatcher.Dispose", swallowed); /* already closed by the loop's finally */ }
             _watchedKey = null;
         }
 

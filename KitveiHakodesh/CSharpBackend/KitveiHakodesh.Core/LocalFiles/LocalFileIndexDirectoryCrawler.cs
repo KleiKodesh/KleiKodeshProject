@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {
@@ -109,10 +110,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     children = new DirectoryInfo(dir).GetFileSystemInfos();
                 }
-                catch (UnauthorizedAccessException) { }
-                catch (System.Security.SecurityException) { }
-                catch (DirectoryNotFoundException) { }
-                catch (IOException) { }
+                catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
+                catch (System.Security.SecurityException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
+                catch (DirectoryNotFoundException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
+                catch (IOException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
                 if (children == null) continue;
 
                 foreach (var child in children)
@@ -159,7 +160,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     if (d.IsReady && d.DriveType == DriveType.Fixed)
                         list.Add(d);
                 }
-                catch { }   // drive metadata can throw for detached/locked volumes
+                catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.GetFallbackDrives", swallowed); }   // drive metadata can throw for detached/locked volumes
             }
             return list;
         }

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodeshService.Hosting;
 
@@ -97,7 +98,7 @@ internal static class ServiceRegistration
 
             // The exe itself, when it sits beside ours in the install root (it may be the
             // retired copy the extraction left; the installer's stale-file purge also covers it).
-            try { File.Delete(imagePath); } catch { /* locked or gone - harmless */ }
+            try { File.Delete(imagePath); } catch (Exception swallowed) { HandledErrorLog.Report("ServiceRegistration.RetireLegacyService", swallowed); /* locked or gone - harmless */ }
             Console.WriteLine("Retired legacy service: " + serviceName);
         }
         catch (Exception ex)

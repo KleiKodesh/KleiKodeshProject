@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -151,7 +152,7 @@ namespace KitveiHakodeshLib
             }
             catch (Exception)
             {
-                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp); } catch (Exception swallowed) { HostErrorLog.Report("AppViewerSplash.SaveSnapshotAsync", swallowed); }
             }
         }
 

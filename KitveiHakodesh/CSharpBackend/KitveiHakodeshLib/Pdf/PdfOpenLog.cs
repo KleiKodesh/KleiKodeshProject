@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using KitveiHakodesh.Core.Common;
 using Microsoft.Web.WebView2.Core;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -41,7 +42,7 @@ namespace KitveiHakodeshLib
                 string p = Path;
                 if (!string.IsNullOrEmpty(p) && File.Exists(p) && new FileInfo(p).Length > MaxBytes) File.Delete(p);
             }
-            catch { }
+            catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.Begin", swallowed); }
 #if DEBUG
             const string config = "Debug";
 #else
@@ -66,7 +67,7 @@ namespace KitveiHakodeshLib
                 lock (Gate)
                     File.AppendAllText(p, DateTime.Now.ToString("HH:mm:ss.fff") + "  [" + topic + "] " + message + Environment.NewLine);
             }
-            catch { }
+            catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.Log", swallowed); }
         }
 
         public static void LogException(string topic, string what, Exception ex)
@@ -116,7 +117,7 @@ namespace KitveiHakodeshLib
                             LogCapped("console." + type, line);
                         }
                     }
-                    catch { }
+                    catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.WatchPage", swallowed); }
                 };
                 core.GetDevToolsProtocolEventReceiver("Runtime.exceptionThrown").DevToolsProtocolEventReceived += (s, e) =>
                 {
@@ -131,7 +132,7 @@ namespace KitveiHakodeshLib
                             LogCapped("page.uncaught", text);
                         }
                     }
-                    catch { }
+                    catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.WatchPage", swallowed); }
                 };
                 core.GetDevToolsProtocolEventReceiver("Log.entryAdded").DevToolsProtocolEventReceived += (s, e) =>
                 {
@@ -146,7 +147,7 @@ namespace KitveiHakodeshLib
                             LogCapped("browser." + level, en.GetProperty("source").GetString() + ": " + en.GetProperty("text").GetString() + (url.Length > 0 ? " " + url : ""));
                         }
                     }
-                    catch { }
+                    catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.WatchPage", swallowed); }
                 };
                 // Failed loads with their address (a blocked or missing resource: wasm, fonts, cmaps, the file's ranges).
                 var urls = new Dictionary<string, string>();
@@ -162,7 +163,7 @@ namespace KitveiHakodeshLib
                             lock (urls) { if (urls.Count > 2000) urls.Clear(); urls[rid] = url; }
                         }
                     }
-                    catch { }
+                    catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.WatchPage", swallowed); }
                 };
                 core.GetDevToolsProtocolEventReceiver("Network.loadingFailed").DevToolsProtocolEventReceived += (s, e) =>
                 {
@@ -179,7 +180,7 @@ namespace KitveiHakodeshLib
                             LogCapped("network.failed", err + " " + blocked + " " + url);
                         }
                     }
-                    catch { }
+                    catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.WatchPage", swallowed); }
                 };
                 var _ = core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
                 var ___ = core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -49,7 +50,7 @@ namespace KitveiHakodeshLib
         {
             if (IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
             try { _ = _webView.CoreWebView2.ExecuteScriptAsync("window.__khsCloseMovedTab&&window.__khsCloseMovedTab(" + JsonString(tabId) + ")"); }
-            catch (Exception) { /* the page went away: its tabs go with it */ }
+            catch (Exception swallowed) { HostErrorLog.Report("AppViewerTabMove.CloseMovedTab", swallowed); /* the page went away: its tabs go with it */ }
         }
 
         private async Task<string> CallTabMoveAsync(string pageFunction, string argumentsJs, int timeoutMs)

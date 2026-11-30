@@ -141,7 +141,7 @@ public static class PdfSaveJournal
     /// <summary>The write finished and was fsynced: the journal is not needed.</summary>
     public static void Complete(string fullPath)
     {
-        try { File.Delete(JournalFile(fullPath)); } catch { /* a stale journal is resolved by Recover */ }
+        try { File.Delete(JournalFile(fullPath)); } catch (Exception swallowed) { HandledErrorLog.Report("PdfSaveJournal.Complete", swallowed); /* a stale journal is resolved by Recover */ }
         ReleaseHeld(fullPath);
     }
 
@@ -172,7 +172,7 @@ public static class PdfSaveJournal
     {
         FileStream? lk = OpenLock(fullPath);
         if (lk == null) return; // another save of this file is running: its journal is not ours to remove
-        try { File.Delete(JournalFile(fullPath)); } catch { /* the new save's journal replaces it */ }
+        try { File.Delete(JournalFile(fullPath)); } catch (Exception swallowed) { HandledErrorLog.Report("PdfSaveJournal.Discard", swallowed); /* the new save's journal replaces it */ }
         finally { lk.Dispose(); }
     }
 
@@ -290,7 +290,7 @@ public static class PdfSaveJournal
             if (!Held.TryGetValue(fullPath, out lk)) return;
             Held.Remove(fullPath);
         }
-        try { lk.Dispose(); } catch { /* closing a lock file */ }
+        try { lk.Dispose(); } catch (Exception swallowed) { HandledErrorLog.Report("PdfSaveJournal.ReleaseHeld", swallowed); /* closing a lock file */ }
     }
 
     private static string JournalFolder() => System.IO.Path.Combine(AppRootFolder.Path, "pdf-save-journals");

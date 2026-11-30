@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Runtime.InteropServices;
+using KitveiHakodeshLib.Bridge;
 using Word = Microsoft.Office.Interop.Word;
 
 namespace KitveiHakodeshLib.Common
@@ -172,7 +173,7 @@ namespace KitveiHakodeshLib.Common
             if (application == null || source == Source.Host) return;
 
             try { Marshal.ReleaseComObject(application); }
-            catch (Exception) { /* already released, or the instance is gone */ }
+            catch (Exception swallowed) { HostErrorLog.Report("RunningWordFinder.ReleaseIfNotHost", swallowed); /* already released, or the instance is gone */ }
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.Settings;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.TalmudPdf
 {
@@ -50,7 +51,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
                     string path = Path.Combine(folder, fileName);
                     if (File.Exists(path)) return path;
                 }
-                catch (Exception) { /* unreadable folder - try the next one */ }
+                catch (Exception swallowed) { HandledErrorLog.Report("TalmudBavliPdfLocator.TalmudPdfPathOf", swallowed); /* unreadable folder - try the next one */ }
             }
             return null;
         }

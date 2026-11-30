@@ -78,8 +78,8 @@ namespace KitveiHakodeshLib.LocalFile
         private void DetachServedFolders(CoreWebView2 core)
         {
             if (core == null || !_servedCores.Remove(core)) return;
-            try { core.WebResourceRequested -= OnServedResourceRequested; } catch { }
-            try { core.RemoveWebResourceRequestedFilter(ServedHostFilter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All); } catch { }
+            try { core.WebResourceRequested -= OnServedResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.DetachServedFolders", swallowed); }
+            try { core.RemoveWebResourceRequestedFilter(ServedHostFilter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All); } catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.DetachServedFolders", swallowed); }
         }
 
         /// <summary>
@@ -108,7 +108,7 @@ namespace KitveiHakodeshLib.LocalFile
                 string folder = await NativeFolderPicker.PickAsync(HostText.PickLocalBooksFolder, ownerHandle);
                 reply = folder == null ? (object)new { cancelled = true } : new { folderPath = folder };
             }
-            catch (Exception ex) { reply = new { error = ex.Message }; }
+            catch (Exception ex) { reply = new { error = ex.Message, detail = ex.ToString() }; }
             owner.BeginInvoke(new Action(() => _bridge.Reply(id, reply)));
         }
 
@@ -157,13 +157,13 @@ namespace KitveiHakodeshLib.LocalFile
                         filePath = dlg.FileName;
                     }
                 }
-                catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); return; }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); return; }
 
                 if (pickOnly) { _bridge.Reply(id, new { filePath, fileName = System.IO.Path.GetFileName(filePath) }); return; }
 
                 // async void: an escaped exception would crash the host, so catch it here.
                 try { await OpenAsync(filePath, openInNewTab: false, replyId: id); }
-                catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); }
             }));
         }
 
@@ -347,7 +347,7 @@ namespace KitveiHakodeshLib.LocalFile
             catch (Exception ex)
             {
                 PdfOpenLog.LogException("host", "openLocalFile", ex);
-                _bridge.Reply(id, new { error = ex.Message });
+                _bridge.ReplyError(id, ex);
             }
         }
 
@@ -370,7 +370,7 @@ namespace KitveiHakodeshLib.LocalFile
                 string error = LocalFileOpenRules.OpenInDefaultApp(filePath);
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         /// <summary>Shows a file in Explorer with it selected ("Open file location").</summary>
@@ -388,7 +388,7 @@ namespace KitveiHakodeshLib.LocalFile
                 string error = LocalFileOpenRules.RevealInFolder(filePath);
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         /// <summary>PDF viewer TOC autosave: write an incremental-save tail back into the file
@@ -408,7 +408,7 @@ namespace KitveiHakodeshLib.LocalFile
                     root.TryGetProperty("length", out var len) && len.ValueKind == JsonValueKind.Number ? len.GetInt64() : (long?)null);
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         /// <summary>PDF viewer Save / page organizer save: write the whole PDF over a file a tab has
@@ -425,7 +425,7 @@ namespace KitveiHakodeshLib.LocalFile
                     mustExist: true);
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
 
         /// <summary>PDF viewer Save As: the user picks the place in the save dialog, then the PDF is
@@ -458,7 +458,7 @@ namespace KitveiHakodeshLib.LocalFile
                 }
                 else bytes = Convert.FromBase64String(root.GetProperty("bytes").GetString() ?? "");
             }
-            catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); return; }
+            catch (Exception ex) { _bridge.ReplyError(id, ex); return; }
             owner.BeginInvoke(new Action(() =>
             {
                 try
@@ -486,7 +486,7 @@ namespace KitveiHakodeshLib.LocalFile
                         ? (object)new { filePath, fileName = Path.GetFileName(filePath) }
                         : new { error });
                 }
-                catch (Exception ex) { _bridge.Reply(id, new { error = ex.Message }); }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); }
             }));
         }
 
@@ -513,7 +513,7 @@ namespace KitveiHakodeshLib.LocalFile
             if (string.IsNullOrEmpty(password)) password = null;
             var cts = _printCts = new CancellationTokenSource();
             // This runs as an async void callback: a failing Reply must never end the host process.
-            void SafeReply(object result) { try { _bridge.Reply(id, result); } catch (Exception ex) { System.Diagnostics.Debug.WriteLine("[PdfPrint] reply failed: " + ex.Message); } }
+            void SafeReply(object result) { try { _bridge.Reply(id, result); } catch (Exception ex) { HostErrorLog.Report("PdfPrint reply", ex); } }
             // The delegate may never run (host window closing before the message is pumped): then the
             // slot is freed and the page told, by the window's own teardown.
             bool started = false;
@@ -541,8 +541,8 @@ namespace KitveiHakodeshLib.LocalFile
                         SafeReply(outcome == PdfFilePrinter.Outcome.Cancelled ? (object)new { cancelled = true } : new { ok = true });
                     }
                     catch (OperationCanceledException) { SafeReply(new { cancelled = true }); }
-                    catch (PdfLoadException ex) { SafeReply(new { error = ex.Message, code = ex.Code == PdfLoadException.PasswordRequired ? "password" : ex.Code == PdfLoadException.WrongPassword ? "wrongpassword" : ex.Code }); }
-                    catch (Exception ex) { SafeReply(new { error = ex.Message }); }
+                    catch (PdfLoadException ex) { SafeReply(new { error = ex.Message, detail = ex.ToString(), code = ex.Code == PdfLoadException.PasswordRequired ? "password" : ex.Code == PdfLoadException.WrongPassword ? "wrongpassword" : ex.Code }); }
+                    catch (Exception ex) { SafeReply(new { error = ex.Message, detail = ex.ToString() }); }
                     finally { if (ReferenceEquals(_printCts, cts)) _printCts = null; cts.Dispose(); }
                 }));
             }
@@ -553,7 +553,7 @@ namespace KitveiHakodeshLib.LocalFile
                 owner.HandleDestroyed -= onWindowGone;
                 if (ReferenceEquals(_printCts, cts)) _printCts = null;
                 cts.Dispose();
-                SafeReply(new { error = ex.Message });
+                SafeReply(new { error = ex.Message, detail = ex.ToString() });
             }
         }
 
@@ -562,7 +562,7 @@ namespace KitveiHakodeshLib.LocalFile
         /// <summary>Ends a print preparation that is still waiting for its document (the print then replies cancelled).</summary>
         public void HandleCancelPrintPdfFile(string id)
         {
-            try { _printCts?.Cancel(); } catch (ObjectDisposedException) { }
+            try { _printCts?.Cancel(); } catch (ObjectDisposedException swallowed) { HostErrorLog.Report("LocalFileHandler.HandleCancelPrintPdfFile", swallowed); }
             _bridge.Reply(id, new { });
         }
 
@@ -595,7 +595,7 @@ namespace KitveiHakodeshLib.LocalFile
             }
             catch (Exception ex)
             {
-                _bridge.Reply(id, new { error = ex.Message });
+                _bridge.ReplyError(id, ex);
             }
         }
 
@@ -696,7 +696,7 @@ namespace KitveiHakodeshLib.LocalFile
             {
                 foreach (var r in PdfSaveJournal.RecoverAll()) ReportJournalRecovery(r.Key, r.Value);
             }
-            catch { /* a journal problem never stops the app */ }
+            catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.RecoverUnfinishedSaves", swallowed); /* a journal problem never stops the app */ }
         }
 
         private string RegisterFolder(string filePath)
@@ -972,7 +972,7 @@ namespace KitveiHakodeshLib.LocalFile
             catch (Exception ex)
             {
                 PdfOpenLog.LogException("html", "serve " + asked, ex);
-                try { e.Response = Plain(core, 500, "Internal Server Error", "", "error"); } catch { }
+                try { e.Response = Plain(core, 500, "Internal Server Error", "", "error"); } catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.OnServedResourceRequested", swallowed); }
             }
         }
 
@@ -1053,7 +1053,7 @@ namespace KitveiHakodeshLib.LocalFile
             var files = new DirectoryInfo(dir).GetFiles("*.pdf");
             if (files.Length <= max) return;
             Array.Sort(files, (a, b) => a.LastAccessTimeUtc.CompareTo(b.LastAccessTimeUtc));
-            for (int i = 0; i < files.Length - max; i++) try { files[i].Delete(); } catch { }
+            for (int i = 0; i < files.Length - max; i++) try { files[i].Delete(); } catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.EvictCache", swallowed); }
         }
 
         private static string MakeSafeFileName(string name)
@@ -1106,7 +1106,7 @@ namespace KitveiHakodeshLib.LocalFile
         public void Detach(CoreWebView2 core)
         {
             if (core == null || !_cores.Remove(core)) return;
-            try { core.WebResourceRequested -= OnRequested; } catch { }
+            try { core.WebResourceRequested -= OnRequested; } catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.Detach", swallowed); }
         }
 
         /// <summary>The address of an opened file (the same one for the same file; counted per open).</summary>
@@ -1155,7 +1155,7 @@ namespace KitveiHakodeshLib.LocalFile
                 PdfOpenLog.Log("range", e.Request.Method + " " + e.Request.Headers.GetHeader("Range") + " -> " + e.Response.StatusCode +
                     " " + e.Response.Headers.GetHeader("Content-Range") + " in " + timer.ElapsedMilliseconds + " ms");
             }
-            catch { }
+            catch (Exception swallowed) { HostErrorLog.Report("LocalFileHandler.OnRequested", swallowed); }
         }
 
         /// <summary>

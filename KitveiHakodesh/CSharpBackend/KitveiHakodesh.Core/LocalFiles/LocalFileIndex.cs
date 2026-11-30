@@ -14,6 +14,7 @@ using Lucene.Net.Search;
 using Lucene.Net.Store;
 using Lucene.Net.Util;
 using KitveiHakodesh.Core.SeforimDbCatalog;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {
@@ -623,7 +624,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     return ms.ToString();
                 }
             }
-            catch { }
+            catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndex.GetLastWriteUnixMs", swallowed); }
             return "0";
         }
 
@@ -2077,7 +2078,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             // Also stops the periodic-rescan loop, which polls this flag between slices.
             _liveUpdatesStopped = true;
-            try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
+            try { _stopCts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("LocalFileIndex.Dispose", swallowed); }
 
             // Let the live threads see the cancellation and exit before the writer closes, so
             // none is mid-delta against a disposed writer. Their wait is a kernel call that the

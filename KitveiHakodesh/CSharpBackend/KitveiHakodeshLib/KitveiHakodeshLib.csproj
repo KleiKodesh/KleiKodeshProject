@@ -218,6 +218,9 @@
     <Compile Include="..\KitveiHakodesh.Core\Settings\UserProfile.cs">
       <Link>Core\Settings\UserProfile.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\Common\HandledErrorLog.cs">
+      <Link>Core\Common\HandledErrorLog.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\Common\AppRootFolder.cs">
       <Link>Core\Common\AppRootFolder.cs</Link>
     </Compile>
@@ -230,6 +233,7 @@
     <Compile Include="SplashOverlay.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Bridge\HostErrorLog.cs" />
     <Compile Include="Bridge\JsBridge.cs" />
     <Compile Include="Bridge\JsonPayloadWriter.cs" />
     <Compile Include="Bridge\WebBridge.cs" />

@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -424,7 +425,7 @@ namespace KitveiHakodeshLib
                         }
                 }
             }
-            catch (Exception) { /* a missing session only means an empty strip at startup */ }
+            catch (Exception swallowed) { HostErrorLog.Report("ChromeTabsMirror.SaveSession", swallowed); /* a missing session only means an empty strip at startup */ }
         }
 
         public void RestoreSession(string path)
@@ -452,7 +453,7 @@ namespace KitveiHakodeshLib
                         string key = r.ReadString();
                         byte[] png = r.ReadBytes(r.ReadInt32());
                         try { icons[key] = Image.FromStream(new MemoryStream(png)); }
-                        catch (Exception) { }
+                        catch (Exception swallowed) { HostErrorLog.Report("ChromeTabsMirror.RestoreSession", swallowed); }
                     }
                 }
             }

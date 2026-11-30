@@ -1,6 +1,7 @@
 using System;
 using FtsLib.SeforimDb;
 using FtsLib.Fts5;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 {
@@ -138,8 +139,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     positions = corpus.BookPositionRanges();
                     // Best effort: a failure only means the next engine works them out again.
                     try { index.StoreBlockPositions(blocks); }
-                    catch (Microsoft.Data.Sqlite.SqliteException) { }
-                    catch (System.IO.IOException) { }
+                    catch (Microsoft.Data.Sqlite.SqliteException swallowed) { HandledErrorLog.Report("SeforimDbFtsEngine.PositionOfLine", swallowed); }
+                    catch (System.IO.IOException swallowed) { HandledErrorLog.Report("SeforimDbFtsEngine.PositionOfLine", swallowed); }
                 }
                 lock (_lock) { _bookPositions ??= positions; return _bookPositions; }
             }

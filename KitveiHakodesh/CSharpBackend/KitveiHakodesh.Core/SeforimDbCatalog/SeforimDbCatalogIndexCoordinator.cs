@@ -509,7 +509,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
                         _log(CatalogIndexLogLevel.Warning,
                             "catalog TOC reset: build still unwinding after 30s — waiting before deleting the index",
                             null);
-                    try { build.Wait(); } catch { /* cancelled or faulted */ }
+                    try { build.Wait(); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.ResetIndexCore", swallowed); /* cancelled or faulted */ }
                 }
 
                 // Searches run outside the lock, so cancel the in-flight one BEFORE disposing
@@ -555,9 +555,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         private void CancelActiveSearch()
         {
             try { Interlocked.Exchange(ref _searchCts, null)?.Cancel(); }
-            catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
+            catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.CancelActiveSearch", swallowed); /* that search already finished and disposed it */ }
             try { Interlocked.Exchange(ref _scopedSearchCts, null)?.Cancel(); }
-            catch (ObjectDisposedException) { /* that search already finished and disposed it */ }
+            catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.CancelActiveSearch", swallowed); /* that search already finished and disposed it */ }
         }
 
         /// <summary>
@@ -568,7 +568,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         {
             lock (_lock)
             {
-                if (_buildCts != null) { try { _buildCts.Cancel(); } catch { } }
+                if (_buildCts != null) { try { _buildCts.Cancel(); } catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.OnDatabasePathChanged", swallowed); } }
                 if (_index != null) { _index.Dispose(); _index = null; }
                 _isReady = false;
                 _buildStarted = false;
@@ -603,7 +603,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             if (build != null)
             {
                 try { build.Wait(buildWaitTimeout ?? TimeSpan.FromSeconds(25)); }
-                catch { /* cancelled or faulted */ }
+                catch (Exception swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.Shutdown", swallowed); /* cancelled or faulted */ }
             }
         }
 
@@ -709,7 +709,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             // another thread reading that token. ObjectDisposedException: it already finished.
             if (prev is not null)
             {
-                try { prev.Cancel(); } catch (ObjectDisposedException) { }
+                try { prev.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.SearchCore", swallowed); }
             }
             try
             {

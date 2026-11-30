@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using KitveiHakodesh.Core.Settings;
 using Microsoft.Win32;
+using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.LocalFiles.ToratEmet;
 
@@ -54,7 +55,7 @@ public static class ToratEmetFolders
 
         var roots = new List<string>();
         try { foreach (var root in probe.RegisteredInstallRoots()) if (!string.IsNullOrWhiteSpace(root)) roots.Add(root); }
-        catch (Exception) { /* records unreadable: the defaults still apply */ }
+        catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.Locate", swallowed); /* records unreadable: the defaults still apply */ }
         foreach (var root in roots) Add(Path.Combine(root, "Books"), needsTxt: false);
         foreach (var root in roots)
         {
@@ -62,7 +63,7 @@ public static class ToratEmetFolders
             if (parent != null) Add(Path.Combine(parent, UserDataFolderName, "MyBooks"), needsTxt: true);
         }
         string documents = "";
-        try { documents = probe.DocumentsFolder(); } catch (Exception) { }
+        try { documents = probe.DocumentsFolder(); } catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.Locate", swallowed); }
         if (!string.IsNullOrWhiteSpace(documents))
         {
             Add(Path.Combine(documents, InstallFolderName, "Books"), needsTxt: false);
@@ -123,7 +124,7 @@ public static class ToratEmetFolders
         foreach (string software in new[] { @"Software", @"Software\WOW6432Node" })
         {
             try { ReadRecords(UserProfile.Hive, software, roots); }
-            catch (Exception) { /* a hive that cannot be read has no records for us */ }
+            catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.ReadRegisteredInstallRoots", swallowed); /* a hive that cannot be read has no records for us */ }
         }
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
@@ -132,7 +133,7 @@ public static class ToratEmetFolders
                 using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
                 ReadRecords(baseKey, "Software", roots);
             }
-            catch (Exception) { }
+            catch (Exception swallowed) { HandledErrorLog.Report("ToratEmetFolders.ReadRegisteredInstallRoots", swallowed); }
         }
         return roots;
     }

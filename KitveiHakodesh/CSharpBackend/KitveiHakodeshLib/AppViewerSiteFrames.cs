@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshLib
 {
@@ -44,7 +45,7 @@ namespace KitveiHakodeshLib
     Object.defineProperty(Navigator.prototype, 'userAgent', { get: function () { return ua; } });
     Object.defineProperty(Navigator.prototype, 'platform', { get: function () { return 'iPhone'; } });
     Object.defineProperty(Navigator.prototype, 'vendor', { get: function () { return 'Apple Computer, Inc.'; } });
-  } catch (e) { }
+  } catch (e) { console.error('[app script]', e); }
 })();";
 
         private Timer _lowMemoryTimer;

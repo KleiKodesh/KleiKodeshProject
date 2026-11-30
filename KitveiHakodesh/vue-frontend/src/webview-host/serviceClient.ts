@@ -184,6 +184,13 @@ interface Envelope {
   Error?: string
   /** Full C# exception (ToString) for the console; Error is the short message. */
   Detail?: string
+  /** Errors the service handled since its last reply (Core HandledErrorLog), each in full. */
+  HandledErrors?: string[]
+}
+
+/** The service's handled errors that ride on a reply: each printed in full. */
+function printHandledErrors(env: Envelope): void {
+  for (const text of env.HandledErrors ?? []) console.error(`[service] handled error: ${text}`)
 }
 
 /** A failed envelope: print the service's full failure to the console, then throw the short message. */
@@ -223,6 +230,7 @@ async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal
     throw new Error(msg)
   }
   const env = mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
+  printHandledErrors(env)
   if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' error`)
   // An op that caught its own failure still answers Ok; Detail carries the exception.
   if (env.Detail) console.error(`[service] '${op}' failed:\n${env.Detail}`)
@@ -343,6 +351,7 @@ async function* hostedRelayStream<T>(
       while (queue.length) {
         const frame = queue.shift()!
         const env = mpDecode(frame) as Envelope
+        printHandledErrors(env)
         if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' stream error`)
         if (env.Result && env.Result.length > 0)
           yield decodeReply(env.Result) as T
@@ -409,6 +418,8 @@ export async function* serviceStream<T = unknown>(
         buf = buf.subarray(4 + len)
 
         const env = mpDecode(frame) as Envelope
+
+        printHandledErrors(env)
         if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' stream error`)
         if (env.Result && env.Result.length > 0)
           yield decodeReply(env.Result) as T
