@@ -271,7 +271,7 @@ async function navigateToSection(sectionId: string) {
   height: 32px;
   padding: 0 10px;
   background: var(--hover-bg);
-  border: 1px solid transparent;
+  border: 1px solid var(--border-color);
   border-radius: 999px;
 }
 
