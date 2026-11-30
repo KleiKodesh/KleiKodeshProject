@@ -61,6 +61,8 @@ export function useFolderTextSearch() {
   }
 
   async function start(text: string, folders: string[], skipped: string[]) {
+    // the token moves BEFORE the await: a poll loop waking during cancel() must already see it is stale
+    runToken++
     await cancel()
     reset()
     searched.length = 0
@@ -71,6 +73,7 @@ export function useFolderTextSearch() {
   /** The same query over a widened scope: only files outside the scopes already searched; results kept. */
   async function extend(folders: string[], skipped: string[]) {
     if (!query.value) return
+    runToken++
     await cancel()
     filesSearched.value = 0
     filesTotal.value = -1
@@ -105,7 +108,8 @@ export function useFolderTextSearch() {
         filesTotal.value = progress.filesTotal
         filesFailed.value = progress.filesFailed
         if (progress.done) {
-          searched.push({ folders: [...folders], skipped: [...skipped] })
+          // an unknown id (cancelled / forgotten) reports done without having read the scope: not searched
+          if (progress.found !== false) searched.push({ folders: [...folders], skipped: [...skipped] })
           break
         }
         await new Promise((resolve) => setTimeout(resolve, POLL_MS))

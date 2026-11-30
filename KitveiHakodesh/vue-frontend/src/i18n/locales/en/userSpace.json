@@ -31,10 +31,9 @@
   "folderSearchHint": "Enter searches the files in the checked folders; the folder button lets you choose any folder.",
   "folderSearchProgress": "Searched {searched} of {total} files",
   "folderSearchListing": "Searched {searched} files, still finding more…",
-  "folderSearchSummary": "{files} files with results",
+  "folderSearchSummary": "{hits} results in {files} files",
   "folderSearchFailed": "{n} files could not be read",
   "folderSearchNone": "No matches found.",
-  "folderSearchMoreInFile": "More results in this file",
   "folderSearchFootnote": "Footnote {label}:",
   "folderSearchEndnote": "Endnote {label}:"
 }

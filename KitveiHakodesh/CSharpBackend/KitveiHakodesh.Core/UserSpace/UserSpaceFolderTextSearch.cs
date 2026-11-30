@@ -9,31 +9,13 @@ using MessagePack;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
-/// <summary>One file with a hit. The folder search stops reading a file at its FIRST hit (speed); the rest of
-/// that file's hits are read on request from <see cref="Next"/> (<see cref="UserSpaceFolderTextSearch.MoreHits"/>).</summary>
+/// <summary>One file with hits: every hit paragraph and note of the file, in document order (body, then notes).
+/// The page shows each hit as its own row.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderTextSearchFile
 {
     public string Path { get; set; } = "";
-    public UserSpaceFolderTextSearchPreview First { get; set; } = new();
-    public UserSpaceFolderTextSearchPosition Next { get; set; } = new();
-}
-
-/// <summary>Where to go on reading a file's hits: the next body block, then the next note (-1 = that part done).</summary>
-[MessagePackObject(keyAsPropertyName: true)]
-public sealed class UserSpaceFolderTextSearchPosition
-{
-    public int NextBlock { get; set; }
-    public int NextNote { get; set; }
-    public bool Done => NextBlock < 0 && NextNote < 0;
-}
-
-/// <summary>A page of a file's further hits and where the next page starts.</summary>
-[MessagePackObject(keyAsPropertyName: true)]
-public sealed class UserSpaceFolderTextSearchMoreHits
-{
     public List<UserSpaceFolderTextSearchPreview> Hits { get; set; } = new();
-    public UserSpaceFolderTextSearchPosition Next { get; set; } = new();
 }
 
 /// <summary>One hit paragraph or note: the block the FastDocView page opens at (for a note, the block that
@@ -226,7 +208,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
             if (File.Exists(folder))
             {
                 string file = Path.GetFullPath(folder);
-                if (FastDocViewFileTypes.IsSupported(file) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
+                if (FastDocViewFileTypes.IsSupported(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
                 continue;
             }
             if (!Directory.Exists(folder)) continue;
@@ -276,50 +258,39 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         || (path.Length > skippedPath.Length && path.StartsWith(skippedPath, StringComparison.OrdinalIgnoreCase)
             && (path[skippedPath.Length] == '\\' || path[skippedPath.Length] == '/'));
 
-    /// <summary>The file's first hit (body first, then notes), or null; the search stops there.</summary>
+    /// <summary>Every hit of the file (body first, then notes), or null when it has none.</summary>
     private UserSpaceFolderTextSearchFile? SearchFile(string path, string query, WordDocumentSearchOptions options, CancellationToken token)
     {
         using IWordWindowedDocument document = WordWindowedDocumentOpener.Open(path, _policy, cancellation: token);
-        var position = new UserSpaceFolderTextSearchPosition { NextBlock = 0, NextNote = 0 };
-        List<UserSpaceFolderTextSearchPreview> hits = ReadHits(document, query, options, position, 1, token);
-        return hits.Count == 0 ? null : new UserSpaceFolderTextSearchFile { Path = path, First = hits[0], Next = position };
+        List<UserSpaceFolderTextSearchPreview> hits = ReadHits(document, query, options, token);
+        return hits.Count == 0 ? null : new UserSpaceFolderTextSearchFile { Path = path, Hits = hits };
     }
 
-    /// <summary>A file's next hits from <paramref name="from"/> (the "more in this file" expander): up to
-    /// <paramref name="max"/>, and where the page after them starts.</summary>
-    public UserSpaceFolderTextSearchMoreHits MoreHits(string path, string query, UserSpaceFolderTextSearchPosition from, int max, bool matchCase, CancellationToken token = default)
-    {
-        using IWordWindowedDocument document = WordWindowedDocumentOpener.Open(path, _policy, cancellation: token);
-        var position = new UserSpaceFolderTextSearchPosition { NextBlock = from.NextBlock, NextNote = from.NextNote };
-        var hits = ReadHits(document, query, new WordDocumentSearchOptions(MatchCase: matchCase), position, Math.Clamp(max, 1, 500), token);
-        return new UserSpaceFolderTextSearchMoreHits { Hits = hits, Next = position };
-    }
-
-    /// <summary>Up to <paramref name="max"/> hits from <paramref name="position"/>, which is moved past them: body
-    /// blocks first, then notes. A batch's hits beyond <paramref name="max"/> are left for the next call.</summary>
-    private static List<UserSpaceFolderTextSearchPreview> ReadHits(IWordWindowedDocument document, string query, WordDocumentSearchOptions options,
-        UserSpaceFolderTextSearchPosition position, int max, CancellationToken token)
+    /// <summary>All hits: body blocks first, then notes.</summary>
+    private static List<UserSpaceFolderTextSearchPreview> ReadHits(IWordWindowedDocument document, string query, WordDocumentSearchOptions options, CancellationToken token)
     {
         var hits = new List<UserSpaceFolderTextSearchPreview>();
-        while (position.NextBlock >= 0 && hits.Count < max)
+        int from = 0;
+        while (true)
         {
             token.ThrowIfCancellationRequested();
-            WordDocumentSearchBatch batch = document.Search(query, options, position.NextBlock, BlocksPerSearchBatch);
-            int take = Math.Min(batch.HitBlocks.Length, max - hits.Count);
-            for (int i = 0; i < take; i++) hits.Add(BodyHit(document, batch.HitBlocks[i], query, options.MatchCase));
-            if (take < batch.HitBlocks.Length) position.NextBlock = batch.HitBlocks[take - 1] + 1;
-            else position.NextBlock = batch.ReachedEnd ? -1 : batch.NextBlock;
+            WordDocumentSearchBatch batch = document.Search(query, options, from, BlocksPerSearchBatch);
+            foreach (int block in batch.HitBlocks) hits.Add(BodyHit(document, block, query, options.MatchCase));
+            if (batch.ReachedEnd || batch.NextBlock < 0) break;
+            from = batch.NextBlock;
         }
         IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
-        if (references.Count == 0) position.NextNote = -1;
-        while (position.NextNote >= 0 && hits.Count < max)
+        if (references.Count == 0) return hits;
+        int fromNote = 0;
+        while (true)
         {
             token.ThrowIfCancellationRequested();
-            WordDocumentSearchBatch batch = document.SearchNotes(query, options, position.NextNote, BlocksPerSearchBatch);
-            int take = Math.Min(batch.HitBlocks.Length, max - hits.Count);
-            for (int i = 0; i < take; i++) hits.Add(NoteHit(document, references, batch.HitBlocks[i], query, options.MatchCase));
-            if (take < batch.HitBlocks.Length) position.NextNote = batch.HitBlocks[take - 1] + 1;
-            else position.NextNote = batch.ReachedEnd ? -1 : batch.NextBlock;
+            WordDocumentSearchBatch batch = document.SearchNotes(query, options, fromNote, BlocksPerSearchBatch);
+            foreach (int note in batch.HitBlocks) hits.Add(NoteHit(document, references, note, query, options.MatchCase));
+            if (batch.ReachedEnd || batch.NextBlock < 0) break;
+            // the body search above completed the index, so the notes search always moves on; guard anyway
+            if (batch.NextBlock == fromNote && !document.IsIndexComplete) document.ScanAhead(BlocksPerSearchBatch);
+            fromNote = batch.NextBlock;
         }
         return hits;
     }

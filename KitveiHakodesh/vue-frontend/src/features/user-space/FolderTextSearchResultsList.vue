@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed, shallowRef, triggerRef, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import { IconChevronDown20Regular } from '@iconify-prerendered/vue-fluent'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
-import { logError } from '@/utils/errorLog'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
-import { folderTextSearchMoreHits, type FolderTextSearchFile, type FolderTextSearchHit, type FolderTextSearchPosition } from '@/webview-host/bridge'
+import type { FolderTextSearchFile, FolderTextSearchHit } from '@/webview-host/bridge'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
- * list (only the rows on screen exist), one row per file, the file as the header and its first hit as a
- * justified snippet. The search stops at a file's first hit; "more in this file" reads the next hits on request.
+ * list (only the rows on screen exist) with ONE ROW PER HIT - every hit paragraph and note of every file,
+ * each with its file as the header and the text around the hit as a justified snippet.
  */
 const props = defineProps<{
   files: FolderTextSearchFile[]
@@ -23,9 +21,15 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ open: [path: string, blockIndex: number] }>()
 
-const MORE_PAGE = 20
+type Row = { path: string; hit: FolderTextSearchHit }
 
-const count = computed(() => { props.version; return props.files.length })
+/** The files' hits as rows, in found order. Only references are copied (the hits stay in their files). */
+const rows = computed<Row[]>(() => {
+  void props.version
+  const out: Row[] = []
+  for (const file of props.files) for (const hit of file.hits) out.push({ path: file.path, hit })
+  return out
+})
 
 // Torat Emet files and folders show their Hebrew names (Core LocalPathDisplay), as everywhere else; display only.
 const pathDisplay = useLocalPathDisplayStore()
@@ -39,39 +43,6 @@ watch(
   },
   { immediate: true },
 )
-
-/** Further hits read per file (by path), and where the next page starts. Cleared with each search. */
-type Expanded = { hits: FolderTextSearchHit[]; next: FolderTextSearchPosition; loading: boolean; error?: string }
-const expanded = shallowRef(new Map<string, Expanded>())
-watch(() => props.generation, () => { expanded.value = new Map() })
-function expandedOf(path: string): Expanded | undefined {
-  return expanded.value.get(path)
-}
-function nextOf(file: FolderTextSearchFile): FolderTextSearchPosition {
-  return expandedOf(file.path)?.next ?? file.next
-}
-
-async function loadMore(file: FolderTextSearchFile) {
-  const current = expandedOf(file.path) ?? { hits: [], next: file.next, loading: false }
-  if (current.loading || current.next.done) return
-  current.loading = true
-  expanded.value.set(file.path, current)
-  triggerRef(expanded)
-  const asked = props.generation
-  try {
-    const page = await folderTextSearchMoreHits(file.path, props.query, current.next, MORE_PAGE)
-    if (asked !== props.generation) return
-    current.hits = [...current.hits, ...page.hits]
-    current.next = page.next
-    current.error = undefined
-  } catch (e) {
-    logError(`folder search: more hits in ${file.path}`, e)
-    current.error = e instanceof Error ? e.message : String(e)
-  } finally {
-    current.loading = false
-    triggerRef(expanded)
-  }
-}
 
 function fileName(path: string): string {
   return pathDisplay.titleOf(path, false) || rawFileName(path)
@@ -99,46 +70,22 @@ function hitHtml(hit: FolderTextSearchHit): string {
     <WindowedScroller
       :key="generation"
       class="scroller"
-      :count="count"
+      :count="rows.length"
       :end-padding-em="1"
       :row-source-version="version"
       tabindex="0"
     >
       <template #row="{ index }">
-        <div v-if="files[index]" class="result-item">
-          <div class="result-header" :title="files[index]!.path" @click="emit('open', files[index]!.path, files[index]!.first.blockIndex)">
-            <span class="file-title">{{ fileName(files[index]!.path) }}</span>
+        <div v-if="rows[index]" class="result-item" @click="emit('open', rows[index]!.path, rows[index]!.hit.blockIndex)">
+          <div class="result-header" :title="rows[index]!.path">
+            <span class="file-title">{{ fileName(rows[index]!.path) }}</span>
             <span class="sep">›</span>
-            <span class="folder-text">{{ folderText(files[index]!.path) }}</span>
+            <span class="folder-text">{{ folderText(rows[index]!.path) }}</span>
           </div>
-          <div class="hit" @click="emit('open', files[index]!.path, files[index]!.first.blockIndex)">
-            <span v-if="files[index]!.first.isNote" class="note-label">{{
-              $t(files[index]!.first.isEndnote ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: files[index]!.first.noteLabel })
-            }}</span>
-            <FullTextSearchSnippet :html="hitHtml(files[index]!.first)" />
-          </div>
-          <div
-            v-for="(hit, i) in expandedOf(files[index]!.path)?.hits ?? []"
-            :key="i"
-            class="hit hit--more"
-            @click="emit('open', files[index]!.path, hit.blockIndex)"
-          >
-            <span v-if="hit.isNote" class="note-label">{{
-              $t(hit.isEndnote ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: hit.noteLabel })
-            }}</span>
-            <FullTextSearchSnippet :html="hitHtml(hit)" />
-          </div>
-          <div v-if="expandedOf(files[index]!.path)?.error" class="more-error">{{ expandedOf(files[index]!.path)!.error }}</div>
-          <button
-            v-if="!nextOf(files[index]!).done"
-            class="more-btn"
-            type="button"
-            :disabled="expandedOf(files[index]!.path)?.loading"
-            @click="loadMore(files[index]!)"
-          >
-            <IconChevronDown20Regular />
-            {{ $t('userSpace.folderSearchMoreInFile') }}
-          </button>
+          <span v-if="rows[index]!.hit.isNote" class="note-label">{{
+            $t(rows[index]!.hit.isEndnote ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: rows[index]!.hit.noteLabel })
+          }}</span>
+          <FullTextSearchSnippet :html="hitHtml(rows[index]!.hit)" />
         </div>
       </template>
     </WindowedScroller>
@@ -168,6 +115,10 @@ function hitHtml(hit: FolderTextSearchHit): string {
   max-width: var(--lines-content-max-width, none);
   margin-inline: auto;
   border-radius: 6px;
+  cursor: pointer;
+}
+.result-item:hover {
+  background: var(--hover-bg);
 }
 @container app-shell (min-width: 600px) {
   .result-item {
@@ -213,46 +164,9 @@ function hitHtml(hit: FolderTextSearchHit): string {
   direction: ltr;
   unicode-bidi: plaintext;
 }
-.hit {
-  cursor: pointer;
-  border-radius: 4px;
-}
-.hit:hover {
-  background: var(--hover-bg);
-}
-.hit--more {
-  margin-top: 6px;
-  padding-inline-start: 10px;
-  border-inline-start: 2px solid var(--border-color);
-}
 .note-label {
   display: block;
   font-size: 0.8em;
-  color: var(--text-secondary);
-}
-.more-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 0.85em;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-}
-.more-btn:hover:not(:disabled) {
-  color: var(--accent-color);
-}
-.more-btn:disabled {
-  opacity: 0.5;
-  cursor: progress;
-}
-.more-error {
-  font-size: 0.85em;
   color: var(--text-secondary);
 }
 </style>

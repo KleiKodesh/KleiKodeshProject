@@ -381,6 +381,7 @@ watch(resultPaths, (paths) => {
 // The results shown: those inside the filter's current scope.
 const shownResultPaths = computed(() => new Set(resultPaths.value.filter((p) => scopeIncludes(scope.value, p))))
 const shownFiles = computed(() => { void folderSearch.version.value; return folderSearch.files.value.filter((f) => shownResultPaths.value.has(f.path)) })
+const shownHitCount = computed(() => shownFiles.value.reduce((n, f) => n + f.hits.length, 0))
 const shownVersion = ref(0)
 watch(shownFiles, () => { shownVersion.value++ })
 const resultSelectAll = computed(() => {
@@ -520,7 +521,7 @@ onMounted(async () => {
         <div v-if="searched" class="folder-search__status">
           <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
           <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
-          <span v-if="shownFiles.length">{{ $t('userSpace.folderSearchSummary', { files: shownFiles.length }) }}</span>
+          <span v-if="shownFiles.length">{{ $t('userSpace.folderSearchSummary', { hits: shownHitCount, files: shownFiles.length }) }}</span>
           <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
           <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
         </div>

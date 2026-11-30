@@ -31,10 +31,9 @@
   "folderSearchHint": "Enter מחפש בקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
   "folderSearchProgress": "נבדקו {searched} מתוך {total} קבצים",
   "folderSearchListing": "נבדקו {searched} קבצים, ממשיך לאסוף קבצים…",
-  "folderSearchSummary": "תוצאות ב-{files} קבצים",
+  "folderSearchSummary": "{hits} תוצאות ב-{files} קבצים",
   "folderSearchFailed": "{n} קבצים לא נפתחו",
   "folderSearchNone": "לא נמצאו תוצאות.",
-  "folderSearchMoreInFile": "עוד תוצאות בקובץ זה",
   "folderSearchFootnote": "הערת שוליים {label}:",
   "folderSearchEndnote": "הערת סיום {label}:"
 }

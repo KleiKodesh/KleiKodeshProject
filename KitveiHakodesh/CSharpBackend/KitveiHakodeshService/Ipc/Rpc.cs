@@ -546,18 +546,6 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
-/// <summary>Args for <c>userSpaceFolderTextSearchMoreHits</c>: a file's further hits from where its last page ended.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class UserSpaceFolderTextSearchMoreHitsArgs
-{
-    public string? Path { get; set; }
-    public string? Query { get; set; }
-    public int NextBlock { get; set; }
-    public int NextNote { get; set; }
-    public int Max { get; set; } = 20;
-    public bool MatchCase { get; set; }
-}
-
 /// <summary>One UserSpace root: a catalog category id OR an absolute folder path.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceRootArg

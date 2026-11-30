@@ -1356,14 +1356,6 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<UserSpaceFolderTextSearchPollArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(userSpaceFolderTextSearch.Poll(a.SearchId ?? "", a.FromFile)));
                 }
-                case "userSpaceFolderTextSearchMoreHits":
-                {
-                    var a = MsgPack.De<UserSpaceFolderTextSearchMoreHitsArgs>(req.Args);
-                    if (!localFileGrants.TryValidateFastDocViewSource(a.Path, out string full, out string error))
-                        return RpcResponse.Err(error);
-                    var from = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchPosition { NextBlock = a.NextBlock, NextNote = a.NextNote };
-                    return RpcResponse.Ok(MsgPack.Ser(userSpaceFolderTextSearch.MoreHits(full, a.Query ?? "", from, a.Max, a.MatchCase, ct)));
-                }
                 case "userSpaceFolderTextSearchCancel":
                     userSpaceFolderTextSearch.Cancel(MsgPack.De<UserSpaceFolderTextSearchPollArgs>(req.Args).SearchId ?? "");
                     return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
