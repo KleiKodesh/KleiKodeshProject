@@ -158,7 +158,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             lock (_gate)
             {
                 if (_running == null) return false;
-                try { _running.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimLibraryDownloader.Cancel", swallowed); }
+                try { _running.Cancel(); } catch (ObjectDisposedException) { }
                 return true;
             }
         }

@@ -948,8 +948,8 @@ namespace KitveiHakodeshLib
             {
                 settings.IsReputationCheckingRequired = false;
             }
-            catch (InvalidCastException swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); }      // interface missing from this Runtime
-            catch (NotImplementedException swallowed) { HostErrorLog.Report("AppViewer.InitAsyncCore", swallowed); }   // some Runtime builds report it this way
+            catch (InvalidCastException) { }      // interface missing from this Runtime
+            catch (NotImplementedException) { }   // some Runtime builds report it this way
 
             // Disable the default right-click context menu — the app provides its own
             // context menus where needed. The browser menu exposes irrelevant items

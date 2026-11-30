@@ -200,7 +200,7 @@ namespace KitveiHakodeshLib.Pdf
                     log("output probe printed the last page @" + sw.ElapsedMilliseconds + "ms");
                     end.TrySetResult(Result.Unverified);
                 }
-                catch (OperationCanceledException swallowed) { HostErrorLog.Report("PdfViewerReady.ProbeAsync", swallowed); }
+                catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
                     log("output probe gave up: " + ex.Message);

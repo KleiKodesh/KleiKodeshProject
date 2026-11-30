@@ -109,7 +109,7 @@ namespace FtsLib.Fts5
         {
             string path = Path.Combine(dir, ManifestName);
             try { if (File.Exists(path)) File.Delete(path); }
-            catch (IOException swallowed) { HandledErrors.Report("Fts5TermDictionaries.Clear", swallowed); } catch (UnauthorizedAccessException swallowed) { HandledErrors.Report("Fts5TermDictionaries.Clear", swallowed); }   // best effort
+            catch (IOException) { } catch (UnauthorizedAccessException) { }   // best effort
             // Searches already running may still hold a dictionary; they finish in well under a
             // second, so give them a moment before leaving anything behind.
             for (int attempt = 0; attempt < 30; attempt++)
@@ -225,7 +225,7 @@ namespace FtsLib.Fts5
             foreach (string file in Directory.GetFiles(dir, FilePrefix + "*"))
             {
                 if (live.Contains(Path.GetFileNameWithoutExtension(file))) continue;
-                try { File.Delete(file); } catch (IOException swallowed) { HandledErrors.Report("Fts5TermDictionaries.DeleteUnlisted", swallowed); } catch (UnauthorizedAccessException swallowed) { HandledErrors.Report("Fts5TermDictionaries.DeleteUnlisted", swallowed); }
+                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
     }

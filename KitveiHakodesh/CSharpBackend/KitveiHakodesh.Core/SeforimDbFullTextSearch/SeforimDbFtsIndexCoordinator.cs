@@ -657,7 +657,7 @@ public sealed class SeforimDbFtsIndexCoordinator
             // iterating — it is already gone, which is the state we are asking for.
             foreach (var kv in _sessions)
             {
-                try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.DoReset", swallowed); }
+                try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
             }
             for (int i = 0; i < 50 && !_sessions.IsEmpty; i++) Thread.Sleep(100); // bounded: up to 5s
             if (!_sessions.IsEmpty)
@@ -767,7 +767,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         // stop live searches too; already-disposed means already finished (see ResetIndex)
         foreach (var kv in _sessions)
         {
-            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.Shutdown", swallowed); }
+            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
         }
         try { build?.Wait(TimeSpan.FromSeconds(25)); }
         catch { /* OperationCanceledException / AggregateException on cancel */ }
@@ -961,7 +961,7 @@ public sealed class SeforimDbFtsIndexCoordinator
                 // StreamSearch call with a linked source built off this token. It disposes its
                 // CTS in its own finally once it unwinds — which it may already have done
                 // between our TryRemove and this call, hence the guard.
-                try { prev.Cts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbFtsIndexCoordinator.StreamSearch", swallowed); }
+                try { prev.Cts.Cancel(); } catch (ObjectDisposedException) { }
             }
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(clientCt, session.Cts.Token);

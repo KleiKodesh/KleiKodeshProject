@@ -90,7 +90,7 @@ public sealed class UserSessionBinding(
             // Ends when the data host stops itself or the SCM stops us.
             await _dataHost.WaitForShutdownAsync(stoppingToken);
         }
-        catch (OperationCanceledException swallowed) { HandledErrorLog.Report("UserSessionBinding.ExecuteAsync", swallowed); }
+        catch (OperationCanceledException) { }
         finally
         {
             try { await _dataHost.StopAsync(CancellationToken.None); } catch (Exception swallowed) { HandledErrorLog.Report("UserSessionBinding.ExecuteAsync", swallowed); }
@@ -128,7 +128,7 @@ public sealed class UserSessionBinding(
                 byte[] response = await dispatcher.DispatchAsync(request, ct);
                 await FrameProtocol.WriteFrameAsync(pipe, response, ct);
             }
-            catch (OperationCanceledException swallowed) { HandledErrorLog.Report("UserSessionBinding.AnswerAsync", swallowed); }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 logger.LogError(ex, "First request after binding failed");

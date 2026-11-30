@@ -193,7 +193,7 @@ namespace KitveiHakodeshLib.Bridge
                     string streamId = StreamIdOf(uri);
                     int.TryParse(QueryValue(uri, "n"), out int n);
                     if (streamId != null && n > 0 && _streamCredits.TryGetValue(streamId, out SemaphoreSlim credits))
-                        try { credits.Release(n); } catch (SemaphoreFullException swallowed) { HostErrorLog.Report("ServiceRpcRelay.BuildResponseAsync", swallowed); } catch (ObjectDisposedException swallowed) { HostErrorLog.Report("ServiceRpcRelay.BuildResponseAsync", swallowed); }
+                        try { credits.Release(n); } catch (SemaphoreFullException) { } catch (ObjectDisposedException) { }
                     return TextResponse(200, "OK", "");
                 }
                 case "/rpc-stream-cancel":
@@ -370,7 +370,7 @@ namespace KitveiHakodeshLib.Bridge
             // Wake a pump parked on credits; its next read hits the disposed pipe and it ends.
             // Not disposed: the pump may still be waiting on it.
             if (_streamCredits.TryRemove(streamId, out SemaphoreSlim credits))
-                try { credits.Release(StreamFrameWindow); } catch (SemaphoreFullException swallowed) { HostErrorLog.Report("ServiceRpcRelay.CloseStream", swallowed); }
+                try { credits.Release(StreamFrameWindow); } catch (SemaphoreFullException) { }
             return true;
         }
 

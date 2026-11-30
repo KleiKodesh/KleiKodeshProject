@@ -709,7 +709,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             // another thread reading that token. ObjectDisposedException: it already finished.
             if (prev is not null)
             {
-                try { prev.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("SeforimDbCatalogIndexCoordinator.SearchCore", swallowed); }
+                try { prev.Cancel(); } catch (ObjectDisposedException) { }
             }
             try
             {

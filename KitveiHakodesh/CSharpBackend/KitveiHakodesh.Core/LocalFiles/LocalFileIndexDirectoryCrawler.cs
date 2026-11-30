@@ -110,10 +110,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     children = new DirectoryInfo(dir).GetFileSystemInfos();
                 }
-                catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
-                catch (System.Security.SecurityException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
-                catch (DirectoryNotFoundException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
-                catch (IOException swallowed) { HandledErrorLog.Report("LocalFileIndexDirectoryCrawler.EnumeratePathsUnder", swallowed); }
+                catch (UnauthorizedAccessException) { }
+                catch (System.Security.SecurityException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (IOException) { }
                 if (children == null) continue;
 
                 foreach (var child in children)

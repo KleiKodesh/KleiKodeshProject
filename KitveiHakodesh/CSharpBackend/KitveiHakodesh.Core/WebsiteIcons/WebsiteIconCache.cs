@@ -113,8 +113,8 @@ public sealed class WebsiteIconCache
             File.WriteAllBytes(bytesPath + FailedSuffix, []);
             DeleteExpiredRefusedMarkers();
         }
-        catch (IOException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TryMarkRefused", swallowed); }
-        catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TryMarkRefused", swallowed); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void DeleteExpiredRefusedMarkers()
@@ -123,8 +123,8 @@ public sealed class WebsiteIconCache
         {
             if (DateTime.UtcNow - marker.LastWriteTimeUtc < RetryRefusedAfter) continue;
             try { marker.Delete(); }
-            catch (IOException swallowed) { HandledErrorLog.Report("WebsiteIconCache.DeleteExpiredRefusedMarkers", swallowed); }
-            catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("WebsiteIconCache.DeleteExpiredRefusedMarkers", swallowed); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -183,8 +183,8 @@ public sealed class WebsiteIconCache
             File.Delete(bytesPath + FailedSuffix);
             TrimToMaxIcons();
         }
-        catch (IOException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TryWrite", swallowed); }
-        catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TryWrite", swallowed); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Deletes the oldest icons beyond <see cref="MaxIcons"/>.</summary>
@@ -201,8 +201,8 @@ public sealed class WebsiteIconCache
                 old.Delete();
                 File.Delete(old.FullName + ".content-type");
             }
-            catch (IOException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TrimToMaxIcons", swallowed); }
-            catch (UnauthorizedAccessException swallowed) { HandledErrorLog.Report("WebsiteIconCache.TrimToMaxIcons", swallowed); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 

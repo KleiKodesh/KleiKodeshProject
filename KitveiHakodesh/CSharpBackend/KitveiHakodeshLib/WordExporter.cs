@@ -506,7 +506,7 @@ namespace KitveiHakodeshLib
                     try { Marshal.ReleaseComObject(running); } catch (Exception swallowed) { HostErrorLog.Report("WordExporter.AcquireWordApplication", swallowed); }
                 }
             }
-            catch (COMException swallowed) { HostErrorLog.Report("WordExporter.AcquireWordApplication", swallowed); }
+            catch (COMException) { }
 
             // Spawn a new Word instance.
             ownsApp = true;

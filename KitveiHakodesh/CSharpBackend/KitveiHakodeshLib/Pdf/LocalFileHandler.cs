@@ -562,7 +562,7 @@ namespace KitveiHakodeshLib.LocalFile
         /// <summary>Ends a print preparation that is still waiting for its document (the print then replies cancelled).</summary>
         public void HandleCancelPrintPdfFile(string id)
         {
-            try { _printCts?.Cancel(); } catch (ObjectDisposedException swallowed) { HostErrorLog.Report("LocalFileHandler.HandleCancelPrintPdfFile", swallowed); }
+            try { _printCts?.Cancel(); } catch (ObjectDisposedException) { }
             _bridge.Reply(id, new { });
         }
 

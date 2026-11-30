@@ -2078,7 +2078,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             // Also stops the periodic-rescan loop, which polls this flag between slices.
             _liveUpdatesStopped = true;
-            try { _stopCts.Cancel(); } catch (ObjectDisposedException swallowed) { HandledErrorLog.Report("LocalFileIndex.Dispose", swallowed); }
+            try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
 
             // Let the live threads see the cancellation and exit before the writer closes, so
             // none is mid-delta against a disposed writer. Their wait is a kernel call that the
