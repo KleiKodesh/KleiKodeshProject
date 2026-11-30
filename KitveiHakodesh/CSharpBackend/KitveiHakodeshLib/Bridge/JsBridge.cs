@@ -31,8 +31,7 @@ namespace KitveiHakodeshLib.Bridge
 
         // An error inside the app with no request to answer (HostErrorLog): print it in full.
         if (msg.event === 'hostError') {
-            console.error('[host] ' + msg.where + ': ' + msg.error + (msg.detail ? '
-' + msg.detail : ''));
+            console.error('[host] ' + msg.where + ': ' + msg.error + (msg.detail ? '\n' + msg.detail : ''));
             return;
         }
 
@@ -47,8 +46,7 @@ namespace KitveiHakodeshLib.Bridge
         pending.delete(msg.id);
         if (!msg.error) { cb.resolve(msg); return; }
         // Every failed action prints in full here, whatever the caller does with it.
-        console.error('[host] ' + cb.action + ' failed: ' + msg.error + (msg.detail ? '
-' + msg.detail : ''));
+        console.error('[host] ' + cb.action + ' failed: ' + msg.error + (msg.detail ? '\n' + msg.detail : ''));
         const err = new Error(msg.error);
         if (msg.detail) err.detail = msg.detail;
         cb.reject(err);
