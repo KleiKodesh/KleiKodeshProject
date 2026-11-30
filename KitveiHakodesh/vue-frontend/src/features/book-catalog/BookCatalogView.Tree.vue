@@ -275,7 +275,7 @@ function selectRow(index: number, event?: MouseEvent) {
   font-size: var(--item-icon);
 }
 .folder-icon svg {
-  color: var(--status-warning);
+  color: #E3AC2A; /* documentIcons 'folder', as on the home page */
 }
 .book-icon svg {
   color: #c1440e;

@@ -215,7 +215,7 @@ function selectItem(i: number, event?: MouseEvent) {
   height: 1em;
 }
 .tile .folder-icon svg {
-  color: var(--status-warning);
+  color: #E3AC2A; /* documentIcons 'folder', as on the home page */
 }
 .tile .book-icon svg {
   color: #c1440e;

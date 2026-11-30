@@ -247,8 +247,6 @@ watch(
 }
 
 .menu-icon {
-  /* Reaches icons whose svgs sit inside their own component (WebsitesNavIcon). */
-  --nav-glyph-size: 18px;
   position: relative;
   display: flex;
   align-items: center;

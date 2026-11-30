@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import UnreachableBadge from './UnreachableBadge.vue'
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, ref, useId, watch } from 'vue'
 import {
   IconPinOff20Regular,
   IconMoreHorizontal24Regular,
@@ -59,6 +59,20 @@ const isUpdateButtonVisible = computed(() => updateItem.value !== null)
 const { hasNavOverflow, railButtonVisible, visibleNavItems, overflowedRailKeys } =
   useAppNavSidebarOverflow(navPanelEl, isUpdateButtonVisible)
 
+// Each coloured destination's glyph is painted with a gradient of its own colour, the way the
+// settings glyph (fluent-color) is: lighter top-left, darker bottom-right. One gradient per
+// colour, ids unique per rail instance - url(#id) resolves to the document's first match.
+const gradientIdBase = `nav-gradient-${useId()}`
+const navGradients = computed(() => {
+  const colors = [...new Set(visibleNavItems.value.map((item) => item.color).filter((c): c is string => !!c))]
+  return colors.map((color, index) => ({ color, id: `${gradientIdBase}-${index}` }))
+})
+function navIconStyle(color: string | undefined): Record<string, string> {
+  if (!color) return {}
+  const gradient = navGradients.value.find((g) => g.color === color)
+  return gradient ? { color, '--nav-icon-fill': `url(#${gradient.id})` } : { color }
+}
+
 const isUpdateCollapsed = computed(
   () => isUpdateButtonVisible.value && !railButtonVisible(APP_NAV_UPDATE_KEY),
 )
@@ -85,6 +99,14 @@ watch(hasNavOverflow, (has) => {
   <!-- The strip holds the width in the layout; the panel inside it is the docked rail,
        filling it edge to edge. -->
   <div class="nav-sidebar">
+    <svg class="nav-gradient-defs" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient v-for="g in navGradients" :id="g.id" :key="g.id" x1="1" y1="1" x2="0" y2="0">
+          <stop offset="0" :style="{ stopColor: `color-mix(in oklch, ${g.color} 96%, black)` }" />
+          <stop offset="1" :style="{ stopColor: `color-mix(in oklch, ${g.color} 71%, white)` }" />
+        </linearGradient>
+      </defs>
+    </svg>
     <nav ref="navPanelEl" class="nav-panel">
       <button
         v-for="item in visibleNavItems"
@@ -95,7 +117,7 @@ watch(hasNavOverflow, (has) => {
 ${item.description}`"
         @click="openDestination(item.label)"
       >
-        <component :is="item.icon" :style="item.color ? { color: item.color } : {}" />
+        <component :is="item.icon" :class="{ 'nav-icon--gradient': !!item.color }" :style="navIconStyle(item.color)" />
         <UnreachableBadge v-if="item.unreachable" />
       </button>
       <!-- Space is what separates the destinations from the rail's own controls - a rule
@@ -283,6 +305,21 @@ ${updateItem.text}` : t('layout.moreItems')"
   width: var(--nav-glyph-size);
   height: var(--nav-glyph-size);
   color: inherit;
+}
+
+/* The gradient's defs only: takes no room. Not display:none - gradients inside a
+   display:none subtree are not painted. */
+.nav-gradient-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+/* Only the shapes painted in the glyph's colour (fill="currentColor"; CSS fill outranks the
+   attribute). Never every path: a mask's black/white paths (IconHebrewBooks) would be refilled
+   and the cut-outs washed out. */
+.nav-icon--gradient :deep([fill="currentColor"]) {
+  fill: var(--nav-icon-fill, currentColor);
 }
 
 /* Glyphs Fluent only ships at 20 (the double chevron) are drawn at

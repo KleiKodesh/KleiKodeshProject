@@ -8,6 +8,7 @@ import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggest
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { documentIcon } from '@/utils/documentIcons'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation, countGridColumns } from '@/composables/useInputListNavigation'
 import { titleWithAuthor } from './titleWithAuthor'
@@ -70,7 +71,7 @@ const cards = computed((): CardData[] =>
     title: getTitle(item),
     path: getSecondaryLine(item),
     icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
-    color: item.kind === 'folder' ? 'var(--status-warning)' : item.kind === 'file' ? fileIcon(item.file).color : '#c1440e',
+    color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#c1440e',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
     move:
       item.kind === 'folder' && props.canRemove?.(item.node)

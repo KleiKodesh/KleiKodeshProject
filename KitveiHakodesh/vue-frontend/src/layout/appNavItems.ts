@@ -1,7 +1,6 @@
 import { computed, type Component } from 'vue'
 import { documentIcon, type DocumentIconKey } from '@/utils/documentIcons'
 import { t } from '@/i18n'
-import WebsitesNavIcon from '@/features/websites/WebsitesNavIcon.vue'
 
 /**
  * The one list of app destinations, in menu order.
@@ -48,8 +47,7 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
   ...(import.meta.env.DEV ? [navItem('חיפוש תוכן בקבצים אישיים', 'userSpaceSearch', 'Ctrl+7')] : []),
   // Dictionary, calendar and halachic units are not destinations any more: they are
   // widgets (features/widgets) and open from the title bar's widgets & tools menu.
-  // Globe with the Otzaria add-in puzzle piece: the destination holds both.
-  { ...navItem('אתרים ותוספים', 'globe', 'Ctrl+9'), icon: WebsitesNavIcon },
+  navItem('אתרים ותוספים', 'globe', 'Ctrl+9'),
 ]
 
 
