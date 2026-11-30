@@ -23,6 +23,8 @@ or rather do it n the app
 
 need to make sure dbs are wlays up to date
 
+move dictionary logic to companion
+
 שחרר זכרון for websites alos showed not hwen switching tabs ut when tab closed
 
 the vsto dro down sqitcher teh aption background doenst reach the end
@@ -32,9 +34,9 @@ actaullynow it is showing but not in the sidebar cion
 
 nakdan דיקטה when becomes visible wil ping the api to see if its aviable ifnotthe will show caption in red at bottom
 
-fast doc view what margins wil txt files use?
-
 side panek under the address bar when in small width vp?
+
+add info icon at end of each heaser in the fts which wil contain on hover the info for that book only fetch the info on hover though or click
 
 chrime tabs ui is too isntnt
 aloow תלישה
