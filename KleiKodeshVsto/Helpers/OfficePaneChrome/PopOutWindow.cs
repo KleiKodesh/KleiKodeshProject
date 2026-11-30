@@ -17,7 +17,7 @@ namespace OfficePaneChrome
         {
             _side = side;
             StartPosition = FormStartPosition.Manual;
-            ShowInTaskbar = true;                                   // minimises to the taskbar, not to a stub at the screen corner
+            ShowInTaskbar = false;                                  // part of Word's window: no taskbar button of its own (as before 5c948a18)
             if (side.Strip != null) { TitleBack = side.Strip.Background; TitleInk = side.Strip.Ink; TitleRightToLeft = side.Strip.RightToLeft; }
             Text = side.ActiveTitle;
             TitleButtons.Add(new TitleButton { Glyph = Fluent.PopIn, Tip = SidePanes.PopInTip(TitleRightToLeft), Click = () => SidePanes.PopIn(_side) });
