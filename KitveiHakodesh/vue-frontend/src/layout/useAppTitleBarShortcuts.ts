@@ -79,8 +79,7 @@ export function useAppTitleBarShortcuts(options: {
     'פתח קובץ',
     'חיפוש קבצים',
     'אזור אישי',
-    // In development, like its menu row (appNavItems).
-    import.meta.env.DEV ? 'חיפוש תוכן בקבצים אישיים' : '',
+    'חיפוש תוכן בקבצים אישיים',
     '',
     'אתרים ותוספים',
   ]
