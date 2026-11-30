@@ -142,6 +142,9 @@ export interface Tab {
   // Category id the book-catalog page (route '/books') opens at, stamped by a home
   // folder card. One-shot: BookCatalogPage consumes and clears it. Transient.
   catalogCategoryId?: number
+  // Computer folder the UserSpace page (route '/user-space') opens at, stamped by a home
+  // folder card. One-shot: UserSpacePage consumes and clears it. Transient.
+  userSpaceFolderPath?: string
   // Query for the local-file-search page (route '/file-search'), saved so the input
   // survives navigating away and back. Kept separate from searchQuery, which the FTS
   // page owns — sharing that field leaked an FTS query into the file-search input.
@@ -247,6 +250,7 @@ const TRANSIENT_FIELDS = [
   ...POSITION_FIELDS.filter((f) => f !== 'tocPath'),
   'navNonce',
   'catalogCategoryId',
+  'userSpaceFolderPath',
   'localFileVirtualUrl',
   'localFileConverting',
   'localFileLoadingType',

@@ -36,7 +36,7 @@ const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
 const userSpaceStore = useUserSpaceStore()
 const { loaded: rootsLoaded, roots } = storeToRefs(userSpaceStore)
-const { ROOT, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
+const { ROOT, openFolderPath, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
   useUserSpace()
 
 const { userSpaceView: view } = storeToRefs(useSettingsStore())
@@ -157,6 +157,19 @@ function onGoHome() {
   unloadAll()
   focusSearchInput()
 }
+
+// A folder to open at, stamped on the tab by a home folder card. One-shot, like the catalog's catalogCategoryId.
+watch(
+  () => paneNavigation.activeTab.userSpaceFolderPath,
+  async (folderPath) => {
+    if (folderPath === undefined) return
+    paneNavigation.updateActiveTab({ userSpaceFolderPath: undefined })
+    if (!(await openFolderPath(folderPath))) return
+    editingSearch.value = false
+    focusSearchInput()
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   void userSpaceStore.claimDefaultFolders().then((rejected) => {

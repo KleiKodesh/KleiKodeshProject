@@ -199,5 +199,16 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     persist()
   }
 
-  return { roots, loaded, ensureLoaded, rootTitle, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
+  /** True when a computer-folder root holds `folderPath` (the root itself or a folder inside it). */
+  async function holdsFolder(folderPath: string): Promise<boolean> {
+    await ensureLoaded()
+    const target = folderPath.replace(/[\\/]+$/, '').toLowerCase()
+    return roots.value.some((r) => {
+      if (r.kind !== 'computer') return false
+      const p = r.path.replace(/[\\/]+$/, '').toLowerCase()
+      return target === p || target.startsWith(`${p}\\`) || target.startsWith(`${p}/`)
+    })
+  }
+
+  return { roots, loaded, ensureLoaded, holdsFolder, rootTitle, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
 })

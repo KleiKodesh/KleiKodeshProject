@@ -13,6 +13,7 @@ import { t } from '@/i18n'
 import GlobalSearchDropdown from '@/features/global-search/GlobalSearchDropdown.vue'
 import HomePageDateBar from './HomePageDateBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useUserSpaceStore } from '@/stores/userSpaceStore'
 import { useGlobalSearch } from '@/features/global-search/useGlobalSearch'
 import type { FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import { fileFromAddress, isDiskPath, looksLikeFile, normalizePastedPath } from '@/layout/addressBarPath'
@@ -26,6 +27,7 @@ import { useAppNavigation } from '@/composables/useAppNavigation'
 const hostWindow = useHostWindow()
 
 const settingsStore = useSettingsStore()
+const userSpaceStore = useUserSpaceStore()
 
 const VIEW_LABELS = {
   list: t('home.viewMode.list'),
@@ -121,7 +123,12 @@ useDropdownClose(searchBarRef, searchBar.close, { ignore: [searchDropdownEl], fi
 const { cards, ready: cardsReady } = useHomeSuggestionCards(
   {
     openRecent: (entry, openInNewTab) => navigation.openRecentEntry(entry, openInNewTab),
-    openFolder: (path, openInNewTab) => openFolderPicker(path, openInNewTab),
+    // A folder inside a UserSpace root opens there (like a catalog folder); any other in the file dialog.
+    openFolder: async (path, openInNewTab) => {
+      if (!(await userSpaceStore.holdsFolder(path))) return void openFolderPicker(path, openInNewTab)
+      homePane.navigateToDestination('/user-space', openInNewTab)
+      homePane.updateActiveTab({ userSpaceFolderPath: path })
+    },
     openCatalogCategory,
   },
   navigate,

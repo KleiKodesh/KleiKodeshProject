@@ -275,8 +275,40 @@ export function useUserSpace() {
     return computerPathById.get(node.id)
   }
 
+  /**
+   * Walks into a computer folder inside one of the roots, loading each folder on the way so every
+   * step shows its own (Hebrew) name. False when no root holds the folder or a step is missing.
+   */
+  async function openFolderPath(folderPath: string): Promise<boolean> {
+    await store.ensureLoaded()
+    const target = folderPath.replace(/[\\/]+$/, '').toLowerCase()
+    const roots = ROOT.value.children.filter((n) => {
+      const p = computerPathById.get(n.id)?.replace(/[\\/]+$/, '').toLowerCase()
+      return p !== undefined && (target === p || target.startsWith(`${p}\\`) || target.startsWith(`${p}/`))
+    })
+    // The deepest root holding the folder (roots may nest).
+    let node = roots.sort((a, b) => computerPathById.get(b.id)!.length - computerPathById.get(a.id)!.length)[0]
+    if (!node) return false
+    const next = [ROOT.value, node]
+    for (;;) {
+      const here = computerPathById.get(node.id)!.replace(/[\\/]+$/, '').toLowerCase()
+      if (here === target) break
+      await ensureLoaded(node)
+      const child: CategoryNode | undefined = node.children.find((c) => {
+        const p = computerPathById.get(c.id)!.toLowerCase()
+        return target === p || target.startsWith(`${p}\\`) || target.startsWith(`${p}/`)
+      })
+      if (!child) return false
+      next.push(child)
+      node = child
+    }
+    setPath(next)
+    return true
+  }
+
   return {
     ROOT,
+    openFolderPath,
     pathOf,
     path,
     treeItems,
