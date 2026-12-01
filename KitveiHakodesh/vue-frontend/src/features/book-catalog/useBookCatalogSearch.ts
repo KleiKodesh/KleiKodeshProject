@@ -74,7 +74,7 @@ const INDEX_NOT_READY_RETRY_MS = 1200
  * tree order) is preserved as-is — book hits are simply the level-0 docs, so they lead.
  */
 function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
-  const debouncedQuery = refDebounced(searchQuery, 150)
+  const debouncedQuery = refDebounced(searchQuery, 250, { maxWait: 600 })
   const results = ref<SearchFsItem[]>([])
   const searching = ref(false)
 
@@ -153,7 +153,11 @@ function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, cat
             break
           }
           if (res.ready && !res.superseded) {
-            results.value = items()
+            // Typing manager: identical hits keep the current array, so the list is not re-rendered
+            // (no flicker while the user types through letters that don't change the results).
+            const next = items()
+            const prev = results.value
+            if (next.length !== prev.length || next.some((it, i) => it.uid !== prev[i]!.uid)) results.value = next
             break
           }
           // superseded (requests raced on the pipe) → re-issue promptly; not-ready
