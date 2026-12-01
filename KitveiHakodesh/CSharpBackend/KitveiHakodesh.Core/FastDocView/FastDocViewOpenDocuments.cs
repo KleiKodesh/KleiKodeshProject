@@ -1,5 +1,6 @@
 ﻿using KitveiHakodesh.Core.Common;
 using global::FastDocView;
+using KitveiHakodesh.Core.LocalFiles.ToratEmet;
 
 namespace KitveiHakodesh.Core.FastDocView;
 
@@ -177,9 +178,19 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// is read (the library's windowed ReadPicture), never the block or the document. Null for an unknown id or a
     /// format a browser cannot show.</summary>
     public FastDocViewPicture? Picture(string documentId, string pictureId) =>
-        Use(documentId, document => document.ReadPicture(pictureId ?? "") is { } picture
+        Use(documentId, document => pictureId?.StartsWith(ToratEmetPicturePrefix, StringComparison.Ordinal) == true
+            ? ToratEmetPicture(document.FilePath, pictureId.Substring(ToratEmetPicturePrefix.Length))
+            : document.ReadPicture(pictureId ?? "") is { } picture
             ? new FastDocViewPicture { ContentType = picture.ContentType, Bytes = picture.Bytes }
             : null);
+
+    /// <summary>The id the page gives a Torat Emet book's picture (its relative source, from the install's Pics folder).</summary>
+    public const string ToratEmetPicturePrefix = "te:";
+
+    private static FastDocViewPicture? ToratEmetPicture(string bookFile, string source) =>
+        ToratEmetInstallResources.PicturePath(bookFile, source) is { } found
+            ? new FastDocViewPicture { ContentType = found.ContentType, Bytes = File.ReadAllBytes(found.Path) }
+            : null;
 
     /// <summary>Page text width and top / bottom margins per section (index-time data); the known ones while the index builds.</summary>
     public List<FastDocViewSection> Sections(string documentId) => Use(documentId, SectionsOf);

@@ -171,6 +171,8 @@ public sealed class ToratEmetLinkTargetArgs
 {
     public string FromPath { get; set; } = "";
     public string BookName { get; set; } = "";
+    /// <summary>The book's UniqueId instead of its name (0 = look up by name).</summary>
+    public int UniqueId { get; set; }
 }
 
 /// <summary>The file of the linked book, or null when the library has no book of that name.</summary>

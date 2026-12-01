@@ -19,6 +19,16 @@ const MAX_PICTURE_SOURCES = 256
 
 const PICTURE_ATTRIBUTE_PATTERN = /data-word-picture="([^"]*)"/g
 
+/** A Torat Emet book's own picture (`<img src="../pics/x.png">`, relative to its install's Pics folder) becomes a picture id the service resolves (`te:` + the source). */
+const BOOK_PICTURE_PATTERN = /<img src="([^":]+)"/g
+function withBookPictureIds(html: string): string {
+  return html.includes('<img src="') ? html.replace(BOOK_PICTURE_PATTERN, (_all, source: string) => {
+    let plain = decodeAttribute(source)
+    try { plain = decodeURIComponent(plain) } catch { /* a name with a bare % stays as written */ }
+    return `<img ${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="${encodeAttribute('te:' + plain)}"`
+  }) : html
+}
+
 function decodeAttribute(value: string): string {
   return value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 }
@@ -32,7 +42,7 @@ function encodeAttribute(value: string): string {
  * closed, too) - once per document, so the page can check the document is still open and reopen it if not.
  */
 export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'>, documentId: () => string | undefined,
-                                       onMissing?: (documentId: string) => void) {
+                                       onMissing?: (documentId: string) => void, isBookPictures: () => boolean = () => false) {
   /** pictureId -> source, for the current document; replaced (not mutated) so renders that read it re-run. */
   const sources = shallowRef(new Map<string, string>())
   /** pictureId -> its load under way */
@@ -97,7 +107,8 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
   }
 
   /** The block (or note) HTML with a `src` on every picture whose source is known; the others are requested. */
-  function withPictureSources(html: string): string {
+  function withPictureSources(source: string): string {
+    const html = isBookPictures() ? withBookPictureIds(source) : source
     const id = documentId()
     if (!id || !html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
     const known = sources.value
@@ -114,7 +125,8 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
    * withPictureSources once the HTML's pictures have their sources (or failed): for HTML shown once and not
    * re-rendered when a source arrives (the note tooltip).
    */
-  async function withLoadedPictureSources(html: string): Promise<string> {
+  async function withLoadedPictureSources(source: string): Promise<string> {
+    const html = isBookPictures() ? withBookPictureIds(source) : source
     const id = documentId()
     if (!id || !html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
     withPictureSources(html)     // starts the missing loads

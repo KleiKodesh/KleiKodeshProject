@@ -228,7 +228,7 @@ public sealed class Dispatcher(
                 case "toratEmetLinkTarget":
                 {
                     var a = MsgPack.De<ToratEmetLinkTargetArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = a.UniqueId > 0 ? ToratEmetLinkTargets.FindById(a.FromPath, a.UniqueId) : ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
                 }
                 case "fastDocViewPicture":
                 {

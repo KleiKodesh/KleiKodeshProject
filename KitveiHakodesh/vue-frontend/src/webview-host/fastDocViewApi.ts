@@ -162,8 +162,8 @@ export interface FastDocViewApi {
   searchNotes(documentId: string, query: string, matchCase: boolean, fromNote: number, maxNotes: number, language?: FastDocViewSearchLanguage | null): Promise<FastDocViewSearchStep>
   /** The block holding bookmark `name` (an internal link's target), or null when there is none. */
   bookmark(documentId: string, name: string): Promise<number | null>
-  /** A Torat Emet cross-book link: the file of the book named `bookName` in the library of `fromPath` (null: no such book). */
-  toratEmetLinkTarget(fromPath: string, bookName: string): Promise<string | null>
+  /** A Torat Emet cross-book link: the file of the book named `bookName` (or with `uniqueId`) in the library of `fromPath` (null: no such book). */
+  toratEmetLinkTarget(fromPath: string, bookName: string, uniqueId?: number): Promise<string | null>
   /** Page text width per section, in block order (the known ones while the index builds). */
   sections(documentId: string): Promise<FastDocViewSection[]>
   /** One weight (estimated text length) per block. */
@@ -256,8 +256,8 @@ export const fastDocViewApi: FastDocViewApi = {
     { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
   bookmark: async (documentId, name) =>
     (await serviceCall<{ blockIndex?: number | null }>('fastDocViewBookmark', { documentId, name }))?.blockIndex ?? null,
-  toratEmetLinkTarget: async (fromPath, bookName) =>
-    (await serviceCall<{ path?: string | null }>('toratEmetLinkTarget', { fromPath, bookName }))?.path ?? null,
+  toratEmetLinkTarget: async (fromPath, bookName, uniqueId) =>
+    (await serviceCall<{ path?: string | null }>('toratEmetLinkTarget', { fromPath, bookName, uniqueId: uniqueId ?? 0 }))?.path ?? null,
   sections: async (documentId) =>
     (await serviceCall<FastDocViewSection[]>('fastDocViewSections', { documentId })) ?? [],
   weights: async (documentId) =>
