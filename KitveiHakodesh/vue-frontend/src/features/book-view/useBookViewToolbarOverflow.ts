@@ -61,24 +61,27 @@ export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
  * The "more" flyout lists its rows in this order, a separator between groups.
  */
 export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = [
-  { key: 'toc', group: 'navigation', zone: 'start' },
-  { key: 'line-step', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'section-jump', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'related-books', group: 'book', zone: 'start' },
-  { key: 'versions', group: 'book', zone: 'start' },
-  { key: 'hebrewbooks-editions', group: 'book', zone: 'start' },
+  // START (as the PDF's): the side panel, the panels around the text, how the text looks.
+  { key: 'toc', group: 'panels', zone: 'start' },
+  { key: 'side-commentaries', group: 'commentary', zone: 'start', width: 2 },
+  { key: 'bottom-commentary', group: 'commentary', zone: 'start' },
+  { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
+  { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
+  { key: 'lines-layout', group: 'view', zone: 'start' },
+  // CENTRE: first / previous / next / last, then search, then zoom.
+  { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
+  { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
   { key: 'search', group: 'search', zone: 'center' },
-  { key: 'zoom', group: 'display', zone: 'center', width: 2 },
-  { key: 'side-commentaries', group: 'commentary', zone: 'center', width: 2 },
-  { key: 'bottom-commentary', group: 'commentary', zone: 'center' },
-  { key: 'sync-commentaries', group: 'commentary', zone: 'center' },
-  // The reader's own marks on the book (the left group, RTL): add a bookmark, the bookmarks list.
+  // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
+  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  // END: the reader's own marks, reading aloud, the book's other editions and references, export.
   { key: 'bookmark-add', group: 'annotate', zone: 'end' },
   { key: 'note-add', group: 'annotate', zone: 'end' },
-  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
-  { key: 'lines-layout', group: 'view', zone: 'end' },
-  { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
+  { key: 'related-books', group: 'book', zone: 'end' },
+  { key: 'versions', group: 'book', zone: 'end' },
+  { key: 'hebrewbooks-editions', group: 'book', zone: 'end' },
+  { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'export-to-word', group: 'tools', zone: 'end' },
 ]
 

@@ -1003,6 +1003,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @toggle-notes-sync="notesSync = !notesSync"
       @zoom-in="zoomBoth(zoomIn)"
       @zoom-out="zoomBoth(zoomOut)"
+      @set-zoom="zoomBoth(() => $event)"
       :pdf-state="pdfState"
       :can-open-as-pdf="canOpenAsPdf"
       @open-as-pdf="openAsPdf"

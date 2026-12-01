@@ -37,6 +37,8 @@ import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
 import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
+import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
+import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
 const props = defineProps<{
@@ -66,6 +68,8 @@ const emit = defineEmits<{
   toggleNotesSync: []
   zoomIn: []
   zoomOut: []
+  /** A typed percentage: text and notes both. */
+  setZoom: [percent: number]
   openAsPdf: []
   cancelOpenAsPdf: []
   openConvertedPdf: []
@@ -116,16 +120,19 @@ type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
-  { key: 'toc', group: 'navigation', zone: 'start' },
-  { key: 'line-step', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'section-jump', group: 'navigation', zone: 'start', width: 2 },
-  { key: 'search', group: 'search', zone: 'center' },
-  { key: 'zoom', group: 'display', zone: 'center', width: 2 },
+  // START (as the PDF's): the side panel, the notes pane, how the text looks.
+  { key: 'toc', group: 'panels', zone: 'start' },
   // The notes split button has the clean-text combo's shape (button + chevron).
-  { key: 'notes', group: 'notes', zone: 'center', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
-  { key: 'notes-sync', group: 'notes', zone: 'center' },
-  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
-  { key: 'ignore-margins', group: 'view', zone: 'end' },
+  { key: 'notes', group: 'notes', zone: 'start', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'notes-sync', group: 'notes', zone: 'start' },
+  { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
+  { key: 'ignore-margins', group: 'view', zone: 'start' },
+  // CENTRE: first / previous / next / last, then search, then zoom.
+  { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
+  { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
+  { key: 'search', group: 'search', zone: 'center' },
+  // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
+  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
@@ -250,8 +257,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <Teleport :to="hostWindow.document.body">
       <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
     </Teleport>
-    <!-- Three zones (RTL), as the book view: navigation at the start (right); search, display and
-         the notes pane in the centre; the file's other ways to open at the end (left). -->
+    <!-- Three zones (RTL), as the book view and PDF: the side panel, notes pane and text look at the start
+         (right); navigation, search and zoom in the centre; the file's other ways to open at the end (left). -->
     <div class="tb-zone tb-zone-start" data-toolbar-background>
       <button
         v-bind="collapseAttrs('toc')"
@@ -261,60 +268,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
         <IconReaderSideBar :filled="tocVisible" />
-      </button>
-      <!-- Previous / next line (block), then previous / next section (heading). -->
-      <button
-        v-bind="collapseAttrs('line-step')"
-        :title="$t('bookView.toolbar.prevLine')"
-        @click="emit('goToPreviousLine')"
-      >
-        <IconChevronRight20Regular class="dir-icon" />
-      </button>
-      <button
-        v-bind="collapseAttrs('line-step')"
-        :title="$t('bookView.toolbar.nextLine')"
-        @click="emit('goToNextLine')"
-      >
-        <IconChevronLeft20Regular class="dir-icon" />
-      </button>
-      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToPreviousSection')" @click="emit('navigateToPreviousSection')">
-        <IconPdfFirstPage />
-      </button>
-      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToNextSection')" @click="emit('navigateToNextSection')">
-        <IconPdfLastPage />
-      </button>
-    </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
-      <button
-        v-bind="collapseAttrs('search')"
-        :class="{ active: searchVisible }"
-        :title="$t('fastDocView.search')"
-        @click="emit('toggleSearch')"
-      >
-        <IconSearch20Regular />
-      </button>
-      <!-- hold to repeat, as in the book view (shared usePressRepeat) -->
-      <button
-        v-bind="collapseAttrs('zoom')"
-        :title="zoomOutTitle"
-        :disabled="zoom <= ZOOM_CONFIG.MIN && notesZoom <= ZOOM_CONFIG.MIN"
-        @pointerdown="zoomRepeat.start(() => emit('zoomOut'))"
-        @pointerup="zoomRepeat.stop"
-        @pointerleave="zoomRepeat.stop"
-        @pointercancel="zoomRepeat.stop"
-      >
-        <IconZoomOut20Regular />
-      </button>
-      <button
-        v-bind="collapseAttrs('zoom')"
-        :title="zoomInTitle"
-        :disabled="zoom >= ZOOM_CONFIG.MAX && notesZoom >= ZOOM_CONFIG.MAX"
-        @pointerdown="zoomRepeat.start(() => emit('zoomIn'))"
-        @pointerup="zoomRepeat.stop"
-        @pointerleave="zoomRepeat.stop"
-        @pointercancel="zoomRepeat.stop"
-      >
-        <IconZoomIn20Regular />
       </button>
       <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
            closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
@@ -360,8 +313,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconTimeline20Filled v-if="notesSync" />
         <IconTimeline20Regular v-else />
       </button>
-    </div>
-    <div class="tb-zone tb-zone-end" data-toolbar-background>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
@@ -376,6 +327,63 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconDocumentMargins20Filled v-if="ignoreMargins" />
         <IconDocumentMargins20Regular v-else />
       </button>
+    </div>
+    <div class="tb-zone tb-zone-center" data-toolbar-background>
+      <!-- As the PDF toolbar: first section, previous line, next line, last section. -->
+      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToPreviousSection')" @click="emit('navigateToPreviousSection')">
+        <IconPdfFirstPage />
+      </button>
+      <button
+        v-bind="collapseAttrs('line-step')"
+        :title="$t('bookView.toolbar.prevLine')"
+        @click="emit('goToPreviousLine')"
+      >
+        <IconChevronRight20Regular class="dir-icon" />
+      </button>
+      <button
+        v-bind="collapseAttrs('line-step')"
+        :title="$t('bookView.toolbar.nextLine')"
+        @click="emit('goToNextLine')"
+      >
+        <IconChevronLeft20Regular class="dir-icon" />
+      </button>
+      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToNextSection')" @click="emit('navigateToNextSection')">
+        <IconPdfLastPage />
+      </button>
+      <button
+        v-bind="collapseAttrs('search')"
+        :class="{ active: searchVisible }"
+        :title="$t('fastDocView.search')"
+        @click="emit('toggleSearch')"
+      >
+        <IconSearch20Regular />
+      </button>
+      <!-- hold to repeat, as in the book view (shared usePressRepeat) -->
+      <button
+        v-bind="collapseAttrs('zoom')"
+        :title="zoomOutTitle"
+        :disabled="zoom <= ZOOM_CONFIG.MIN && notesZoom <= ZOOM_CONFIG.MIN"
+        @pointerdown="zoomRepeat.start(() => emit('zoomOut'))"
+        @pointerup="zoomRepeat.stop"
+        @pointerleave="zoomRepeat.stop"
+        @pointercancel="zoomRepeat.stop"
+      >
+        <IconZoomOut20Regular />
+      </button>
+      <ToolbarZoomBox v-bind="collapseAttrs('zoom')" :value="zoom" :label="$t('pdfReader.zoomLevel')" @set="emit('setZoom', $event)" />
+      <button
+        v-bind="collapseAttrs('zoom')"
+        :title="zoomInTitle"
+        :disabled="zoom >= ZOOM_CONFIG.MAX && notesZoom >= ZOOM_CONFIG.MAX"
+        @pointerdown="zoomRepeat.start(() => emit('zoomIn'))"
+        @pointerup="zoomRepeat.stop"
+        @pointerleave="zoomRepeat.stop"
+        @pointercancel="zoomRepeat.stop"
+      >
+        <IconZoomIn20Regular />
+      </button>
+    </div>
+    <div class="tb-zone tb-zone-end" data-toolbar-background>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
       <ConversionActionButton
