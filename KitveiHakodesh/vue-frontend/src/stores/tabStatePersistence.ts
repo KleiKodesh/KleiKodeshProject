@@ -7,6 +7,7 @@ import {
 } from '@/utils/persistence'
 import { useWorkspaceStore } from './workspaceStore'
 import { useSearchCacheStore } from './searchCacheStore'
+import { removeFolderSearchCache } from '@/features/user-space/folderSearchCacheStore'
 
 /**
  * Key layout for the `app-tabs` IndexedDB database — the record shape of this slice,
@@ -254,6 +255,7 @@ export function writeAllStateForTab(tabId: string, records: TabStateRecords): Pr
 export function deleteAllStateForTab(tabId: string): void {
   const wsId = workspaceId()
   useSearchCacheStore().unpin(searchCachePinOwner(tabId)).catch(() => {/* non-fatal */})
+  removeFolderSearchCache(tabId)   // a computer-folder search's cached results go with their tab
   idbTabsDelete(KEYS.tab(wsId, tabId))
   idbTabsDeleteByPrefix(KEYS.tabPrefix(wsId, tabId))
   tabStateCache.delete(KEYS.tab(wsId, tabId))

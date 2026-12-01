@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { ref, shallowRef, triggerRef, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
-import FullTextSearchCardFilterButton from '@/features/full-text-search/FullTextSearchCardFilterButton.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
-import MessageBanner from '@/components/MessageBanner.vue'
+import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
 import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
 import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
-import FullTextSearchOptionsPanel from '@/features/full-text-search/FullTextSearchOptionsPanel.vue'
 import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch'
@@ -16,7 +14,8 @@ import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFul
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useUserSpace } from './useUserSpace'
 import { useFolderTextSearch } from './useFolderTextSearch'
-import { pickFolder, userSpaceSearch, type FolderTextSearchFile, type UserSpaceSearchRoot } from '@/webview-host/bridge'
+import { pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
+import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
 import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import type { SearchBook } from '@/stores/bookSummaries'
@@ -26,6 +25,10 @@ import { categoryCheckStates } from '@/features/full-text-search/fullTextSearchF
 import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folderSearchScope'
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
+import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
+import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
+import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
+import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 
 /**
  * Full-text search over UserSpace: the library search's page (same frame, bar, options and
@@ -42,25 +45,37 @@ const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
 const pickedNode = shallowRef<CategoryNode | null>(null)
 /** The filter tree's top rows: the picked folder, then the UserSpace roots. */
 const filterRoots = computed(() => (pickedNode.value ? [pickedNode.value, ...ROOT.value.children] : ROOT.value.children))
-const folderSearch = useFolderTextSearch()
+const folderSearch = useFolderTextSearch(tabId)
 const tabStore = useTabStore()
 
 // Only the option state is used - nothing is searched until the index exists.
 const { maxWordDistance, requireOrdered, allWords, setAllWords, perWord, isOptionsActive } = useFullTextSearch()
 
 const searchQuery = ref('')
+
+// The results' zoom, highlight and keyboard are the library search's (shared with FullTextSearchPage).
+const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
+const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/user-space-search')
+useZoomHandler({ zoom, enabled: isSearchActive })
+const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
+function onResultsKeydown(event: KeyboardEvent): boolean {
+  return resultsListRef.value?.onNavigationKeydown(event) ?? false
+}
+useSearchResultsKeyboard(isSearchActive, onResultsKeydown)
+watch(searchQuery, () => resultsListRef.value?.clearHighlight())
 const sortOrder = ref<FullTextSearchSortOrder>('catalogOrder')
 const searched = ref(false)
 const isFilterOpen = ref(false)
 const isOptionsOpen = ref(false)
+const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
 const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value)
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const filterPanelRef = ref<HTMLElement | null>(null)
-const optionsPanelRef = ref<HTMLElement | null>(null)
+const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
+const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
 // In the card the filter toggle is the card's own button beside the bar (as on the library search).
-const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
-const cardFilterBtnRef = computed(() => cardFilterBtn.value?.el ?? null)
+const cardFilterBtnRef = computed(() => layoutRef.value?.cardFilterEl ?? null)
 const panelToggles = computed(() => ({
   filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : searchBarRef.value?.filterBtnRef ?? null,
   optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
@@ -96,6 +111,7 @@ async function onFolderSearch(q: string) {
 }
 function onClear() {
   searched.value = false
+  forgetScroll()
   folderSearch.clear()
 }
 
@@ -110,11 +126,14 @@ function currentScope(): SearchScope {
   const base = searchScope()
   return { folders: base.folders, skipped: [...base.skipped, ...uncheckedResultFolders.value] }
 }
-const scope = computed(currentScope)
+/** The scope a restored tab's results were searched in: stands in for the filter until the reader touches it. */
+const restoredScope = ref<SearchScope | null>(null)
+const scope = computed<SearchScope>(() => (folderSearch.restored.value && restoredScope.value ? restoredScope.value : currentScope()))
 
 let searchedKey = ''
 function startSearch(term: string) {
   searched.value = true
+  forgetScroll()
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
   searchedKey = scopeKey({ folders, skipped })
@@ -370,61 +389,39 @@ function onNavigateToBook(id: number) {
 // ── Results filter: after a search the panel shows the folders of the files found ──
 // Its boxes are the filter itself (see "The filter after a search").
 const pathDisplay = useLocalPathDisplayStore()
-const resultsMode = computed(() => searched.value && folderSearch.files.value.length > 0)
+const resultsMode = computed(() => { void folderSearch.version.value; return searched.value && folderSearch.results.value.totalHits > 0 })
 
-// The results shown: those inside the filter's current scope. Kept in place, a poll costing only its
-// NEW files (`seen` says how far `folderSearch.files` was read); a scope change or a new search reads
-// them all again, once.
-const shownFiles = shallowRef<FolderTextSearchFile[]>([])
-const shownResultPaths = shallowRef(new Set<string>())
-const shownHitCount = ref(0)
-const shownVersion = ref(0)
-const resultCount = ref(0)
+// The results are the service's packed chunks, held and cached as they came (folderSearchResults.ts): the hits of the files inside
+// the filter's current scope are the rows. A scope change re-reads them from the chunks, once; a poll adds only its new hits.
+const shownResultPaths = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownFiles })
+const shownHitCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownHitCount })
+const resultCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.fileCount })
 /** Folders whose Hebrew names were asked for in this search. */
 const askedFolders = new Set<string>()
 /** The result tree's folder ids, for one search. */
 let resultFolderIds: FolderIds = new Map()
-let seen = 0
+let seenFiles = 0
 let seenGeneration = -1
-let inScope = scopeMatcher({ folders: [], skipped: [] })
 
-function readResults(fromStart: boolean) {
-  const all = folderSearch.files.value
+/** Hebrew names of the Torat Emet folders on the paths of the files found (display only). */
+function askFolderNames() {
   if (folderSearch.generation.value !== seenGeneration) {
     seenGeneration = folderSearch.generation.value
     askedFolders.clear()
     resultFolderIds = new Map()
-    fromStart = true
+    seenFiles = 0
   }
-  if (fromStart) {
-    seen = 0
-    shownFiles.value = []
-    shownResultPaths.value = new Set()
-    shownHitCount.value = 0
-  }
-  const shown = shownFiles.value
-  const paths = shownResultPaths.value
+  const paths = folderSearch.results.value.allPaths()
   const newFolders: string[] = []
-  for (; seen < all.length; seen++) {
-    const file = all[seen]!
-    if (inScope(file.path)) {
-      shown.push(file)
-      paths.add(file.path)
-      shownHitCount.value += file.hits.length
-    }
-    // Hebrew names of the Torat Emet folders on the result's path.
-    for (let folder = folderOfPath(file.path); folder.length > 3 && !askedFolders.has(folder); folder = folderOfPath(folder)) {
+  for (; seenFiles < paths.length; seenFiles++) {
+    for (let folder = folderOfPath(paths[seenFiles]!); folder.length > 3 && !askedFolders.has(folder); folder = folderOfPath(folder)) {
       askedFolders.add(folder)
       newFolders.push(folder)
     }
   }
-  resultCount.value = all.length
   if (newFolders.length) void pathDisplay.request(newFolders.map((path) => ({ path, isFolder: true })))
-  triggerRef(shownFiles)
-  triggerRef(shownResultPaths)
-  shownVersion.value++
 }
-watch(() => folderSearch.version.value, () => readResults(false))
+watch(() => folderSearch.version.value, askFolderNames)
 // The scope object is remade whenever the tree it reads changes (a folder opened, loaded); only a
 // real change of scope re-reads the results.
 let matcherKey: string | null = null
@@ -432,14 +429,13 @@ watch(scope, (s) => {
   const key = scopeKey(s)
   if (key === matcherKey) return
   matcherKey = key
-  inScope = scopeMatcher(s)
-  readResults(true)
+  folderSearch.setScope(scopeMatcher(s))
 }, { immediate: true })
 
 // The result tree: built only while the filter panel is open (it is what the panel draws).
 const resultTree = computed(() => {
-  void shownVersion.value
-  const paths = isFilterOpen.value && resultsMode.value ? folderSearch.files.value.map((f) => f.path) : []
+  void folderSearch.version.value
+  const paths = isFilterOpen.value && resultsMode.value ? folderSearch.results.value.allPaths() : []
   return buildFolderSearchResultTree(paths, {
     folderTitle: (p) => pathDisplay.titleOf(p, true),
     fileTitle: (p) => pathDisplay.titleOf(p, false),
@@ -514,19 +510,67 @@ watchDebounced(
   { debounce: 300 },
 )
 
+// ── Results persistence (the library search's model) ──────────────────────────
+// The hits are cached in IndexedDB as they stream (folderSearchCacheStore) and the scroll place is saved with the tab: a tab
+// switched back to, a reload or a restart shows the results at once, where the reader was. Until the filter is touched the results
+// stay inside the scope they were searched in.
+const scrollMirrorKey = `folder-search.scroll:${tabId}`
+const restoredScroll = ref<{ i: number; o: number } | null>(null)
+
+let restoredFilterKey = ''
+
+/** A new search (or none): the saved place belonged to the old results. */
+function forgetScroll() {
+  restoredScroll.value = null
+  lsDelete(scrollMirrorKey)
+}
+
+async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
+  // synchronous mirror first: it lands even when this runs during teardown and the async write below never commits
+  lsSet(scrollMirrorKey, { i: pos.scrollIndex, o: pos.scrollOffset })
+  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
+  tabStore.setTabViewState(tabId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
+}
+
+async function restoreResults() {
+  const saved = await tabStore.getTabViewState(tabId)
+  const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
+  if (mirror) restoredScroll.value = mirror
+  else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
+  const search = await folderSearch.restore()
+  if (!search) { restoredScroll.value = null; return }
+  searchQuery.value = search.typed
+  searched.value = true
+  const searchedScope = { folders: search.folders, skipped: search.skipped }
+  restoredFilterKey = scopeKey(currentScope())
+  searchedKey = scopeKey(searchedScope)
+  restoredScope.value = searchedScope
+  askFolderNames()
+}
+// The reader's own filter (a box changed) takes over from the scope the results were searched in.
+watch(() => scopeKey(currentScope()), (key) => {
+  if (folderSearch.restored.value && key !== restoredFilterKey) folderSearch.restored.value = false
+})
+
 onMounted(async () => {
   await load()
   checkAll()
   searchBarRef.value?.focus({ silent: true })
+  await restoreResults()
 })
 </script>
 
 <template>
   <FullTextSearchLayout
+    ref="layoutRef"
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
     :is-filter-open="isFilterOpen"
-    :card-filter-anchor="cardFilterBtnRef"
+    :options-binding="optionsPanel"
+    :card-filter-label="$t('userSpace.folderSearchFilter')"
+    :card-filter-active="atFilters.length > 0"
+    @close-options="isOptionsOpen = false"
+    @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="`us-${tabId}`"
   >
     <template #bar>
@@ -538,6 +582,7 @@ onMounted(async () => {
         :result-count="0"
         :total-result-count="0"
         show-folder-search
+        :results-keydown="onResultsKeydown"
         :filter-count="resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
         :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
@@ -552,67 +597,31 @@ onMounted(async () => {
         @toggle-options="isOptionsOpen = !isOptionsOpen"
       />
     </template>
-    <template #card-bar-end>
-      <FullTextSearchCardFilterButton
-        ref="cardFilterBtn"
-        :label="$t('userSpace.folderSearchFilter')"
-        :active="atFilters.length > 0"
-        :expanded="isFilterOpen"
-        @toggle="isFilterOpen = !isFilterOpen"
-      />
-    </template>
-    <template #options>
-      <FullTextSearchOptionsPanel
-        v-if="isOptionsOpen"
-        ref="optionsPanelRef"
-        :max-word-distance="maxWordDistance"
-        :require-ordered="requireOrdered"
-        :context-words="settings.searchContextMarginWords"
-        :all-words="allWords"
-        :per-word="perWord"
-        :query="searchQuery"
-        @update:max-word-distance="maxWordDistance = $event"
-        @update:require-ordered="requireOrdered = $event"
-        @update:context-words="settings.searchContextMarginWords = $event"
-        @set-all-words="setAllWords"
-        @update:per-word="perWord = $event"
-        @close="isOptionsOpen = false"
-      />
-    </template>
-    <template #card-options>
-      <FullTextSearchOptionsPanel
-        as-card
-        :max-word-distance="maxWordDistance"
-        :require-ordered="requireOrdered"
-        :context-words="settings.searchContextMarginWords"
-        :all-words="allWords"
-        :per-word="perWord"
-        :query="searchQuery"
-        @update:max-word-distance="maxWordDistance = $event"
-        @update:require-ordered="requireOrdered = $event"
-        @update:context-words="settings.searchContextMarginWords = $event"
-        @set-all-words="setAllWords"
-        @update:per-word="perWord = $event"
-      />
-    </template>
     <template #results>
       <div class="folder-search">
-        <MessageBanner v-if="!searched" class="folder-search__banner" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
-        <MessageBanner v-if="folderSearch.error.value" class="folder-search__banner" severity="error" :dismissible="false" :message="folderSearch.error.value" />
-        <div v-if="searched" class="folder-search__status">
+        <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
+        <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
+        <SearchStageRow v-if="searched">
           <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
           <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
-          <span v-if="shownFiles.length">{{ $t('userSpace.folderSearchSummary', { hits: shownHitCount, files: shownFiles.length }) }}</span>
+          <span v-if="shownResultPaths.size">{{ $t('userSpace.folderSearchSummary', { hits: shownHitCount, files: shownResultPaths.size }) }}</span>
+          <span v-if="folderSearch.interrupted.value && !folderSearch.running.value">{{ $t('userSpace.folderSearchInterrupted') }}</span>
           <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
           <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
-        </div>
+        </SearchStageRow>
         <FolderTextSearchResultsList
-          v-if="folderSearch.files.value.length"
-          :files="shownFiles"
-          :version="shownVersion"
+          ref="resultsListRef"
+          :zoom="zoom"
+          v-if="resultsMode"
+          :results="folderSearch.results.value"
+          :version="folderSearch.version.value"
           :generation="folderSearch.generation.value"
           :query="folderSearch.query.value"
+          :is-searching="folderSearch.running.value"
+          :initial-index="restoredScroll?.i"
+          :initial-offset-px="restoredScroll?.o"
           @open="openHit"
+          @save-scroll="saveScroll"
         />
       </div>
     </template>
@@ -651,20 +660,4 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
 }
-.folder-search__banner {
-  margin: 8px 12px 0;
-}
-.folder-search__status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 6px var(--page-gutter, 14px);
-  color: var(--text-secondary);
-  font-size: 0.9em;
-}
-.folder-search__failed {
-  color: var(--text-secondary);
-  opacity: 0.8;
-}
-
 </style>

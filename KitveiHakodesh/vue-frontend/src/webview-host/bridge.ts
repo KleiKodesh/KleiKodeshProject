@@ -703,15 +703,13 @@ export async function userSpaceSearch(query: string, roots: UserSpaceSearchRoot[
   return serviceCall<UserSpaceSearchResult>('userSpaceSearch', { query, roots })
 }
 
-/** One hit of a folder search: the block FastDocView opens at (a note's: the block that refers to it) and its text. */
-export type FolderTextSearchHit = { blockIndex: number; text: string; marks?: number[]; isNote: boolean; isEndnote: boolean; noteLabel: string }
+/** A folder search's hits as the service packs them (Core UserSpaceFolderTextSearchChunk): columns of numbers and one block of UTF-8 text; see folderSearchResults.ts. */
+export type FolderTextSearchChunk = import('@/features/user-space/folderSearchResults').FolderSearchWireChunk
 
-/** One file with hits: every hit paragraph and note, in document order (body, then notes); each is a row of its own. */
-export type FolderTextSearchFile = { path: string; hits: FolderTextSearchHit[] }
-
-/** A folder search's files found after `fromFile`, and how far it got (filesTotal -1 = still listing). */
+/** A folder search's hits found after file `fromFile` (packed), the file the next poll asks from, and how far it got (filesTotal -1 = still listing). */
 export type FolderTextSearchProgress = {
-  files: FolderTextSearchFile[]
+  chunks: FolderTextSearchChunk[]
+  nextFile: number
   filesSearched: number
   filesTotal: number
   filesFailed: number

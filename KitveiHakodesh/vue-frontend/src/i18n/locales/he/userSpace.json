@@ -33,6 +33,7 @@
   "folderSearchListing": "נבדקו {searched} קבצים, ממשיך לאסוף קבצים…",
   "folderSearchSummary": "{hits} תוצאות ב-{files} קבצים",
   "folderSearchFailed": "{n} קבצים לא נפתחו",
+  "folderSearchInterrupted": "החיפוש הופסק באמצע - ייתכן שחסרות תוצאות. חפשו שוב כדי להשלים.",
   "folderSearchNone": "לא נמצאו תוצאות.",
   "folderSearchFootnote": "הערת שוליים {label}:",
   "folderSearchEndnote": "הערת סיום {label}:"

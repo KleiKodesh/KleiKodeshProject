@@ -43,12 +43,15 @@ public sealed class UserSpaceFolderTextSearchScope
     public List<string> Skipped { get; set; } = new();
 }
 
-/// <summary>A running search's state since <c>fromFile</c>: the files with hits found after that point,
-/// how many files were searched of how many, and whether it finished.</summary>
+/// <summary>A running search's state since <c>fromFile</c>: the hits found after that point (packed, see
+/// <see cref="UserSpaceFolderTextSearchChunk"/>), how many files were searched of how many, and whether it finished.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderTextSearchProgress
 {
-    public List<UserSpaceFolderTextSearchFile> Files { get; set; } = new();
+    /// <summary>The hits of the files from <c>fromFile</c> up to <see cref="NextFile"/>, in found order.</summary>
+    public List<UserSpaceFolderTextSearchChunk> Chunks { get; set; } = new();
+    /// <summary>The file the next poll asks from: the files before it are the page's now, and the service forgets them.</summary>
+    public int NextFile { get; set; }
     public int FilesSearched { get; set; }
     /// <summary>-1 while the folders are still being listed.</summary>
     public int FilesTotal { get; set; } = -1;
@@ -70,12 +73,16 @@ public sealed class UserSpaceFolderTextSearchProgress
 public sealed class UserSpaceFolderTextSearch : IDisposable
 {
     private const int PreviewRadiusChars = 90;
+    /// <summary>Most hits one poll hands over: a long wait between polls never turns into one huge reply.</summary>
+    private const int MaxHitsPerPoll = 20000;
     private static readonly TimeSpan ForgetFinishedAfter = TimeSpan.FromMinutes(10);
 
     private sealed class Run
     {
         public readonly CancellationTokenSource Cancellation = new();
-        public readonly List<UserSpaceFolderTextSearchFile> Files = new();
+        /// <summary>The files with hits, in found order; a file the page has acknowledged is dropped (null): the page holds it now.</summary>
+        public readonly List<UserSpaceFolderTextSearchFile?> Files = new();
+        public int Dropped;
         public int FilesSearched, FilesTotal = -1, FilesFailed;
         public bool Done;
         public DateTime LastTouchedUtc = DateTime.UtcNow;
@@ -100,22 +107,38 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         return id;
     }
 
+    /// <summary>What the search found since file <paramref name="fromFile"/>, packed. The files before it are the page's by now
+    /// (it holds them, and keeps them in its own result cache): the service drops them, so a long search never piles up here.</summary>
     public UserSpaceFolderTextSearchProgress Poll(string id, int fromFile)
     {
         if (!_runs.TryGetValue(id, out Run? run)) return new UserSpaceFolderTextSearchProgress { Found = false, Done = true };
+        var hits = new List<(string Path, UserSpaceFolderTextSearchPreview Hit)>();
+        UserSpaceFolderTextSearchProgress progress;
         lock (run)
         {
             run.LastTouchedUtc = DateTime.UtcNow;
-            int from = Math.Clamp(fromFile, 0, run.Files.Count);
-            return new UserSpaceFolderTextSearchProgress
+            // a retried poll asks from a file already dropped: it gets what is left (never a dropped file)
+            int from = Math.Max(Math.Clamp(fromFile, 0, run.Files.Count), run.Dropped);
+            for (; run.Dropped < from; run.Dropped++) run.Files[run.Dropped] = null;
+            int next = from;
+            while (next < run.Files.Count && hits.Count < MaxHitsPerPoll)
             {
-                Files = run.Files.GetRange(from, run.Files.Count - from),
+                UserSpaceFolderTextSearchFile file = run.Files[next]!;
+                foreach (UserSpaceFolderTextSearchPreview hit in file.Hits) hits.Add((file.Path, hit));
+                next++;
+            }
+            progress = new UserSpaceFolderTextSearchProgress
+            {
+                NextFile = next,
                 FilesSearched = run.FilesSearched,
                 FilesTotal = run.FilesTotal,
                 FilesFailed = run.FilesFailed,
-                Done = run.Done,
+                Done = run.Done && next == run.Files.Count,
             };
         }
+        // packed and compressed outside the lock: the workers keep adding files meanwhile
+        progress.Chunks = UserSpaceFolderTextSearchChunk.PackAll(hits);
+        return progress;
     }
 
     public void Cancel(string id)

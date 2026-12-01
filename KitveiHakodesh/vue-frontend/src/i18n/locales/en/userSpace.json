@@ -33,6 +33,7 @@
   "folderSearchListing": "Searched {searched} files, still finding more…",
   "folderSearchSummary": "{hits} results in {files} files",
   "folderSearchFailed": "{n} files could not be read",
+  "folderSearchInterrupted": "The search was interrupted - these results may be incomplete. Search again to finish.",
   "folderSearchNone": "No matches found.",
   "folderSearchFootnote": "Footnote {label}:",
   "folderSearchEndnote": "Endnote {label}:"
