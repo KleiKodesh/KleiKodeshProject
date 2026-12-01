@@ -104,6 +104,8 @@ static class LibrarySearchCheck
             if (library.Count > 0) CheckFilters(engine, queries, hits, library[0], q);
         }
 
+        if (combined) CheckInBook(engine, queries, libraries);
+
         if (combined)
         {
             Console.WriteLine($"RESULT {mode} | queries with library hits: {withLibraryHits} / {Queries.Length}");
@@ -111,6 +113,39 @@ static class LibrarySearchCheck
         }
         Console.WriteLine(failures == 0 ? $"RESULT {mode} | ALL CHECKS PASSED" : $"RESULT {mode} | {failures} CHECK(S) FAILED");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>The in-book search's index candidates against a direct read of the same book (an extra library's
+    /// Torah book): every line the matcher finds must be among the candidates, or the book shows no result.</summary>
+    static void CheckInBook(SeforimDbFtsEngine engine, SeforimDbQueries queries, IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+    {
+        foreach (var library in libraries)
+        {
+            int localBook, lines;
+            using (var c = new SqliteConnection("Data Source=" + library.Path + ";Mode=ReadOnly"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "select b.id, (select count(*) from line l where l.bookId = b.id) from book b where b.title = @t limit 1";
+                cmd.Parameters.AddWithValue("@t", "בראשית (כתאב אלתאג')");
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) { Console.WriteLine("INBOOK no book titled בראשית (כתאב אלתאג') in " + library.Path); continue; }
+                localBook = r.GetInt32(0); lines = r.GetInt32(1);
+            }
+            int global = library.Slot * (int)SeforimDbLibraryId_SmallIdBand + localBook;
+            var ranges = new[] { (global, 0, lines - 1) };
+            Console.WriteLine($"INBOOK book {global} ({lines} lines) held by the index: {(engine.SubstringCandidates("יוסף", ranges) is null ? "candidates not answered" : "answered")}");
+            foreach (string q in new[] { "יוסף", "כי ביצחק", "ביצחק", "אברהם", "ויאמר", "יעקב" })
+            {
+                var candidates = engine.SubstringCandidates(q, ranges);
+                var scan = SeforimDbLineTextScan.ScanRanges(queries, ranges, 0, q);
+                if (candidates == null) { Console.WriteLine($"INBOOK {q,-10} | candidates: not answered (direct read) | direct scan {scan.Count} lines"); continue; }
+                var have = new HashSet<int>(candidates.Select(x => x.LineIndex));
+                int missing = scan.Count(h => !have.Contains(h.LineIndex));
+                Console.WriteLine($"INBOOK {q,-10} | candidates {candidates.Count} | direct scan {scan.Count} lines | scan lines missing from candidates: {missing}");
+                if (missing > 0) Fail($"in-book candidates miss lines of {q}");
+            }
+        }
     }
 
     static (List<FtsHit> Hits, double FirstMs, double AllMs) Search(SeforimDbFtsEngine engine, string q, global::FtsLib.FtsScope scope)
