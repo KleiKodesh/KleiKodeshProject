@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { useFolderReorder } from './useFolderReorder'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
@@ -107,7 +107,7 @@ function selectItem(i: number, event?: MouseEvent) {
           <component :is="fileIcon(item.file).icon20" />
         </div>
         <div v-else class="tile-icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
-        <IconFolder20Filled v-if="item.kind === 'folder'" /><IconBookRtl20 v-else />
+        <IconFolder20Filled v-if="item.kind === 'folder'" /><IconLibraryGradient v-else />
       </div>
       <span class="tile-label"><span class="tile-label-text">{{ getTitle(item) }}</span></span>
       <!-- A span, not a button: the tile itself is a <button>, and buttons cannot nest. -->
@@ -134,7 +134,7 @@ function selectItem(i: number, event?: MouseEvent) {
           <component :is="fileIcon(item.file).icon20" />
         </div>
         <div v-else class="tile-icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
-          <IconFolder20Filled v-if="item.kind === 'folder'" /><IconBookRtl20 v-else />
+          <IconFolder20Filled v-if="item.kind === 'folder'" /><IconLibraryGradient v-else />
         </div>
         <span class="tile-label"><span class="tile-label-text">{{ getTitle(item) }}</span></span>
       </span>
@@ -218,7 +218,7 @@ function selectItem(i: number, event?: MouseEvent) {
   color: #E3AC2A; /* documentIcons 'folder', as on the home page */
 }
 .tile .book-icon svg {
-  color: #c1440e;
+  color: #B5451B;
 }
 /* The file's own colour is set on the box; the theme pins svg colour, so inherit it. */
 .tile .file-icon svg {

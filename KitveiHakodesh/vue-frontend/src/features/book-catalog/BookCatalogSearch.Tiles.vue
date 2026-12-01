@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { SearchFsItem } from './useBookCatalogSearch'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
@@ -73,11 +73,11 @@ defineExpose({
       @auxclick.middle="selectItem(i, $event)"
     >
       <div v-if="items[i]!.kind === 'file'" class="tile-icon file-icon" :style="{ color: fileIcon(items[i]!.file).color }"><component :is="fileIcon(items[i]!.file).icon20" /></div>
-        <div v-else class="tile-icon"><IconBookRtl20 /></div>
+        <div v-else class="tile-icon"><IconLibraryGradient /></div>
       <span class="tile-label"><span class="tile-label-text">{{ itemTitle(items[i]!) }}</span></span>
       <span v-if="focusedIndex === i" class="tile-expanded" aria-hidden="true">
         <div v-if="items[i]!.kind === 'file'" class="tile-icon file-icon" :style="{ color: fileIcon(items[i]!.file).color }"><component :is="fileIcon(items[i]!.file).icon20" /></div>
-        <div v-else class="tile-icon"><IconBookRtl20 /></div>
+        <div v-else class="tile-icon"><IconLibraryGradient /></div>
         <span class="tile-label"><span class="tile-label-text">{{ itemTitle(items[i]!) }}</span></span>
       </span>
     </button>
@@ -134,7 +134,7 @@ defineExpose({
 .tile-icon svg {
   width: 1em;
   height: 1em;
-  color: #c1440e;
+  color: #B5451B;
 }
 /* The file's own colour is set on the box. */
 .tile-icon.file-icon svg {

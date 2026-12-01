@@ -4,11 +4,11 @@ import { ref, computed, watch } from 'vue'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import {
-  IconLibrary20Filled,
   IconDismiss20Regular,
   IconDelete20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import {
   documentIcon,
   iconKeyForRoute,
@@ -387,7 +387,7 @@ const hostWindow = useHostWindow()
             @click="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
             @auxclick.middle="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
           >
-            <IconLibrary20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
             <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
               {{ item.book.parentPath }}
@@ -405,7 +405,7 @@ const hostWindow = useHostWindow()
             @click="emit('selectCatalogToc', item, wantsNewTab($event))"
             @auxclick.middle="emit('selectCatalogToc', item, wantsNewTab($event))"
           >
-            <IconLibrary20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }} / {{ item.tocPath }}</span>
             <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
               {{ item.book.parentPath }}

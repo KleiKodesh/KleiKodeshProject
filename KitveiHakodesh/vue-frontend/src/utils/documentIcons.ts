@@ -34,11 +34,10 @@ import {
   IconFolderPerson24Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
-import IconBookRtl24 from '@/components/IconBookRtl24.vue'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
 import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 
 /**
@@ -86,7 +85,8 @@ export interface DocumentIcon {
 }
 
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
-  book:     { key: 'book',     color: '#c1440e', icon20: IconBookRtl20,             icon24: IconBookRtl24 },
+  // One filled book glyph, spine on the right, for every book.
+  book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
   pdf:      { key: 'pdf',      color: '#F2564F', icon20: IconDocumentPdf20Regular,   icon24: IconDocumentPdf24Regular },
   html:     { key: 'html',     color: '#0097fb', icon20: IconDocumentGlobe20Regular, icon24: IconDocumentGlobe24Regular },
   txt:      { key: 'txt',      color: '#9e9e9e', icon20: IconDocumentText20Regular,  icon24: IconDocumentText24Regular },

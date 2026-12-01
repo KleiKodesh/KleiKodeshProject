@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import BookCatalogSearchCards from './BookCatalogSearch.Cards.vue'
 import BookCatalogSearchTiles from './BookCatalogSearch.Tiles.vue'
@@ -122,7 +122,7 @@ function selectListItem(i: number, event?: MouseEvent) {
             <span v-if="items[index]!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((items[index] as FileSearchFsItem).file).color }">
               <component :is="fileIcon((items[index] as FileSearchFsItem).file).icon20" />
             </span>
-            <span v-else class="icon"><IconBookRtl20 /></span>
+            <span v-else class="icon"><IconLibraryGradient /></span>
             <span class="item-text">
               <span class="item-title">{{ itemTitle(items[index]!) }}<span v-if="itemToc(items[index]!)" class="item-toc"> · {{ itemToc(items[index]!) }}</span></span>
               <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
@@ -194,7 +194,7 @@ function selectListItem(i: number, event?: MouseEvent) {
   font-size: 20px;
 }
 .icon svg {
-  color: #c1440e;
+  color: #B5451B;
 }
 /* The file's own colour is set on the span; the theme pins svg colour, so inherit it. */
 .file-icon svg {

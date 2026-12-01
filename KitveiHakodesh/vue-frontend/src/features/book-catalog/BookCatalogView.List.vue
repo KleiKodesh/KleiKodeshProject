@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
@@ -118,7 +118,7 @@ function selectItem(index: number, event?: MouseEvent) {
         </span>
         <span v-else class="icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
           <IconFolder20Filled v-if="item.kind === 'folder'" />
-          <IconBookRtl20 v-else />
+          <IconLibraryGradient v-else />
         </span>
         <span class="item-text">
           <span class="title">{{ getTitle(item) }}</span>
@@ -202,7 +202,7 @@ function selectItem(index: number, event?: MouseEvent) {
   color: #E3AC2A; /* documentIcons 'folder', as on the home page */
 }
 .book-icon svg {
-  color: #c1440e;
+  color: #B5451B;
 }
 /* The file's own colour is set on the span; the theme pins svg colour, so inherit it. */
 .file-icon svg {

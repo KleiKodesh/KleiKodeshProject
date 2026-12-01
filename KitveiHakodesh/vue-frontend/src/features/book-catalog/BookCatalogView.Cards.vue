@@ -2,7 +2,7 @@
 import { t } from '@/i18n'
 import { ref, computed, watch, markRaw } from 'vue'
 import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
 import type { FsItem } from './useBookCatalog'
@@ -37,7 +37,7 @@ const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('move
 const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
-const BOOK_ICON = markRaw(IconBookRtl20)
+const BOOK_ICON = markRaw(IconLibraryGradient)
 
 function activateIndex(index: number, openInNewTab = false) {
   const item = props.items[index]
@@ -72,7 +72,7 @@ const cards = computed((): CardData[] =>
     title: getTitle(item),
     path: getSecondaryLine(item),
     icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
-    color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#c1440e',
+    color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
     move:
       item.kind === 'folder' && props.canRemove?.(item.node)

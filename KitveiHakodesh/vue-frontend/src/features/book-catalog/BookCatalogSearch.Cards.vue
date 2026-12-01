@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, markRaw } from 'vue'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
 import type { SearchFsItem } from './useBookCatalogSearch'
@@ -19,7 +19,7 @@ const emit = defineEmits<{ select: [SearchFsItem, boolean] }>()
 
 // Windowed: results are never capped, so only the lines of cards near the viewport exist.
 const gridRef = ref<InstanceType<typeof WindowedCardGrid> | null>(null)
-const BOOK_ICON = markRaw(IconBookRtl20)
+const BOOK_ICON = markRaw(IconLibraryGradient)
 
 const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
@@ -38,7 +38,7 @@ function cardAt(i: number): CardData {
     title: itemTitle(item),
     path: item.kind === 'file' ? fileFolder(item.file) : dotPath(item.book.parentPath),
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
-    color: item.kind === 'file' ? fileIcon(item.file).color : '#c1440e',
+    color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     open: (openInNewTab) => {
       focusedIndex.value = i
       emit('select', item, openInNewTab)
