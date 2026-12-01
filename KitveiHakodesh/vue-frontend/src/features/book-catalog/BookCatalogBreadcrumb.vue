@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import BookCatalogBreadcrumbChevronDropdown from './BookCatalogBreadcrumbChevronDropdown.vue'
+import BreadcrumbChevronDropdown from '@/components/BreadcrumbChevronDropdown.vue'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 
 defineProps<{ path: CategoryNode[] }>()
-defineEmits<{ navigate: [number]; navigateToSibling: [{ atIndex: number; node: CategoryNode }] }>()
+const emit = defineEmits<{ navigate: [number]; navigateToSibling: [{ atIndex: number; node: CategoryNode }] }>()
+
+const childItems = (node: CategoryNode) => node.children.map((child) => ({ id: child.id, text: child.title }))
+function selectChild(parent: CategoryNode, atIndex: number, item: { id: number }) {
+  const node = parent.children.find((child) => child.id === item.id)
+  if (node) emit('navigateToSibling', { atIndex, node })
+}
 </script>
 
 <template>
@@ -11,10 +17,13 @@ defineEmits<{ navigate: [number]; navigateToSibling: [{ atIndex: number; node: C
     <!-- Root's dropdown, leading the crumbs: lists the root's children, so it is
          how the user jumps sideways from the top level. (Home itself is the
          pill's leading cap, in BookCatalogTitleBar.) -->
-    <BookCatalogBreadcrumbChevronDropdown
-      :parent-node="path[0]!"
-      :active-child-id="path.length > 1 ? path[1]!.id : -1"
-      @select="$emit('navigateToSibling', { atIndex: 1, node: $event })"
+    <BreadcrumbChevronDropdown
+      style="--chevron-height: 22px"
+      :items="childItems(path[0]!)"
+      :active-id="path.length > 1 ? path[1]!.id : -1"
+      :title-closed="$t('bookCatalog.breadcrumb.showFolders')"
+      :title-open="$t('bookCatalog.breadcrumb.close')"
+      @select="selectChild(path[0]!, 1, $event)"
     />
 
     <!-- Remaining crumbs (skip index 0 which is root/home) -->
@@ -29,11 +38,14 @@ defineEmits<{ navigate: [number]; navigateToSibling: [{ atIndex: number; node: C
       </button>
 
       <!-- Separator after each non-last crumb: lists that crumb's children -->
-      <BookCatalogBreadcrumbChevronDropdown
+      <BreadcrumbChevronDropdown
         v-if="i < path.length - 2"
-        :parent-node="node"
-        :active-child-id="path[i + 2]!.id"
-        @select="$emit('navigateToSibling', { atIndex: i + 2, node: $event })"
+        style="--chevron-height: 22px"
+        :items="childItems(node)"
+        :active-id="path[i + 2]!.id"
+        :title-closed="$t('bookCatalog.breadcrumb.showFolders')"
+        :title-open="$t('bookCatalog.breadcrumb.close')"
+        @select="selectChild(node, i + 2, $event)"
       />
     </template>
   </nav>

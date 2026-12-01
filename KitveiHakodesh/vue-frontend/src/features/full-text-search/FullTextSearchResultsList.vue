@@ -1,38 +1,29 @@
 <script setup lang="ts">
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { sourceBookOf } from './noteIds'
 import { ref, shallowRef, computed, watch, onBeforeUnmount, onScopeDispose } from 'vue'
 import { IconSearchSparkle24Regular, IconEye24Regular, IconDismiss24Regular, IconArrowReset24Regular } from '@iconify-prerendered/vue-fluent'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useEventListener } from '@vueuse/core'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { censorDivineNames } from '@/utils/censorDivineNames'
-import { WindowedScroller } from 'vue-windowed-scroller'
 import type { WindowedScrollerApi, WindowedScrollerScrollToOptions } from 'vue-windowed-scroller'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
-import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import FullTextSearchBookInfo from './FullTextSearchBookInfo.vue'
 import FullTextSearchResultPreview from './FullTextSearchResultPreview.vue'
+import SearchResultRow from './SearchResultRow.vue'
+import SearchResultsScroller from './SearchResultsScroller.vue'
 import FullTextSearchSnippet, { shownSnippetHtml } from './FullTextSearchSnippet.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { INDEX_REBUILD_BUTTON_LABELS } from '@/composables/useSearchIndexStatus'
-import BookViewAbbrevTooltip from '@/features/book-view/lines/BookViewAbbrevTooltip.vue'
-import { useBookViewAbbrevTooltip } from '@/features/book-view/lines/useBookViewAbbrevTooltip'
-import BookViewScrollbarTocTooltip from '@/features/book-view/lines/BookViewScrollbarTocTooltip.vue'
-import { useBookViewScrollbarTocTooltip } from '@/features/book-view/lines/useBookViewScrollbarTocTooltip'
-import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
-import { wrapRtlHtml, htmlToPlainText } from '@/composables/useLineCopy'
 import { buildSelectedResultsHtml, resultReference } from './fullTextSearchResultsCopy'
 import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
 import { bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
 
-const hostWindow = useHostWindow()
 
 const props = defineProps<{
   /** Grown IN PLACE while a search streams (its identity only changes on a rebuild):
@@ -75,59 +66,16 @@ const SEARCH_ERROR_MESSAGES: Record<SearchFailReason, string> = {
 }
 const settingsStore = useSettingsStore()
 
-// The windowed scroller mounts only the rows around the viewport, and fetches their
-// snippets BEFORE mounting them — no placeholder rows, no estimated heights, and a
-// jump (restore, book link) lands exactly, once. Its viewport is the scroll element
-// every listener below uses; it exists only while results are shown (v-if below).
-const windowedScroller = ref<InstanceType<typeof WindowedScroller> | null>(null)
-const scroller = (): WindowedScrollerApi | null => windowedScroller.value
-const scrollEl = computed<HTMLElement | null>(() => windowedScroller.value?.scrollerElement ?? null)
+// The scrolling list itself (windowed rows, tooltips, selection pins, copy, keyboard) is the shared
+// SearchResultsScroller; this component feeds it rows and decides what a row shows.
+const shell = ref<InstanceType<typeof SearchResultsScroller> | null>(null)
+const scroller = (): WindowedScrollerApi | null => shell.value?.scroller ?? null
 
-// The preview pane is nested inside this scroller and mounts its own instance,
-// so selections in there are left to it.
-const { abbrevTooltip } = useBookViewAbbrevTooltip(scrollEl, {
-  ignoreWithin: '.preview-box',
-})
-
-// Hovering the scrollbar names the result there — its number, book and TOC path —
-// the same label the book view's lines and commentary bars show.
-const scrollbarElement = computed(() => windowedScroller.value?.scrollbarElement ?? null)
-const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd, closeScrollbarTocTooltip } = useBookViewScrollbarTocTooltip(scrollbarElement, {
-  getCurrentLineIndex: () => null,
-  getTargetLineIndex: (clientY) => scroller()?.barTargetAt(clientY) ?? null,
-  getThumbRect: () => scroller()?.thumbRect() ?? null,
-  getTopRow: () => scroller()?.readFirstVisible(0)?.index ?? null,
-  getRowElement: (index) => scroller()?.rowElement(index) ?? null,
-  getBookTitle: () => '',
-  getLabelAt: (index) => {
-    const result = shownResults.value[index]
-    if (!result) return { bookTitle: '', path: '' }
-    return { bookTitle: `${(index + 1).toLocaleString()}. ${bookTitleOf(result)}`, path: tocPathOf(result) ?? '' }
-  },
-  // Streaming results resize the thumb under a resting pointer; the label waits for them.
-  isSuspended: () => props.isSearching,
-})
-watch(() => props.isSearching, (searching) => { if (searching) closeScrollbarTocTooltip() })
-
-// Right-click copy and the clean-text toggle are served by the app-wide fallback
-// menu (GlobalContextMenu). The PAYLOAD, though, is built here: see
-// buildSelectedResultsCopyHtml for why the DOM selection is not enough.
-
-const fontPx = computed(() => {
-  const zoomFactor = (props.zoom ?? 100) / 100
-  return zoomFactor * (settingsStore.fontSize / 100) * 15
-})
-// Keeps the rows holding a selection's two ends mounted however far they scroll
-// away. Without it, dragging a selection down the results list unmounts the row it
-// started in, and the browser re-homes the anchor onto whatever row now occupies
-// that position — so the selection silently comes to mean something else.
-const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
-  scrollEl,
-  // The rebuild generation, which is the only thing that tracks this exactly: the
-  // result count grows WHILE the user drags (results stream in), and the leading
-  // result's id survives a filter change that re-indexes everything behind it.
-  () => props.resultsGeneration,
-)
+function labelAt(index: number): { bookTitle: string; path: string } {
+  const result = shownResults.value[index]
+  if (!result) return { bookTitle: '', path: '' }
+  return { bookTitle: `${(index + 1).toLocaleString()}. ${bookTitleOf(result)}`, path: tocPathOf(result) ?? '' }
+}
 
 /**
  * The results the list SHOWS. Streamed appends pass straight through; a rebuild (new
@@ -264,45 +212,19 @@ watch(
 )
 
 /**
- * The clipboard payload for the current selection, built from the RESULT MODEL
- * rather than the DOM.
- *
- * A selection dragged over many results has only a screenful of them in the DOM, so
- * serializing the live Range would silently drop the rest — the same windowing gap
- * the pinned rows fix for the selection itself. Copying a range of results is a
- * normal thing to want (collecting every hit for a phrase), so the payload spans
- * every selected result and gives each one its reference.
- *
- * Returns null when nothing is selected here, which leaves the copy event alone for
- * GlobalContextMenu or the browser to handle.
+ * The clipboard payload for the rows a selection spans, built from the RESULT MODEL rather than the DOM:
+ * a selection dragged over many results has only a screenful of them mounted, so serializing the live Range
+ * would drop the rest. Gives each result its reference. (The scroller checks the selection is inside it.)
  */
-function buildSelectedResultsCopyHtml(): string | null {
-  const selection = hostWindow.getSelection()
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null
-  const range = selection.getRangeAt(0)
-  if (!scrollEl.value?.contains(range.commonAncestorContainer)) return null
-
-  // An open preview replaces the row's snippet with up to 120 lines of the real book
-  // text, nested INSIDE the row — so a selection in there resolves to the row like any
-  // other, and rebuilding from the model would hand back the short clamped snippet
-  // instead of the paragraphs the user highlighted. Leave the preview's own selection
-  // to the native copy, the same way the abbreviation tooltip ignores it.
-  const container =
-    range.commonAncestorContainer instanceof Element
-      ? range.commonAncestorContainer
-      : range.commonAncestorContainer.parentElement
-  if (container?.closest('.preview-box')) return null
-
-  // Likewise when the selection merely CROSSES an open preview: that result shows text
-  // its snippet does not contain, so a model rebuild would substitute different content.
-  const rowIndexRange = selectedRowIndexRange()
+function buildSelectedResultsCopyHtml(rowIndexRange: { firstRowIndex: number; lastRowIndex: number } | null): string | null {
+  // An open preview shows text its snippet does not contain: a model rebuild would substitute different
+  // content, so a selection crossing one is left to the native copy.
   if (rowIndexRange) {
     for (let rowIndex = rowIndexRange.firstRowIndex; rowIndex <= rowIndexRange.lastRowIndex; rowIndex++) {
       const result = props.results[rowIndex]
       if (result && previewOf(result)) return null
     }
   }
-
   return buildSelectedResultsHtml(
     props.results,
     rowIndexRange,
@@ -311,25 +233,6 @@ function buildSelectedResultsCopyHtml(): string | null {
     settingsStore.copyCleanFlags,
   )
 }
-
-// Serves Ctrl+C and the context menu's copy — both fire a native copy event on the
-// scroller — plus a drag of the selection into Word. Writing a payload preventDefaults
-// the event, which is also what stands GlobalContextMenu's document-level fallback down
-// (it returns early on event.defaultPrevented) so the two cannot both write.
-useEventListener(scrollEl, 'copy', (event: ClipboardEvent) => {
-  const html = buildSelectedResultsCopyHtml()
-  if (html === null) return
-  event.clipboardData?.setData('text/html', wrapRtlHtml(html))
-  event.clipboardData?.setData('text/plain', htmlToPlainText(html))
-  event.preventDefault()
-})
-
-useEventListener(scrollEl, 'dragstart', (event: DragEvent) => {
-  const html = buildSelectedResultsCopyHtml()
-  if (html === null) return
-  event.dataTransfer?.setData('text/html', wrapRtlHtml(html))
-  event.dataTransfer?.setData('text/plain', htmlToPlainText(html))
-})
 
 // Open previews' component instances, keyed by lineId — the header recenter button
 // lives outside the preview component, so it reaches the scroll through this map.
@@ -371,73 +274,13 @@ async function landOn(index: number, landing: WindowedScrollerScrollToOptions = 
 }
 
 // ── Keyboard navigation ───────────────────────────────────────────────────────
-//
-// The combobox model every search list in the app uses (useInputListNavigation):
-// the arrows move a HIGHLIGHT rather than DOM focus, so the user can keep typing
-// mid-word while the field has the caret and ArrowLeft/ArrowRight stay the caret's.
-//
-// `onNavigationKeydown` is the one entry point, reached two ways (both through the
-// page): forwarded from the search field's own keydown, and — because focus is
-// usually NOT in that field by the time the reader wants the arrows — from the
-// page's window-level capture handler for everywhere else. See the handler in
-// FullTextSearchPage.vue for why the field alone was not enough.
-//
-// The highlight is an INDEX into `shownResults`, not an element: this list mounts
-// only the rows around the viewport, so an element reference would be dropped the
-// moment the row scrolled out. Revealing it therefore goes through the scroller
-// (`revealResult`), which fetches the row's snippet and lands on it exactly,
-// rather than scrollIntoView on an element that may not exist.
-//
-// Enter opens through the very same `resultClick` the mouse opens through, so the
-// book lands on the hit's line by the one path (useFullTextSearchFilters.handleResultClick).
+// The highlight and the movement keys live in SearchResultsScroller; Enter and a click both open through
+// `openResult`, so the book lands on the hit's line by the one path (useFullTextSearchFilters.handleResultClick).
 
-/**
- * Brings the highlighted result into view with 'nearest' semantics: nothing while
- * the row is already fully on screen, otherwise the shortest landing — its top at
- * the viewport's top when it sits above, its bottom at the bottom when below.
- */
-function revealResult(index: number) {
-  scroller()?.revealIndex(index, { landMounted: true })
-}
+const activeIndex = computed(() => shell.value?.activeIndex ?? -1)
 
-const { activeIndex, onKeydown: moveHighlight } = useInputListNavigation({
-  // Live through the streaming appends (shownCount reads resultsVersion), so holding
-  // ArrowDown keeps going as results arrive. At the last result LOADED SO FAR the
-  // highlight stops — there is no row to show and nothing to open — and moves on by
-  // itself the moment the next flush lands.
-  getCount: () => shownCount.value,
-  onActivate: (index, openInNewTab) => openResult(index, openInNewTab),
-  scrollIntoView: revealResult,
-})
-
-/** The vertical movement keys, unmodified — the ones that ENTER the list. */
-const ENTERING_KEYS = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']
-
-/**
- * A keydown aimed at the results, from the field or from the page's window
- * handler. Returns true when it was consumed.
- *
- * Entering the list is the one thing this list does not take from the shared
- * handler. Its rule — the first press goes to result 1 — is right for a dropdown
- * that opens at its top, but this list is a page the reader scrolls: they wheel
- * down to result 300, or come Back from a book onto their restored position (a
- * rebuild, which drops the highlight), and the first ArrowDown would then yank them
- * to the top. So a movement key pressed with nothing highlighted enters at the row
- * they are LOOKING at. At the top of the list there is nothing to preserve and the
- * shared rule stands, ArrowUp entering at the last result included.
- */
+/** A keydown aimed at the results, from the field or the page's window handler. True when consumed. */
 function onNavigationKeydown(event: KeyboardEvent): boolean {
-  const isEnteringKey =
-    ENTERING_KEYS.includes(event.code) && !event.ctrlKey && !event.metaKey && !event.altKey
-  if (isEnteringKey && activeIndex.value < 0) {
-    const firstVisible = scroller()?.readFirstVisible(0, true)?.index
-    if (firstVisible) {
-      event.preventDefault()
-      activeIndex.value = firstVisible
-      revealResult(firstVisible)
-      return true
-    }
-  }
   if (!inSidePanel && wantsPreviewToggle(event, activeIndex.value >= 0)) {
     const result = shownResults.value[activeIndex.value]
     if (!result) return false
@@ -445,32 +288,20 @@ function onNavigationKeydown(event: KeyboardEvent): boolean {
     void togglePreview(result)
     return true
   }
-  return moveHighlight(event)
+  return shell.value?.onKeydown(event) ?? false
 }
 
 /** The one open path, for a click, a middle-click and Enter alike. */
 function openResult(index: number, openInNewTab: boolean) {
   const result = shownResults.value[index]
   if (!result) return
-  activeIndex.value = index
+  shell.value?.setActive(index)
   emit('resultClick', result, openInNewTab)
 }
 
-// Required by useInputListNavigation's contract: a REBUILT list (new search, sort or
-// filter change) addresses different results under the same indexes, so the old
-// highlight would point at an unrelated hit. Streamed appends leave it alone.
-watch(shownGeneration, () => { activeIndex.value = -1 })
-
-/**
- * Drops the highlight. The page calls this on every edit of the query text, and
- * this list — unlike every other the composable serves — genuinely needs telling:
- * the others filter live, so a keystroke replaces their items and resets the
- * highlight by itself, while these results stand still until the search is RUN.
- * Without it the highlight outlives the text it was found for, and the Enter meant
- * to search the newly typed query would reopen the old result instead.
- */
+/** Drops the highlight; the page calls this on every edit of the query text (results stand still until the search is RUN). */
 function clearHighlight() {
-  activeIndex.value = -1
+  shell.value?.clearHighlight()
 }
 
 // ── Where the list opens ──────────────────────────────────────────────────────
@@ -599,49 +430,35 @@ defineExpose({
       <span v-else-if="hasSearched && !loadedCount" class="empty-msg ui-chrome">{{ $t('fullTextSearch.noResults') }}</span>
     </div>
     <template v-else>
-      <BookViewAbbrevTooltip
-        v-if="abbrevTooltip"
-        :key="abbrevTooltip.id"
-        :data="abbrevTooltip"
-      />
-      <BookViewScrollbarTocTooltip v-if="scrollbarTocTooltip" :data="scrollbarTocTooltip" />
       <!-- Created AT its start row; a new one (the key) for another saved row or a
            new search - see "Where the list opens" in the script. -->
-      <WindowedScroller
+      <SearchResultsScroller
         :key="scrollerKey"
-        ref="windowedScroller"
-        class="scroller"
+        ref="shell"
         :count="shownCount"
-        :end-padding-em="1"
+        :row-source-version="shownGeneration"
+        :generation="shownGeneration"
+        :is-searching="isSearching"
+        :zoom="zoom"
+        :ensure-rows="ensureRows"
         :initial-index="scrollerStart.index"
         :initial-offset-px="scrollerStart.offsetPx"
-        :ensure-rows="ensureRows"
-        :row-source-version="shownGeneration"
-        :pinned-indexes="pinnedRowIndexes"
-        tabindex="0"
-        :style="{ fontSize: `${fontPx}px` }"
+        :label-at="labelAt"
+        :build-copy-html="buildSelectedResultsCopyHtml"
+        ignore-within=".preview-box"
+        @activate="openResult"
         @opened="onScrollerOpened"
-        @move="onScrollerMove"
-        @moveend="onScrollerMoveEnd"
       >
-        <template #row="{ index }">
-          <div
+        <template #row="{ index, focused }">
+          <SearchResultRow
             v-if="shownResults[index]"
-            class="result-item"
-            data-nav-item
-            :class="{ 'is-focused': activeIndex === index }"
+            :title="bookTitleOf(shownResults[index]!)"
+            :path="tocPathOf(shownResults[index]!) ?? ''"
+            :tooltip="resultTitle(shownResults[index]!)"
+            :focused="focused"
+            @open="openResult(index, wantsNewTab($event))"
           >
-            <div
-              class="result-header"
-              :title="resultTitle(shownResults[index]!)"
-              @click="openResult(index, wantsNewTab($event))"
-              @auxclick.middle="openResult(index, wantsNewTab($event))"
-            >
-              <span class="book-title">{{ bookTitleOf(shownResults[index]!) }}</span>
-              <span v-if="tocPathOf(shownResults[index]!)" class="sep">›</span>
-              <span v-if="tocPathOf(shownResults[index]!)" class="toc-text">{{
-                tocPathOf(shownResults[index]!)
-              }}</span>
+            <template #actions>
               <button
                 v-if="previewOf(shownResults[index]!)"
                 class="preview-recenter-btn"
@@ -660,7 +477,7 @@ defineExpose({
                 <IconEye24Regular v-else />
               </button>
               <FullTextSearchBookInfo :book-id="sourceBookOf(shownResults[index]!.bookId)" />
-            </div>
+            </template>
             <FullTextSearchResultPreview
               v-if="previewOf(shownResults[index]!)"
               :ref="(el) => setPreviewRef(shownResults[index]!.lineId, el)"
@@ -677,9 +494,9 @@ defineExpose({
               :style="teamimFontStyle(snippetHtmlOf(shownResults[index]!) ?? '')"
               :html="renderSnippet(snippetHtmlOf(shownResults[index]!) ?? '')"
             />
-          </div>
+          </SearchResultRow>
         </template>
-      </WindowedScroller>
+      </SearchResultsScroller>
     </template>
   </div>
 </template>
@@ -711,90 +528,6 @@ defineExpose({
 }
 .empty-error {
   width: min(100% - 32px, 480px);
-}
-/* `.scroller` lands on the WindowedScroller's viewport (attributes fall through);
-   the scroller's root fills the column beside its drawn bar. */
-.results-wrap > :deep(.windowed-scroller) {
-  flex: 1;
-  min-height: 0;
-}
-.scroller {
-  overflow-x: hidden;
-  outline: none;
-}
-.result-item {
-  padding: 8px var(--page-gutter, 14px);
-  /* Mirror the book view's text-column width cap (רוחב מקסימלי עבור עמודת הטקסט).
-     Centering keeps the result block aligned under the same reading measure. */
-  max-width: var(--lines-content-max-width, none);
-  margin-inline: auto;
-  position: relative;
-  border-radius: 6px;
-}
-/* The keyboard highlight (useInputListNavigation). Its fill comes from the app-wide
-   `[data-nav-item].is-focused` rule; a result is a tall block of text rather than a
-   one-line row, so it also takes an accent edge at the reading start to be
-   unmistakable at a glance. A pseudo-element with logical offsets: no physical RTL
-   assumption, and the highlight moving never shifts a row's layout. */
-.result-item.is-focused::before {
-  content: '';
-  position: absolute;
-  inset-block: 2px;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent-color);
-}
-/* On a wide pane give the results a bit more breathing room from the edges
-   (רווח נוסף מהצדדים במסך רחב). Container query on the app-shell pane, so it
-   reacts to the shell's width, not the viewport. */
-@container app-shell (min-width: 600px) {
-  .result-item {
-    padding-inline: var(--page-gutter, 24px);
-  }
-}
-.result-header {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 4px;
-  font-family: var(--header-font);
-  font-weight: 500;
-  font-size: 1em;
-  min-width: 0;
-  overflow: hidden;
-  user-select: text;
-  color: var(--accent-color);
-  transition: color 120ms;
-}
-.result-header:hover {
-  color: color-mix(in srgb, var(--accent-color) 60%, white);
-  cursor: pointer;
-}
-.book-title {
-  color: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 1;
-  min-width: 0;
-  user-select: text;
-}
-.sep {
-  color: var(--text-secondary);
-  font-size: 0.85em;
-  flex-shrink: 0;
-  user-select: text;
-}
-.toc-text {
-  color: inherit;
-  font-size: 0.9em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 2;
-  min-width: 0;
-  user-select: text;
 }
 /* Header icon buttons (recenter + preview toggle), pushed together to the
    inline-end (far left in RTL) of the header row. Only the toggle's icon

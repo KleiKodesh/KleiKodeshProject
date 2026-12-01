@@ -186,7 +186,7 @@ const fitter: SnippetFitter = {
     if (!el.value) return false
     const at = matchPosition()
     if (!at || at.middle <= PAST_MIDDLE) return false
-    const markAt = props.html.indexOf('<mark>')
+    const markAt = props.html.indexOf('<mark')
     if (markAt < 0) return false
     lead = props.html.slice(0, markAt).trim().replace(/^…\s*/, '').split(/\s+/).filter(Boolean)
     rest = props.html.slice(markAt)

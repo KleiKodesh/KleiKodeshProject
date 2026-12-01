@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import {
   IconWindowArrowUp20Regular,
   IconFolderOpen20Regular,
@@ -10,7 +9,7 @@ import {
 import { documentIcon, iconKeyForFileName } from '@/utils/documentIcons'
 import { useI18n } from 'vue-i18n'
 import { showToast } from '@/composables/useToast'
-import { useInputListNavigation } from '@/composables/useInputListNavigation'
+import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { openFileInDefaultApp, revealFileInFolder } from '@/webview-host/bridge'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -23,28 +22,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{ openFile: [LocalFileSearchResult, boolean?] }>()
 
-const windowedScroller = ref<WindowedScrollerApi | null>(null)
-// New results are a new list: re-keying the scroller starts it back at the top.
-const generation = ref(0)
-
-// Combobox model: focus stays in the page's search input; the page forwards its
-// keydown events here (onSearchInputKeydown) and the highlight moves through
-// the results.
-const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
+// Combobox model: focus stays in the page's search input; the page forwards its keydown events here
+// (onSearchInputKeydown) and the highlight moves through the results.
+const { scroller: windowedScroller, generation, activeIndex, onKeydown: onSearchInputKeydown } = useWindowedListNav({
+  source: () => props.items,
+  count: () => props.items.length,
   onActivate: (index, openInNewTab) => onSelect(props.items[index]!, openInNewTab),
-  // Windowed: most rows have no element, so the scroller reveals the highlighted one.
-  scrollIntoView: (index) => windowedScroller.value?.revealIndex(index),
 })
-
-// New results make the old highlight point at a different item — drop it.
-watch(
-  () => props.items,
-  () => {
-    activeIndex.value = -1
-    generation.value++
-  },
-)
 
 function onSelect(item: LocalFileSearchResult, openInNewTab = false) {
   emit('openFile', item, openInNewTab)

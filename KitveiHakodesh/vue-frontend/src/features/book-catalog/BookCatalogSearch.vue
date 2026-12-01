@@ -2,12 +2,11 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import IconBookRtl20 from '@/components/IconBookRtl20.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import BookCatalogSearchCards from './BookCatalogSearch.Cards.vue'
 import BookCatalogSearchTiles from './BookCatalogSearch.Tiles.vue'
 import type { FileSearchFsItem, SearchFsItem, TocFsItem } from './useBookCatalogSearch'
 import type { BookRow } from '@/webview-host/queries.types'
-import { useInputListNavigation } from '@/composables/useInputListNavigation'
+import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
 import type { BooksView } from '@/stores/settingsStore'
 import { titleWithAuthor } from './titleWithAuthor'
@@ -26,19 +25,15 @@ const emit = defineEmits<{
   selectFile: [LocalFileItem, boolean?]
 }>()
 
-const windowedScroller = ref<WindowedScrollerApi | null>(null)
-// New results are a new list: re-keying the scroller starts it back at the top.
-const generation = ref(0)
 const isGridView = computed(() => props.view !== 'list')
 
 // Combobox model: focus stays in the page's search input; the page forwards its
 // keydown events here (onSearchInputKeydown) and the highlight moves through
 // whichever view is active.
-const { activeIndex: listActiveIndex, onKeydown: onListKeydown } = useInputListNavigation({
-  getCount: () => (isGridView.value ? 0 : props.items.length),
+const { scroller: windowedScroller, generation, activeIndex: listActiveIndex, onKeydown: onListKeydown } = useWindowedListNav({
+  source: () => props.items,
+  count: () => (isGridView.value ? 0 : props.items.length),
   onActivate: (i, openInNewTab) => onSelect(props.items[i]!, openInNewTab),
-  // Windowed (the list view): most rows have no element, so the scroller reveals the highlighted one.
-  scrollIntoView: (index) => windowedScroller.value?.revealIndex(index),
 })
 
 // The grid views (cards, tiles) are drop-in swaps for each other: each owns its
@@ -46,15 +41,6 @@ const { activeIndex: listActiveIndex, onKeydown: onListKeydown } = useInputListN
 const gridRef = ref<InstanceType<typeof BookCatalogSearchCards> | null>(null)
 const gridComponent = computed(() =>
   props.view === 'tiles' ? BookCatalogSearchTiles : BookCatalogSearchCards,
-)
-
-// New results make the old highlight point at a different item — drop it.
-watch(
-  () => props.items,
-  () => {
-    listActiveIndex.value = -1
-    generation.value++
-  },
 )
 
 // Switching view carries the highlight across rather than dropping it. The list

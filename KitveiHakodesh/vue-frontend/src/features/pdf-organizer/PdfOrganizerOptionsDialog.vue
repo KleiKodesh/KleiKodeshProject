@@ -6,6 +6,7 @@
 import { ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import DialogShell from '@/components/DialogShell.vue'
 import type { ImageFormat } from './pageImages'
 
 export type ImagesOptions = { format: ImageFormat; dpi: number; selectedOnly: boolean }
@@ -28,17 +29,14 @@ function confirm() {
 }
 
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); emit('cancel') }
-  else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); confirm() }
+  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); confirm() }
 }, { capture: true })
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="opt-backdrop" @click.self="emit('cancel')">
-      <div class="opt-dialog toc-thin-scroll" role="dialog" aria-modal="true">
+  <DialogShell width="340px" @close="emit('cancel')">
         <template v-if="kind === 'images'">
-          <p class="opt-title">{{ $t('pdfOrganizer.images.title') }}</p>
+          <p class="dlg-title">{{ $t('pdfOrganizer.images.title') }}</p>
           <label class="opt-row">
             <span>{{ $t('pdfOrganizer.images.format') }}</span>
             <select v-model="format">
@@ -61,7 +59,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           </label>
         </template>
         <template v-else>
-          <p class="opt-title">{{ $t('pdfOrganizer.split.title') }}</p>
+          <p class="dlg-title">{{ $t('pdfOrganizer.split.title') }}</p>
           <label class="opt-check">
             <input v-model="splitMode" type="radio" value="every" />
             <span>{{ $t('pdfOrganizer.split.every') }}</span>
@@ -77,38 +75,10 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           <button class="opt-ok" @click="confirm">{{ $t('pdfOrganizer.chooseFolder') }}</button>
           <button @click="emit('cancel')">{{ $t('components.cancel') }}</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.opt-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-.opt-dialog {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 340px;
-  max-height: 90vh;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.opt-title {
-  margin: 0;
-  font-weight: 600;
-}
 .opt-row {
   display: flex;
   align-items: center;

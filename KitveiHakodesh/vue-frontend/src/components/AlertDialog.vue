@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useEventListener } from '@vueuse/core'
+import DialogShell from '@/components/DialogShell.vue'
 
 const hostWindow = useHostWindow()
 
@@ -10,8 +11,9 @@ defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 
+// Escape and a click beside the card close through DialogShell; Enter closes here.
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (e.code === 'Enter' || e.code === 'Escape') {
+  if (e.code === 'Enter') {
     e.preventDefault()
     emit('close')
   }
@@ -19,40 +21,15 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="alert-backdrop" @click.self="emit('close')">
-      <div class="alert-dialog" role="alertdialog" aria-modal="true">
-        <p class="alert-message">{{ message }}</p>
-        <div class="alert-actions">
-          <button class="alert-ok-btn" autofocus @click="emit('close')">{{ $t('components.ok') }}</button>
-        </div>
-      </div>
+  <DialogShell role="alertdialog" width="280px" :z-index="10000" @close="emit('close')">
+    <p class="alert-message">{{ message }}</p>
+    <div class="dlg-actions">
+      <button class="dlg-btn alert-ok-btn" autofocus @click="emit('close')">{{ $t('components.ok') }}</button>
     </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.alert-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 10000;
-}
-
-.alert-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .alert-message {
   margin: 0;
   font-size: 13px;
@@ -60,24 +37,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   line-height: 1.6;
 }
 
-.alert-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
-}
-
 .alert-ok-btn {
-  height: 30px;
   padding: 0 20px;
-  font-size: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  border-radius: 4px;
-}
-
-.alert-ok-btn:hover {
-  background: var(--control-bg-hover);
 }
 </style>

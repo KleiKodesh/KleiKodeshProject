@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import { computed, ref, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconSearch20Regular,
   IconDismiss20Regular,
@@ -143,22 +143,7 @@ const PLACEHOLDERS = [
   'כי ביצחק @רשי @רמבן',
   'קיש קיש קריא @בבלי בבא מציעא',
 ]
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0, charIdx = 0, pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-
-watch(localQuery, (v) => (v ? pauseTyping() : resumeTyping()))
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => localQuery.value)
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,101 @@
+<script setup lang="ts">
+/**
+ * ONE search result row - the library search's and the folder search's alike: a header line
+ * (title › path, optional action buttons at the far end) over a body (a clamped snippet by default).
+ * The lists differ only in where their data comes from and in the buttons they add; the look lives here.
+ * Clicking the header opens the result.
+ */
+withDefaults(defineProps<{
+  title: string
+  /** The path after the title (the TOC path, the file's folder); '' = none. */
+  path?: string
+  /** The header's tooltip. */
+  tooltip?: string
+  /** The path is a file-system path: drawn left to right inside the right-to-left header. */
+  pathIsFilePath?: boolean
+  /** The keyboard highlight (useInputListNavigation). */
+  focused?: boolean
+}>(), { path: '', tooltip: '', pathIsFilePath: false, focused: false })
+
+const emit = defineEmits<{ open: [event: MouseEvent] }>()
+</script>
+
+<template>
+  <div class="result-item" data-nav-item :class="{ 'is-focused': focused }">
+    <div class="result-header" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
+      <span class="book-title">{{ title }}</span>
+      <span v-if="path" class="sep">›</span>
+      <span v-if="path" class="toc-text" :class="{ 'file-path': pathIsFilePath }">{{ path }}</span>
+      <slot name="actions" />
+    </div>
+    <slot />
+  </div>
+</template>
+
+<style scoped>
+.result-item {
+  padding: 8px var(--page-gutter, 14px);
+  /* Mirror the book view's text-column width cap (רוחב מקסימלי עבור עמודת הטקסט).
+     Centering keeps the result block aligned under the same reading measure. */
+  max-width: var(--lines-content-max-width, none);
+  margin-inline: auto;
+  position: relative;
+  border-radius: 6px;
+}
+/* The keyboard highlight is the app-wide `[data-nav-item].is-focused` background - nothing more. */
+/* On a wide pane give the results a bit more breathing room from the edges
+   (רווח נוסף מהצדדים במסך רחב). Container query on the app-shell pane, so it
+   reacts to the shell's width, not the viewport. */
+@container app-shell (min-width: 600px) {
+  .result-item {
+    padding-inline: var(--page-gutter, 24px);
+  }
+}
+.result-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  font-family: var(--header-font);
+  font-weight: 500;
+  font-size: 1em;
+  min-width: 0;
+  overflow: hidden;
+  user-select: text;
+  color: var(--accent-color);
+  transition: color 120ms;
+}
+.result-header:hover {
+  color: color-mix(in srgb, var(--accent-color) 60%, white);
+  cursor: pointer;
+}
+.book-title {
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  min-width: 0;
+  user-select: text;
+}
+.sep {
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  flex-shrink: 0;
+  user-select: text;
+}
+.toc-text {
+  color: inherit;
+  font-size: 0.9em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 2;
+  min-width: 0;
+  user-select: text;
+}
+.toc-text.file-path {
+  direction: ltr;
+  unicode-bidi: plaintext;
+}
+</style>

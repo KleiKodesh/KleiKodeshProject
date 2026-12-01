@@ -21,7 +21,6 @@
  */
 import { escapeHtml, htmlToText } from '@/utils/htmlText'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import type { FullTextSearchResult } from './fullTextSearchTypes'
 
 /** The separator between a book title and its TOC path, as the rows display it. */
 const REFERENCE_SEPARATOR = ' › '
@@ -47,10 +46,10 @@ export function resultReference(bookTitle: string, tocPath: string): string {
  * reading aid for this search, not part of the quoted source, and pasting it into
  * Word imports the mark styling with it.
  */
-function resultToHtml(
-  result: FullTextSearchResult,
-  renderSnippet: (result: FullTextSearchResult) => string,
-  renderReference: (result: FullTextSearchResult) => string,
+function resultToHtml<T>(
+  result: T,
+  renderSnippet: (result: T) => string,
+  renderReference: (result: T) => string,
 ): string {
   // Tags out first, then entities decoded: htmlToText expects tag-free input (see its
   // contract), and the snippet still carries the search-match <mark> elements.
@@ -78,14 +77,15 @@ function resultToHtml(
  * makes this windowing-independent: those two rows are held in the DOM for the
  * life of the selection, so their indexes stay valid however far the list scrolls.
  */
-export function buildSelectedResultsHtml(
-  results: FullTextSearchResult[],
+/** Generic: the library's hits and the folder search's rows are copied the same way. */
+export function buildSelectedResultsHtml<T>(
+  results: T[],
   rowIndexRange: { firstRowIndex: number; lastRowIndex: number } | null,
   /** The result's rendered snippet HTML ('' when its text has not been fetched — the
    *  snippet is built on demand, see fullTextSearchSnippets.ts). */
-  renderSnippet: (result: FullTextSearchResult) => string,
+  renderSnippet: (result: T) => string,
   /** The result's citation ("title › path"), resolved from its ids by the caller. */
-  renderReference: (result: FullTextSearchResult) => string,
+  renderReference: (result: T) => string,
   /** settingsStore.copyCleanFlags; 0 = as-is. */
   cleanFlags: number,
 ): string | null {

@@ -5,6 +5,7 @@ import { useEventListener } from '@vueuse/core'
 import { IconFolderAdd20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import { getExcludedFolders, setExcludedFolders, pickFolder } from '@/webview-host/bridge'
 import MessageBanner from '@/components/MessageBanner.vue'
+import DialogShell from '@/components/DialogShell.vue'
 
 import { useI18n } from 'vue-i18n'
 
@@ -34,10 +35,6 @@ onMounted(async () => {
 })
 
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-  if (event.code === 'Escape') {
-    event.preventDefault()
-    emit('close')
-  }
   // AcceptButton parity with the WinForms form (and ConfirmDialog): Enter = אישור.
   if (event.code === 'Enter' && !isSaving.value) {
     event.preventDefault()
@@ -81,10 +78,8 @@ async function saveAndClose() {
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="excluded-backdrop" @click.self="emit('close')">
-      <div class="excluded-dialog" role="dialog" :aria-label="$t('settings.excluded.title')">
-        <p class="excluded-title">{{ $t('settings.excluded.title') }}</p>
+  <DialogShell width="460px" :aria-label="$t('settings.excluded.title')" @close="emit('close')">
+        <p class="dlg-title">{{ $t('settings.excluded.title') }}</p>
         <p class="excluded-description">
           {{ $t('settings.excluded.desc') }}
         </p>
@@ -126,40 +121,12 @@ async function saveAndClose() {
             <span>{{ $t('settings.excluded.remove') }}</span>
           </button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.excluded-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
 
-.excluded-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 460px;
-  max-width: calc(100vw - 32px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 
-.excluded-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
 
 .excluded-description {
   margin: 0;

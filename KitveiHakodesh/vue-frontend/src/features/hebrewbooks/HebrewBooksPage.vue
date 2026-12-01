@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import MessageBanner from '@/components/MessageBanner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -8,22 +8,19 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useHebrewBooks } from './useHebrewBooks'
 import type { HebrewBook } from './hebrewBooksCatalog'
-import { useInputListNavigation } from '@/composables/useInputListNavigation'
+import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { useLocalFileStore } from '@/stores/localFileStore'
-import { useTabStore } from '@/stores/tabStore'
+import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { storeToRefs } from 'pinia'
 
 const localFileStore = useLocalFileStore()
-const tabStore = useTabStore()
 const paneNavigation = usePaneNavigation()
 const { downloadErrorMessage } = storeToRefs(localFileStore)
 
 // This tab's id, captured at mount, for per-tab query persistence.
-const hebrewBooksTabId = paneNavigation.activeTabId
 
 const {
   displayedBooks,
@@ -51,23 +48,12 @@ function resolveDelete(toRecycleBin: boolean | null) {
 }
 
 const searchInputRef = ref<HTMLInputElement>()
-const windowedScroller = ref<WindowedScrollerApi | null>(null)
-// New results are a new list: re-keying the scroller starts it back at the top.
-const generation = ref(0)
-
 // Combobox model: focus stays in the search input; its keydown moves the list
 // highlight, Enter opens the highlighted book (Ctrl+Enter in a new tab).
-const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation({
-  getCount: () => displayedBooks.value.length,
+const { scroller: windowedScroller, generation, activeIndex, onKeydown: onSearchInputKeydown } = useWindowedListNav({
+  source: displayedBooks,
+  count: () => displayedBooks.value.length,
   onActivate: (i, openInNewTab) => openBook(displayedBooks.value[i]!, openInNewTab),
-  // Windowed: most rows have no element, so the scroller reveals the highlighted one.
-  scrollIntoView: (i) => windowedScroller.value?.revealIndex(i),
-})
-
-// New results make the old highlight point at a different book — drop it.
-watch(displayedBooks, () => {
-  activeIndex.value = -1
-  generation.value++
 })
 
 // Restore the query saved on the tab so switching away and back keeps the input.
@@ -79,18 +65,8 @@ onMounted(() => {
   searchInputRef.value?.focus()
 })
 
-// On unmount, mirror the file-search / catalog rule:
-//  • Tab still '/hebrewbooks' (tab switch, or a NEW tab opened via Ctrl+click) →
-//    save the query so it restores when the user returns to this tab.
-//  • Tab navigated in place to a book (startHbDownload set route '/pdf-view') →
-//    clear it.
-onBeforeUnmount(() => {
-  const tab = tabStore.tabs.find((t) => t.id === hebrewBooksTabId)
-  const stillHebrewBooks = tab?.route === '/hebrewbooks'
-  tabStore.updateTab(hebrewBooksTabId, {
-    hebrewBooksSearchQuery: stillHebrewBooks ? searchTerm.value || undefined : undefined,
-  })
-})
+// Saved on the tab on unmount, cleared when a book opened in place (useTabSearchQuery).
+useTabSearchQuery({ route: '/hebrewbooks', field: 'hebrewBooksSearchQuery', query: () => searchTerm.value })
 
 function onBookClicked(
   i: number,

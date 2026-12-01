@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AppTitleBarBreadcrumbChevronDropdown from './AppTitleBarBreadcrumbChevronDropdown.vue'
+import BreadcrumbChevronDropdown from '@/components/BreadcrumbChevronDropdown.vue'
 import type { BreadcrumbSegment, TocBreadcrumbSegment, PdfBreadcrumbSegment } from './useAppTitleBarTocBreadcrumb'
 import { isTocBreadcrumbSegment } from './useAppTitleBarTocBreadcrumb'
 import type { TocEntry } from '@/webview-host/queries.types'
@@ -76,16 +76,18 @@ function onSelectRootPdfEntry(item: { id: number; text: string }) {
 
     <!-- Dropdown on the book title showing all first-tier TOC entries.
          Only rendered when the bridge is registered and TOC has entries. -->
-    <AppTitleBarBreadcrumbChevronDropdown
+    <BreadcrumbChevronDropdown
       v-if="rootTocEntries.length > 0"
-      :siblings="rootTocEntries"
-      :active-sibling-id="activeRootEntryId()"
+      :items="rootTocEntries"
+      :title-closed="$t('layout.openMenu')"
+      :active-id="activeRootEntryId()"
       @select="onSelectRootTocEntry"
     />
-    <AppTitleBarBreadcrumbChevronDropdown
+    <BreadcrumbChevronDropdown
       v-else-if="rootPdfEntries.length > 0"
-      :siblings="rootPdfEntries"
-      :active-sibling-id="activeRootEntryId()"
+      :items="rootPdfEntries"
+      :title-closed="$t('layout.openMenu')"
+      :active-id="activeRootEntryId()"
       @select="onSelectRootPdfEntry"
     />
 
@@ -94,10 +96,11 @@ function onSelectRootPdfEntry(item: { id: number; text: string }) {
         <!-- Chevron before every segment listing that segment's siblings.
              Skip index 0 when the title already has a root dropdown — they list
              the same entries and showing both creates a duplicate chevron. -->
-        <AppTitleBarBreadcrumbChevronDropdown
+        <BreadcrumbChevronDropdown
           v-if="index > 0 || (rootTocEntries.length === 0 && rootPdfEntries.length === 0)"
-          :siblings="siblingItems(segment)"
-          :active-sibling-id="activeSiblingId(segment)"
+          :items="siblingItems(segment)"
+          :title-closed="$t('layout.openMenu')"
+          :active-id="activeSiblingId(segment)"
           @select="onSelect(segment, $event)"
         />
 
@@ -108,10 +111,11 @@ function onSelectRootPdfEntry(item: { id: number; text: string }) {
         </span>
 
         <!-- Trailing chevron on the active segment when it has children -->
-        <AppTitleBarBreadcrumbChevronDropdown
+        <BreadcrumbChevronDropdown
           v-if="segment.isActive && childItems(segment).length > 0"
-          :siblings="childItems(segment)"
-          :active-sibling-id="null"
+          :items="childItems(segment)"
+          :title-closed="$t('layout.openMenu')"
+          :active-id="null"
           @select="onSelect(segment, $event, true)"
         />
       </template>

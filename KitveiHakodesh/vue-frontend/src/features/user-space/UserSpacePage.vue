@@ -1,14 +1,10 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import FilterPills from '@/components/FilterPills.vue'
 import { IconFolderAdd20Regular, IconLibrary20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import BookCatalogTitleBar from '@/features/book-catalog/BookCatalogTitleBar.vue'
-import BookCatalogViewList from '@/features/book-catalog/BookCatalogView.List.vue'
-import BookCatalogViewCards from '@/features/book-catalog/BookCatalogView.Cards.vue'
-import BookCatalogViewTiles from '@/features/book-catalog/BookCatalogView.Tiles.vue'
-import BookCatalogViewTree from '@/features/book-catalog/BookCatalogView.Tree.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -17,16 +13,16 @@ import UserSpaceCatalogPicker from './UserSpaceCatalogPicker.vue'
 import BookCatalogSearch from '@/features/book-catalog/BookCatalogSearch.vue'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import { useUserSpaceSearch } from './useUserSpaceSearch'
+import { useCatalogPageShell } from '@/features/book-catalog/useCatalogPageShell'
 import { useSearchIndexStatus, useLocalFileIndexBuildPolling } from '@/composables/useSearchIndexStatus'
 import { useUserSpace } from './useUserSpace'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
-import { useSettingsStore, type BooksView } from '@/stores/settingsStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { pickFolder, openLocalFile, checkUserSpaceFolder } from '@/webview-host/bridge'
 import type { BookRow } from '@/webview-host/queries.types'
-import type { ComponentPublicInstance } from 'vue'
 import { t } from '@/i18n'
 
 // The catalog page's shape - same address bar, same four views - over the user's own
@@ -40,34 +36,10 @@ const { ROOT, openFolderPath, path, treeItems, currentError, rootKeyOf, ensureLo
   useUserSpace()
 
 const { userSpaceView: view } = storeToRefs(useSettingsStore())
-const VIEW_COMPONENTS = {
-  list: BookCatalogViewList,
-  cards: BookCatalogViewCards,
-  tiles: BookCatalogViewTiles,
-  tree: BookCatalogViewTree,
-}
-const activeViewComponent = computed(() => VIEW_COMPONENTS[view.value])
-const activeViewProps = computed(() =>
-  view.value === 'tree' ? { root: ROOT.value, path: path.value } : { items: treeItems.value },
-)
 const isEmpty = computed(() => rootsLoaded.value && !ROOT.value.children.length)
 
-function setView(v: BooksView) {
-  view.value = v
-}
-
-// Cards view: the address bar lines up with the grid's edges (see BookCatalogPage).
 const contentRef = ref<HTMLElement | null>(null)
-const isCardsView = computed(() => view.value === 'cards')
 
-// ── Keyboard: one combobox, as on the catalog page ──────────────────────────
-type ActiveViewInstance = ComponentPublicInstance & {
-  onSearchInputKeydown: (event: KeyboardEvent) => boolean
-  highlightFirst: () => void
-  reset?: () => void
-}
-const activeViewRef = ref<ActiveViewInstance | null>(null)
-const searchInputRef = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 
 // Root pills under the bar: narrow the search to some roots. None chosen = every root. The
@@ -92,6 +64,13 @@ watch(roots, (list) => {
 })
 
 const { results: searchItems, searching: searchBusy, isSearching } = useUserSpaceSearch(searchQuery, searchRoots)
+
+const {
+  activeViewComponent, activeViewProps, searchResultsView, isCardsView, setView,
+  activeViewRef, searchResultsRef, searchInputRef,
+  editingSearch, showSearch, focusSearchInput, openSearch, onSearchBlur, onSearchKeydown,
+  onEnterFolder, onNavigate, onNavigateToSibling, onGoHome,
+} = useCatalogPageShell({ view, root: ROOT, path, treeItems, searchQuery, isSearching, enter, navigateTo, navigateToSibling, onGoHome: unloadAll })
 const { statusText: catalogStatusText, isUnavailable: isCatalogUnavailable } = useSearchIndexStatus('catalogToc', t)
 // UserSpace searches the same file index as the local file search, so it says the same
 // "index is being built (NN%)" while that index is not ready.
@@ -100,64 +79,13 @@ useLocalFileIndexBuildPolling(searchBusy)
 const isIndexUnavailable = computed(() => isCatalogUnavailable.value)
 const indexStatusText = computed(() =>
   catalogStatusText.value ?? (fileIndexStatus.value.kind === 'building' ? fileStatusText.value : null))
-const searchResultsRef = ref<InstanceType<typeof BookCatalogSearch> | null>(null)
-// Search results have no tree shape: in tree mode they list (as on the catalog page).
-const searchResultsView = computed(() => (view.value === 'tree' ? 'list' : view.value))
-const editingSearch = ref(false)
-const showSearch = computed(() => editingSearch.value || !!searchQuery.value)
-
-function focusSearchInput() {
-  void nextTick(() => searchInputRef.value?.focus())
-}
-function openSearch() {
-  editingSearch.value = true
-  focusSearchInput()
-}
-function onSearchBlur() {
-  if (!searchQuery.value) editingSearch.value = false
-}
-function onSearchKeydown(event: KeyboardEvent) {
-  if (event.code === 'Escape' && !searchQuery.value) {
-    editingSearch.value = false
-    return
-  }
-  if (isSearching.value) {
-    searchResultsRef.value?.onSearchInputKeydown(event)
-    return
-  }
-  const pathBefore = path.value
-  if (activeViewRef.value?.onSearchInputKeydown(event) && path.value !== pathBefore)
-    void nextTick(() => activeViewRef.value?.highlightFirst())
-}
-
 // ── Navigation ───────────────────────────────────────────────────────────────
-function onEnterFolder(node: CategoryNode) {
-  editingSearch.value = false
-  enter(node)
-  focusSearchInput()
-}
 function onExpandFolder(node: CategoryNode) {
   void ensureLoaded(node)
 }
 function onCollapseFolder(node: CategoryNode) {
   unload(node)
 }
-function onNavigate(index: number) {
-  navigateTo(index)
-  focusSearchInput()
-}
-function onNavigateToSibling(atIndex: number, node: CategoryNode) {
-  navigateToSibling(atIndex, node)
-  focusSearchInput()
-}
-function onGoHome() {
-  editingSearch.value = false
-  navigateTo(0)
-  activeViewRef.value?.reset?.()
-  unloadAll()
-  focusSearchInput()
-}
-
 // A folder to open at, stamped on the tab by a home folder card. One-shot, like the catalog's catalogCategoryId.
 // The bar and content stay hidden until the walk ends, so the root never flashes first.
 const openingFolder = ref(false)
