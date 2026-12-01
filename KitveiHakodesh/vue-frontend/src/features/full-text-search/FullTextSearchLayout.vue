@@ -32,6 +32,8 @@ const props = defineProps<{
   cardFilterActive?: boolean
   /** Also show that filter button (with its caption) beside the bar once the card is gone. */
   dockFilterButton?: boolean
+  /** The dock button's own highlight (the bar's toggle also lit for a checked count); defaults to the card's. */
+  dockFilterActive?: boolean
 }>()
 
 const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
@@ -135,7 +137,7 @@ const dockFilterStyle = computed(() => {
           v-if="dockFilterButton"
           ref="dockFilterBtn"
           :label="cardFilterLabel"
-          :active="cardFilterActive"
+          :active="dockFilterActive ?? cardFilterActive"
           :expanded="isFilterOpen"
           @toggle="emit('toggleFilter')"
         />

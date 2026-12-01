@@ -574,6 +574,7 @@ onMounted(async () => {
     :card-filter-label="$t('userSpace.folderSearchFilter')"
     :card-filter-active="atFilters.length > 0"
     dock-filter-button
+    :dock-filter-active="atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size) > 0"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="`us-${tabId}`"
