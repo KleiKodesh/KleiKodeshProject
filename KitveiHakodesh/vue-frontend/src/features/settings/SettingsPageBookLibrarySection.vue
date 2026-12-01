@@ -2,7 +2,6 @@
 import { ref, onMounted } from 'vue'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
-import SettingsAdditionalLibrariesDialog from './SettingsAdditionalLibrariesDialog.vue'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
 import {
@@ -70,8 +69,6 @@ async function importLibraryFile() {
   if (path) await libraryDownload.importArchive(path)
 }
 
-// More book libraries: extra databases listed beside the main one; the service keeps the list.
-const isLibrariesDialogOpen = ref(false)
 </script>
 
 <template>
@@ -111,17 +108,5 @@ const isLibrariesDialogOpen = ref(false)
         @commit="commitDbPath"
       />
     </SettingRow>
-
-    <SettingRow
-      :label="$t('settings.advanced.libraries')"
-      :hint="$t('settings.advanced.librariesHint')"
-    >
-      <button class="settings-btn" @click="isLibrariesDialogOpen = true">{{ $t('settings.advanced.manageLibraries') }}</button>
-    </SettingRow>
-
-    <SettingsAdditionalLibrariesDialog
-      v-if="isLibrariesDialogOpen"
-      @close="isLibrariesDialogOpen = false"
-    />
   </div>
 </template>

@@ -22,6 +22,7 @@ import SettingsPageUpdatesSection from './SettingsPageUpdatesSection.vue'
 import SettingsPageHebrewBooksSection from './SettingsPageHebrewBooksSection.vue'
 import SettingsPageLocalFileSearchSection from './SettingsPageLocalFileSearchSection.vue'
 import SettingsPageBookLibrarySection from './SettingsPageBookLibrarySection.vue'
+import SettingsPageAdditionalLibrariesSection from './SettingsPageAdditionalLibrariesSection.vue'
 import SettingsPageResetSection from './SettingsPageResetSection.vue'
 import SettingsPageKeyboardShortcutsSection from './SettingsPageKeyboardShortcutsSection.vue'
 import SettingsPageAboutSection from './SettingsPageAboutSection.vue'
@@ -208,6 +209,7 @@ async function navigateToSection(sectionId: string) {
         <SettingsPageCalendarSection />
         <SettingsPageWebsitesSection />
         <SettingsPageBookLibrarySection />
+        <SettingsPageAdditionalLibrariesSection />
         <SettingsPageHebrewBooksSection />
         <SettingsPageLocalFileSearchSection />
         <SettingsPageResetSection />

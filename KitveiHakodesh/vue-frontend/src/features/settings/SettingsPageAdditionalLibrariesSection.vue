@@ -10,16 +10,11 @@ import {
   type AdditionalLibrary,
 } from '@/webview-host/seforimApi'
 import MessageBanner from '@/components/MessageBanner.vue'
-import DialogShell from '@/components/DialogShell.vue'
 
 const { t } = useI18n()
 
-// The extra book libraries (database files like the main seforim.db). The service keeps the list;
-// every change here is saved at once, so there is no OK/Cancel - only Close.
-
-const emit = defineEmits<{
-  close: []
-}>()
+// The extra book libraries (database files like the main seforim.db), listed right on the settings
+// page. The service keeps the list; every change is saved at once.
 
 const libraries = ref<AdditionalLibrary[]>([])
 const selectedSlot = ref<number | null>(null)
@@ -71,8 +66,9 @@ async function removeSelected() {
 </script>
 
 <template>
-  <DialogShell width="520px" :aria-label="$t('libraries.title')" @close="emit('close')">
-    <p class="dlg-title">{{ $t('libraries.title') }}</p>
+  <div data-section="section-additional-libraries" :data-section-label="$t('libraries.title')">
+    <div id="section-additional-libraries" class="section-label">{{ $t('libraries.title') }}</div>
+
     <p class="libraries-description">{{ $t('libraries.desc') }}</p>
 
     <div class="libraries-list">
@@ -93,35 +89,35 @@ async function removeSelected() {
       </div>
     </div>
 
-    <p class="libraries-note">{{ $t('libraries.restartHint') }}</p>
     <MessageBanner v-if="errorMessage" :message="errorMessage" @dismiss="errorMessage = ''" />
 
     <div class="libraries-actions">
-      <button class="libraries-close-button" @click="emit('close')">{{ $t('libraries.close') }}</button>
-      <div class="libraries-actions-spacer" />
-      <button class="libraries-add-button" :disabled="isBusy" @click="addLibrary">
+      <button class="settings-btn libraries-add-button" :disabled="isBusy" @click="addLibrary">
         <IconAdd20Regular />
         <span>{{ $t('libraries.add') }}</span>
       </button>
-      <button class="libraries-remove-button" :disabled="isBusy || selectedSlot === null" @click="removeSelected">
+      <button class="settings-btn libraries-remove-button" :disabled="isBusy || selectedSlot === null" @click="removeSelected">
         <IconDelete20Regular />
         <span>{{ $t('libraries.remove') }}</span>
       </button>
     </div>
-  </DialogShell>
+
+    <p class="libraries-note">{{ $t('libraries.restartHint') }}</p>
+  </div>
 </template>
 
 <style scoped>
 .libraries-description,
 .libraries-note {
-  margin: 0;
+  margin: 6px 0;
   font-size: 12px;
   color: var(--text-secondary);
   line-height: 1.6;
 }
 
 .libraries-list {
-  height: 180px;
+  min-height: 90px;
+  max-height: 220px;
   overflow-y: auto;
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
@@ -146,6 +142,7 @@ async function removeSelected() {
   font-size: 12px;
   color: var(--text-primary);
   border-radius: 3px;
+  cursor: pointer;
 }
 .libraries-item:hover {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
@@ -173,26 +170,14 @@ async function removeSelected() {
 
 .libraries-actions {
   display: flex;
-  flex-direction: row-reverse;
-  align-items: center;
   gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
-}
-
-.libraries-actions-spacer {
-  flex: 1;
+  padding-top: 8px;
 }
 
 .libraries-actions button {
-  height: 30px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  padding: 0 14px;
-  font-size: 12px;
-  border-radius: 4px;
 }
 
 .libraries-actions button svg {
@@ -207,23 +192,7 @@ async function removeSelected() {
   cursor: not-allowed;
 }
 
-.libraries-close-button,
-.libraries-add-button {
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-}
-.libraries-close-button:hover,
-.libraries-add-button:hover:not(:disabled) {
-  background: var(--control-bg-hover);
-}
-
 .libraries-remove-button {
-  border: 1px solid color-mix(in srgb, var(--status-danger) 40%, transparent);
-  background: color-mix(in srgb, var(--status-danger) 8%, transparent);
   color: var(--status-danger);
-}
-.libraries-remove-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
 }
 </style>
