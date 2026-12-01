@@ -117,11 +117,11 @@ counted when both exact forms occurred somewhere in the same linked verse pair.
 Direction below is the side on which the left-hand form occurred. Counts are
 verse-pair co-occurrences, not word-level alignments.
 
-The light prefix/suffix pass allowed one common prefix and one suffix (including
-Aramaic ד and endings such as ין, ים, ון, ות, הון, and יהון; minimum remaining
-stem length: three letters). It added no candidate with three or more new
-linked-verse matches. Do not treat this limited pass as a complete morphology
-model.
+The first light prefix/suffix check was only against the original 77 seed
+relationships. It allowed one common prefix and one suffix (including Aramaic
+ד and endings such as ין, ים, ון, ות, הון, and יהון; minimum remaining stem
+length: three letters). It added no seed relationship with three or more new
+linked-verse matches; this was not a search for new pairs.
 
 Exact matches in 10 or more linked verse pairs
 ----------------------------------------------
@@ -169,12 +169,83 @@ Mikra -> Onkelos | גוי = עם | 7
 Onkelos -> Mikra | עאן = צאן | 6
 Mikra -> Onkelos | אראה = אחזי | 5
 
-The other 37 unique candidate pairs had fewer than five exact co-occurrences
-in this Torah-Onkelos screen. That is not evidence that they are wrong: some
-may be rare, require stronger morphology/context, or occur in other Targumim.
+The other 37 of the 77 original unique seed pairs had fewer than five exact
+co-occurrences in this Torah-Onkelos screen. That is not evidence that they
+are wrong: some may be rare, require stronger morphology/context, or occur in
+other Targumim.
 In particular, גוי = עם co-occurs in only 7 verse pairs while עם appears in
 304 Onkelos verses, so this is a low-specificity signal needing close review.
 
 Before promoting a candidate, inspect its cited verses, check token-level
 alignment and competing senses, and retain separate support counts for exact
 surface matches and prefix/suffix-assisted matches.
+
+Expanded mined candidates (for human review)
+--------------------------------------------
+This second pass used the same 5,846 linked Torah-Onkelos verse pairs. It
+removed HTML, vocalization marks, and leading verse labels before tokenizing;
+final-letter forms were normalized for matching. A pair was shortlisted when
+both exact surface forms appeared together in at least 50 linked verses, each
+form's verse co-occurrence recall was at least 60%, and the mean nearest-token
+position gap was at most 0.035 of the verse length.
+
+These are additional candidates, not confirmed senses. The threshold reduces
+chance verse-level matches but cannot prove word-level translation; review the
+examples before promotion. Original surface forms are shown, including their
+prefixes and suffixes.
+
+Mikra -> Onkelos | לאמר = למימר | 297 | Gen 39:17, Gen 39:19
+Mikra -> Onkelos | הכהן = כהנא | 190 | Ex 29:30, Ex 31:10
+Mikra -> Onkelos | העם = עמא | 186 | Gen 41:55, Gen 47:21
+Mikra -> Onkelos | כאשר = כמא | 183 | Gen 40:22, Gen 41:13
+Mikra -> Onkelos | איש = גבר | 182 | Gen 39:2, Gen 40:5
+Mikra -> Onkelos | שנה = שנין | 130 | Gen 41:46, Gen 47:28
+Mikra -> Onkelos | מועד = זמנא | 129 | Ex 27:21, Ex 28:43
+Mikra -> Onkelos | עליו = עלוהי | 128 | Gen 44:21, Gen 50:1
+Mikra -> Onkelos | ביום = ביומא | 125 | Gen 3:5, Gen 40:20
+Mikra -> Onkelos | היום = יומא | 124 | Gen 3:8, Gen 40:7
+Mikra -> Onkelos | עשה = עבד | 96 | Gen 39:19, Gen 39:23
+Mikra -> Onkelos | צוה = פקיד | 95 | Gen 47:11, Gen 6:22
+Mikra -> Onkelos | וידבר = ומליל | 135 | Gen 41:17, Gen 41:9
+Mikra -> Onkelos | ויאמרו = ואמרו | 86 | Gen 40:8, Gen 42:10
+Mikra -> Onkelos | ויקרא = וקרא | 81 | Gen 3:20, Gen 3:9
+Mikra -> Onkelos | ויעש = ועבד | 81 | Gen 3:21, Gen 40:20
+Mikra -> Onkelos | אלהיכם = אלהכון | 82 | Gen 43:23, Ex 10:16
+Mikra -> Onkelos | ועשית = ותעבד | 68 | Gen 40:14, Gen 47:29
+Mikra -> Onkelos | פני = אפי | 75 | Gen 41:56, Gen 43:3
+Mikra -> Onkelos | המזבח = מדבחא | 71 | Gen 13:4, Gen 22:9
+Mikra -> Onkelos | אחיו = אחוהי | 68 | Gen 42:38, Gen 42:4
+Mikra -> Onkelos | מאד = לחדא | 67 | Gen 41:19, Gen 41:31
+Mikra -> Onkelos | למען = בדיל | 67 | Gen 50:20, Gen 12:13
+Mikra -> Onkelos | לעשות = למעבד | 63 | Gen 11:6, Gen 18:19
+Mikra -> Onkelos | אין = לית | 63 | Gen 39:23, Gen 40:8
+Mikra -> Onkelos | המשכן = משכנא | 63 | Ex 25:9, Ex 26:1
+Mikra -> Onkelos | זאת = דא | 62 | Gen 3:13, Gen 3:14
+Mikra -> Onkelos | הם = אנון | 61 | Gen 40:12, Gen 40:18
+Mikra -> Onkelos | לנו = לנא | 59 | Gen 39:17, Gen 41:12
+Mikra -> Onkelos | אביו = אבוהי | 59 | Gen 42:37, Gen 43:8
+Mikra -> Onkelos | הדבר = פתגמא | 58 | Gen 41:28, Gen 41:32
+Mikra -> Onkelos | העדה = כנשתא | 58 | Ex 16:22, Ex 38:25
+Mikra -> Onkelos | מלך = מלכא | 55 | Gen 40:1, Gen 41:46
+Mikra -> Onkelos | הקדש = קודשא | 54 | Ex 26:33, Ex 29:29
+Mikra -> Onkelos | בניו = בנוהי | 53 | Gen 46:15, Gen 46:7
+Mikra -> Onkelos | אחת = חדא | 53 | Gen 27:38, Gen 2:21
+Mikra -> Onkelos | ויחנו = ושרו | 52 | Ex 13:20, Ex 15:27
+Mikra -> Onkelos | השמים = שמיא | 51 | Gen 6:17, Gen 7:11
+
+Observed affixed/inflected surface variants
+-------------------------------------------
+These examples show how attached prefixes and suffixes change the surface
+form. Group them with their related seed or lemma where appropriate; do not
+count each inflected form as a separate base dictionary sense:
+- ית = את: ואת = וית (488 aligned verses); אתו = יתיה (191); אתם = יתהון
+  (170); אתכם = יתכון (96).
+- ארץ = ארעא: הארץ = ארעא (256); בארץ = בארעא (141); מארץ = מארעא (57).
+- עתה = כען: ועתה = וכען (54).
+- ארי = כי: וכי = וארי (50).
+- ותקח = ונסיבת: ויקח = ונסיב (52).
+- לכם = לכון (209); להם = להון (148); לנו = לנא (59).
+- אביו = אבוהי (59); אחיו = אחוהי (68); בניו = בנוהי (53).
+
+Keep the surface form, proposed stem, and evidence count separate. Do not
+silently strip a prefix or suffix when the resulting root is ambiguous.
