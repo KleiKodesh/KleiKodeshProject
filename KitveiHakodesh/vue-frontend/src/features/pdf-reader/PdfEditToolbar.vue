@@ -10,17 +10,21 @@ import {
   IconArrowRedo20Regular,
   IconDelete20Regular,
   IconDismiss20Regular,
+  IconCrop20Regular,
+  IconDrop20Regular,
+  IconEraser20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { IconReOrderDotsVertical20Regular } from '@iconify-prerendered/vue-fluent'
 import { nextTick, ref, watch, type Component } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useFloatingBar } from './useFloatingBar'
+import type { PdfRegionTools } from './usePdfRegionTools'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { AnnotationEditorType, HIGHLIGHT_COLORS, type PdfEditing } from './usePdfEditing'
 import { PDF_KEYS, withKey } from './usePdfReaderShortcuts'
 
 /** The floating, horizontal editing bar over the pages: the editors, the active editor's settings, undo / redo / delete. Dragged by its grip or background. */
-const props = defineProps<{ editing: PdfEditing }>()
+const props = defineProps<{ editing: PdfEditing; regions: PdfRegionTools }>()
 const emit = defineEmits<{ close: [] }>()
 const T = AnnotationEditorType
 const e = props.editing
@@ -42,7 +46,7 @@ const TOOLS: { mode: number; icon: Component; title: string; key: string }[] = [
   { mode: T.SIGNATURE, icon: IconSignature20Regular, title: 'pdfReader.edit.signature.tool', key: PDF_KEYS.editTool.signature },
 ]
 /** Whether a tool's button shows as on. */
-const isOn = (mode: number) => e.mode.value === mode
+const isOn = (mode: number) => e.mode.value === mode && !e.erasing.value && !e.regionTool.value
 // Picking a tool opens its panel; picking it again closes both (as PDF.js).
 const panelOpen = ref(false)
 function pickTool(mode: number) {
@@ -53,8 +57,19 @@ function pickTool(mode: number) {
   }
   // The signature panel (new / saved signatures) lists what is saved.
   if (mode === T.SIGNATURE) void e.managers.loadSignatures()
-  panelOpen.value = e.mode.value !== mode
+  panelOpen.value = !isOn(mode)
   e.setMode(mode)
+}
+// The eraser has no settings: it deletes what the pointer passes over.
+function pickEraser() {
+  panelOpen.value = false
+  e.toggleEraser()
+}
+// Crop and the blur overlay: drag a rectangle on a page (usePdfRegionTools).
+function pickRegionTool(kind: 'crop' | 'blur') {
+  // The blur brush opens its radius panel (like a tool's settings); closing the tool closes it.
+  panelOpen.value = kind === 'blur' && e.regionTool.value !== 'blur'
+  e.toggleRegionTool(kind)
 }
 
 // The panel always opens on screen: below the bar, or above when there is no room below;
@@ -79,7 +94,7 @@ async function placePanel() {
   const left = Math.min(Math.max(0, rtl ? b.right - w : b.left), vw - w)
   panelStyle.value = { top: `${Math.max(0, top)}px`, left: `${left}px` }
 }
-watch([panelOpen, () => e.mode.value, pos], () => {
+watch([panelOpen, () => e.mode.value, () => e.regionTool.value, pos], () => {
   panelStyle.value = { visibility: 'hidden' }
   if (panelOpen.value) void placePanel()
 }, { deep: true })
@@ -112,7 +127,8 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
         :title="withKey($t(tool.title), tool.key)"
         @click="pickTool(tool.mode)"
       >
-        <component :is="tool.icon" />
+        <IconDismiss20Regular v-if="isOn(tool.mode)" />
+        <component :is="tool.icon" v-else />
       </button>
       <div v-if="isOn(tool.mode) && panelOpen" :ref="(el) => (panel = el as HTMLElement | null)" class="params-panel" :style="panelStyle" @pointerdown.stop>
         <template v-if="tool.mode === T.FREETEXT">
@@ -179,6 +195,36 @@ const str = (ev: Event) => (ev.target as HTMLInputElement).value
         </template>
       </div>
     </span>
+    <button :class="{ active: e.erasing.value }" :aria-pressed="e.erasing.value" :title="$t('pdfReader.edit.eraser')" @click="pickEraser">
+      <IconDismiss20Regular v-if="e.erasing.value" />
+      <IconEraser20Regular v-else />
+    </button>
+    <span class="tool">
+      <button :class="{ active: e.regionTool.value === 'blur' }" :aria-pressed="e.regionTool.value === 'blur'" :aria-expanded="e.regionTool.value === 'blur' && panelOpen" :title="$t('pdfReader.edit.blurOverlay')" @click="pickRegionTool('blur')">
+        <IconDismiss20Regular v-if="e.regionTool.value === 'blur'" />
+        <IconDrop20Regular v-else />
+      </button>
+      <!-- The brush's radius: the whole painted stroke is one blur item. -->
+      <div v-if="e.regionTool.value === 'blur' && panelOpen" :ref="(el) => (panel = el as HTMLElement | null)" class="params-panel" :style="panelStyle" @pointerdown.stop>
+        <div class="param-row">
+          <span class="param-label">{{ $t('pdfReader.edit.blurRadius') }}</span>
+          <input type="range" min="4" max="80" step="1" :value="e.params.blurRadius" @input="e.setBlurRadius(num($event))" />
+        </div>
+        <div class="param-row">
+          <span class="param-label">{{ $t('pdfReader.edit.blurStrength') }}</span>
+          <input type="range" min="1" max="24" step="1" :value="e.params.blurStrength" @input="e.setBlurStrength(num($event))" />
+        </div>
+      </div>
+    </span>
+    <button :class="{ active: e.regionTool.value === 'crop' }" :aria-pressed="e.regionTool.value === 'crop'" :title="$t('pdfReader.edit.crop')" @click="pickRegionTool('crop')">
+      <IconDismiss20Regular v-if="e.regionTool.value === 'crop'" />
+      <IconCrop20Regular v-else />
+    </button>
+    <!-- A dragged crop waits for the answer: this page or every page (the crop button, an X now, drops it). -->
+    <template v-if="regions.pending.value">
+      <button class="text-btn" :title="$t('pdfReader.edit.cropThisPage')" @click="regions.applyCrop(false)">{{ $t('pdfReader.edit.cropThisPageShort') }}</button>
+      <button class="text-btn" :title="$t('pdfReader.edit.cropAllPages')" @click="regions.applyCrop(true)">{{ $t('pdfReader.edit.cropAllPagesShort') }}</button>
+    </template>
 
     <span class="sep" />
 
@@ -246,6 +292,11 @@ button {
 button svg {
   width: 14px;
   height: 14px;
+}
+button.text-btn {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 button.active {
   color: var(--accent-color);

@@ -1,4 +1,5 @@
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
+import { zipStore } from './zipStore'
 
 /**
  * Where the organizer's output goes: files the user picks (Save As dialog, a folder) - never
@@ -29,6 +30,35 @@ export async function saveBlobAs(hostWindow: HostWindow, blob: Blob, suggestedNa
   let handle: FileSystemFileHandle
   try {
     handle = await picker.call(hostWindow, { suggestedName, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] })
+  } catch {
+    return false // cancelled
+  }
+  const writable = await handle.createWritable()
+  await writable.write(blob)
+  await writable.close()
+  return true
+}
+
+/**
+ * Save As dialog for exported page images: one picture is saved as it is, several as one zip
+ * (`files` in page order). False when cancelled.
+ */
+export async function saveImagesAs(hostWindow: HostWindow, files: { name: string; blob: Blob }[], zipName: string): Promise<boolean> {
+  if (files.length === 1) return saveFileAs(hostWindow, files[0]!.blob, files[0]!.name)
+  const entries = await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.blob.arrayBuffer()) })))
+  return saveFileAs(hostWindow, zipStore(entries), zipName)
+}
+
+async function saveFileAs(hostWindow: HostWindow, blob: Blob, suggestedName: string): Promise<boolean> {
+  const picker = (hostWindow as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker
+  if (!picker) {
+    download(hostWindow, blob, suggestedName)
+    return true
+  }
+  const ext = suggestedName.slice(suggestedName.lastIndexOf('.'))
+  let handle: FileSystemFileHandle
+  try {
+    handle = await picker.call(hostWindow, { suggestedName, types: [{ description: ext.slice(1).toUpperCase(), accept: { [blob.type || 'application/octet-stream']: [ext] } }] })
   } catch {
     return false // cancelled
   }

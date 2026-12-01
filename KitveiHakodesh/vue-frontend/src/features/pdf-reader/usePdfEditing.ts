@@ -34,10 +34,24 @@ export function usePdfEditing(pdf: PdfScroller) {
     highlightColor: HIGHLIGHT_COLORS.yellow,
     highlightThickness: 12,
     highlightShowAll: true,
+    /** The blur overlay brush: radius in px of the page as shown. */
+    blurRadius: 14,
+    /** How much the overlay blurs, in points of the page (a letter is ~10). */
+    blurStrength: 6,
   })
 
+  /** The eraser is on: PDF.js sits in its highlight mode (every saved mark is an editor then), the app erases on press. */
+  const erasing = ref(false)
+  /**
+   * The page-region tools of the bar: 'crop' (drag the area to keep) and 'blur' (drag an area to
+   * cover with a blurred picture: PDF.js's picture editor is on for it, so the cover is a picture
+   * annotation like any added image). usePdfRegionTools does the work.
+   */
+  const regionTool = ref<'crop' | 'blur' | null>(null)
   pdf.eventBus.on('annotationeditormodechanged', (e: { mode: number }) => {
     mode.value = e.mode
+    if (e.mode !== AnnotationEditorType.HIGHLIGHT) erasing.value = false
+    if (regionTool.value === 'blur' && e.mode !== AnnotationEditorType.STAMP) regionTool.value = null
   })
   // PDF.js asks its viewer app to switch editor (e.g. "add note" / highlight on a selection made
   // in reading mode: the highlight is created only once the mode has changed). We are that app.
@@ -64,7 +78,37 @@ export function usePdfEditing(pdf: PdfScroller) {
   function setMode(m: number) {
     const v = pdf.viewer.value
     if (!v) return
-    v.annotationEditorMode = { mode: mode.value === m ? AnnotationEditorType.NONE : m }
+    // Leaving the eraser for a tool (the highlight tool is the same PDF.js mode: not "again").
+    const wasErasing = erasing.value
+    erasing.value = false
+    regionTool.value = null
+    v.annotationEditorMode = { mode: mode.value === m && !wasErasing ? AnnotationEditorType.NONE : m }
+  }
+  /** The eraser on / off. */
+  function toggleEraser() {
+    const v = pdf.viewer.value
+    if (!v) return
+    if (erasing.value) {
+      erasing.value = false
+      v.annotationEditorMode = { mode: AnnotationEditorType.NONE }
+      return
+    }
+    regionTool.value = null
+    erasing.value = true
+    v.annotationEditorMode = { mode: AnnotationEditorType.HIGHLIGHT }
+  }
+  /** A region tool on / off (the same one again turns it off). */
+  function toggleRegionTool(kind: 'crop' | 'blur') {
+    const v = pdf.viewer.value
+    if (!v) return
+    erasing.value = false
+    if (regionTool.value === kind) {
+      regionTool.value = null
+      v.annotationEditorMode = { mode: AnnotationEditorType.NONE }
+      return
+    }
+    regionTool.value = kind
+    v.annotationEditorMode = { mode: kind === 'blur' ? AnnotationEditorType.STAMP : AnnotationEditorType.NONE }
   }
   const stopEditing = () => pdf.viewer.value && (pdf.viewer.value.annotationEditorMode = { mode: AnnotationEditorType.NONE })
 
@@ -80,6 +124,8 @@ export function usePdfEditing(pdf: PdfScroller) {
   const setHighlightColor = (c: string) => setParam(P.HIGHLIGHT_COLOR, (params.highlightColor = c))
   const setHighlightThickness = (t: number) => setParam(P.HIGHLIGHT_THICKNESS, (params.highlightThickness = t))
 
+  const setBlurRadius = (r: number) => (params.blurRadius = r)
+  const setBlurStrength = (s: number) => (params.blurStrength = s)
   const setHighlightShowAll = (v: boolean) => setParam(P.HIGHLIGHT_SHOW_ALL, (params.highlightShowAll = v))
   /** Image editor: open the picture picker and place it (PDF.js's "Add image" button). */
   const addImage = () => {
@@ -101,8 +147,8 @@ export function usePdfEditing(pdf: PdfScroller) {
   const action = (name: 'undo' | 'redo' | 'delete' | 'selectAll') => pdf.eventBus.dispatch('editingaction', { source: null, name })
 
   return {
-    mode, states, params, setMode, stopEditing, newSignature, managers: pdf.editManagers,
-    setFreeTextColor, setFreeTextSize, setInkColor, setInkThickness, setInkOpacity, setHighlightColor, setHighlightThickness, setHighlightShowAll, addImage,
+    mode, states, params, setMode, stopEditing, erasing, toggleEraser, regionTool, toggleRegionTool, newSignature, managers: pdf.editManagers,
+    setFreeTextColor, setFreeTextSize, setInkColor, setInkThickness, setInkOpacity, setHighlightColor, setHighlightThickness, setHighlightShowAll, setBlurRadius, setBlurStrength, addImage,
     undo: () => action('undo'), redo: () => action('redo'), deleteSelected: () => action('delete'), selectAll: () => action('selectAll'),
   }
 }

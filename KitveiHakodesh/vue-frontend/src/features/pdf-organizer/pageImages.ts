@@ -31,6 +31,7 @@ export async function pageImage(
     const ctx = canvas.getContext('2d', { alpha: false })!
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
+    if (page.image) ctx.drawImage(page.image, 0, 0, canvas.width, canvas.height)
   }
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, `image/${format}`, 0.92))
   canvas.width = canvas.height = 0

@@ -5,7 +5,8 @@ import { showToast } from '@/composables/useToast'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { savePdfAs } from '@/webview-host/bridge'
 import { PRIMARY_SOURCE, assemblePdf, openPdfSource, type OrganizerPage, type OrganizerSource } from '@/features/pdf-organizer/pdfPageAssembly'
-import { baseName, pdfBlob, saveBlobAs } from '@/features/pdf-organizer/organizerFiles'
+import { baseName, pdfBlob, saveBlobAs, saveImagesAs } from '@/features/pdf-organizer/organizerFiles'
+import { pageImage } from '@/features/pdf-organizer/pageImages'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfSave } from './usePdfSave'
 
@@ -256,7 +257,79 @@ export function usePdfPageEdits(
     else if (result.kind === 'saved') showToast(t('pdfReader.saveDoc.saved'))
   }
 
+  /** Turn the selected pages a quarter turn (on top of their own rotation); Save writes it. */
+  async function rotatePages(delta: 90 | -90) {
+    if (!size.value) return
+    const doc = currentDocument()
+    const turned = new Set(selected.value)
+    const list = Array.from({ length: pageCount.value }, (_, i): OrganizerPage => ({
+      key: i, source: PRIMARY_SOURCE, pageIndex: i, rotation: turned.has(i + 1) ? (delta + 360) % 360 : 0,
+    }))
+    const keep = pdf.viewState()
+    const after = await build(doc, list)
+    await saving.showEditedPages(after, true, keep)
+  }
+
+  /** Crop pages: `boxes` = the visible area per page (0-based index, PDF user space); other pages stay as they are. */
+  async function cropPages(boxes: Map<number, [number, number, number, number]>) {
+    if (!boxes.size) return
+    const doc = currentDocument()
+    const list = Array.from({ length: pageCount.value }, (_, i): OrganizerPage => ({
+      key: i, source: PRIMARY_SOURCE, pageIndex: i, rotation: 0, crop: boxes.get(i),
+    }))
+    const keep = pdf.viewState()
+    await saving.showEditedPages(await build(doc, list), true, keep)
+  }
+
+  /** Picture files as new pages, after the last selected page (at the end when none is selected). */
+  async function addImagePages(files: File[]) {
+    if (!files.length) return
+    const doc = currentDocument()
+    const own = Array.from({ length: pageCount.value }, (_, i) => i)
+    const at = size.value ? sortedSelection().at(-1)! : own.length
+    const MAX_SIDE = 2400
+    const pictures: OrganizerPage[] = []
+    for (const [key, file] of files.entries()) {
+      const full = await createImageBitmap(file)
+      const k = Math.min(1, MAX_SIDE / Math.max(full.width, full.height))
+      const image = k < 1
+        ? await createImageBitmap(full, { resizeWidth: Math.round(full.width * k), resizeHeight: Math.round(full.height * k), resizeQuality: 'high' })
+        : full
+      if (image !== full) full.close()
+      pictures.push({ key, source: PRIMARY_SOURCE, pageIndex: -1, rotation: 0, image })
+    }
+    const keep = pdf.viewState()
+    try {
+      const after = await build(doc, [...pagesOf(own.slice(0, at)), ...pictures, ...pagesOf(own.slice(at))])
+      await saving.showEditedPages(after, true, { ...keep, pageNumber: at + 1, top: undefined, left: undefined })
+    } finally {
+      // The pictures are in the new document now: free their pixels.
+      for (const p of pictures) p.image?.close()
+    }
+    showToast(t('pdfReader.pageManage.imagesAdded', { count: files.length }))
+  }
+
+  /** "Export selected as images": the selected pages as PNG files in one zip the reader names. */
+  async function exportSelectedImages() {
+    if (!size.value) return
+    const doc = currentDocument()
+    const numbers = sortedSelection()
+    const sources = primaryOnly(doc)
+    const base = baseName(file.fileName())
+    const digits = String(pageCount.value).length
+    const files: { name: string; blob: Blob }[] = []
+    for (const n of numbers) {
+      const blob = await pageImage(hostWindow, { key: n, source: PRIMARY_SOURCE, pageIndex: n - 1, rotation: 0 }, sources, 150, 'png')
+      files.push({ name: `${base} - ${String(n).padStart(digits, '0')}.png`, blob })
+    }
+    clearSelection()
+    if (await saveImagesAs(hostWindow, files, `${base} - ${t('pdfReader.pageManage.imagesSuffix')}.zip`)) {
+      showToast(t('pdfReader.saveDoc.saved'))
+    }
+  }
+
   return {
+    addImagePages, exportImagesZip: () => run(exportSelectedImages),
     selected, size, pageCount, allSelected, someSelected, canDelete, pasteMode, undoBar, busy,
     selectPage, toggleSelectAll, dismissUndo,
     copy: () => run(async () => { await copyPages() }),
@@ -265,6 +338,9 @@ export function usePdfPageEdits(
     paste: (index: number) => run(() => pastePages(index)),
     undo: () => run(undo),
     exportSelected: () => run(exportSelected),
+    addImages: (files: File[]) => run(() => addImagePages(files)),
+    rotate: (delta: 90 | -90) => run(() => rotatePages(delta)),
+    crop: (boxes: Map<number, [number, number, number, number]>) => run(() => cropPages(boxes)),
   }
 }
 

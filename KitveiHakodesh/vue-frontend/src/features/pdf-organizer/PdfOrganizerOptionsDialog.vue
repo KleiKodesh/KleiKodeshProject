@@ -72,7 +72,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           <p class="opt-hint">{{ $t('pdfOrganizer.split.hint') }}</p>
         </template>
         <div class="opt-actions">
-          <button class="opt-ok" @click="confirm">{{ $t('pdfOrganizer.chooseFolder') }}</button>
+          <button class="opt-ok" @click="confirm">{{ kind === 'images' ? $t('pdfOrganizer.images.save') : $t('pdfOrganizer.chooseFolder') }}</button>
           <button @click="emit('cancel')">{{ $t('components.cancel') }}</button>
         </div>
   </DialogShell>

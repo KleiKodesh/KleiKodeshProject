@@ -110,16 +110,33 @@ export async function objectStreamObjects(bytes: Uint8Array, text: string): Prom
  * Returns `bytes` with the pages at the given 0-based indexes turned by the given extra
  * degrees (clockwise) on top of their own rotation.
  */
-export async function setPageRotations(bytes: Uint8Array, turns: Map<number, number>): Promise<Uint8Array> {
+/** A visible area of a page in PDF user space: [x0, y0, x1, y1]. */
+export type PageBox = [number, number, number, number]
+
+/**
+ * `boxes`: pages (0-based) whose /CropBox is set - a box, or a function given the page's current
+ * view ([x0, y0, x1, y1]) that returns the box (picture pages, cropped to the picture).
+ */
+export async function setPageRotations(
+  bytes: Uint8Array,
+  turns: Map<number, number>,
+  boxes: Map<number, PageBox | ((view: PageBox) => PageBox)> = new Map(),
+): Promise<Uint8Array> {
   // Page objects and their current (inherited) rotation, from PDF.js.
   const doc = await getDocument({ data: bytes.slice() }).promise
-  const targets: { num: number; gen: number; rotate: number }[] = []
+  const targets: { num: number; gen: number; rotate: number; box?: PageBox }[] = []
   try {
-    for (const [index, turn] of turns) {
+    for (const index of new Set([...turns.keys(), ...boxes.keys()])) {
       const page = await doc.getPage(index + 1)
       const ref = page.ref
       if (!ref) throw new Error(`page ${index + 1} has no object`)
-      targets.push({ num: ref.num, gen: ref.gen, rotate: (((page.rotate + turn) % 360) + 360) % 360 })
+      const box = boxes.get(index)
+      targets.push({
+        num: ref.num,
+        gen: ref.gen,
+        rotate: (((page.rotate + (turns.get(index) ?? 0)) % 360) + 360) % 360,
+        box: typeof box === 'function' ? box(page.view as PageBox) : box,
+      })
     }
   } finally {
     void doc.loadingTask.destroy()
@@ -138,7 +155,10 @@ export async function setPageRotations(bytes: Uint8Array, turns: Map<number, num
       dict = obj ? dictAt(obj, 0) : null
     }
     if (!dict || !/\/Type\s*\/Page\b/.test(dict)) throw new Error(`page object ${t.num} not found`)
-    const body = `<</Rotate ${t.rotate}` + dict.slice(2).replace(/\/Rotate\s+-?\d+(?:\.\d+)?/g, '')
+    const crop = t.box ? ` /CropBox [${t.box.map((v) => v.toFixed(3)).join(' ')}]` : ''
+    let rest = dict.slice(2).replace(/\/Rotate\s+-?\d+(?:\.\d+)?/g, '')
+    if (t.box) rest = rest.replace(/\/CropBox\s*(?:\[[^\]]*\]|\d+\s+\d+\s+R)/g, '')
+    const body = `<</Rotate ${t.rotate}${crop}` + rest
     parts.push({ num: t.num, gen: t.gen, body })
   }
 

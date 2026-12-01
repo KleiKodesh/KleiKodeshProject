@@ -3,7 +3,7 @@ import { getDocument, type PDFDocumentProxy, type PDFWorker } from 'pdfjs-dist'
 import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { RANGE_CHUNK_BYTES, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
 import { sharedPdfWorkerInUse } from '@/features/pdf-reader/usePdfScroller'
-import { setPageRotations } from './pdfRotationUpdate'
+import { setPageRotations, type PageBox } from './pdfRotationUpdate'
 
 /**
  * Builds a new PDF from an ordered list of pages, with PDF.js's own page editor
@@ -39,6 +39,10 @@ export interface OrganizerPage {
   rotation: number
   /** Blank page size in PDF points (the size of the page it was inserted next to). */
   blankSize?: { width: number; height: number }
+  /** A picture page (pageIndex -1): the image fills the page instead of white. */
+  image?: ImageBitmap
+  /** Cropped page: the visible area in PDF user space [x0, y0, x1, y1] (a real page only). */
+  crop?: [number, number, number, number]
 }
 
 type PageInfo = Parameters<PDFDocumentProxy['extractPages']>[0][number]
@@ -54,6 +58,24 @@ async function blankImage(size: { width: number; height: number }): Promise<Imag
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, w, h)
   return createImageBitmap(canvas)
+}
+
+/**
+ * Where PDF.js's page editor draws a picture on its page (#makeImagePage): fitted inside a margin
+ * of 10% of the page width, centred. The page is cropped to that rectangle, so a picture page is
+ * as big as its picture and has no white frame.
+ */
+function pictureBox(view: PageBox, imgW: number, imgH: number): PageBox {
+  const [x0, y0, x1, y1] = view
+  const pageW = x1 - x0
+  const pageH = y1 - y0
+  const margin = pageW * 0.1
+  const scale = Math.min(Math.max(1, pageW - 2 * margin) / imgW, Math.max(1, pageH - 2 * margin) / imgH)
+  const drawW = imgW * scale
+  const drawH = imgH * scale
+  const left = x0 + (pageW - drawW) / 2
+  const bottom = y0 + (pageH - drawH) / 2
+  return [left, bottom, left + drawW, bottom + drawH]
 }
 
 /**
@@ -102,13 +124,18 @@ export async function assemblePdf(
   if (!pages.length) throw new Error('no pages')
   const { infos, blanks } = pageInfosFor(pages, sources)
   for (const { pos, page } of blanks) {
-    infos.push({ image: await blankImage(page.blankSize ?? { width: 612, height: 792 }), pageIndices: [pos] })
+    infos.push({ image: page.image ? await createImageBitmap(page.image) : await blankImage(page.blankSize ?? { width: 612, height: 792 }), pageIndices: [pos] })
   }
   const bytes = await primary.extractPages(infos, undefined, options.outline ? { outline: options.outline } : {})
   if (!bytes) throw new Error('page editor returned nothing')
   const turns = new Map<number, number>()
-  pages.forEach((p, i) => { if (p.rotation % 360) turns.set(i, p.rotation) })
-  return turns.size ? setPageRotations(bytes, turns) : bytes
+  const boxes = new Map<number, PageBox | ((view: PageBox) => PageBox)>()
+  pages.forEach((p, i) => {
+    if (p.rotation % 360) turns.set(i, p.rotation)
+    if (p.image) boxes.set(i, (view) => pictureBox(view, p.image!.width, p.image!.height))
+    else if (p.crop && p.pageIndex >= 0) boxes.set(i, p.crop)
+  })
+  return turns.size || boxes.size ? setPageRotations(bytes, turns, boxes) : bytes
 }
 
 /**

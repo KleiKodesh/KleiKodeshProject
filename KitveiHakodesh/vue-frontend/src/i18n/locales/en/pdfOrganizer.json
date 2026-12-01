@@ -12,7 +12,9 @@
   "duplicate": "Duplicate (Ctrl+D)",
   "delete": "Delete (Del)",
   "insertBlank": "Insert a blank page after the selection",
-  "insertFile": "Insert pages from another PDF after the selection",
+  "swapPairs": "Swap odd and even pages (1 with 2, 3 with 4...)",
+  "insertImage":"Add image as page after the selection",
+  "insertFile":"Insert pages from another PDF after the selection",
   "extract": "Save the selected pages as a new PDF",
   "extractSuffix": "selected pages",
   "thumbSize": "Thumbnail size",
@@ -42,7 +44,8 @@
   "images": {
     "title": "Export pages as images",
     "format": "Format",
-    "resolution": "Resolution"
+    "resolution": "Resolution",
+    "save": "Save"
   },
   "split": {
     "title": "Split into files",

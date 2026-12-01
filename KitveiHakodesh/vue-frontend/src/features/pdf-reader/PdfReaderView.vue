@@ -19,6 +19,8 @@ import AlertDialog from '@/components/AlertDialog.vue'
 import PdfOrganizerWindow from '@/features/pdf-organizer/PdfOrganizerWindow.vue'
 import PdfEditToolbar from './PdfEditToolbar.vue'
 import { usePdfHighlightDelete } from './usePdfHighlightDelete'
+import { usePdfEraser } from './usePdfEraser'
+import { usePdfRegionTools } from './usePdfRegionTools'
 import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
@@ -161,6 +163,8 @@ useEventListener(quickHighlightWindow, 'keydown', (e: KeyboardEvent) => {
 // (usePdfHighlightDelete): no bar, no quick mode for that.
 let silentEditMode = false
 const highlightDelete = usePdfHighlightDelete(pdf, (on) => { silentEditMode = on })
+// The editing bar's eraser: deletes the marks under the pointer, saved ones too.
+usePdfEraser(pdf, editing, highlightDelete)
 function deleteHighlightsAt(rects: DOMRect[]): (() => void) | null {
   const targets = highlightDelete.find(rects)
   return highlightDelete.isEmpty(targets) ? null : () => void highlightDelete.remove(targets)
@@ -458,6 +462,9 @@ const pageEdits = usePdfPageEdits(pdf, saving, {
   filePath: () => props.filePath ?? null,
   url: () => props.url ?? null,
 })
+
+// The editing bar's crop and blur-overlay tools (drag a rectangle on a page).
+const regionTools = usePdfRegionTools(pdf, editing, pageEdits)
 
 // The title bar's section path (tab.tocPath) and its outline dropdowns, from this view's outline.
 const OUTLINE_SEPARATOR = ' · '
@@ -894,7 +901,7 @@ function showSideMode(mode: PdfSideMode) {
     </ReaderSideBar>
     <div v-if="tocVisible && !sidePanelIsOverlay" class="sash sash-v" @pointerdown="onSidePanelDividerPointerDown" />
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
-      <PdfEditToolbar v-if="editBarVisible" :editing="editing" @close="toggleEditBar" />
+      <PdfEditToolbar v-if="editBarVisible" :editing="editing" :regions="regionTools" @close="toggleEditBar" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
       <PdfNotesOverlay :notes="notes" :area="root" />
       <ReadingSearchBar

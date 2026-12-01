@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowReactive, watch } from 'vue'
 import {
+  IconArrowRotateClockwise16Regular,
+  IconArrowRotateCounterclockwise20Regular,
   IconChevronDown12Regular,
   IconClipboardPaste16Regular,
   IconCopy16Regular,
@@ -8,6 +10,8 @@ import {
   IconDelete16Regular,
   IconDismiss16Regular,
   IconDocumentArrowRight16Regular,
+  IconDocumentAdd16Regular,
+  IconImage16Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -117,9 +121,20 @@ const manageItems = computed<ContextMenuItem[]>(() => {
     { label: t('pdfReader.pageManage.copy'), icon: IconCopy16Regular, shortcut: 'Ctrl+C', disabled: none, action: () => void e.copy() },
     { label: t('pdfReader.pageManage.cut'), icon: IconCut16Regular, shortcut: 'Ctrl+X', disabled: !e.canDelete.value, action: () => void e.cut() },
     { label: t('pdfReader.pageManage.delete'), icon: IconDelete16Regular, shortcut: 'Delete', disabled: !e.canDelete.value, action: () => void e.remove() },
+    { label: t('pdfReader.pageManage.rotateRight'), icon: IconArrowRotateClockwise16Regular, disabled: none, action: () => void e.rotate(90) },
+    { label: t('pdfReader.pageManage.rotateLeft'), icon: IconArrowRotateCounterclockwise20Regular, disabled: none, action: () => void e.rotate(-90) },
     { label: t('pdfReader.pageManage.exportSelected'), icon: IconDocumentArrowRight16Regular, disabled: none, action: () => void e.exportSelected() },
+    { label: t('pdfReader.pageManage.exportImages'), icon: IconImage16Regular, disabled: none, action: () => void e.exportImagesZip() },
+    { label: t('pdfReader.pageManage.addImage'), icon: IconDocumentAdd16Regular, action: () => imageInput.value?.click() },
   ]
 })
+const imageInput = ref<HTMLInputElement | null>(null)
+function onImagesPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = [...(input.files ?? [])]
+  input.value = ''
+  if (files.length) void props.edits?.addImages(files)
+}
 function openManage(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   void manageMenu.value?.showAtPosition(rect.left, rect.bottom)
@@ -132,6 +147,7 @@ function onOpened() {
 
 <template>
   <div class="thumbs-panel">
+  <input v-if="edits" ref="imageInput" type="file" accept="image/*" multiple hidden @change="onImagesPicked" />
   <div v-if="edits" class="thumbs-status">
     <template v-if="edits.undoBar.value">
       <span class="status-label">{{ undoLabel }}</span>

@@ -161,3 +161,16 @@
   cursor: var(--note-tool-cursor, crosshair) !important;
   user-select: none;
 }
+
+/* The editing bar's eraser is on: the pointer says so over everything in the pages. */
+.kk-eraser,
+.kk-eraser *,
+.kk-region,
+.kk-region * {
+  cursor: crosshair !important;
+}
+/* The blur brush: its own ring is drawn at the pointer (usePdfRegionTools), so no system cursor. */
+.kk-region-blur,
+.kk-region-blur * {
+  cursor: none !important;
+}

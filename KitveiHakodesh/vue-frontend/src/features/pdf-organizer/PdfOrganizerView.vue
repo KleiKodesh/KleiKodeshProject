@@ -23,7 +23,9 @@ import {
   IconDelete20Regular,
   IconDocumentAdd20Regular,
   IconDocumentArrowRight20Regular,
+  IconArrowSort20Regular,
   IconImage20Regular,
+  IconImageAdd20Regular,
   IconSplitVertical20Regular,
   IconSaveCopy20Regular,
   IconSave20Regular,
@@ -36,7 +38,7 @@ import { t } from '@/i18n'
 import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
 import { usePdfOrganizer } from './usePdfOrganizer'
 import { PRIMARY_SOURCE, openPdfSource, type OrganizerPage } from './pdfPageAssembly'
-import { baseName, pdfBlob, pickOutputFolder, saveBlobAs } from './organizerFiles'
+import { baseName, pdfBlob, pickOutputFolder, saveBlobAs, saveImagesAs } from './organizerFiles'
 import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
@@ -225,18 +227,19 @@ const dialog = ref<'images' | 'split' | null>(null)
 async function exportImages(o: ImagesOptions) {
   dialog.value = null
   const list = o.selectedOnly && hasSelection.value ? organizer.selectedPages.value : pages.value
-  const write = await pickOutputFolder(hostWindow)
-  if (!write) return
   await run(t('pdfOrganizer.exporting'), async () => {
     try {
       const base = baseName(props.fileName)
       const width = String(pages.value.length).length
+      const files: { name: string; blob: Blob }[] = []
       for (const page of list) {
         const n = pages.value.indexOf(page) + 1
         busy.value = t('pdfOrganizer.exportingPage', { page: n })
         const blob = await pageImage(hostWindow, page, organizer.sources.value, o.dpi, o.format)
-        await write(`${base} - ${String(n).padStart(width, '0')}.${o.format === 'png' ? 'png' : 'jpg'}`, blob)
+        files.push({ name: `${base} - ${String(n).padStart(width, '0')}.${o.format === 'png' ? 'png' : 'jpg'}`, blob })
       }
+      // One picture is saved as it is; several as one zip.
+      if (!(await saveImagesAs(hostWindow, files, `${base} - ${t('pdfReader.pageManage.imagesSuffix')}.zip`))) return
       showToast(t('pdfOrganizer.exported', { count: list.length }))
     } catch (err) {
       fail(err, 'pdfOrganizer.exportFailed')
@@ -286,6 +289,22 @@ async function insertFromFile() {
       // Read by random access in the viewer's worker: only the pages shown or copied are read.
       const doc = await openPdfSource({ url: served.url }, props.document)
       organizer.insertDocument(doc, baseName(picked.fileName))
+    } catch (err) {
+      fail(err, 'pdfOrganizer.insertFailed')
+    }
+  })
+}
+
+// -- Insert pictures as pages (the browser's file picker, images only).
+const imageInput = ref<HTMLInputElement | null>(null)
+async function onImagesPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = [...(input.files ?? [])]
+  input.value = ''
+  if (!files.length) return
+  await run(t('pdfOrganizer.loading'), async () => {
+    try {
+      await organizer.insertImages(files)
     } catch (err) {
       fail(err, 'pdfOrganizer.insertFailed')
     }
@@ -343,9 +362,12 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
       <button :disabled="!hasSelection" :title="$t('pdfOrganizer.rotateRight')" @click="organizer.rotateSelected(90)"><IconArrowRotateClockwise20Regular /></button>
       <button :disabled="!hasSelection" :title="$t('pdfOrganizer.duplicate')" @click="organizer.duplicateSelected()"><IconCopy20Regular /></button>
       <button :disabled="!hasSelection || selected.size >= pages.length" :title="$t('pdfOrganizer.delete')" @click="organizer.deleteSelected()"><IconDelete20Regular /></button>
+      <button :disabled="pages.length < 2" :title="$t('pdfOrganizer.swapPairs')" @click="organizer.swapPairs()"><IconArrowSort20Regular /></button>
       <span class="sep" />
       <button :title="$t('pdfOrganizer.insertBlank')" @click="organizer.insertBlank()"><IconBlankPage /></button>
       <button :title="$t('pdfOrganizer.insertFile')" @click="insertFromFile"><IconDocumentAdd20Regular /></button>
+      <button :title="$t('pdfOrganizer.insertImage')" @click="imageInput?.click()"><IconImageAdd20Regular /></button>
+      <input ref="imageInput" type="file" accept="image/*" multiple hidden @change="onImagesPicked" />
       <span class="sep" />
       <button :disabled="!hasSelection" :title="$t('pdfOrganizer.extract')" @click="extractSelected"><IconDocumentArrowRight20Regular /></button>
       <button :title="$t('pdfOrganizer.images.title')" @click="dialog = 'images'"><IconImage20Regular /></button>
@@ -423,6 +445,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
                 :rotation="page.rotation"
                 :width="thumbWidth"
                 :blank-ratio="blankRatio(page)"
+                :image="page.image"
               />
               <div class="card-label">
                 <span class="card-pos">{{ i + 1 }}</span>

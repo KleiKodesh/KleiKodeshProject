@@ -31,7 +31,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
   let savedSignature = ''
 
   const signature = (list: OrganizerPage[]) =>
-    list.map((p) => `${p.source}:${p.pageIndex}:${p.rotation}`).join(',')
+    list.map((p) => `${p.source}:${p.pageIndex}:${p.rotation}:${p.crop?.join('_') ?? ''}:${p.image ? p.key : ''}`).join(',')
   const dirty = computed(() => signature(pages.value) !== savedSignature)
 
   /** Start over from the document as it is (on open, and after it was saved and reloaded). */
@@ -139,6 +139,13 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     if (signature(next) === signature(pages.value) && next.every((p, i) => p.key === pages.value[i]!.key)) return
     change(next)
   }
+  /** Swaps every two pages: 1 with 2, 3 with 4... (odd and even pages trade places; a last odd page stays). */
+  function swapPairs() {
+    if (pages.value.length < 2) return
+    const next = [...pages.value]
+    for (let i = 0; i + 1 < next.length; i += 2) [next[i], next[i + 1]] = [next[i + 1]!, next[i]!]
+    change(next)
+  }
   async function insertBlank() {
     const at = insertionIndex()
     const neighbour = pages.value[at - 1] ?? pages.value[at]
@@ -153,6 +160,24 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     change([...pages.value.slice(0, at), page, ...pages.value.slice(at)])
     selected.value = new Set([page.key])
     anchorKey = page.key
+  }
+  /** Picture files as new pages after the selection (or at the end), one page per picture. */
+  async function insertImages(files: File[]) {
+    const MAX_SIDE = 2400
+    const added: OrganizerPage[] = []
+    for (const file of files) {
+      const full = await createImageBitmap(file)
+      const k = Math.min(1, MAX_SIDE / Math.max(full.width, full.height))
+      const image = k < 1
+        ? await createImageBitmap(full, { resizeWidth: Math.round(full.width * k), resizeHeight: Math.round(full.height * k), resizeQuality: 'high' })
+        : full
+      if (image !== full) full.close()
+      added.push({ key: nextKey++, source: PRIMARY_SOURCE, pageIndex: -1, rotation: 0, blankSize: { width: image.width, height: image.height }, image })
+    }
+    if (!added.length) return
+    const at = insertionIndex()
+    change([...pages.value.slice(0, at), ...added, ...pages.value.slice(at)])
+    selected.value = new Set(added.map((p) => p.key))
   }
   /** Adds another PDF as a source and inserts all its pages after the selection (or at the end). */
   function insertDocument(doc: PDFDocumentProxy, name: string) {
@@ -185,7 +210,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     canRedo: computed(() => redoStack.value.length > 0),
     undo, redo,
     select, selectAll, selectNone, invertSelection,
-    rotateSelected, deleteSelected, duplicateSelected, movePages, insertBlank, insertDocument,
+    rotateSelected, deleteSelected, duplicateSelected, movePages, insertBlank, insertImages, insertDocument, swapPairs,
     assemble, markSaved, dispose,
   }
 }
