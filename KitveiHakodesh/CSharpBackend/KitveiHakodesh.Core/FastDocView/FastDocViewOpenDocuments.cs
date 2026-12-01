@@ -207,6 +207,59 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         return sections;
     }
 
+    /// <summary>The paged view's page setup per section (index-time data; the known sections while the index builds).</summary>
+    public List<FastDocViewPageSection> PageSections(string documentId) =>
+        Use(documentId, document =>
+        {
+            bool evenAndOdd = (document as IWordDocumentWithHeadersFooters)?.HasEvenAndOddHeaders ?? false;
+            var sections = new List<FastDocViewPageSection>(document.Sections.Count);
+            foreach (WordDocumentSection s in document.Sections)
+                sections.Add(new FastDocViewPageSection
+                {
+                    FirstBlockIndex = s.FirstBlockIndex, TextWidthTwips = s.TextWidthTwips, ColumnLeftTwips = s.ColumnLeftTwips,
+                    TopMarginTwips = s.TopMarginTwips, BottomMarginTwips = s.BottomMarginTwips, PageWidthTwips = s.PageWidthTwips,
+                    PageHeightTwips = s.PageHeightTwips, ColumnCount = s.ColumnCount, ColumnSpacingTwips = s.ColumnSpacingTwips,
+                    HasColumnSeparator = s.HasColumnSeparator, Start = s.Start.ToString(), IsRightToLeft = s.IsRightToLeft,
+                    HasTitlePage = s.HasTitlePage, IsColumnBalanceOff = s.IsColumnBalanceOff, HeaderDistanceTwips = s.HeaderDistanceTwips,
+                    FooterDistanceTwips = s.FooterDistanceTwips, PageNumberStart = s.PageNumberStart, PageNumberFormat = s.PageNumberFormat,
+                    Headers = new FastDocViewHeaderFooterIds
+                    {
+                        HeaderDefault = s.Headers.HeaderDefault, HeaderFirst = s.Headers.HeaderFirst, HeaderEven = s.Headers.HeaderEven,
+                        FooterDefault = s.Headers.FooterDefault, FooterFirst = s.Headers.FooterFirst, FooterEven = s.Headers.FooterEven,
+                    },
+                    HasEvenAndOddHeaders = evenAndOdd,
+                });
+            return sections;
+        });
+
+    /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
+    public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
+        Use(documentId, document =>
+        {
+            var anchors = new List<FastDocViewPageAnchor>();
+            if (document is IWordDocumentWithPageAnchors anchored)
+                foreach (WordDocumentPageAnchor anchor in anchored.PageAnchors)
+                    anchors.Add(new FastDocViewPageAnchor { BlockIndex = anchor.BlockIndex, IsAtBlockStart = anchor.IsAtBlockStart, PageIndex = anchor.PageIndex });
+            return anchors;
+        });
+
+    /// <summary>One header / footer story rendered on its own (a small part of the file, never the body).</summary>
+    public FastDocViewHeaderFooterResult HeaderFooter(string documentId, int story) =>
+        Use(documentId, document => new FastDocViewHeaderFooterResult
+        {
+            Html = document is IWordDocumentWithHeadersFooters headers && story > 0 && headers.RenderHeaderFooter(story) is { } rendered ? rendered.Html : "",
+        });
+
+    /// <summary>One byte per known note (body order): 0 footnote, 1 endnote. Index-time data - the paged view places endnotes.</summary>
+    public byte[] NoteKinds(string documentId) =>
+        Use(documentId, document =>
+        {
+            IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
+            var kinds = new byte[references.Count];
+            for (int i = 0; i < references.Count; i++) kinds[i] = references[i].Kind == WordDocumentNoteKind.Footnote ? (byte)0 : (byte)1;
+            return kinds;
+        });
+
     /// <summary>Int32 little-endian per known block: the estimated text length (index-time data, no file access).</summary>
     public byte[] Weights(string documentId) =>
         Use(documentId, document =>

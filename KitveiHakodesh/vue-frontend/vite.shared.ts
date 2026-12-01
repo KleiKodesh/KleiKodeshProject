@@ -29,6 +29,8 @@ export const appResolve = {
     'kleikodesh-zmanim': fileURLToPath(new URL('../kleikodesh-zmanim.js/src/index.ts', import.meta.url)),
     // The windowed scroller (vue-windowed-scroller), compiled from its source in the submodule.
     'vue-windowed-scroller': fileURLToPath(new URL('../vue-windowed-scroller/src/index.ts', import.meta.url)),
+    // FastDocView's paged view (pages measured in the browser), compiled from its source in the FastDocView submodule.
+    '@fast-doc-view-paged': fileURLToPath(new URL('../FastDocView/paged-view/src/index.ts', import.meta.url)),
     // @hebcal/core (molad.js) imports temporal-polyfill/global as a side-effectful
     // install of Temporal onto globalThis. Redirect to our conditional stub which
     // only runs the polyfill when native Temporal is absent (Chromium < 138 /

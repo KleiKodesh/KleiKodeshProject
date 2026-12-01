@@ -1,0 +1,81 @@
+name: Library links check
+
+# Links, commentary and footnotes of the books of an extra library (its external_link table), with the
+# checked-out Core: registers the community library beside the main seforim.db, prints per connection
+# type ~20 sampled library lines with their panel groups, each link checked against the panel (target
+# book, line index, line id), target texts and timings; the title resolution rate; the query plans of
+# the new queries; and a byte-for-byte check that main-library answers are the same with and without
+# the library configured (MAIN / TITLES / PLAN / SAMPLE / LINK / TIMING / RESULT lines).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [library-links]
+    paths:
+      - .github/workflows/library-links-check.yml
+      - .github/parity/LibraryLinksCheck/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDb/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/BookView/**
+
+permissions:
+  contents: read
+
+env:
+  LIBRARY_REPO: YairDaniel11/Otzarya-Unofficial-Books
+  LIBRARY_TAG: db-v53
+  LIBRARY_ASSET: otzarya-unofficial-books-53.db.zst
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build Core and the service
+        run: |
+          dotnet build -c Release KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/KitveiHakodesh.Core.csproj -v q
+          dotnet build -c Debug KitveiHakodesh/CSharpBackend/KitveiHakodeshService/KitveiHakodeshService.csproj -v q
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Cache the community library
+        id: library-cache
+        uses: actions/cache@v4
+        with:
+          path: C:/libcache/${{ env.LIBRARY_ASSET }}
+          key: community-library-${{ env.LIBRARY_TAG }}
+      - name: Download the community library (once; cached by tag)
+        if: steps.library-cache.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/libcache
+          gh release download "$LIBRARY_TAG" -R "$LIBRARY_REPO" -p "$LIBRARY_ASSET" -D /c/libcache
+          ls -l /c/libcache
+      - name: Unpack the community library
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/library
+          zstd -d -q --long=31 "/c/libcache/$LIBRARY_ASSET" -o /c/library/community.db
+          ls -l /c/library/community.db
+      - name: Run the checks
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/LibraryLinksCheck -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/LibraryLinksCheck.exe 'C:/dlwork/seforim.db' 'C:/library/community.db' | tee check.txt
+          echo; echo "RESULTS"; grep -E '^(SCHEMA|PLAN|MAIN|TITLES|TIMING|RESULT)' check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: library-links-check
+          path: check.txt

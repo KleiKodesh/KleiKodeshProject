@@ -1,16 +1,18 @@
 # Offline nikud: Nakdimon
 
-Files the Nakdan pane uses to add nikud on the user's computer (no internet, no Dicta request).
-All of them are copied beside the add-in (`Nakdimon\`) and ship with every release.
+Offline nikud for the Word add-in's Nakdan pane. The model runs in the Kitvei Hakodesh service
+(ops `nakdanVowelize` / `nakdanWordOptions`, `NakdimonNakdan.cs`), never inside Word: Office loads
+its own `onnxruntime.dll` into Word, and the ONNX wrapper binds to that copy by name, which crashed
+Word (2026-12-01). The add-in reaches it with `KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient`,
+which owns the service only while a call runs. Without Kitvei Hakodesh installed the pane is online-only.
 
-| File | Size | What it is |
+| File | Size | Lands in the service output as |
 |---|---|---|
-| `Nakdimon.int8.ort` | 5.5 MB | The Nakdimon model, 8-bit weights, ONNX Runtime format |
-| `win-x64\onnxruntime.dll` | 2.7 MB | Minimal ONNX Runtime 1.28.0, 64-bit Office |
-| `win-x86\onnxruntime.dll` | 2.1 MB | Minimal ONNX Runtime 1.28.0, 32-bit Office |
+| `Nakdimon.int8.ort` | 5.5 MB | `Nakdan\Nakdimon.int8.ort`: the model, 8-bit weights, ORT format |
+| `onnxruntime.dll` | 2.7 MB | `onnxruntime.dll` beside the exe: minimal ONNX Runtime 1.28.0, 64-bit |
 
-The managed wrapper (`Microsoft.ML.OnnxRuntime.dll`, 0.2 MB) comes from NuGet
-(`Microsoft.ML.OnnxRuntime.Managed` 1.28.0, see `packages.config`).
+The managed wrapper comes from NuGet (`Microsoft.ML.OnnxRuntime.Managed` 1.28.0, Core csproj).
+It works under native AOT (CI check 2026-12-01: 0 trim/AOT warnings, model loads and runs).
 
 ## The model
 
@@ -21,6 +23,9 @@ The managed wrapper (`Microsoft.ML.OnnxRuntime.dll`, 0.2 MB) comes from NuGet
   87.2% before, 87.3% after.
 - Converted to ORT format with `python -m onnxruntime.tools.convert_onnx_models_to_ort`.
 - SHA-256 of `Nakdimon.int8.ort`: `114d642db4dae8b885dace8034c3c1e2b0b2dcacd422eb3451034e6248a6ad5a`
+- `NakdimonText.cs` ports the model's input/output tables from Python (hebrew.py, dataset.py).
+  Checked: the C# output matches Nakdimon's Python on 746 of 748 test words (the 2 differ where
+  Python's row splitting keeps a stale break position).
 
 ## The runtime
 
@@ -29,21 +34,17 @@ official 1.28.0 NuGet package (commit `da9b5e36`, tag `v1.28.0`) to
 https://github.com/KleiKodesh/onnxruntime and built a minimal runtime that knows only this
 model's operators (`--minimal_build --include_ops_by_config`, exceptions on, MinSizeRel).
 
-- Release with both DLLs and the operator list:
+- Release with the DLLs and the operator list:
   https://github.com/KleiKodesh/onnxruntime/releases/tag/nakdimon-minimal-1.28.0
 - Checked: the same top choice as the official 1.28.0 runtime at all 4,480 test positions.
 - A minimal build reads only ORT-format models. A new model version needs a new operator list
   (`nakdimon.ops.config`, from `convert_onnx_models_to_ort`) and a new build: run the
   `nakdimon-ort-build` workflow (.github/workflows/nakdimon-ort-build.yml).
-
-| | SHA-256 |
-|---|---|
-| `win-x64\onnxruntime.dll` | `944ac4bcae68c3fc30e0212a1474146f41d4790b01ff923739d41862506b0b76` |
-| `win-x86\onnxruntime.dll` | `35e9a469bd8127cd02fda5fe37a45b29c4f337c3330060c828d16335e333f020` |
+- SHA-256 of `onnxruntime.dll` (win-x64): `944ac4bcae68c3fc30e0212a1474146f41d4790b01ff923739d41862506b0b76`
 
 ## Measured (2026-12-01)
 
 - Speed on this PC: about 1,800 characters per second (Dicta online: about 1,000-1,200, plus
-  the 10-second spacing Dicta asks for between requests).
+  the 10-second spacing Dicta asks for between requests). Word alternatives: 0.1-0.2 s.
 - Accuracy on modern Hebrew is close to Dicta's; on rabbinic text and Aramaic Dicta's
   Rabbinic genre is better (not measured yet).

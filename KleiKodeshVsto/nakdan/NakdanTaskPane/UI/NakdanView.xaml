@@ -38,6 +38,7 @@
     <!-- ═══════════════════════════════════════════════════════════
          ROOT
     ═══════════════════════════════════════════════════════════ -->
+    <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="12,12,12,12">
@@ -152,9 +153,19 @@
                          IsChecked="{Binding IsOffline, Mode=TwoWay}"
                          IsEnabled="{Binding IsOfflineAvailable}"
                          Content="{x:Static p:Strings.Mode_Offline}"/>
-            <TextBlock Text="{x:Static p:Strings.Mode_OfflineNote}"
-                       FontSize="11" TextWrapping="Wrap" Margin="20,0,0,12"
-                       Foreground="{StaticResource TextSecBrush}"/>
+            <TextBlock FontSize="11" TextWrapping="Wrap" Margin="20,0,0,12"
+                       Foreground="{StaticResource TextSecBrush}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="{x:Static p:Strings.Mode_OfflineNote}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOfflineAvailable}" Value="False">
+                                <Setter Property="Text" Value="{x:Static p:Strings.Mode_OfflineMissing}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
 
             <!-- ─────────────────────────────────────────────────
                  GENRE SELECTOR
@@ -436,5 +447,63 @@
 
         </StackPanel>
     </ScrollViewer>
+
+    <!--
+         BUSY OVERLAY - covers the pane while nikud runs: the pane stays responsive (the work
+         is async) but its buttons must not start a second run. Spinner, current step, cancel.
+     -->
+    <Grid>
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                        <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <!-- The pane's own (Office theme) background, dimmed through. -->
+        <Rectangle Fill="{Binding Background, RelativeSource={RelativeSource AncestorType=UserControl}}" Opacity="0.85"/>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16">
+            <!-- Spins only while busy: a hidden, still-running animation would keep redrawing inside Word. -->
+            <Grid Width="36" Height="36" HorizontalAlignment="Center" Margin="0,0,0,12" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <RotateTransform Angle="0"/>
+                </Grid.RenderTransform>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="Spin">
+                                        <Storyboard RepeatBehavior="Forever">
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                             From="0" To="360" Duration="0:0:0.9"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="Spin"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Ellipse Stroke="{StaticResource BorderBrush}" StrokeThickness="3"/>
+                <!-- A quarter arc on the ring. -->
+                <Path Stroke="{StaticResource AccentBrush}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M 18,1.5 A 16.5,16.5 0 0 1 34.5,18"/>
+            </Grid>
+            <TextBlock Text="{x:Static p:Strings.Busy}" FontSize="13" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding StatusMessage}" FontSize="12" Margin="0,4,0,12"
+                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                       Foreground="{StaticResource TextSecBrush}"/>
+            <Button Content="{x:Static p:Strings.Tip_Cancel}" Command="{Binding CancelCommand}"
+                    HorizontalAlignment="Center" Padding="14,4" Cursor="Hand"/>
+        </StackPanel>
+    </Grid>
+    </Grid>
 
 </UserControl>

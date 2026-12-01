@@ -600,6 +600,7 @@ h1::after {
    colour as every native bar (theme.css: text-secondary). */
 .windowed-scroller {
   --windowed-scroller-color: var(--text-secondary);
+  --windowed-scroller-background: var(--bg-primary);
 }
 /* ...and follows the hidden-scrollbars rule, keyed on the viewport that
    `scrollbars-scrolling` lands on. */

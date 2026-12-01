@@ -149,6 +149,11 @@ namespace KitveiHakodeshLib
             if (accentColor != null) AppSettingsRegistry.SetAccentColor(accentColor);
             if (borderColor != null) AppSettingsRegistry.SetBorderColor(borderColor);
             if (uiLanguage != null) AppSettingsRegistry.SetUiLanguage(uiLanguage);
+
+            // The chrome tab strip first: it is the most visible surface, so it must not wait for
+            // the title bar, popups, splash or Kiwix work below.
+            ChromeThemeChanged?.Invoke(this, new ChromeThemeChangedEventArgs(isDark, chromeColor, accentColor, borderColor, uiLanguage));
+
             _ = RegisterKiwixFactsAsync();
 
             if (InvokeRequired)
@@ -165,9 +170,6 @@ namespace KitveiHakodeshLib
 
             ApplyThemeToPopups(isDark);
             ApplySplashTheme(isDark);
-
-            // Let a native chrome-tabs host (ChromeTabsMirror) re-derive its strip palette.
-            ChromeThemeChanged?.Invoke(this, new ChromeThemeChangedEventArgs(isDark, chromeColor, accentColor, borderColor, uiLanguage));
         }
     }
 }

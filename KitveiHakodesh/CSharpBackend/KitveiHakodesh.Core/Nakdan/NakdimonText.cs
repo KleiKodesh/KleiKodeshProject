@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace NakdanTaskPane.Core.Offline
+namespace KitveiHakodesh.Core.Nakdan
 {
     /// <summary>
     /// Nakdimon's input and output alphabets, ported from nakdimon 0.2.1

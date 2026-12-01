@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CI-only rig (.github/workflows/library-links-check.yml): links, commentary and footnotes of
+       the books of an extra library (external_link), with the checked-out Core, and a byte-for-byte
+       check that the main library answers the same with and without the library configured. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>LibraryLinksCheck</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>

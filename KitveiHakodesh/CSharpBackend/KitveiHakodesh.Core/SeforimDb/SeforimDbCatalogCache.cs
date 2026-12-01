@@ -22,6 +22,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 _catalogCommentaryBookIdsByBook.Clear();
             }
             ForgetHiddenShelf();
+            ForgetExternalLinkCaches();
         }
 
         /// <summary>The catalogue's commentary verdict for <paramref name="bookId"/> when it was

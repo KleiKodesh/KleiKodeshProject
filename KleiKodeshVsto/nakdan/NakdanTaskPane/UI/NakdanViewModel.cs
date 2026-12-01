@@ -98,6 +98,7 @@ namespace NakdanTaskPane.UI
             if (_mode == NakdanMode.Offline && !IsOfflineAvailable && IsOnlineAvailable)
                 _mode = NakdanMode.Online;   // offline files missing (partial install)
             _nakdanWrapper.Options.Mode = _mode;
+            if (_mode == NakdanMode.Offline) WarmUpOffline();
 
             // ── Clean-text options (persisted as one flags value) ─
             var savedClean = SettingsManager.GetEnum("Nakdan", "CleanTextOptions", DefaultCleanOptions);
@@ -210,7 +211,7 @@ namespace NakdanTaskPane.UI
         private NakdanMode _mode;
 
         public bool IsOnlineAvailable  => DictaProClient.IsAvailable;
-        public bool IsOfflineAvailable => Core.Offline.NakdimonModel.IsInstalled;
+        public bool IsOfflineAvailable => OfflineNakdan.IsAvailable;
 
         public bool IsOnline
         {
@@ -224,6 +225,13 @@ namespace NakdanTaskPane.UI
             set { if (value) SetMode(NakdanMode.Offline); }
         }
 
+        /// <summary>Offline chosen: start the service and load the model now, not on the first click.</summary>
+        private static void WarmUpOffline()
+        {
+            if (OfflineNakdan.IsAvailable)
+                _ = OfflineNakdan.Provider.WarmUpAsync(CancellationToken.None);
+        }
+
         /// <summary>Genres are Dicta's: offline nikud has one model for modern Hebrew.</summary>
         public bool IsGenreEnabled => _mode == NakdanMode.Online;
 
@@ -233,6 +241,7 @@ namespace NakdanTaskPane.UI
             _mode = mode;
             _nakdanWrapper.Options.Mode = mode;
             SettingsManager.Save("Nakdan", "Mode", mode);
+            if (mode == NakdanMode.Offline) WarmUpOffline();
             OnPropertyChanged(nameof(IsOnline));
             OnPropertyChanged(nameof(IsOffline));
             OnPropertyChanged(nameof(IsGenreEnabled));
@@ -513,14 +522,14 @@ namespace NakdanTaskPane.UI
             _suggestionsCts = cts;
             if (!IsOfflineAvailable)
             {
-                SuggestionsStatus = NakdanTaskPane.Properties.Strings.Sugg_LoadFailed;
+                SuggestionsStatus = NakdanTaskPane.Properties.Strings.Mode_OfflineMissing;
                 return;
             }
 
             try
             {
                 string ctx = context; int off = offset;
-                List<string> options = await Task.Run(() => Core.Offline.NakdimonNakdan.WordOptions(ctx, off), cts.Token);
+                List<string> options = await OfflineNakdan.Provider.WordOptionsAsync(ctx, off, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 foreach (string o in options) WordOptions.Add(o);
                 SuggestionsStatus = options.Count == 0 ? NakdanTaskPane.Properties.Strings.Sugg_None : string.Empty;

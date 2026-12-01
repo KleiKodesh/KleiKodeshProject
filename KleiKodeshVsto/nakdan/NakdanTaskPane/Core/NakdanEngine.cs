@@ -69,17 +69,17 @@ namespace NakdanTaskPane.Core
                         vowelizedChunks[i] = await DictaProClient.VowelizeAsync(plain, opts.Genre, cancellationToken);
                         continue;
                     }
-                    catch (OnlineUnreachableException) when (Offline.NakdimonModel.IsInstalled)
+                    catch (OnlineUnreachableException) when (OfflineNakdan.IsAvailable)
                     {
                         // No internet or Dicta is down: the rest is done offline, and the pane says so.
                         online = false;
                         UsedOfflineFallback = true;
                     }
                 }
-                if (!Offline.NakdimonModel.IsInstalled)
+                if (!OfflineNakdan.IsAvailable)
                     throw new InvalidOperationException(NakdanTaskPane.Properties.Strings.Err_OfflineUnavailable);
                 OnProgress?.Invoke("💻 " + string.Format(NakdanTaskPane.Properties.Strings.Prog_Offline, i + 1, chunks.Count));
-                vowelizedChunks[i] = await Task.Run(() => Offline.NakdimonNakdan.Vowelize(plain, cancellationToken), cancellationToken);
+                vowelizedChunks[i] = await OfflineNakdan.Provider.VowelizeAsync(plain, cancellationToken);
             }
 
             OnProgress?.Invoke("🎯 " + NakdanTaskPane.Properties.Strings.Prog_Apply);

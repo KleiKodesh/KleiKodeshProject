@@ -79,5 +79,6 @@
   <data name="Sugg_Note" xml:space="preserve"><value>ההצעות מחושבות במחשב, ולא כולן מילים קיימות.</value></data>
   <data name="Credit_Dicta" xml:space="preserve"><value>ניקוד באינטרנט: הנקדן של דיקטה</value></data>
   <data name="Credit_Nakdimon" xml:space="preserve"><value>ניקוד במחשב והצעות: נקדימון, מאת אלעזר גרשוני (רישיון MIT)</value></data>
-  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>קובצי הניקוד במחשב חסרים, ואין חיבור לדיקטה. התקן מחדש את התוסף.</value></data>
+  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>אין חיבור לדיקטה, וניקוד במחשב זמין רק כשתוכנת כתבי הקודש מותקנת.</value></data>
+  <data name="Mode_OfflineMissing" xml:space="preserve"><value>ניקוד במחשב והצעות ניקוד זמינים כשתוכנת כתבי הקודש מותקנת.</value></data>
 </root>

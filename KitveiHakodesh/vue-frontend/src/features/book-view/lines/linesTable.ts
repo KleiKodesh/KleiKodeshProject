@@ -6,21 +6,22 @@ export interface LineItem {
 }
 
 /**
- * The book's lines: one Int32 id per line (0 = not known yet) and the text of only the
- * lines near the reader (see useLines). A 190k-line book costs 760 KB of ids.
+ * The book's lines: one id per line (0 = not known yet) and the text of only the
+ * lines near the reader (see useLines). A 190k-line book costs 1.5 MB of ids. The ids are Float64
+ * (exact up to 2^53), not Int32: a line of an extra library has an id above 2^40.
  *
  * After a version swap the old text moves to `staleTexts`: still shown (rows keep their
  * height), but not counted as loaded, so the next ensureLines fetches the new text.
  */
 export class LinesTable {
-  private ids: Int32Array
+  private ids: Float64Array
   private texts = new Map<number, string>()
   private staleTexts = new Map<number, string>()
   // Built on the first id lookup, dropped on every id write.
   private indexById: Map<number, number> | null = null
 
   constructor(count = 0) {
-    this.ids = new Int32Array(count)
+    this.ids = new Float64Array(count)
   }
 
   get length(): number {
@@ -34,7 +35,7 @@ export class LinesTable {
 
   growTo(count: number) {
     if (count <= this.ids.length) return
-    const next = new Int32Array(count)
+    const next = new Float64Array(count)
     next.set(this.ids)
     this.ids = next
   }

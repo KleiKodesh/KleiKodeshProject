@@ -47,6 +47,10 @@ namespace KleiKodesh.Ribbon
                         WpfTaskPane.Show(id, () => new DocDesignTaskPane.DocDesignView(Globals.ThisAddIn.Application, Globals.Factory), AddinText.Label(id));
                         break;
                     case "Nakdan":
+                        // Offline nikud runs in the Kitvei Hakodesh service (not in Word: Office loads its own
+                        // onnxruntime.dll here). Without Kitvei Hakodesh installed the pane is online-only.
+                        if (IsKitveiHakodeshInstalled() && KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.IsAvailable)
+                            NakdanTaskPane.Core.OfflineNakdan.Provider = new ServiceOfflineNakdan();
                         WpfTaskPane.Show(id, () => new NakdanView(Globals.ThisAddIn.Application, Globals.Factory), AddinText.Label(id));
                         break;
                     case "RegexFind":
@@ -214,6 +218,19 @@ namespace KleiKodesh.Ribbon
 
         internal static bool IsKitveiHakodeshEnabled() =>
             IsKitveiHakodeshInstalled() && SettingsManager.GetBool("Ribbon", "KitveiHakodesh_Visible", true);
+
+        /// <summary>The Nakdan pane's offline nikud, done by the Kitvei Hakodesh service.</summary>
+        private sealed class ServiceOfflineNakdan : NakdanTaskPane.Core.IOfflineNakdan
+        {
+            public System.Threading.Tasks.Task<string> VowelizeAsync(string text, System.Threading.CancellationToken cancellationToken) =>
+                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.VowelizeAsync(text, cancellationToken);
+
+            public System.Threading.Tasks.Task<System.Collections.Generic.List<string>> WordOptionsAsync(string context, int offset, System.Threading.CancellationToken cancellationToken) =>
+                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WordOptionsAsync(context, offset, cancellationToken);
+
+            public System.Threading.Tasks.Task WarmUpAsync(System.Threading.CancellationToken cancellationToken) =>
+                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WarmUpAsync(cancellationToken);
+        }
 
         /// <summary>
         /// False when the installer was told to leave Kitvei Hakodesh out (the add-in alone).

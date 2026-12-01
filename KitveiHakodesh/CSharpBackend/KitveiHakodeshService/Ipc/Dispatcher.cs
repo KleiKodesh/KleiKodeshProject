@@ -287,6 +287,17 @@ public sealed class Dispatcher(
                 }
                 case "fastDocViewSections":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Sections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageSections":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageSections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageAnchors":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageAnchors(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewHeaderFooter":
+                {
+                    var a = MsgPack.De<FastDocViewHeaderFooterArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooter(a.DocumentId, a.Story)));
+                }
+                case "fastDocViewNoteKinds":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteKinds(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewWeights":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Weights(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewScan":
@@ -962,6 +973,20 @@ public sealed class Dispatcher(
                 case "dictAbbrevSenses":
                     return RpcResponse.Ok(MsgPack.Ser(dictionary.AbbrevSenses(Candidates(req.Args))));
 
+                // ── Offline nikud for the Word add-in's Nakdan pane (Core Nakdan\NakdimonNakdan) ──
+                // CPU work (about 1,800 characters a second): off the pipe thread.
+                case "nakdanVowelize":
+                {
+                    string text = MsgPack.De<NakdanVowelizeArgs>(req.Args).Text ?? "";
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.Vowelize(text, ct), ct)));
+                }
+
+                case "nakdanWordOptions":
+                {
+                    var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                }
+
                 // ── Seforim DB — catalog ───────────────────────────────────────
                 case "getBookById":
                 {
@@ -1041,13 +1066,13 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
-                        seforim.Queries, userSettings.AnnotationsOrNull, a.Primary())));
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? new())));
                 }
 
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary()) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary().ConvertAll(id => (long)id)) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
@@ -1265,7 +1290,7 @@ public sealed class Dispatcher(
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.Primary(), a.BookId, a.FromIndex, a.ToIndex)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryListAcrossLibraries(a.LineIds ?? new(), a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 // Book and lineIndex of each line id, in one call.

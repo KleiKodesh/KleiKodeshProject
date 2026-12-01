@@ -19,6 +19,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public CommentaryFilterGroupList GetCommentaryFilterGroups(int bookId)
         {
+            // A book of an extra library has no book-level link list; the panel shows each line's groups.
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return new CommentaryFilterGroupList();
             bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             using var db = OpenReadSession();
             var typeNames = db.ReadConnectionTypeNames();

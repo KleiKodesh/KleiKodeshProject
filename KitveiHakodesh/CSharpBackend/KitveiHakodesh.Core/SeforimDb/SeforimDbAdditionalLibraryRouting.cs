@@ -40,6 +40,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             var reader = ReaderOfLibrary(slot);
             var book = reader?.GetBookById(localId);
             if (reader == null || book == null) return book;
+            reader.SetExternalLinkFlags(book, localId);
 
             // The path shown is the one in the merged catalog tree, root first.
             var category = reader.ReadBookTitlesAndCategories(new List<int> { localId });

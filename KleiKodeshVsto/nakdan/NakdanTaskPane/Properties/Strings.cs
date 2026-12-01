@@ -58,6 +58,7 @@ namespace NakdanTaskPane.Properties
         public static string Mode_OfflineNote => Get("Mode_OfflineNote");
         public static string Err_OnlineUnavailable => Get("Err_OnlineUnavailable");
         public static string Err_OfflineUnavailable => Get("Err_OfflineUnavailable");
+        public static string Mode_OfflineMissing => Get("Mode_OfflineMissing");
         public static string Prog_Offline => Get("Prog_Offline");
         public static string Status_DoneOfflineFallback => Get("Status_DoneOfflineFallback");
         public static string Sugg_Note => Get("Sugg_Note");

@@ -45,7 +45,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (at.Count == 0) return result;
             result.BookId = at[0].BookId;
             result.LineIndex = at[0].LineIndex;
-            var content = GetLineContents(new List<int> { lineId });
+            var content = GetLineContents(new List<long> { lineId });
             result.Content = content.Count > 0 ? content[0].Content : "";
             if (result.Content.Length == 0) return result;
             result.BookTitle = ReadBookTitle(result.BookId);
