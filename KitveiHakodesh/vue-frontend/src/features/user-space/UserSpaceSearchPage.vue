@@ -4,6 +4,7 @@ import { watchDebounced } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
 import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
 import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
@@ -93,7 +94,7 @@ async function onSearch(q: string) {
   }
   if (!term.trim()) return
   if (atFilters.value.length) await atResolving
-  startSearch(term)
+  await startSearch(term)
 }
 // The folder button: the user picks any folder on the computer, and its files are searched.
 async function onFolderSearch(q: string) {
@@ -107,7 +108,7 @@ async function onFolderSearch(q: string) {
   const folders = new Set(uncheckedFolderIds.value)
   folders.delete(node.id)
   uncheckedFolderIds.value = folders
-  startSearch(q)
+  void startSearch(q)
 }
 function onClear() {
   searched.value = false
@@ -131,15 +132,18 @@ const restoredScope = ref<SearchScope | null>(null)
 const scope = computed<SearchScope>(() => (folderSearch.restored.value && restoredScope.value ? restoredScope.value : currentScope()))
 
 let searchedKey = ''
-function startSearch(term: string) {
+async function startSearch(term: string) {
+  // The options panel's choices reach the service as query syntax, as on the library search (applyWordOptions).
+  const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
+  const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value }
+  // One search runs at a time: another tab's different one is stopped or kept by the user's answer, before this page changes anything.
+  if (!(await folderSearch.admit(term, options))) return
   searched.value = true
   forgetScroll()
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
   searchedKey = scopeKey({ folders, skipped })
-  // The options panel's choices reach the service as query syntax, as on the library search (applyWordOptions).
-  const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
-  void folderSearch.start(term, folders, skipped, { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value })
+  void folderSearch.start(term, folders, skipped, options)
 }
 
 
@@ -492,7 +496,7 @@ function onPanelUncheckAll() {
 watchDebounced(
   () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value] as const,
   () => {
-    if (searched.value && folderSearch.query.value) startSearch(folderSearch.query.value)
+    if (searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
   },
   { debounce: 600, deep: true },
 )
@@ -582,6 +586,7 @@ onMounted(async () => {
         :result-count="0"
         :total-result-count="0"
         show-folder-search
+        history-key="user-space-search"
         :results-keydown="onResultsKeydown"
         :filter-count="resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
         :at-filter-count="atFilters.length"
@@ -599,6 +604,16 @@ onMounted(async () => {
     </template>
     <template #results>
       <div class="folder-search">
+        <ConfirmDialog
+          v-if="folderSearch.conflict.value"
+          :title="$t('userSpace.folderSearchBusyTitle')"
+          :desc="$t('userSpace.folderSearchBusyDesc', { query: folderSearch.conflict.value.running })"
+          :confirm-label="$t('userSpace.folderSearchBusyStop')"
+          :cancel-label="$t('userSpace.folderSearchBusyKeep')"
+          enter-action="cancel"
+          @confirm="folderSearch.answerConflict(true)"
+          @cancel="folderSearch.answerConflict(false)"
+        />
         <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
         <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
         <SearchStageRow v-if="searched">

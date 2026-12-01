@@ -255,7 +255,7 @@ export function writeAllStateForTab(tabId: string, records: TabStateRecords): Pr
 export function deleteAllStateForTab(tabId: string): void {
   const wsId = workspaceId()
   useSearchCacheStore().unpin(searchCachePinOwner(tabId)).catch(() => {/* non-fatal */})
-  removeFolderSearchCache(tabId)   // a computer-folder search's cached results go with their tab
+  removeFolderSearchCache(tabId)   // the tab stops showing its stored folder search (the search stays stored for its next use)
   idbTabsDelete(KEYS.tab(wsId, tabId))
   idbTabsDeleteByPrefix(KEYS.tabPrefix(wsId, tabId))
   tabStateCache.delete(KEYS.tab(wsId, tabId))

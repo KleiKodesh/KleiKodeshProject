@@ -1,23 +1,28 @@
 import { idbGet, idbSet, idbDelete, idbDeleteByPrefix } from '@/utils/persistence'
 import type { FolderSearchChunk } from './folderSearchResults'
-import type { FolderTextSearchScope } from '@/webview-host/bridge'
+import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/bridge'
 
 /**
- * The computer-folder search's results kept in IndexedDB (the library search's cache model, searchCacheStore): saved AS THEY
- * STREAM, so a tab switched away, a reload or a restart shows the hits it had at once, with the same scroll position.
+ * The computer-folder search's results kept in IndexedDB (the library search's cache model, searchCacheStore), BY SEARCH: the same
+ * query with the same options finds its stored results again - in any tab, and after a restart - so it continues from them
+ * instead of searching anew. Saved AS THEY STREAM, so a search stopped half way is stored as far as it got.
  *
- * One entry per tab. The long description is written once, on the meta record; the chunks - exactly as the service streamed them
- * (packed columns of numbers + one block of UTF-8 text, see folderSearchResults.ts) - are addressed by the small numeric id the meta
- * carries:
- *   `folder:meta:<tab>`        - FolderSearchCacheMeta
+ * One entry per search (query + word distance + order), at most MAX_SEARCHES of them, the least recently used going first. The long
+ * description is written once, on the meta record; the chunks - exactly as the service streamed them (packed columns of numbers + one
+ * block of UTF-8 text, see folderSearchResults.ts) - are addressed by the small numeric id the meta carries:
+ *   `folder:meta:<key>`        - FolderSearchCacheMeta
  *   `folder:c:<id>:<i>`        - chunk i of the results
+ *   `folder:tab:<tab>`         - the key of the search a tab shows
+ *   `folder:lru`               - the keys, most recently used first
  * Every chunk write is followed by a meta write counting it, so an interrupted search reads back as the hits it had.
- * The entry goes when its tab closes (deleteAllStateForTab).
  *
  * Writes are queued on one chain, off the stream loop: chunk i lands before chunk i+1 and before the meta that counts it.
  */
 
-/** What a restored tab needs to show the results as they were and to widen them again. */
+/** Searches kept (each with all its hits). */
+export const MAX_SEARCHES = 20
+
+/** What a stored search needs to show its results as they were, to continue them and to widen them again. */
 export interface FolderSearchDescription {
   /** The query as typed, and as sent to the service (the options panel's choices written onto its words). */
   typed: string
@@ -32,16 +37,44 @@ export interface FolderSearchDescription {
 
 export interface FolderSearchCacheMeta {
   id: number
+  /** The search's key (the stored one is compared, not only its hash). */
+  key: string
+  /** Counts every write of the entry: a tab that held the entry while another one extended it finds its copy out of date. */
+  rev: number
   chunks: number
   /** The stream finished (not cancelled or interrupted). */
   complete: boolean
+  /** Files of the search's listing already read, from its start: an unfinished search continues after them. */
+  donePrefix: number
+  /** The listing's file at index donePrefix - 1 (see FolderTextSearchProgress.prefixPath). */
+  donePrefixPath: string
+  /** When the files were read (the change scan's starting point). Null until the search has started. */
+  marker: FolderChangeMarker | null
+  /** Files read again since (changed or removed): from which chunk on their hits are current (see FolderSearchResults). */
+  superseded: { paths: string[]; from: number[] }
   search: FolderSearchDescription
 }
 
-const metaKey = (tabId: string) => `folder:meta:${tabId}`
+/** The identity of a search: the same query read the same way finds the same hits. */
+export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean): string {
+  return `${maxWordDistance}|${requireOrdered ? 1 : 0}|${sent.trim()}`
+}
+
+function hashOf(key: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return `${h.toString(36)}-${key.length.toString(36)}`
+}
+
+const metaKey = (hash: string) => `folder:meta:${hash}`
 const chunkKey = (id: number, index: number) => `folder:c:${id}:${index}`
 const chunkPrefix = (id: number) => `folder:c:${id}:`
+const tabKey = (tabId: string) => `folder:tab:${tabId}`
 const NEXT_ID_KEY = 'folder:next-id'
+const LRU_KEY = 'folder:lru'
 
 let chain: Promise<void> = Promise.resolve()
 function enqueue(write: () => Promise<void>): void {
@@ -57,24 +90,55 @@ async function nextId(): Promise<number> {
   return id
 }
 
-/** A NEW search for the tab: the old entry's chunks go, a new entry starts empty. */
-export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription): Promise<void> {
-  const old = active.get(tabId) ?? await idbGet<FolderSearchCacheMeta>(metaKey(tabId))
-  const meta: FolderSearchCacheMeta = { id: await nextId(), chunks: 0, complete: false, search }
-  active.set(tabId, meta)
+/** The search was used: first in the list; the ones beyond MAX_SEARCHES are deleted with their chunks. */
+function touch(key: string): void {
+  const hash = hashOf(key)
   enqueue(async () => {
-    if (old) await idbDeleteByPrefix(chunkPrefix(old.id))
-    await idbSet(metaKey(tabId), meta)
+    const list = ((await idbGet<string[]>(LRU_KEY)) ?? []).filter((h) => h !== hash)
+    list.unshift(hash)
+    const inUse = new Set([...active.values()].map((m) => hashOf(m.key)))
+    for (const dropped of list.splice(MAX_SEARCHES)) {
+      // a search some tab still writes to stays (the list is over its limit by that much until the next use)
+      if (inUse.has(dropped)) { list.push(dropped); continue }
+      const meta = await idbGet<FolderSearchCacheMeta>(metaKey(dropped))
+      if (meta) await idbDeleteByPrefix(chunkPrefix(meta.id))
+      await idbDelete(metaKey(dropped))
+    }
+    await idbSet(LRU_KEY, list)
   })
 }
 
-/** A widened search continues the tab's entry: its chunks are appended after the stored ones. False when the tab has no entry. */
+function writeMeta(meta: FolderSearchCacheMeta): void {
+  meta.rev++
+  const snapshot: FolderSearchCacheMeta = { ...meta, search: { ...meta.search }, superseded: { paths: [...meta.superseded.paths], from: [...meta.superseded.from] } }
+  enqueue(() => idbSet(metaKey(hashOf(meta.key)), snapshot))
+}
+
+/** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. */
+export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null): Promise<void> {
+  const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered)
+  const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
+  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', marker, superseded: { paths: [], from: [] }, search }
+  active.set(tabId, meta)
+  enqueue(async () => {
+    if (old) await idbDeleteByPrefix(chunkPrefix(old.id))
+    await idbSet(metaKey(hashOf(key)), meta)
+    await idbSet(tabKey(tabId), hashOf(key))
+  })
+  touch(key)
+}
+
+/** A widened or continued search goes on with the tab's entry: its chunks are appended after the stored ones. False when there is none. */
 export async function resumeFolderSearchCache(tabId: string, search: FolderSearchDescription): Promise<boolean> {
-  const stored = active.get(tabId) ?? await idbGet<FolderSearchCacheMeta>(metaKey(tabId))
+  const stored = active.get(tabId)
   if (!stored) return false
+  // another tab may have extended the same search since this one loaded it: appending to a stale copy would overwrite its chunks
+  await chain
+  const current = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(stored.key)))
+  if (!current || current.id !== stored.id || current.rev !== stored.rev) return false
   const meta: FolderSearchCacheMeta = { ...stored, complete: false, search }
   active.set(tabId, meta)
-  enqueue(() => idbSet(metaKey(tabId), meta))
+  writeMeta(meta)
   return true
 }
 
@@ -83,36 +147,28 @@ export function appendFolderSearchChunk(tabId: string, chunk: FolderSearchChunk)
   const meta = active.get(tabId)
   if (!meta) return
   const index = meta.chunks++
-  const snapshot: FolderSearchCacheMeta = { ...meta }
+  meta.rev++
+  const id = meta.id
+  const snapshot: FolderSearchCacheMeta = { ...meta, search: { ...meta.search }, superseded: { paths: [...meta.superseded.paths], from: [...meta.superseded.from] } }
   enqueue(async () => {
-    await idbSet(chunkKey(meta.id, index), chunk)
-    await idbSet(metaKey(tabId), snapshot)
+    await idbSet(chunkKey(id, index), chunk)
+    await idbSet(metaKey(hashOf(meta.key)), snapshot)
   })
 }
 
-/** The stream finished: the meta says so, and carries the scopes read in full. */
-export function completeFolderSearchCache(tabId: string, searched: FolderTextSearchScope[]): void {
+/** What the page knows beyond the chunks (how far the listing was read, which files were read again): written with the next meta. */
+export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'marker' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {
   const meta = active.get(tabId)
   if (!meta) return
-  meta.complete = true
-  meta.search = { ...meta.search, searched }
-  const snapshot: FolderSearchCacheMeta = { ...meta, search: { ...meta.search } }
-  enqueue(() => idbSet(metaKey(tabId), snapshot))
+  const { searched, ...rest } = change
+  Object.assign(meta, rest)
+  if (searched) meta.search = { ...meta.search, searched }
+  writeMeta(meta)
 }
 
-/** The description changed without new hits (the scope the page shows). */
-export function updateFolderSearchDescription(tabId: string, change: Partial<FolderSearchDescription>): void {
-  const meta = active.get(tabId)
-  if (!meta) return
-  meta.search = { ...meta.search, ...change }
-  const snapshot: FolderSearchCacheMeta = { ...meta, search: { ...meta.search } }
-  enqueue(() => idbSet(metaKey(tabId), snapshot))
-}
-
-/** The tab's stored results, whole: the meta and every chunk it counts, in order. Null when it has none (or lost a chunk). */
-export async function loadFolderSearchCache(tabId: string): Promise<{ meta: FolderSearchCacheMeta; chunks: FolderSearchChunk[] } | null> {
+async function readEntry(hash: string): Promise<{ meta: FolderSearchCacheMeta; chunks: FolderSearchChunk[] } | null> {
   await chain   // what the page just wrote is read back, not a half-written entry
-  const meta = await idbGet<FolderSearchCacheMeta>(metaKey(tabId))
+  const meta = await idbGet<FolderSearchCacheMeta>(metaKey(hash))
   if (!meta) return null
   const chunks: FolderSearchChunk[] = []
   for (let i = 0; i < meta.chunks; i++) {
@@ -120,17 +176,54 @@ export async function loadFolderSearchCache(tabId: string): Promise<{ meta: Fold
     if (!chunk) return null
     chunks.push(chunk)
   }
-  active.set(tabId, { ...meta })
+  // entries of an older shape have none of these
+  meta.superseded ??= { paths: [], from: [] }
+  meta.marker ??= null
+  meta.donePrefix ??= 0
+  meta.donePrefixPath ??= ''
+  meta.rev ??= 0
   return { meta, chunks }
 }
 
-/** The tab closed (or searched something else and cleared): its entry goes. */
+/** The tab's stored search, whole: the meta and every chunk it counts, in order. Null when it has none (or lost a chunk). */
+export async function loadFolderSearchCache(tabId: string): Promise<{ meta: FolderSearchCacheMeta; chunks: FolderSearchChunk[] } | null> {
+  await chain
+  const hash = await idbGet<string>(tabKey(tabId))
+  const entry = hash ? await readEntry(hash) : null
+  if (!entry) return null
+  active.set(tabId, entry.meta)
+  touch(entry.meta.key)
+  return entry
+}
+
+/** A stored search of exactly this query and options (any tab's, an earlier session's), now the tab's. Null when there is none. */
+export async function loadFolderSearchCacheFor(tabId: string, key: string): Promise<{ meta: FolderSearchCacheMeta; chunks: FolderSearchChunk[] } | null> {
+  const entry = await readEntry(hashOf(key))
+  if (!entry || entry.meta.key !== key) return null
+  active.set(tabId, entry.meta)
+  enqueue(() => idbSet(tabKey(tabId), hashOf(key)))
+  touch(key)
+  return entry
+}
+
+/** The tab closed (or searched something else and cleared): it no longer shows a search. The search itself stays for its next use. */
 export function removeFolderSearchCache(tabId: string): void {
-  const meta = active.get(tabId)
   active.delete(tabId)
-  enqueue(async () => {
-    const stored = meta ?? await idbGet<FolderSearchCacheMeta>(metaKey(tabId))
-    if (stored) await idbDeleteByPrefix(chunkPrefix(stored.id))
-    await idbDelete(metaKey(tabId))
-  })
+  enqueue(() => idbDelete(tabKey(tabId)))
+}
+
+/** The tab shows a search another tab ran (it got every chunk as they streamed): it takes over the stored entry's state, without reading the chunks. */
+export async function adoptFolderSearchCache(tabId: string, key: string): Promise<FolderSearchCacheMeta | null> {
+  await chain
+  const meta = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
+  if (!meta || meta.key !== key) return null
+  meta.superseded ??= { paths: [], from: [] }
+  meta.marker ??= null
+  meta.donePrefix ??= 0
+  meta.donePrefixPath ??= ''
+  meta.rev ??= 0
+  active.set(tabId, meta)
+  enqueue(() => idbSet(tabKey(tabId), hashOf(key)))
+  touch(key)
+  return meta
 }

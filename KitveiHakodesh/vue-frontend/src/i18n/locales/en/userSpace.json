@@ -34,6 +34,10 @@
   "folderSearchSummary": "{hits} results in {files} files",
   "folderSearchFailed": "{n} files could not be read",
   "folderSearchInterrupted": "The search was interrupted - these results may be incomplete. Search again to finish.",
+  "folderSearchBusyTitle": "Another search is running",
+  "folderSearchBusyDesc": "The search for \"{query}\" is still running. Only one search runs at a time.",
+  "folderSearchBusyStop": "Stop it and run the new search",
+  "folderSearchBusyKeep": "Keep it running",
   "folderSearchNone": "No matches found.",
   "folderSearchFootnote": "Footnote {label}:",
   "folderSearchEndnote": "Endnote {label}:"

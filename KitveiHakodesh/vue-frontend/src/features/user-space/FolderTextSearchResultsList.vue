@@ -137,7 +137,8 @@ function fileName(path: string): string {
 }
 function folderText(path: string): string {
   const folder = folderOf(path)
-  return pathDisplay.pathOf(folder, true) || folder
+  // the same small chevron the row puts between title and path; the full raw path stays in the row's tooltip
+  return (pathDisplay.pathOf(folder, true) || folder).replace(/\s*[\\/]+\s*/g, ' › ')
 }
 function rawFileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)

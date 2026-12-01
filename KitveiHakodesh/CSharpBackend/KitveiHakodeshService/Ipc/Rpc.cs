@@ -528,6 +528,23 @@ public sealed class UserSpaceFolderTextSearchStartArgs
     public bool RequireOrdered { get; set; }
     /// <summary>Scopes this query already searched (a widened filter): their files are left out.</summary>
     public List<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchScope>? Searched { get; set; }
+    /// <summary>Continue an earlier search of the same listing: its first this many files are not read again.</summary>
+    public int SkipFiles { get; set; }
+    /// <summary>Search just these files (the ones a change scan found), not the folders.</summary>
+    public List<string>? OnlyFiles { get; set; }
+    /// <summary>The listing's file the earlier run's prefix ended on; when it is not at that place now, nothing is skipped.</summary>
+    public string? SkipAfterPath { get; set; }
+}
+
+/// <summary>Args for <c>userSpaceFolderChangeMarker</c> / <c>userSpaceFolderChangeScan</c>: the scope, and for a scan the marker
+/// taken when the stored results were read and the files those results have hits in.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderChangeArgs
+{
+    public List<string>? Folders { get; set; }
+    public List<string>? Skipped { get; set; }
+    public global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker? Marker { get; set; }
+    public List<string>? KnownPaths { get; set; }
 }
 
 /// <summary>Args for <c>userSpaceFolderTextSearchPoll</c> / <c>userSpaceFolderTextSearchCancel</c>.</summary>

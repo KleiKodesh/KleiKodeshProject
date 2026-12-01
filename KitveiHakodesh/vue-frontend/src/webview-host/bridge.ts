@@ -720,6 +720,10 @@ export type FolderTextSearchProgress = {
   filesTotal: number
   filesFailed: number
   done: boolean
+  /** Files of the listing, from its start, searched with their hits delivered: a later search of the same listing continues from here. */
+  donePrefix: number
+  /** The listing's file at index donePrefix - 1: a continuing search checks it still stands there. */
+  prefixPath: string
   found: boolean
 }
 
@@ -732,8 +736,29 @@ export type FolderTextSearchProgress = {
 export type FolderTextSearchScope = { folders: string[]; skipped: string[] }
 
 /** `searched`: scopes this query already read (a widened filter) - their files are left out. */
-export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = [], maxWordDistance?: number, requireOrdered = false): Promise<string> {
-  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered })).value
+export async function folderTextSearchStart(
+  query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = [], maxWordDistance?: number,
+  requireOrdered = false, skipFiles = 0, onlyFiles?: string[], skipAfterPath?: string,
+): Promise<string> {
+  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', {
+    query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered, skipFiles, onlyFiles, skipAfterPath,
+  })).value
+}
+
+/** "The moment the files were read" (Core UserSpaceFolderChangeMarker): journal positions where the journal can be read, and the time.
+ *  The journal numbers are decimal text (64-bit). */
+export type FolderChangeMarker = { cursors: { drive: string; journalId: string; nextUsn: string }[]; utcMs: number }
+/** What changed under the folders since a marker (Core UserSpaceFolderChanges), and the marker to scan from next. */
+export type FolderChanges = { changed: string[]; deleted: string[]; marker: FolderChangeMarker; usedJournal: boolean }
+
+/** Taken BEFORE a search starts, so a file written while it runs is found again by the next scan. */
+export async function folderChangeMarker(folders: string[]): Promise<FolderChangeMarker> {
+  return serviceCall<FolderChangeMarker>('userSpaceFolderChangeMarker', { folders })
+}
+
+/** The files under `folders` written, created or removed since `marker`; `knownPaths` = the files the stored results have hits in. */
+export async function folderChangeScan(folders: string[], skipped: string[], marker: FolderChangeMarker, knownPaths: string[]): Promise<FolderChanges> {
+  return serviceCall<FolderChanges>('userSpaceFolderChangeScan', { folders, skipped, marker, knownPaths })
 }
 
 export async function folderTextSearchPoll(searchId: string, fromFile: number): Promise<FolderTextSearchProgress> {

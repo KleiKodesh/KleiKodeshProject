@@ -1389,8 +1389,23 @@ public sealed class Dispatcher(
                 case "userSpaceFolderTextSearchStart":
                 {
                     var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
-                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, a.SkipFiles, a.OnlyFiles, a.SkipAfterPath);
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
+                }
+                // A stored search is brought up to date by reading only the files that changed since (Core UserSpaceFolderChangeScan):
+                // the marker is taken before the search starts, the scan afterwards reports what changed under the folders since it.
+                case "userSpaceFolderChangeMarker":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var marker = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Capture(a.Folders ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(marker));
+                }
+                case "userSpaceFolderChangeScan":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var changes = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Scan(
+                        a.Folders ?? new(), a.Skipped ?? new(), a.Marker ?? new(), a.KnownPaths ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(changes));
                 }
                 case "userSpaceFolderTextSearchPoll":
                 {

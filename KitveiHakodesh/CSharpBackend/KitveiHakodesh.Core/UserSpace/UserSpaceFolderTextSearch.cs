@@ -58,6 +58,12 @@ public sealed class UserSpaceFolderTextSearchProgress
     /// <summary>Files that could not be read (broken, password-protected, locked).</summary>
     public int FilesFailed { get; set; }
     public bool Done { get; set; }
+    /// <summary>How many files of the listing, from its start, are searched AND their hits delivered (the page keeps this with its
+    /// stored results: a later search of the same folders continues from there).</summary>
+    public int DonePrefix { get; set; }
+    /// <summary>The path of the listing's file at index <see cref="DonePrefix"/> - 1: a continuing search checks it still stands there
+    /// (a file deleted or moved out of the listing since shifts the rest, and the prefix no longer means the same files).</summary>
+    public string PrefixPath { get; set; } = "";
     /// <summary>False when the search id is unknown (finished long ago, or the service restarted).</summary>
     public bool Found { get; set; } = true;
 }
@@ -84,6 +90,10 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         public readonly List<UserSpaceFolderTextSearchFile?> Files = new();
         public int Dropped;
         public int FilesSearched, FilesTotal = -1, FilesFailed;
+        /// <summary>The listing's files before this one are all searched (the files completed out of order wait in <see cref="Finished"/>).</summary>
+        public int DonePrefix, ReportedPrefix;
+        public string PrefixPath = "", ReportedPrefixPath = "";
+        public readonly Dictionary<int, string> Finished = new();
         public bool Done;
         public DateTime LastTouchedUtc = DateTime.UtcNow;
     }
@@ -93,16 +103,19 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
 
     /// <summary>Starts a search and returns its id. <paramref name="skipped"/>: folders and files under
     /// <paramref name="folders"/> the user unchecked. <paramref name="searched"/>: scopes an earlier search of the
-    /// same query already read - their files are left out.</summary>
+    /// same query already read - their files are left out. <paramref name="skipFiles"/>: continue an earlier search of the same
+    /// listing - its first files (as reported in <see cref="UserSpaceFolderTextSearchProgress.DonePrefix"/>) are not read again.
+    /// <paramref name="onlyFiles"/>: search just these files (the ones a change scan found), not the folders.</summary>
     public string Start(string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
-        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null, int maxWordDistance = int.MaxValue, bool requireOrdered = false)
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null, int maxWordDistance = int.MaxValue, bool requireOrdered = false,
+        int skipFiles = 0, IReadOnlyList<string>? onlyFiles = null, string? skipAfterPath = null)
     {
         ForgetOldRuns();
         string id = Guid.NewGuid().ToString("N");
-        var run = new Run();
+        var run = new Run { DonePrefix = Math.Max(0, skipFiles), ReportedPrefix = Math.Max(0, skipFiles) };
         _runs[id] = run;
         Directory.CreateDirectory(FastDocViewOpenDocuments.IndexCacheDirectory);
-        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered), run.Cancellation.Token,
+        _ = Task.Factory.StartNew(() => Execute(run, query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered, Math.Max(0, skipFiles), onlyFiles, skipAfterPath), run.Cancellation.Token,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
         return id;
     }
@@ -127,8 +140,12 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                 foreach (UserSpaceFolderTextSearchPreview hit in file.Hits) hits.Add((file.Path, hit));
                 next++;
             }
+            // the prefix counts only files whose hits this reply (or an earlier one) carries
+            if (next == run.Files.Count) { run.ReportedPrefix = run.DonePrefix; run.ReportedPrefixPath = run.PrefixPath; }
             progress = new UserSpaceFolderTextSearchProgress
             {
+                DonePrefix = run.ReportedPrefix,
+                PrefixPath = run.ReportedPrefixPath,
                 NextFile = next,
                 FilesSearched = run.FilesSearched,
                 FilesTotal = run.FilesTotal,
@@ -147,7 +164,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     }
 
     private void Execute(Run run, string query, IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, bool matchCase,
-        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched, int maxWordDistance, bool requireOrdered)
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched, int maxWordDistance, bool requireOrdered, int skipFiles, IReadOnlyList<string>? onlyFiles, string? skipAfterPath)
     {
         CancellationToken token = run.Cancellation.Token;
         // The query language (wildcards, fuzzy, several words...) is read once for the whole search; a single plain word has none
@@ -161,7 +178,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         // 2026-11-30, 4 cores, 5,316 files: 2x cores 7.2 s, cores 8.1 s, cores-1 8.5 s, one at a time 12.5 s).
         // Below-normal priority (measured: no cost): they take every idle cycle, and the app and the user's other
         // programs still come first. The queue is bounded, so a huge tree never fills memory with paths.
-        using var queue = new System.Collections.Concurrent.BlockingCollection<string>(boundedCapacity: 512);
+        using var queue = new System.Collections.Concurrent.BlockingCollection<(int Ordinal, string Path)>(boundedCapacity: 512);
         int workerCount = Math.Max(2, Environment.ProcessorCount * 2);
         var workers = new Thread[workerCount];
         for (int w = 0; w < workerCount; w++)
@@ -170,7 +187,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
             {
                 try
                 {
-                    foreach (string path in queue.GetConsumingEnumerable(token))
+                    foreach ((int ordinal, string path) in queue.GetConsumingEnumerable(token))
                     {
                         UserSpaceFolderTextSearchFile? found = null;
                         bool failed = false;
@@ -183,6 +200,9 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                             run.FilesSearched++;
                             if (failed) run.FilesFailed++;
                             if (found is not null) run.Files.Add(found);
+                            // in the same lock as its hits: the prefix never runs ahead of the hits a poll can deliver
+                            run.Finished[ordinal] = path;
+                            while (run.Finished.Remove(run.DonePrefix, out string? donePath)) { run.DonePrefix++; run.PrefixPath = donePath; }
                         }
                     }
                 }
@@ -193,13 +213,32 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         }
         try
         {
+            // the files, numbered in listing order: the first `skipFiles` were searched by the run this one continues
             int listed = 0;
-            foreach (string path in ListFiles(folders, skipped, token, searched))
+            int skip = skipFiles;
+            string lastSkipped = "";
+            foreach (string path in onlyFiles ?? ListFiles(folders, skipped, token, searched))
             {
-                queue.Add(path, token);
+                if (listed < skip)
+                {
+                    lastSkipped = path;
+                    listed++;
+                    // The listing's file at the end of the prefix is not the one the earlier run ended on: files before it were added or
+                    // removed since, the prefix means other files now - everything is read (the page replaces the hits it already holds).
+                    if (listed == skip && skipAfterPath is not null && skipAfterPath.Length > 0 && !string.Equals(lastSkipped, skipAfterPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        skip = 0;
+                        lock (run) { run.DonePrefix = 0; run.ReportedPrefix = 0; }
+                        listed = 0;
+                        foreach (string again in ListFiles(folders, skipped, token, searched)) queue.Add((listed++, again), token);
+                        break;
+                    }
+                    continue;
+                }
                 listed++;
+                queue.Add((listed - 1, path), token);
             }
-            lock (run) run.FilesTotal = listed;
+            lock (run) run.FilesTotal = Math.Max(0, listed - skip);
         }
         catch (OperationCanceledException) { }
         finally
@@ -280,7 +319,7 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
         (paths ?? Enumerable.Empty<string>()).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathRooted(p))
             .Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
 
-    private static bool IsSameOrUnder(string path, string skippedPath) =>
+    internal static bool IsSameOrUnder(string path, string skippedPath) =>
         path.Equals(skippedPath, StringComparison.OrdinalIgnoreCase)
         || (path.Length > skippedPath.Length && path.StartsWith(skippedPath, StringComparison.OrdinalIgnoreCase)
             && (path[skippedPath.Length] == '\\' || path[skippedPath.Length] == '/'));
