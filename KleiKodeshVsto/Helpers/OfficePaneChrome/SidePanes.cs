@@ -176,13 +176,18 @@ namespace OfficePaneChrome
             side.Views.Remove(id);
             side.Titles.Remove(id);
             view.Visible = false;                                         // gone at once, not after the flush
+            // The next view comes in first, exactly as a switch does - only then is the closed one flushed and disposed
+            // (disposing a WebView2 view while the next one is swapped in left the next one blank).
+            if (side.ActiveId == id)
+            {
+                side.ActiveId = null;
+                string next = side.Views.Keys.LastOrDefault();
+                if (next != null) Activate(side, next);
+                else { side.Strip?.Repaint(); try { side.Pane.Visible = false; } catch (Exception ex) { Log("RemoveView hide: " + ex); } }
+            }
             try { await ViewClosing(view); } catch (Exception ex) { Log("ViewClosing " + id + ": " + ex); }   // as the side pane's own X
             try { side.Host.Views.Controls.Remove(view); view.Dispose(); } catch (Exception ex) { Log("RemoveView " + id + ": " + ex); }
-            if (side.ActiveId != id) return;
-            side.ActiveId = null;
-            string next = side.Views.Keys.LastOrDefault();
-            if (next != null) Activate(side, next);
-            else { side.Strip?.Repaint(); try { side.Pane.Visible = false; } catch (Exception ex) { Log("RemoveView hide: " + ex); } }
+            RaiseChanged();
           }
           catch (Exception ex) { Log("RemoveView: " + ex); }                 // async void: nothing may escape into Word
         }
