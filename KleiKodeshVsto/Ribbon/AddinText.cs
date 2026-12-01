@@ -39,7 +39,7 @@ namespace KleiKodesh.Ribbon
             { "Kiwix", new Entry("ספריית קיוויקס", "Kiwix Library", "גישה לספרים ואנציקלופדיות במצב לא מקוון דרך קיוויקס", "Offline access to books and encyclopedias through Kiwix") },
             { "WebSites", new Entry("דרך האתרים", "Websites", "פתיחת אתרים ייעודיים לעורך התורני - בתוך וורד", "Websites for Torah writing - inside Word") },
             { "DocDesign", new Entry("עיצוב תורני", "Torah Design", "כלים לעיצוב ספרי קודש", "Tools for laying out seforim") },
-            { "Nakdan", new Entry("נקדן דיקטה", "Dicta Nakdan", "נקדן דיקטה עם אפשרויות משודרגות (דרוש חיבור לאינטרנט)", "Dicta Nakdan with extended options (requires an internet connection)") },
+            { "Nakdan", new Entry("נקדן", "Nakdan", "ניקוד טקסט: באינטרנט בנקדן של דיקטה, או במחשב עצמו גם בלי אינטרנט", "Add Hebrew vowels: online with Dicta's Nakdan, or on this computer, even without internet") },
             { "RegexFind", new Entry("חיפוש רגקס", "Regex Find", "חיפוש רגקס בוורד עם אפשרויות עיצוב קלות לשימוש", "Regex search in Word with easy-to-use formatting options") },
             { "ProgramInPane", new Entry("פתח אפליקציה בחלונית", "Open App in Pane", "בחירת תוכנה או אפליקציה מהמותקנות במחשב ופתיחתה בחלונית נפרדת בתוך Word. התוכנה אינה חלק מכלי קודש", "Choose a program or app installed on this computer and open it in its own pane inside Word. It is not part of Klei Kodesh") },
             { "ExeInPane", new Entry("פתח תוכנה בחלונית", "Open Program in Pane", "בחירת תוכנה (קובץ exe) מכל מקום במחשב ופתיחתה בחלונית נפרדת בתוך Word. התוכנה אינה חלק מכלי קודש", "Choose a program (an exe file) anywhere on this computer and open it in its own pane inside Word. It is not part of Klei Kodesh") },
