@@ -16,6 +16,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string Path { get; set; } = "";
         /// <summary>Empty when the library can be read; else why it is left out of the catalog.</summary>
         public string Problem { get; set; } = "";
+        /// <summary>The library file names an update address and key (so it can be checked and updated).</summary>
+        public bool HasUpdateSource { get; set; }
+        /// <summary>The user turned automatic updates on for this library.</summary>
+        public bool AutoUpdate { get; set; }
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryAutoUpdateArgs
+    {
+        public int Slot { get; set; }
+        public bool Enabled { get; set; }
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
@@ -48,13 +59,18 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var result = new AdditionalLibrariesResult();
             foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            {
+                string problem = File.Exists(library.Path) ? (ProbeLibraryFile(library.Path) ?? "") : "the file is not on disk";
                 result.Rows.Add(new AdditionalLibraryRow
                 {
                     Slot = library.Slot,
                     Label = library.Label,
                     Path = library.Path,
-                    Problem = File.Exists(library.Path) ? (ProbeLibraryFile(library.Path) ?? "") : "the file is not on disk",
+                    Problem = problem,
+                    HasUpdateSource = problem.Length == 0 && SeforimDbLibraryUpdateCheck.HasUpdateSource(library.Path),
+                    AutoUpdate = SeforimDbAdditionalLibraries.GetAutoUpdate(library.Slot),
                 });
+            }
             return result;
         }
 
@@ -100,6 +116,18 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public AdditionalLibraryUpdateStatus GetAdditionalLibraryUpdateStatus(int slot) =>
             SeforimDbLibraryUpdateApply.StatusOf(slot);
+
+        /// <summary>Turns automatic updates on or off for a library. Only a library whose file names an update
+        /// address can have them on.</summary>
+        public AdditionalLibrariesResult SetAdditionalLibraryAutoUpdate(int slot, bool enabled)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+                ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
+            if (enabled && !SeforimDbLibraryUpdateCheck.HasUpdateSource(library.Path))
+                throw new InvalidOperationException("This library does not provide an update address, so it cannot be updated automatically.");
+            SeforimDbAdditionalLibraries.SetAutoUpdate(slot, enabled);
+            return GetAdditionalLibraries();
+        }
 
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
         {

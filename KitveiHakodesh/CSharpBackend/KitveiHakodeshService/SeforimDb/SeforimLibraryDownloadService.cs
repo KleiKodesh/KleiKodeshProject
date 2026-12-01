@@ -22,7 +22,7 @@ public sealed class SeforimLibraryDownloadService(
     private CancellationToken _stopping;
 
     /// <summary>A download is running; the service must not idle-stop under it (Http/OwnerWatcher).</summary>
-    public bool IsBusy => _downloader.IsBusy;
+    public bool IsBusy => _downloader.IsBusy || global::KitveiHakodesh.Core.SeforimDb.SeforimDbLibraryAutoUpdate.IsAnyUpdateRunning;
 
     public SeforimLibraryDownloadProgress Progress => _downloader.Progress;
 
@@ -46,10 +46,26 @@ public sealed class SeforimLibraryDownloadService(
             while (!stoppingToken.IsCancellationRequested)
             {
                 await _downloader.UpdateIfDueAsync(stoppingToken);
+                await UpdateExtraLibrariesIfDueAsync(stoppingToken);
                 await Task.Delay(UpdateCheckPoll, stoppingToken);
             }
         }
         catch (OperationCanceledException) { /* stopping */ }
+    }
+
+    /// <summary>The extra libraries the user turned automatic updates on for (Core decides what is due and
+    /// starts the installs); one library's failure never stops the loop.</summary>
+    private async Task UpdateExtraLibrariesIfDueAsync(CancellationToken ct)
+    {
+        try
+        {
+            foreach (string message in await global::KitveiHakodesh.Core.SeforimDb.SeforimDbLibraryAutoUpdate.RunDueAsync(ct))
+                logger.LogInformation("Extra library: {Message}", message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Automatic update of the extra libraries failed");
+        }
     }
 
     public override void Dispose()

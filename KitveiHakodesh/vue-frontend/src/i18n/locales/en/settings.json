@@ -145,6 +145,8 @@
     "phaseReplacing": "replacing the file",
     "updated": "Updated to version {version}. Reopen the catalog to see the new books.",
     "updateFailed": "The update failed: {error}",
+    "autoUpdate": "Update automatically",
+    "autoUpdateHint": "Checks the update address this library file provides, once a day while the app runs, and installs a newer version by itself. It might not work: the address can change or stop answering, and the download is large.",
     "checkUpdate": "Check for update",
     "checkingUpdate": "Checking…",
     "noUpdateSource": "This library has no update source.",

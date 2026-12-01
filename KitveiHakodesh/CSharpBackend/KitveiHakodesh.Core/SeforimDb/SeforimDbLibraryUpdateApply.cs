@@ -52,6 +52,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Headroom beyond the files themselves (the swap, SQLite journals, other writers).</summary>
         private const long SpaceMarginBytes = 256L * 1024 * 1024;
 
+        /// <summary>An update is downloading or installing (the service must not idle-stop under it).</summary>
+        public static bool AnyRunning => !Running.IsEmpty;
+
         public static AdditionalLibraryUpdateStatus StatusOf(int slot) =>
             Statuses.TryGetValue(slot, out var status) ? status : new AdditionalLibraryUpdateStatus { Slot = slot };
 
@@ -87,6 +90,9 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             string target = library.Path;
             string staged = target + ".update";
+            // One installer per library file across processes (the service and another host): the staging files
+            // beside the library are shared, so a second one must not start. Removed when this one ends.
+            using var installLock = TryLockInstall(target + ".update-lock");
             var partFiles = new List<string>();
             var resumeFiles = new List<string>();
             bool finished = false, discardParts = false;
@@ -171,6 +177,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                     foreach (string path in resumeFiles) TryDelete(path);
                 }
             }
+        }
+
+        private static FileStream TryLockInstall(string lockPath)
+        {
+            try { return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+            catch (IOException e) { throw new IOException("Another update of this library is already running.", e); }
         }
 
         /// <summary>Replaces the library file with the staged one. Pooled connections hold the old file open,

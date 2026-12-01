@@ -572,6 +572,10 @@ export interface AdditionalLibrary {
   label: string
   path: string
   problem: string
+  /** The library file names an update address and key (so it can be checked and updated). */
+  hasUpdateSource: boolean
+  /** The user turned automatic updates on for this library. */
+  autoUpdate: boolean
 }
 
 /** The extra libraries, each with why it can't be read when it can't. */
@@ -626,6 +630,11 @@ export function startAdditionalLibraryUpdate(slot: number): Promise<AdditionalLi
 /** Progress of the update the service is running for this library. */
 export function additionalLibraryUpdateStatus(slot: number): Promise<AdditionalLibraryUpdateStatus> {
   return seforimOp<AdditionalLibraryUpdateStatus>('additionalLibraryUpdateStatus', { slot })
+}
+
+/** Turns automatic updates on or off for one library (only possible when it has an update address). Returns the new list. */
+export async function setAdditionalLibraryAutoUpdate(slot: number, enabled: boolean): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryAutoUpdate', { slot, enabled })).rows
 }
 
 /** Removes the library in this slot (its slot is never reused). Returns the new list. */

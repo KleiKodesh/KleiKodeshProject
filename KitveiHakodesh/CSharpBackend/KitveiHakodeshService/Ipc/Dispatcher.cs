@@ -1209,6 +1209,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraryUpdateStatus(a.Slot)));
                 }
 
+                // Turns automatic updates on or off for one library (off until the user turns them on).
+                case "setAdditionalLibraryAutoUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryAutoUpdateArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryAutoUpdate(a.Slot, a.Enabled)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);

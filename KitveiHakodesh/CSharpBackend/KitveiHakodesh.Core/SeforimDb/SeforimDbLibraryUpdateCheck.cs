@@ -83,6 +83,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
+        /// <summary>Whether the library file names an update address and key (nothing is fetched).</summary>
+        public static bool HasUpdateSource(string libraryPath)
+        {
+            var meta = SeforimDbQueries.ReadSchemaMetaOfFile(libraryPath);
+            return meta.TryGetValue("update_manifest_url", out string? url) && !string.IsNullOrWhiteSpace(url) &&
+                   meta.TryGetValue("update_public_key", out string? key) && !string.IsNullOrWhiteSpace(key);
+        }
+
         public static async Task<AdditionalLibraryUpdateResult> CheckAsync(SeforimDbAdditionalLibrary library, CancellationToken ct) =>
             (await CheckWithManifestAsync(library, ct)).Result;
 

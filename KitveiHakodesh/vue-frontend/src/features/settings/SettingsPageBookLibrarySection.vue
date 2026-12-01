@@ -11,6 +11,7 @@ import {
   addAdditionalLibrary,
   removeAdditionalLibrary,
   checkAdditionalLibraryUpdate,
+  setAdditionalLibraryAutoUpdate,
   startAdditionalLibraryUpdate,
   additionalLibraryUpdateStatus,
   type AdditionalLibraryUpdateStatus,
@@ -280,6 +281,22 @@ function updateLine(slot: number): string {
   })
 }
 
+// Automatic updates: only offered for a library that provides an update address; off until turned on here.
+const autoUpdateBusy = ref(false)
+
+async function setAutoUpdate(slot: number, box: HTMLInputElement) {
+  autoUpdateBusy.value = true
+  try {
+    libraries.value = await setAdditionalLibraryAutoUpdate(slot, box.checked)
+  } catch (error) {
+    console.error('[settings] setAdditionalLibraryAutoUpdate failed:', error)
+    librariesError.value = error instanceof Error ? error.message : String(error)
+    box.checked = libraries.value.find((l) => l.slot === slot)?.autoUpdate ?? false   // the box shows what is really set
+  } finally {
+    autoUpdateBusy.value = false
+  }
+}
+
 const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
 </script>
 
@@ -342,6 +359,16 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
             <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
             <span v-else-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
+            <label v-if="library.hasUpdateSource || library.autoUpdate" class="libraries-auto">
+              <input
+                type="checkbox"
+                :checked="library.autoUpdate"
+                :disabled="autoUpdateBusy"
+                @change="setAutoUpdate(library.slot, $event.target as HTMLInputElement)"
+              />
+              <span>{{ $t('settings.libraries.autoUpdate') }}</span>
+            </label>
+            <span v-if="library.hasUpdateSource" class="libraries-update">{{ $t('settings.libraries.autoUpdateHint') }}</span>
           </div>
           <button
             v-if="canUpdate(library.slot)"
@@ -447,6 +474,16 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
 
 .libraries-update-now:hover:not(:disabled) {
   background: var(--control-bg-hover);
+}
+
+.libraries-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
 }
 
 .libraries-update {

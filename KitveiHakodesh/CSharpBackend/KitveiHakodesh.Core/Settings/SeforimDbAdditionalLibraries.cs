@@ -92,9 +92,41 @@ namespace KitveiHakodesh.Core.Settings
                 int removed = all.RemoveAll(l => l.Slot == slot);
                 if (removed == 0) return false;
                 Write(all);
+                SetAutoUpdate(slot, false);
+                AppSettingsRegistry.Set(App, Section, LastCheckKey(slot), "");
+                AppSettingsRegistry.Set(App, Section, AutoAttemptKey(slot), "");
                 return true;
             }
         }
+
+        // ── Automatic updates (off until the user turns them on, library by library) ─────────
+
+        private static string AutoUpdateKey(int slot) => "AdditionalLibraryAutoUpdate" + slot.ToString(CultureInfo.InvariantCulture);
+        private static string LastCheckKey(int slot) => "AdditionalLibraryLastAutoCheck" + slot.ToString(CultureInfo.InvariantCulture);
+
+        private static string AutoAttemptKey(int slot) => "AdditionalLibraryAutoAttempt" + slot.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>The newest version an AUTOMATIC install was already tried for (0 = none): a failed one is not
+        /// retried by itself until a newer version appears (the user can still press "Update now").</summary>
+        public static int GetAutoAttemptedVersion(int slot) =>
+            int.TryParse(AppSettingsRegistry.Get(App, Section, AutoAttemptKey(slot), ""), NumberStyles.None, CultureInfo.InvariantCulture, out int v) ? v : 0;
+
+        public static void SetAutoAttemptedVersion(int slot, int version) =>
+            AppSettingsRegistry.Set(App, Section, AutoAttemptKey(slot), version.ToString(CultureInfo.InvariantCulture));
+
+        /// <summary>Whether the user turned automatic updates on for this library (default: off).</summary>
+        public static bool GetAutoUpdate(int slot) => AppSettingsRegistry.Get(App, Section, AutoUpdateKey(slot), "") == "1";
+
+        public static void SetAutoUpdate(int slot, bool enabled) =>
+            AppSettingsRegistry.Set(App, Section, AutoUpdateKey(slot), enabled ? "1" : "");
+
+        /// <summary>When the automatic check last ran for this library, or null when it never did.</summary>
+        public static DateTime? GetLastAutoCheckUtc(int slot) =>
+            long.TryParse(AppSettingsRegistry.Get(App, Section, LastCheckKey(slot), ""), NumberStyles.None, CultureInfo.InvariantCulture, out long ticks)
+                ? new DateTime(ticks, DateTimeKind.Utc) : null;
+
+        public static void SetLastAutoCheckUtc(int slot, DateTime utc) =>
+            AppSettingsRegistry.Set(App, Section, LastCheckKey(slot), utc.Ticks.ToString(CultureInfo.InvariantCulture));
 
         private static List<SeforimDbAdditionalLibrary> Read()
         {
