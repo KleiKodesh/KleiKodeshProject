@@ -112,7 +112,7 @@
     "libraryCheckWaitingForRestart": "A newer library is ready; restart the app to use it.",
     "libraryCheckUnversioned": "This library has no version, so it cannot be updated automatically.",
     "libraryCheckFailed": "Could not check for updates. Check your connection and try again.",
-    "libraryOther": "You use another app's library (Otzaria or Zayit). That app updates it.",
+    "libraryOther": "Updates are off - you are using an external library",
     "service": "Windows service (recommended)",
     "serviceHint": "Runs the library in the background as a Windows service: faster startup, a file search index of your documents, and the service stays ready between Word and the app. Installation asks for administrator approval once.",
     "installing": "Installing...",
@@ -130,10 +130,10 @@
     "excludedHint": "Folders excluded from file search results. Changes take effect immediately; no index rebuild needed."
   },
   "libraries": {
-    "title": "More book libraries",
+    "title": "Library extensions",
     "desc": "Each library is a database file. Its folders join the main library's folders of the same name.",
     "empty": "No extra libraries added.",
-    "add": "Add library",
+    "add": "Add extension",
     "remove": "Remove",
     "close": "Close",
     "pickFailed": "Could not add the file",

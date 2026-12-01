@@ -4,7 +4,6 @@ import { t } from '@/i18n'
 import { measureSiteFrameMemory } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { webOrigin, websiteForUrl, websiteName } from './websitesList'
-import { websitesSettings } from './websitesSettings'
 
 /**
  * The live website iframes, one per web-view TAB - not per page component.
@@ -15,7 +14,7 @@ import { websitesSettings } from './websitesSettings'
  * hides it (visibility), so the site keeps everything: scroll, typed text, logins.
  *
  * Memory (measured: most sites 20-80 MB, a few 400-550 MB): a hidden site stays alive until
- *  - the reader unloads it (leave prompt / remembered choice / Settings), or
+ *  - the reader unloads it (the leave prompt), or
  *  - Windows reports low memory: the host pushes 'lowMemory' and the least recently used hidden
  *    site is unloaded, one per signal, like Firefox's tab unloader.
  * Never unloaded automatically: the shown site, one hidden less than PROTECT_RECENT_MS ago, one
@@ -126,28 +125,24 @@ async function memoryByFrame(): Promise<Record<string, number>> {
   return { ...measured, ...devMemoryOverride }
 }
 
-/** On leaving a heavy site: the remembered choice, the Settings choice, or ask. */
+/** From this many MB a hidden site counts as heavy. */
+const HEAVY_MB = 250
+
+/** On leaving a heavy site: ask (always). */
 async function decideOnLeave(frame: SiteFrame): Promise<void> {
-  const origin = webOrigin(frame.currentUrl)
-  const remembered = websitesSettings.remembered[origin]
-  if (remembered === 'keep' || websitesSettings.leaveAction === 'keep' && !remembered) return
   const mb = (await memoryByFrame())[frame.name] ?? 0
   if (frame.shown || !frame.live) return // came back meanwhile
-  if (remembered === 'unload' || websitesSettings.leaveAction === 'unload') {
-    if (mb >= websitesSettings.heavyMb && !frame.typed && !frame.loading) unloadSiteFrame(frame.tabId)
-    return
-  }
-  if (mb < websitesSettings.heavyMb) return
+  if (mb < HEAVY_MB) return
+  const origin = webOrigin(frame.currentUrl)
   const site = websiteForUrl(frame.currentUrl)
   leavePrompt.value = { tabId: frame.tabId, siteName: site ? websiteName(site) : origin, origin, mb: Math.round(mb), typed: frame.typed }
 }
 
 /** The leave prompt's answer. */
-export function answerLeavePrompt(choice: 'keep' | 'unload', remember: boolean): void {
+export function answerLeavePrompt(choice: 'keep' | 'unload'): void {
   const prompt = leavePrompt.value
   if (!prompt) return
   leavePrompt.value = null
-  if (remember) websitesSettings.remembered[prompt.origin] = choice
   if (choice === 'unload') unloadSiteFrame(prompt.tabId)
 }
 

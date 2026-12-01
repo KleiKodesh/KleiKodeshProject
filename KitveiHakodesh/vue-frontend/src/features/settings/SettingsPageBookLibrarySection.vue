@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
+import MessageBanner from '@/components/MessageBanner.vue'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
+import {
+  listAdditionalLibraries,
+  addAdditionalLibrary,
+  removeAdditionalLibrary,
+  type AdditionalLibrary,
+} from '@/webview-host/seforimApi'
 import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
 import {
   clearDbPath,
@@ -10,6 +19,7 @@ import {
   setDbPath,
   pickDbPath as pickDbPathWithDialog,
   pickLibraryArchivePath,
+  pickLocalFilePath,
   isOwnSeforimLibraryInUse,
   getTurnOffLibraryUpdates,
   checkSeforimLibraryUpdateNow,
@@ -18,6 +28,8 @@ import {
 
 // The KitveiHakodesh service owns the database path: it validates, persists (one registry
 // value for every runtime) and restarts on the new DB. The page then reloads.
+const { t } = useI18n()
+
 const dbPath = ref('')
 const dbExists = ref(true)
 const isOwnLibrary = ref(false)
@@ -31,6 +43,7 @@ onMounted(async () => {
   }
   isOwnLibrary.value = own
   isUpdatesOff.value = off === true
+  await loadLibraries()
 })
 
 async function pickDbPath() {
@@ -86,6 +99,50 @@ async function importLibraryFile() {
   if (path) await libraryDownload.importArchive(path)
 }
 
+
+// ── More book libraries ───────────────────────────────────────────────────────
+// Extra book databases (files like the main seforim.db), listed right here. The service keeps
+// the list; every add / remove is saved at once.
+
+const libraries = ref<AdditionalLibrary[]>([])
+const isLibrariesLoading = ref(true)
+const isLibrariesBusy = ref(false)
+const librariesError = ref('')
+const isLibrariesChanged = ref(false)
+
+async function loadLibraries() {
+  try {
+    libraries.value = await listAdditionalLibraries()
+  } catch (error) {
+    console.error('[settings] listAdditionalLibraries failed:', error)
+    librariesError.value = error instanceof Error ? error.message : t('settings.libraries.listFailed')
+  } finally {
+    isLibrariesLoading.value = false
+  }
+}
+
+async function changeLibraries(change: () => Promise<AdditionalLibrary[]>) {
+  isLibrariesBusy.value = true
+  librariesError.value = ''
+  try {
+    libraries.value = await change()
+    isLibrariesChanged.value = true
+  } catch (error) {
+    console.error('[settings] additional libraries change failed:', error)
+    librariesError.value = error instanceof Error ? error.message : t('settings.libraries.pickFailed')
+  } finally {
+    isLibrariesBusy.value = false
+  }
+}
+
+async function addLibrary() {
+  const picked = await pickLocalFilePath()
+  if (!picked) return
+  const label = picked.fileName.replace(/\.[^.]+$/, '')
+  await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))
+}
+
+const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
 </script>
 
 <template>
@@ -133,6 +190,38 @@ async function importLibraryFile() {
         @commit="commitDbPath"
       />
     </SettingRow>
+
+    <SettingRow
+      :label="$t('settings.libraries.title')"
+      :hint="$t('settings.libraries.desc')"
+    >
+      <div class="libraries">
+        <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
+        <div v-for="library in libraries" :key="library.slot" class="libraries-item">
+          <div class="libraries-text">
+            <span class="libraries-label">{{ library.label }}</span>
+            <span class="libraries-path">{{ library.path }}</span>
+            <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
+          </div>
+          <button
+            class="libraries-remove"
+            :title="$t('settings.libraries.remove')"
+            :disabled="isLibrariesBusy"
+            @click="removeLibrary(library.slot)"
+          >
+            <IconDelete20Regular />
+          </button>
+        </div>
+
+        <button class="libraries-item libraries-add" :disabled="isLibrariesBusy" @click="addLibrary">
+          <IconDatabaseLink20Regular />
+          <span>{{ $t('settings.libraries.add') }}</span>
+        </button>
+
+        <MessageBanner v-if="librariesError" :message="librariesError" @dismiss="librariesError = ''" />
+        <p v-if="isLibrariesChanged" class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
+      </div>
+    </SettingRow>
   </div>
 </template>
 
@@ -142,5 +231,105 @@ async function importLibraryFile() {
   margin-top: 6px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+.libraries {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.libraries-empty,
+.libraries-note {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.libraries-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.libraries-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 4px;
+}
+
+.libraries-label {
+  font-weight: 600;
+}
+
+.libraries-path {
+  direction: ltr;
+  text-align: end;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.libraries-problem {
+  color: var(--status-danger);
+}
+
+.libraries-remove {
+  flex: none;
+  display: inline-flex;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.libraries-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+}
+
+.libraries-remove:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* theme.css pins `svg { color: var(--text-secondary) }`; re-point the icons. */
+.libraries-remove svg {
+  width: 16px;
+  height: 16px;
+  color: var(--status-danger);
+}
+
+.libraries-add {
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  text-align: start;
+  color: var(--accent-color);
+}
+
+.libraries-add:hover:not(:disabled) span {
+  text-decoration: underline;
+}
+
+.libraries-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.libraries-add svg {
+  width: 16px;
+  height: 16px;
+  color: inherit;
 }
 </style>
