@@ -65,11 +65,17 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
   async function copyStitched(range: Range, gap: ReturnType<typeof gapBetween>) {
     let html: string
     if (gap) {
+      // The first and last blocks come from the service too: the Pages view draws a long block in pieces (one per page),
+      // so a drawn row may hold only part of it. A row that holds all of its block's text is cut at the selection as it is;
+      // a piece of a longer block gives the whole block (a little more text than selected, never less).
+      const blocks = await readRange(gap.start, gap.end + 1)
+      const textLength = (html: string) => { const holder = hostWindow.document.createElement('div'); holder.innerHTML = html; return holder.textContent?.length ?? 0 }
+      const isWhole = (row: HTMLElement, block: string) => (row.textContent?.length ?? 0) >= textLength(block)
       const head = range.cloneRange()
       head.setEndAfter(gap.first)
       const tail = range.cloneRange()
       tail.setStartBefore(gap.last)
-      html = serialize(head) + (await readRange(gap.start + 1, gap.end)).join('') + serialize(tail)
+      html = (isWhole(gap.first, blocks[0]!) ? serialize(head) : blocks[0]!) + blocks.slice(1, -1).join('') + (isWhole(gap.last, blocks.at(-1)!) ? serialize(tail) : blocks.at(-1)!)
     } else {
       html = (await readRange(0, options.blockCount())).join('')
     }
