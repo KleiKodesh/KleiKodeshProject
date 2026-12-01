@@ -16,6 +16,9 @@ namespace NakdanTaskPane.Core
 
         /// <summary>Vowelings of the word at <paramref name="offset"/> in <paramref name="context"/>, most likely first.</summary>
         Task<List<string>> WordOptionsAsync(string context, int offset, CancellationToken cancellationToken);
+
+        /// <summary>Starts the service and loads the model in the background, so the first request is quick. Never throws.</summary>
+        Task WarmUpAsync(CancellationToken cancellationToken);
     }
 
     public static class OfflineNakdan

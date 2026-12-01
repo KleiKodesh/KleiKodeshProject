@@ -12,8 +12,8 @@ namespace KitveiHakodeshLib.Service
     /// nakdanWordOptions, Core Nakdan\NakdimonNakdan). The model runs there, not in Word: Office
     /// loads its own onnxruntime.dll into Word, and the ONNX wrapper binds to that copy by name.
     ///
-    /// The pane is an owner of the service only while a call runs, so an idle Nakdan pane never
-    /// keeps the service alive. Messages are written and read by hand (this library carries no
+    /// The pane owns the service during a call and for 3 minutes after it (a lease), so the next
+    /// click finds the model loaded but an idle Nakdan pane never keeps the service alive. Messages are written and read by hand (this library carries no
     /// MessagePack package), in the shapes of the service's RpcRequest / RpcEnvelope.
     /// </summary>
     public static class KitveiHakodeshNakdanClient
@@ -22,8 +22,32 @@ namespace KitveiHakodeshLib.Service
         private static readonly IKitveiHakodeshServiceChannel Plain = new KitveiHakodeshServicePipeChannel();
         private static readonly IKitveiHakodeshServiceChannel SelfStarting = new KitveiHakodeshServiceSelfStartingChannel(Plain, Launcher);
 
+        /// <summary>After the last Nakdan call the pane keeps owning the service this long, so the next
+        /// click finds it running with the model loaded; then it lets go and the service may stop.</summary>
+        private static readonly TimeSpan Lease = TimeSpan.FromMinutes(3);
+        private static readonly object LeaseLock = new object();
+        private static Timer _leaseTimer;
+        private static bool _leased;
+        private static DateTime _lastUseUtc;
+
         /// <summary>The service exe is installed beside the add-in (Kitvei Hakodesh was installed).</summary>
         public static bool IsAvailable => KitveiHakodeshServiceLauncher.FindExecutable() != null;
+
+        /// <summary>
+        /// Starts the service and loads the model in the background (the pane calls it when offline
+        /// nikud is chosen), so the first real request does not wait for either. Never throws.
+        /// </summary>
+        public static async Task WarmUpAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await VowelizeAsync("א", cancellationToken).ConfigureAwait(false);   // one letter: loads the model
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine("Nakdan warm-up failed: " + ex);
+            }
+        }
 
         /// <summary>The text (undotted) with the model's nikud after each Hebrew letter.</summary>
         public static async Task<string> VowelizeAsync(string text, CancellationToken cancellationToken)
@@ -47,8 +71,15 @@ namespace KitveiHakodeshLib.Service
             return options;
         }
 
-        /// <summary>Starts the service if needed, owns it for this call, returns the reply's Result.</summary>
-        private static async Task<MsgPackReader> CallAsync(string op, byte[] args, CancellationToken cancellationToken)
+        /// <summary>
+        /// Starts the service if needed, owns it for this call, returns the reply's Result. All of it on
+        /// a pool thread: the launcher's checks (pipe listing, service manager) and the pipe connect are
+        /// partly synchronous, and the caller is Word's UI thread - run there, they froze Word.
+        /// </summary>
+        private static Task<MsgPackReader> CallAsync(string op, byte[] args, CancellationToken cancellationToken) =>
+            Task.Run(() => CallOnPoolAsync(op, args, cancellationToken), cancellationToken);
+
+        private static async Task<MsgPackReader> CallOnPoolAsync(string op, byte[] args, CancellationToken cancellationToken)
         {
             var request = new MsgPackWriter();
             request.MapHeader(2);
@@ -56,18 +87,45 @@ namespace KitveiHakodeshLib.Service
             request.Str("Args"); request.Bin(args);
 
             await Launcher.EnsureRunningAsync(cancellationToken, allowElevation: false).ConfigureAwait(false);
-            KitveiHakodeshServiceOwnership.WindowOpened(Plain);
-            byte[] reply;
-            try
-            {
-                reply = await SelfStarting.CallAsync(request.ToArray(), cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                // Off the caller's thread: WindowClosed waits up to 2 s for the goodbye.
-                _ = Task.Run(() => KitveiHakodeshServiceOwnership.WindowClosed());
-            }
+            RenewLease();
+            byte[] reply = await SelfStarting.CallAsync(request.ToArray(), cancellationToken).ConfigureAwait(false);
+            RenewLease();
             return ReadEnvelope(op, reply);
+        }
+
+        /// <summary>Owns the service now and for <see cref="Lease"/> after this call.</summary>
+        private static void RenewLease()
+        {
+            lock (LeaseLock)
+            {
+                _lastUseUtc = DateTime.UtcNow;
+                if (!_leased)
+                {
+                    _leased = true;
+                    KitveiHakodeshServiceOwnership.WindowOpened(Plain);
+                }
+                if (_leaseTimer == null)
+                    _leaseTimer = new Timer(_ => EndLease(), null, Lease, Timeout.InfiniteTimeSpan);
+                else
+                    _leaseTimer.Change(Lease, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private static void EndLease()
+        {
+            lock (LeaseLock)
+            {
+                if (!_leased) return;
+                // A call renewed the lease after this callback was already queued: wait out the rest.
+                TimeSpan left = _lastUseUtc + Lease - DateTime.UtcNow;
+                if (left > TimeSpan.Zero)
+                {
+                    _leaseTimer.Change(left, Timeout.InfiniteTimeSpan);
+                    return;
+                }
+                _leased = false;
+            }
+            KitveiHakodeshServiceOwnership.WindowClosed();   // on the timer's pool thread; waits up to 2 s
         }
 
         /// <summary>RpcEnvelope { Ok, Result (bin), Error, Detail, HandledErrors }: the Result, or an exception.</summary>

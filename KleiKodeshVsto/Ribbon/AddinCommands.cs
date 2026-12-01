@@ -227,6 +227,9 @@ namespace KleiKodesh.Ribbon
 
             public System.Threading.Tasks.Task<System.Collections.Generic.List<string>> WordOptionsAsync(string context, int offset, System.Threading.CancellationToken cancellationToken) =>
                 KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WordOptionsAsync(context, offset, cancellationToken);
+
+            public System.Threading.Tasks.Task WarmUpAsync(System.Threading.CancellationToken cancellationToken) =>
+                KitveiHakodeshLib.Service.KitveiHakodeshNakdanClient.WarmUpAsync(cancellationToken);
         }
 
         /// <summary>
