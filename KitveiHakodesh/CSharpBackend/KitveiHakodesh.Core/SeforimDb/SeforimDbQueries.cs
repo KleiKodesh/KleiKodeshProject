@@ -1086,6 +1086,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             var attached = new List<SeforimDbAdditionalLibrary>();
             foreach (var library in SeforimDbAdditionalLibraries.GetAll())
             {
+                // SQLite allows 10 attached databases and the companion takes one: leave headroom.
+                if (attached.Count >= MaxAttachedLibraries)
+                {
+                    skipped?.Add((library, "too many libraries: at most " + MaxAttachedLibraries + " are read at once"));
+                    continue;
+                }
                 string? reason = TryAttachLibrary(conn, library);
                 if (reason == null) attached.Add(library);
                 else skipped?.Add((library, reason));
@@ -1098,9 +1104,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (!File.Exists(library.Path)) return "the file is not on disk: " + library.Path;
             try
             {
-                if (!SchemaAttached(conn, library.Alias))
+                // A pooled connection keeps the schema attached: it was probed when it was attached, and a
+                // slot's file never changes (slots are never reused), so there is nothing to ask again.
+                if (SchemaAttached(conn, library.Alias)) return null;
+
+                using (var attach = conn.CreateCommand())
                 {
-                    using var attach = conn.CreateCommand();
                     attach.CommandText = SeforimDbSqlStrings.AttachLibrary(library.Alias);
                     attach.Parameters.AddWithValue("$path", library.Path);
                     attach.ExecuteNonQuery();
@@ -1109,12 +1118,27 @@ namespace KitveiHakodesh.Core.SeforimDb
                 probe.CommandText = SeforimDbSqlStrings.LibraryRequiredTables(library.Alias);
                 int found = 0;
                 using (var r = probe.ExecuteReader()) while (r.Read()) found++;
-                return found == 2 ? null : "the file has no book/line tables (not a seforim database)";
+                if (found == 2) return null;
+
+                // Not a book database: do not leave it attached, or the next open would take it for good.
+                DetachSchema(conn, library.Alias);
+                return "the file has no book/line tables (not a seforim database)";
             }
             catch (SqliteException e)
             {
+                try { DetachSchema(conn, library.Alias); } catch (SqliteException) { /* not attached: nothing to undo */ }
                 return "SQLite could not open it: " + e.Message;
             }
+        }
+
+        /// <summary>The most additional libraries attached at once (SQLite's limit is 10, the companion uses one).</summary>
+        private const int MaxAttachedLibraries = 8;
+
+        private static void DetachSchema(SqliteConnection conn, string alias)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.DetachLibrary(alias);
+            cmd.ExecuteNonQuery();
         }
 
         /// <summary>Null when the file opens as SQLite and has the book and line tables, else why not.</summary>

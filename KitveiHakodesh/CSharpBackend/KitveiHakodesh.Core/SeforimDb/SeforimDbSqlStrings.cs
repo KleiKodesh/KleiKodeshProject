@@ -679,6 +679,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>The path is bound; the alias is built from the integer slot, so it is never text a user typed.</summary>
         public static string AttachLibrary(string alias) => $"ATTACH DATABASE $path AS {alias}";
 
+        public static string DetachLibrary(string alias) => $"DETACH DATABASE {alias}";
+
         /// <summary>1 when the schema is attached on the connection.</summary>
         public const string IsSchemaAttached = "SELECT 1 FROM pragma_database_list WHERE name = @name";
 
