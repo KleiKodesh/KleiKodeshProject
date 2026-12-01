@@ -6,7 +6,32 @@ g.setTimeout ??= (fn, ms, ...a) => os.setTimeout(() => fn(...a), ms || 0);
 g.clearTimeout ??= h => os.clearTimeout(h);
 g.queueMicrotask ??= fn => Promise.resolve().then(fn);
 g.ReadableStream ??= ReadableStream; g.WritableStream ??= WritableStream; g.TransformStream ??= TransformStream;
-g.structuredClone ??= v => v;
+// A real copy: pdf.js's worker clears the arrays it just sent (OperatorList.flush, text chunks), so an identity
+// "clone" hands the main thread emptied arrays. Transferred ArrayBuffers are passed as they are.
+g.structuredClone ??= (value, options) => {
+  const transfer = new Set(options?.transfer ?? []);
+  const seen = new Map();
+  const copy = v => {
+    if (v === null || typeof v !== "object") return v;
+    if (seen.has(v)) return seen.get(v);
+    if (v instanceof ArrayBuffer) { const c = transfer.has(v) ? v : v.slice(0); seen.set(v, c); return c; }
+    if (ArrayBuffer.isView(v)) {
+      const buf = copy(v.buffer);
+      const c = v instanceof DataView ? new DataView(buf, v.byteOffset, v.byteLength) : new v.constructor(buf, v.byteOffset, v.length);
+      seen.set(v, c); return c;
+    }
+    if (v instanceof Date) return new Date(v.getTime());
+    if (v instanceof RegExp) return new RegExp(v.source, v.flags);
+    if (v instanceof Map) { const c = new Map(); seen.set(v, c); for (const [k, x] of v) c.set(copy(k), copy(x)); return c; }
+    if (v instanceof Set) { const c = new Set(); seen.set(v, c); for (const x of v) c.add(copy(x)); return c; }
+    if (Array.isArray(v)) { const c = new Array(v.length); seen.set(v, c); for (let i = 0; i < v.length; i++) c[i] = copy(v[i]); return c; }
+    if (v instanceof Error) { const c = new v.constructor(v.message); seen.set(v, c); c.name = v.name; c.stack = v.stack; return c; }
+    const c = {}; seen.set(v, c);
+    for (const k of Object.keys(v)) { const x = v[k]; if (typeof x !== "function") c[k] = copy(x); }
+    return c;
+  };
+  return copy(value);
+};
 g.navigator ??= { userAgent: "QuickJS", platform: "", language: "he" };
 if (!g.TextDecoder) {
   g.TextDecoder = class {
