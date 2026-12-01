@@ -58,8 +58,15 @@ static class LibraryUpdateCheck
         Console.WriteLine($"UPDATE files beside the library: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(library), Path.GetFileName(library) + "*").Select(Path.GetFileName))}");
 
         SqliteConnection.ClearAllPools();
-        var meta = SeforimDbQueries.ReadSchemaMetaOfFile(library);
-        Console.WriteLine($"UPDATE new file schema_meta db_version={(meta.TryGetValue("db_version", out var v) ? v : "?")} size {new FileInfo(library).Length:N0}");
+        string version;
+        using (var c = new SqliteConnection("Data Source=" + library + ";Mode=ReadOnly"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "select value from schema_meta where key = 'db_version'";
+            version = cmd.ExecuteScalar()?.ToString() ?? "?";
+        }
+        Console.WriteLine($"UPDATE new file schema_meta db_version={version} size {new FileInfo(library).Length:N0}");
         Ids("new", library);
         Diff(oldCopy, library);
         Open(queries, slot, library);
