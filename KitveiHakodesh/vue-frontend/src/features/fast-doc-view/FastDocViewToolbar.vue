@@ -178,19 +178,22 @@ const hostWindow = useHostWindow()
 const { t } = useI18n()
 
 // -- Groups, zones and the "more" menu (shared useGroupedToolbar, as the book view and PDF) --
-// RTL: navigation at the start (right); search, display and the notes pane in the centre;
-// the file's other ways to open at the end (left).
+// RTL, placed as the PDF toolbar's: side panel, layout and text look at the start (right); navigation,
+// search and zoom in the centre; notes pane, read aloud and other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper' | 'pages-scroll' | 'pages-spread'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
-  // START (as the PDF's): the side panel, the notes pane, how the text looks.
+  // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
+  // dropdowns in the PDF toolbar's order), then how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
-  // The notes split button has the clean-text combo's shape (button + chevron).
-  { key: 'notes', group: 'notes', zone: 'start', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
-  { key: 'notes-sync', group: 'notes', zone: 'start' },
+  { key: 'pages-view', group: 'layout', zone: 'start' },
+  { key: 'pages-fit', group: 'layout', zone: 'start' },
+  { key: 'pages-scroll', group: 'layout', zone: 'start' },
+  { key: 'pages-spread', group: 'layout', zone: 'start' },
+  { key: 'pages-paper', group: 'layout', zone: 'start' },
   { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
-    { key: 'ignore-margins', group: 'view', zone: 'start' },
+  { key: 'ignore-margins', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
@@ -199,14 +202,11 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'search', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
-  // read aloud: its own group, first in the end zone (the left side in RTL)
-  { key: 'read-aloud', group: 'read-aloud', zone: 'end' },
-  { key: 'pages-view', group: 'open', zone: 'end' },
-  // the Pages view's layout dropdowns (as the PDF toolbar's fit menu)
-  { key: 'pages-spread', group: 'open', zone: 'end' },
-  { key: 'pages-scroll', group: 'open', zone: 'end' },
-  { key: 'pages-fit', group: 'open', zone: 'end' },
-  { key: 'pages-paper', group: 'open', zone: 'end' },
+  // END (as the PDF's tools, then its file actions): the notes pane, read aloud, other ways to open.
+  // The notes split button has the clean-text combo's shape (button + chevron).
+  { key: 'notes', group: 'tools', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'notes-sync', group: 'tools', zone: 'end' },
+  { key: 'read-aloud', group: 'tools', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
@@ -364,8 +364,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <Teleport :to="hostWindow.document.body">
       <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
     </Teleport>
-    <!-- Three zones (RTL), as the book view and PDF: the side panel, notes pane and text look at the start
-         (right); navigation, search and zoom in the centre; the file's other ways to open at the end (left). -->
+    <!-- Three zones (RTL), placed as the PDF toolbar's: the side panel, layout and text look at the start
+         (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
+         ways to open at the end (left). -->
     <div class="tb-zone tb-zone-start" data-toolbar-background>
       <button
         v-bind="collapseAttrs('toc')"
@@ -376,50 +377,32 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
         <IconReaderSideBar :filled="tocVisible" />
       </button>
-      <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
-           closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
-      <ToolbarSplitDropdown
-        ref="notesPlaceMenu"
-        v-bind="collapseAttrs('notes')"
-        class="dropdown-host fast-doc-view-notes-place"
-        :active="notesVisible"
-        :disabled="!hasNotes"
-        :main-title="$t('fastDocView.notes')"
-        :options-title="$t('fastDocView.notesPlace')"
-        @toggle="emit('toggleNotes')"
-      >
-        <template #icon>
-          <IconLayoutRowTwo20Regular v-if="!notesVisible" />
-          <IconLayoutColumnTwoFocusRight20Filled v-else-if="shownNotesPlace() === 'right'" />
-          <IconLayoutColumnTwoFocusLeft20Filled v-else-if="shownNotesPlace() === 'left'" />
-          <IconLayoutRowTwoFocusBottom20Filled v-else />
-        </template>
-        <template #label>{{ $t('fastDocView.notes') }}</template>
-        <template v-for="(option, i) in NOTES_PLACES" :key="option.place">
-          <div v-if="i > 0" class="notes-place-separator" role="separator" />
-          <button
-            class="option-row"
-            role="menuitemradio"
-            :aria-checked="notesPlace === option.place"
-            :disabled="option.place !== 'bottom' && !canPlaceNotesBeside"
-            @click="pickNotesPlace(option.place)"
-          >
-            <input type="radio" tabindex="-1" :checked="notesPlace === option.place" :disabled="option.place !== 'bottom' && !canPlaceNotesBeside" />
-            <span>{{ $t(option.labelKey) }}</span>
-          </button>
-        </template>
-      </ToolbarSplitDropdown>
-      <!-- the book view's sync-commentaries toggle (same icon and tooltips), for the notes pane -->
+      <!-- The document as pages (FastDocView's paged view) or as one continuous column. -->
       <button
-        v-bind="collapseAttrs('notes-sync')"
-        :disabled="!hasNotes"
-        :class="{ active: notesSync }"
-        :title="notesSyncTitle"
-        @click="emit('toggleNotesSync')"
+        v-bind="collapseAttrs('pages-view')"
+        class="fast-doc-view-pages-view"
+        :class="{ active: pagesView }"
+        :aria-pressed="pagesView"
+        :title="$t('fastDocView.pagesView')"
+        @click="emit('togglePagesView')"
       >
-        <IconTimeline20Filled v-if="notesSync" />
-        <IconTimeline20Regular v-else />
+        <!-- the icon is the view the reader is in -->
+        <IconFastDocViewPages v-if="pagesView" />
+        <IconFastDocViewContinuous v-else />
       </button>
+      <!-- the Pages view's fit, scroll, spread and paper (menus as the PDF toolbar's fit menu) -->
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+      </span>
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-scroll')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuScroll')" :options="scrollOptions" :value="pagesScroll ?? 'vertical'" @select="emit('setPagesScroll', $event)" />
+      </span>
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-spread')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuSpread')" :options="spreadOptions" :value="pagesSpread ?? 'none'" @select="emit('setPagesSpread', $event)" />
+      </span>
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :options="paperOptions" :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+      </span>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
@@ -486,16 +469,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <IconSearch20Regular />
       </button>
-      <button
-        v-if="readAloudSupported"
-        v-bind="collapseAttrs('read-aloud')"
-        :class="{ active: readAloudOpen }"
-        :title="readAloudTitle"
-        @click="emit('toggleReadAloud')"
-      >
-        <IconReadAloud20Filled v-if="readAloudOpen" />
-        <IconReadAloud20Regular v-else />
-      </button>
       <!-- hold to repeat, as in the book view (shared usePressRepeat) -->
       <button
         v-bind="collapseAttrs('zoom')"
@@ -522,32 +495,60 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
-      <!-- The document as pages (FastDocView's paged view) or as one continuous column. -->
-      <button
-        v-bind="collapseAttrs('pages-view')"
-        class="fast-doc-view-pages-view"
-        :class="{ active: pagesView }"
-        :aria-pressed="pagesView"
-        :title="$t('fastDocView.pagesView')"
-        @click="emit('togglePagesView')"
+      <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
+           closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
+      <ToolbarSplitDropdown
+        ref="notesPlaceMenu"
+        v-bind="collapseAttrs('notes')"
+        class="dropdown-host fast-doc-view-notes-place"
+        :active="notesVisible"
+        :disabled="!hasNotes"
+        :main-title="$t('fastDocView.notes')"
+        :options-title="$t('fastDocView.notesPlace')"
+        @toggle="emit('toggleNotes')"
       >
-        <!-- the icon is the view the reader is in -->
-        <IconFastDocViewPages v-if="pagesView" />
-        <IconFastDocViewContinuous v-else />
+        <template #icon>
+          <IconLayoutRowTwo20Regular v-if="!notesVisible" />
+          <IconLayoutColumnTwoFocusRight20Filled v-else-if="shownNotesPlace() === 'right'" />
+          <IconLayoutColumnTwoFocusLeft20Filled v-else-if="shownNotesPlace() === 'left'" />
+          <IconLayoutRowTwoFocusBottom20Filled v-else />
+        </template>
+        <template #label>{{ $t('fastDocView.notes') }}</template>
+        <template v-for="(option, i) in NOTES_PLACES" :key="option.place">
+          <div v-if="i > 0" class="notes-place-separator" role="separator" />
+          <button
+            class="option-row"
+            role="menuitemradio"
+            :aria-checked="notesPlace === option.place"
+            :disabled="option.place !== 'bottom' && !canPlaceNotesBeside"
+            @click="pickNotesPlace(option.place)"
+          >
+            <input type="radio" tabindex="-1" :checked="notesPlace === option.place" :disabled="option.place !== 'bottom' && !canPlaceNotesBeside" />
+            <span>{{ $t(option.labelKey) }}</span>
+          </button>
+        </template>
+      </ToolbarSplitDropdown>
+      <!-- the book view's sync-commentaries toggle (same icon and tooltips), for the notes pane -->
+      <button
+        v-bind="collapseAttrs('notes-sync')"
+        :disabled="!hasNotes"
+        :class="{ active: notesSync }"
+        :title="notesSyncTitle"
+        @click="emit('toggleNotesSync')"
+      >
+        <IconTimeline20Filled v-if="notesSync" />
+        <IconTimeline20Regular v-else />
       </button>
-      <!-- the Pages view's zoom fit and paper (menus as the PDF toolbar's fit menu) -->
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-spread')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('pdfReader.menuSpread')" :options="spreadOptions" :value="pagesSpread ?? 'none'" @select="emit('setPagesSpread', $event)" />
-      </span>
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-scroll')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('pdfReader.menuScroll')" :options="scrollOptions" :value="pagesScroll ?? 'vertical'" @select="emit('setPagesScroll', $event)" />
-      </span>
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
-      </span>
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :options="paperOptions" :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
-      </span>
+      <button
+        v-if="readAloudSupported"
+        v-bind="collapseAttrs('read-aloud')"
+        :class="{ active: readAloudOpen }"
+        :title="readAloudTitle"
+        @click="emit('toggleReadAloud')"
+      >
+        <IconReadAloud20Filled v-if="readAloudOpen" />
+        <IconReadAloud20Regular v-else />
+      </button>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
       <ConversionActionButton
