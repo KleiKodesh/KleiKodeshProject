@@ -35,6 +35,7 @@
   "notesPlaceBottom": "הערות למטה",
   "notesPlaceRight": "הערות מימין",
   "notesPlaceLeft": "הערות משמאל",
+  "pagesView": "תצוגת עמודים\nהצג את המסמך כעמודים, עם כותרות עליונות ותחתונות והערות שוליים",
   "ignoreMargins": "התעלם משולי המסמך\nרוחב עמודת קריאה רגיל",
   "readError": "חלק מהמסמך לא ניתן לקריאה",
   "openFailure": {

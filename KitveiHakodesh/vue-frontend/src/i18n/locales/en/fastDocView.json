@@ -35,6 +35,7 @@
   "notesPlaceBottom": "Notes at the bottom",
   "notesPlaceRight": "Notes on the right",
   "notesPlaceLeft": "Notes on the left",
+  "pagesView": "Page view\nShow the document as pages, with headers, footers and footnotes",
   "ignoreMargins": "Ignore document margins\nUse the regular reading-column width",
   "readError": "Part of the document could not be read",
   "openFailure": {

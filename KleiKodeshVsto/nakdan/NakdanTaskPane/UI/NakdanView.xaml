@@ -152,9 +152,19 @@
                          IsChecked="{Binding IsOffline, Mode=TwoWay}"
                          IsEnabled="{Binding IsOfflineAvailable}"
                          Content="{x:Static p:Strings.Mode_Offline}"/>
-            <TextBlock Text="{x:Static p:Strings.Mode_OfflineNote}"
-                       FontSize="11" TextWrapping="Wrap" Margin="20,0,0,12"
-                       Foreground="{StaticResource TextSecBrush}"/>
+            <TextBlock FontSize="11" TextWrapping="Wrap" Margin="20,0,0,12"
+                       Foreground="{StaticResource TextSecBrush}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="{x:Static p:Strings.Mode_OfflineNote}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOfflineAvailable}" Value="False">
+                                <Setter Property="Text" Value="{x:Static p:Strings.Mode_OfflineMissing}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
 
             <!-- ─────────────────────────────────────────────────
                  GENRE SELECTOR

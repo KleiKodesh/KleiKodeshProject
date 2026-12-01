@@ -287,6 +287,17 @@ public sealed class Dispatcher(
                 }
                 case "fastDocViewSections":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Sections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageSections":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageSections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPageAnchors":
+                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageAnchors(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewHeaderFooter":
+                {
+                    var a = MsgPack.De<FastDocViewHeaderFooterArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.HeaderFooter(a.DocumentId, a.Story)));
+                }
+                case "fastDocViewNoteKinds":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteKinds(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewWeights":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Weights(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewScan":
@@ -961,6 +972,20 @@ public sealed class Dispatcher(
 
                 case "dictAbbrevSenses":
                     return RpcResponse.Ok(MsgPack.Ser(dictionary.AbbrevSenses(Candidates(req.Args))));
+
+                // ── Offline nikud for the Word add-in's Nakdan pane (Core Nakdan\NakdimonNakdan) ──
+                // CPU work (about 1,800 characters a second): off the pipe thread.
+                case "nakdanVowelize":
+                {
+                    string text = MsgPack.De<NakdanVowelizeArgs>(req.Args).Text ?? "";
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.Vowelize(text, ct), ct)));
+                }
+
+                case "nakdanWordOptions":
+                {
+                    var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                }
 
                 // ── Seforim DB — catalog ───────────────────────────────────────
                 case "getBookById":
