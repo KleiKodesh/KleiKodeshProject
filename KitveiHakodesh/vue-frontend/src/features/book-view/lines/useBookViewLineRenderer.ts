@@ -10,7 +10,7 @@ import { appendUnmarkedNotesMarker, lineNotesSig } from './lineNotes'
 import type { useSettingsStore } from '@/stores/settingsStore'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { Note } from '../lines/useBookViewNotes'
-import { markReadAloudWord, type ReadAloudWordMark } from './readAloudWordMark'
+import { markReadAloudWord, type ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 
 type SettingsStore = ReturnType<typeof useSettingsStore>
 

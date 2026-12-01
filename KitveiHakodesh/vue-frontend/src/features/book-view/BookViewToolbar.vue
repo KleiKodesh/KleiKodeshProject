@@ -118,7 +118,7 @@ function toggleFlowText() {
   settingsStore.linesLayout = flowText.value ? 'rows' : 'flow'
 }
 
-/** Read aloud lives in its own panel (BookViewReadAloudPanel); this button opens and closes it. */
+/** Read aloud lives in its own panel (ReadAloudPanel); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 const readAloudLabel = computed(() => t('bookView.toolbar.readAloud'))
 /** The toolbar button's tooltip: the name, then what it reads, on new lines. */

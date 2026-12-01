@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { IconChevronDown12Regular, IconCheckmark16Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useDropdownViewportFit } from '@/composables/useDropdownViewportFit'
-import { isOfferedVoice } from './useBookViewReadAloud'
+import { isOfferedVoice } from '@/composables/readAloud/useReadAloud'
 
 /**
  * The read-aloud voice choice: the offered voices only (isOfferedVoice). The button shows the voice's short name

@@ -640,11 +640,6 @@ export async function setAdditionalLibraryAutoUpdate(slot: number, enabled: bool
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryAutoUpdate', { slot, enabled })).rows
 }
 
-/** Renames the library's badge (the short tag shown after a book's title). Returns the new list. */
-export async function renameAdditionalLibrary(slot: number, label: string): Promise<AdditionalLibrary[]> {
-  return (await seforimOp<{ rows: AdditionalLibrary[] }>('renameAdditionalLibrary', { slot, label })).rows
-}
-
 /** Removes the library in this slot (its slot is never reused). Returns the new list. */
 export async function removeAdditionalLibrary(slot: number): Promise<AdditionalLibrary[]> {
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows

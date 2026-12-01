@@ -14,9 +14,9 @@ import {
   IconFastForward20Regular,
   IconRewind20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import { READ_ALOUD_RATE_MIN, READ_ALOUD_RATE_MAX, READ_ALOUD_RATE_STEP, type BookViewReadAloud } from './useBookViewReadAloud'
-import BookViewReadAloudVoicePicker from './BookViewReadAloudVoicePicker.vue'
-import BookViewReadAloudSkipDropdown from './BookViewReadAloudSkipDropdown.vue'
+import { READ_ALOUD_RATE_MIN, READ_ALOUD_RATE_MAX, READ_ALOUD_RATE_STEP, type ReadAloud } from '@/composables/readAloud/useReadAloud'
+import ReadAloudVoicePicker from './ReadAloudVoicePicker.vue'
+import ReadAloudSkipDropdown from './ReadAloudSkipDropdown.vue'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -26,7 +26,7 @@ const hostWindow = useHostWindow()
  * toolbar's read-aloud button is on. The text is RTL, so the line before
  * points right (the "next" glyph) and the line after points left.
  */
-const props = defineProps<{ readAloud: BookViewReadAloud }>()
+const props = defineProps<{ readAloud: ReadAloud }>()
 const emit = defineEmits<{ play: []; close: [] }>()
 const { t } = useI18n()
 
@@ -111,12 +111,12 @@ function onVoiceChange(voiceUri: string) {
       <IconFastForward20Regular class="rtl-flip" />
     </button>
     <div class="separator" />
-    <BookViewReadAloudSkipDropdown
+    <ReadAloudSkipDropdown
       v-model:enabled="r.skipEnabled.value"
       v-model:options="r.skipOptions.value"
       @changed="r.applySettingsChange()"
     />
-    <BookViewReadAloudVoicePicker :voices="r.voices.value" :model-value="r.voiceUri.value" @update:model-value="onVoiceChange" />
+    <ReadAloudVoicePicker :voices="r.voices.value" :model-value="r.voiceUri.value" @update:model-value="onVoiceChange" />
     <div class="separator" />
     <button :title="t('bookView.readAloud.close')" @click="emit('close')">
       <IconDismiss20Regular />

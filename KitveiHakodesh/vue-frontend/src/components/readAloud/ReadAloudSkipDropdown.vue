@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { IconTextStrikethrough20Regular, IconTextStrikethrough20Filled } from '@iconify-prerendered/vue-fluent'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
-import { SKIP_OPTION_KEYS, type ReadAloudSkipOptions } from './readAloudSkip'
+import { SKIP_OPTION_KEYS, type ReadAloudSkipOptions } from '@/composables/readAloud/readAloudSkip'
 
 /**
  * What read aloud skips: the main half turns skipping on/off, the chevron opens the

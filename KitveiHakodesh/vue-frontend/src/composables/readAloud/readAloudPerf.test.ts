@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { withSpelledHeadingNumbers } from './readAloudHeadingNumbers'
 import { DEFAULT_SKIP_OPTIONS, readAloudTextOfPlain } from './readAloudSkip'
 import { withDivineNamesSpoken } from './readAloudDivineNames'
-import { chooseExpansion, withExpansions, withVocalization } from './readAloudDicta'
+import { chooseExpansion, withExpansions } from './readAloudDicta'
 
 it('long lines are processed fast (no regex backtracking)', () => {
   const words = 'ומשה היה רועה את צאן יתרו חותנו (בראשית י"ב כ\') ויבא אל הר האלהים חורבה ר\' יהושע אומר ויחר אף ד\' במשה אלהינו ה\' אלקים'.split(' ')
@@ -14,7 +14,7 @@ it('long lines are processed fast (no regex backtracking)', () => {
     const t = readAloudTextOfPlain(long, { ...DEFAULT_SKIP_OPTIONS, links: true, parentheses: true, squareBrackets: true, singleLetterWords: true })
     withSpelledHeadingNumbers(withDivineNamesSpoken(t), false)
     withSpelledHeadingNumbers(t, true)
-    withVocalization(withExpansions(t, []), t.spoken)
+    withExpansions(t, [])
     chooseExpansion('רשב"י', ['רשב"י', 'רבי שמעון בר יוחאי', 'רבי שמואל בן יעקב'])
   }
   // Per line: tens of ms at most (a backtracking regex took seconds).

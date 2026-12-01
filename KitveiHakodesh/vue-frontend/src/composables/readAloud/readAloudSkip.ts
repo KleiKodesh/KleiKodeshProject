@@ -76,7 +76,15 @@ function build(full: string, keep: boolean[], options: ReadAloudSkipOptions | nu
   return { full, spoken, toFull }
 }
 
-/** A line's HTML as read-aloud text. `options` null = skip nothing. */
+/**
+ * FastDocView's web-archive text: the nearest element with data-wa-hidden says "hidden" (its
+ * room kept, its text not shown) or "visible" (shown again inside a hidden one).
+ */
+function isHiddenByArchive(element: Element | null | undefined): boolean {
+  return element?.closest('[data-wa-hidden]')?.getAttribute('data-wa-hidden') === 'hidden'
+}
+
+/** A line's HTML as read-aloud text. `options` null = skip nothing (note markers, ruby guides and hidden text are never read). */
 export function readAloudTextOfLine(html: string, options: ReadAloudSkipOptions | null): ReadAloudText {
   const body = htmlParser.parseFromString(html, 'text/html').body
   let full = ''
@@ -85,9 +93,12 @@ export function readAloudTextOfLine(html: string, options: ReadAloudSkipOptions 
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement
-    // Note markers (superscript numbers and letters) are never read.
+    // Note markers (superscript numbers and letters) are never read; nor what a document
+    // view does not show as text: a ruby's phonetic guide, text a web archive hides.
     const skipped =
       !!parent?.closest('sup') ||
+      !!parent?.closest('rt,rp') ||
+      isHiddenByArchive(parent) ||
       (!!options &&
         ((options.links && !!parent?.closest('a')) ||
           (options.headings && !!parent?.closest('h1,h2,h3,h4,h5,h6'))))

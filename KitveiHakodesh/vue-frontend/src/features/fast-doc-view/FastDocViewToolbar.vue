@@ -19,6 +19,8 @@ import {
   IconInfo20Regular,
   IconDismiss20Regular,
   IconCheckmark20Regular,
+  IconReadAloud20Regular,
+  IconReadAloud20Filled,
 } from '@iconify-prerendered/vue-fluent'
 import IconFastDocViewPages from './IconFastDocViewPages.vue'
 import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
@@ -66,6 +68,8 @@ const props = defineProps<{
   /** The Pages view's page at the top and its page count (the page box). */
   pageNumber?: number
   pageCount?: number
+  /** The read-aloud panel is open (the book view's read aloud, shared). */
+  readAloudOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -86,6 +90,7 @@ const emit = defineEmits<{
   openConvertedPdf: []
   openInDefaultApp: []
   toggleSearch: []
+  toggleReadAloud: []
   showDetails: []
   goToNextLine: []
   goToPreviousLine: []
@@ -132,7 +137,7 @@ const { t } = useI18n()
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box'
-  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app'
+  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, the notes pane, how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
@@ -147,6 +152,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
+  { key: 'read-aloud', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   { key: 'pages-view', group: 'open', zone: 'end' },
@@ -156,11 +162,14 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'search', 'section-jump', 'line-step', 'toc',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc',
 ]
+/** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
+const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
   if (key === 'page-box') return props.pagesView
+  if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
@@ -173,6 +182,7 @@ function collapseAttrs(key: FastDocToolbarKey) {
   return { class: { collapsible: true, collapsed: !visible }, inert: !visible }
 }
 const overflowButtonEl = ref<HTMLElement | null>(null)
+const readAloudTitle = computed(() => `${t('bookView.toolbar.readAloud')}\n${t('bookView.toolbar.readAloudHint')}`)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
 /** Ctrl+D: opens the clean-text options dropdown. */
 defineExpose({ openCleanText: () => cleanTextRef.value?.open() })
@@ -236,6 +246,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'search':
         items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('fastDocView.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
+        break
+      case 'read-aloud':
+        items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: t('bookView.toolbar.readAloud'), title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
       case 'zoom':
         items.push({ type: 'heading', label: ZOOM_LABEL.value })
@@ -409,6 +422,16 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         @click="emit('toggleSearch')"
       >
         <IconSearch20Regular />
+      </button>
+      <button
+        v-if="readAloudSupported"
+        v-bind="collapseAttrs('read-aloud')"
+        :class="{ active: readAloudOpen }"
+        :title="readAloudTitle"
+        @click="emit('toggleReadAloud')"
+      >
+        <IconReadAloud20Filled v-if="readAloudOpen" />
+        <IconReadAloud20Regular v-else />
       </button>
       <!-- hold to repeat, as in the book view (shared usePressRepeat) -->
       <button

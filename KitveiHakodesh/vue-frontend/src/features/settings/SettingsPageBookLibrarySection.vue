@@ -12,7 +12,6 @@ import {
   removeAdditionalLibrary,
   checkAdditionalLibraryUpdate,
   setAdditionalLibraryAutoUpdate,
-  renameAdditionalLibrary,
   startAdditionalLibraryUpdate,
   additionalLibraryUpdateStatus,
   type AdditionalLibraryUpdateStatus,
@@ -160,8 +159,8 @@ async function changeLibraries(change: () => Promise<AdditionalLibrary[]>) {
 async function addLibrary() {
   const picked = await pickLocalFilePath({ dbOnly: true })
   if (!picked) return
-  // No name given: the service picks a short tag (the library's own display name, else the file name without its version).
-  await changeLibraries(() => addAdditionalLibrary(picked.filePath, ''))
+  const label = picked.fileName.replace(/\.[^.]+$/, '')
+  await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))
 }
 
 // "Check for update" on an extra library: asks its own signed manifest; nothing is downloaded.
@@ -293,24 +292,6 @@ function updateLine(slot: number): string {
   })
 }
 
-// The tag shown after the books of a library: click the name to rename it.
-const renamingSlot = ref<number | null>(null)
-const renameText = ref('')
-
-function startRename(library: AdditionalLibrary) {
-  renamingSlot.value = library.slot
-  renameText.value = library.label
-}
-
-async function commitRename() {
-  const slot = renamingSlot.value
-  renamingSlot.value = null
-  if (slot === null) return
-  const current = libraries.value.find((l) => l.slot === slot)
-  if (!current || renameText.value.trim() === '' || renameText.value.trim() === current.label) return
-  await changeLibraries(() => renameAdditionalLibrary(slot, renameText.value.trim()))
-}
-
 // Automatic updates: only offered for a library that provides an update address; off until turned on here.
 const autoUpdateBusy = ref(false)
 
@@ -384,21 +365,7 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
         <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
         <div v-for="library in libraries" :key="library.slot" class="libraries-item">
           <div class="libraries-text">
-            <input
-              v-if="renamingSlot === library.slot"
-              v-model="renameText"
-              class="libraries-rename"
-              :aria-label="$t('settings.libraries.rename')"
-              @keydown.enter.prevent="commitRename"
-              @keydown.esc.prevent="renamingSlot = null"
-              @blur="commitRename"
-            />
-            <span
-              v-else
-              class="libraries-label libraries-label-edit"
-              :title="$t('settings.libraries.rename')"
-              @click="startRename(library)"
-            >{{ library.label }}</span>
+            <span class="libraries-label">{{ library.label }}</span>
             <span class="libraries-path">{{ library.path }}</span>
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
             <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
@@ -490,22 +457,6 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
   flex-direction: column;
   gap: 2px;
   padding-block: 4px;
-}
-
-.libraries-label-edit {
-  cursor: text;
-}
-
-.libraries-rename {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 1px 4px;
-  font: inherit;
-  font-weight: 600;
-  color: var(--text-primary);
-  background: var(--bg-primary);
-  border: 1px solid var(--accent-color);
-  border-radius: 3px;
 }
 
 .libraries-label {

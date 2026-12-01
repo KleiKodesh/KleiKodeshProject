@@ -151,7 +151,6 @@
     "updateFailed": "The update failed: {error}",
     "autoUpdate": "Update automatically",
     "autoUpdateHint": "Checks the update address this library file provides, once a day while the app runs, and installs a newer version by itself. It might not work: the address can change or stop answering, and the download is large.",
-    "rename": "Click to rename the tag shown after this library's books",
     "checkUpdate": "Check for update",
     "checkingUpdate": "Checking…",
     "noUpdateSource": "This library has no update source.",

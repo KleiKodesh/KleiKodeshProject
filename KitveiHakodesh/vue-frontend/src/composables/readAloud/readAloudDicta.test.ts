@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { chooseExpansion, withExpansions, withVocalization } from './readAloudDicta'
+import { chooseExpansion, withExpansions } from './readAloudDicta'
 import { DEFAULT_SKIP_OPTIONS, readAloudTextOfPlain, type ReadAloudText } from './readAloudSkip'
 
 const plain = (s: string): ReadAloudText => ({ full: s, spoken: s, toFull: [...s].map((_, i) => i).concat(s.length) })
@@ -13,16 +13,6 @@ describe('withExpansions', () => {
     expect(out.toFull.length).toBe(out.spoken.length + 1)
     expect(Math.max(...out.toFull.slice(4, 4 + 'רבי שלמה יצחקי'.length))).toBe(7)
     expect(out.toFull[out.spoken.length]).toBe(t.full.length)
-  })
-})
-
-describe('withVocalization', () => {
-  it('keeps points on their letters and refuses different letters', () => {
-    const t = plain('שלום')
-    const out = withVocalization(t, 'שָׁלוֹם')!
-    expect(out.spoken).toBe('שָׁלוֹם')
-    expect(out.toFull[out.spoken.length]).toBe(4)
-    expect(withVocalization(t, 'שלמה')).toBeNull()
   })
 })
 
