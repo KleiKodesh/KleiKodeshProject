@@ -1,16 +1,13 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text;
-using System.Threading;
 
-namespace NakdanTaskPane.Core.Offline
+namespace KitveiHakodesh.Core.Nakdan
 {
     /// <summary>
     /// Offline nikud with the Nakdimon model: whole texts, and alternative vowelings for one word.
-    /// Modern Hebrew only (no genres), no meteg, no qamats qatan.
+    /// Modern Hebrew only (no genres), no meteg, no qamats qatan. Served to the Word add-in's
+    /// Nakdan pane by the service ops nakdanVowelize / nakdanWordOptions.
     /// </summary>
-    internal static class NakdimonNakdan
+    public static class NakdimonNakdan
     {
         private const int RowsPerRun = 64;   // a cancel or progress step every ~5,000 characters
 
@@ -67,7 +64,7 @@ namespace NakdanTaskPane.Core.Offline
             for (int i = 0; i < context.Length; i++)
             {
                 if (i == offset) plainOffset = plain.Length;
-                if (!context[i].IsNikkudChar() && !(context[i] >= '֑' && context[i] <= '֯'))
+                if (!IsMark(context[i]))
                     plain.Append(context[i]);
             }
             string text = plain.ToString();
@@ -110,6 +107,14 @@ namespace NakdanTaskPane.Core.Offline
             }
             return result;
         }
+
+        /// <summary>Nikud, dagesh, shin/sin dots, meteg, rafe, qamats qatan and cantillation marks.</summary>
+        private static bool IsMark(char c) =>
+            (c >= '֑' && c <= 'ֽ') || c == 'ֿ' || c == 'ׁ' || c == 'ׂ' ||
+            c == 'ׄ' || c == 'ׅ' || c == 'ׇ';
+
+        /// <summary>True when the model is installed beside the service.</summary>
+        public static bool IsInstalled => NakdimonModel.IsInstalled;
 
         private static List<KeyValuePair<double, string>> LetterChoices(char c, NakdimonModel.Scores scores, int pos)
         {

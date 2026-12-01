@@ -79,5 +79,6 @@ Check at least one option in the dropdown.</value></data>
   <data name="Sugg_Note" xml:space="preserve"><value>Suggestions are computed on this computer; not all of them are real words.</value></data>
   <data name="Credit_Dicta" xml:space="preserve"><value>Online nikud: Dicta's Nakdan</value></data>
   <data name="Credit_Nakdimon" xml:space="preserve"><value>Offline nikud and suggestions: Nakdimon by Elazar Gershuni (MIT license)</value></data>
-  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>The files for nikud on this computer are missing, and Dicta cannot be reached. Reinstall the add-in.</value></data>
+  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>Dicta cannot be reached, and nikud on this computer is available only when Kitvei Hakodesh is installed.</value></data>
+  <data name="Mode_OfflineMissing" xml:space="preserve"><value>Nikud on this computer and word suggestions are available when Kitvei Hakodesh is installed.</value></data>
 </root>

@@ -1,5 +1,5 @@
-# Builds the minimal ONNX Runtime the Nakdan pane uses for offline nikud
-# (KleiKodeshVsto/nakdan/NakdanTaskPane/Nakdimon/win-x64|win-x86/onnxruntime.dll; see README.md there).
+# Builds the minimal ONNX Runtime the service uses for the Nakdan pane's offline nikud
+# (KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Nakdan/onnxruntime.dll, 64-bit; see README.md there).
 # Run by hand only when the Nakdimon model or the runtime version changes, then commit the DLLs.
 # The source is our fork: microsoft/onnxruntime left GitHub (404, 2026-12-01).
 # NetFree blocks artifact downloads here, so the DLLs are also committed to the branch
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, x86]
+        arch: [x64]   # the service is 64-bit only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,16 +36,15 @@ jobs:
       - name: Build tools
         run: pip install flatbuffers numpy
       # Minimal build: ORT-format models only, only Nakdimon's operators. Exceptions stay ON:
-      # inside Word an error must throw to C#, never end the process.
+      # an error must throw to C#, never end the service.
       - name: Build (${{ matrix.arch }})
         shell: pwsh
         working-directory: ort
         run: |
-          $ops = Resolve-Path ../KleiKodeshVsto/nakdan/NakdanTaskPane/Nakdimon/nakdimon.ops.config
+          $ops = Resolve-Path ../KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Nakdan/nakdimon.ops.config
           $a = @('--config','MinSizeRel','--build_shared_lib','--parallel','--skip_tests','--disable_ml_ops',
                  '--include_ops_by_config',$ops,'--minimal_build','--cmake_generator','Visual Studio 18 2026',
                  '--compile_no_warning_as_error','--cmake_extra_defines','onnxruntime_BUILD_UNIT_TESTS=OFF')
-          if ('${{ matrix.arch }}' -eq 'x86') { $a += '--x86' }
           ./build.bat @a
           if ($LASTEXITCODE) { exit 1 }
       - name: Size and hash

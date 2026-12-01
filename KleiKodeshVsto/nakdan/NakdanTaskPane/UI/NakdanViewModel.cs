@@ -210,7 +210,7 @@ namespace NakdanTaskPane.UI
         private NakdanMode _mode;
 
         public bool IsOnlineAvailable  => DictaProClient.IsAvailable;
-        public bool IsOfflineAvailable => Core.Offline.NakdimonModel.IsInstalled;
+        public bool IsOfflineAvailable => OfflineNakdan.IsAvailable;
 
         public bool IsOnline
         {
@@ -513,14 +513,14 @@ namespace NakdanTaskPane.UI
             _suggestionsCts = cts;
             if (!IsOfflineAvailable)
             {
-                SuggestionsStatus = NakdanTaskPane.Properties.Strings.Sugg_LoadFailed;
+                SuggestionsStatus = NakdanTaskPane.Properties.Strings.Mode_OfflineMissing;
                 return;
             }
 
             try
             {
                 string ctx = context; int off = offset;
-                List<string> options = await Task.Run(() => Core.Offline.NakdimonNakdan.WordOptions(ctx, off), cts.Token);
+                List<string> options = await OfflineNakdan.Provider.WordOptionsAsync(ctx, off, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 foreach (string o in options) WordOptions.Add(o);
                 SuggestionsStatus = options.Count == 0 ? NakdanTaskPane.Properties.Strings.Sugg_None : string.Empty;

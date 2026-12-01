@@ -973,6 +973,20 @@ public sealed class Dispatcher(
                 case "dictAbbrevSenses":
                     return RpcResponse.Ok(MsgPack.Ser(dictionary.AbbrevSenses(Candidates(req.Args))));
 
+                // ── Offline nikud for the Word add-in's Nakdan pane (Core Nakdan\NakdimonNakdan) ──
+                // CPU work (about 1,800 characters a second): off the pipe thread.
+                case "nakdanVowelize":
+                {
+                    string text = MsgPack.De<NakdanVowelizeArgs>(req.Args).Text ?? "";
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.Vowelize(text, ct), ct)));
+                }
+
+                case "nakdanWordOptions":
+                {
+                    var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                }
+
                 // ── Seforim DB — catalog ───────────────────────────────────────
                 case "getBookById":
                 {
