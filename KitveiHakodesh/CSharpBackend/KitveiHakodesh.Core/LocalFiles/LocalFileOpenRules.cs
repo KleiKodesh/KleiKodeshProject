@@ -26,11 +26,25 @@ public static class LocalFileOpenRules
     /// says whether it must be rendered (Word family) before it is served.</summary>
     public static bool IsSupported(string path, out bool needsConvert)
     {
+        needsConvert = false;
+        // Reject directory-traversal sequences outright, so every caller gets this guard even
+        // one that skips its own path validation - a path with a ".." segment does not name a
+        // single canonical file and must never be treated as openable.
+        if (HasTraversalSegment(path)) return false;
         string ext = Path.GetExtension(path).ToLowerInvariant();
         // .xml is opened only when its content is a Word document (FastDocView reads it; Word converts it)
         if (ext == ".xml") { needsConvert = true; return IsWordXml(path); }
         needsConvert = Array.IndexOf(ConvertExtensions, ext) >= 0;
         return needsConvert || Array.IndexOf(DirectExtensions, ext) >= 0;
+    }
+
+    /// <summary>True when any path segment is "..": a directory-traversal sequence that could
+    /// escape the intended folder.</summary>
+    private static bool HasTraversalSegment(string path)
+    {
+        foreach (string segment in path.Split('/', '\\'))
+            if (segment == "..") return true;
+        return false;
     }
 
     /// <summary>True when an .xml file is a Word document: its root element is Flat OPC's pkg:package
