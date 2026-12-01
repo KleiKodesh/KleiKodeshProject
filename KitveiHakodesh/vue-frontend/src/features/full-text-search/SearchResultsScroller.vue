@@ -39,6 +39,8 @@ const props = defineProps<{
   initialOffsetPx?: number
   /** The number-and-title and the path the scrollbar tooltip shows for a row. */
   labelAt: (index: number) => { bookTitle: string; path: string }
+  /** Fetches a row's book title and TOC path when it is not mounted (the label shows under the pointer meanwhile). */
+  requestLabelAt?: (index: number) => Promise<void>
   /** The clipboard HTML for the rows the selection spans; null = leave the copy alone. */
   buildCopyHtml: (rows: { firstRowIndex: number; lastRowIndex: number } | null) => string | null
   /** A selector for content nested in a row that handles its own selection (the library's preview). */
@@ -64,14 +66,12 @@ const fontPx = computed(() => ((props.zoom ?? 100) / 100) * (settingsStore.fontS
 
 const { abbrevTooltip } = useBookViewAbbrevTooltip(scrollEl, { ignoreWithin: props.ignoreWithin })
 
-const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd, closeScrollbarTocTooltip } = useBookViewScrollbarTocTooltip(scrollbarElement, {
+const { scrollbarTocTooltip, onScrollerMove, closeScrollbarTocTooltip } = useBookViewScrollbarTocTooltip(scrollbarElement, {
   getCurrentLineIndex: () => null,
   getTargetLineIndex: (clientY) => scroller()?.barTargetAt(clientY) ?? null,
-  getThumbRect: () => scroller()?.thumbRect() ?? null,
-  getTopRow: () => scroller()?.readFirstVisible(0)?.index ?? null,
-  getRowElement: (index) => scroller()?.rowElement(index) ?? null,
   getBookTitle: () => '',
   getLabelAt: (index) => props.labelAt(index),
+  requestLabelAt: (index) => props.requestLabelAt?.(index) ?? Promise.resolve(),
   // Streaming results resize the thumb under a resting pointer; the label waits for them.
   isSuspended: () => !!props.isSearching,
 })
@@ -178,7 +178,6 @@ defineExpose({ scroller: windowedScroller, scrollEl, activeIndex, onKeydown, cle
       :style="{ fontSize: `${fontPx}px` }"
       @opened="emit('opened')"
       @move="onScrollerMove"
-      @moveend="onScrollerMoveEnd"
     >
       <template #row="{ index }">
         <slot name="row" :index="index" :focused="activeIndex === index" />

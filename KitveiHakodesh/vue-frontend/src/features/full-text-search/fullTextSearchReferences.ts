@@ -68,8 +68,8 @@ export function tocPathOf(hit: FullTextSearchResult): string | undefined {
  * FETCH_BATCH ids, deduplicated against requests still in flight. The caller passes the rows the
  * windowed scroller is about to mount, on every range change.
  */
-export function requestReferences(hits: readonly FullTextSearchResult[]): void {
-  void requestBookTitles(hits.map((hit) => sourceBookOf(hit.bookId)))
+export function requestReferences(hits: readonly FullTextSearchResult[]): Promise<void> {
+  const pending: Promise<unknown>[] = [requestBookTitles(hits.map((hit) => sourceBookOf(hit.bookId)))]
   const lineIds: number[] = []
   for (const hit of hits) {
     const lineId = sourceLineOf(hit.lineId)
@@ -79,7 +79,7 @@ export function requestReferences(hits: readonly FullTextSearchResult[]): void {
   }
   for (let i = 0; i < lineIds.length; i += FETCH_BATCH) {
     const batch = lineIds.slice(i, i + FETCH_BATCH)
-    getTocPathsForLines(batch)
+    const fetched = getTocPathsForLines(batch)
       .then((paths) => {
         // A line with no TOC entry is absent from the answer: cache it as '' so it is not asked again.
         for (const lineId of batch) touch(tocPaths, lineId, paths.get(lineId) ?? '', TOC_PATH_CAP)
@@ -89,5 +89,8 @@ export function requestReferences(hits: readonly FullTextSearchResult[]): void {
         for (const lineId of batch) inFlight.delete(lineId)
         referencesVersion.value++
       })
+    pending.push(fetched)
   }
+  // Settled, never rejected: a failed fetch is logged above and the caller just finds nothing new.
+  return Promise.allSettled(pending).then(() => undefined)
 }

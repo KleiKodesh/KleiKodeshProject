@@ -513,12 +513,9 @@ if (props.openNoteIndex != null && props.initialLineIndex != null) {
 
 // Hovering the scrollbar shows the reader's current book and TOC path — reaching
 // for the scrollbar is when "where am I?" gets asked.
-const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewScrollbarTocTooltip(scrollbarElement, {
+const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(scrollbarElement, {
   getCurrentLineIndex: () => readCurrentPosition()?.lineIndex ?? null,
   getTargetLineIndex: (clientY) => scroller()?.barTargetAt(clientY) ?? null,
-  getThumbRect: () => scroller()?.thumbRect() ?? null,
-  getTopRow: () => scroller()?.readFirstVisible(0)?.index ?? null,
-  getRowElement: (index) => scroller()?.rowElement(index) ?? null,
   getBookTitle: () => bookTitle,
   getActiveTocEntry: () => props.getActiveTocEntry,
   getActiveAltTocEntry: () => props.getActiveAltTocEntry,
@@ -932,7 +929,7 @@ defineExpose({ editNote, deleteNote: deleteNoteFromList, scrollerElement: () => 
       @scroll="onScroll()"
       @move="onScrollerMove"
       @opened="onLinesScrollerOpened"
-      @moveend="onScrollerMoveEnd($event); emit('moveend')"
+      @moveend="emit('moveend')"
       @click="onMarkerClick"
       @contextmenu="contextMenuRef?.show($event)"
     >

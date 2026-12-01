@@ -886,12 +886,9 @@ const { abbrevTooltip } = useBookViewAbbrevTooltip(scrollerEl)
 // Hovering the scrollbar names the commentary and section there, as the lines view
 // does: on the thumb where the reader is, elsewhere where a drag there would land.
 const scrollbarElement = computed(() => windowedScroller.value?.scrollbarElement ?? null)
-const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewScrollbarTocTooltip(scrollbarElement, {
+const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(scrollbarElement, {
   getCurrentLineIndex: () => null,
   getTargetLineIndex: (clientY) => scroller()?.barTargetAt(clientY) ?? null,
-  getThumbRect: () => scroller()?.thumbRect() ?? null,
-  getTopRow: () => scroller()?.readFirstVisible(0)?.index ?? null,
-  getRowElement: (index) => scroller()?.rowElement(index) ?? null,
   getBookTitle: () => '',
   getLabelAt: (index) => {
     const header = headerAt(index)
@@ -1016,7 +1013,7 @@ const { scrollbarTocTooltip, onScrollerMove, onScrollerMoveEnd } = useBookViewSc
             tabindex="0"
             data-ctrlf-enabled
             @opened="scrollerOpened()"
-            @moveend="onScrollerMoveEnd($event); onMoveEnd($event)"
+            @moveend="onMoveEnd($event)"
             @move="onScrollerMove($event)"
             @scroll="onScroll"
             @click="onMarkerClick"

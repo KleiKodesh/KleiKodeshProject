@@ -71,6 +71,12 @@ const settingsStore = useSettingsStore()
 const shell = ref<InstanceType<typeof SearchResultsScroller> | null>(null)
 const scroller = (): WindowedScrollerApi | null => shell.value?.scroller ?? null
 
+/** The scrollbar label of a row the pointer reached that is not mounted: its title and path are fetched now. */
+function requestLabelAt(index: number): Promise<void> {
+  const result = shownResults.value[index]
+  return result ? requestReferences([result]) : Promise.resolve()
+}
+
 function labelAt(index: number): { bookTitle: string; path: string } {
   const result = shownResults.value[index]
   if (!result) return { bookTitle: '', path: '' }
@@ -444,6 +450,7 @@ defineExpose({
         :initial-index="scrollerStart.index"
         :initial-offset-px="scrollerStart.offsetPx"
         :label-at="labelAt"
+        :request-label-at="requestLabelAt"
         :build-copy-html="buildSelectedResultsCopyHtml"
         ignore-within=".preview-box"
         @activate="openResult"

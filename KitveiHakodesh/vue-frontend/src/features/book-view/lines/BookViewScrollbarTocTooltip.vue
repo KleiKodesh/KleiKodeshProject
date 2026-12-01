@@ -79,8 +79,8 @@ const style = computed(() => {
      no shadow, no pop) that fades in and stays out of the way of the text beside it. */
   padding: 1px 7px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
   color: var(--text-secondary, var(--text-primary));
   animation: scrollbar-toc-tooltip-in 140ms ease-out;
   font-family: var(--ui-font, inherit);
