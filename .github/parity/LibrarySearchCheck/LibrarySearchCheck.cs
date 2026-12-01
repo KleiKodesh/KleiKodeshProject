@@ -105,6 +105,13 @@ static class LibrarySearchCheck
         }
 
         if (combined) CheckInBook(engine, queries, libraries);
+        else
+        {
+            // A book the index does not hold (here: an extra library's, with none indexed) must not read as "no matches".
+            bool declined = engine.SubstringCandidates("יוסף", new[] { (50_001_597, 0, 3137) }) is null;
+            Console.WriteLine($"INBOOK book not held by the index: candidates {(declined ? "not answered (direct read)" : "ANSWERED")}");
+            if (!declined) Fail("a book the index does not hold was answered as no matches");
+        }
 
         if (combined)
         {
