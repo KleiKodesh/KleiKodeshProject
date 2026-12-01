@@ -25,7 +25,7 @@ g.structuredClone ??= (value, options) => {
     if (v instanceof Map) { const c = new Map(); seen.set(v, c); for (const [k, x] of v) c.set(copy(k), copy(x)); return c; }
     if (v instanceof Set) { const c = new Set(); seen.set(v, c); for (const x of v) c.add(copy(x)); return c; }
     if (Array.isArray(v)) { const c = new Array(v.length); seen.set(v, c); for (let i = 0; i < v.length; i++) c[i] = copy(v[i]); return c; }
-    if (v instanceof Error) { const c = new v.constructor(v.message); seen.set(v, c); c.name = v.name; c.stack = v.stack; return c; }
+    if (v instanceof Error) { const c = new v.constructor(v.message); seen.set(v, c); c.name = v.name; if (typeof v.stack === "string") c.stack = v.stack; return c; }
     const c = {}; seen.set(v, c);
     for (const k of Object.keys(v)) { const x = v[k]; if (typeof x !== "function") c[k] = copy(x); }
     return c;
