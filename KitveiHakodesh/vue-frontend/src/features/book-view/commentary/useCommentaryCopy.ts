@@ -669,18 +669,8 @@ export function useCommentaryCopy(
     triggerCopy(afterCopy, hostWindow.document)
   }
 
-  // Select-all is the one case whose warm-up can be big, so it runs here — outside
-  // any clipboard gesture — rather than inside the copy action. Covers both routes
-  // into select-all (Ctrl+A and the menu item), since both set this flag.
-  if (isSelectAll) {
-    watch(isSelectAll, (on) => {
-      if (!on) return
-      // The document's text, which the model holds only for the lines shown so far.
-      void virtualizedSelection?.ensureAllContents().catch(logged('useCommentaryCopy: virtualizedSelection?.ensureAllContents'))
-      if (!settingsStore.copyWithNotes || !exportData) return
-      void exportData.prepareForLines(exportData.getAllLineIds())
-    })
-  }
+  // Select-all alone reads nothing: the document's text (and the notes) are read when the copy happens
+  // (prepareAndCopy), so a select-all that is never copied costs no memory.
 
   function onCopy(): void {
     void prepareAndCopy()

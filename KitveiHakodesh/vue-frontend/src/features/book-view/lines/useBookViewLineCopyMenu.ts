@@ -604,8 +604,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     triggerCopy(afterCopy)
   }
 
-  // The whole book's lines, read once per select-all (started the moment the user
-  // selects all, below, so the copy rarely has to wait) and dropped when the select-all ends.
+  // The whole book's lines, read once per select-all copy (when the copy happens)
+  // and dropped when the select-all ends.
   let wholeBook: Promise<LineItem[]> | null = null
   let wholeBookRows: LineItem[] | null = null
   function wholeBookReady(): Promise<LineItem[]> {
@@ -624,18 +624,12 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     return loaded
   }
 
-  // Select-all is the one case whose warm-up can be big, so it runs here — outside
-  // any clipboard gesture — rather than inside the copy action. Covers both routes
-  // into select-all (Ctrl+A and the menu item), since both set this flag.
+  // Select-all alone reads nothing: the book is read when the copy happens (prepareAndCopy), so a select-all that
+  // is never copied costs no memory. What a copy read is dropped when the select-all ends.
   watch(isSelectAll, (on) => {
-    if (!on) {
-      wholeBook = null
-      wholeBookRows = null
-      return
-    }
-    const loading = wholeBookReady()
-    if (!settingsStore.copyWithNotes || !options.prepareForLines) return
-    void loading.then((rows) => options.prepareForLines?.(rows.map((l) => l.id)))
+    if (on) return
+    wholeBook = null
+    wholeBookRows = null
   })
 
   function onCopy(): void {
