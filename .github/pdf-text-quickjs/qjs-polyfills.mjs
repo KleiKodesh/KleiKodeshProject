@@ -79,3 +79,4 @@ g.XMLHttpRequest ??= class { open() { throw new Error("XMLHttpRequest is not ava
 g.MessageChannel ??= class { constructor() { this.port1 = { postMessage() {}, close() {} }; this.port2 = { postMessage() {}, close() {} }; } };
 g.OffscreenCanvas ??= class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return null; } };
 g.Image ??= class {};
+for (const k of ["warn", "error", "info", "debug", "trace"]) if (typeof console[k] !== "function") console[k] = (...a) => console.log(k.toUpperCase(), ...a);
