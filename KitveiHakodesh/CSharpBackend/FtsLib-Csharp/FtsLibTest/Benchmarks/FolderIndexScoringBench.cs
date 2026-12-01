@@ -1,5 +1,5 @@
 using FtsLib.Tokenization;
-using FtsLibTest.Corpus;
+using FtsLib.SeforimDb;
 using Lucene.Net.Analysis.Core;
 using Lucene.Net.Documents;
 using Lucene.Net.Index;
