@@ -16,10 +16,7 @@
  */
 import { ref, computed, inject } from 'vue'
 import { storeToRefs } from 'pinia'
-import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
-import { documentIcon } from '@/utils/documentIcons'
-
-const hebrewBooksColor = documentIcon('hbooks').color
+import { IconDocumentPdf20Regular as IconHebrewBooks } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewHebrewBooksEditionsList from './BookViewHebrewBooksEditionsList.vue'
@@ -158,7 +155,7 @@ const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`
       :aria-label="$t('bookView.hebrewBooks.title')"
       @click="toggleOpen"
     >
-      <IconHebrewBooks :style="{ color: hebrewBooksColor }" />
+      <IconHebrewBooks />
     </button>
 
     <div v-if="isOpen" ref="dropdownRef" class="editions-dropdown" :class="dropdownPositionClass">
