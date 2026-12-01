@@ -161,6 +161,28 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return folder;
             }
 
+            // Parents before children, siblings in the source's own order. The rows come in ONE list in sibling
+            // order, but a folder is added to its parent's Children the first time it is resolved - and a folder
+            // is resolved EARLY when a row under it comes first, so walking the list as it is put a folder
+            // ahead of its earlier siblings (the Targumim folder before the Prophets). Walking the tree keeps
+            // each folder's children in the source's order.
+            var childrenOf = new Dictionary<int, List<int>>();
+            var roots = new List<int>();
+            foreach (var (id, parentId, _) in source.Categories)
+            {
+                if (parentId is int parent && rows.ContainsKey(parent)) (childrenOf.TryGetValue(parent, out var list) ? list : childrenOf[parent] = new List<int>()).Add(id);
+                else roots.Add(id);
+            }
+            var walk = new Stack<int>();
+            for (int i = roots.Count - 1; i >= 0; i--) walk.Push(roots[i]);
+            while (walk.Count > 0)
+            {
+                int id = walk.Pop();
+                Resolve(id);
+                if (childrenOf.TryGetValue(id, out var kids))
+                    for (int i = kids.Count - 1; i >= 0; i--) walk.Push(kids[i]);
+            }
+            // Anything the walk did not reach (a category that is its own ancestor).
             foreach (var (id, _, _) in source.Categories) Resolve(id);
         }
 

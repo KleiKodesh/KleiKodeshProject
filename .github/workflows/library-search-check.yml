@@ -105,4 +105,27 @@ jobs:
           echo; echo "Timings (QUERY lines):"
           grep -h '^QUERY' library-search-main/check.txt library-search-combined/check.txt || true
           grep -h '^BUILD' library-search-main/check.txt library-search-combined/check.txt || true
-          if cmp -s "$main" "$combined"; then echo "MAIN RESULTS IDENTICAL"; else echo "MAIN RESULTS DIFFER"; diff "$main" "$combined" | head -40; exit 1; fi
+          if cmp -s "$main" "$combined"; then echo "MAIN RESULTS IDENTICAL"; exit 0; fi
+          echo "MAIN RESULTS DIFFER"
+          python3 - "$main" "$combined" <<'PY'
+          import sys
+          a = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          b = open(sys.argv[2], encoding="utf-8").read().splitlines()
+          print("lines:", len(a), len(b), "| same set of lines:", sorted(a) == sorted(b))
+          key = lambda l: tuple(l.split("	")[:3])
+          print("same (query, line, book) sequence:", [key(x) for x in a] == [key(x) for x in b])
+          print("same (query, line, book) SET:", sorted(key(x) for x in a) == sorted(key(x) for x in b))
+          i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
+          print("first differing line:", i)
+          if i is not None:
+              for k in range(i, min(i + 4, len(a))):
+                  print("  main-only:", a[k][:150]); print("  combined :", b[k][:150])
+          # per query: do the same books appear in the same order?
+          from itertools import groupby
+          def books(lines, q): return [x.split("	")[2] for x in lines if x.split("	")[0] == q]
+          for q in sorted({x.split("	")[0] for x in a}):
+              ba, bb = books(a, q), books(b, q)
+              ra = [k for k, _ in groupby(ba)]; rb = [k for k, _ in groupby(bb)]
+              print(f"  {q}: {len(ba)} hits | book order equal: {ra == rb} | first book main-only {ra[:3]} combined {rb[:3]}")
+          PY
+          exit 1
