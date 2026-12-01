@@ -177,17 +177,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             return GetAdditionalLibraries();
         }
 
-        /// <summary>The app reset: every extra library is forgotten (entries and settings; the files stay). Not refused
-        /// by a running update - a reset wipes everything.</summary>
-        public void RemoveAllAdditionalLibraries()
-        {
-            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
-            {
-                SeforimDbAdditionalLibraries.Remove(library.Slot);
-                DeleteUpdateLeftovers(library.Path);
-            }
-        }
-
         /// <summary>The files an update stages beside the library file (parts, resume records, the unpacked copy, the
         /// lock). Only files with those exact name patterns are removed; one that is in use stays.</summary>
         private static void DeleteUpdateLeftovers(string libraryPath)
