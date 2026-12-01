@@ -173,6 +173,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public void ForEachLineInIndexRange(int bookId, int firstLineIndex, int lastLineIndex, int versionId, Action<int, int, string> onLine)
         {
+            var (librarySlot, localBook) = SeforimDbLibraryId.ResolveSmall(bookId);
+            if (librarySlot > 0)
+            {
+                // A book of an extra library: read from that library's file (the line ids it hands back are its own).
+                ReaderOfLibrary(librarySlot)?.ForEachLineInIndexRange(localBook, firstLineIndex, lastLineIndex, versionId, onLine);
+                return;
+            }
             using var conn = Open();
             using var codec = CodecFor(conn);
             using var cmd = conn.CreateCommand();
@@ -189,7 +196,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             while (r.Read())
             {
                 string content = isVersionRead ? ReadVersionLineContent(r, codec) : codec.DecodeColumnOrEmpty(r, 2);
-                onLine(r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), content);
+                onLine(unchecked((int)r.GetInt64(0)), r.IsDBNull(1) ? 0 : r.GetInt32(1), content);
             }
         }
 
@@ -206,6 +213,22 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             const int Batch = 900;
             if (lineIds.Count == 0) return;
+            if (lineIds.Any(id => id >= SeforimDbLibraryId.ToGlobalLarge(1, 0)))
+            {
+                // Lines of extra libraries (slot in the high bits): each library's lines are read from its file and
+                // handed back under their global ids; the main library's lines go the normal way below.
+                var mainIds = new List<long>();
+                foreach (var group in lineIds.GroupBy(id => SeforimDbLibraryId.ResolveLarge(id).Slot))
+                {
+                    if (group.Key == 0) { mainIds.AddRange(group); continue; }
+                    int slot = group.Key;
+                    ReaderOfLibrary(slot)?.ForEachLineByIds(group.Select(id => SeforimDbLibraryId.ResolveLarge(id).LocalId).ToList(),
+                        (id, bookId, lineIndex, content) =>
+                            onLine(SeforimDbLibraryId.ToGlobalLarge(slot, id), SeforimDbLibraryId.ToGlobalSmall(slot, bookId), lineIndex, content));
+                }
+                if (mainIds.Count > 0) ForEachLineByIds(mainIds, onLine);
+                return;
+            }
             using var conn = Open();
             using var codec = CodecFor(conn);
             var schema = SchemaOf(conn);
@@ -232,6 +255,22 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             const int BatchPairs = 450;   // two variables a pair, under SQLite's 999
             if (lines.Count == 0) return;
+            if (lines.Any(l => l.BookId >= SeforimDbLibraryId.SmallIdBand))
+            {
+                // Books of extra libraries: each library's lines are read from its file (book ids handed back global;
+                // the line id is the library's own, which the in-book search does not use).
+                var mainLines = new List<(int BookId, int LineIndex)>();
+                foreach (var group in lines.GroupBy(l => SeforimDbLibraryId.ResolveSmall(l.BookId).Slot))
+                {
+                    if (group.Key == 0) { mainLines.AddRange(group); continue; }
+                    int slot = group.Key;
+                    ReaderOfLibrary(slot)?.ForEachLineByBookIndexes(
+                        group.Select(l => (SeforimDbLibraryId.ResolveSmall(l.BookId).LocalId, l.LineIndex)).ToList(),
+                        (id, bookId, lineIndex, content) => onLine(id, SeforimDbLibraryId.ToGlobalSmall(slot, bookId), lineIndex, content));
+                }
+                if (mainLines.Count > 0) ForEachLineByBookIndexes(mainLines, onLine);
+                return;
+            }
             using var conn = Open();
             using var codec = CodecFor(conn);
             var schema = SchemaOf(conn);
@@ -274,6 +313,12 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public void ForEachLineByIndexes(int bookId, IReadOnlyList<int> lineIndexes, int versionId, Action<int, int, string> onLine)
         {
+            var (librarySlot, localBook) = SeforimDbLibraryId.ResolveSmall(bookId);
+            if (librarySlot > 0)
+            {
+                ReaderOfLibrary(librarySlot)?.ForEachLineByIndexes(localBook, lineIndexes, versionId, onLine);
+                return;
+            }
             const int Batch = 900;
             using var conn = Open();
             using var codec = CodecFor(conn);
@@ -296,7 +341,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 while (r.Read())
                 {
                     string content = isVersionRead ? ReadVersionLineContent(r, codec) : codec.DecodeColumnOrEmpty(r, 2);
-                    onLine(r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), content);
+                    onLine(unchecked((int)r.GetInt64(0)), r.IsDBNull(1) ? 0 : r.GetInt32(1), content);
                 }
             }
         }
