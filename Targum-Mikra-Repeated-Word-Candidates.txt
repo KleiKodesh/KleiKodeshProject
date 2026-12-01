@@ -235,7 +235,7 @@ Mikra -> Onkelos | השמים = שמיא | 51 | Gen 6:17, Gen 7:11
 
 Broader mutual-nearest candidates (additional review pool)
 ----------------------------------------------------------
-An independent token-alignment pass found 160 more surface-form candidates
+This Torah-only token-alignment pass found 160 more surface-form candidates
 in the same 5,846 linked verses, beyond the seed pairs and the candidates
 above. After removing vocalization and normalizing final letters, each token
 was linked to its closest token by relative verse position; only reciprocal
@@ -409,6 +409,325 @@ Mikra -> Onkelos | ואשר = ודי | 20 verses, 25 links | 0.74/0.58 | Gen 7:2
 Mikra -> Onkelos | המזבחה = למדבחא | 20 verses, 20 links | 0.71/0.49 | Ex 29:13, Ex 29:25
 Mikra -> Onkelos | שלשים = תלתין | 20 verses, 20 links | 0.43/0.56 | Gen 41:46, Gen 46:15
 Mikra -> Onkelos | יעשה = יעבד | 20 verses, 20 links | 0.40/0.74 | Gen 41:34, Ex 21:11
+
+Neviim: Targum Yonatan
+----------------------
+Scope: 9,296 TARGUM-linked verse pairs across 21 Neviim books. With the
+mutual-nearest token method, 241 additional surface-form pairs met
+these cutoffs: at least 10 linked verses, at least 40% of each form's
+mutual-nearest links going to its proposed partner, and mean normalized
+position gap at most 0.05. Rows report verses, token links, source/target
+coverage, and two references. These remain review candidates, not verified
+translations. Corpus-specific rows are kept separate where a pair also
+appears in another Targum corpus.
+
+Targum Yonatan | כה = כדנן | 357 verses, 362 links | 0.74/0.87 | 2 Kgs 4:43, 2 Kgs 7:1
+Targum Yonatan | לכן = בכן | 159 verses, 162 links | 0.92/0.64 | Mic 1:14, Mic 2:3
+Targum Yonatan | ויבא = ואתא | 100 verses, 101 links | 0.59/0.77 | 2 Kgs 4:32, 2 Kgs 4:39
+Targum Yonatan | פלשתים = פלשתאי | 88 verses, 94 links | 0.59/0.66 | 2 Kgs 8:2, 2 Kgs 8:3
+Targum Yonatan | בבל = דבבל | 85 verses, 90 links | 0.48/0.67 | Isa 39:1, Isa 39:7
+Targum Yonatan | הבית = ביתא | 70 verses, 71 links | 0.47/0.53 | 2 Kgs 5:9, 2 Sam 15:16
+Targum Yonatan | ואין = ולית | 61 verses, 68 links | 0.52/0.59 | 2 Kgs 4:31, 2 Kgs 9:10
+Targum Yonatan | יען = חלף | 58 verses, 58 links | 0.69/0.46 | Amos 5:11, Isa 29:13
+Targum Yonatan | שמעו = קבילו | 57 verses, 57 links | 0.49/0.68 | 2 Kgs 7:1, Amos 3:1
+Targum Yonatan | ויען = ואתיב | 55 verses, 55 links | 0.95/0.58 | 2 Kgs 7:13, 2 Kgs 7:19
+Targum Yonatan | ירמיהו = ירמיה | 53 verses, 56 links | 0.49/0.62 | Jer 18:18, Jer 19:14
+Targum Yonatan | וילכו = ואזלו | 51 verses, 52 links | 0.69/0.75 | 2 Kgs 5:24, 2 Kgs 6:23
+Targum Yonatan | אשור = דאתור | 50 verses, 53 links | 0.50/0.78 | Mic 5:5, Isa 10:12
+Targum Yonatan | גבול = תחום | 49 verses, 55 links | 0.75/0.75 | Isa 15:8, Ezek 11:10
+Targum Yonatan | ונתתי = ואתן | 49 verses, 50 links | 0.62/0.66 | 2 Kgs 9:9, 2 Sam 12:11
+Targum Yonatan | הירדן = ירדנא | 48 verses, 55 links | 0.56/0.70 | 2 Kgs 6:2, 2 Kgs 7:15
+Targum Yonatan | בחרב = בחרבא | 48 verses, 50 links | 0.61/0.43 | 2 Kgs 8:12, 2 Sam 12:9
+Targum Yonatan | מאות = מאה | 45 verses, 48 links | 0.60/0.43 | 2 Sam 21:16, 2 Sam 24:9
+Targum Yonatan | קול = קל | 43 verses, 51 links | 0.56/0.64 | 2 Kgs 4:31, 2 Kgs 6:32
+Targum Yonatan | האשה = אתתא | 43 verses, 45 links | 0.80/0.48 | 2 Kgs 4:17, 2 Kgs 6:28
+Targum Yonatan | הכהנים = כהניא | 42 verses, 43 links | 0.55/0.56 | 2 Sam 15:35, Isa 37:2
+Targum Yonatan | ואמר = ואמרית | 42 verses, 42 links | 0.48/0.70 | 2 Kgs 6:29, 2 Sam 1:8
+Targum Yonatan | ויתר = ושאר | 41 verses, 41 links | 0.89/0.82 | 2 Kgs 8:23, Mic 5:2
+Targum Yonatan | הימים = יומיא | 41 verses, 41 links | 0.47/0.45 | 2 Kgs 8:19, 2 Sam 13:37
+Targum Yonatan | למלך = למלכא | 41 verses, 42 links | 0.46/0.41 | 2 Kgs 7:15, 2 Kgs 8:5
+Targum Yonatan | עליכם = עליכון | 40 verses, 43 links | 0.66/0.47 | 2 Sam 17:21, 2 Sam 3:17
+Targum Yonatan | כלם = כולהון | 40 verses, 41 links | 0.59/0.47 | Mic 1:2, Isa 14:10
+Targum Yonatan | ארון = ארונא | 39 verses, 41 links | 0.51/0.56 | 2 Sam 15:29, 2 Sam 6:10
+Targum Yonatan | בעיר = בקרתא | 38 verses, 39 links | 0.68/0.59 | 2 Kgs 7:4, 2 Sam 12:1
+Targum Yonatan | ויעל = וסליק | 38 verses, 39 links | 0.54/0.64 | 2 Kgs 4:34, 2 Kgs 6:24
+Targum Yonatan | הים = ימא | 38 verses, 39 links | 0.50/0.42 | Amos 9:3, Isa 10:26
+Targum Yonatan | הרע = דביש | 37 verses, 38 links | 0.62/0.76 | 2 Kgs 8:18, 2 Kgs 8:27
+Targum Yonatan | עשרים = עסרין | 37 verses, 38 links | 0.57/0.51 | 2 Sam 18:7, 2 Sam 3:20
+Targum Yonatan | שלש = תלת | 35 verses, 35 links | 0.70/0.60 | 2 Sam 13:38, 2 Sam 21:1
+Targum Yonatan | עשר = עסר | 35 verses, 38 links | 0.51/0.67 | 2 Sam 10:6, 2 Sam 19:18
+Targum Yonatan | הוי = וי | 35 verses, 35 links | 0.71/0.48 | Mic 2:1, Amos 5:18
+Targum Yonatan | וישכב = ושכיב | 33 verses, 33 links | 0.82/0.92 | 2 Kgs 4:34, 2 Kgs 8:24
+Targum Yonatan | היתה = הות | 33 verses, 33 links | 0.49/0.49 | 2 Kgs 8:18, 2 Sam 13:32
+Targum Yonatan | עבדיו = עבדוהי | 32 verses, 32 links | 0.56/0.71 | 2 Kgs 5:13, 2 Kgs 9:28
+Targum Yonatan | יחדו = כחדא | 32 verses, 32 links | 0.60/0.46 | 2 Sam 12:3, 2 Sam 2:13
+Targum Yonatan | אבי = אבא | 31 verses, 35 links | 0.40/0.48 | 2 Sam 14:9, 2 Sam 19:29
+Targum Yonatan | אבתיו = אבהתוהי | 30 verses, 36 links | 0.88/0.88 | 2 Kgs 8:24, 1 Kgs 11:43
+Targum Yonatan | חזקיהו = חזקיה | 30 verses, 33 links | 0.49/0.65 | Isa 36:1, Isa 36:14
+Targum Yonatan | שלום = שלם | 30 verses, 32 links | 0.41/0.63 | 2 Kgs 4:23, 2 Kgs 4:26
+Targum Yonatan | אחריו = בתרוהי | 29 verses, 29 links | 0.64/0.83 | 2 Kgs 5:20, 2 Kgs 5:21
+Targum Yonatan | וידעו = וידעון | 28 verses, 28 links | 0.48/0.55 | Isa 19:12, Isa 29:24
+Targum Yonatan | וישמע = ושמע | 27 verses, 30 links | 0.61/0.83 | 2 Sam 10:7, 2 Sam 3:28
+Targum Yonatan | מת = מית | 27 verses, 29 links | 0.60/0.72 | 2 Kgs 4:32, 2 Sam 11:21
+Targum Yonatan | ויגד = וחוי | 27 verses, 27 links | 0.57/0.79 | 2 Kgs 4:31, 2 Kgs 5:4
+Targum Yonatan | אנחנו = אנחנא | 27 verses, 27 links | 0.71/0.53 | 2 Kgs 6:1, 2 Kgs 7:12
+Targum Yonatan | בנימן = בנימין | 27 verses, 28 links | 0.42/0.49 | 2 Sam 4:2, Jer 38:7
+Targum Yonatan | מלאכים = אזגדין | 26 verses, 27 links | 0.79/0.84 | 2 Sam 11:4, 2 Sam 12:27
+Targum Yonatan | בידו = בידיה | 26 verses, 27 links | 0.61/0.69 | 2 Kgs 8:9, Jer 27:8
+Targum Yonatan | עבד = עבדא | 26 verses, 27 links | 0.47/0.69 | 2 Sam 15:34, 2 Sam 18:29
+Targum Yonatan | זהב = דהבא | 25 verses, 33 links | 0.57/0.56 | 2 Sam 8:10, Nah 2:10
+Targum Yonatan | ויעלו = וסליקו | 25 verses, 25 links | 0.52/0.76 | 2 Sam 17:21, 2 Sam 23:9
+Targum Yonatan | שרי = רבני | 25 verses, 25 links | 0.40/0.78 | 2 Kgs 8:21, 2 Kgs 9:5
+Targum Yonatan | ויצאו = ונפקו | 24 verses, 25 links | 0.64/0.78 | 2 Kgs 7:12, 2 Kgs 9:21
+Targum Yonatan | בשדה = בחקלא | 24 verses, 24 links | 0.60/0.73 | 2 Sam 10:8, 2 Sam 14:6
+Targum Yonatan | ואתם = ואתון | 24 verses, 24 links | 0.57/0.65 | Isa 57:3, Isa 61:6
+Targum Yonatan | ההרים = טוריא | 24 verses, 24 links | 0.60/0.49 | Mic 1:4, Mic 4:1
+Targum Yonatan | ויהוה = ויי | 24 verses, 25 links | 0.45/0.76 | 2 Sam 10:12, 2 Sam 12:24
+Targum Yonatan | ערים = קרוין | 24 verses, 24 links | 0.48/0.42 | 2 Sam 20:6, Amos 4:8
+Targum Yonatan | אעשה = אעביד | 23 verses, 24 links | 0.52/0.55 | 2 Kgs 4:2, 2 Sam 10:2
+Targum Yonatan | אביך = אבוך | 23 verses, 25 links | 0.52/0.61 | 2 Sam 13:5, 2 Sam 16:19
+Targum Yonatan | מגרשה = רוחהא | 22 verses, 38 links | 0.83/0.84 | Josh 21:11, Josh 21:13
+Targum Yonatan | אמו = אמיה | 22 verses, 22 links | 0.65/0.65 | 2 Kgs 8:26, Jer 16:7
+Targum Yonatan | לקראת = לקדמות | 22 verses, 25 links | 0.64/0.74 | 2 Kgs 9:21, 2 Sam 10:10
+Targum Yonatan | שארית = שארא | 22 verses, 22 links | 0.55/0.54 | Mic 5:6, Mic 5:7
+Targum Yonatan | טבחים = קטוליא | 21 verses, 21 links | 0.88/0.88 | Jer 39:11, Jer 39:13
+Targum Yonatan | לפי = לפתגם | 21 verses, 23 links | 0.74/0.85 | 2 Sam 15:14, 1 Sam 15:8
+Targum Yonatan | ארך = אורכא | 21 verses, 24 links | 0.71/0.89 | Ezek 40:11, Ezek 40:25
+Targum Yonatan | זקני = סבי | 21 verses, 21 links | 0.70/0.72 | 2 Sam 12:17, 2 Sam 3:17
+Targum Yonatan | סוסים = סוסון | 21 verses, 23 links | 0.79/0.70 | 2 Kgs 6:14, 2 Kgs 6:17
+Targum Yonatan | והעם = ועמא | 21 verses, 21 links | 0.72/0.62 | 2 Sam 15:12, 2 Sam 23:10
+Targum Yonatan | בימים = ביומיא | 21 verses, 21 links | 0.60/0.75 | Zech 8:15, Zech 8:23
+Targum Yonatan | הגבול = תחומא | 21 verses, 25 links | 0.68/0.60 | Josh 13:16, Josh 13:25
+Targum Yonatan | פן = דלמא | 21 verses, 22 links | 0.56/0.54 | 2 Sam 12:28, 2 Sam 1:20
+Targum Yonatan | כדבר = כפתגמא | 21 verses, 21 links | 0.53/0.58 | 2 Kgs 5:14, 2 Kgs 6:18
+Targum Yonatan | בכם = בכון | 21 verses, 21 links | 0.49/0.62 | Mic 1:2, Amos 4:10
+Targum Yonatan | השמש = שמשא | 21 verses, 22 links | 0.71/0.46 | 2 Sam 12:11, 2 Sam 3:35
+Targum Yonatan | שבעים = שבעין | 20 verses, 20 links | 0.77/0.80 | 2 Sam 24:15, Zech 1:12
+Targum Yonatan | ויבן = ובנא | 20 verses, 21 links | 0.68/0.72 | 2 Sam 24:25, Hos 8:14
+Targum Yonatan | אחריהם = בתריהון | 20 verses, 21 links | 0.66/0.64 | 2 Kgs 7:15, Amos 2:4
+Targum Yonatan | קח = סב | 20 verses, 20 links | 0.59/0.69 | 2 Kgs 5:23, Isa 8:1
+Targum Yonatan | ביתו = ביתיה | 20 verses, 21 links | 0.43/0.68 | 2 Sam 12:17, 2 Sam 15:16
+Targum Yonatan | המקום = אתרא | 20 verses, 21 links | 0.43/0.54 | 2 Kgs 6:6, Jer 13:7
+Targum Yonatan | וישלחו = ושלחו | 19 verses, 19 links | 0.83/0.83 | 2 Sam 10:6, 2 Sam 19:15
+Targum Yonatan | ורחב = ופותיא | 19 verses, 22 links | 0.79/0.85 | Ezek 40:21, Ezek 40:25
+Targum Yonatan | וישמעו = ושמעו | 19 verses, 19 links | 0.70/0.83 | 2 Sam 5:17, Jer 26:10
+Targum Yonatan | הבעל = בעלא | 19 verses, 24 links | 0.69/0.75 | Jer 19:5, Jer 32:35
+Targum Yonatan | איך = איכדין | 19 verses, 22 links | 0.65/0.65 | 2 Sam 1:14, 2 Sam 1:25
+Targum Yonatan | שש = שית | 19 verses, 19 links | 0.54/0.70 | 2 Sam 21:20, Jer 34:14
+Targum Yonatan | לפניהם = קדמיהון | 19 verses, 19 links | 0.63/0.46 | 2 Kgs 4:31, 2 Kgs 4:44
+Targum Yonatan | צדקיהו = צדקיה | 19 verses, 19 links | 0.45/0.56 | Jer 21:7, Jer 29:21
+Targum Yonatan | ויך = ומחא | 19 verses, 19 links | 0.43/0.50 | 2 Kgs 9:24, 2 Sam 21:17
+Targum Yonatan | כשדים = כסדאי | 19 verses, 19 links | 0.59/0.43 | Isa 23:13, Jer 24:5
+Targum Yonatan | לכו = אזילו | 19 verses, 19 links | 0.43/0.83 | 2 Kgs 6:13, 2 Kgs 6:2
+Targum Yonatan | ראיתי = חזיתי | 19 verses, 19 links | 0.41/0.79 | 2 Sam 18:10, 2 Sam 18:29
+Targum Yonatan | מצפון = מצפונא | 18 verses, 18 links | 0.60/0.72 | Isa 49:12, Jer 46:20
+Targum Yonatan | נחלת = אחסנת | 18 verses, 18 links | 0.78/0.56 | Isa 54:17, Isa 58:14
+Targum Yonatan | בבלה = לבבל | 18 verses, 19 links | 0.76/0.53 | Jer 20:4, Jer 20:5
+Targum Yonatan | אבותיכם = אבהתכון | 18 verses, 19 links | 0.68/0.49 | Zech 1:2, Zech 1:5
+Targum Yonatan | והמלך = ומלכא | 18 verses, 18 links | 0.78/0.49 | 2 Kgs 7:17, 2 Kgs 8:4
+Targum Yonatan | ממנה = מנה | 18 verses, 18 links | 0.67/0.49 | 2 Sam 13:14, Isa 13:9
+Targum Yonatan | ויעבר = ועבר | 18 verses, 19 links | 0.51/0.47 | 2 Kgs 4:8, 2 Kgs 8:21
+Targum Yonatan | שער = תרע | 18 verses, 27 links | 0.42/0.54 | 2 Kgs 7:10, Zech 14:10
+Targum Yonatan | ראשו = רישיה | 17 verses, 19 links | 0.59/0.70 | 2 Kgs 9:3, 2 Kgs 9:6
+Targum Yonatan | והכרתי = ואשיצי | 17 verses, 17 links | 0.59/0.68 | 2 Kgs 9:8, Mic 5:10
+Targum Yonatan | השרים = רברביא | 17 verses, 17 links | 0.77/0.52 | 2 Sam 18:5, Isa 21:5
+Targum Yonatan | ראו = חזו | 17 verses, 18 links | 0.51/0.56 | 2 Kgs 6:32, 2 Sam 10:14
+Targum Yonatan | הכה = קטל | 17 verses, 17 links | 0.47/0.53 | 2 Sam 11:21, 2 Sam 23:20
+Targum Yonatan | ימה = מערבא | 17 verses, 17 links | 0.47/0.46 | Ezek 46:19, Ezek 48:16
+Targum Yonatan | וידברו = ומלילו | 16 verses, 16 links | 0.89/0.84 | 2 Kgs 5:13, Jer 29:23
+Targum Yonatan | פעמים = זמנין | 16 verses, 17 links | 0.74/0.77 | 2 Kgs 4:35, 2 Kgs 5:10
+Targum Yonatan | הרי = טורי | 16 verses, 17 links | 0.71/0.68 | 2 Sam 1:21, Amos 3:9
+Targum Yonatan | ואנשיו = וגברוהי | 16 verses, 17 links | 0.77/0.65 | 2 Sam 16:13, 2 Sam 2:29
+Targum Yonatan | ויקבר = ואתקבר | 16 verses, 16 links | 0.73/0.64 | 2 Kgs 8:24, 1 Kgs 11:43
+Targum Yonatan | אצל = בסטר | 16 verses, 18 links | 0.69/0.58 | Amos 2:8, Isa 19:19
+Targum Yonatan | הפלשתי = פלשתאה | 16 verses, 19 links | 0.58/0.76 | 2 Sam 21:17, 1 Sam 17:10
+Targum Yonatan | ויגדו = וחויאו | 16 verses, 16 links | 0.84/0.57 | 2 Kgs 7:15, 2 Sam 10:5
+Targum Yonatan | וימד = ומשח | 16 verses, 17 links | 0.77/0.49 | Ezek 40:11, Ezek 40:13
+Targum Yonatan | שבטי = שבטיא | 16 verses, 16 links | 0.47/0.50 | 2 Sam 15:10, 2 Sam 15:2
+Targum Yonatan | בראש = בריש | 16 verses, 16 links | 0.67/0.46 | 2 Sam 2:16, Mic 4:1
+Targum Yonatan | ויעברו = ועברו | 15 verses, 15 links | 0.71/0.75 | 2 Sam 17:22, 2 Sam 24:5
+Targum Yonatan | אשתו = אתתיה | 15 verses, 15 links | 0.68/0.83 | 2 Sam 12:24, 2 Sam 12:9
+Targum Yonatan | לבבכם = לבכון | 15 verses, 16 links | 0.76/0.67 | Jer 29:13, Jer 4:4
+Targum Yonatan | במלחמה = בקרבא | 15 verses, 16 links | 0.64/0.59 | 2 Sam 19:11, 2 Sam 19:4
+Targum Yonatan | וישתחו = וסגיד | 15 verses, 15 links | 0.58/0.71 | 2 Sam 14:22, 2 Sam 14:33
+Targum Yonatan | אולי = מאים | 15 verses, 15 links | 0.56/0.62 | 2 Sam 14:15, 2 Sam 16:12
+Targum Yonatan | תירא = תדחל | 15 verses, 15 links | 0.60/0.56 | 2 Sam 9:7, Isa 10:24
+Targum Yonatan | לדבר = למללא | 15 verses, 15 links | 0.50/0.54 | 2 Sam 11:19, 2 Sam 13:36
+Targum Yonatan | ויכו = ומחו | 15 verses, 15 links | 0.47/0.75 | 2 Sam 14:6, 2 Sam 18:15
+Targum Yonatan | רחב = פותיא | 15 verses, 16 links | 0.46/0.64 | Ezek 40:11, Ezek 40:13
+Targum Yonatan | והארץ = וארעא | 15 verses, 15 links | 0.62/0.45 | Isa 24:5, Isa 51:6
+Targum Yonatan | כתובים = כתיבין | 15 verses, 15 links | 0.50/0.45 | 1 Kgs 14:19, 1 Kgs 15:23
+Targum Yonatan | נפשו = נפשיה | 15 verses, 16 links | 0.41/0.59 | Amos 2:14, Amos 2:15
+Targum Yonatan | בעיניך = בעינך | 15 verses, 15 links | 0.41/0.50 | 2 Sam 16:4, 2 Sam 19:28
+Targum Yonatan | ויקברו = וקברו | 14 verses, 14 links | 0.93/0.93 | 2 Kgs 9:28, 2 Sam 21:14
+Targum Yonatan | תמיד = תדירא | 14 verses, 14 links | 0.61/0.64 | 2 Kgs 4:9, 2 Sam 9:10
+Targum Yonatan | לאשה = לאתו | 14 verses, 14 links | 0.58/0.93 | 2 Sam 11:27, 2 Sam 12:9
+Targum Yonatan | ראשי = רישי | 14 verses, 16 links | 0.73/0.57 | 2 Kgs 4:19, 2 Kgs 6:32
+Targum Yonatan | וזה = ודין | 14 verses, 14 links | 0.64/0.56 | Isa 37:30, Isa 38:7
+Targum Yonatan | במקום = באתרא | 14 verses, 14 links | 0.54/0.58 | 2 Sam 15:21, Jer 16:3
+Targum Yonatan | העי = עי | 14 verses, 14 links | 0.54/0.88 | Josh 10:2, Josh 7:2
+Targum Yonatan | בימי = ביומי | 14 verses, 14 links | 0.50/0.61 | 2 Sam 21:1, 2 Sam 21:9
+Targum Yonatan | ותבא = ואתת | 14 verses, 15 links | 0.50/0.71 | 2 Kgs 4:25, 2 Kgs 4:27
+Targum Yonatan | בשנה = בשתא | 14 verses, 15 links | 0.43/0.45 | Jer 25:1, Jer 28:1
+Targum Yonatan | לעולם = לעלם | 14 verses, 14 links | 0.42/0.52 | Obad 1:10, Isa 14:20
+Targum Yonatan | עשים = עבדין | 14 verses, 15 links | 0.71/0.42 | 2 Kgs 7:9, Jer 32:30
+Targum Yonatan | ויחר = ותקיף | 14 verses, 14 links | 0.70/0.40 | 2 Sam 12:5, 2 Sam 13:21
+Targum Yonatan | לעיניהם = לעיניהון | 13 verses, 15 links | 0.83/1.00 | Isa 13:16, Jer 32:13
+Targum Yonatan | העמודים = עמודיא | 13 verses, 15 links | 0.88/0.75 | Jer 52:20, 1 Kgs 7:15
+Targum Yonatan | ופקדתי = ואסער | 13 verses, 13 links | 0.72/0.76 | Amos 3:14, Isa 13:11
+Targum Yonatan | מפאת = מרוח | 13 verses, 13 links | 0.93/0.72 | Ezek 48:2, Ezek 48:23
+Targum Yonatan | וישימו = ושויאו | 13 verses, 13 links | 0.68/0.68 | 2 Kgs 9:13, 2 Sam 12:20
+Targum Yonatan | ושמתי = ואשוי | 13 verses, 13 links | 0.76/0.65 | 2 Sam 7:10, Mic 1:6
+Targum Yonatan | הישר = דכשר | 13 verses, 13 links | 0.62/0.59 | Jer 40:5, 1 Kgs 11:33
+Targum Yonatan | תיראו = תדחלון | 13 verses, 13 links | 0.57/0.65 | 2 Sam 13:28, Zech 8:15
+Targum Yonatan | ישבים = יתבין | 13 verses, 13 links | 0.65/0.54 | 2 Kgs 4:38, 2 Kgs 6:1
+Targum Yonatan | נעשה = נעביד | 13 verses, 13 links | 0.52/0.93 | 2 Kgs 6:15, 2 Sam 16:20
+Targum Yonatan | חדשים = ירחין | 13 verses, 13 links | 0.50/0.59 | 2 Sam 24:13, 2 Sam 24:8
+Targum Yonatan | בניהם = בניהון | 13 verses, 13 links | 0.52/0.42 | 2 Sam 15:36, Jer 11:22
+Targum Yonatan | ויקמו = וקמו | 13 verses, 13 links | 0.81/0.41 | 2 Kgs 7:5, 2 Sam 12:17
+Targum Yonatan | חסד = טיבו | 13 verses, 14 links | 0.40/0.70 | 2 Sam 10:2, 2 Sam 15:20
+Targum Yonatan | אדניך = רבונך | 12 verses, 14 links | 0.78/0.82 | 2 Kgs 9:7, 2 Sam 12:8
+Targum Yonatan | נשאי = נטלי | 12 verses, 13 links | 0.81/0.76 | 2 Sam 18:15, 2 Sam 6:13
+Targum Yonatan | ופלשתים = ופלשתאי | 12 verses, 12 links | 0.86/0.75 | 2 Sam 5:18, 1 Sam 13:11
+Targum Yonatan | וקול = וקל | 12 verses, 16 links | 0.73/0.73 | 2 Kgs 7:10, Isa 65:19
+Targum Yonatan | בידם = בידיהון | 12 verses, 12 links | 0.71/0.71 | Jer 31:32, Jer 38:19
+Targum Yonatan | ושלחתי = ואשלח | 12 verses, 12 links | 0.67/0.71 | Amos 1:10, Amos 1:12
+Targum Yonatan | הגבעה = גבעתא | 12 verses, 12 links | 0.75/0.63 | Hos 9:9, 1 Sam 14:2
+Targum Yonatan | הגורל = עדבא | 12 verses, 12 links | 1.00/0.63 | Jonah 1:7, Josh 15:1
+Targum Yonatan | בעמק = במישר | 12 verses, 12 links | 0.60/0.60 | 2 Sam 18:18, 2 Sam 23:13
+Targum Yonatan | ויקראו = וקרו | 12 verses, 12 links | 0.60/0.71 | 2 Kgs 7:10, 2 Sam 9:2
+Targum Yonatan | לשלום = לשלם | 12 verses, 12 links | 0.60/0.86 | 2 Kgs 5:19, 2 Sam 11:7
+Targum Yonatan | הכלים = מניא | 12 verses, 13 links | 0.62/0.59 | 2 Kgs 4:6, Jer 27:19
+Targum Yonatan | ויתנו = ויהבו | 12 verses, 12 links | 0.55/0.67 | Zech 7:11, 1 Sam 30:11
+Targum Yonatan | וצדקה = וזכו | 12 verses, 12 links | 0.55/0.80 | 2 Sam 8:15, Isa 33:5
+Targum Yonatan | בדבר = בפתגמא | 12 verses, 12 links | 0.50/0.75 | 2 Kgs 5:18, 2 Sam 16:23
+Targum Yonatan | וכה = וכדין | 12 verses, 12 links | 0.80/0.48 | 2 Kgs 6:31, 2 Sam 16:7
+Targum Yonatan | ויפל = ונפל | 12 verses, 12 links | 0.44/0.57 | 2 Sam 14:22, 2 Sam 4:4
+Targum Yonatan | לבו = לביה | 12 verses, 13 links | 0.48/0.43 | 2 Sam 19:20, Amos 2:16
+Targum Yonatan | אמרתי = אמרית | 12 verses, 12 links | 0.41/0.41 | 2 Sam 19:30, Zeph 3:7
+Targum Yonatan | משא = מטל | 12 verses, 12 links | 0.41/0.71 | Isa 13:1, Isa 15:1
+Targum Yonatan | החילים = חילותא | 11 verses, 11 links | 1.00/0.85 | Jer 40:13, Jer 40:7
+Targum Yonatan | ושלשים = ותלתין | 11 verses, 12 links | 0.80/0.80 | Ezek 46:22, 1 Kgs 20:1
+Targum Yonatan | המלאכים = אזגדיא | 11 verses, 11 links | 0.85/0.73 | 2 Kgs 7:15, 1 Kgs 20:5
+Targum Yonatan | ובהמה = ובעירא | 11 verses, 11 links | 0.85/0.69 | Zech 2:8, Zeph 1:3
+Targum Yonatan | לבדו = בלחודוהי | 11 verses, 12 links | 0.67/0.75 | 2 Sam 17:2, 2 Sam 18:24
+Targum Yonatan | אדניו = רבוניה | 11 verses, 11 links | 0.61/0.73 | 2 Kgs 5:25, 2 Kgs 6:32
+Targum Yonatan | בשלום = בשלם | 11 verses, 11 links | 0.61/0.65 | 2 Sam 19:25, 2 Sam 3:21
+Targum Yonatan | וישבע = וקים | 11 verses, 11 links | 0.73/0.61 | 2 Sam 19:24, Jer 38:16
+Targum Yonatan | בתוכך = בגויך | 11 verses, 11 links | 0.79/0.55 | Zech 2:14, Zech 2:15
+Targum Yonatan | ויאכלו = ואכלו | 11 verses, 11 links | 0.55/0.73 | 2 Kgs 4:44, 2 Kgs 6:23
+Targum Yonatan | ושמו = ושמיה | 11 verses, 11 links | 0.55/0.73 | 2 Sam 13:3, 2 Sam 16:5
+Targum Yonatan | תשמעו = תקבלון | 11 verses, 11 links | 0.69/0.55 | Isa 36:16, Jer 17:27
+Targum Yonatan | בחדש = בירחא | 11 verses, 11 links | 0.50/0.58 | Zech 1:1, Jer 28:1
+Targum Yonatan | חמשת = חמשא | 11 verses, 11 links | 0.79/0.50 | Ezek 45:6, 1 Sam 17:5
+Targum Yonatan | חללי = קטילי | 11 verses, 12 links | 0.57/0.48 | Zeph 2:12, Jer 14:18
+Targum Yonatan | הכרובים = כרוביא | 11 verses, 12 links | 0.86/0.46 | Ezek 10:15, Ezek 10:16
+Targum Yonatan | מספר = מנין | 11 verses, 11 links | 0.44/0.55 | Jer 11:13, Jer 2:28
+Targum Yonatan | הילד = רביא | 11 verses, 14 links | 0.74/0.44 | 2 Kgs 4:18, 2 Kgs 4:34
+Targum Yonatan | הכנעני = כנענאי | 11 verses, 12 links | 0.43/0.63 | Josh 13:4, Josh 16:10
+Targum Yonatan | בריתי = קימי | 11 verses, 11 links | 0.65/0.42 | Isa 59:21, Jer 33:20
+Targum Yonatan | הביתה = לביתא | 11 verses, 11 links | 0.92/0.42 | 2 Kgs 4:32, 2 Kgs 9:6
+Targum Yonatan | לבטח = לרוחצן | 11 verses, 12 links | 0.57/0.40 | Isa 14:30, Ezek 28:26
+Targum Yonatan | וישפט = ודן | 10 verses, 11 links | 0.85/0.85 | 1 Sam 7:15, Judg 10:2
+Targum Yonatan | ויברח = וערק | 10 verses, 10 links | 0.91/0.83 | 2 Sam 13:34, Jer 26:21
+Targum Yonatan | ויכתב = וכתב | 10 verses, 10 links | 0.91/0.83 | 2 Sam 11:14, 2 Sam 11:15
+Targum Yonatan | וימצא = ואשכח | 10 verses, 10 links | 0.83/0.83 | Isa 37:8, 1 Kgs 11:19
+Targum Yonatan | ותרא = וחזת | 10 verses, 10 links | 0.83/1.00 | 2 Sam 6:16, Ezek 19:5
+Targum Yonatan | להגיד = לחואה | 10 verses, 10 links | 0.91/0.83 | 2 Kgs 9:15, 2 Sam 12:18
+Targum Yonatan | ויכם = ומחנון | 10 verses, 11 links | 0.79/0.85 | 1 Sam 30:17, Josh 10:10
+Targum Yonatan | השלום = השלם | 10 verses, 12 links | 0.75/0.86 | 2 Kgs 4:26, 2 Kgs 5:21
+Targum Yonatan | ושלש = ותלת | 10 verses, 10 links | 0.91/0.71 | 2 Sam 5:5, Ezek 40:48
+Targum Yonatan | סרני = טורני | 10 verses, 10 links | 0.83/0.71 | 1 Sam 5:11, 1 Sam 5:8
+Targum Yonatan | בביתו = בביתיה | 10 verses, 10 links | 0.67/0.77 | 2 Kgs 6:32, 2 Sam 4:11
+Targum Yonatan | בשופר = בשופרא | 10 verses, 10 links | 0.83/0.67 | 2 Sam 2:28, Zech 9:14
+Targum Yonatan | קולם = קלהון | 10 verses, 10 links | 0.77/0.67 | 2 Sam 13:36, Jer 2:15
+Targum Yonatan | וישאל = ושאיל | 10 verses, 10 links | 0.62/0.67 | 2 Kgs 8:6, 2 Sam 12:20
+Targum Yonatan | וחצי = ופלגות | 10 verses, 10 links | 0.59/0.62 | 1 Kgs 7:31, 1 Kgs 7:32
+Targum Yonatan | ויסף = ואוסיף | 10 verses, 10 links | 0.91/0.56 | 2 Sam 18:22, 2 Sam 24:1
+Targum Yonatan | אבנים = אבנין | 10 verses, 11 links | 0.55/0.65 | 2 Sam 18:17, Jer 43:9
+Targum Yonatan | וירדו = ונחתו | 10 verses, 10 links | 0.53/0.83 | 2 Kgs 6:18, 2 Sam 17:18
+Targum Yonatan | לקראתו = לקדמותיה | 10 verses, 10 links | 0.53/0.56 | 2 Kgs 4:31, 2 Kgs 5:21
+Targum Yonatan | נשים = נשין | 10 verses, 11 links | 0.52/0.69 | 2 Sam 1:26, Isa 4:1
+Targum Yonatan | ויכהו = ומחהי | 10 verses, 10 links | 0.50/0.77 | 2 Sam 1:15, 2 Sam 20:10
+Targum Yonatan | שמנה = תמני | 10 verses, 10 links | 0.50/0.56 | Jer 32:1, Jer 52:29
+Targum Yonatan | בעבר = בעברא | 10 verses, 10 links | 0.48/0.67 | Jer 25:22, Josh 12:7
+Targum Yonatan | ושתים = ותרתין | 10 verses, 10 links | 0.56/0.48 | 2 Kgs 8:17, 2 Sam 2:10
+Targum Yonatan | יתר = שאר | 10 verses, 12 links | 0.63/0.46 | 2 Sam 10:10, 2 Sam 12:28
+Targum Yonatan | אבותם = אבהתהון | 10 verses, 10 links | 0.50/0.45 | Isa 14:21, Jer 16:3
+Targum Yonatan | עיניו = עינוהי | 10 verses, 10 links | 0.59/0.45 | 2 Kgs 4:34, 2 Kgs 4:35
+Targum Yonatan | תצא = תפוק | 10 verses, 10 links | 0.45/0.67 | 2 Sam 18:3, Mic 4:2
+Targum Yonatan | גדליהו = גדליה | 10 verses, 10 links | 0.43/0.50 | Jer 40:11, Jer 40:14
+Targum Yonatan | רעב = כפנא | 10 verses, 10 links | 0.59/0.43 | 2 Kgs 6:25, 2 Sam 21:1
+Targum Yonatan | אפו = רוגזיה | 10 verses, 10 links | 0.42/0.48 | 2 Sam 22:16, Amos 1:11
+Targum Yonatan | זקן = סיב | 10 verses, 10 links | 0.42/0.91 | 2 Kgs 4:14, 2 Sam 19:33
+Targum Yonatan | שובו = תובו | 10 verses, 10 links | 0.59/0.42 | Zech 1:4, Zech 9:12
+Targum Yonatan | תאמר = תימר | 10 verses, 10 links | 0.42/0.59 | 2 Sam 2:26, 2 Sam 7:8
+
+Ketuvim: linked Targumim
+-------------------------
+Scope: 7,022 TARGUM-linked verse pairs across 10 books: Ruth, Psalms,
+Job, Proverbs, Song of Songs, Ecclesiastes, Lamentations, Esther, and both
+Chronicles. Daniel, Ezra, and Nehemiah have no linked Targum text in this
+database and were not screened. 53 additional surface-form pairs met the
+same mutual-nearest cutoffs (at least 10 linked verses, at least 40% of each
+form's mutual-nearest links matched its proposed partner, and mean normalized
+position gap at most 0.05). Rows give
+verses, token links, source/target coverage, and two references. These are
+candidates only; aligned positions do not prove translation.
+
+Ketuvim Targumim | כי = ארום | 521 verses, 536 links | 0.45/0.67 | Eccl 12:14, Eccl 2:16
+Ketuvim Targumim | אם = אין | 118 verses, 122 links | 0.51/0.77 | Eccl 4:11, Eccl 6:3
+Ketuvim Targumim | לעולם = לעלם | 69 verses, 69 links | 0.58/0.79 | Lam 3:31, Prov 10:30
+Ketuvim Targumim | אני = אנא | 56 verses, 60 links | 0.43/0.40 | Eccl 1:16, Job 13:13
+Ketuvim Targumim | סלה = לעלמין | 52 verses, 52 links | 0.72/0.72 | Ps 140:4, Ps 140:9
+Ketuvim Targumim | למנצח = לשבחא | 43 verses, 43 links | 0.78/0.80 | Ps 109:1, Ps 12:1
+Ketuvim Targumim | הוליד = אוליד | 40 verses, 59 links | 0.80/0.74 | Job 38:28, Ruth 4:18
+Ketuvim Targumim | חסדו = טוביה | 39 verses, 39 links | 0.70/0.81 | Ps 100:5, Ps 106:1
+Ketuvim Targumim | נא = כדון | 33 verses, 33 links | 0.63/0.47 | Job 10:9, Job 12:7
+Ketuvim Targumim | ויען = ואתיב | 31 verses, 31 links | 0.91/0.79 | Job 11:1, Job 12:1
+Ketuvim Targumim | ועתה = וכדון | 31 verses, 31 links | 0.70/0.86 | Job 30:1, Job 30:16
+Ketuvim Targumim | הכהנים = כהניא | 27 verses, 29 links | 0.60/0.51 | 1 Chr 15:11, 1 Chr 15:14
+Ketuvim Targumim | מזמור = תושבחתא | 25 verses, 25 links | 0.44/0.54 | Ps 101:1, Ps 13:1
+Ketuvim Targumim | ראשי = רישי | 24 verses, 24 links | 0.57/0.62 | Job 16:4, Job 29:3
+Ketuvim Targumim | אמרתי = אמרית | 23 verses, 23 links | 0.61/0.74 | Eccl 2:1, Eccl 3:17
+Ketuvim Targumim | עוד = תוב | 22 verses, 24 links | 0.41/0.53 | Job 20:9, Job 27:3
+Ketuvim Targumim | תמיד = תדירא | 20 verses, 20 links | 0.59/0.59 | Prov 15:15, Prov 5:19
+Ketuvim Targumim | נפשו = נפשיה | 20 verses, 20 links | 0.50/0.53 | Job 27:8, Job 2:4
+Ketuvim Targumim | הלוים = ליואי | 20 verses, 20 links | 0.48/0.54 | 1 Chr 15:17, 1 Chr 16:4
+Ketuvim Targumim | און = שקר | 20 verses, 20 links | 0.47/0.69 | Job 11:11, Job 11:14
+Ketuvim Targumim | וישלח = ושדר | 19 verses, 19 links | 0.66/0.73 | Esth 9:20, Esth 9:30
+Ketuvim Targumim | פי = פומי | 18 verses, 18 links | 0.45/0.86 | Job 16:5, Job 33:2
+Ketuvim Targumim | שיר = שירא | 18 verses, 18 links | 0.41/1.00 | Ps 108:1, Ps 120:1
+Ketuvim Targumim | מגרשיה = פרוילהא | 17 verses, 28 links | 0.72/0.80 | 1 Chr 6:42, 1 Chr 6:43
+Ketuvim Targumim | מוסר = מרדותא | 17 verses, 17 links | 0.65/0.77 | Job 20:3, Prov 10:17
+Ketuvim Targumim | ארון = ארונא | 17 verses, 17 links | 0.61/0.41 | 1 Chr 13:12, 1 Chr 13:3
+Ketuvim Targumim | עני = עניא | 15 verses, 16 links | 0.50/0.80 | Job 24:14, Job 24:9
+Ketuvim Targumim | והלוים = וליואי | 15 verses, 15 links | 0.58/0.48 | 1 Chr 15:14, 1 Chr 23:2
+Ketuvim Targumim | ברוך = בריך | 14 verses, 14 links | 0.61/0.58 | Prov 5:18, Ps 106:48
+Ketuvim Targumim | שפתי = ספותי | 14 verses, 14 links | 0.44/0.93 | Job 13:6, Job 16:5
+Ketuvim Targumim | יבשו = יבהתון | 13 verses, 14 links | 0.82/0.82 | Ps 119:78, Ps 129:5
+Ketuvim Targumim | פלשתים = פלשתאי | 13 verses, 14 links | 0.52/0.47 | 1 Chr 10:11, 1 Chr 10:8
+Ketuvim Targumim | זכר = אדכר | 13 verses, 13 links | 0.43/0.50 | Job 10:9, Job 36:24
+Ketuvim Targumim | חסדך = טובך | 13 verses, 13 links | 0.41/0.65 | Ps 115:1, Ps 119:64
+Ketuvim Targumim | חקיך = גזרתך | 12 verses, 12 links | 0.80/0.92 | Ps 119:112, Ps 119:12
+Ketuvim Targumim | ויבן = ובנא | 12 verses, 12 links | 0.67/0.63 | Ps 78:69, 1 Chr 11:8
+Ketuvim Targumim | באו = אתו | 12 verses, 12 links | 0.52/0.71 | Job 6:20, Ps 100:2
+Ketuvim Targumim | יעקב = דיעקב | 12 verses, 12 links | 0.43/0.60 | Ps 114:7, Ps 132:2
+Ketuvim Targumim | ויתנו = ויהבו | 11 verses, 11 links | 0.65/0.79 | Job 42:11, Ps 69:22
+Ketuvim Targumim | תורתך = אוריתך | 11 verses, 11 links | 0.79/0.65 | Ps 119:126, Ps 119:153
+Ketuvim Targumim | אבתיו = אבהתוי | 11 verses, 12 links | 0.63/0.86 | Ps 109:14, 2 Chr 12:16
+Ketuvim Targumim | פיך = פומך | 11 verses, 11 links | 0.58/0.92 | Job 15:5, Job 15:6
+Ketuvim Targumim | האזינה = אצית | 11 verses, 11 links | 0.73/0.50 | Job 33:1, Job 34:16
+Ketuvim Targumim | אויב = דבבא | 11 verses, 11 links | 0.46/0.52 | Ps 106:10, Ps 143:3
+Ketuvim Targumim | כה = כדנן | 11 verses, 11 links | 0.44/0.73 | 1 Chr 17:4, 1 Chr 17:7
+Ketuvim Targumim | הייתי = הויתי | 11 verses, 11 links | 0.42/0.73 | Job 11:4, Job 16:12
+Ketuvim Targumim | לארץ = לארעא | 11 verses, 11 links | 0.50/0.41 | Eccl 3:21, Job 12:8
+Ketuvim Targumim | ויתר = ושאר | 10 verses, 10 links | 0.71/0.77 | 2 Chr 13:22, 2 Chr 20:34
+Ketuvim Targumim | בעז = בועז | 10 verses, 10 links | 0.56/0.77 | Ruth 2:1, Ruth 2:14
+Ketuvim Targumim | יאמרו = יימרון | 10 verses, 10 links | 0.59/0.53 | Job 20:7, Prov 1:11
+Ketuvim Targumim | עליון = עלאה | 10 verses, 10 links | 0.45/0.59 | Ps 107:11, Ps 47:3
+Ketuvim Targumim | ויעמד = ואקים | 10 verses, 10 links | 0.43/0.48 | 1 Chr 21:1, 2 Chr 11:15
+Ketuvim Targumim | ואיש = וגברא | 10 verses, 10 links | 0.42/0.62 | Prov 11:12, Prov 12:2
 
 Observed affixed/inflected surface variants
 -------------------------------------------
