@@ -22,6 +22,7 @@ static class LibraryCatalogCheck
 {
     const int Band = 50_000_000;
     static bool IsLib(long id) => id >= Band;
+    static bool IsLib(int id) => id >= Band;
     static string Side(long id) => IsLib(id) ? "LIB " : "MAIN";
 
     static int failures;
@@ -156,7 +157,7 @@ static class LibraryCatalogCheck
             int sameTitle = siblings.Count(f => Key(f.Title) == Key(mainCat.Title));
             bool libSibling = siblings.Any(f => IsLib(f.Id) && Key(f.Title) == Key(mainCat.Title));
             int mb = Direct(mainBooks, p.Main), mf = Sub(mainCats, p.Main);
-            var libGlobalBooks = libBooks.Where(b => b.Cat == p.Lib).Select(b => SeforimDbLibraryId.ToGlobalSmall(slot, b.Id)).ToList();
+            var libGlobalBooks = libBooks.Where(b => b.Cat == p.Lib).Select(b => slot * Band + b.Id).ToList();
             int libBooksInNode = libGlobalBooks.Count(node.BookIds.Contains);
             bool ok = sameTitle >= 1 && !libSibling && libBooksInNode == lb && node.BookIds.Count(i => !IsLib(i)) == mb
                       && node.Folders.Count >= Math.Max(mf, lf) && node.Folders.Count <= mf + lf;
