@@ -31,7 +31,6 @@
 
             <!-- ── Converters ────────────────────────────────────── -->
             <conv:BoolToVisibilityConverter  x:Key="BoolToVis"/>
-            <local:GenreDescriptionConverter  x:Key="GenreDesc"/>
 
         </ResourceDictionary>
     </UserControl.Resources>
@@ -125,6 +124,38 @@
                 </Border>
             </Popup>
 
+            <!--
+                 NIKUD SOURCE: Dicta online, or the Nakdimon model on this computer
+             -->
+            <TextBlock Text="{x:Static p:Strings.Section_Engine}"
+                       Style="{StaticResource SectionLabel}"
+                       Margin="0,0,0,4"/>
+            <RadioButton GroupName="NakdanMode"
+                         IsChecked="{Binding IsOnline, Mode=TwoWay}"
+                         IsEnabled="{Binding IsOnlineAvailable}"
+                         Content="{x:Static p:Strings.Mode_Online}"
+                         Margin="0,2,0,0"/>
+            <TextBlock FontSize="11" TextWrapping="Wrap" Margin="20,0,0,6"
+                       Foreground="{StaticResource TextSecBrush}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="{x:Static p:Strings.Mode_OnlineNote}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOnlineAvailable}" Value="False">
+                                <Setter Property="Text" Value="{x:Static p:Strings.Mode_OnlineMissing}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <RadioButton GroupName="NakdanMode"
+                         IsChecked="{Binding IsOffline, Mode=TwoWay}"
+                         IsEnabled="{Binding IsOfflineAvailable}"
+                         Content="{x:Static p:Strings.Mode_Offline}"/>
+            <TextBlock Text="{x:Static p:Strings.Mode_OfflineNote}"
+                       FontSize="11" TextWrapping="Wrap" Margin="20,0,0,12"
+                       Foreground="{StaticResource TextSecBrush}"/>
+
             <!-- ─────────────────────────────────────────────────
                  GENRE SELECTOR
             ───────────────────────────────────────────────── -->
@@ -133,6 +164,7 @@
                        Margin="0,0,0,4"/>
             <ComboBox ItemsSource="{Binding Genres}"
                       SelectedItem="{Binding SelectedGenre, Mode=TwoWay}"
+                      IsEnabled="{Binding IsGenreEnabled}"
                       Height="28"
                       Margin="0,0,0,12">
                 <ComboBox.ItemTemplate>
@@ -220,6 +252,11 @@
                 </Button>
             </Grid>
             <TextBlock Text="{Binding SuggestionsHint}"
+                       FontSize="11"
+                       TextWrapping="Wrap"
+                       Foreground="{StaticResource TextSecBrush}"
+                       Margin="0,0,0,2"/>
+            <TextBlock Text="{x:Static p:Strings.Sugg_Note}"
                        FontSize="11"
                        TextWrapping="Wrap"
                        Foreground="{StaticResource TextSecBrush}"
@@ -375,6 +412,27 @@
                     </Grid>
                 </Border>
             </StackPanel>
+
+            <!--
+                 CREDITS: Dicta asks for a mention and its logo; Nakdimon is MIT.
+             -->
+            <Separator Margin="0,16,0,8"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Hyperlink NavigateUri="https://dicta.org.il" RequestNavigate="OnCreditLink"
+                               Foreground="{StaticResource TextSecBrush}">
+                        <Run Text="{x:Static p:Strings.Credit_Dicta}"/>
+                    </Hyperlink>
+                </TextBlock>
+                <Image Source="Images/DictaLogo.png" Height="18" Stretch="Uniform"
+                       RenderOptions.BitmapScalingMode="HighQuality" ToolTip="dicta.org.il"/>
+            </StackPanel>
+            <TextBlock FontSize="11" TextWrapping="Wrap">
+                <Hyperlink NavigateUri="https://github.com/elazarg/nakdimon" RequestNavigate="OnCreditLink"
+                           Foreground="{StaticResource TextSecBrush}">
+                    <Run Text="{x:Static p:Strings.Credit_Nakdimon}"/>
+                </Hyperlink>
+            </TextBlock>
 
         </StackPanel>
     </ScrollViewer>

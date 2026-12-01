@@ -82,15 +82,22 @@ namespace NakdanTaskPane.UI
             // ── Genre list ──────────────────────────────────────
             Genres = new ObservableCollection<GenreItem>
             {
-                new GenreItem { Genre = DictaGenre.Rabbinic, DisplayName = NakdanTaskPane.Properties.Strings.Genre_Rabbinic       },
-                new GenreItem { Genre = DictaGenre.Bible,    DisplayName = NakdanTaskPane.Properties.Strings.Genre_Bible      },
-                new GenreItem { Genre = DictaGenre.Modern,   DisplayName = NakdanTaskPane.Properties.Strings.Genre_Modern  },
-                new GenreItem { Genre = DictaGenre.Poetry,   DisplayName = NakdanTaskPane.Properties.Strings.Genre_Poetry            },
+                new GenreItem { Genre = DictaGenre.Rabbinic,  DisplayName = NakdanTaskPane.Properties.Strings.Genre_Rabbinic  },
+                new GenreItem { Genre = DictaGenre.Modern,    DisplayName = NakdanTaskPane.Properties.Strings.Genre_Modern    },
+                new GenreItem { Genre = DictaGenre.Premodern, DisplayName = NakdanTaskPane.Properties.Strings.Genre_Premodern },
             };
 
             // Load saved genre preference from registry, default to Modern
             DictaGenre savedGenre = SettingsManager.GetEnum("Nakdan", "SelectedGenre", DictaGenre.Modern);
             _selectedGenre = FindGenreItem(savedGenre) ?? Genres[0];
+            _nakdanWrapper.Options.Genre = _selectedGenre.Genre;
+
+            // ── Online (Dicta) or offline (Nakdimon on this computer) ─
+            // Without our Dicta key in this build, only offline is possible.
+            _mode = IsOnlineAvailable ? SettingsManager.GetEnum("Nakdan", "Mode", NakdanMode.Online) : NakdanMode.Offline;
+            if (_mode == NakdanMode.Offline && !IsOfflineAvailable && IsOnlineAvailable)
+                _mode = NakdanMode.Online;   // offline files missing (partial install)
+            _nakdanWrapper.Options.Mode = _mode;
 
             // ── Clean-text options (persisted as one flags value) ─
             var savedClean = SettingsManager.GetEnum("Nakdan", "CleanTextOptions", DefaultCleanOptions);
@@ -199,6 +206,38 @@ namespace NakdanTaskPane.UI
             }
         }
 
+        // ── Online / offline ──────────────────────────────────
+        private NakdanMode _mode;
+
+        public bool IsOnlineAvailable  => DictaProClient.IsAvailable;
+        public bool IsOfflineAvailable => Core.Offline.NakdimonModel.IsInstalled;
+
+        public bool IsOnline
+        {
+            get => _mode == NakdanMode.Online;
+            set { if (value) SetMode(NakdanMode.Online); }
+        }
+
+        public bool IsOffline
+        {
+            get => _mode == NakdanMode.Offline;
+            set { if (value) SetMode(NakdanMode.Offline); }
+        }
+
+        /// <summary>Genres are Dicta's: offline nikud has one model for modern Hebrew.</summary>
+        public bool IsGenreEnabled => _mode == NakdanMode.Online;
+
+        private void SetMode(NakdanMode mode)
+        {
+            if (_mode == mode) return;
+            _mode = mode;
+            _nakdanWrapper.Options.Mode = mode;
+            SettingsManager.Save("Nakdan", "Mode", mode);
+            OnPropertyChanged(nameof(IsOnline));
+            OnPropertyChanged(nameof(IsOffline));
+            OnPropertyChanged(nameof(IsGenreEnabled));
+        }
+
         // ── Clean-text options ────────────────────────────────
         private const TextCleanOptions DefaultCleanOptions =
             TextCleanOptions.Nikkud | TextCleanOptions.Cantillations;
@@ -286,7 +325,9 @@ namespace NakdanTaskPane.UI
                 try
                 {
                     await _nakdanWrapper.VowelizeSelectionAsync(_cancellationTokenSource.Token);
-                    SetStatus(NakdanTaskPane.Properties.Strings.Status_Done, false);
+                    SetStatus(_nakdanWrapper.UsedOfflineFallback
+                        ? NakdanTaskPane.Properties.Strings.Status_DoneOfflineFallback
+                        : NakdanTaskPane.Properties.Strings.Status_Done, false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -339,10 +380,9 @@ namespace NakdanTaskPane.UI
 
         // ── Nikud suggestions ─────────────────────────────────
         //  On explicit request (button / next-prev / Ctrl+arrows), the Word
-        //  selection's single Hebrew word fetches Dicta's alternative vocalizations for it
-        //  (in its sentence context); clicking one replaces the word.
-
-        private readonly DictaApiClient _suggestionsApi = new DictaApiClient();
+        //  selection's single Hebrew word gets alternative vocalizations (in its sentence
+        //  context); clicking one replaces the word. Always from the offline model: it is
+        //  instant, needs no request to Dicta, and Dicta's API returns one option per word.
         private string _suggestionsStatus;
         private CancellationTokenSource _suggestionsCts;
         private Word.Range _suggestionRange;
@@ -471,18 +511,24 @@ namespace NakdanTaskPane.UI
             _suggestionWord = word;
             var cts = new CancellationTokenSource();
             _suggestionsCts = cts;
-            string genre = (_selectedGenre?.Genre ?? DictaGenre.Modern).ToString().ToLowerInvariant();
+            if (!IsOfflineAvailable)
+            {
+                SuggestionsStatus = NakdanTaskPane.Properties.Strings.Sugg_LoadFailed;
+                return;
+            }
 
             try
             {
-                List<string> options = await _suggestionsApi.GetWordOptionsAsync(context, offset, genre, cts.Token);
+                string ctx = context; int off = offset;
+                List<string> options = await Task.Run(() => Core.Offline.NakdimonNakdan.WordOptions(ctx, off), cts.Token);
                 if (cts.IsCancellationRequested) return;
                 foreach (string o in options) WordOptions.Add(o);
                 SuggestionsStatus = options.Count == 0 ? NakdanTaskPane.Properties.Strings.Sugg_None : string.Empty;
             }
-            catch
+            catch (Exception ex)
             {
                 if (cts.IsCancellationRequested) return;
+                System.Diagnostics.Trace.WriteLine("Nakdan suggestions failed: " + ex);
                 SuggestionsStatus = NakdanTaskPane.Properties.Strings.Sugg_LoadFailed;
             }
         }

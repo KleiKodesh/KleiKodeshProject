@@ -25,14 +25,8 @@
   <data name="Busy" xml:space="preserve"><value>מנקד… אנא המתן</value></data>
   <data name="Close" xml:space="preserve"><value>סגור</value></data>
   <data name="Tip_Cancel" xml:space="preserve"><value>בטל את הניקוד</value></data>
-  <data name="GenreDesc_Modern" xml:space="preserve"><value>עברית מודרנית: מתאים לרוב הטקסטים</value></data>
-  <data name="GenreDesc_Poetry" xml:space="preserve"><value>שירה: מיוחד לשירה ולטקסטים פיוטיים</value></data>
-  <data name="GenreDesc_Bible" xml:space="preserve"><value>מקראי: לטקסטים ממקור מקראי</value></data>
-  <data name="GenreDesc_Rabbinic" xml:space="preserve"><value>רבני: לספרות הלכתית ורבנית</value></data>
   <data name="Genre_Rabbinic" xml:space="preserve"><value>טקסט רבני</value></data>
-  <data name="Genre_Bible" xml:space="preserve"><value>טקסט מקראי</value></data>
   <data name="Genre_Modern" xml:space="preserve"><value>עברית מודרנית</value></data>
-  <data name="Genre_Poetry" xml:space="preserve"><value>שירה</value></data>
   <data name="Clean_Nikkud" xml:space="preserve"><value>ניקוד</value></data>
   <data name="Clean_Cantillations" xml:space="preserve"><value>טעמים</value></data>
   <data name="Clean_Periods" xml:space="preserve"><value>נקודות</value></data>
@@ -47,7 +41,7 @@
   <data name="Hint_SelectWord" xml:space="preserve"><value>בחרו מילה במסמך ולחצו הצג.</value></data>
   <data name="Sugg_Loading" xml:space="preserve"><value>טוען הצעות…</value></data>
   <data name="Sugg_None" xml:space="preserve"><value>אין הצעות למילה זו</value></data>
-  <data name="Sugg_LoadFailed" xml:space="preserve"><value>לא ניתן לטעון הצעות (בדוק חיבור לאינטרנט)</value></data>
+  <data name="Sugg_LoadFailed" xml:space="preserve"><value>לא ניתן להציג הצעות</value></data>
   <data name="Sugg_WordChanged" xml:space="preserve"><value>המילה השתנתה — בחר אותה שוב</value></data>
   <data name="Undo_Suggestion" xml:space="preserve"><value>הצעת ניקוד</value></data>
   <data name="Sugg_ReplaceFailed" xml:space="preserve"><value>ההחלפה נכשלה</value></data>
@@ -58,7 +52,7 @@
   <data name="Prog_Runs" xml:space="preserve"><value>איסוף קטעי טקסט</value></data>
   <data name="Prog_Tokens" xml:space="preserve"><value>בניית זרם אותיות - {0} קטעים</value></data>
   <data name="Prog_Chunks" xml:space="preserve"><value>חלוקת טקסט לחלקים - {0} אותיות</value></data>
-  <data name="Prog_Send" xml:space="preserve"><value>שליחה ל-Dicta - {0} בקשות</value></data>
+  <data name="Prog_Send" xml:space="preserve"><value>שליחה לדיקטה - חלק {0} מתוך {1}</value></data>
   <data name="Prog_Apply" xml:space="preserve"><value>הוספת ניקוד לטקסט</value></data>
   <data name="Prog_Write" xml:space="preserve"><value>כתיבת התוצאה למסמך</value></data>
   <data name="Prog_Done" xml:space="preserve"><value>ניקוד הושלם בהצלחה</value></data>
@@ -72,4 +66,18 @@
   <data name="Err_VowelizePrefix" xml:space="preserve"><value>שגיאה בניקוד:
 </value></data>
   <data name="Err_Title" xml:space="preserve"><value>שגיאה</value></data>
+  <data name="Genre_Premodern" xml:space="preserve"><value>טקסט מתקופת ההשכלה</value></data>
+  <data name="Section_Engine" xml:space="preserve"><value>מקור הניקוד</value></data>
+  <data name="Mode_Online" xml:space="preserve"><value>באינטרנט (דיקטה)</value></data>
+  <data name="Mode_OnlineNote" xml:space="preserve"><value>המדויק ביותר, לכל סוגי הטקסט. דורש חיבור לאינטרנט.</value></data>
+  <data name="Mode_OnlineMissing" xml:space="preserve"><value>ניקוד באינטרנט אינו זמין בגרסה זו.</value></data>
+  <data name="Mode_Offline" xml:space="preserve"><value>במחשב (נקדימון)</value></data>
+  <data name="Mode_OfflineNote" xml:space="preserve"><value>מהיר יותר ועובד בלי אינטרנט. מותאם לעברית בת זמננו, פחות מדויק בטקסט תורני. אין בחירת סוג טקסט.</value></data>
+  <data name="Err_OnlineUnavailable" xml:space="preserve"><value>ניקוד באינטרנט אינו זמין בגרסה זו. בחר ניקוד במחשב.</value></data>
+  <data name="Prog_Offline" xml:space="preserve"><value>מנקד במחשב - חלק {0} מתוך {1}</value></data>
+  <data name="Status_DoneOfflineFallback" xml:space="preserve"><value>הניקוד הושלם במחשב: לא היה חיבור לדיקטה ✓</value></data>
+  <data name="Sugg_Note" xml:space="preserve"><value>ההצעות מחושבות במחשב, ולא כולן מילים קיימות.</value></data>
+  <data name="Credit_Dicta" xml:space="preserve"><value>ניקוד באינטרנט: הנקדן של דיקטה</value></data>
+  <data name="Credit_Nakdimon" xml:space="preserve"><value>ניקוד במחשב והצעות: נקדימון, מאת אלעזר גרשוני (רישיון MIT)</value></data>
+  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>קובצי הניקוד במחשב חסרים, ואין חיבור לדיקטה. התקן מחדש את התוסף.</value></data>
 </root>

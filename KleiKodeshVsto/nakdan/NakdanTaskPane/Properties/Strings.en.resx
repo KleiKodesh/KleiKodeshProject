@@ -25,14 +25,8 @@
   <data name="Busy" xml:space="preserve"><value>Vowelizing… please wait</value></data>
   <data name="Close" xml:space="preserve"><value>Close</value></data>
   <data name="Tip_Cancel" xml:space="preserve"><value>Cancel vowelization</value></data>
-  <data name="GenreDesc_Modern" xml:space="preserve"><value>Modern Hebrew: suits most texts</value></data>
-  <data name="GenreDesc_Poetry" xml:space="preserve"><value>Poetry: for poetry and liturgical poems</value></data>
-  <data name="GenreDesc_Bible" xml:space="preserve"><value>Biblical: for texts of biblical origin</value></data>
-  <data name="GenreDesc_Rabbinic" xml:space="preserve"><value>Rabbinic: for halachic and rabbinic literature</value></data>
   <data name="Genre_Rabbinic" xml:space="preserve"><value>Rabbinic text</value></data>
-  <data name="Genre_Bible" xml:space="preserve"><value>Biblical text</value></data>
   <data name="Genre_Modern" xml:space="preserve"><value>Modern Hebrew</value></data>
-  <data name="Genre_Poetry" xml:space="preserve"><value>Poetry</value></data>
   <data name="Clean_Nikkud" xml:space="preserve"><value>Vowel points</value></data>
   <data name="Clean_Cantillations" xml:space="preserve"><value>Cantillation marks</value></data>
   <data name="Clean_Periods" xml:space="preserve"><value>Periods</value></data>
@@ -47,7 +41,7 @@
   <data name="Hint_SelectWord" xml:space="preserve"><value>Select a word in the document and click Show.</value></data>
   <data name="Sugg_Loading" xml:space="preserve"><value>Loading suggestions…</value></data>
   <data name="Sugg_None" xml:space="preserve"><value>No suggestions for this word</value></data>
-  <data name="Sugg_LoadFailed" xml:space="preserve"><value>Could not load suggestions (check your internet connection)</value></data>
+  <data name="Sugg_LoadFailed" xml:space="preserve"><value>Could not show suggestions</value></data>
   <data name="Sugg_WordChanged" xml:space="preserve"><value>The word changed. Select it again</value></data>
   <data name="Undo_Suggestion" xml:space="preserve"><value>Vowelization suggestion</value></data>
   <data name="Sugg_ReplaceFailed" xml:space="preserve"><value>Replacement failed</value></data>
@@ -58,7 +52,7 @@ Check your connection and try again.</value></data>
   <data name="Prog_Runs" xml:space="preserve"><value>Collecting text runs</value></data>
   <data name="Prog_Tokens" xml:space="preserve"><value>Building character stream - {0} runs</value></data>
   <data name="Prog_Chunks" xml:space="preserve"><value>Splitting text into chunks - {0} characters</value></data>
-  <data name="Prog_Send" xml:space="preserve"><value>Sending to Dicta - {0} requests</value></data>
+  <data name="Prog_Send" xml:space="preserve"><value>Sending to Dicta - part {0} of {1}</value></data>
   <data name="Prog_Apply" xml:space="preserve"><value>Adding vowels to the text</value></data>
   <data name="Prog_Write" xml:space="preserve"><value>Writing the result to the document</value></data>
   <data name="Prog_Done" xml:space="preserve"><value>Vowelization completed successfully</value></data>
@@ -72,4 +66,18 @@ Check at least one option in the dropdown.</value></data>
   <data name="Err_VowelizePrefix" xml:space="preserve"><value>Vowelization error:
 </value></data>
   <data name="Err_Title" xml:space="preserve"><value>Error</value></data>
+  <data name="Genre_Premodern" xml:space="preserve"><value>Haskalah-era text</value></data>
+  <data name="Section_Engine" xml:space="preserve"><value>Nikud source</value></data>
+  <data name="Mode_Online" xml:space="preserve"><value>Online (Dicta)</value></data>
+  <data name="Mode_OnlineNote" xml:space="preserve"><value>Most accurate, for every text type. Needs internet.</value></data>
+  <data name="Mode_OnlineMissing" xml:space="preserve"><value>Online nikud is not available in this version.</value></data>
+  <data name="Mode_Offline" xml:space="preserve"><value>On this computer (Nakdimon)</value></data>
+  <data name="Mode_OfflineNote" xml:space="preserve"><value>Faster and works without internet. Made for modern Hebrew, less accurate on Torah texts. No text type choice.</value></data>
+  <data name="Err_OnlineUnavailable" xml:space="preserve"><value>Online nikud is not available in this version. Choose nikud on this computer.</value></data>
+  <data name="Prog_Offline" xml:space="preserve"><value>Adding nikud on this computer - part {0} of {1}</value></data>
+  <data name="Status_DoneOfflineFallback" xml:space="preserve"><value>Nikud done on this computer: Dicta could not be reached ✓</value></data>
+  <data name="Sugg_Note" xml:space="preserve"><value>Suggestions are computed on this computer; not all of them are real words.</value></data>
+  <data name="Credit_Dicta" xml:space="preserve"><value>Online nikud: Dicta's Nakdan</value></data>
+  <data name="Credit_Nakdimon" xml:space="preserve"><value>Offline nikud and suggestions: Nakdimon by Elazar Gershuni (MIT license)</value></data>
+  <data name="Err_OfflineUnavailable" xml:space="preserve"><value>The files for nikud on this computer are missing, and Dicta cannot be reached. Reinstall the add-in.</value></data>
 </root>

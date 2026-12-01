@@ -140,6 +140,13 @@ jobs:
         # The bucket settings ship sealed with a per-release key compiled into the service exe.
         run: ./Build/seal-hb-mirror.ps1
 
+      - name: Dicta API key
+        shell: pwsh
+        env:
+          DICTA_API: ${{ secrets.DICTA_API }}
+        # Our Dicta Nakdan key + server address go into the add-in only at build time (see DictaProKey.cs).
+        run: ./Build/seal-dicta-key.ps1
+
       - uses: actions/download-artifact@v8
         if: needs.gate.outputs.renew != 'true'
         continue-on-error: ${{ inputs.test == true }}   # no notes when Gemini was down
