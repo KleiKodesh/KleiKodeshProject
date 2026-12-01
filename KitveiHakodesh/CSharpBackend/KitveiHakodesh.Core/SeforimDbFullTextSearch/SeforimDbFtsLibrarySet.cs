@@ -41,7 +41,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public static string StampSuffix(IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
         {
             if (libraries.Count == 0) return "";
-            var sb = new StringBuilder("|libs=");
+            var sb = new StringBuilder("|merged|libs=");   // "merged": the books sit in the merged catalog order (an older combined index was main first, then the libraries)
             for (int i = 0; i < libraries.Count; i++)
             {
                 var library = libraries[i];

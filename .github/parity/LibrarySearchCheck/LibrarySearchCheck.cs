@@ -70,6 +70,7 @@ static class LibrarySearchCheck
         if (stale != null) Fail("index reads stale right after its build: " + stale);
 
         var queries = new SeforimDbQueries(db);
+        var rank = queries.GetMergedBookTreeOrder();   // the order of the merged catalog: results must follow it
         var coordinator = new SeforimDbFtsIndexCoordinator(db, dir, indexIsExternal: true, (level, message, ex) => { });
         using var hitsOut = new StreamWriter(outFile, false, new UTF8Encoding(false));
         int withLibraryHits = 0;
@@ -91,9 +92,9 @@ static class LibrarySearchCheck
             Console.WriteLine($"QUERY {mode} | {q,-12} | hits {hits.Count,8:N0} | main {main.Count,8:N0} | library {library.Count,7:N0} | first batch {firsts[1],7:F0} ms | all {totals[1],8:F0} ms");
 
             foreach (var h in main)
-                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.IndexPosition}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", h.SnippetMarks)}");
+                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", h.SnippetMarks)}");
 
-            CheckOrder(hits, q);
+            CheckOrder(hits, q, rank);
             CheckPlacement(engine, main, q, "main");
             // Main snippets get the same check: a mark on a word fragment that shows up there too is
             // the snippet engine's (vocalised text), not the library's.
@@ -167,17 +168,21 @@ static class LibrarySearchCheck
         return (hits, first, sw.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>Results stream in index order: positions strictly ascending; library hits after main ones.</summary>
-    static void CheckOrder(List<FtsHit> hits, string q)
+    /// <summary>Results stream in index order: positions strictly ascending, and the books follow the MERGED
+    /// catalog order (library books sit among the main ones where the merged tree puts them).</summary>
+    static void CheckOrder(List<FtsHit> hits, string q, Dictionary<int, int> rank)
     {
+        int unranked = 0;
         for (int i = 1; i < hits.Count; i++)
-            if (hits[i].IndexPosition <= hits[i - 1].IndexPosition) { Fail($"order: {q} position {hits[i].IndexPosition} after {hits[i - 1].IndexPosition}"); return; }
-        bool seenLibrary = false;
-        foreach (var h in hits)
         {
-            if (IsLibraryLine(h.LineId)) seenLibrary = true;
-            else if (seenLibrary) { Fail($"order: {q} main line {h.LineId} after a library line"); return; }
+            if (hits[i].IndexPosition <= hits[i - 1].IndexPosition) { Fail($"order: {q} position {hits[i].IndexPosition} after {hits[i - 1].IndexPosition}"); return; }
+            if (!rank.TryGetValue((int)hits[i].BookId, out int now) || !rank.TryGetValue((int)hits[i - 1].BookId, out int before)) { unranked++; continue; }
+            if (now < before) { Fail($"order: {q} book {hits[i].BookId} (merged rank {now}) after book {hits[i - 1].BookId} (rank {before})"); return; }
         }
+        int libraryThenMain = 0;
+        for (int i = 1; i < hits.Count; i++)
+            if (IsLibraryLine(hits[i - 1].LineId) && !IsLibraryLine(hits[i].LineId)) libraryThenMain++;
+        Console.WriteLine($"ORDER {q,-12} | {hits.Count:N0} hits in merged catalog order | main hits right after a library hit: {libraryThenMain} | books without a rank: {unranked}");
     }
 
     /// <summary>Each sampled hit's line maps back to the hit's index position, and its book id is in the right band.</summary>
