@@ -10,6 +10,7 @@
     "rebuildFullTextSearch": "Reset full-text search index",
     "dbMissing": "Database not found - choose a database file in Settings",
     "buildFailed": "Building the index failed - in Settings, click \"{button}\"",
+    "folderUnreachable": "The index folder cannot be reached - reconnect the drive or choose another folder in Settings",
     "buildFailedRetrying": "Building the index failed, retrying...",
     "serviceError": "The service is unavailable",
     "building": "Please wait while the index is built{progress}",

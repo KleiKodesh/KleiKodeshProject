@@ -23,7 +23,7 @@ type Translate = typeof t
 
 export type SearchIndexName = 'catalogToc' | 'localFiles' | 'fullTextSearch'
 
-export type SearchIndexUnavailableReason = 'dbMissing' | 'buildFailed' | 'buildFailedRetrying' | 'serviceError'
+export type SearchIndexUnavailableReason = 'dbMissing' | 'buildFailed' | 'buildFailedRetrying' | 'serviceError' | 'folderUnreachable'
 
 export type SearchIndexStatus =
   | { kind: 'ready' }
@@ -63,6 +63,8 @@ function unavailableReasonText(index: SearchIndexName, reason: SearchIndexUnavai
       return tr('composables.index.dbMissing')
     case 'buildFailed':
       return tr('composables.index.buildFailed', { button: tr(INDEX_REBUILD_BUTTON_LABEL_KEYS[index]) })
+    case 'folderUnreachable':
+      return tr('composables.index.folderUnreachable')
     case 'buildFailedRetrying':
       return tr('composables.index.buildFailedRetrying')
     case 'serviceError':

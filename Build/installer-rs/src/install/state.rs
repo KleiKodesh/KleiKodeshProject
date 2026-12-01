@@ -91,9 +91,34 @@ pub fn set_addin_language(layout: &Layout, english: bool) {
     let _ = Hkcu::new(layout).set_str(&format!(r"{ADDIN_SETTINGS}\General"), "UiLanguage", if english { "en" } else { "he" });
 }
 
+/// The full-text index the user moved elsewhere (Settings > Search index) lives in an
+/// `FtsIndex` folder INSIDE the folder saved in the registry, possibly on another drive, where
+/// deleting the install folder never reaches it. Only that subfolder is deleted - never the
+/// chosen folder itself, which may hold other files. Best effort: an unreachable drive is skipped.
+/// Name and registry value are the app's (Core SeforimDbFtsIndexFolder) - change them together.
+fn remove_chosen_index_folder(reg: &Hkcu) {
+    let Some(chosen) = reg.get_str(r"Software\VB and VBA Program Settings\KitveiHakodesh\FtsIndex", "Folder") else {
+        return;
+    };
+    let chosen = std::path::Path::new(chosen.trim());
+    if !chosen.is_absolute() {
+        return;
+    }
+    let index = chosen.join("FtsIndex");
+    if index.is_dir() {
+        let _ = std::fs::remove_dir_all(&index);
+    }
+    // A cross-drive move that was killed half-way leaves "FtsIndex.moving".
+    let moving = chosen.join("FtsIndex.moving");
+    if moving.is_dir() {
+        let _ = std::fs::remove_dir_all(&moving);
+    }
+}
+
 /// Everything the product and its older versions kept in HKCU, for a full uninstall.
 pub fn forget_everything(layout: &Layout) {
     let reg = Hkcu::new(layout);
+    remove_chosen_index_folder(&reg);
     reg.delete_tree(UNINSTALL_KEY);
     reg.delete_tree(STATE_KEY);
     for app in [PRODUCT_KEY, "ZayitApp", "KitveiHakodesh"] {

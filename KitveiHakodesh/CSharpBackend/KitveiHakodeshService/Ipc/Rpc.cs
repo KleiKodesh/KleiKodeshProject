@@ -314,6 +314,26 @@ public sealed class DbPathResult
     public string? Error { get; set; }
 }
 
+/// <summary>Result of <c>getFtsIndexFolder</c> / <c>setFtsIndexFolder</c>. <c>Folder</c> is where the
+/// index lives now (the choice, else the default); <c>IsCustom</c> = the user chose it;
+/// <c>Reachable</c> = the folder exists or can be created (false: a removed drive or share);
+/// <c>Restarting</c> = the service restarts to move the index there.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsIndexFolderResult
+{
+    public string Folder { get; set; } = "";
+    public string DefaultFolder { get; set; } = "";
+    public bool IsCustom { get; set; }
+    public bool Reachable { get; set; }
+    public bool Restarting { get; set; }
+    public string InstanceId { get; set; } = "";
+    /// <summary>Set when the old index could not be moved to the new folder and is still
+    /// in this folder; the user is told to delete it (or fix the cause and restart).</summary>
+    public string LeftoverFolder { get; set; } = "";
+    public string MoveError { get; set; } = "";
+    public string? Error { get; set; }
+}
+
 /// <summary>Args for the <c>hbSearch</c> op (HebrewBooks catalog search).</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class HbSearchArgs

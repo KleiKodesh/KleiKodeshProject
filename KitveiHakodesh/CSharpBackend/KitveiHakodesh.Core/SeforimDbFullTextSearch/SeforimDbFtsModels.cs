@@ -182,6 +182,18 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// waited on it.</summary>
         public bool Failed { get; set; }
 
+        /// <summary>True when the index folder the user chose cannot be reached (a removed
+        /// drive, a disconnected share); <see cref="Failed"/> is true with it. Reconnecting the
+        /// drive and searching again clears it.</summary>
+        public bool IndexFolderUnreachable { get; set; }
+
+        /// <summary>True while the index is being carried over to a folder the user just chose
+        /// (minutes for a large index to another drive); search is unavailable until it is done.</summary>
+        public bool IsMovingIndex { get; set; }
+
+        /// <summary>The folder the index lives in, for the message that names it.</summary>
+        public string IndexFolder { get; set; } = "";
+
         /// <summary>True while the build is in its final force-merge phase. That phase has no
         /// line-level progress — <see cref="Percentage"/> necessarily sits at its last value for
         /// minutes — so a host needs to be told it is a distinct phase rather than a stalled

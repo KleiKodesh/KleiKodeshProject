@@ -8,8 +8,10 @@ namespace KitveiHakodeshService.SeforimDb;
 /// What is left here is DI lifetime, the log hookup and the FTS_INDEX_PATH override.
 ///
 /// Index location: FTS_INDEX_PATH if set (used as-is, never built into or wiped), else
-/// "FtsIndex" next to the service binary (AppFileLocator.DataRoot) — so deleting the
-/// service folder deletes the index too.
+/// the folder the user chose in Settings (registry, SeforimDbFtsIndexFolder - the uninstaller
+/// reads it), else "FtsIndex" next to the service binary (AppFileLocator.DataRoot) - so deleting
+/// the service folder deletes the default index too. The folder is read once at start; a change
+/// restarts the service.
 /// </summary>
 public sealed class FullTextSearchService
 {
@@ -19,9 +21,27 @@ public sealed class FullTextSearchService
     {
         string? envIndexPath = Environment.GetEnvironmentVariable("FTS_INDEX_PATH");
         bool external = !string.IsNullOrWhiteSpace(envIndexPath);
+        // The index the user moved to another folder is carried over in the BACKGROUND (a large one
+        // to another drive takes minutes; the service answers meanwhile). The coordinator opens
+        // nothing until it is done.
+        Task? indexMove = null;
+        if (!external && global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.HasPendingMove)
+        {
+            indexMove = Task.Run(() =>
+            {
+                var folder = global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.Resolve();
+                var from = global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.PendingMoveSource();
+                logger.LogInformation("FTS index: moving {From} to {Folder}", from, folder);
+                global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.CompletePendingMove();
+                if (global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.LastMoveError is { } why)
+                    logger.LogError("FTS index move to {Folder} did not finish: {Why}", folder, why);
+                else
+                    logger.LogInformation("FTS index moved to {Folder}", folder);
+            });
+        }
         _coordinator = new SeforimDbFtsIndexCoordinator(
             databasePath: SeforimDbLocator.Resolve(),
-            indexPath: external ? envIndexPath! : Path.Combine(global::KitveiHakodesh.Core.Common.AppFileLocator.DataRoot, "FtsIndex"),
+            indexPath: external ? envIndexPath! : global::KitveiHakodesh.Core.Settings.SeforimDbFtsIndexFolder.Resolve(),
             indexIsExternal: external,
             log: (level, message, ex) =>
             {
@@ -35,7 +55,8 @@ public sealed class FullTextSearchService
             },
             relatedFormExpander: expansion.Expander,
             // The hidden shelf never shows in search (Core's one rule).
-            hiddenBookIds: () => seforimDb.Queries.GetHiddenBookIdsOrEmpty());
+            hiddenBookIds: () => seforimDb.Queries.GetHiddenBookIdsOrEmpty(),
+            indexMove: indexMove);
     }
 
     /// <summary>The Core coordinator, for the DB change watcher's rebuild policy.</summary>

@@ -71,7 +71,7 @@ public sealed class Dispatcher(
     /// something. They never touch the idle clock (see DispatchAsync).</summary>
     private static bool IsHousekeepingOp(string op) => op is
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
-        or "getSeforimDbPath" or "getUpdateStatus"
+        or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
         or "indexBuildReasons" or "seforimLibraryDownloadStatus";
 
@@ -690,6 +690,35 @@ public sealed class Dispatcher(
 
                 case "locateDocuments":
                 {
+                // ── Full-text index folder (settings page) ─────────────────────
+                // The choice lives in the registry (Core SeforimDbFtsIndexFolder) so the
+                // uninstaller can delete a folder on another drive. A change restarts the
+                // service, which moves the existing index to the new folder at its start
+                // (FullTextSearchService, before anything opens it). A move that fails is
+                // reported by getFtsIndexFolder so the page can name the folder left behind.
+                case "getFtsIndexFolder":
+                    return RpcResponse.Ok(MsgPack.Ser(DescribeFtsIndexFolder(restarting: false)));
+
+                // Empty path = back to the default folder beside the app.
+                case "setFtsIndexFolder":
+                {
+                    var a = MsgPack.De<DbPathArgs>(req.Args);
+                    string folder = SeforimDbFtsIndexFolder.Normalize(a.Path);
+                    // A dev index handed in by FTS_INDEX_PATH is used as-is: the service would ignore the
+                    // choice, so it is not recorded (and no move queued for later).
+                    bool fixedByEnvironment = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FTS_INDEX_PATH"));
+                    if (fixedByEnvironment || (folder.Length > 0 && !SeforimDbFtsIndexFolder.CanWriteTo(folder)))
+                    {
+                        var bad = DescribeFtsIndexFolder(restarting: false);
+                        bad.Error = fixedByEnvironment ? "index folder fixed by FTS_INDEX_PATH" : "folder not reachable or not writable";
+                        return RpcResponse.Ok(MsgPack.Ser(bad));
+                    }
+                    // Records the move too: the service carries the index over when it restarts.
+                    SeforimDbFtsIndexFolder.Change(folder);
+                    RestartSoon();
+                    return RpcResponse.Ok(MsgPack.Ser(DescribeFtsIndexFolder(restarting: true)));
+                }
+
                     var args = MsgPack.De<LocateDocumentsArgs>(req.Args);
                     // Max > 0: that many; 0 (not given): 200; below 0: every match (the file-search page lists them all, windowed).
                     int max = args.Max > 0 ? args.Max : args.Max < 0 ? int.MaxValue : 200;
@@ -1655,6 +1684,23 @@ public sealed class Dispatcher(
                 logger.LogInformation("Merged user settings {Source} -> {Destination}: {Counts}", result.Source, result.Destination, result.ToString()),
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
+    private static FtsIndexFolderResult DescribeFtsIndexFolder(bool restarting)
+    {
+        string folder = SeforimDbFtsIndexFolder.Resolve();
+        return new FtsIndexFolderResult
+        {
+            Folder = folder,
+            DefaultFolder = SeforimDbFtsIndexFolder.DefaultPath,
+            IsCustom = SeforimDbFtsIndexFolder.GetSavedFolder() is not null,
+            Reachable = SeforimDbFtsIndexFolder.IsReachable(folder),
+            Restarting = restarting,
+            InstanceId = InstanceId,
+            // The old index could not be moved and is still there: the page names it.
+            LeftoverFolder = SeforimDbFtsIndexFolder.PendingMoveSource() ?? "",
+            MoveError = SeforimDbFtsIndexFolder.LastMoveError ?? "",
+        };
+    }
+
 
     /// <summary>The full-text index covers the extra libraries: a changed set rebuilds it (its
     /// stamp names the libraries). Off the request thread; the check itself is cheap.</summary>

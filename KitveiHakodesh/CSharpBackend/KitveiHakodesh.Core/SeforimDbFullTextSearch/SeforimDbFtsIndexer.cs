@@ -412,6 +412,25 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 Directory.Delete(_indexPath, recursive: true);
         }
 
+        /// <summary>
+        /// The book order the index in <paramref name="indexPath"/> is (being) built in, read back
+        /// from its own stamp (<see cref="SeforimDbFtsBookOrder.StampPrefix"/>: "|order=NAME"; none
+        /// for catalog order) - the order is kept IN the index, so it moves, resets and uninstalls
+        /// with it and no second record exists. Catalog order when there is no stamp.
+        /// </summary>
+        public static string ReadBuiltOrder(string indexPath)
+        {
+            string? stamp = ReadStamp(Path.Combine(indexPath, StartedStampFileName))
+                         ?? ReadStamp(Path.Combine(indexPath, CompletedStampFileName));
+            const string marker = "|order=";
+            int at = stamp?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+            if (stamp is null || at < 0) return SeforimDbFtsBookOrder.Catalog;
+            string rest = stamp.Substring(at + marker.Length);
+            foreach (string known in SeforimDbFtsBookOrder.All)
+                if (rest.StartsWith(known, StringComparison.Ordinal)) return known;
+            return SeforimDbFtsBookOrder.Catalog;
+        }
+
         /// <summary>A stamp file's content, or null when absent or unreadable — for provenance,
         /// "cannot read the claim" and "no claim" both mean unverified.</summary>
         private static string? ReadStamp(string path)

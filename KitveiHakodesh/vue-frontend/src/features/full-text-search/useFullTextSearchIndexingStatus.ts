@@ -45,6 +45,8 @@ interface IndexStatusFrame {
   totalChunks: number
   dbMissing: boolean
   failed?: boolean
+  indexFolderUnreachable?: boolean
+  isMovingIndex?: boolean
   isMerging: boolean
   mergePassesDone: number
   mergePassesExpected: number
@@ -53,6 +55,8 @@ interface IndexStatusFrame {
 
 function fullTextSearchIndexStatusOf(frame: IndexStatusFrame): SearchIndexStatus {
   if (frame.dbMissing) return { kind: 'unavailable', reason: 'dbMissing' }
+  if (frame.isMovingIndex) return { kind: 'building', progressPercent: null }
+  if (frame.indexFolderUnreachable) return { kind: 'unavailable', reason: 'folderUnreachable' }
   if (frame.failed) return { kind: 'unavailable', reason: 'buildFailed' }
   if (frame.isIndexing && !frame.isReady) return { kind: 'building', progressPercent: frame.percentage ?? null }
   return { kind: 'ready' }

@@ -65,11 +65,15 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// <param name="log">The host's log sink.</param>
     /// <param name="relatedFormExpander">Rewrites a query with related forms when a search asks
     /// for '+' or '='-marked words; null leaves queries unexpanded.</param>
+    /// <param name="indexMove">The background job carrying the index over to <paramref name="indexPath"/>
+    /// (the user chose another folder); nothing opens or wipes the index until it completes, and
+    /// the status says so meanwhile. Null = no move.</param>
     public SeforimDbFtsIndexCoordinator(
         string? databasePath, string indexPath, bool indexIsExternal,
         Action<FtsIndexLogLevel, string, Exception?> log,
         SeforimDbFtsRelatedFormExpander? relatedFormExpander = null,
-        Func<IReadOnlySet<int>>? hiddenBookIds = null)
+        Func<IReadOnlySet<int>>? hiddenBookIds = null,
+        Task? indexMove = null)
     {
         _expander = relatedFormExpander;
         _hiddenBookIds = hiddenBookIds;
@@ -77,8 +81,37 @@ public sealed class SeforimDbFtsIndexCoordinator
         _indexPath = indexPath;
         _external = indexIsExternal;
         _log = log;
-        _bookOrder = ReadSavedBookOrder();
         _libraries = SeforimDbFtsLibrarySet.Current();
+        if (indexMove is null || indexMove.IsCompleted)
+        {
+            _bookOrder = ReadSavedBookOrder();
+        }
+        else
+        {
+            // The folder holds nothing yet: the order is read once the index has arrived.
+            _bookOrder = SeforimDbFtsBookOrder.Catalog;
+            _indexMove = indexMove;
+            _movingIndex = true;
+            _isIndexing = true;         // "busy": keeps the progress stream open and the idle trimmer away
+            _ = indexMove.ContinueWith(_ => FinishIndexMove(), TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>The index is being carried to a new folder (see the constructor's indexMove).</summary>
+    private Task? _indexMove;
+    private volatile bool _movingIndex;
+
+    private void FinishIndexMove()
+    {
+        lock (_lock)
+        {
+            _bookOrder = ReadSavedBookOrder();
+            _indexer = null;            // built with the placeholder order
+            _movingIndex = false;
+            _isIndexing = false;        // EnsureIndexing sets it again when a build starts
+        }
+        EnsureIndexing();               // builds, or reports ready, now that the index is in place
+        NotifyProgress();
     }
 
     /// <summary>The build mechanics — the at-start and at-completion stamps, resume state,
@@ -91,22 +124,26 @@ public sealed class SeforimDbFtsIndexCoordinator
     }
     private SeforimDbFtsIndexer? _indexer;
 
+    /// <summary>The index folder is not reachable (see EnsureIndexing). Terminal for the stream,
+    /// like a failed build, but with its own flag so the UI names the real cause.</summary>
+    private bool _indexFolderUnreachable;
+
     // ── The index's book order (SeforimDbFtsBookOrder) ─────────────────────────────
     // Results stream in index order, so the order the index is built in is the search page's
-    // free order. The user's choice is kept in a small file BESIDE the index folder (a reset
-    // deletes the folder, the choice must survive it). The index stamp carries the order, so a
-    // saved order the index was not built in reads as stale and rebuilds on its own.
+    // free order. The order is kept IN the index: its stamp (fts.src / fts.ver) carries
+    // "|order=NAME", written when a build starts, so it moves, resets and uninstalls with the
+    // index and there is no second record to keep in step. A new order rebuilds the index (the
+    // stamp no longer matches), and the rebuild writes the new stamp.
 
     private string _bookOrder;
-
-    private string BookOrderFilePath => _indexPath.TrimEnd('\\', '/') + ".order";
 
     private string ReadSavedBookOrder()
     {
         if (_external) return SeforimDbFtsBookOrder.Catalog;   // an external index is used as built
-        try { return File.Exists(BookOrderFilePath) ? SeforimDbFtsBookOrder.Normalize(File.ReadAllText(BookOrderFilePath).Trim()) : SeforimDbFtsBookOrder.Catalog; }
-        catch (IOException) { return SeforimDbFtsBookOrder.Catalog; }
-        catch (UnauthorizedAccessException) { return SeforimDbFtsBookOrder.Catalog; }
+        // The old "<index folder>.order" file is dropped, never left lying around.
+        try { File.Delete(_indexPath.TrimEnd('\\', '/') + ".order"); }
+        catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS: old book-order file not removed", ex); }
+        return SeforimDbFtsIndexer.ReadBuiltOrder(_indexPath);
     }
 
     /// <summary>The order the index is (being) built in - the order results stream in.</summary>
@@ -122,9 +159,6 @@ public sealed class SeforimDbFtsIndexCoordinator
         if (_external) return BookOrder;
         string normalized = SeforimDbFtsBookOrder.Normalize(order);
         if (normalized == BookOrder) return normalized;
-        // Saved first: a failed write throws before anything changed.
-        if (normalized == SeforimDbFtsBookOrder.Catalog) File.Delete(BookOrderFilePath);
-        else File.WriteAllText(BookOrderFilePath, normalized);
         lock (_lock)
         {
             _bookOrder = normalized;
@@ -305,12 +339,33 @@ public sealed class SeforimDbFtsIndexCoordinator
         {
             if (_isReady || _shuttingDown) return;
 
+            // The index is still being carried over: touch nothing; FinishIndexMove calls back.
+            if (_movingIndex) return;
+
             // An explicitly-provided index is used as-is — never built into. Re-check
             // cheaply each call so it flips ready once the external index has segments.
             if (_external)
             {
                 if (SegmentsExist()) _isReady = true;
                 return;
+            }
+
+            // The user's chosen index folder is gone (a removed drive, a disconnected share).
+            // Nothing is built elsewhere in its place: the status says so (the settings page and
+            // the search page tell the user) and a later call re-checks, so reconnecting the
+            // drive brings the index back without a restart.
+            if (!Settings.SeforimDbFtsIndexFolder.IsReachable(_indexPath))
+            {
+                if (!_indexFolderUnreachable)
+                    _log(FtsIndexLogLevel.Warning, $"FTS: the index folder is not reachable - {_indexPath}", null);
+                _indexFolderUnreachable = true;
+                _buildFailed = true;
+                return;
+            }
+            if (_indexFolderUnreachable)
+            {
+                _indexFolderUnreachable = false;
+                _buildFailed = false;   // the drive is back: the failure was only the folder
             }
 
             // Build at most once per process — a failed build must not auto-restart and
@@ -541,7 +596,7 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// </summary>
     public bool RebuildIfDbChanged()
     {
-        if (_external || !HasDb) return false;
+        if (_external || !HasDb || _movingIndex) return false;   // moving: FinishIndexMove checks the stamp itself
         // Not now: a file still being written reads as "changed". The watcher asks again.
         if (!SeforimDbReadiness.IsReadyToIndex(_dbPath!, out _)) return false;
 
@@ -631,6 +686,10 @@ public sealed class SeforimDbFtsIndexCoordinator
 
     private void DoReset()
     {
+        // A reset asked for while the index is still arriving waits for it: wiping the folder now
+        // would delete a half-copied index (this runs on a background thread, never a request's).
+        try { _indexMove?.Wait(); }
+        catch (Exception ex) { _log(FtsIndexLogLevel.Warning, "FTS reset: the index move had failed", ex); }
         try
         {
             // 1) Stop the running build (its `using IndexWriteLock` releases on return) and wait.
@@ -1176,6 +1235,9 @@ public sealed class SeforimDbFtsIndexCoordinator
         TotalChunks = _total,
         DbMissing = !HasDb,
         Failed = _buildFailed,
+        IndexFolderUnreachable = _indexFolderUnreachable,
+        IsMovingIndex = _movingIndex,
+        IndexFolder = _indexPath,
         IsMerging = _isMerging,
         MergePassesDone = _mergePassesDone,
         MergePassesExpected = _mergePassesExpected,

@@ -1525,6 +1525,44 @@ export async function installService(): Promise<boolean> {
   }
 }
 
+/** Where the full-text index lives (Core SeforimDbFtsIndexFolder, saved in the registry). */
+export interface FtsIndexFolderInfo {
+  folder: string
+  defaultFolder: string
+  /** The user chose the folder (false = the default beside the app). */
+  isCustom: boolean
+  /** The folder exists or can be created; false = a removed drive or disconnected share. */
+  reachable: boolean
+  restarting?: boolean
+  instanceId?: string
+  /** The old index could not be moved and is still in this folder ('' = nothing left behind). */
+  leftoverFolder?: string
+  /** Why the move failed ('' = it did not). */
+  moveError?: string
+  error?: string
+}
+
+export async function getFtsIndexFolder(): Promise<FtsIndexFolderInfo | null> {
+  try {
+    return await serviceCall<FtsIndexFolderInfo>('getFtsIndexFolder')
+  } catch (err) {
+    console.error('[bridge] getFtsIndexFolder failed:', err)
+    return null
+  }
+}
+
+/**
+ * Move the full-text index to `path` (empty = the default folder beside the app). The service
+ * restarts and carries the existing index over to the new folder; resolves with the reply,
+ * whose `error` is set when the folder cannot be reached. A move that fails is reported by
+ * `getFtsIndexFolder` (`leftoverFolder`, `moveError`).
+ */
+export async function setFtsIndexFolder(path: string): Promise<FtsIndexFolderInfo> {
+  const res = await serviceCall<FtsIndexFolderInfo>('setFtsIndexFolder', { path })
+  if (!res.error) switchedFromInstanceId = res.instanceId ?? null
+  return res
+}
+
 /**
  * Show the native open-file dialog for the seforim DB and persist the choice. Returns the
  * chosen path, or null when the user cancelled or it failed.
