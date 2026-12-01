@@ -37,13 +37,14 @@ import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { cancelWordExport } from '@/webview-host/bridge'
+import { getLinesPaged } from '@/webview-host/seforimApi'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { slotForSearchMode, isSideCommentarySlot, SIDE_COMMENTARY_SLOTS, COMMENTARY_SLOTS } from './bookViewTypes'
 import type { CommentarySlot, SideEditionPersistState } from './bookViewTypes'
 import { useI18n } from 'vue-i18n'
-import BookViewReadAloudPanel from './BookViewReadAloudPanel.vue'
-import { useBookViewReadAloud } from './useBookViewReadAloud'
-import { useBookViewReadAloudHighlight } from './useBookViewReadAloudHighlight'
+import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
+import { useReadAloud } from '@/composables/readAloud/useReadAloud'
+import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import { provideBookWordLinkTargets } from './lines/bookWordLinkTargets'
 
 const hostWindow = useHostWindow()
@@ -297,16 +298,25 @@ function onBookmarkNamed(name: string | null, keep: boolean) {
 
 // ── Read aloud ── The toolbar button opens the panel and starts reading from the selection
 // or the top line in view; closing the panel stops. A book or version change stops too.
-const readAloud = useBookViewReadAloud()
+const readAloud = useReadAloud()
 const readAloudOpen = ref(false)
-const { word: readAloudWord } = useBookViewReadAloudHighlight(
+const { word: readAloudWord } = useReadAloudHighlight(
   readAloud,
   () => linesContentRef.value?.scrollerApi() ?? null,
   (lineIndex) => linesContentRef.value?.scrollToLine(lineIndex) ?? Promise.resolve(false),
 )
 function startReadAloud() {
   if (bookId == null) return
-  readAloud.start(bookId, activeVersionId.value, currentScrollLineIndex.value, lines.value.length)
+  const id = bookId
+  const versionId = activeVersionId.value ?? 0
+  readAloud.start(
+    {
+      totalLines: lines.value.length,
+      fetch: async (offset, count) =>
+        (await getLinesPaged(id, count, offset, versionId)).map((row) => ({ lineIndex: row.lineIndex, html: row.content })),
+    },
+    currentScrollLineIndex.value,
+  )
 }
 function toggleReadAloud() {
   readAloudOpen.value = !readAloudOpen.value
@@ -832,7 +842,7 @@ function getSideEditionOutlineTarget(): string | undefined {
         <!-- content-area: always fills remaining horizontal space -->
         <div ref="contentAreaRef" class="content-area">
           <ContextMenu ref="bookmarkMenu" :items="bookmarkMenuItems" />
-          <BookViewReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
+          <ReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
           <!--
             One nested layout, always: each side commentary is a column beside the
             text, the bottom commentary a row beneath it. All three are independent

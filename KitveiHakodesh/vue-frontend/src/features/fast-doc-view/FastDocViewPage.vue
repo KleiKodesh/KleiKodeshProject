@@ -59,6 +59,10 @@ import { vFastDocViewTabs } from './fastDocViewTabs'
 import { isSavedForFile } from './fastDocViewFileKey'
 import { useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { logged } from '@/utils/errorLog'
+import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
+import { useReadAloud } from '@/composables/readAloud/useReadAloud'
+import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
+import { markReadAloudWord } from '@/composables/readAloud/readAloudWordMark'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -320,6 +324,44 @@ function landOnRow(...args: Parameters<typeof landOnFlowRow>): Promise<unknown> 
   if (pagesView.value) return Promise.resolve(pagedView.value?.jumpToBlock(args[0]))
   return landOnFlowRow(...args)
 }
+// ── Read aloud ── the book view's (shared composables/readAloud): the toolbar button opens the panel
+// and reads the selection, else from the top block in view; closing the panel stops. Blocks are fetched
+// by the reader itself (a batch at a time), cleaned as shown. In Pages view it reads without following.
+const readAloud = useReadAloud()
+const readAloudOpen = ref(false)
+const { word: readAloudWord } = useReadAloudHighlight(
+  readAloud,
+  () => (pagesView.value ? null : (windowedScroller.value as unknown as WindowedScrollerApi | null)),
+  (blockIndex) => (pagesView.value ? Promise.resolve(false) : landOnFlowRow(blockIndex)),
+)
+function startReadAloud() {
+  const documentId = fastDocument.summary.value?.documentId
+  if (!documentId) return
+  readAloud.start(
+    {
+      // Read on each pass: the count grows while the document's index is still being built.
+      get totalLines() { return fastDocument.blockCount.value },
+      fetch: async (offset, count) =>
+        (await fastDocViewApi.blocks(documentId, offset, Math.min(count, 100))).map((block) => ({
+          lineIndex: block.index,
+          html: cleanHebrewText(block.html ?? '', settingsStore.cleanTextFlags),
+        })),
+    },
+    firstVisibleIndex.value,
+  )
+}
+function toggleReadAloud() {
+  readAloudOpen.value = !readAloudOpen.value
+  if (readAloudOpen.value) startReadAloud()
+  else readAloud.stop()
+}
+function closeReadAloud() {
+  readAloudOpen.value = false
+  readAloud.stop()
+}
+// Another file (or the same one reopened) in this tab: the reading belongs to the old one.
+watch(() => fastDocument.summary.value?.documentId, () => readAloud.stop())
+
 // The same landing in the notes pane, for the notes search.
 const { scrollToLine: landOnNote } = useWindowedRowLanding(
   () => notesPaneRef.value?.windowedScroller() ?? null,
@@ -350,7 +392,10 @@ function blockHtml(index: number): string {
   // the picture sources last (never searched or cleaned).
   const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
   const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.isLanguageSearch.value ? search.markWords.value : null) : html
-  return pictures.withPictureSources(marked)
+  // The word being read aloud, as the book view marks it in its line.
+  const word = readAloudWord.value
+  const spoken = word && word.lineIndex === index ? markReadAloudWord(marked, word) : marked
+  return pictures.withPictureSources(spoken)
 }
 
 onMounted(async () => {
@@ -1124,6 +1169,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @open-in-default-app="openInDefaultApp"
       :search-visible="searchVisible"
       @toggle-search="searchVisible ? closeSearch() : openSearch()"
+      :read-aloud-open="readAloudOpen"
+      @toggle-read-aloud="toggleReadAloud"
       @go-to-next-line="stepOneBlock(1)"
       @go-to-previous-line="stepOneBlock(-1)"
       @show-details="detailsOpen = true"
@@ -1137,6 +1184,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @pointermove="onSidePanelResizePointerMove"
       @pointerup="onSidePanelResizePointerUp"
     >
+      <ReadAloudPanel v-if="readAloudOpen" :read-aloud="readAloud" @play="startReadAloud" @close="closeReadAloud" />
       <ReaderSideBar
         v-if="tocVisible"
         v-model:mode="shownSideMode"

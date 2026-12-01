@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { markReadAloudWord } from './readAloudWordMark'
-import { splitIntoChunks } from '../useBookViewReadAloud'
+import { splitIntoChunks } from './useReadAloud'
 
 const mark = (html: string, letterStart: number, letterCount: number) =>
   markReadAloudWord(html, { lineIndex: 0, letterStart, letterCount })

@@ -1,7 +1,6 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { getLinesPaged } from '@/webview-host/seforimApi'
 import {
   DEFAULT_SKIP_OPTIONS,
   readAloudTextOfLine,
@@ -14,9 +13,10 @@ import { withSpelledHeadingNumbers } from './readAloudHeadingNumbers'
 import { withDivineNamesSpoken } from './readAloudDivineNames'
 
 /**
- * Reads the book aloud with the browser's own speech (the voices installed in Windows).
+ * Reads a document aloud with the browser's own speech (the voices installed in Windows).
+ * Shared by the viewers (book view, FastDocView): each gives a ReadAloudLineSource.
  *
- * Reads the selected text when there is one; otherwise the book from a given line on,
+ * Reads the selected text when there is one; otherwise the document from a given line on,
  * fetching its own small batches so it never holds more than one batch of text.
  *
  * Text goes to the voice a sentence at a time: Chromium cuts off one long utterance part
@@ -28,13 +28,27 @@ import { withDivineNamesSpoken } from './readAloudDivineNames'
  */
 const BATCH_SIZE = 20
 const MAX_CHUNK_CHARS = 200
-/** Both Dicta preparations are always on; when Dicta is not reachable the text is read as it is. */
-const DICTA_ALWAYS = { abbreviations: true, nikkud: true }
+/** Abbreviations in full, always when Dicta is reachable; otherwise the text is read as it is. No nikkud (see readAloudDicta.ts). */
+const DICTA_ALWAYS = { abbreviations: true }
 
 /** Speed steps: 0.1 apart, 0.5 to 3. */
 export const READ_ALOUD_RATE_STEP = 0.1
 export const READ_ALOUD_RATE_MIN = 0.5
 export const READ_ALOUD_RATE_MAX = 3
+
+/** What a viewer reads from: its lines (rows) as HTML, fetched a batch at a time. */
+export interface ReadAloudLineSource {
+  /** Read on each batch: a source still indexing (FastDocView) may grow while it is read. */
+  readonly totalLines: number
+  /** Lines `offset`..`offset + count - 1` (fewer at the end), each with its row index. */
+  fetch(offset: number, count: number): Promise<ReadAloudLine[]>
+}
+
+export interface ReadAloudLine {
+  lineIndex: number
+  /** The row's HTML, as the viewer shows it. */
+  html: string | null | undefined
+}
 
 export interface ReadAloudPosition {
   lineIndex: number
@@ -94,7 +108,7 @@ function wordEndAt(text: string, start: number): number {
   return match ? start + match.index : text.length
 }
 
-export function useBookViewReadAloud() {
+export function useReadAloud() {
   const hostWindow = useHostWindow()
   const isSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
   const isReading = ref(false)
@@ -108,14 +122,14 @@ export function useBookViewReadAloud() {
   /** Skipping on/off, and what it skips. */
   const skipEnabled = useStorage<boolean>('bookView.readAloud.skip', true)
   const skipOptions = useStorage<ReadAloudSkipOptions>('bookView.readAloud.skipOptions', { ...DEFAULT_SKIP_OPTIONS }, undefined, { mergeDefaults: true })
-  /** Dicta prepares the text before it is spoken, always when reachable: nikkud for unpointed Hebrew, abbreviations in full. */
+  /** Dicta prepares the text before it is spoken, when reachable: abbreviations in full. */
   const dicta = createReadAloudDicta()
   /** Ends the line being spoken at once (stop / skip): its promise settles. */
   let endLine: (() => void) | null = null
   const activeSkip = () => (skipEnabled.value ? skipOptions.value : null)
 
   /** What the last start() was for, so skip and a changed setting can restart from the line. */
-  let source: { bookId: number; versionId: number | null; totalLines: number } | null = null
+  let source: ReadAloudLineSource | null = null
   /** Bumped by stop(); a run that sees a newer generation ends. */
   let generation = 0
 
@@ -196,8 +210,8 @@ export function useBookViewReadAloud() {
    * A line as read aloud: skipped parts out, holy names by their spoken substitutes, then
    * heading numbers and line-start markers spelled out by their letters (Dicta comes after).
    */
-  function lineText(row: { content?: string | null }): ReadAloudText {
-    const text = readAloudTextOfLine(row.content ?? '', activeSkip())
+  function lineText(row: ReadAloudLine): ReadAloudText {
+    const text = readAloudTextOfLine(row.html ?? '', activeSkip())
     return withSpelledHeadingNumbers(withDivineNamesSpoken(text), !!text.heading)
   }
 
@@ -215,16 +229,16 @@ export function useBookViewReadAloud() {
         return
       }
       if (!source) return
-      const { bookId, versionId, totalLines } = source
+      const lines = source
       // The next batch is fetched while this one is read, so Dicta's preparation can see ahead.
-      let nextRows: Awaited<ReturnType<typeof getLinesPaged>> | null = null
+      let nextRows: ReadAloudLine[] | null = null
       let isFirstLine = true
-      for (let offset = Math.max(0, fromLine); offset < totalLines; offset += BATCH_SIZE) {
-        const rows = await getLinesPaged(bookId, BATCH_SIZE, offset, versionId ?? 0)
+      for (let offset = Math.max(0, fromLine); offset < lines.totalLines; offset += BATCH_SIZE) {
+        const rows = await lines.fetch(offset, BATCH_SIZE)
         if (gen !== generation || rows.length === 0) return
         nextRows = null
-        if (offset + BATCH_SIZE < totalLines) {
-          void getLinesPaged(bookId, BATCH_SIZE, offset + BATCH_SIZE, versionId ?? 0).then((r) => { nextRows = r }, () => {})
+        if (offset + BATCH_SIZE < lines.totalLines) {
+          void lines.fetch(offset + BATCH_SIZE, BATCH_SIZE).then((r) => { nextRows = r }, () => {})
         }
         const texts = rows.map(lineText)
         for (let i = 0; i < rows.length; i++) {
@@ -246,8 +260,9 @@ export function useBookViewReadAloud() {
           dicta.release(texts[i]!)
         }
       }
-    } catch {
+    } catch (error) {
       // A failed fetch ends the reading.
+      console.error('[readAloud] reading stopped:', error)
     } finally {
       if (gen === generation) {
         dicta.clear()
@@ -258,11 +273,11 @@ export function useBookViewReadAloud() {
     }
   }
 
-  /** Starts reading: the selection if there is one, else the book from `fromLine`. */
-  function start(bookId: number, versionId: number | null, fromLine: number, totalLines: number) {
+  /** Starts reading: the selection if there is one, else the document from `fromLine`. */
+  function start(lineSource: ReadAloudLineSource, fromLine: number) {
     if (!isSupported) return
     stop()
-    source = { bookId, versionId, totalLines }
+    source = lineSource
     void run(fromLine, true)
   }
 
@@ -344,4 +359,4 @@ export function useBookViewReadAloud() {
   }
 }
 
-export type BookViewReadAloud = ReturnType<typeof useBookViewReadAloud>
+export type ReadAloud = ReturnType<typeof useReadAloud>

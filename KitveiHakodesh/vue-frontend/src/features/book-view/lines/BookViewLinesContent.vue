@@ -29,7 +29,7 @@ import {
   annotationOffsetLength,
   contentInAnnotationOffsetSpace,
 } from './useBookViewLineRenderer'
-import type { ReadAloudWordMark } from './readAloudWordMark'
+import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineCopyMenu } from './useBookViewLineCopyMenu'
 import { useBookViewLineLink } from './useBookViewLineLink'
 import BookViewErrorReportDialog from '../errorReport/BookViewErrorReportDialog.vue'

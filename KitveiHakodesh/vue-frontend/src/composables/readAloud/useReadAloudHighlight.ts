@@ -1,7 +1,7 @@
 import { computed, nextTick, watch } from 'vue'
-import type { BookViewReadAloud } from './useBookViewReadAloud'
+import type { ReadAloud } from './useReadAloud'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
-import type { ReadAloudWordMark } from './lines/readAloudWordMark'
+import type { ReadAloudWordMark } from './readAloudWordMark'
 
 /**
  * The word being read aloud, for the lines pane to mark (the line renderer wraps it, like a
@@ -21,8 +21,8 @@ function lettersBefore(text: string, end: number): number {
   return count
 }
 
-export function useBookViewReadAloudHighlight(
-  readAloud: BookViewReadAloud,
+export function useReadAloudHighlight(
+  readAloud: ReadAloud,
   scroller: () => WindowedScrollerApi | null,
   /** Resolves true once the line is landed and mounted; false when a newer landing superseded it. */
   scrollToLine: (lineIndex: number) => Promise<boolean>,

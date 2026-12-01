@@ -1,20 +1,16 @@
 import type { ReadAloudText } from './readAloudSkip'
-import { serviceCall } from '@/webview-host/serviceClient'
 
 /**
- * Prepares the text read aloud, so the voice reads it better:
- *  1. Abbreviations (ראשי תיבות) are spoken in full - Dicta's abbreviation expander (online).
- *  2. Unpointed Hebrew gets nikkud - the Nakdimon model in our own service (op nakdanVowelize,
- *     the same offline nikkud as the Word add-in's Nakdan pane): no internet, no Dicta request.
- * Each can be switched off on its own.
+ * Prepares the text read aloud, so the voice reads it better: abbreviations (ראשי תיבות) are
+ * spoken in full - Dicta's abbreviation expander. No nikkud: read aloud with nikkud (Dicta's,
+ * then our own Nakdimon model) did not read better (user, 2026-12-01), so the voice reads the
+ * letters as they are.
  *
  * Built to never get in the reading's way:
  *  - Failure is silent: any error, timeout or blocked request means the line is read as it is.
- *  - A recent failure returns at once: no request is made until a pause has passed. Offline,
- *    abbreviations are skipped and nikkud still comes from the service.
- *  - Economical: only upcoming lines that need it are sent (no Hebrew, already pointed, or -
- *    for abbreviations - no abbreviation mark, is skipped), in a few batched requests, one at
- *    a time, never the same line twice.
+ *  - Offline, or a recent failure, returns at once: no request is made until a pause has passed.
+ *  - Economical: only upcoming lines with an abbreviation mark (and unpointed Hebrew) are sent,
+ *    in a few batched requests, one at a time, never the same line twice.
  *  - Balanced with speed: how far ahead it looks grows with the speed, so faster reading
  *    still finds its lines ready; a line that is not ready in a moment is read plain.
  *  - What Dicta gave for a line is dropped as soon as the line is done, and everything on stop.
@@ -35,10 +31,9 @@ const ABBREVIATION_SETTINGS = {
   userData: 'gave permission',
 }
 
-/** What to prepare; both can be on. */
+/** What to prepare. */
 export interface DictaOptions {
   abbreviations: boolean
-  nikkud: boolean
 }
 
 /** Roughly how many characters a voice reads per second at speed 1. */
@@ -56,20 +51,15 @@ export const WAIT_FOR_FIRST_LINE_MS = 0
 
 const HEBREW_LETTER = /[א-ת]/g
 const MARK = /[֑-ׇ]/g
-const IS_MARK = /[֑-ׇ]/
 /** Geresh, gershayim, apostrophe, quote: what an abbreviation is written with. */
 const ABBREVIATION_MARK = /[׳״'"]/
 
 /** Whether the text is Hebrew with (almost) no points - worth sending. */
-function needsVocalizing(text: string): boolean {
+function isUnpointedHebrew(text: string): boolean {
   const letters = text.match(HEBREW_LETTER)?.length ?? 0
   if (letters < 2 || text.includes('\n')) return false
   const marks = text.match(MARK)?.length ?? 0
   return marks < letters * 0.3
-}
-
-function stripMarks(text: string): string {
-  return text.replace(MARK, '')
 }
 
 async function postToDicta(settings: object, text: string, signal: AbortSignal): Promise<unknown[] | null> {
@@ -222,41 +212,13 @@ export function withExpansions(text: ReadAloudText, expansions: Expansion[]): Re
   return { full: text.full, spoken, toFull }
 }
 
-/**
- * The line's spoken text with the points in it, and the map back to the full text kept:
- * a point maps to the letter it stands on. Null when Dicta's letters differ from ours.
- */
-export function withVocalization(text: ReadAloudText, pointed: string): ReadAloudText | null {
-  if (stripMarks(pointed) !== stripMarks(text.spoken)) return null
-  const toFull: number[] = []
-  let source = 0
-  let spoken = ''
-  for (const ch of pointed) {
-    if (IS_MARK.test(ch)) {
-      // A mark Dicta added (or one already there) rides on the letter before it.
-      toFull.push(toFull[toFull.length - 1] ?? text.toFull[0]!)
-      if (source < text.spoken.length && text.spoken[source] === ch) source++
-    } else {
-      // A mark of ours that Dicta dropped is passed over, so the letter keeps its place.
-      while (source < text.spoken.length && IS_MARK.test(text.spoken[source]!)) source++
-      toFull.push(text.toFull[source]!)
-      source++
-    }
-    spoken += ch
-  }
-  toFull.push(text.toFull[text.spoken.length]!)
-  return { full: text.full, spoken, toFull }
-}
-
 /** What Dicta gave for a line, and which options it was asked with. */
 interface Prepared {
   options: DictaOptions
   expansions: Expansion[]
-  /** The expanded text with nikkud; absent when nikkud was not asked for. */
-  pointed?: string
 }
 
-const sameOptions = (a: DictaOptions, b: DictaOptions) => a.abbreviations === b.abbreviations && a.nikkud === b.nikkud
+const sameOptions = (a: DictaOptions, b: DictaOptions) => a.abbreviations === b.abbreviations
 
 export function createReadAloudDicta() {
   /** spoken text -> what Dicta gave for it. */
@@ -270,16 +232,12 @@ export function createReadAloudDicta() {
   let busy = false
 
   function available(): boolean {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
     return Date.now() >= blockedUntil
   }
 
-  /** Abbreviations need Dicta, so the internet; nikkud is our own service and does not. */
-  function online(): boolean {
-    return typeof navigator === 'undefined' || navigator.onLine !== false
-  }
-
   function worthPreparing(line: string, options: DictaOptions): boolean {
-    return (options.nikkud && needsVocalizing(line)) || (options.abbreviations && ABBREVIATION_MARK.test(line) && needsVocalizing(line))
+    return options.abbreviations && ABBREVIATION_MARK.test(line) && isUnpointedHebrew(line)
   }
 
   /** Stage 1: the abbreviations of each line that has any mark. Null if Dicta could not be reached. */
@@ -299,43 +257,14 @@ export function createReadAloudDicta() {
     return result
   }
 
-  /**
-   * Stage 2: nikkud for each line's expanded text, by the service's Nakdimon model. The lines go
-   * as one text joined by newlines (the model keeps every non-Hebrew character, newlines too).
-   * Null if the service could not be reached.
-   */
-  async function addNikkud(expandedLines: string[], signal: AbortSignal): Promise<(string | undefined)[] | null> {
-    let pointedText: string
-    try {
-      pointedText = await serviceCall<string>('nakdanVowelize', { text: expandedLines.join('\n') }, signal)
-    } catch (error) {
-      if (!signal.aborted) console.error('[readAloud] nakdanVowelize failed', error)
-      return null
-    }
-    const pointedLines = (pointedText ?? '').split('\n')
-    if (pointedLines.length !== expandedLines.length) return expandedLines.map(() => undefined)
-    return expandedLines.map((line, i) => {
-      const pointed = pointedLines[i]!
-      return stripMarks(pointed) === stripMarks(line) ? pointed : undefined
-    })
-  }
-
   async function send(lines: string[], options: DictaOptions, signal: AbortSignal) {
     try {
-      const expansions = options.abbreviations && online() ? await expandAbbreviations(lines, signal) : lines.map(() => [] as Expansion[])
+      const expansions = await expandAbbreviations(lines, signal)
       if (signal.aborted) return
       if (!expansions) throw new Error('unreachable')
-      let pointed: (string | undefined)[] = lines.map(() => undefined)
-      if (options.nikkud) {
-        const expanded = lines.map((line, i) => withExpansions({ full: line, spoken: line, toFull: [...line].map((_, k) => k).concat(line.length) }, expansions[i]!).spoken)
-        const result = await addNikkud(expanded, signal)
-        if (signal.aborted) return
-        if (!result) throw new Error('unreachable')
-        pointed = result
-      }
-      lines.forEach((line, i) => ready.set(line, { options, expansions: expansions[i]!, pointed: pointed[i] }))
+      lines.forEach((line, i) => ready.set(line, { options, expansions: expansions[i]! }))
     } catch {
-      // Not reachable: the lines are read as they are, and Dicta / the service are left alone for a while.
+      // Not reachable: the lines are read as they are, and Dicta is left alone for a while.
       for (const line of lines) failed.add(line)
       blockedUntil = Date.now() + BACKOFF_MS
     }
@@ -350,7 +279,7 @@ export function createReadAloudDicta() {
 
   function prefetch(upcoming: string[], rate: number, options: DictaOptions) {
     lastAsk = { upcoming, rate, options }
-    if (busy || !available() || (!options.abbreviations && !options.nikkud)) return
+    if (busy || !available() || !options.abbreviations) return
     // Look ahead by reading time, but always at least the line being read and the next one,
     // however long they are - otherwise long lines are only asked for when already due.
     const budget = Math.max(
@@ -394,8 +323,7 @@ export function createReadAloudDicta() {
       }
       const have = ready.get(key)
       if (!have || !sameOptions(have.options, options)) return text
-      const expanded = withExpansions(text, have.expansions)
-      return (have.pointed && withVocalization(expanded, have.pointed)) || expanded
+      return withExpansions(text, have.expansions)
     } catch {
       return text
     }
