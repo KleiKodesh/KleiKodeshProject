@@ -70,6 +70,7 @@ static class LibrarySearchCheck
         if (stale != null) Fail("index reads stale right after its build: " + stale);
 
         var queries = new SeforimDbQueries(db);
+        var rank = queries.GetMergedBookTreeOrder();   // the order of the merged catalog: results must follow it
         var coordinator = new SeforimDbFtsIndexCoordinator(db, dir, indexIsExternal: true, (level, message, ex) => { });
         using var hitsOut = new StreamWriter(outFile, false, new UTF8Encoding(false));
         int withLibraryHits = 0;
@@ -91,9 +92,9 @@ static class LibrarySearchCheck
             Console.WriteLine($"QUERY {mode} | {q,-12} | hits {hits.Count,8:N0} | main {main.Count,8:N0} | library {library.Count,7:N0} | first batch {firsts[1],7:F0} ms | all {totals[1],8:F0} ms");
 
             foreach (var h in main)
-                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.IndexPosition}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", h.SnippetMarks)}");
+                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", h.SnippetMarks)}");
 
-            CheckOrder(hits, q);
+            CheckOrder(hits, q, rank);
             CheckPlacement(engine, main, q, "main");
             // Main snippets get the same check: a mark on a word fragment that shows up there too is
             // the snippet engine's (vocalised text), not the library's.
@@ -104,6 +105,15 @@ static class LibrarySearchCheck
             if (library.Count > 0) CheckFilters(engine, queries, hits, library[0], q);
         }
 
+        if (combined) CheckInBook(engine, queries, libraries);
+        else
+        {
+            // A book the index does not hold (here: an extra library's, with none indexed) must not read as "no matches".
+            bool declined = engine.SubstringCandidates("יוסף", new[] { (50_001_597, 0, 3137) }) is null;
+            Console.WriteLine($"INBOOK book not held by the index: candidates {(declined ? "not answered (direct read)" : "ANSWERED")}");
+            if (!declined) Fail("a book the index does not hold was answered as no matches");
+        }
+
         if (combined)
         {
             Console.WriteLine($"RESULT {mode} | queries with library hits: {withLibraryHits} / {Queries.Length}");
@@ -111,6 +121,39 @@ static class LibrarySearchCheck
         }
         Console.WriteLine(failures == 0 ? $"RESULT {mode} | ALL CHECKS PASSED" : $"RESULT {mode} | {failures} CHECK(S) FAILED");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>The in-book search's index candidates against a direct read of the same book (an extra library's
+    /// Torah book): every line the matcher finds must be among the candidates, or the book shows no result.</summary>
+    static void CheckInBook(SeforimDbFtsEngine engine, SeforimDbQueries queries, IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+    {
+        foreach (var library in libraries)
+        {
+            int localBook, lines;
+            using (var c = new SqliteConnection("Data Source=" + library.Path + ";Mode=ReadOnly"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "select b.id, (select count(*) from line l where l.bookId = b.id) from book b where b.title = @t limit 1";
+                cmd.Parameters.AddWithValue("@t", "בראשית (כתאב אלתאג')");
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) { Console.WriteLine("INBOOK no book titled בראשית (כתאב אלתאג') in " + library.Path); continue; }
+                localBook = r.GetInt32(0); lines = r.GetInt32(1);
+            }
+            int global = library.Slot * (int)SeforimDbLibraryId_SmallIdBand + localBook;
+            var ranges = new[] { (global, 0, lines - 1) };
+            Console.WriteLine($"INBOOK book {global} ({lines} lines) held by the index: {(engine.SubstringCandidates("יוסף", ranges) is null ? "candidates not answered" : "answered")}");
+            foreach (string q in new[] { "יוסף", "כי ביצחק", "ביצחק", "אברהם", "ויאמר", "יעקב" })
+            {
+                var candidates = engine.SubstringCandidates(q, ranges);
+                var scan = SeforimDbLineTextScan.ScanRanges(queries, ranges, 0, q);
+                if (candidates == null) { Console.WriteLine($"INBOOK {q,-10} | candidates: not answered (direct read) | direct scan {scan.Count} lines"); continue; }
+                var have = new HashSet<int>(candidates.Select(x => x.LineIndex));
+                int missing = scan.Count(h => !have.Contains(h.LineIndex));
+                Console.WriteLine($"INBOOK {q,-10} | candidates {candidates.Count} | direct scan {scan.Count} lines | scan lines missing from candidates: {missing}");
+                if (missing > 0) Fail($"in-book candidates miss lines of {q}");
+            }
+        }
     }
 
     static (List<FtsHit> Hits, double FirstMs, double AllMs) Search(SeforimDbFtsEngine engine, string q, global::FtsLib.FtsScope scope)
@@ -125,17 +168,21 @@ static class LibrarySearchCheck
         return (hits, first, sw.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>Results stream in index order: positions strictly ascending; library hits after main ones.</summary>
-    static void CheckOrder(List<FtsHit> hits, string q)
+    /// <summary>Results stream in index order: positions strictly ascending, and the books follow the MERGED
+    /// catalog order (library books sit among the main ones where the merged tree puts them).</summary>
+    static void CheckOrder(List<FtsHit> hits, string q, Dictionary<int, int> rank)
     {
+        int unranked = 0;
         for (int i = 1; i < hits.Count; i++)
-            if (hits[i].IndexPosition <= hits[i - 1].IndexPosition) { Fail($"order: {q} position {hits[i].IndexPosition} after {hits[i - 1].IndexPosition}"); return; }
-        bool seenLibrary = false;
-        foreach (var h in hits)
         {
-            if (IsLibraryLine(h.LineId)) seenLibrary = true;
-            else if (seenLibrary) { Fail($"order: {q} main line {h.LineId} after a library line"); return; }
+            if (hits[i].IndexPosition <= hits[i - 1].IndexPosition) { Fail($"order: {q} position {hits[i].IndexPosition} after {hits[i - 1].IndexPosition}"); return; }
+            if (!rank.TryGetValue((int)hits[i].BookId, out int now) || !rank.TryGetValue((int)hits[i - 1].BookId, out int before)) { unranked++; continue; }
+            if (now < before) { Fail($"order: {q} book {hits[i].BookId} (merged rank {now}) after book {hits[i - 1].BookId} (rank {before})"); return; }
         }
+        int libraryThenMain = 0;
+        for (int i = 1; i < hits.Count; i++)
+            if (IsLibraryLine(hits[i - 1].LineId) && !IsLibraryLine(hits[i].LineId)) libraryThenMain++;
+        Console.WriteLine($"ORDER {q,-12} | {hits.Count:N0} hits in merged catalog order | main hits right after a library hit: {libraryThenMain} | books without a rank: {unranked}");
     }
 
     /// <summary>Each sampled hit's line maps back to the hit's index position, and its book id is in the right band.</summary>

@@ -244,7 +244,15 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // time), so adding, removing or updating one rebuilds it. Empty without libraries: an index built before
         // keeps its hash and is not rebuilt.
         => SeforimDbContentFingerprint.Compute(dbPath, IndexFormatVersion)
-           + SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.StampSuffix(SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.Current());
+           + LibraryStampSuffix();
+
+    /// <summary>The libraries' stamp, plus a marker of how their books are ranked ("merged": ONE order over the merged catalog and
+    /// tiers judged from the path - bump it when that changes). Empty without libraries.</summary>
+    private static string LibraryStampSuffix()
+    {
+        string suffix = SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.StampSuffix(SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.Current());
+        return suffix.Length == 0 ? suffix : suffix + "|rank=merged1";
+    }
 
     private string VerFile => Path.Combine(rootPath, "catalogtoc.ver");
 
@@ -350,7 +358,10 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         if (libraryScans.Count > 0)
         {
             books = new List<(int Id, string Title, int CategoryId, string? Authors)>(mainBooks);
-            AddLibraryBooks(libraryScans, books, firstLines, bookRank, catalogPathByBook, ancestorsByBook);
+            AddLibraryBooks(libraryScans, books, firstLines, catalogPathByBook, ancestorsByBook);
+            // ONE order over the merged catalog: an extra library's books sit among the main ones where the
+            // merged tree puts them (the main books keep their relative order).
+            bookRank = new SeforimDbQueries(dbPath).GetMergedBookTreeOrder();
         }
 
         // Reuse the already-open directory handle if one exists (a committed reader may
@@ -478,44 +489,34 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     }
 
     /// <summary>Adds each extra library's books to the build's collections under their global ids: first line,
-    /// tree-order rank (after every main book), merged catalog path, merged folder ids (own folder first) and
+    /// merged catalog path, merged folder ids (own folder first) and
     /// main-work tier.</summary>
     private void AddLibraryBooks(
         List<SeforimDbAdditionalLibrary> libraries,
         List<(int Id, string Title, int CategoryId, string? Authors)> books,
         Dictionary<int, (long LineId, int LineIndex)> firstLines,
-        Dictionary<int, int> bookRank,
         Dictionary<int, string> catalogPathByBook,
         Dictionary<int, int[]> ancestorsByBook)
     {
         var graph = new SeforimDbQueries(dbPath).MergedCategoryGraph();
-        int rankBase = bookRank.Count == 0 ? 0 : bookRank.Values.Max() + 1;
+        // The main-work tier of each library book: its own flags, else judged from the merged catalog path.
+        var tiers = new SeforimDbQueries(dbPath).GetLibraryBookTiers();
         foreach (var library in libraries)
         {
             using var session = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);
             var libraryBooks = session.ReadCatalogIndexBooks();
             var libraryFirstLines = session.ReadCatalogIndexFirstLines();
-            var (treeCategories, treeBooks) = session.ReadTreeOrderInputs();
-            var libraryRank = SeforimDbBookTreeOrder.Compute(treeCategories, treeBooks);
-            var libraryMainWork = SeforimDbBookTreeOrder.MainWorkTiers(treeBooks);
-            int highest = 0;
             foreach (var book in libraryBooks)
             {
                 int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, book.Id);
                 books.Add((globalId, book.Title, book.CategoryId, book.Authors));
                 if (libraryFirstLines.TryGetValue(book.Id, out var first)) firstLines[globalId] = first;
-                if (libraryRank.TryGetValue(book.Id, out int rank))
-                {
-                    bookRank[globalId] = rankBase + rank;
-                    if (rank > highest) highest = rank;
-                }
-                if (libraryMainWork.TryGetValue(book.Id, out int tier)) _mainWorkByBook[globalId] = tier;
+                _mainWorkByBook[globalId] = tiers.TryGetValue(globalId, out var judged) ? judged.Tier : 1;
                 var titles = graph.PathTitles(library.Slot, book.CategoryId);
                 catalogPathByBook[globalId] = titles == null ? "" : string.Join(" ", titles.Where(t => !string.IsNullOrWhiteSpace(t)));
                 var chain = graph.ChainIds(library.Slot, book.CategoryId);
                 ancestorsByBook[globalId] = chain == null ? [] : chain.AsEnumerable().Reverse().ToArray();   // own folder first, as for main books
             }
-            rankBase += highest + 1;
         }
     }
 

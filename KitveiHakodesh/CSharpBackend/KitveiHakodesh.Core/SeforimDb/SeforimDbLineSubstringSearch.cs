@@ -57,12 +57,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             // A single character expands to most of the dictionary: the index takes seconds just
             // to decline it, where the direct read answers in under one. Ask the index from two on.
-            // A book of an extra library is always read directly: the index's words keep letters like vav-with-holam as
-            // one presentation code point that a typed query never equals, so its candidates would miss lines the
-            // matcher (which folds them) finds.
-            bool anyLibraryBook = false;
-            foreach (var r in ranges) if (r.BookId >= SeforimDbLibraryId.SmallIdBand) { anyLibraryBook = true; break; }
-            if (versionId == 0 && !anyLibraryBook && wantedLines > DirectReadMaxLines
+            if (versionId == 0 && wantedLines > DirectReadMaxLines
                 && SeforimDbLineTextScan.NormalizeQuery(query).Length >= MinIndexQueryLength)
             {
                 var candidates = index.LinesSearch(query, ranges);

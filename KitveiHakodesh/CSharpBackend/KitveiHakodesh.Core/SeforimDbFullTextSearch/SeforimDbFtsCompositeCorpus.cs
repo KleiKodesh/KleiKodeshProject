@@ -18,9 +18,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// library's are unchanged, a line of slot N is (N &lt;&lt; 40) + local, a book of slot N is
     /// N * 50,000,000 + local. Every call is routed to the owning source by id band.
     ///
-    /// Index order: the main library's books first, exactly as without extra libraries (so the
-    /// main library's index positions do not move), then each extra library's books in its own
-    /// catalog order. An extra library's footnotes are not indexed (their virtual ids cannot hold
+    /// Index order (catalog order): the books of the MERGED catalog tree - the main library's books keep
+    /// their relative order exactly, and each extra library's books sit where the merged tree puts them
+    /// (<see cref="MergedBlocks"/>); with any other book order the extra libraries follow the main one in
+    /// their own catalog order. An extra library's footnotes are not indexed (their virtual ids cannot hold
     /// a lifted line id), and the user's book order applies to the main library only.
     ///
     /// THINKING only: no SQL, no connection; the sources read their files.
@@ -29,6 +30,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     {
         private readonly SeforimDbFtsCorpus _main;
         private readonly string _mainPath;
+        /// <summary>The book order is the catalog's: the extra libraries' books then sit where the MERGED catalog
+        /// puts them (see <see cref="MergedBlocks"/>). Any other order keeps the extra libraries after the main one.</summary>
+        private readonly bool _catalogOrder;
         private readonly IReadOnlyList<SeforimDbAdditionalLibrary> _libraries;
         /// <summary>The extra libraries' corpora, opened on first need (a snippet fetch for main
         /// lines never loads an extra library's dictionary). Index i = _libraries[i].</summary>
@@ -46,6 +50,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             _libraries = usable;
             _extras = new SeforimDbFtsCorpus?[usable.Count];
             _main = new SeforimDbFtsCorpus(mainPath, bookOrder);
+            _catalogOrder = SeforimDbFtsBookOrder.Normalize(bookOrder) == SeforimDbFtsBookOrder.Catalog;
         }
 
         // ── Routing ──────────────────────────────────────────────────────────────────
@@ -138,9 +143,53 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public IReadOnlyList<(long BlockId, long Count)> BlocksInResultOrder()
         {
             var all = new List<(long BlockId, long Count)>();
+            if (_catalogOrder)
+            {
+                foreach (var block in MergedBlocks()) all.Add((block.GlobalId, block.Count));
+                return all;
+            }
             foreach (var (source, blocks) in BlocksBySource())
                 foreach (var (blockId, count) in blocks) all.Add((LiftBook(source, blockId), count));
             return all;
+        }
+
+        private List<(int Source, long LocalId, long GlobalId, long Count)>? _mergedBlocks;
+
+        /// <summary>
+        /// The blocks of every source in the order of the MERGED catalog (<see cref="SeforimDbQueries.GetMergedBookTreeOrder"/>):
+        /// the main library's blocks keep their own order exactly (a book's notes block stays right after
+        /// it), and each extra library's block is slotted in before the first main block that comes after it
+        /// in the merged tree. Worked out once per corpus.
+        /// </summary>
+        private List<(int Source, long LocalId, long GlobalId, long Count)> MergedBlocks()
+        {
+            if (_mergedBlocks != null) return _mergedBlocks;
+            var rank = new SeforimDbQueries(_mainPath).GetMergedBookTreeOrder();
+            int RankOfGlobal(long bookId) => rank.TryGetValue(checked((int)bookId), out int r) ? r : int.MaxValue;
+
+            var main = new List<(int Source, long LocalId, long GlobalId, long Count, int Rank)>();
+            var library = new List<(int Source, long LocalId, long GlobalId, long Count, int Rank)>();
+            foreach (var (source, blocks) in BlocksBySource())
+                foreach (var (blockId, count) in blocks)
+                {
+                    long global = LiftBook(source, blockId);
+                    // A notes block (virtual id) takes its book's place.
+                    int r = RankOfGlobal(SeforimDbNoteIds.SourceBookOf(global));
+                    (source == -1 ? main : library).Add((source, blockId, global, count, r));
+                }
+            library.Sort((a, b) => a.Rank != b.Rank ? a.Rank.CompareTo(b.Rank) : a.GlobalId.CompareTo(b.GlobalId));
+
+            var merged = new List<(int, long, long, long)>(main.Count + library.Count);
+            int m = 0, l = 0;
+            while (m < main.Count || l < library.Count)
+            {
+                // A library block goes before the next main block when it ranks strictly earlier; a main
+                // block and its notes block share a rank, so the notes block is never split from its book.
+                bool takeLibrary = l < library.Count && (m >= main.Count || library[l].Rank < main[m].Rank);
+                var block = takeLibrary ? library[l++] : main[m++];
+                merged.Add((block.Source, block.LocalId, block.GlobalId, block.Count));
+            }
+            return _mergedBlocks = merged;
         }
 
         public Dictionary<long, (long First, long Count)> BookPositionRanges()
@@ -157,6 +206,20 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         public IEnumerable<(long Id, string Text)> ReadDocumentsInResultOrder(long skip, CancellationToken ct = default)
         {
+            if (_catalogOrder)
+            {
+                _main.EnsureNoteIdsRepresentable();
+                foreach (var (source, localId, _, count) in MergedBlocks())
+                {
+                    if (skip >= count) { skip -= count; continue; }
+                    long blockSkip = skip;
+                    skip = 0;
+                    var corpus = source == -1 ? _main : Extra(source);
+                    foreach (var (id, text) in corpus.ReadBlockDocuments(localId, blockSkip, ct))
+                        yield return (LiftLine(source, id), text);
+                }
+                yield break;
+            }
             foreach (var (source, blocks) in BlocksBySource())
             {
                 long total = 0;

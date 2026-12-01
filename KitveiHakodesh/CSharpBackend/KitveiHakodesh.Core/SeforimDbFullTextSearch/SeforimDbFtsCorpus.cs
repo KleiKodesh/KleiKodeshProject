@@ -101,13 +101,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// </summary>
         public IEnumerable<(long Id, string Text)> ReadDocumentsInResultOrder(long skip, CancellationToken ct = default)
         {
-            // The guard, once per build: an id the notes encoding cannot hold fails the build
-            // here, naming it, instead of colliding silently.
-            if (_hasNotes)
-            {
-                var m = _session.ReadNoteIdMaxima();
-                SeforimDbNoteIds.EnsureRepresentable(m.MaxLineId, m.MaxBookId, m.MaxNoteLineId, m.MinNoteIndex, m.MaxNoteIndex);
-            }
+            EnsureNoteIdsRepresentable();
             var (bookOrder, lineCounts) = BooksInResultOrderOnce();
 
             foreach (long bookId in bookOrder)
@@ -116,22 +110,41 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 if (skip >= lines) { skip -= lines; continue; }
                 long bookSkip = skip;
                 skip = 0;
-                if (SeforimDbNoteIds.TryDecodeBook(bookId, out long sourceBookId))
-                {
-                    // A notes book: the source book's notes in source order, the body alone.
-                    foreach (var (lineId, noteIndex, body) in _session.ReadBookNotes(sourceBookId, bookSkip))
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        long id = SeforimDbNoteIds.EncodeLine(lineId, noteIndex);
-                        yield return (id, DecodeNote(body, id));
-                    }
-                    continue;
-                }
-                foreach (var (id, content) in _session.ReadBookLines(bookId, bookSkip))
+                foreach (var row in ReadBlockDocuments(bookId, bookSkip, ct)) yield return row;
+            }
+        }
+
+        /// <summary>The guard, once per build: an id the notes encoding cannot hold fails the build
+        /// here, naming it, instead of colliding silently.</summary>
+        public void EnsureNoteIdsRepresentable()
+        {
+            if (!_hasNotes) return;
+            var m = _session.ReadNoteIdMaxima();
+            SeforimDbNoteIds.EnsureRepresentable(m.MaxLineId, m.MaxBookId, m.MaxNoteLineId, m.MinNoteIndex, m.MaxNoteIndex);
+        }
+
+        /// <summary>
+        /// The lines of ONE block (a book, or a notes book by its virtual id), in reading order, after
+        /// skipping <paramref name="skip"/> of them. A merged corpus lays the books of several files out in
+        /// one order and reads them block by block.
+        /// </summary>
+        public IEnumerable<(long Id, string Text)> ReadBlockDocuments(long blockId, long skip, CancellationToken ct = default)
+        {
+            if (SeforimDbNoteIds.TryDecodeBook(blockId, out long sourceBookId))
+            {
+                // A notes book: the source book's notes in source order, the body alone.
+                foreach (var (lineId, noteIndex, body) in _session.ReadBookNotes(sourceBookId, skip))
                 {
                     ct.ThrowIfCancellationRequested();
-                    yield return (id, _codec.Decode(content, id) ?? string.Empty);
+                    long id = SeforimDbNoteIds.EncodeLine(lineId, noteIndex);
+                    yield return (id, DecodeNote(body, id));
                 }
+                yield break;
+            }
+            foreach (var (id, content) in _session.ReadBookLines(blockId, skip))
+            {
+                ct.ThrowIfCancellationRequested();
+                yield return (id, _codec.Decode(content, id) ?? string.Empty);
             }
         }
 

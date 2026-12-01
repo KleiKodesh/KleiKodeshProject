@@ -167,9 +167,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// The lines inside the given (book, first lineIndex, last lineIndex) ranges whose
         /// text may hold <paramref name="query"/> as a substring (a superset — the caller
         /// confirms on the text): as (book, lineIndex, line id), in range order then reading
-        /// order. Null when the index cannot answer exactly (still building, or a fragment
-        /// too common): the caller reads the lines itself. A book the index does not hold
-        /// contributes nothing.
+        /// order. Null when the index cannot answer exactly (still building, a fragment
+        /// too common, or a requested book the index does not hold): the caller reads the lines itself.
         /// </summary>
         public List<(int BookId, int LineIndex, long LineId)>? SubstringCandidates(
             string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> lineRanges, CancellationToken ct = default)
@@ -184,7 +183,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var wanted = new Dictionary<int, List<(long First, long Last)>>();
             foreach (var (bookId, firstLine, lastLine) in lineRanges)
             {
-                if (!books.TryGetValue(bookId, out var book) || book.Count == 0) continue;
+                // A book the index does not hold (an extra library added after the index was built, an index
+                // still catching up) is NOT "no matches": the caller must read its lines itself.
+                if (!books.TryGetValue(bookId, out var book)) return null;
+                if (book.Count == 0) continue;
                 long from = Math.Max(0, firstLine), to = Math.Min(book.Count - 1, lastLine);
                 if (to < from) continue;
                 long first = book.First + from, last = book.First + to;
