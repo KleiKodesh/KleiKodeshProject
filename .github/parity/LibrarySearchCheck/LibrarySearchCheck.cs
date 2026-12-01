@@ -175,15 +175,18 @@ static class LibrarySearchCheck
             if (!texts.TryGetValue(h.LineId, out var t) || t.Unreadable || t.Text.Length == 0) { missing++; continue; }
             if (!titles.TryGetValue((int)h.BookId, out var book) || book.Title.Length == 0) noTitle++;
             else if (book.Library != "community") notLibrary++;
+            // A mark is right when it is a query word, allowing what the search itself allows: a
+            // one-letter prefix (ו, ה, ב, ...) and a related form sharing the word's root letters.
             bool marksOk = h.SnippetMarks.Length > 0;
-            for (int i = 0; i + 2 < h.SnippetMarks.Length && marksOk; i += 3)
+            var wrong = new List<string>();
+            for (int i = 0; i + 2 < h.SnippetMarks.Length; i += 3)
             {
                 int start = h.SnippetMarks[i], length = h.SnippetMarks[i + 1];
-                if (start < 0 || length <= 0 || start + length > t.Text.Length) { marksOk = false; break; }
+                if (start < 0 || length <= 0 || start + length > t.Text.Length) { marksOk = false; wrong.Add($"[{start},{length}] outside the text"); continue; }
                 string marked = Plain(t.Text.Substring(start, length));
-                if (!words.Any(w => marked.Contains(w, StringComparison.Ordinal) || (marked.Length >= 2 && w.Contains(marked, StringComparison.Ordinal)))) marksOk = false;
+                if (!words.Any(w => SameWord(marked, w))) { marksOk = false; wrong.Add(marked); }
             }
-            if (!marksOk) { badMarks++; if (badMarks <= 2) Console.WriteLine($"SNIPPETS bad marks | {q} | line {h.LineId}: {Render(t.Text, h)}"); continue; }
+            if (!marksOk) { badMarks++; if (badMarks <= 2) Console.WriteLine($"SNIPPETS bad marks | {q} | line {h.LineId}: {string.Join(", ", wrong)} | {Render(t.Text, h)}"); continue; }
             good++;
             if (printed++ < 3)
                 Console.WriteLine($"SAMPLE {q} | {book?.Title} [{string.Join(" > ", book?.CategoryPath ?? new())}] ({book?.Library}) | {(pathOfLine.TryGetValue(h.LineId, out var header) ? header : "(no TOC header)")} | line {h.LineId} | {Render(t.Text, h)}"
@@ -220,6 +223,28 @@ static class LibrarySearchCheck
         bool allInBook = inBook.All(h => h.BookId == book);
         Console.WriteLine($"FILTER {q,-12} | book {book} | hits {inBook.Count:N0} | expected {expectedBook:N0} | all in the book: {allInBook} | {bookMs:F0} ms");
         if (inBook.Count != expectedBook || !allInBook || inBook.Count == 0) Fail($"book filter {q}");
+    }
+
+    /// <summary>Same word up to prefix letters and spelling (ktiv male/haser): the letters of the
+    /// shorter, with ו and י dropped, appear in order in the longer one's.</summary>
+    static bool SameWord(string marked, string word)
+    {
+        string a = Skeleton(marked), b = Skeleton(word);
+        if (a.Length == 0 || b.Length == 0) return false;
+        string longer = a.Length >= b.Length ? a : b, shorter = a.Length >= b.Length ? b : a;
+        if (longer.Contains(shorter, StringComparison.Ordinal)) return true;
+        // Prefixes on either side: compare without up to three leading letters of ובהלמשכ.
+        return StripPrefix(a) == StripPrefix(b) || StripPrefix(a).Contains(StripPrefix(b), StringComparison.Ordinal)
+               || StripPrefix(b).Contains(StripPrefix(a), StringComparison.Ordinal);
+    }
+
+    static string Skeleton(string s) => s.Replace("ו", "").Replace("י", "");
+
+    static string StripPrefix(string s)
+    {
+        int i = 0;
+        while (i < 3 && s.Length - i > 2 && "ובהלמשכ".IndexOf(s[i]) >= 0) i++;
+        return s.Substring(i);
     }
 
     static long SeforimDbNoteIdsSourceBook(long bookId) => bookId >= NoteStart ? bookId - NoteStart : bookId;
