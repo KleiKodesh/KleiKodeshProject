@@ -27,7 +27,7 @@ onMounted(async () => {
     libraries.value = await listAdditionalLibraries()
   } catch (error) {
     console.error('[settings] listAdditionalLibraries failed:', error)
-    errorMessage.value = error instanceof Error ? error.message : t('libraries.listFailed')
+    errorMessage.value = error instanceof Error ? error.message : t('settings.libraries.listFailed')
   } finally {
     isLoading.value = false
   }
@@ -43,7 +43,7 @@ async function addLibrary() {
     libraries.value = await addAdditionalLibrary(picked.filePath, label)
   } catch (error) {
     console.error('[settings] addAdditionalLibrary failed:', error)
-    errorMessage.value = error instanceof Error ? error.message : t('libraries.pickFailed')
+    errorMessage.value = error instanceof Error ? error.message : t('settings.libraries.pickFailed')
   } finally {
     isBusy.value = false
   }
@@ -58,7 +58,7 @@ async function removeSelected() {
     selectedSlot.value = null
   } catch (error) {
     console.error('[settings] removeAdditionalLibrary failed:', error)
-    errorMessage.value = error instanceof Error ? error.message : t('libraries.pickFailed')
+    errorMessage.value = error instanceof Error ? error.message : t('settings.libraries.pickFailed')
   } finally {
     isBusy.value = false
   }
@@ -66,14 +66,14 @@ async function removeSelected() {
 </script>
 
 <template>
-  <div data-section="section-additional-libraries" :data-section-label="$t('libraries.title')">
-    <div id="section-additional-libraries" class="section-label">{{ $t('libraries.title') }}</div>
+  <div data-section="section-additional-libraries" :data-section-label="$t('settings.libraries.title')">
+    <div id="section-additional-libraries" class="section-label">{{ $t('settings.libraries.title') }}</div>
 
-    <p class="libraries-description">{{ $t('libraries.desc') }}</p>
+    <p class="libraries-description">{{ $t('settings.libraries.desc') }}</p>
 
     <div class="libraries-list">
       <p v-if="isLoading" class="libraries-empty">{{ $t('settings.loading') }}</p>
-      <p v-else-if="libraries.length === 0" class="libraries-empty">{{ $t('libraries.empty') }}</p>
+      <p v-else-if="libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
       <div
         v-for="library in libraries"
         :key="library.slot"
@@ -94,15 +94,15 @@ async function removeSelected() {
     <div class="libraries-actions">
       <button class="settings-btn libraries-add-button" :disabled="isBusy" @click="addLibrary">
         <IconAdd20Regular />
-        <span>{{ $t('libraries.add') }}</span>
+        <span>{{ $t('settings.libraries.add') }}</span>
       </button>
       <button class="settings-btn libraries-remove-button" :disabled="isBusy || selectedSlot === null" @click="removeSelected">
         <IconDelete20Regular />
-        <span>{{ $t('libraries.remove') }}</span>
+        <span>{{ $t('settings.libraries.remove') }}</span>
       </button>
     </div>
 
-    <p class="libraries-note">{{ $t('libraries.restartHint') }}</p>
+    <p class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
   </div>
 </template>
 
