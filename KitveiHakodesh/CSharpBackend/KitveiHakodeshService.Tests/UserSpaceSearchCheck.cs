@@ -371,8 +371,8 @@ internal static class UserSpaceSearchCheck
             [@"C:\Lib\bava_kamma.pdf", @"C:\Lib\bava-kamma-notes.pdf", @"C:\Lib\bavakamma.pdf"],
             @"C:\Lib\bavakamma.pdf", @"C:\Lib\bava-kamma-notes.pdf", @"C:\Lib\bava_kamma.pdf");
 
-        // Root order is the final tiebreak (user's order, not alphabetical).
-        Order("root order tiebreak", "x", [@"C:\B", @"C:\A"],
+        // Root order comes first (user's order, not alphabetical).
+        Order("root order first", "x", [@"C:\B", @"C:\A"],
             [@"C:\B\x.pdf", @"C:\A\x.pdf"],
             @"C:\A\x.pdf", @"C:\B\x.pdf");
         Order("same root: path order tiebreak", "x", lib,
@@ -392,7 +392,7 @@ internal static class UserSpaceSearchCheck
             @"C:\Talmud\berachot.pdf");
 
         // Synthetic catalog hit (exact book title, root 1) vs the same exact title as a file
-        // (root 0): equal accuracy, so root order decides.
+        // (root 0): root order decides before accuracy.
         var roots = new List<UserSpaceRoot> { new(null, @"C:\Lib"), new(7, null) };
         // Every hit arrives KEYED by its own index; the merge only compares the keys.
         var exactTitle = new RankKeys
@@ -409,7 +409,7 @@ internal static class UserSpaceSearchCheck
             [new PathEntry(@"c:\lib\berachot notes.pdf", "0") { Keys = titleAndMore }, new PathEntry(@"c:\lib\berachot.pdf", "0") { Keys = exactTitle }], CancellationToken.None);
         string Desc(UserSpaceSearchHit h) => h.BookId > 0 ? $"book{h.BookId}" : h.FilePath;
         var seq = mixed.Select(Desc).ToList();
-        Check(seq.SequenceEqual([@"c:\lib\berachot.pdf", "book42", @"c:\lib\berachot notes.pdf"]),
-            "catalog exact title interleaves with files by accuracy, root order on tie: " + string.Join(" | ", seq));
+        Check(seq.SequenceEqual([@"c:\lib\berachot.pdf", @"c:\lib\berachot notes.pdf", "book42"]),
+            "root order first (folder root 0 before catalog root 1), accuracy within a root: " + string.Join(" | ", seq));
     }
 }
