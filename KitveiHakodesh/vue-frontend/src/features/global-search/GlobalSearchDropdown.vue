@@ -5,10 +5,10 @@ import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import {
   IconLibrary20Filled,
-  IconBookOpen20Filled,
   IconDismiss20Regular,
   IconDelete20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import {
   documentIcon,
   iconKeyForRoute,
@@ -426,7 +426,7 @@ const hostWindow = useHostWindow()
             @click="emit('selectHebrewBook', item.book, wantsNewTab($event))"
             @auxclick.middle="emit('selectHebrewBook', item.book, wantsNewTab($event))"
           >
-            <IconBookOpen20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
+            <IconHebrewBooks class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
             <span v-if="item.book.author" class="global-search-dropdown__item-path">
               {{ item.book.author }}
@@ -595,7 +595,8 @@ const hostWindow = useHostWindow()
 }
 
 .global-search-dropdown__item-icon--hebrewbooks {
-  color: #d94f1e;
+  color: #D35230; /* the HebrewBooks colour (documentIcons hbooks) */
+  font-size: 17px;
 }
 
 .global-search-dropdown__item-title {

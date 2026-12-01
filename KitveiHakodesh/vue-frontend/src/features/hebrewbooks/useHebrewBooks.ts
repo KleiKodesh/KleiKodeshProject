@@ -7,7 +7,7 @@ import { useLocalFileStore } from '@/stores/localFileStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
-import { triggerHbDownload, triggerHbSaveAs, deleteHbLocalFile, checkHbLocalFiles, revealHbLocalFile } from '@/webview-host/bridge'
+import { triggerHbDownload, triggerHbSaveAs, checkHbLocalFiles, revealHbLocalFile } from '@/webview-host/bridge'
 import { logged } from '@/utils/errorLog'
 
 /**
@@ -166,26 +166,6 @@ export function useHebrewBooks() {
     }
   }
 
-  async function deleteLocalFile(book: HebrewBook, toRecycleBin = false) {
-    const folder = settings.hebrewBooksLocalFolder
-    if (!folder) return
-    const result = await deleteHbLocalFile(String(book.id), folder, toRecycleBin).catch(
-      () => ({ error: t('hebrewBooks.error.generic') }) as { error: string },
-    )
-    if ('error' in result && result.error) {
-      localFileStore.downloadErrorMessage = result.error
-    } else if ('noRecycleBin' in result && result.noRecycleBin) {
-      localFileStore.downloadErrorMessage = t('hebrewBooks.error.noRecycleBin')
-    } else if ('notFound' in result && result.notFound) {
-      localFileStore.downloadErrorMessage = t('hebrewBooks.error.fileNotInFolder')
-    } else if ('ok' in result && result.ok) {
-      // Remove immediately so the button disappears without a round-trip.
-      const updated = new Set(localFileBookIds.value)
-      updated.delete(String(book.id))
-      localFileBookIds.value = updated
-    }
-  }
-
   function revealInFolder(book: HebrewBook) {
     const folder = settings.hebrewBooksLocalFolder
     if (!folder) return
@@ -207,7 +187,6 @@ export function useHebrewBooks() {
     openBook,
     openEdition,
     downloadBook,
-    deleteLocalFile,
     revealInFolder,
   }
 }

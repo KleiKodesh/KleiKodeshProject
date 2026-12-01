@@ -224,9 +224,6 @@
     <Compile Include="..\KitveiHakodesh.Core\Common\AppRootFolder.cs">
       <Link>Core\Common\AppRootFolder.cs</Link>
     </Compile>
-    <Compile Include="..\KitveiHakodesh.Core\Common\RecycleBin.cs">
-      <Link>Core\Common\RecycleBin.cs</Link>
-    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\HebrewBooks\HebrewBooksLocalFolder.cs">
       <Link>Core\HebrewBooks\HebrewBooksLocalFolder.cs</Link>
     </Compile>

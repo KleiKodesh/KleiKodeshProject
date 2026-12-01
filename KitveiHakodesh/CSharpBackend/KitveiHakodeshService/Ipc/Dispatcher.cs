@@ -836,14 +836,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new HbCheckLocalResult { ExistingIds = existing }));
                 }
 
-                case "deleteHbLocalFile":
-                {
-                    var a = MsgPack.De<HbDeleteLocalArgs>(req.Args);
-                    string folder = HebrewBooksLocalFolder.Resolve(a.LocalFolder);
-                    var (ok, notFound, noRecycleBin, error) = hebrewBooks.DeleteLocalFile(a.BookId ?? "", folder, a.ToRecycleBin);
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = ok, NotFound = notFound, NoRecycleBin = noRecycleBin, Error = error }));
-                }
-
                 // HB local folder in the SHARED registry (same key the hosted AppSettings uses),
                 // so dev and the hosted app agree on where books are saved.
                 case "getHbLocalFolder":
@@ -1414,7 +1406,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<StringArg>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderCheck.Check(
-                        a.Value ?? "", locator.GetExcludedFolders())));
+                        a.Value ?? "", locator.GetSearchExcludedFolders())));
                 }
 
                 // Why each index last (re)built — polled by the frontend, which logs each new

@@ -177,8 +177,10 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
  * anything else its route's. One rule for home cards, history list and the tab strip.
  */
 export function iconKeyForEntry(
-  entry: { route: string; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string },
+  entry: { route: string; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string; localFileHbBookId?: string },
 ): DocumentIconKey {
+  // A scan downloaded from HebrewBooks is a PDF file, but it is a HebrewBooks book to the reader.
+  if (entry.localFileHbBookId) return 'hbooks'
   // The name can be a display title without its extension (a scanned edition added from the
   // computer is named after the file, minus ".pdf"); then the path tells the type.
   const name = entry.localFileName

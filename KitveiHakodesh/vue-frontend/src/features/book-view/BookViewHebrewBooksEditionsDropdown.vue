@@ -16,7 +16,10 @@
  */
 import { ref, computed, inject } from 'vue'
 import { storeToRefs } from 'pinia'
-import { IconDocumentPdf20Regular } from '@iconify-prerendered/vue-fluent'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import { documentIcon } from '@/utils/documentIcons'
+
+const hebrewBooksColor = documentIcon('hbooks').color
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import BookViewHebrewBooksEditionsList from './BookViewHebrewBooksEditionsList.vue'
@@ -136,7 +139,8 @@ function moreMenuRow() {
   items.push({ type: 'separator' })
   items.push({ label: t('bookView.hebrewBooks.addFile'), action: () => void c.addPdfFromComputer() })
   items.push({ label: t('bookView.hebrewBooks.addFromHebrewBooks'), action: openAddDialog })
-  return submenuRow(t('bookView.hebrewBooks.title'), IconDocumentPdf20Regular, items, { onOpen: c.loadUserEditions })
+  return submenuRow(t('bookView.hebrewBooks.title'), IconHebrewBooks, items, { onOpen: c.loadUserEditions })
+  // (the row's icon is the colored HebrewBooks glyph, like everywhere else in the app)
 }
 defineExpose({ moreMenuRow })
 
@@ -154,7 +158,7 @@ const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`
       :aria-label="$t('bookView.hebrewBooks.title')"
       @click="toggleOpen"
     >
-      <IconDocumentPdf20Regular />
+      <IconHebrewBooks :style="{ color: hebrewBooksColor }" />
     </button>
 
     <div v-if="isOpen" ref="dropdownRef" class="editions-dropdown" :class="dropdownPositionClass">

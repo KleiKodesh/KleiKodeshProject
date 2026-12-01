@@ -105,28 +105,6 @@ namespace KitveiHakodesh.Core.HebrewBooks
             new HebrewBookAcquireResult { Failure = failure, Detail = detail };
     }
 
-    /// <summary>What happened to a request to delete a downloaded PDF.</summary>
-    public enum HebrewBookDeleteOutcome
-    {
-        Deleted = 0,
-
-        /// <summary>The id was empty or not numeric.</summary>
-        InvalidBookId,
-
-        /// <summary>No local folder is configured, so there is nothing this could have deleted.</summary>
-        NoLocalFolderConfigured,
-
-        /// <summary>The folder is configured but holds no file for this id.</summary>
-        NotThere,
-
-        /// <summary>The file is there and could not be removed — in use, read-only, no permission.</summary>
-        DeleteFailed,
-
-        /// <summary>A Recycle Bin move was asked for but the file's drive has no bin, so it
-        /// would have been deleted permanently. The file was left in place.</summary>
-        NoRecycleBin,
-    }
-
     /// <summary>Bytes received so far and the total when upstream sent a Content-Length
     /// (<see cref="Total"/> is 0 when it did not say).</summary>
     [MessagePackObject(keyAsPropertyName: true)]

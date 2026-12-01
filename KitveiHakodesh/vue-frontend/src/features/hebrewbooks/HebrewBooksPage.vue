@@ -2,14 +2,13 @@
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, onMounted } from 'vue'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
-import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import { useHebrewBooks } from './useHebrewBooks'
-import type { HebrewBook } from './hebrewBooksCatalog'
 import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
@@ -33,19 +32,8 @@ const {
   search,
   openBook,
   downloadBook,
-  deleteLocalFile,
   revealInFolder,
 } = useHebrewBooks()
-
-// The book whose delete button was clicked, awaiting the user's choice in the confirm
-// dialog: delete permanently, move to the Recycle Bin, or cancel.
-const pendingDeleteBook = ref<HebrewBook | null>(null)
-
-function resolveDelete(toRecycleBin: boolean | null) {
-  const book = pendingDeleteBook.value
-  pendingDeleteBook.value = null
-  if (book && toRecycleBin !== null) deleteLocalFile(book, toRecycleBin)
-}
 
 const searchInputRef = ref<HTMLInputElement>()
 // Combobox model: focus stays in the search input; its keydown moves the list
@@ -117,16 +105,15 @@ function onBookClicked(
             @book-clicked="(clicked, openInNewTab) => onBookClicked(index, clicked, openInNewTab)"
             :downloading="downloadingBookIds.has(String(displayedBooks[index]!.id))"
             @download-clicked="downloadBook"
-            @delete-clicked="pendingDeleteBook = $event"
             @reveal-clicked="revealInFolder"
           />
         </template>
       </WindowedScroller>
 
       <div v-else class="state">
-        <span class="state-icon">📚</span>
-        <span v-if="searchTerm">{{ $t('hebrewBooks.noBooksFound') }}</span>
-        <span v-else>{{ $t('hebrewBooks.noHistory') }}</span>
+        <span class="state-icon"><IconHebrewBooks /></span>
+        <span v-if="searchTerm" class="state-title">{{ $t('hebrewBooks.noBooksFound') }}</span>
+        <span v-else class="state-title">{{ $t('hebrewBooks.noHistory') }}</span>
       </div>
     </div>
 
@@ -135,17 +122,6 @@ function onBookClicked(
       class="hb-error-banner"
       :message="downloadErrorMessage"
       @dismiss="downloadErrorMessage = null"
-    />
-
-    <ConfirmDialog
-      v-if="pendingDeleteBook"
-      :title="$t('hebrewBooks.deleteConfirm.title', { title: pendingDeleteBook.title })"
-      :desc="$t('hebrewBooks.deleteConfirm.warning')"
-      :confirm-label="$t('hebrewBooks.deleteConfirm.moveToRecycleBin')"
-      :extra-label="$t('hebrewBooks.deleteConfirm.deletePermanently')"
-      @confirm="resolveDelete(true)"
-      @extra="resolveDelete(false)"
-      @cancel="resolveDelete(null)"
     />
   </SearchPageLayout>
 </template>
@@ -175,8 +151,19 @@ function onBookClicked(
   padding: 32px var(--page-gutter, 32px);
 }
 .state-icon {
-  font-size: 40px;
-  opacity: 0.5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  font-size: 32px;
+  color: #D35230;
+}
+.state-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 .search-icon {
