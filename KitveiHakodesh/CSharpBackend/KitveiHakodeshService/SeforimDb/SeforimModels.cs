@@ -130,10 +130,10 @@ public sealed class TocByBookArgs { public int BookId { get; set; } }
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class TocEntriesResult
 {
-    public int[] Ids { get; set; } = [];
-    public int[] ParentIds { get; set; } = [];
+    public long[] Ids { get; set; } = [];
+    public long[] ParentIds { get; set; } = [];
     public int[] Levels { get; set; } = [];
-    public int[] LineIds { get; set; } = [];
+    public long[] LineIds { get; set; } = [];
     public int[] LineIndexes { get; set; } = [];
     public byte[] HasChildren { get; set; } = [];
     public string[] Texts { get; set; } = [];
@@ -146,7 +146,7 @@ public sealed class TocEntriesResult
         int n = rows.Count;
         var result = new TocEntriesResult
         {
-            Ids = new int[n], ParentIds = new int[n], Levels = new int[n], LineIds = new int[n],
+            Ids = new long[n], ParentIds = new long[n], Levels = new int[n], LineIds = new long[n],
             LineIndexes = new int[n], HasChildren = new byte[n], TextIndex = new int[n],
         };
         var textIndexOf = new Dictionary<string, int>(StringComparer.Ordinal);

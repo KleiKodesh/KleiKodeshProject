@@ -564,6 +564,29 @@ export function getCategoryContents(categoryId: number | null): Promise<Category
   return seforimOp<CategoryContents>('getCategoryContents', { categoryId })
 }
 
+/** One extra book library the user added beside the main one. `problem` is empty when it can be read. */
+export interface AdditionalLibrary {
+  slot: number
+  label: string
+  path: string
+  problem: string
+}
+
+/** The extra libraries, each with why it can't be read when it can't. */
+export async function listAdditionalLibraries(): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('listAdditionalLibraries')).rows
+}
+
+/** Adds a library file; rejects with the reason when it is not a book database. Returns the new list. */
+export async function addAdditionalLibrary(path: string, label: string): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('addAdditionalLibrary', { path, label })).rows
+}
+
+/** Removes the library in this slot (its slot is never reused). Returns the new list. */
+export async function removeAdditionalLibrary(slot: number): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows
+}
+
 /** A category's ancestors and itself, root first. */
 export async function getCategoryChain(categoryId: number): Promise<CategoryChainStep[]> {
   return (await seforimOp<{ rows: CategoryChainStep[] }>('getCategoryChain', { categoryId })).rows

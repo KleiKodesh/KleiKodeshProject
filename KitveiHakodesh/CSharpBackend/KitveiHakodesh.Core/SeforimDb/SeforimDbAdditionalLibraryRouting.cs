@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KitveiHakodesh.Core.Settings;
+
+namespace KitveiHakodesh.Core.SeforimDb
+{
+    /// <summary>
+    /// Sends a request about a book of an additional library to that library's own file. A global
+    /// book id says which library owns it (<see cref="SeforimDbLibraryId.ResolveSmall"/>); the request
+    /// goes to a reader of that one file (<see cref="ForAdditionalLibrary"/>), so the file is read with
+    /// its own schema probe and compression dictionary and every query works unchanged. What comes back
+    /// holds the library's LOCAL ids, which are lifted into the global id space here.
+    /// THINKING only (Core/CLAUDE.md 5a): no SQL, no connection.
+    /// </summary>
+    public sealed partial class SeforimDbQueries
+    {
+        private readonly object _libraryReadersLock = new();
+        private readonly Dictionary<int, (string Path, SeforimDbQueries Reader)> _libraryReaders = new();
+
+        /// <summary>The reader of the library in <paramref name="slot"/>, or null when the user no longer has it configured.</summary>
+        private SeforimDbQueries? ReaderOfLibrary(int slot)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot);
+            if (library == null) return null;
+            lock (_libraryReadersLock)
+            {
+                if (_libraryReaders.TryGetValue(slot, out var known) &&
+                    string.Equals(known.Path, library.Path, StringComparison.OrdinalIgnoreCase))
+                    return known.Reader;
+                var reader = ForAdditionalLibrary(library.Path);
+                _libraryReaders[slot] = (library.Path, reader);
+                return reader;
+            }
+        }
+
+        private BookInfo? GetBookByIdOfAdditionalLibrary(int globalBookId)
+        {
+            var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
+            return ReaderOfLibrary(slot)?.GetBookById(localId);
+        }
+
+        /// <summary>The book's main TOC from its library, its ids lifted into the global id space. No
+        /// Seifim merge and no alt structures: the library file need not have those tables.</summary>
+        private List<TocEntryRow> GetAllTocEntriesOfAdditionalLibrary(int globalBookId)
+        {
+            var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
+            var reader = ReaderOfLibrary(slot);
+            if (reader == null) return new List<TocEntryRow>();
+            var entries = reader.ReadMainTocEntries(localId);
+            foreach (var entry in entries)
+            {
+                entry.Id = SeforimDbLibraryId.ToGlobalLarge(slot, entry.Id);
+                if (entry.ParentId is long parent) entry.ParentId = SeforimDbLibraryId.ToGlobalLarge(slot, parent);
+                if (entry.LineId is long line) entry.LineId = SeforimDbLibraryId.ToGlobalLarge(slot, line);
+            }
+            return entries;
+        }
+
+        private List<LineRow> GetLinesPagedOfAdditionalLibrary(int globalBookId, int limit, int fromLineIndex, int versionId)
+        {
+            var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
+            var reader = ReaderOfLibrary(slot);
+            if (reader == null) return new List<LineRow>();
+            var lines = reader.GetLinesPaged(localId, limit, fromLineIndex, versionId);
+            foreach (var line in lines) line.Id = SeforimDbLibraryId.ToGlobalLarge(slot, line.Id);
+            return lines;
+        }
+
+        /// <summary>The summaries of books that may belong to different libraries, in the order asked.</summary>
+        private List<BookSummaryRow> GetBookSummariesAcrossLibraries(List<int> globalBookIds)
+        {
+            var found = new Dictionary<int, BookSummaryRow>();
+            foreach (var group in globalBookIds.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveSmall(id).Slot))
+            {
+                int slot = group.Key;
+                var reader = slot == 0 ? this : ReaderOfLibrary(slot);
+                if (reader == null) continue;
+                var locals = group.Select(id => SeforimDbLibraryId.ResolveSmall(id).LocalId).ToList();
+                foreach (var row in reader.GetBookSummaries(locals))
+                {
+                    row.Id = SeforimDbLibraryId.ToGlobalSmall(slot, row.Id);
+                    found[row.Id] = row;
+                }
+            }
+            var ordered = new List<BookSummaryRow>(globalBookIds.Count);
+            foreach (int id in globalBookIds.Distinct()) if (found.TryGetValue(id, out var row)) ordered.Add(row);
+            return ordered;
+        }
+    }
+}

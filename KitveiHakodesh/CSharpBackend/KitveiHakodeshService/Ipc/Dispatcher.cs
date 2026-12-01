@@ -1148,6 +1148,21 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCategoryContents(a.CategoryId)));
                 }
 
+                case "listAdditionalLibraries":
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraries()));
+
+                case "addAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AddAdditionalLibraryArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.AddAdditionalLibrary(a.Path, a.Label)));
+                }
+
+                case "removeAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.RemoveAdditionalLibrary(a.Slot)));
+                }
+
                 case "getCategoryChain":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);

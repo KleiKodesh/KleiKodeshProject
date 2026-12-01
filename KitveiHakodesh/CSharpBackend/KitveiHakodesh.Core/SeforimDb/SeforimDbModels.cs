@@ -159,7 +159,9 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class LineRow
     {
-        public int Id { get; set; }
+        /// <summary>The line's id. long: a line of an additional library is lifted into a band above 2^40
+        /// (SeforimDbLibraryId.ToGlobalLarge); the primary library's ids are unchanged.</summary>
+        public long Id { get; set; }
         public int LineIndex { get; set; }
         public string Content { get; set; } = "";
     }
@@ -168,10 +170,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class TocEntryRow
     {
-        public int Id { get; set; }
-        public int? ParentId { get; set; }
+        /// <summary>long, like LineRow.Id: an additional library's ids sit in a band above 2^40.</summary>
+        public long Id { get; set; }
+        public long? ParentId { get; set; }
         public int Level { get; set; }
-        public int? LineId { get; set; }
+        public long? LineId { get; set; }
         public int HasChildren { get; set; }
         public string Text { get; set; } = "";
         public int? LineIndex { get; set; }

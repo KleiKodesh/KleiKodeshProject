@@ -112,7 +112,21 @@
     "noPath": "No path selected",
     "excluded": "Exclude folders from file search",
     "excludedHint": "Folders excluded from file search results. Changes take effect immediately; no index rebuild needed.",
-    "manageExcluded": "Manage excluded folders"
+    "manageExcluded": "Manage excluded folders",
+    "libraries": "More book libraries",
+    "librariesHint": "Add another book database (same format as the main one). Its books appear in the catalog next to the main library's.",
+    "manageLibraries": "Manage libraries"
+  },
+  "libraries": {
+    "title": "More book libraries",
+    "desc": "Each library is a database file. Its folders join the main library's folders of the same name.",
+    "empty": "No extra libraries added.",
+    "add": "Add library",
+    "remove": "Remove",
+    "close": "Close",
+    "pickFailed": "Could not add the file",
+    "listFailed": "Could not read the list of libraries",
+    "restartHint": "Reopen the catalog to see the change."
   },
   "calendar": {
     "section": "Calendar and clock",

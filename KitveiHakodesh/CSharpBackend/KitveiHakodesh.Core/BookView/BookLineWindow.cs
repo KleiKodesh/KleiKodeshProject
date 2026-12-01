@@ -23,11 +23,15 @@ namespace KitveiHakodesh.Core.BookView
             var result = new BookLineWindowResult { Lines = library.GetLinesPaged(bookId, limit, fromLineIndex, versionId) };
             var lineIds = result.Lines.Select(l => l.Id).Where(id => id > 0).ToList();
             if (lineIds.Count == 0) return result;
-            if (withDecorations) result.Decorations = library.GetLineDecorationsForLines(lineIds, lineIds);
+            // The library's decorations (word-link anchors, inline notes) are read from the primary library
+            // only; lines of an additional library (ids above 2^40) get none yet.
+            var primaryLineIds = lineIds.Where(id => id < (1L << SeforimDbLibraryId.LargeIdShift)).Select(id => (int)id).ToList();
+            if (withDecorations && primaryLineIds.Count > 0)
+                result.Decorations = library.GetLineDecorationsForLines(primaryLineIds, primaryLineIds);
             if (annotations != null)
             {
                 var books = new List<long> { bookId };
-                var ids = lineIds.Select(id => (long)id).ToList();
+                var ids = lineIds;
                 (result.UserNotes, result.UserHighlights) = annotations.GetNotesAndHighlightsForLines(books, ids);
             }
             return result;

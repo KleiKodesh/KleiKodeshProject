@@ -673,6 +673,18 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string AttachCompanion = "ATTACH DATABASE $path AS companion";
         public const string IsCompanionAttached = "SELECT 1 FROM pragma_database_list WHERE name = 'companion'";
+
+        // ── Additional libraries (extra seforim-shaped files, attached as schema "lib{slot}") ──────
+
+        /// <summary>The path is bound; the alias is built from the integer slot, so it is never text a user typed.</summary>
+        public static string AttachLibrary(string alias) => $"ATTACH DATABASE $path AS {alias}";
+
+        /// <summary>1 when the schema is attached on the connection.</summary>
+        public const string IsSchemaAttached = "SELECT 1 FROM pragma_database_list WHERE name = @name";
+
+        /// <summary>One row per table of the schema that a library must have to be browsed: book and line.</summary>
+        public static string LibraryRequiredTables(string alias) =>
+            $"SELECT name FROM {alias}.sqlite_master WHERE type = 'table' AND name IN ('book', 'line')";
         public const string CompanionHasTable = "SELECT 1 FROM companion.sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
 
         // ── Stored tree order (companion.book_tree_order, built by SeforimDbBookTreeOrderTable.cs) ──
@@ -830,6 +842,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM category c
             WHERE {(isRoot ? TopLevelCategory : "c.parentId = @categoryId")}
             ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}c.id";
+
+        // ── The category graph across the primary and the additional libraries ─────────────────────
+        // Schema "main" is the primary library, "lib{slot}" an attached one. The alias comes from an
+        // integer slot (never user text), so it is safe to put in the SQL.
+
+        /// <summary>1 when the category table of the schema has an orderIndex column.</summary>
+        public static string CategoryHasOrderIndexIn(string alias) =>
+            $"SELECT 1 FROM pragma_table_info('category', '{alias}') WHERE name = 'orderIndex'";
+
+        /// <summary>Every category of the schema (id, parentId, title) in sibling order.</summary>
+        public static string GetAllCategoriesIn(string alias, bool hasOrderIndex) => $@"
+            SELECT id, parentId, title FROM {alias}.category
+            ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}id";
+
+        /// <summary>The number of books filed DIRECTLY in each category of the schema.</summary>
+        public static string GetDirectBookCountsIn(string alias) =>
+            $"SELECT categoryId, COUNT(*) FROM {alias}.book WHERE categoryId IS NOT NULL GROUP BY categoryId";
+
+        /// <summary>The ids of the books filed directly in a category of the schema, in book order.</summary>
+        public static string GetCategoryBookIdsIn(string alias) =>
+            $"SELECT id FROM {alias}.book WHERE categoryId = @categoryId ORDER BY orderIndex, id";
 
         /// <summary>Every top-level category (id, title).</summary>
         public const string GetTopLevelCategories = @"

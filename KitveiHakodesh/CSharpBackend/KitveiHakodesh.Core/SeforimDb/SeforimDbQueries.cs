@@ -137,6 +137,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <param name="fromLineIndex">first lineIndex to return (a range start, not a row offset).</param>
         public List<LineRow> GetLinesPaged(int bookId, int limit, int fromLineIndex, int versionId = 0)
         {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return GetLinesPagedOfAdditionalLibrary(bookId, limit, fromLineIndex, versionId);
             var list = new List<LineRow>();
             using var conn = Open();
             using var codec = CodecFor(conn);
@@ -155,7 +156,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 list.Add(new LineRow
                 {
-                    Id = r.GetInt32(0),
+                    Id = r.GetInt64(0),
                     LineIndex = r.IsDBNull(1) ? 0 : r.GetInt32(1),
                     Content = isVersionRead
                         ? ReadVersionLineContent(r, codec)
@@ -418,10 +419,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 list.Add(new TocEntryRow
                 {
-                    Id = r.GetInt32(0),
-                    ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
+                    Id = r.GetInt64(0),
+                    ParentId = r.IsDBNull(1) ? null : r.GetInt64(1),
                     Level = r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                    LineId = r.IsDBNull(3) ? null : r.GetInt32(3),
+                    LineId = r.IsDBNull(3) ? null : r.GetInt64(3),
                     HasChildren = r.IsDBNull(4) ? 0 : r.GetInt32(4),
                     Text = r.IsDBNull(5) ? "" : r.GetString(5),
                     LineIndex = r.IsDBNull(6) ? null : r.GetInt32(6),
@@ -1073,6 +1074,76 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
+        /// <summary>
+        /// ATTACHes every additional library the user configured (Settings > Advanced) to a connection
+        /// on the primary database, each as schema "lib{slot}". Returns the ones now attached, and
+        /// reports the ones left out with the reason, so the host can show it. A library whose file is
+        /// gone or damaged, or that lacks book/line, is skipped: the primary library never depends on it.
+        /// </summary>
+        internal List<SeforimDbAdditionalLibrary> AttachAdditionalLibraries(
+            SqliteConnection conn, List<(SeforimDbAdditionalLibrary Library, string Reason)>? skipped = null)
+        {
+            var attached = new List<SeforimDbAdditionalLibrary>();
+            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            {
+                string? reason = TryAttachLibrary(conn, library);
+                if (reason == null) attached.Add(library);
+                else skipped?.Add((library, reason));
+            }
+            return attached;
+        }
+
+        private static string? TryAttachLibrary(SqliteConnection conn, SeforimDbAdditionalLibrary library)
+        {
+            if (!File.Exists(library.Path)) return "the file is not on disk: " + library.Path;
+            try
+            {
+                if (!SchemaAttached(conn, library.Alias))
+                {
+                    using var attach = conn.CreateCommand();
+                    attach.CommandText = SeforimDbSqlStrings.AttachLibrary(library.Alias);
+                    attach.Parameters.AddWithValue("$path", library.Path);
+                    attach.ExecuteNonQuery();
+                }
+                using var probe = conn.CreateCommand();
+                probe.CommandText = SeforimDbSqlStrings.LibraryRequiredTables(library.Alias);
+                int found = 0;
+                using (var r = probe.ExecuteReader()) while (r.Read()) found++;
+                return found == 2 ? null : "the file has no book/line tables (not a seforim database)";
+            }
+            catch (SqliteException e)
+            {
+                return "SQLite could not open it: " + e.Message;
+            }
+        }
+
+        /// <summary>Null when the file opens as SQLite and has the book and line tables, else why not.</summary>
+        internal static string? ProbeLibraryFile(string path)
+        {
+            try
+            {
+                using var conn = SqliteConnectionFactory.OpenCorpusRead(path);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.LibraryRequiredTables("main");
+                int found = 0;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) found++;
+                return found == 2 ? null : "the file has no book/line tables (not a seforim database)";
+            }
+            catch (SqliteException e)
+            {
+                return "SQLite could not open it: " + e.Message;
+            }
+        }
+
+        private static bool SchemaAttached(SqliteConnection conn, string name)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.IsSchemaAttached;
+            cmd.Parameters.AddWithValue("@name", name);
+            return cmd.ExecuteScalar() != null;
+        }
+
         private static bool CompanionAttached(SqliteConnection conn)
         {
             using var cmd = conn.CreateCommand();
@@ -1354,6 +1425,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var list = new List<BookSummaryRow>();
             if (bookIds is null || bookIds.Count == 0) return list;
+            if (bookIds.Exists(id => id >= SeforimDbLibraryId.SmallIdBand)) return GetBookSummariesAcrossLibraries(bookIds);
             using var conn = Open();
             var byId = new Dictionary<int, BookSummaryRow>();
             foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
@@ -1413,6 +1485,58 @@ namespace KitveiHakodesh.Core.SeforimDb
                 while (r.Read()) bookIds.Add(r.GetInt32(0));
             }
             return (folders, bookIds);
+        }
+
+        /// <summary>Every category and each category's direct book count, once for the primary library
+        /// (slot 0) and once for each additional library that attached. Small tables (hundreds of rows).</summary>
+        internal List<SeforimDbCategorySource> ReadCategorySources()
+        {
+            var sources = new List<SeforimDbCategorySource>();
+            using var conn = Open();
+            var attached = AttachAdditionalLibraries(conn);
+            sources.Add(ReadCategorySource(conn, 0, "main"));
+            foreach (var library in attached) sources.Add(ReadCategorySource(conn, library.Slot, library.Alias));
+            return sources;
+        }
+
+        private static SeforimDbCategorySource ReadCategorySource(SqliteConnection conn, int slot, string alias)
+        {
+            var source = new SeforimDbCategorySource(slot);
+            bool hasOrderIndex;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.CategoryHasOrderIndexIn(alias);
+                hasOrderIndex = cmd.ExecuteScalar() != null;
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.GetAllCategoriesIn(alias, hasOrderIndex);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    source.Categories.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.GetDirectBookCountsIn(alias);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) source.DirectBookCounts[r.GetInt32(0)] = r.GetInt32(1);
+            }
+            return source;
+        }
+
+        /// <summary>The book ids (library-local) filed directly in one category of the primary library
+        /// (slot 0) or of an attached one, in book order.</summary>
+        internal List<int> ReadCategoryBookIdsIn(int slot, int localCategoryId)
+        {
+            var ids = new List<int>();
+            using var conn = Open();
+            string alias = slot == 0 ? "main" : "lib" + slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCategoryBookIdsIn(alias);
+            cmd.Parameters.AddWithValue("@categoryId", localCategoryId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
         }
 
         /// <summary>Raw rows of every top-level category (id, title).</summary>

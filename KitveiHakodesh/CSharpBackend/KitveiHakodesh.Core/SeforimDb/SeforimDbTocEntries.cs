@@ -16,6 +16,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public List<TocEntryRow> GetAllTocEntries(int bookId)
         {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return GetAllTocEntriesOfAdditionalLibrary(bookId);
             var main = ReadMainTocEntries(bookId);
             var seifimId = GetMergeableSeifimStructureId(bookId);
             if (seifimId == null) return main;
@@ -34,6 +35,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public List<AltTocStructureRow> GetAltTocStructures(int bookId)
         {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return new List<AltTocStructureRow>();   // an additional library has no alt TOCs yet
             var list = ReadAltTocStructures(bookId);
             // A Seifim structure merged into the main TOC (GetAllTocEntries) is not an alt TOC.
             if (list.Exists(s => s.Key == "Seifim") && GetMergeableSeifimStructureId(bookId) is int merged)
@@ -45,6 +47,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// entries (as GetAllAltTocEntries reads them), in one call.</summary>
         public List<AltTocStructureWithEntries> GetAltTocForBook(int bookId)
         {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return new List<AltTocStructureWithEntries>();
             var structures = GetAltTocStructures(bookId);
             var entries = ReadAltTocEntriesForStructures(structures.ConvertAll(s => s.Id));
             return structures.ConvertAll(s => new AltTocStructureWithEntries

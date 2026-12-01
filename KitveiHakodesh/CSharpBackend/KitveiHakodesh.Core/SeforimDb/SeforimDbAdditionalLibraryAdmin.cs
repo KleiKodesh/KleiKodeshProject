@@ -1,0 +1,80 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using KitveiHakodesh.Core.Settings;
+using MessagePack;
+
+namespace KitveiHakodesh.Core.SeforimDb
+{
+    /// <summary>One additional library as the settings page lists it.</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryRow
+    {
+        public int Slot { get; set; }
+        public string Label { get; set; } = "";
+        public string Path { get; set; } = "";
+        /// <summary>Empty when the library can be read; else why it is left out of the catalog.</summary>
+        public string Problem { get; set; } = "";
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibrariesResult
+    {
+        public List<AdditionalLibraryRow> Rows { get; set; } = new();
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AddAdditionalLibraryArgs
+    {
+        public string Path { get; set; } = "";
+        public string Label { get; set; } = "";
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibrarySlotArgs
+    {
+        public int Slot { get; set; }
+    }
+
+    /// <summary>
+    /// The settings page's three commands for the extra libraries: list, add, remove. THINKING only
+    /// (Core/CLAUDE.md 5a): the file check is one call into the queries file.
+    /// </summary>
+    public sealed partial class SeforimDbQueries
+    {
+        /// <summary>Every configured library with the reason it cannot be read, when it cannot.</summary>
+        public AdditionalLibrariesResult GetAdditionalLibraries()
+        {
+            var result = new AdditionalLibrariesResult();
+            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+                result.Rows.Add(new AdditionalLibraryRow
+                {
+                    Slot = library.Slot,
+                    Label = library.Label,
+                    Path = library.Path,
+                    Problem = File.Exists(library.Path) ? (ProbeLibraryFile(library.Path) ?? "") : "the file is not on disk",
+                });
+            return result;
+        }
+
+        /// <summary>Adds the file as a library. Throws, with the reason, when it is not a seforim database.</summary>
+        public AdditionalLibrariesResult AddAdditionalLibrary(string path, string label)
+        {
+            string full = Path.GetFullPath(path.Trim());
+            if (!File.Exists(full)) throw new FileNotFoundException("The library file does not exist.", full);
+            if (!string.IsNullOrEmpty(_databasePath) &&
+                string.Equals(Path.GetFullPath(_databasePath), full, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This is the main library already; choose a different file.");
+            string? problem = ProbeLibraryFile(full);
+            if (problem != null) throw new InvalidDataException(problem);
+            SeforimDbAdditionalLibraries.Add(full, label);
+            return GetAdditionalLibraries();
+        }
+
+        public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
+        {
+            SeforimDbAdditionalLibraries.Remove(slot);
+            return GetAdditionalLibraries();
+        }
+    }
+}

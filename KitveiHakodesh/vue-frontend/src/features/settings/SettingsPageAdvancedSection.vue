@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import SettingsExcludedFoldersDialog from './SettingsExcludedFoldersDialog.vue'
+import SettingsAdditionalLibrariesDialog from './SettingsAdditionalLibrariesDialog.vue'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import { useSettingsStore } from '@/stores/settingsStore'
 import {
@@ -98,6 +99,11 @@ async function resetDbPath() {
 // One Vue dialog in both runtimes; the service persists the list to excluded_folders.json
 // beside its file-search index and applies it at search time.
 
+// ── More book libraries ───────────────────────────────────────────────────────
+// Extra book databases listed beside the main one; the service keeps the list.
+
+const isLibrariesDialogOpen = ref(false)
+
 const isExcludedFoldersDialogOpen = ref(false)
 
 function openExcludedFolders() {
@@ -149,6 +155,18 @@ function openExcludedFolders() {
         @commit="commitDbPath"
       />
     </SettingRow>
+
+    <SettingRow
+      :label="$t('settings.advanced.libraries')"
+      :hint="$t('settings.advanced.librariesHint')"
+    >
+      <button class="settings-btn" @click="isLibrariesDialogOpen = true">{{ $t('settings.advanced.manageLibraries') }}</button>
+    </SettingRow>
+
+    <SettingsAdditionalLibrariesDialog
+      v-if="isLibrariesDialogOpen"
+      @close="isLibrariesDialogOpen = false"
+    />
 
     <SettingRow
       :label="$t('settings.advanced.excluded')"
