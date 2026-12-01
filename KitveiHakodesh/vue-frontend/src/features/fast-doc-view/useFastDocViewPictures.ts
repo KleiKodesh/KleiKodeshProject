@@ -25,7 +25,7 @@ function withBookPictureIds(html: string): string {
   return html.includes('<img src="') ? html.replace(BOOK_PICTURE_PATTERN, (_all, source: string) => {
     let plain = decodeAttribute(source)
     try { plain = decodeURIComponent(plain) } catch { /* a name with a bare % stays as written */ }
-    return `<img ${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="${encodeAttribute('te:' + plain)}"`
+    return `<img class="word-picture" ${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="${encodeAttribute('te:' + plain)}"`
   }) : html
 }
 
