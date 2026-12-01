@@ -1,0 +1,94 @@
+name: Library catalog check
+
+# The catalog (folder tree + catalog title/TOC search) over extra book libraries: reads the tree and builds
+# the real catalog index over the main seforim.db alone (main) and over main + the community library
+# (combined) with the checked-out Core, then prints TREE / SEARCH / ORDER / TIMING / RESULT lines.
+# The compare job checks that the main books' tree and result order are the same in both runs.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [catalog-check]
+    paths:
+      - .github/workflows/library-catalog-check.yml
+      - .github/parity/LibraryCatalogCheck/**
+
+permissions:
+  contents: read
+
+env:
+  LIBRARY_REPO: YairDaniel11/Otzarya-Unofficial-Books
+  LIBRARY_TAG: db-v53
+  LIBRARY_ASSET: otzarya-unofficial-books-53.db.zst
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [main, combined]
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build Core
+        run: dotnet build -c Release KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/KitveiHakodesh.Core.csproj -v q
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Cache the community library
+        id: library-cache
+        uses: actions/cache@v4
+        with:
+          path: C:/libcache/${{ env.LIBRARY_ASSET }}
+          key: community-library-${{ env.LIBRARY_TAG }}
+      - name: Download the community library (once; cached by tag)
+        if: steps.library-cache.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/libcache
+          gh release download "$LIBRARY_TAG" -R "$LIBRARY_REPO" -p "$LIBRARY_ASSET" -D /c/libcache
+          ls -l /c/libcache
+      - name: Unpack the community library
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/library
+          zstd -d -q --long=31 "/c/libcache/$LIBRARY_ASSET" -o /c/library/community.db
+          ls -l /c/library/community.db
+      - name: Read the tree, build the catalog index and run the checks
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/LibraryCatalogCheck -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          ws=$(cygpath -m "$GITHUB_WORKSPACE")
+          mkdir -p out
+          rig/LibraryCatalogCheck.exe 'C:/dlwork/seforim.db' "$ws/tmp-catalog-index" 'C:/library/community.db' '${{ matrix.mode }}' out | tee out/check.txt
+          echo; echo "RESULTS"; grep -E '^(TREE|SEARCH|ORDER|TIMING|RESULT)' out/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: library-catalog-${{ matrix.mode }}
+          path: out
+
+  compare:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: library-catalog-*, merge-multiple: false }
+      - name: Main books must keep their tree and their result order
+        run: |
+          ls -lR library-catalog-*
+          python3 .github/parity/LibraryCatalogCheck/compare.py library-catalog-main library-catalog-combined
