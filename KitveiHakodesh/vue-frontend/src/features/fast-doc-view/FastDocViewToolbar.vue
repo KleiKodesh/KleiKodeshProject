@@ -21,7 +21,17 @@ import {
   IconCheckmark20Regular,
   IconReadAloud20Regular,
   IconReadAloud20Filled,
+  IconAutoFitWidth20Regular,
+  IconScaleFit20Regular,
+  IconRatioOneToOne20Regular,
+  IconPageFit20Regular,
+  IconTextColumnOne20Regular,
+  IconWeatherSunny20Regular,
+  IconWeatherMoon20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import PdfIconDropdown, { type IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
+import { choiceItems } from '@/composables/useToolbarMoreMenu'
+import type { PagedFit } from '@fast-doc-view-paged'
 import IconFastDocViewPages from './IconFastDocViewPages.vue'
 import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
@@ -68,6 +78,9 @@ const props = defineProps<{
   /** The Pages view's page at the top and its page count (the page box). */
   pageNumber?: number
   pageCount?: number
+  /** The Pages view's zoom fit (null = the reader's own zoom) and paper. */
+  pagesFit?: PagedFit | null
+  pagesPaper?: 'theme' | 'white'
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
 }>()
@@ -80,6 +93,8 @@ const emit = defineEmits<{
   togglePagesView: []
   /** A typed page number (the Pages view). */
   goToPage: [page: number]
+  setPagesFit: [fit: PagedFit]
+  setPagesPaper: [paper: 'theme' | 'white']
   toggleNotesSync: []
   zoomIn: []
   zoomOut: []
@@ -98,6 +113,17 @@ const emit = defineEmits<{
   navigateToNextSection: []
 }>()
 
+const fitOptions = computed<IconDropdownOption<PagedFit>[]>(() => [
+  { value: 'width', label: t('pdfReader.fitWidth'), icon: IconAutoFitWidth20Regular },
+  { value: 'auto', label: t('pdfReader.fitAuto'), icon: IconScaleFit20Regular },
+  { value: 'actual', label: t('pdfReader.fitActual'), icon: IconRatioOneToOne20Regular },
+  { value: 'page', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
+  { value: 'text', label: t('fastDocView.fitText'), icon: IconTextColumnOne20Regular },
+])
+const paperOptions = computed<IconDropdownOption<'theme' | 'white'>[]>(() => [
+  { value: 'theme', label: t('fastDocView.paperTheme'), icon: IconWeatherMoon20Regular },
+  { value: 'white', label: t('fastDocView.paperWhite'), icon: IconWeatherSunny20Regular },
+])
 const atFirstPage = computed(() => (props.pageNumber ?? 1) <= 1)
 const atLastPage = computed(() => (props.pageNumber ?? 1) >= (props.pageCount ?? 1))
 
@@ -136,7 +162,7 @@ const { t } = useI18n()
 // RTL: navigation at the start (right); search, display and the notes pane in the centre;
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
-  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box'
+  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, the notes pane, how the text looks.
@@ -156,19 +182,22 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   { key: 'pages-view', group: 'open', zone: 'end' },
+  // the Pages view's layout dropdowns (as the PDF toolbar's fit menu)
+  { key: 'pages-fit', group: 'open', zone: 'end' },
+  { key: 'pages-paper', group: 'open', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-view', 'notes-sync', 'clean-text',
+  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc',
 ]
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'page-box') return props.pagesView
+  if (key === 'page-box' || key === 'pages-fit' || key === 'pages-paper') return props.pagesView
   if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
@@ -266,6 +295,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-view':
         items.push({ type: 'checkbox', icon: props.pagesView ? IconFastDocViewPages : IconFastDocViewContinuous, label: firstLine(t('fastDocView.pagesView')), title: t('fastDocView.pagesView'), checked: props.pagesView, onChange: () => { emit('togglePagesView'); hide() } })
+        break
+      case 'pages-fit':
+        items.push({ type: 'submenu', icon: (fitOptions.value.find(o => o.value === props.pagesFit) ?? fitOptions.value[0])?.icon, label: t('pdfReader.menuFit'), items: choiceItems(fitOptions.value, props.pagesFit ?? null, fit => emit('setPagesFit', fit), hide) })
+        break
+      case 'pages-paper':
+        items.push({ type: 'submenu', icon: (paperOptions.value.find(o => o.value === (props.pagesPaper ?? 'theme')) ?? paperOptions.value[0])?.icon, label: t('fastDocView.paper'), items: choiceItems(paperOptions.value, props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper), hide) })
         break
       case 'ignore-margins':
         items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
@@ -472,6 +507,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconFastDocViewPages v-if="pagesView" />
         <IconFastDocViewContinuous v-else />
       </button>
+      <!-- the Pages view's zoom fit and paper (menus as the PDF toolbar's fit menu) -->
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+      </span>
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :options="paperOptions" :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+      </span>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
       <ConversionActionButton
@@ -557,6 +599,10 @@ button:disabled {
 }
 .collapsible.collapsed {
   pointer-events: none;
+}
+.fdv-dropdown-host { display: flex; }
+.collapsible.fdv-dropdown-host:not(.collapsed) {
+  overflow: visible;
 }
 .collapsible.dropdown-host:not(.collapsed) {
   overflow: visible;

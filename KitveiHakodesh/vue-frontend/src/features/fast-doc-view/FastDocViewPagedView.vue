@@ -4,7 +4,7 @@
 // the viewport are measured and drawn; blocks come a window at a time. Footnotes sit at each page's foot, endnotes after
 // the text, headers and footers on every page.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor } from '@fast-doc-view-paged'
+import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor, type PagedFit } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -29,6 +29,10 @@ const props = defineProps<{
   initialBlock: number
   /** The exact reading position saved with it (used when its block is `initialBlock`). */
   initialAnchor?: ReadingAnchor | null
+  /** The zoom follows the window (fit width / page / text / actual / auto); null = the reader's own zoom. */
+  fit?: PagedFit | null
+  /** The paper: the theme's colours, or white with black text. */
+  paper?: 'theme' | 'white'
   /** The in-document search to mark in the text (null = none): the typed text, and the words a query language matched. */
   highlight?: { query: string; words: readonly string[] | null } | null
   /** The match the search bar is on (null = none): its block and which of that block's matches. */
@@ -44,6 +48,8 @@ const emit = defineEmits<{
   topBlock: [block: number]
   /** The exact reading position (page start + px below it), saved with the tab. */
   position: [anchor: ReadingAnchor]
+  /** The view changed the zoom itself (a fit): the page's zoom percent. */
+  zoomChange: [percent: number]
   /** The page at the top and the page count (the toolbar's page box). */
   pageInfo: [info: { page: number; total: number }]
 }>()
@@ -238,6 +244,8 @@ onMounted(async () => {
       && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
     view = new PagedView(host.value, withEndnotes(source, endnotes), {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate,
+      fit: props.fit ?? null,
+      onZoomChange: zoom => emit('zoomChange', zoom * ZOOM_CONFIG.DEFAULT),
       snapshot: startSnapshot,
       layoutWholeDocument: true,
       onPageFilled: (page) => { markCurrentMatch(page); paintReadAloudWord() },
@@ -300,7 +308,9 @@ watch(() => props.currentMatch, async match => {
   scrollToCurrent = false                       // not found on a shown page: a later page fill must not pull the reader there
 })
 
-watch(() => props.zoom, zoom => view?.setZoom(zoom / ZOOM_CONFIG.DEFAULT))
+// the zoom the view set itself (a fit) comes back through the page: not applied again (it would undo the text column's centring)
+watch(() => props.zoom, zoom => { if (view && Math.abs(view.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
+watch(() => props.fit, fit => view?.setFit(fit ?? null))
 
 onBeforeUnmount(() => {
   disposed = true
@@ -396,7 +406,7 @@ defineExpose({
   <div class="fast-doc-view-pages-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('fastDocView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="fast-doc-view-pages" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
+    <div ref="host" class="fast-doc-view-pages" :class="{ 'paper-white': paper === 'white' }" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
   </div>
 </template>
 
@@ -421,6 +431,11 @@ defineExpose({
   --paged-page-color: var(--text-primary);
 }
 .fast-doc-view-pages:focus { outline: none; }
+/* white paper whatever the theme: dark text on it */
+.fast-doc-view-pages.paper-white {
+  --paged-page-background: #fff;
+  --paged-page-color: #000;
+}
 /* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
 .fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }
 .fast-doc-view-pages :deep(mark.search-match),
