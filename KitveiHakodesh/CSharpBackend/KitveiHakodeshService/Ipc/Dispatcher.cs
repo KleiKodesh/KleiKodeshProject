@@ -690,8 +690,6 @@ public sealed class Dispatcher(
                     }));
                 }
 
-                case "locateDocuments":
-                {
                 // ── Full-text index folder (settings page) ─────────────────────
                 // The choice lives in the registry (Core SeforimDbFtsIndexFolder) so the
                 // uninstaller can delete a folder on another drive. A change restarts the
@@ -721,6 +719,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(DescribeFtsIndexFolder(restarting: true)));
                 }
 
+                case "locateDocuments":
+                {
                     var args = MsgPack.De<LocateDocumentsArgs>(req.Args);
                     // Max > 0: that many; 0 (not given): 200; below 0: every match (the file-search page lists them all, windowed).
                     int max = args.Max > 0 ? args.Max : args.Max < 0 ? int.MaxValue : 200;
