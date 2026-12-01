@@ -13,4 +13,7 @@ public static class ToratEmetLinkTargets
     /// <summary>The file of the book named <paramref name="bookName"/> in the install of <paramref name="fromFile"/>; null when there is none.</summary>
     public static string? Find(string fromFile, string bookName) =>
         ToratEmetNames.BookPathByTitle(fromFile, bookName) is { } path && File.Exists(path) ? path : null;
+
+    /// <summary>The book with this UniqueId ("#torat-emet-id:&lt;UniqueId&gt;/&lt;anchor&gt;" links) in the install of <paramref name="fromFile"/>; null when there is none.</summary>
+    public static string? FindById(string fromFile, int uniqueId) => ToratEmetInstallResources.BookPathByUniqueId(fromFile, uniqueId);
 }

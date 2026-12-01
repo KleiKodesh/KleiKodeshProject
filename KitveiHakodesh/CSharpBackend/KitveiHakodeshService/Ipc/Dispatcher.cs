@@ -228,7 +228,7 @@ public sealed class Dispatcher(
                 case "toratEmetLinkTarget":
                 {
                     var a = MsgPack.De<ToratEmetLinkTargetArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = a.UniqueId > 0 ? ToratEmetLinkTargets.FindById(a.FromPath, a.UniqueId) : ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
                 }
                 case "fastDocViewPicture":
                 {
@@ -1170,6 +1170,27 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(added));
                 }
 
+                // The user pressed "check for update" on an extra library: its own signed manifest is fetched and
+                // verified (nothing is downloaded or changed).
+                case "checkAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await seforim.Queries.CheckAdditionalLibraryUpdateAsync(a.Slot)));
+                }
+
+                // Installs the newer version (background, resumable); the page polls the status while it runs.
+                case "startAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.StartAdditionalLibraryUpdate(a.Slot)));
+                }
+
+                case "additionalLibraryUpdateStatus":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraryUpdateStatus(a.Slot)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
@@ -1385,8 +1406,23 @@ public sealed class Dispatcher(
                 case "userSpaceFolderTextSearchStart":
                 {
                     var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
-                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, a.SkipFiles, a.OnlyFiles, a.SkipAfterPath);
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
+                }
+                // A stored search is brought up to date by reading only the files that changed since (Core UserSpaceFolderChangeScan):
+                // the marker is taken before the search starts, the scan afterwards reports what changed under the folders since it.
+                case "userSpaceFolderChangeMarker":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var marker = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Capture(a.Folders ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(marker));
+                }
+                case "userSpaceFolderChangeScan":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var changes = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Scan(
+                        a.Folders ?? new(), a.Skipped ?? new(), a.Marker ?? new(), a.KnownPaths ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(changes));
                 }
                 case "userSpaceFolderTextSearchPoll":
                 {

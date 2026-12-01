@@ -79,7 +79,7 @@ namespace KleiKodesh.ProgramInPane
                     if (f.Length == 4) list.Add(new Recent { IsApp = f[0] == "app", Target = f[1], Title = f[2], Icon = f[3] });
                 }
             }
-            catch (Exception ex) { ProgramHost.Log("recent read: " + ex.Message); }
+            catch (Exception ex) { ProgramHost.Log("recent read: " + ex); }
             return list;
         }
 
@@ -98,7 +98,7 @@ namespace KleiKodesh.ProgramInPane
                 SettingsManager.Save("ProgramInPane", "Recent", string.Join(RowSep.ToString(),
                     list.ConvertAll(x => (x.IsApp ? "app" : "exe") + Sep + x.Target + Sep + x.Title + Sep + (x.Icon ?? ""))));
             }
-            catch (Exception ex) { ProgramHost.Log("recent save: " + ex.Message); }
+            catch (Exception ex) { ProgramHost.Log("recent save: " + ex); }
         }
 
         /// <summary>The recent item's icon (from the icon cache beside the add-in), or null.</summary>
@@ -145,9 +145,17 @@ namespace KleiKodesh.ProgramInPane
                 MessageBox.Show(why, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 OfficePaneChrome.SidePanes.RemoveView(opened.Host);
             };
+            opened.Host.AlreadyOpen += holder =>
+            {
+                // A single-instance program: its one window stays in the pane it is in - that pane comes forward.
+                MessageBox.Show(AddinUiLanguage.T("התוכנה כבר פתוחה בחלונית אחרת.", "This program is already open in another pane."), title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                OfficePaneChrome.SidePanes.RemoveView(opened.Host);
+                var other = Programs.Find(p => p.Host == holder);
+                if (other != null) Reveal(other);
+            };
             if (TaskPaneManager.Show(opened.Id, () => opened.Host, title) == null) { opened.Host.Dispose(); return; }
             try { start(opened.Host); }
-            catch { OfficePaneChrome.SidePanes.RemoveView(opened.Host); throw; }
+            catch (Exception ex) { ProgramHost.Log("start failed: " + ex); OfficePaneChrome.SidePanes.RemoveView(opened.Host); throw; }
         }
 
     }

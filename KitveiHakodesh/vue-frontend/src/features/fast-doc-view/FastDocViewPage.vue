@@ -307,7 +307,7 @@ async function onSearchStep(direction: 'forward' | 'backward') {
 // An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
 const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
   void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
-})
+}, () => /toratemet/i.test(filePath ?? ''))   // a Torat Emet book's own pictures (relative to its install's Pics folder)
 function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
@@ -890,7 +890,7 @@ function onLinkClick(event: MouseEvent): boolean {
     hostSearchStore.openSearchLink(searchQuery)
     return true
   }
-  if (href.startsWith(TORAT_EMET_LINK)) {
+  if (href.startsWith(TORAT_EMET_LINK) || href.startsWith(TORAT_EMET_ID_LINK)) {
     event.preventDefault()
     void openToratEmetLink(href)
     return true
@@ -905,8 +905,11 @@ function onLinkClick(event: MouseEvent): boolean {
 // A Torat Emet cross-book reference ("{דברים ו-ז}"; FastDocView writes "#torat-emet:<book>/<anchor>"): the book of that title in
 // this book's library opens in a new tab at the verse (its anchor is reached once the file is open, by the bookmark lookup).
 const TORAT_EMET_LINK = '#torat-emet:'
+// The marker form: "#torat-emet-id:<UniqueId>/<anchor>" - the book is found by its UniqueId in the install's BooksConfig.txt.
+const TORAT_EMET_ID_LINK = '#torat-emet-id:'
 async function openToratEmetLink(href: string) {
-  const rest = href.slice(TORAT_EMET_LINK.length)
+  const byId = href.startsWith(TORAT_EMET_ID_LINK)
+  const rest = href.slice((byId ? TORAT_EMET_ID_LINK : TORAT_EMET_LINK).length)
   const slash = rest.indexOf('/')
   if (slash <= 0 || !filePath) return
   let bookName: string
@@ -918,12 +921,15 @@ async function openToratEmetLink(href: string) {
     showToast(t('fastDocView.bookNotInLibrary'))
     return
   }
-  const target = await fastDocViewApi.toratEmetLinkTarget(filePath, bookName).catch(logged('FastDocViewPage: fastDocViewApi.toratEmetLinkTarget', null))
+  const uniqueId = byId ? Number.parseInt(bookName, 10) : undefined
+  if (byId && !/^\d+$/.test(bookName)) return
+  const target = await fastDocViewApi.toratEmetLinkTarget(filePath, byId ? '' : bookName, uniqueId).catch(logged('FastDocViewPage: fastDocViewApi.toratEmetLinkTarget', null))
   if (!target) {
     showToast(t('fastDocView.bookNotInLibrary'))
     return
   }
   const name = target.substring(Math.max(target.lastIndexOf('\\'), target.lastIndexOf('/')) + 1)
+  if (byId) bookName = name.replace(/\.[^.]+$/, '')   // an id link names no title: the file's name
   const route = '/fast-doc-view' as const
   const targetTabId = paneNavigation.openTab({ route, title: bookName }).id
   // the new page reads its file's view state when it mounts: the anchor to reach once the file is open

@@ -685,6 +685,9 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public static string DetachLibrary(string alias) => $"DETACH DATABASE {alias}";
 
+        /// <summary>Every key/value of a library file's own schema_meta (update source, version, id).</summary>
+        public const string ReadSchemaMetaAll = "SELECT key, value FROM schema_meta";
+
         /// <summary>1 when the schema is attached on the connection.</summary>
         public const string IsSchemaAttached = "SELECT 1 FROM pragma_database_list WHERE name = @name";
 

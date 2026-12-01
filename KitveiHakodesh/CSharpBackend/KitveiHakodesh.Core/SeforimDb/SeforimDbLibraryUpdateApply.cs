@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using KitveiHakodesh.Core.Settings;
+using KitveiHakodesh.Core.SeforimLibraryDownload;
+using MessagePack;
+
+namespace KitveiHakodesh.Core.SeforimDb
+{
+    /// <summary>Where an extra library's update stands (polled by the settings page while it runs).</summary>
+    [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryUpdateStatus
+    {
+        public int Slot { get; set; }
+        /// <summary>"idle", "downloading", "unpacking", "verifying", "replacing" or "done".</summary>
+        public string Phase { get; set; } = "idle";
+        /// <summary>Bytes done and in total of the current phase (0 when not measured).</summary>
+        public long Done { get; set; }
+        public long Total { get; set; }
+        /// <summary>The version now installed once the phase is "done".</summary>
+        public int Version { get; set; }
+        /// <summary>Empty unless the update stopped; the full reason.</summary>
+        public string Error { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Installs a newer version of an extra library from its signed manifest (see
+    /// <see cref="SeforimDbLibraryUpdateCheck"/>): downloads the full archive (resumable, each part's
+    /// sha256 checked), unpacks it NEXT TO the library file (same folder, so the final swap is one
+    /// rename), verifies size and sha256 of the whole file and that it opens as a book database of the
+    /// expected library and version, and only then replaces the old file. Any failure leaves the old
+    /// file untouched and the staged file removed; downloaded parts are kept for a retry unless the
+    /// failure shows they are damaged. Runs only when the user asks; one run per library.
+    ///
+    /// The staging files sit beside the library file because that file is the user's own, at a path
+    /// they chose; the app's own data folders are not involved.
+    /// </summary>
+    internal static class SeforimDbLibraryUpdateApply
+    {
+        private static readonly ConcurrentDictionary<int, AdditionalLibraryUpdateStatus> Statuses = new();
+        private static readonly ConcurrentDictionary<int, int> Running = new();
+
+        // No overall timeout: a library is ~1 GB. The downloader has its own stall timeout.
+        private static readonly HttpClient DownloadClient = SeforimDbLibraryUpdateCheck.CreateTrustedClient(Timeout.InfiniteTimeSpan);
+
+        /// <summary>Headroom beyond the files themselves (the swap, SQLite journals, other writers).</summary>
+        private const long SpaceMarginBytes = 256L * 1024 * 1024;
+
+        public static AdditionalLibraryUpdateStatus StatusOf(int slot) =>
+            Statuses.TryGetValue(slot, out var status) ? status : new AdditionalLibraryUpdateStatus { Slot = slot };
+
+        /// <summary>Starts the update in the background; false when one is already running for this library.</summary>
+        public static bool Start(SeforimDbAdditionalLibrary library)
+        {
+            if (!Running.TryAdd(library.Slot, 0)) return false;
+            Statuses[library.Slot] = new AdditionalLibraryUpdateStatus { Slot = library.Slot, Phase = "downloading" };
+            _ = Task.Run(async () =>
+            {
+                try { await RunAsync(library, CancellationToken.None); }
+                catch (Exception e)
+                {
+                    // The full reason goes to the settings page, which logs it to its console.
+                    Statuses[library.Slot] = new AdditionalLibraryUpdateStatus { Slot = library.Slot, Phase = "idle", Error = e.ToString() };
+                }
+                finally { Running.TryRemove(library.Slot, out _); }
+            });
+            return true;
+        }
+
+        private static void Report(int slot, string phase, long done, long total, int version = 0) =>
+            Statuses[slot] = new AdditionalLibraryUpdateStatus { Slot = slot, Phase = phase, Done = done, Total = total, Version = version };
+
+        private static async Task RunAsync(SeforimDbAdditionalLibrary library, CancellationToken ct)
+        {
+            var (check, manifest) = await SeforimDbLibraryUpdateCheck.CheckWithManifestAsync(library, ct);
+            if (check.Error.Length > 0) throw new InvalidOperationException(check.Error);
+            if (manifest == null || !check.UpdateAvailable) throw new InvalidOperationException("There is no newer version to install.");
+            var full = manifest.Full;
+            if (full?.Parts == null || full.Parts.Count == 0 || !string.Equals(full.Compression, "zstd", StringComparison.Ordinal))
+                throw new InvalidDataException("The manifest has no full zstd archive to install.");
+
+            string target = library.Path;
+            string staged = target + ".update";
+            var partFiles = new List<string>();
+            var resumeFiles = new List<string>();
+            bool finished = false, discardParts = false;
+            try
+            {
+                RemoveStalePartsBeyond(target, full.Parts.Count);
+                RequireFreeSpace(target, full.TotalPartBytes(), full.Size);
+
+                // 1. Download every part, resumable; each part's sha256 is checked while it is unpacked.
+                long totalBytes = full.TotalPartBytes(), doneBefore = 0;
+                var downloader = new SeforimLibraryResumableFileDownload(DownloadClient);
+                var parts = new List<SeforimLibraryArchivePart>();
+                for (int i = 0; i < full.Parts.Count; i++)
+                {
+                    var part = full.Parts[i];
+                    SeforimDbLibraryUpdateCheck.RequireTrustedUrl(part.Url);
+                    string partPath = target + ".update-part" + i;
+                    string resumePath = partPath + ".resume";
+                    partFiles.Add(partPath);
+                    resumeFiles.Add(resumePath);
+                    long before = doneBefore;
+                    var asset = new SeforimLibraryReleaseAsset("part" + i, part.Size, part.Url, part.Sha256);
+                    await downloader.DownloadAsync(manifest.DbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), asset,
+                        partPath, resumePath, (done, _) => Report(library.Slot, "downloading", before + done, totalBytes), ct);
+                    doneBefore += part.Size;
+                    parts.Add(new SeforimLibraryArchivePart(partPath, part.Sha256));
+                }
+
+                // 2. Unpack beside the library file. A part of the right size but wrong bytes (the downloader
+                //    does not hash it) fails here; it is then discarded so a retry downloads it again.
+                Report(library.Slot, "unpacking", 0, totalBytes);
+                try
+                {
+                    await SeforimLibraryArchiveExtractor.ExtractAsync(parts, staged,
+                        (done, total) => Report(library.Slot, "unpacking", done, total), ct);
+                }
+                catch (Exception e) when (e is InvalidDataException or SeforimLibraryArchiveException)
+                {
+                    discardParts = true;
+                    throw;
+                }
+
+                // 3. The whole file must be exactly what the signed manifest says, and be that library.
+                Report(library.Slot, "verifying", 0, full.Size);
+                try
+                {
+                    if (new FileInfo(staged).Length != full.Size)
+                        throw new InvalidDataException("The unpacked library has the wrong size.");
+                    if (!string.Equals(await Sha256OfAsync(staged, ct), full.Sha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("The unpacked library does not match the manifest's sha256.");
+                }
+                catch (InvalidDataException)
+                {
+                    discardParts = true;
+                    throw;
+                }
+                string? problem = SeforimDbQueries.ProbeLibraryFile(staged);
+                if (problem != null) throw new InvalidDataException("The new library file is not usable: " + problem);
+                var meta = SeforimDbQueries.ReadSchemaMetaOfFile(staged);
+                if (!meta.TryGetValue("library_id", out string? id) || id != manifest.LibraryId ||
+                    !meta.TryGetValue("db_version", out string? version) || version != manifest.DbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("The new library file is not the library and version the manifest names.");
+
+                // 4. Swap. The user may have removed the library meanwhile: then nothing is replaced.
+                Report(library.Slot, "replacing", 0, 0);
+                if (!SeforimDbAdditionalLibraries.GetAll().Any(l => l.Slot == library.Slot &&
+                        string.Equals(l.Path, target, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
+                SwapIntoPlace(staged, target);
+                finished = true;
+                Report(library.Slot, "done", 0, 0, manifest.DbVersion);
+            }
+            finally
+            {
+                // The staged file never stays: pooled connections that opened it are closed first so it can go.
+                SeforimDbQueries.ReleaseAllConnections();
+                TryDelete(staged);
+                if (finished || discardParts)
+                {
+                    foreach (string path in partFiles) TryDelete(path);
+                    foreach (string path in resumeFiles) TryDelete(path);
+                }
+            }
+        }
+
+        /// <summary>Replaces the library file with the staged one. Pooled connections hold the old file open,
+        /// so they are closed first; a few attempts cover a request that opens the library in between.</summary>
+        private static void SwapIntoPlace(string staged, string target)
+        {
+            const int Attempts = 4;
+            for (int attempt = 1; ; attempt++)
+            {
+                SeforimDbQueries.ReleaseAllConnections();
+                // A leftover journal of the OLD file must not be replayed into the new one.
+                foreach (string sidecar in new[] { target + "-wal", target + "-shm", target + "-journal" }) TryDelete(sidecar);
+                try
+                {
+                    File.Replace(staged, target, null, ignoreMetadataErrors: true);
+                    return;
+                }
+                catch (FileNotFoundException e)
+                {
+                    throw new IOException("The library file is gone; the update was not installed. " + e.Message, e);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt >= Attempts)
+                        throw new IOException("The library file could not be replaced (another program, or this one, still has it open, or it is read-only): " + e.Message, e);
+                    Thread.Sleep(1000);
+                }
+            }
+        }
+
+        /// <summary>A manifest with fewer parts than an earlier run left must not leave the extra part files behind.</summary>
+        private static void RemoveStalePartsBeyond(string target, int partCount)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+            string prefix = Path.GetFileName(target) + ".update-part";
+            foreach (string file in Directory.EnumerateFiles(folder, prefix + "*"))
+            {
+                string rest = Path.GetFileName(file).Substring(prefix.Length);
+                string digits = new string(rest.TakeWhile(char.IsDigit).ToArray());
+                if (digits.Length > 0 && int.TryParse(digits, out int index) && index >= partCount) TryDelete(file);
+            }
+        }
+
+        /// <summary>Peak need: the parts still to download, plus the unpacked file, plus headroom.</summary>
+        private static void RequireFreeSpace(string target, long partBytes, long unpackedBytes)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+            long alreadyDownloaded = Directory.EnumerateFiles(folder, Path.GetFileName(target) + ".update-part*")
+                .Where(f => !f.EndsWith(".resume", StringComparison.Ordinal)).Sum(f => new FileInfo(f).Length);
+            long needed = Math.Max(0, partBytes - alreadyDownloaded) + unpackedBytes + SpaceMarginBytes;
+            long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(target))!).AvailableFreeSpace;
+            if (free < needed)
+                throw new IOException("Not enough free disk space for the update: " + (needed / 1048576) + " MB needed in the library's folder, " +
+                    (free / 1048576) + " MB free.");
+        }
+
+        private static async Task<string> Sha256OfAsync(string path, CancellationToken ct)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            var buffer = new byte[1 << 20];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0) hash.AppendData(buffer, 0, read);
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+
+        /// <summary>Removing a staging file is cleanup of our own temporary file; a failure to do so is not worth failing the update.</summary>
+        private static void TryDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (IOException) { /* still open or in use: the next run overwrites it (FileMode.Create) */ }
+            catch (UnauthorizedAccessException) { /* same */ }
+        }
+    }
+}

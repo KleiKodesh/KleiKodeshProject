@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using KitveiHakodesh.Core.Settings;
 using MessagePack;
 
@@ -70,6 +71,29 @@ namespace KitveiHakodesh.Core.SeforimDb
             SeforimDbAdditionalLibraries.Add(full, label);
             return GetAdditionalLibraries();
         }
+
+        /// <summary>Asks the library's own update source whether a newer version exists (the user pressed
+        /// "check"; nothing is downloaded or changed).</summary>
+        public async System.Threading.Tasks.Task<AdditionalLibraryUpdateResult> CheckAdditionalLibraryUpdateAsync(
+            int slot, System.Threading.CancellationToken ct = default)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+                ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
+            return await SeforimDbLibraryUpdateCheck.CheckAsync(library, ct);
+        }
+
+        /// <summary>Starts installing the newer version of the library in the background (the user pressed
+        /// "update"); progress is read with <see cref="GetAdditionalLibraryUpdateStatus"/>.</summary>
+        public AdditionalLibraryUpdateStatus StartAdditionalLibraryUpdate(int slot)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+                ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
+            SeforimDbLibraryUpdateApply.Start(library);
+            return SeforimDbLibraryUpdateApply.StatusOf(slot);
+        }
+
+        public AdditionalLibraryUpdateStatus GetAdditionalLibraryUpdateStatus(int slot) =>
+            SeforimDbLibraryUpdateApply.StatusOf(slot);
 
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
         {

@@ -254,11 +254,11 @@ namespace KleiKodesh.ProgramInPane
                     using (var cached = Image.FromStream(stream))
                         return new Bitmap(cached);                         // no lock on the file
             }
-            catch (Exception ex) { ProgramHost.Log("cached icon of " + parsingName + ": " + ex.Message); }
+            catch (Exception ex) { ProgramHost.Log("cached icon of " + parsingName + ": " + ex); }
             var icon = ShellIconOf(parsingName);
             if (icon != null && file != null)
                 try { System.IO.Directory.CreateDirectory(IconCache); icon.Save(file, System.Drawing.Imaging.ImageFormat.Png); }
-                catch (Exception ex) { ProgramHost.Log("cache icon of " + parsingName + ": " + ex.Message); }
+                catch (Exception ex) { ProgramHost.Log("cache icon of " + parsingName + ": " + ex); }
             return icon;
         }
 
@@ -276,7 +276,7 @@ namespace KleiKodesh.ProgramInPane
                 }
                 finally { Marshal.ReleaseComObject(factory); }
             }
-            catch (Exception ex) { ProgramHost.Log("icon of " + parsingName + ": " + ex.Message); return null; }
+            catch (Exception ex) { ProgramHost.Log("icon of " + parsingName + ": " + ex); return null; }
         }
 
         /// <summary>A 32-bit shell bitmap with its transparency kept (Image.FromHbitmap drops it).</summary>

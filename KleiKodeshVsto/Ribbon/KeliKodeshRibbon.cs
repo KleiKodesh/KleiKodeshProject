@@ -133,22 +133,33 @@ namespace KleiKodesh.Ribbon
             xml.Append("<button id=\"ExeInPane\" getLabel=\"getLabel\" getScreentip=\"getLabel\" getSupertip=\"getSupertip\" imageMso=\"FileOpen\" onAction=\"button_Click\"/>");
             var recent = KleiKodesh.ProgramInPane.ProgramInPane.RecentPrograms();
             if (recent.Count > 0) xml.Append("<menuSeparator id=\"RecentProgramsSep\" getTitle=\"getLabel\"/>");
+            // Tagged by what the item opens, not by its place: the list may change between building the menu and the click.
             for (int i = 0; i < recent.Count; i++)
-                xml.Append("<button id=\"RecentProgram" + i + "\" tag=\"" + i + "\" label=\"" + System.Security.SecurityElement.Escape(recent[i].Title) +
+                xml.Append("<button id=\"RecentProgram" + i + "\" tag=\"" + System.Security.SecurityElement.Escape(RecentKey(recent[i])) + "\" label=\"" + System.Security.SecurityElement.Escape(recent[i].Title) +
                            "\" getImage=\"getRecentProgramImage\" onAction=\"recentProgram_Click\"/>");
             return xml.Append("</menu>").ToString();
         }
 
-        static KleiKodesh.ProgramInPane.ProgramInPane.Recent RecentAt(Office.IRibbonControl control)
+        static string RecentKey(KleiKodesh.ProgramInPane.ProgramInPane.Recent r) => (r.IsApp ? "app|" : "exe|") + r.Target;
+
+        static KleiKodesh.ProgramInPane.ProgramInPane.Recent RecentAt(Office.IRibbonControl control) =>
+            KleiKodesh.ProgramInPane.ProgramInPane.RecentPrograms().Find(r => RecentKey(r) == control.Tag);
+
+        // Ribbon images are asked for again on every menu opening: one image per item, kept (not a new bitmap each time).
+        static readonly Dictionary<string, System.Drawing.Image> RecentImages = new Dictionary<string, System.Drawing.Image>();
+        static readonly Dictionary<object, System.Drawing.Image> ViewImages = new Dictionary<object, System.Drawing.Image>();
+
+        static System.Drawing.Image Cached<TKey>(Dictionary<TKey, System.Drawing.Image> cache, TKey key, Func<System.Drawing.Image> make)
         {
-            var recent = KleiKodesh.ProgramInPane.ProgramInPane.RecentPrograms();
-            return int.TryParse(control.Tag, out int i) && i >= 0 && i < recent.Count ? recent[i] : null;
+            if (cache.TryGetValue(key, out var image)) return image;
+            if (cache.Count > 64) cache.Clear();                 // items long gone: dropped (Office may still show the old ones, so not disposed)
+            return cache[key] = make();
         }
 
         public System.Drawing.Image getRecentProgramImage(Office.IRibbonControl control)
         {
             var r = RecentAt(control);
-            return r == null ? null : KleiKodesh.ProgramInPane.ProgramInPane.RecentIcon(r);
+            return r == null ? null : Cached(RecentImages, RecentKey(r), () => KleiKodesh.ProgramInPane.ProgramInPane.RecentIcon(r));
         }
 
         public void recentProgram_Click(Office.IRibbonControl control)
@@ -190,10 +201,10 @@ namespace KleiKodesh.Ribbon
 
         public System.Drawing.Image getSidePaneViewImage(Office.IRibbonControl control)
         {
-            if (control.Id.StartsWith("SidePaneViewClose")) return GlyphImage(OfficePaneChrome.Fluent.Close, System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C));
-            if (control.Id.StartsWith("SidePaneViewShow")) return GlyphImage('\uE890', System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C));
+            if (control.Id.StartsWith("SidePaneViewClose")) return Cached(ViewImages, "close", () => GlyphImage(OfficePaneChrome.Fluent.Close, System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C)));
+            if (control.Id.StartsWith("SidePaneViewShow")) return Cached(ViewImages, "show", () => GlyphImage('\uE890', System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C)));
             var v = ViewAt(control, out _);
-            return v?.Icon != null ? new System.Drawing.Bitmap(v.Icon) : null;
+            return v?.Icon != null ? Cached(ViewImages, v.Icon, () => new System.Drawing.Bitmap(v.Icon)) : null;
         }
 
         public void sidePaneView_Click(Office.IRibbonControl control)

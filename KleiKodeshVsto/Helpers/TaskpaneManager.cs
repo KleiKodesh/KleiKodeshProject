@@ -173,6 +173,10 @@ namespace KleiKodesh.Helpers
         {
             if (view is KitveiHakodeshLib.AppViewer viewer && !viewer.IsDisposed)
                 await viewer.FlushPersistenceAsync();
+            // A program in the pane: its window out of the view and asked to close before the view's handles go
+            // (disposing first destroys the window, unsaved work and all).
+            else if (view is global::KleiKodesh.ProgramInPane.ProgramHost host && !host.IsDisposed)
+                await host.CloseAsync();
         }
 
         /// <summary>Makes a top-level window (a window.open popup) an owned window of Word's frame.</summary>

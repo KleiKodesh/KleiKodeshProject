@@ -1142,6 +1142,24 @@ namespace KitveiHakodesh.Core.SeforimDb
             cmd.ExecuteNonQuery();
         }
 
+        /// <summary>Closes every pooled connection, so no file they hold open blocks a rename or delete
+        /// (an extra library being replaced by its update).</summary>
+        internal static void ReleaseAllConnections() => SqliteConnection.ClearAllPools();
+
+        /// <summary>The schema_meta key/values of a library FILE (empty when it has no such table).</summary>
+        internal static Dictionary<string, string> ReadSchemaMetaOfFile(string path)
+        {
+            var meta = new Dictionary<string, string>(StringComparer.Ordinal);
+            using var conn = SqliteConnectionFactory.OpenCorpusRead(path);
+            if (!SeforimDbSchema.TableExists(conn, "schema_meta")) return meta;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ReadSchemaMetaAll;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                if (!r.IsDBNull(0) && !r.IsDBNull(1)) meta[r.GetString(0)] = r.GetString(1);
+            return meta;
+        }
+
         /// <summary>Null when the file opens as SQLite and has the book and line tables, else why not.</summary>
         internal static string? ProbeLibraryFile(string path)
         {

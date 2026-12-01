@@ -29,6 +29,7 @@ namespace KleiKodesh
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)
         {
             WordToPdfConverter.CancelHostConversions();
+            KleiKodesh.ProgramInPane.ProgramHost.CloseAll();   // programs in panes closed on Word's thread; never throws
         }
 
         #region VSTO generated code
