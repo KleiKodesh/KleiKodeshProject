@@ -161,6 +161,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public UserDataCounts CountOfLibrarySlot(int slot)
         {
             EnsureCreated();
+            _queries.CreateEditionsSchema();   // the editions table is made on first use elsewhere; the counts and deletes read it
             var (lo, hi) = SlotRange(slot);
             var c = _queries.CountInBookRange(lo, hi);
             return new UserDataCounts { Highlights = c.Highlights, Notes = c.Notes, Bookmarks = c.Bookmarks, Editions = c.Editions };
@@ -170,6 +171,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public void DeleteOfLibrarySlot(int slot)
         {
             EnsureCreated();
+            _queries.CreateEditionsSchema();   // the editions table is made on first use elsewhere; the counts and deletes read it
             var (lo, hi) = SlotRange(slot);
             _queries.DeleteInBookRange(lo, hi);
         }
@@ -178,6 +180,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public void DeleteAll()
         {
             EnsureCreated();
+            _queries.CreateEditionsSchema();
             _queries.DeleteAllUserData();
         }
 
