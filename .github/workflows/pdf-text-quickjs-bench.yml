@@ -46,7 +46,7 @@ jobs:
       - name: Node on an esbuild bundle (is bundling the cause?)
         if: always()
         run: |
-          npx esbuild extract-node.mjs --bundle --format=esm --platform=node --outfile=bundle-node.mjs --log-level=warning
+          npx esbuild node-bundle-entry.mjs --bundle --format=esm --platform=node --outfile=bundle-node.mjs --log-level=warning
           node bundle-node.mjs pdfs/english.pdf | sed 's/^RESULT/BUNDLED/'
       - name: QuickJS
         if: always()
