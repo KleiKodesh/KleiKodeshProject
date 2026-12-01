@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Nakdan pane icon: a white alef (Arial bold) with a qamatz (Frank Ruehl CLM Medium) on a teal disc.
-       Nakdan.png and the ready-made 16/20/24/32 px copies are rendered from these shapes. -->
-  <circle cx="128" cy="128" r="125.4" fill="#0E9488"/>
-  <text x="128" y="147.0" text-anchor="middle" font-family="Arial, sans-serif" font-weight="bold" font-size="205" fill="#fff">&#x5D0;</text>
-  <text x="128" y="168.8" text-anchor="middle" font-family="'Frank Ruehl CLM', 'Frank Ruehl', serif" font-size="150" fill="#fff"><tspan fill="none">&#x5D0;</tspan>&#x5B8;</text>
+  <!-- Nakdan pane icon: a white alef with qamatz, as text in David Libre bold, on a teal disc.
+       Nakdan.png and the 16/20/24/32 px copies are this SVG rendered by Chromium at each size. -->
+  <circle cx="128" cy="128" r="125" fill="#0E9488"/>
+  <text id="t" x="126.7" y="160.2" text-anchor="middle" font-family="David Libre" font-weight="bold" font-size="224.3" fill="#fff">&#x5D0;&#x5B8;</text>
 </svg>
