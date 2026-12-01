@@ -80,3 +80,12 @@ g.MessageChannel ??= class { constructor() { this.port1 = { postMessage() {}, cl
 g.OffscreenCanvas ??= class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return null; } };
 g.Image ??= class {};
 for (const k of ["warn", "error", "info", "debug", "trace"]) if (typeof console[k] !== "function") console[k] = (...a) => console.log(k.toUpperCase(), ...a);
+class QjsAbortSignal extends g.EventTarget {
+  constructor() { super(); this.aborted = false; this.reason = undefined; this.onabort = null; }
+  throwIfAborted() { if (this.aborted) throw this.reason; }
+  static abort(reason) { const s = new QjsAbortSignal(); s.aborted = true; s.reason = reason; return s; }
+  static timeout() { return new QjsAbortSignal(); }
+  static any() { return new QjsAbortSignal(); }
+}
+g.AbortSignal ??= QjsAbortSignal;
+g.AbortController = class { constructor() { this.signal = new g.AbortSignal(); } abort(reason) { this.signal.aborted = true; this.signal.reason = reason; } };
