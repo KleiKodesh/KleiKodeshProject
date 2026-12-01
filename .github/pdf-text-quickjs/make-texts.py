@@ -11,6 +11,5 @@ for name, count in (("small", 150), ("medium", 1500), ("large", 15000)):
     print(name, min(count, len(rows)), "lines")
 
 with open(os.path.join(out, "english.txt"), "w", encoding="utf-8") as f:
-    f.write("
-".join(f"Line {i}: the quick brown fox jumps over the lazy dog." for i in range(200)))
+    f.write(chr(10).join(f"Line {i}: the quick brown fox jumps over the lazy dog." for i in range(200)))
 print("english 200 lines")
