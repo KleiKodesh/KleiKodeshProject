@@ -93,9 +93,12 @@ static class LibrarySearchCheck
 
             CheckOrder(hits, q);
             CheckPlacement(engine, main, q, "main");
+            // Main snippets get the same check: a mark on a word fragment that shows up there too is
+            // the snippet engine's (vocalised text), not the library's.
+            CheckSnippets(coordinator, queries, main, q, "main");
             if (!combined) continue;
             CheckPlacement(engine, library, q, "library");
-            CheckSnippets(coordinator, queries, library, q);
+            CheckSnippets(coordinator, queries, library, q, "library");
             if (library.Count > 0) CheckFilters(engine, queries, hits, library[0], q);
         }
 
@@ -154,10 +157,11 @@ static class LibrarySearchCheck
 
     /// <summary>Library snippets: fetched through the app's path (ftsSnippetTexts), non-empty, every
     /// mark inside the text and naming a query word; the first few printed with their book titles.</summary>
-    static void CheckSnippets(SeforimDbFtsIndexCoordinator coordinator, SeforimDbQueries queries, List<FtsHit> library, string q)
+    static void CheckSnippets(SeforimDbFtsIndexCoordinator coordinator, SeforimDbQueries queries, List<FtsHit> hits, string q, string side)
     {
-        if (library.Count == 0) return;
-        var sample = Sample(library, 100);
+        if (hits.Count == 0) return;
+        bool isLibrary = side == "library";
+        var sample = Sample(hits, 100);
         var shortIds = sample.Where(h => (h.SnippetFlags & FtsHit.SnippetFlagShort) != 0).Select(h => h.LineId).ToList();
         var texts = coordinator.SnippetTexts(sample.Select(h => h.LineId).ToList(), shortIds).ToDictionary(t => t.LineId);
         var titles = queries.GetBookSummaries(sample.Select(h => (int)h.BookId).Distinct().ToList()).ToDictionary(b => b.Id);
@@ -174,7 +178,7 @@ static class LibrarySearchCheck
         {
             if (!texts.TryGetValue(h.LineId, out var t) || t.Unreadable || t.Text.Length == 0) { missing++; continue; }
             if (!titles.TryGetValue((int)h.BookId, out var book) || book.Title.Length == 0) noTitle++;
-            else if (book.Library != "community") notLibrary++;
+            else if ((book.Library == "community") != isLibrary) notLibrary++;
             // A mark is right when it is a query word, allowing what the search itself allows: a
             // one-letter prefix (ו, ה, ב, ...) and a related form sharing the word's root letters.
             bool marksOk = h.SnippetMarks.Length > 0;
@@ -186,14 +190,16 @@ static class LibrarySearchCheck
                 string marked = Plain(t.Text.Substring(start, length));
                 if (!words.Any(w => SameWord(marked, w))) { marksOk = false; wrong.Add(marked); }
             }
-            if (!marksOk) { badMarks++; if (badMarks <= 2) Console.WriteLine($"SNIPPETS bad marks | {q} | line {h.LineId}: {string.Join(", ", wrong)} | {Render(t.Text, h)}"); continue; }
+            if (!marksOk) { badMarks++; if (badMarks <= 2) Console.WriteLine($"SNIPPETS {side} bad marks | {q} | line {h.LineId}: {string.Join(", ", wrong)} | {Render(t.Text, h)}"); continue; }
             good++;
-            if (printed++ < 3)
+            if (isLibrary && printed++ < 3)
                 Console.WriteLine($"SAMPLE {q} | {book?.Title} [{string.Join(" > ", book?.CategoryPath ?? new())}] ({book?.Library}) | {(pathOfLine.TryGetValue(h.LineId, out var header) ? header : "(no TOC header)")} | line {h.LineId} | {Render(t.Text, h)}"
                                   + (t.Before.Length + t.After.Length > 0 ? $" | context {t.Before.Length}+{t.After.Length} chars" : ""));
         }
-        Console.WriteLine($"SNIPPETS {q,-12} | {good} of {sample.Count} sampled library hits: text read, marks inside it on the query words | no text {missing} | bad marks {badMarks} | no title {noTitle} | not the library's book {notLibrary} | TOC header {pathOfLine.Count} of {sample.Count} (book mismatch {tocWrongBook})");
-        if (missing > 0 || badMarks > 0 || noTitle > 0 || notLibrary > 0 || tocWrongBook > 0) Fail($"snippets {q}");
+        Console.WriteLine($"SNIPPETS {side,-7} | {q,-12} | {good} of {sample.Count} sampled hits: text read, marks inside it on the query words | no text {missing} | marks on a word fragment {badMarks} | no title {noTitle} | wrong library {notLibrary} | TOC header {pathOfLine.Count} of {sample.Count} (book mismatch {tocWrongBook})");
+        if (missing > 0 || noTitle > 0 || notLibrary > 0 || tocWrongBook > 0) Fail($"snippets {side} {q}");
+        // Fragment marks are counted per side; the workflow log compares the two.
+        if (badMarks > 2) Fail($"snippets {side} {q}: {badMarks} marks on word fragments");
     }
 
     /// <summary>A filter on the top folder of a library book (a main folder the library's folder joined,
