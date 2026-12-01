@@ -20,7 +20,7 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { INDEX_REBUILD_BUTTON_LABELS } from '@/composables/useSearchIndexStatus'
 import { buildSelectedResultsHtml, resultReference } from './fullTextSearchResultsCopy'
 import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
-import { bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
+import { bookTitleOf, bookTitleWithLibraryOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
 
@@ -452,7 +452,7 @@ defineExpose({
         <template #row="{ index, focused }">
           <SearchResultRow
             v-if="shownResults[index]"
-            :title="bookTitleOf(shownResults[index]!)"
+            :title="bookTitleWithLibraryOf(shownResults[index]!)"
             :path="tocPathOf(shownResults[index]!) ?? ''"
             :tooltip="resultTitle(shownResults[index]!)"
             :focused="focused"

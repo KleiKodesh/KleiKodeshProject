@@ -8,7 +8,7 @@
  * search itself never reads TOC data.
  */
 import { shallowRef } from 'vue'
-import { bookTitle, requestBookTitles } from '@/stores/bookSummaries'
+import { bookLibrary, bookTitle, requestBookTitles } from '@/stores/bookSummaries'
 import { getTocPathsForLines } from '@/webview-host/seforimApi'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 import { isNoteId, sourceBookOf, sourceLineOf } from './noteIds'
@@ -21,6 +21,14 @@ const NOTES_BOOK_PREFIX = '\u05D4\u05E2\u05E8\u05D5\u05EA '
 export function bookTitleOf(hit: FullTextSearchResult): string {
   const title = bookTitle(sourceBookOf(hit.bookId))
   return isNoteId(hit.bookId) && title ? NOTES_BOOK_PREFIX + title : title
+}
+
+/** The hit's title for its row: the book title, followed by the name of the extra library it comes from
+ *  (nothing added for the main library). Plain `bookTitleOf` stays the copy/tooltip text. */
+export function bookTitleWithLibraryOf(hit: FullTextSearchResult): string {
+  const title = bookTitleOf(hit)
+  const library = isNoteId(hit.bookId) ? '' : bookLibrary(sourceBookOf(hit.bookId))
+  return title && library ? `${title} · ${library}` : title
 }
 
 // ── On-demand TOC path cache ─────────────────────────────────────────────────────────
