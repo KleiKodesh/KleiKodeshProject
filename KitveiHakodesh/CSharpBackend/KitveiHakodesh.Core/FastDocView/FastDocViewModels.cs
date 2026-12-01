@@ -313,3 +313,21 @@ public sealed class FastDocViewHeaderFooterResult
 {
     public string Html { get; set; } = "";
 }
+
+/// <summary>The Pages view's laid-out page index of one open document, saved beside the lines index (see
+/// FastDocViewOpenDocuments.PagedLayoutLoad): the page starts the browser measured, as the page's own compact bytes (about 6 a page).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPagedLayoutArgs
+{
+    public string DocumentId { get; set; } = "";
+    /// <summary>The paginator's version: a layout made by another version is never read.</summary>
+    public string Key { get; set; } = "";
+    public byte[] Data { get; set; } = [];
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPagedLayoutResult
+{
+    /// <summary>The saved layout; empty when none is saved for this file as it is now.</summary>
+    public byte[] Data { get; set; } = [];
+}

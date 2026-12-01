@@ -291,6 +291,17 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageSections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewPageAnchors":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageAnchors(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                case "fastDocViewPagedLayoutLoad":
+                {
+                    var a = MsgPack.De<FastDocViewPagedLayoutArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.PagedLayoutLoad(a.DocumentId, a.Key)));
+                }
+                case "fastDocViewPagedLayoutSave":
+                {
+                    var a = MsgPack.De<FastDocViewPagedLayoutArgs>(req.Args);
+                    fastDocViewDocuments.PagedLayoutSave(a.DocumentId, a.Key, a.Data);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
                 case "fastDocViewHeaderFooter":
                 {
                     var a = MsgPack.De<FastDocViewHeaderFooterArgs>(req.Args);

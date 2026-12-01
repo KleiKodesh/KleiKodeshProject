@@ -15,13 +15,13 @@ import {
   IconTimeline20Regular,
   IconDocumentMargins20Regular,
   IconDocumentMargins20Filled,
-  IconDocumentOnePage20Filled,
-  IconDocumentOnePage20Regular,
   IconMoreHorizontal24Regular,
   IconInfo20Regular,
   IconDismiss20Regular,
   IconCheckmark20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import IconFastDocViewPages from './IconFastDocViewPages.vue'
+import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
@@ -40,6 +40,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
 import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
+import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
@@ -62,6 +63,9 @@ const props = defineProps<{
   ignoreMargins: boolean
   /** The document is shown as pages (the paged view) rather than one continuous column. */
   pagesView: boolean
+  /** The Pages view's page at the top and its page count (the page box). */
+  pageNumber?: number
+  pageCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -70,6 +74,8 @@ const emit = defineEmits<{
   setNotesPlace: [place: 'bottom' | 'right' | 'left']
   toggleIgnoreMargins: []
   togglePagesView: []
+  /** A typed page number (the Pages view). */
+  goToPage: [page: number]
   toggleNotesSync: []
   zoomIn: []
   zoomOut: []
@@ -86,6 +92,9 @@ const emit = defineEmits<{
   navigateToPreviousSection: []
   navigateToNextSection: []
 }>()
+
+const atFirstPage = computed(() => (props.pageNumber ?? 1) <= 1)
+const atLastPage = computed(() => (props.pageNumber ?? 1) >= (props.pageCount ?? 1))
 
 const zoomRepeat = usePressRepeat()
 
@@ -122,7 +131,7 @@ const { t } = useI18n()
 // RTL: navigation at the start (right); search, display and the notes pane in the centre;
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
-  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view'
+  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, the notes pane, how the text looks.
@@ -131,24 +140,27 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'notes', group: 'notes', zone: 'start', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'notes', zone: 'start' },
   { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
-  { key: 'pages-view', group: 'view', zone: 'start' },
-  { key: 'ignore-margins', group: 'view', zone: 'start' },
+    { key: 'ignore-margins', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
+  // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
+  { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  { key: 'pages-view', group: 'open', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'search', 'section-jump', 'line-step', 'toc',
+  'zoom', 'notes', 'page-box', 'search', 'section-jump', 'line-step', 'toc',
 ]
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
+  if (key === 'page-box') return props.pagesView
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
@@ -205,10 +217,20 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
         break
       case 'line-step':
+        if (props.pagesView) {
+          items.push({ icon: IconChevronRight20Regular, label: t('pdfReader.prevPage'), disabled: atFirstPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) - 1), keepOpen: true })
+          items.push({ icon: IconChevronLeft20Regular, label: t('pdfReader.nextPage'), disabled: atLastPage.value, action: () => emit('goToPage', (props.pageNumber ?? 1) + 1), keepOpen: true })
+          break
+        }
         items.push({ icon: IconChevronRight20Regular, label: t('bookView.toolbar.prevLine'), action: () => emit('goToPreviousLine'), keepOpen: true })
         items.push({ icon: IconChevronLeft20Regular, label: t('bookView.toolbar.nextLine'), action: () => emit('goToNextLine'), keepOpen: true })
         break
       case 'section-jump':
+        if (props.pagesView) {
+          items.push({ icon: IconPdfFirstPage, label: t('pdfReader.firstPage'), disabled: atFirstPage.value, action: () => emit('goToPage', 1) })
+          items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), disabled: atLastPage.value, action: () => emit('goToPage', props.pageCount ?? 1) })
+          break
+        }
         items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasHeadings, action: () => emit('navigateToPreviousSection') })
         items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasHeadings, action: () => emit('navigateToNextSection') })
         break
@@ -230,7 +252,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
         break
       case 'pages-view':
-        items.push({ type: 'checkbox', icon: props.pagesView ? IconDocumentOnePage20Filled : IconDocumentOnePage20Regular, label: firstLine(t('fastDocView.pagesView')), title: t('fastDocView.pagesView'), checked: props.pagesView, onChange: () => { emit('togglePagesView'); hide() } })
+        items.push({ type: 'checkbox', icon: props.pagesView ? IconFastDocViewPages : IconFastDocViewContinuous, label: firstLine(t('fastDocView.pagesView')), title: t('fastDocView.pagesView'), checked: props.pagesView, onChange: () => { emit('togglePagesView'); hide() } })
         break
       case 'ignore-margins':
         items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
@@ -324,18 +346,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
-      <!-- The document as pages (FastDocView's paged view) or as one continuous column. -->
-      <button
-        v-bind="collapseAttrs('pages-view')"
-        class="fast-doc-view-pages-view"
-        :class="{ active: pagesView }"
-        :aria-pressed="pagesView"
-        :title="$t('fastDocView.pagesView')"
-        @click="emit('togglePagesView')"
-      >
-        <IconDocumentOnePage20Filled v-if="pagesView" />
-        <IconDocumentOnePage20Regular v-else />
-      </button>
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
       <button
         v-bind="collapseAttrs('ignore-margins')"
@@ -350,25 +360,46 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>
-      <!-- As the PDF toolbar: first section, previous line, next line, last section. -->
-      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToPreviousSection')" @click="emit('navigateToPreviousSection')">
+      <!-- As the PDF toolbar: first, previous, the page box, next, last. In the continuous view they are first section, previous
+           line, next line, last section; in the Pages view they are first page, previous page, the page box, next page, last page. -->
+      <button
+        v-bind="collapseAttrs('section-jump')"
+        :disabled="pagesView ? atFirstPage : !hasHeadings"
+        :title="pagesView ? $t('pdfReader.firstPage') : $t('bookView.toolbar.navigateToPreviousSection')"
+        @click="pagesView ? emit('goToPage', 1) : emit('navigateToPreviousSection')"
+      >
         <IconPdfFirstPage />
       </button>
       <button
         v-bind="collapseAttrs('line-step')"
-        :title="$t('bookView.toolbar.prevLine')"
-        @click="emit('goToPreviousLine')"
+        :disabled="pagesView && atFirstPage"
+        :title="pagesView ? $t('pdfReader.prevPage') : $t('bookView.toolbar.prevLine')"
+        @click="pagesView ? emit('goToPage', (pageNumber ?? 1) - 1) : emit('goToPreviousLine')"
       >
         <IconChevronRight20Regular class="dir-icon" />
       </button>
+      <ToolbarPageBox
+        v-if="pagesView"
+        v-bind="collapseAttrs('page-box')"
+        :page="pageNumber ?? 1"
+        :count="pageCount ?? 1"
+        :label="$t('pdfReader.pageNumber')"
+        @go="emit('goToPage', $event)"
+      />
       <button
         v-bind="collapseAttrs('line-step')"
-        :title="$t('bookView.toolbar.nextLine')"
-        @click="emit('goToNextLine')"
+        :disabled="pagesView && atLastPage"
+        :title="pagesView ? $t('pdfReader.nextPage') : $t('bookView.toolbar.nextLine')"
+        @click="pagesView ? emit('goToPage', (pageNumber ?? 1) + 1) : emit('goToNextLine')"
       >
         <IconChevronLeft20Regular class="dir-icon" />
       </button>
-      <button v-bind="collapseAttrs('section-jump')" :disabled="!hasHeadings" :title="$t('bookView.toolbar.navigateToNextSection')" @click="emit('navigateToNextSection')">
+      <button
+        v-bind="collapseAttrs('section-jump')"
+        :disabled="pagesView ? atLastPage : !hasHeadings"
+        :title="pagesView ? $t('pdfReader.lastPage') : $t('bookView.toolbar.navigateToNextSection')"
+        @click="pagesView ? emit('goToPage', pageCount ?? 1) : emit('navigateToNextSection')"
+      >
         <IconPdfLastPage />
       </button>
       <button
@@ -405,6 +436,19 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       </button>
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
+      <!-- The document as pages (FastDocView's paged view) or as one continuous column. -->
+      <button
+        v-bind="collapseAttrs('pages-view')"
+        class="fast-doc-view-pages-view"
+        :class="{ active: pagesView }"
+        :aria-pressed="pagesView"
+        :title="$t('fastDocView.pagesView')"
+        @click="emit('togglePagesView')"
+      >
+        <!-- the icon is the view the reader is in -->
+        <IconFastDocViewPages v-if="pagesView" />
+        <IconFastDocViewContinuous v-else />
+      </button>
       <!-- The same file through the Word -> PDF conversion, on request only: while it runs the
            button is an animated X that cancels it; when done a check that opens the PDF. -->
       <ConversionActionButton

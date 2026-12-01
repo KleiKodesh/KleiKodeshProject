@@ -243,6 +243,50 @@ public sealed class FastDocViewOpenDocuments : IDisposable
             return anchors;
         });
 
+    /// <summary>The saved page index of the Pages view for this file as it is now (same path, size and write time) and this
+    /// paginator version; empty when there is none. Kept in the lines index's cache folder, beside the app.</summary>
+    public FastDocViewPagedLayoutResult PagedLayoutLoad(string documentId, string key) =>
+        Use(documentId, document =>
+        {
+            string? path = PagedLayoutPath(document.FilePath, key);
+            return new FastDocViewPagedLayoutResult { Data = path is not null && File.Exists(path) ? File.ReadAllBytes(path) : [] };
+        });
+
+    /// <summary>Saves the finished page index (written under a unique name first, so a half-written file is never read and two
+    /// tabs saving the same file never collide); an older index of the same file (it was edited since) is deleted.</summary>
+    public void PagedLayoutSave(string documentId, string key, byte[] data) =>
+        Use(documentId, document =>
+        {
+            string? path = PagedLayoutPath(document.FilePath, key);
+            if (path is null) return 0;
+            Directory.CreateDirectory(IndexCacheDirectory);
+            string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllBytes(temporary, data);
+            File.Move(temporary, path, overwrite: true);
+            string pathHash = Path.GetFileName(path).Split('.')[0];
+            // older versions of this file's index (it was edited since) and temporary files a crash left; another tab may be
+            // reading one of them right now: that one stays and goes with the next save
+            foreach (string old in Directory.EnumerateFiles(IndexCacheDirectory, $"{pathHash}.*"))
+            {
+                if (string.Equals(old, path, StringComparison.OrdinalIgnoreCase) || string.Equals(old, temporary, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!old.EndsWith(".pages", StringComparison.Ordinal) && !old.EndsWith(".tmp", StringComparison.Ordinal)) continue;
+                try { File.Delete(old); } catch (IOException) { }
+            }
+            return 0;
+        });
+
+    /// <summary>{hash of the file's path}.{hash of path + size + write time}.{key}.pages: the first part groups every version of one file.</summary>
+    private static string? PagedLayoutPath(string filePath, string key)
+    {
+        var file = new FileInfo(filePath);
+        if (!file.Exists) return null;
+        static string Hash(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..24];
+        string pathHash = Hash(file.FullName);
+        string versionHash = Hash($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
+        string safeKey = new string(key.Where(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_').Take(32).ToArray());
+        return Path.Combine(IndexCacheDirectory, $"{pathHash}.{versionHash}.{safeKey}.pages");
+    }
+
     /// <summary>One header / footer story rendered on its own (a small part of the file, never the body).</summary>
     public FastDocViewHeaderFooterResult HeaderFooter(string documentId, int story) =>
         Use(documentId, document => new FastDocViewHeaderFooterResult

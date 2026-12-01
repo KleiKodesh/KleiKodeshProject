@@ -182,7 +182,7 @@ async function openHit(path: string, blockIndex: number, isNote = false) {
   // The page reads its start block from the tab's view state when it mounts.
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
-  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote } } : {}) })
+  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote } } : {}) })
   tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 
