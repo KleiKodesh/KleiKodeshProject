@@ -92,7 +92,7 @@ static class LibrarySearchCheck
             Console.WriteLine($"QUERY {mode} | {q,-12} | hits {hits.Count,8:N0} | main {main.Count,8:N0} | library {library.Count,7:N0} | first batch {firsts[1],7:F0} ms | all {totals[1],8:F0} ms");
 
             foreach (var h in main)
-                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", h.SnippetMarks)}");
+                hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", Enumerable.Range(0, h.SnippetMarks.Length / 3).Select(i => h.SnippetMarks[3 * i] + ":" + h.SnippetMarks[3 * i + 1]))}");
 
             CheckOrder(hits, q, rank);
             CheckPlacement(engine, main, q, "main");
