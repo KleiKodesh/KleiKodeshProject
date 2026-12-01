@@ -1247,6 +1247,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       v-if="toolbarVisible"
       ref="toolbarRef"
       class="fast-doc-view-frame-toolbar"
+      :file-path="filePath"
       :toc-visible="tocVisible"
       :notes-visible="notesVisible && hasNotes"
       :notes-sync="notesSync"

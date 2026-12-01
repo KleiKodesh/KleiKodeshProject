@@ -21,8 +21,8 @@ function size(bytes: number): string {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 /** A row for a property key; a missing value reads "Not available" in the subdued colour. */
-function row(key: string, value: string, revealPath?: string): DetailsRow {
-  return { label: t(`pdfReader.prop.${key}`), value: value || t('pdfReader.prop.notAvailable'), muted: !value, revealPath: value ? revealPath : undefined }
+function row(key: string, value: string, isPath = false): DetailsRow {
+  return { label: t(`pdfReader.prop.${key}`), value: value || t('pdfReader.prop.notAvailable'), muted: !value, isPath: value ? isPath : undefined }
 }
 
 onMounted(async () => {
@@ -52,7 +52,7 @@ onMounted(async () => {
     rows: [
       row('producer', String(i.Producer ?? '')),
       row('version', String(i.PDFFormatVersion ?? '')),
-      row('location', props.filePath ?? '', props.filePath ?? undefined),
+      row('location', props.filePath ?? '', true),
       row('pageCount', String(props.document.numPages)),
       row('pageSize', `${Math.round((w / 72) * 25.4)} x ${Math.round((h / 72) * 25.4)} mm`),
     ],

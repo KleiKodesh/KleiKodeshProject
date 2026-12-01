@@ -25,7 +25,9 @@ import {
   IconSave20Regular,
   IconSaveEdit20Regular,
   IconColor20Regular,
+  IconFolderOpen20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import { revealFileInFolder } from '@/webview-host/bridge'
 import IconFastDocViewPaper from '@/features/fast-doc-view/IconFastDocViewPaper.vue'
 import PaperColorPickerRow from '@/components/PaperColorPickerRow.vue'
 import { isPaperColor } from '@/utils/paperColor'
@@ -60,6 +62,8 @@ import { MAX_SCALE, MIN_SCALE, ScrollMode, SpreadMode, type ScalePreset } from '
 const props = defineProps<{
   pageNumber: number
   pageCount: number
+  /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
+  filePath?: string | null
   /** The current page's label when the document has page labels (shown with "(n of N)"), else null. */
   pageLabel?: string | null
   scale: number
@@ -313,6 +317,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   // Always in "more" (rare file actions): save as and document properties.
   if (items.length) items.push({ type: 'separator' })
   items.push({ icon: IconSaveEdit20Regular, label: t('pdfReader.saveDoc.saveAs'), shortcut: K.saveAs, action: () => emit('saveAs') })
+  const path = props.filePath
+  if (path) items.push({ icon: IconFolderOpen20Regular, label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } })
   items.push({ icon: IconPdfDocumentProperties, label: t('pdfReader.properties'), shortcut: K.properties, action: () => emit('properties') })
   return items
 })

@@ -118,7 +118,7 @@ const sections = computed<DetailsSection[]>(() => {
       title: t('fastDocView.detail.file'),
       rows: [
         row('fileName', fileName.value),
-        { ...row('location', props.filePath), revealPath: props.filePath ?? undefined },
+        { ...row('location', props.filePath), isPath: true },
         row('size', formatSize(p?.fileSize)),
         row('fileCreated', formatDate(p?.fileCreated)),
         row('fileModified', formatDate(p?.fileModified)),

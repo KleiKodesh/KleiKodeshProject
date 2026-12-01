@@ -43,7 +43,7 @@
     "installFailed": "The installer could not be started. Please try again later."
   },
   "loading": "Loading...",
-  "openFileLocation": "Open file location",
+  "openFileLocation": "Show in File Explorer",
   "sideBar": {
     "toc": "Table of contents",
     "search": "Search results",

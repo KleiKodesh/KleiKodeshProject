@@ -774,6 +774,7 @@ function showSideMode(mode: PdfSideMode) {
   <div ref="root" class="pdf-reader" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
     <PdfReaderToolbar
       v-if="toolbarVisible"
+      :file-path="filePath ?? null"
       :page-number="pdf.pageNumber.value"
       :page-count="pdf.pageCount.value"
       :page-label="pdf.pageLabels.value ? pdf.pageLabel(pdf.pageNumber.value) : null"

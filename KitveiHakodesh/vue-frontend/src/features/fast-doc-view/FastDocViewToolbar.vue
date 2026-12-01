@@ -26,7 +26,9 @@ import {
   IconPageFit20Regular,
   IconTextColumnOne20Regular,
   IconColor20Regular,
+  IconFolderOpen20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import { revealFileInFolder } from '@/webview-host/bridge'
 import PdfIconDropdown, { type IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import IconPdfScrollVertical from '@/features/pdf-reader/icons/IconPdfScrollVertical.vue'
@@ -63,6 +65,8 @@ import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
 const props = defineProps<{
+  /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
+  filePath?: string | null
   tocVisible: boolean
   notesVisible: boolean
   notesSync: boolean
@@ -404,6 +408,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   }
   // Always here, never on the bar: what is known about the open document.
   if (items.length) items.push({ type: 'separator' })
+  const path = props.filePath
+  if (path) items.push({ icon: IconFolderOpen20Regular, label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } })
   items.push({ icon: IconInfo20Regular, label: t('fastDocView.details'), action: () => emit('showDetails') })
   return items
 })

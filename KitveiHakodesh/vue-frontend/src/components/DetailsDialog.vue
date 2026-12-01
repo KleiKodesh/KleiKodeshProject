@@ -11,9 +11,9 @@
  * Close with the X button, Escape, Enter or a click on the backdrop (`close` event).
  */
 import { useEventListener } from '@vueuse/core'
-import { IconDismiss20Regular, IconFolderOpen20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { openUrlInSystemBrowser, revealFileInFolder } from '@/webview-host/bridge'
+import { openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { useI18n } from 'vue-i18n'
 
 /** One web address shown as a link: the text to show, and the raw address to open. */
@@ -28,8 +28,8 @@ export interface DetailsRow {
   value: string
   /** One link per line, opened in the system browser. */
   links?: DetailsLink[]
-  /** A file path: shown left to right, with a button that reveals it in the file manager. */
-  revealPath?: string
+  /** The value is a file path: shown left to right. */
+  isPath?: boolean
   /** Shown in the subdued "nothing recorded" colour. */
   muted?: boolean
 }
@@ -86,7 +86,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
             <template v-for="row in section.rows" :key="row.label">
               <dt>{{ row.label }}</dt>
               <dd :class="{ 'details-muted': row.muted }">
-                <span v-if="row.value" class="details-value" :class="{ 'details-path': !!row.revealPath }" :title="row.revealPath ? row.value : undefined">{{ row.value }}</span>
+                <span v-if="row.value" class="details-value" :class="{ 'details-path': !!row.isPath }" :title="row.isPath ? row.value : undefined">{{ row.value }}</span>
                 <!-- A real href so it reads as a link; the click goes to the system browser through the host. -->
                 <a
                   v-for="link in row.links"
@@ -96,14 +96,6 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
                   :title="link.text"
                   @click.prevent="openUrlInSystemBrowser(link.href)"
                 >{{ link.text }}</a>
-                <button
-                  v-if="row.revealPath"
-                  class="details-reveal-btn"
-                  :title="t('components.openFileLocation')"
-                  @click="revealFileInFolder(row.revealPath)"
-                >
-                  <IconFolderOpen20Regular />
-                </button>
               </dd>
             </template>
           </dl>
@@ -219,22 +211,6 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 }
 .details-link:hover {
   text-decoration: underline;
-}
-.details-reveal-btn {
-  display: inline-flex;
-  vertical-align: middle;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  margin-inline-start: 6px;
-  padding: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.details-reveal-btn svg {
-  width: 16px;
-  height: 16px;
 }
 .details-header {
   /* The close button sits at the dialog's edge, in line with the body's scrollbar. */
