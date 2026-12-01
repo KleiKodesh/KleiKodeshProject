@@ -109,7 +109,7 @@ namespace KleiKodesh.Ribbon
             => control.Id == "Update" ? AddinUpdateRibbon.Image()
              : control.Id == "UserResponsibility" ? WarningImage()
              : control.Id.StartsWith("SidePane") && !control.Id.StartsWith("SidePaneSlot") ? SidePaneActionImage(control)
-             : LoadResourceImage(control.Id.StartsWith("SidePaneSlot") ? "NewPane" : control.Id);
+             : LoadResourceImage(control.Id.StartsWith("SidePaneSlot") ? "NewPane" : control.Id, large: control.Id == "KleiKodesh_Main");
 
         // The side-pane slots: slot N is side pane N of this window (TaskPaneManager.SidePanesOfWindow), hidden beyond.
         static OfficePaneChrome.SidePanes.PaneInfo Slot(Office.IRibbonControl control) =>
@@ -204,7 +204,7 @@ namespace KleiKodesh.Ribbon
             if (control.Id.StartsWith("SidePaneViewClose")) return Cached(ViewImages, "close", () => GlyphImage(OfficePaneChrome.Fluent.Close, System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C)));
             if (control.Id.StartsWith("SidePaneViewShow")) return Cached(ViewImages, "show", () => GlyphImage('\uE890', System.Drawing.Color.FromArgb(0x5C, 0x5C, 0x5C)));
             var v = ViewAt(control, out _);
-            return v?.Icon != null ? Cached(ViewImages, v.Icon, () => new System.Drawing.Bitmap(v.Icon)) : null;
+            return v?.Icon != null ? Cached(ViewImages, v.Icon, () => ScaledTo(new System.Drawing.Bitmap(v.Icon), SmallIconPixels())) : null;
         }
 
         public void sidePaneView_Click(Office.IRibbonControl control)
@@ -262,14 +262,15 @@ namespace KleiKodesh.Ribbon
         /// <summary>A Fluent icon-font glyph drawn as a 32 px ribbon image.</summary>
         static System.Drawing.Image GlyphImage(char glyph, System.Drawing.Color color)
         {
-            var bmp = new System.Drawing.Bitmap(32, 32);
+            int px = SmallIconPixels();
+            var bmp = new System.Drawing.Bitmap(px, px);
             using (var g = System.Drawing.Graphics.FromImage(bmp))
-            using (var font = new System.Drawing.Font(OfficePaneChrome.Fluent.IconFont, 20f, System.Drawing.GraphicsUnit.Pixel))
+            using (var font = new System.Drawing.Font(OfficePaneChrome.Fluent.IconFont, px * 0.625f, System.Drawing.GraphicsUnit.Pixel))
             using (var brush = new System.Drawing.SolidBrush(color))
             using (var fmt = new System.Drawing.StringFormat { Alignment = System.Drawing.StringAlignment.Center, LineAlignment = System.Drawing.StringAlignment.Center })
             {
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                g.DrawString(glyph.ToString(), font, brush, new System.Drawing.RectangleF(0, 0, 32, 32), fmt);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                g.DrawString(glyph.ToString(), font, brush, new System.Drawing.RectangleF(0, 0, px, px), fmt);
             }
             return bmp;
         }
@@ -277,13 +278,15 @@ namespace KleiKodesh.Ribbon
         /// <summary>The warning sign as the "own risk" submenu's icon: a solid red triangle with a white "!".</summary>
         static System.Drawing.Image WarningImage()
         {
-            var bmp = new System.Drawing.Bitmap(32, 32);
+            int px = SmallIconPixels();
+            var bmp = new System.Drawing.Bitmap(px, px);
             using (var g = System.Drawing.Graphics.FromImage(bmp))
             using (var red = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0xE8, 0x11, 0x23)))
             using (var white = new System.Drawing.Pen(System.Drawing.Color.White, 3.5f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
             using (var dot = new System.Drawing.SolidBrush(System.Drawing.Color.White))
             {
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.ScaleTransform(px / 32f, px / 32f);
                 g.FillPolygon(red, new[] { new System.Drawing.PointF(16, 2), new System.Drawing.PointF(31, 29), new System.Drawing.PointF(1, 29) });
                 g.DrawLine(white, 16, 11, 16, 19);
                 g.FillEllipse(dot, 14, 22.5f, 4, 4);
@@ -294,15 +297,18 @@ namespace KleiKodesh.Ribbon
         /// <summary>
         /// Loads Resources\&lt;name&gt;.png from the install directory, or null if missing.
         /// </summary>
-        private static System.Drawing.Image LoadResourceImage(string name)
+        private static System.Drawing.Image LoadResourceImage(string name, bool large = false)
         {
             try
             {
                 string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources");
                 // A ready-made copy at the ribbon's icon size for this screen scale (Nakdan.20.png at 125 %),
                 // when the icon has one: Office's own shrink of a large image is blocky.
+                // A large ribbon button wants the full-size image: Office scales it for the screen.
+                if (large) return ReadBitmap(Path.Combine(folder, name + ".png"));
                 string sized = Path.Combine(folder, name + "." + SmallIconPixels() + ".png");
-                return ReadBitmap(File.Exists(sized) ? sized : Path.Combine(folder, name + ".png"));
+                if (File.Exists(sized)) return ReadBitmap(sized);
+                return ScaledTo(ReadBitmap(Path.Combine(folder, name + ".png")), SmallIconPixels());
             }
             catch
             {
@@ -319,6 +325,24 @@ namespace KleiKodesh.Ribbon
             using (var stream = new MemoryStream(File.ReadAllBytes(path)))
             using (var decoded = System.Drawing.Image.FromStream(stream))
                 return new System.Drawing.Bitmap(decoded);
+        }
+
+        /// <summary>The image shrunk to px x px with high-quality resampling (Office's own shrink is blocky and jagged).</summary>
+        private static System.Drawing.Image ScaledTo(System.Drawing.Image src, int px)
+        {
+            if (src == null || (src.Width == px && src.Height == px)) return src;
+            var bmp = new System.Drawing.Bitmap(px, px, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            using (var attrs = new System.Drawing.Imaging.ImageAttributes())
+            {
+                attrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.DrawImage(src, new System.Drawing.Rectangle(0, 0, px, px), 0, 0, src.Width, src.Height, System.Drawing.GraphicsUnit.Pixel, attrs);
+            }
+            src.Dispose();
+            return bmp;
         }
 
         /// <summary>The ribbon's small icon size in pixels for the screen scale: 16 at 100 %, 20 / 24 / 32 at 125 / 150 / 200 %.</summary>
