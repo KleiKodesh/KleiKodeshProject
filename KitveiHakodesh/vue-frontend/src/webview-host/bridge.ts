@@ -820,7 +820,7 @@ export async function resetDocumentLocatorIndex(): Promise<void> {
 /**
  * Read/write the excluded folders list. The service persists it to excluded_folders.json
  * beside the file-search index and applies it at search time, so a change takes effect
- * immediately with no reindex. One Vue dialog (SettingsExcludedFoldersDialog) in both runtimes.
+ * immediately with no reindex. Listed inline in SettingsPageLocalFileSearchSection, saved on each change.
  */
 export async function getExcludedFolders(): Promise<string[]> {
   try {
