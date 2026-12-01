@@ -457,7 +457,7 @@ public sealed class HbCheckLocalResult
 
 /// <summary>Plain ok / not-found / error reply of the HebrewBooks calls (cancel, clear folder, ...).</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class HbDeleteLocalResult
+public sealed class HbOkResult
 {
     public bool Ok { get; set; }
     public bool NotFound { get; set; }

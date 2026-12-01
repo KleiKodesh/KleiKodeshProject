@@ -709,7 +709,7 @@ public sealed class Dispatcher(
                 case "cancelSeforimLibraryDownload":
                 {
                     bool cancelled = libraryDownload.Cancel();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Install a library the user downloaded by hand: any file of it (the .zst, a
@@ -740,14 +740,14 @@ public sealed class Dispatcher(
 
                 case "declineOwnSeforimLibraryDeletion":
                     OwnSeforimLibrary.Decline();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = true }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = true }));
 
                 case "deleteOwnSeforimLibrary":
                 {
                     // The user chose to delete it, so a download or update still running is
                     // pointless: stop it first. Core itself refuses while ours is in use.
                     bool deleted = await libraryDownload.CancelAndWaitAsync(ct) && OwnSeforimLibrary.TryDelete();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = deleted }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = deleted }));
                 }
 
                 // Poll the live byte progress of an in-flight HB download (streamed in the service).
@@ -769,7 +769,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<HbProgressArgs>(req.Args);
                     bool cancelled = hebrewBooks.Cancel(a.BookId ?? "");
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Abort an in-flight Word/document conversion (the ביטול button). Trips the
@@ -779,7 +779,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
                     bool cancelled = wordConversion.Cancel(a.FilePath ?? "");
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Restore a persisted HB tab: local/cache only, no download. A hit returns a
