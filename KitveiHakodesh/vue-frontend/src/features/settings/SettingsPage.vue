@@ -19,7 +19,9 @@ import SettingsPageCensorDivineNamesSection from './SettingsPageCensorDivineName
 import SettingsPageCalendarSection from './SettingsPageCalendarSection.vue'
 import SettingsPageWebsitesSection from './SettingsPageWebsitesSection.vue'
 import SettingsPageUpdatesSection from './SettingsPageUpdatesSection.vue'
-import SettingsPageAdvancedSection from './SettingsPageAdvancedSection.vue'
+import SettingsPageHebrewBooksSection from './SettingsPageHebrewBooksSection.vue'
+import SettingsPageLocalFileSearchSection from './SettingsPageLocalFileSearchSection.vue'
+import SettingsPageBookLibrarySection from './SettingsPageBookLibrarySection.vue'
 import SettingsPageResetSection from './SettingsPageResetSection.vue'
 import SettingsPageKeyboardShortcutsSection from './SettingsPageKeyboardShortcutsSection.vue'
 import SettingsPageAboutSection from './SettingsPageAboutSection.vue'
@@ -205,7 +207,9 @@ async function navigateToSection(sectionId: string) {
         <SettingsPageCensorDivineNamesSection />
         <SettingsPageCalendarSection />
         <SettingsPageWebsitesSection />
-        <SettingsPageAdvancedSection />
+        <SettingsPageBookLibrarySection />
+        <SettingsPageHebrewBooksSection />
+        <SettingsPageLocalFileSearchSection />
         <SettingsPageResetSection />
         <SettingsPageUpdatesSection />
         <SettingsPageKeyboardShortcutsSection />
