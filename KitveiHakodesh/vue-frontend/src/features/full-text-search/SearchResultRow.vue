@@ -44,6 +44,8 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
      Centering keeps the result block aligned under the same reading measure. */
   max-width: var(--lines-content-max-width, none);
   margin-inline: auto;
+  /* the keyboard highlight keeps a little air from the scroller's sides */
+  width: calc(100% - 12px);
   position: relative;
   border-radius: 6px;
 }
