@@ -28,7 +28,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             Moved = moved; Unchanged = unchanged; Unmatched = unmatched;
         }
 
-        /// <summary>Lines whose rows now point at the line's new id.</summary>
+        /// <summary>Lines whose rows (highlights, notes, bookmarks) now point at the line's new id.</summary>
         public int Moved { get; }
         /// <summary>Lines whose id is the same in both versions.</summary>
         public int Unchanged { get; }
@@ -37,8 +37,8 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>A sentence for the settings page, or empty when nothing needed moving.</summary>
         public string Notice => Moved == 0 && Unmatched == 0 ? "" :
-            Moved + " of your highlights, notes and bookmarks in this library followed their lines to the new version" +
-            (Unmatched > 0 ? "; " + Unmatched + " belong to a book that is no longer in it." : ".");
+            "Your highlights, notes and bookmarks on " + Moved + " lines of this library followed them to the new version" +
+            (Unmatched > 0 ? "; those on " + Unmatched + " lines of a book that is no longer in it were left as they were." : ".");
 
         /// <summary>
         /// Prepares the move for the library in <paramref name="slot"/> going from <paramref name="oldPath"/> to
