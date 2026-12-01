@@ -1,0 +1,42 @@
+Bavli–Chavruta Repeated-Word Candidates
+======================================
+
+Status: corpus screen completed; no distinct Hebrew–Aramaic correspondences
+were strong enough to include as candidates. This is a result, not an empty
+or incomplete export.
+
+Scope
+-----
+Checked 37 matched Bavli tractates and their Chavruta books in seforim.db:
+171,886 linked text pairs. These links are classified as COMMENTARY, not
+TARGUM. Chavruta often explains, expands, or paraphrases the Gemara rather
+than translating each word, so a word-level match is less reliable here than
+in the Mikra–Targum corpus.
+
+Screening
+---------
+Removed markup and vowel points, normalized final letter forms, and compared
+tokens by relative position in each linked text pair. A candidate needed
+repeated mutual-nearest token matches, meaningful coverage on both sides, and
+small positional distance. This is only a discovery heuristic; it cannot
+establish that two words are translations.
+
+Result
+------
+The strict screen yielded two pairs only at the exploratory floor of 5 links,
+20% coverage, and a positional gap of at most 0.08; none remained at 10 links.
+A softer neighborhood screen found one pair at 5 links, 20% coverage, and a
+gap of at most 0.10:
+
+ומניפ = מניפ
+
+The examples were מנחות סא:, א and סוכה מז:, ט. Since these are essentially
+the same lexical form with a prefixed ו, not a Hebrew–Aramaic correspondence,
+the pair is excluded. No distinct pair met even the softer floor of 10 links.
+
+Conclusion
+----------
+Do not add Chavruta-derived pairs to the dictionary from this screen. A useful
+next pass would require phrase-level or manually reviewed alignment, rather
+than treating commentary links as parallel translations. Neither Dictionary.db
+nor seforim.db was modified.
