@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { commentaryLiveBookIdsKey } from './commentaryLiveBooks'
 import CommentaryTreeSectionNode from './CommentaryTreeSectionNode.vue'
 // Dismiss12 removes a search token.
 import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
@@ -26,6 +27,7 @@ const props = defineProps<{
 }>()
 
 
+const liveBookIds = inject(commentaryLiveBookIdsKey, null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 onMounted(() => nextTick(() => searchInputRef.value?.focus({ preventScroll: true })))
 
@@ -156,7 +158,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
           v-for="result in searchResults"
           :key="`${result.item.bookId}::${result.item.sectionLabel}::${result.item.subSectionLabel}`"
           class="result-row"
-          :class="{ unchecked: !result.item.isChecked }"
+          :class="{ unchecked: !result.item.isChecked, absent: liveBookIds != null && !liveBookIds.has(result.item.bookId) }"
         >
           <button class="result-title-btn" @click="scrollToBook(result.item.bookId)">
             <span class="result-title">{{ result.item.bookTitle }}</span>
@@ -264,6 +266,7 @@ function toggleItem(item: CommentaryVisibilityItem) {
   flex-shrink: 0;
 }
 
+.result-row.absent .result-title-btn { opacity: 0.38; }
 .result-row:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 
 .result-title-btn {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { displayCommentaryLabel } from './commentaryLabelDisplay'
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import { commentaryLiveBookIdsKey } from './commentaryLiveBooks'
 import { IconChevronDown20Regular } from '@iconify-prerendered/vue-fluent'
 import type { CommentaryVisibilityItem } from '../bookViewTypes'
 import type { CommentaryTreeNode } from './commentaryTreeTypes'
@@ -15,6 +16,7 @@ const props = defineProps<{
 }>()
 
 const scopeKey = props.scopeKey
+const liveBookIds = inject(commentaryLiveBookIdsKey, null)
 
 const emit = defineEmits<{
   'toggle-item': [item: CommentaryVisibilityItem]
@@ -81,15 +83,23 @@ function toggleCheckbox(event: MouseEvent) {
   })
 }
 
+function isAbsent(bookId: number): boolean {
+  return liveBookIds?.value != null && !liveBookIds.value.has(bookId)
+}
+
+// A category with nothing on the selected line is greyed like an absent book.
+const sectionAbsent = computed(() => leafItems.value.length > 0 && leafItems.value.every((item) => isAbsent(item.bookId)))
+
+// First book that exists on the selected line; the first one at all when none does.
 function navigateToFirstBook() {
-  const first = leafItems.value[0]
+  const first = leafItems.value.find((item) => !isAbsent(item.bookId)) ?? leafItems.value[0]
   if (first != null) emit('navigate-to-book', first.bookId)
 }
 </script>
 
 <template>
   <div style="display: contents">
-    <div class="row section-row" :class="[sectionState, { expanded }]" :data-rung="rung">
+    <div class="row section-row" :class="[sectionState, { expanded, absent: sectionAbsent }]" :data-rung="rung">
       <button class="expander" :class="{ open: expanded }" @click.stop="expanded = !expanded">
         <span class="expander-icon"><IconChevronDown20Regular /></span>
       </button>
@@ -119,7 +129,7 @@ function navigateToFirstBook() {
         <div
           v-else
           class="row book-row"
-          :class="{ unchecked: !child.isChecked }"
+          :class="{ unchecked: !child.isChecked, absent: isAbsent(child.bookId) }"
         >
           <button class="book-title" @click="emit('navigate-to-book', child.bookId)">
             {{ child.bookTitle }}
@@ -176,6 +186,9 @@ function navigateToFirstBook() {
 
 /* font-weight pinned, not inherited: books are the ladder's lightest rung. */
 .book-row { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
+/* No content on the selected line: slightly greyed, still clickable. */
+.book-row.absent .book-title,
+.section-row.absent .section-title { opacity: 0.38; }
 
 /* ── Expander button (left side in RTL) ── */
 .expander {

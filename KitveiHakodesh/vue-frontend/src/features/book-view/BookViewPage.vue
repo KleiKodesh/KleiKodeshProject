@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed, watch, nextTick, inject, onBeforeUnmount, shallowReactive } from 'vue'
+import { ref, computed, watch, nextTick, inject, provide, onBeforeUnmount, shallowReactive } from 'vue'
+import { commentaryLiveBookIdsKey } from './commentary/commentaryLiveBooks'
 import { watchDebounced } from '@vueuse/core'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookView } from './useBookView'
@@ -111,7 +112,7 @@ const {
   publisherBanner,
   versions, activeVersionId, selectVersion, versionPersistState,
   hebrewBooksEditions, hebrewBooksTalmudPdfPath,
-  filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
+  groups: commentaryLiveGroups, filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
   tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
   getHighlightsForLine, applyHighlight, clearHighlight,
@@ -206,6 +207,10 @@ const sideColumnsKey = computed(() => `${sideCommentaryOpen.value}:${sideLeftCom
 // Everything a commentary panel needs that is NOT per panel. Bound with v-bind on
 // every host so the shared list is written once. (A panel's line and its commentary
 // are per panel: the host takes them from panel.source.)
+provide(commentaryLiveBookIdsKey, computed(() =>
+  commentaryLiveGroups.value.length ? new Set(commentaryLiveGroups.value.map((group) => group.bookId)) : null,
+))
+
 const commentarySharedProps = computed(() => ({
   bookId,
   // The filter tree's rows. Shared: every panel filters the same book list, and
