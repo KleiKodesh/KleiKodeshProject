@@ -11,6 +11,10 @@ import MonthlyView from './MonthlyView.vue'
 import ZmanimWidget from '@/features/widgets/ZmanimWidget.vue'
 import DailyLearningWidget from '@/features/widgets/DailyLearningWidget.vue'
 import DayRemindersDialog from './DayRemindersDialog.vue'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useThemeStore } from '@/theme/themeStore'
+import { useTabStore } from '@/stores/tabStore'
 
 /**
  * The extended calendar: a click on a day picks it, and that day's zmanim and daily learning
@@ -75,7 +79,26 @@ function onSelectGregYear(y: number) {
   weekly.goToDate(new Date(y, monthly.gregMonth.value, 1))
 }
 
+// Inside a widget window there is no title bar, so the dark mode toggle and Ctrl+L live here.
+const pageRoot = ref<HTMLElement | null>(null)
+const inWidget = ref(false)
+const hostWindow = useHostWindow()
+const themeStore = useThemeStore()
+useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
+  if (!inWidget.value || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyL') return
+  e.preventDefault()
+  themeStore.toggleDarkMode()
+})
+
+// The calendar opened by its Windows shortcut is alone on screen: a button brings up the app.
+const tabStore = useTabStore()
+function openApp() {
+  if (tabStore.extraWindowKeys.length === 0) tabStore.openWindowForWaitingTabs()
+  else tabStore.openNewWindow()
+}
+
 onMounted(() => {
+  inWidget.value = !!pageRoot.value?.closest('[data-widget]')
   weekly.reset()
   monthly.reset()
   initZmanim()
@@ -83,9 +106,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page" :class="{ 'page--extended': props.extended }">
+  <div ref="pageRoot" class="page" :class="{ 'page--extended': props.extended }">
     <PageCard class="calendar-card">
           <CalendarHeader
+            :theme-toggle="inWidget"
+            :open-app="inWidget && fromShortcut"
+            @open-app="openApp"
             :view-mode="viewMode"
             :reminders="props.extended"
             :side-panel="props.extended ? sidePanel : undefined"

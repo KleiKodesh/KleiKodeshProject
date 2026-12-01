@@ -9,13 +9,19 @@ import {
   IconPanelLeft20Filled,
   IconCalendarAgenda20Regular,
   IconCalendarMonth20Regular,
+  IconBook20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import ThemeToggle from '@/theme/ThemeToggle.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useDropdownViewportFit } from '@/composables/useDropdownViewportFit'
 import { HEB_MONTHS, GREG_MONTHS, hebYearGem } from './useMonthlyView'
 
 const props = defineProps<{
   viewMode: 'weekly' | 'monthly'
+  /** Show the dark mode toggle (a widget window has no title bar to hold it). */
+  themeToggle?: boolean
+  /** Show the button that opens the main Kitvei Hakodesh window (the calendar opened by its Windows shortcut). */
+  openApp?: boolean
   /** Show the reminders bell (the full calendar, where a day can be picked). */
   reminders?: boolean
   /** The side panel (zmanim, daily learning) shown; undefined = no panel button. */
@@ -33,6 +39,7 @@ const emit = defineEmits<{
   (e: 'next'): void
   (e: 'today'): void
   (e: 'reminders'): void
+  (e: 'open-app'): void
   (e: 'toggle-side-panel'): void
   (e: 'set-view', mode: 'weekly' | 'monthly'): void
   (e: 'select-heb-month', m: number): void
@@ -167,6 +174,8 @@ function selectGregYear(y: number) {
         :title="$t(sidePanel ? 'hebrewCalendar.sidePanel.hide' : 'hebrewCalendar.sidePanel.show')"
         @click="emit('toggle-side-panel')"
       ><IconPanelLeft20Filled v-if="sidePanel" /><IconPanelLeft20Regular v-else /></button>
+      <ThemeToggle v-if="themeToggle" class="nav-btn" />
+      <button v-if="openApp" class="nav-btn" :title="$t('hebrewCalendar.nav.openApp')" @click="emit('open-app')"><IconBook20Regular /></button>
       <div class="sep" />
       <button
         class="nav-btn"

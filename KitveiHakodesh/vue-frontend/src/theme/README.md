@@ -26,7 +26,7 @@ Watcher: any change to `themePreset` or `readingBackground` → persist to local
 
 **ThemePicker.vue** — custom theme-selection dropdown (not a native `<select>`). Reads `themePreset` from `themeStore` via `storeToRefs`. Renders a grid: rows are theme families, columns are Light and Dark variants. Each cell shows a mini swatch (background, accent, text). Theme family/variant data is grouped from `themes.json` at component initialization. The dropdown is teleported to `<body>` with `position: fixed` and opens up or down based on available space (max-height 320px). Uses `useDropdownClose` with `ignore: [boxRef]`; the toggle is handled manually by checking `isOpen` in the `toggle()` function rather than passing a `toggleButton` option.
 
-**ThemeToggle.vue** — light/dark toggle button in the title bar. Calls `themeStore.toggleDarkMode()`. Not for use elsewhere. The `Ctrl+L` keyboard shortcut in `AppTitleBar.vue` calls the same method.
+**ThemeToggle.vue** — light/dark toggle button in the title bar. Calls `themeStore.toggleDarkMode()`. Also used in the calendar widget's header (a widget window has no title bar). The `Ctrl+L` keyboard shortcut in `AppTitleBar.vue` calls the same method; the calendar page listens for it in its own widget window.
 
 **themeTypes.ts** — TypeScript types for theme presets and theme objects. Import types from here.
 
