@@ -51,6 +51,7 @@ import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane
 import FastDocViewPagedView from './FastDocViewPagedView.vue'
 import FastDocViewThumbnails from './FastDocViewThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
+import type { PagedFit } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
@@ -98,6 +99,28 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
 
 // ── Position and zoom (per tab, in TabState) ─────────────────────────────────
 const initialIndex = ref<number | undefined>(undefined)
+/** The Pages view's zoom follows the window ('auto' by default, as the PDF viewer); null = the reader's own zoom (a typed / stepped / wheel zoom). */
+const pagesFit = ref<PagedFit | null>('auto')
+const pagesPaper = ref<'theme' | 'white'>('theme')
+function setPagesFit(fit: PagedFit) {
+  pagesFit.value = fit
+  void patchTabState({ fastDocViewPagesFit: fit })
+}
+function setPagesPaper(paper: 'theme' | 'white') {
+  pagesPaper.value = paper
+  void patchTabState({ fastDocViewPagesPaper: paper })
+}
+/** The Pages view changed the zoom to fit the window: shown and kept like any zoom, the fit stays. */
+function onPagedZoomChange(percent: number) {
+  zoom.value = percent
+  void saveZoom()
+}
+/** The reader's own zoom ends a fit (the dropdown then shows none chosen). */
+function endPagesFit() {
+  if (pagesFit.value === null) return
+  pagesFit.value = null
+  void patchTabState({ fastDocViewPagesFit: 'manual' })
+}
 /** The Pages view's exact saved reading position (page start + px below it), used when it is for the block opened at. */
 const initialPagedAnchor = ref<{ block: number; offset: number; delta: number } | null>(null)
 const initialOffsetPx = ref(0)
@@ -165,6 +188,7 @@ async function saveZoom() {
   })
 }
 function setZoom(value: number) {
+  endPagesFit()
   zoom.value = value
   void saveZoom()
 }
@@ -173,6 +197,7 @@ function setNotesZoom(value: number) {
   void saveZoom()
 }
 function zoomBoth(step: (current: number) => number) {
+  endPagesFit()
   zoom.value = step(zoom.value)
   notesZoom.value = step(notesZoom.value)
   void saveZoom()
@@ -402,6 +427,10 @@ onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
   const saved = await tabStore.getTabViewState(tabId)
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
+  // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
+  if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit
+  else if (saved?.fastDocViewZoom != null) pagesFit.value = null
+  if (saved?.fastDocViewPagesPaper) pagesPaper.value = saved.fastDocViewPagesPaper
   if (saved?.fastDocViewNotesZoom != null) notesZoom.value = saved.fastDocViewNotesZoom
   // Per FILE (another file in this tab starts fresh): the position and the TOC's search, expanded headings and scroll -
   // places in that file's text. Per TAB (kept across files, as the book view keeps them per tab): zoom, the TOC and
@@ -1154,6 +1183,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :pages-view="pagesView"
       :page-number="pagedPage"
       :page-count="pagedPageCount"
+      :pages-fit="pagesFit"
+      :pages-paper="pagesPaper"
+      @set-pages-fit="setPagesFit"
+      @set-pages-paper="setPagesPaper"
       @go-to-page="pagedView?.goToPage($event)"
       @toggle-pages-view="togglePagesView"
       @toggle-ignore-margins="settingsStore.fastDocViewIgnoreMargins = !settingsStore.fastDocViewIgnoreMargins"
@@ -1298,6 +1331,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :zoom="zoom"
           :initial-block="initialIndex ?? 0"
           :initial-anchor="initialPagedAnchor"
+          :fit="pagesFit"
+          :paper="pagesPaper"
+          @zoom-change="onPagedZoomChange"
           :highlight="pagedHighlight"
           :current-match="pagedCurrentMatch"
           :scope-id="contentRootId"
