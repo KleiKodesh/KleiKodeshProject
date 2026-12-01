@@ -1301,6 +1301,20 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 /* A text file's line can be an empty run (<div class="text-line"><b></b></div>), which
    :empty does not catch: a zero-width space at its end gives it a line's height and adds
    nothing to a line that has text. */
+/* A line whose whole text sits inside <small> (a Torat Emet note line, nested down to 5 px): the glyphs shrink but the
+   line's own strut keeps the full size, so a one-line row stood 40 px tall around 5 px text (big gaps). The strut is
+   dropped (line-height 0 on the line) and the <small> sets its own leading, so the line follows its text. */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block])) {
+  line-height: 0;
+}
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small) {
+  line-height: var(--line-height, 1.6);
+}
+/* only the <small> that carries the text (data-te-block) keeps leading: the wrappers around it stay open around the line's end, and each with its own leading
+   made a phantom empty line under the text */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small:has(> small:only-child):not([data-te-block])) {
+  line-height: 0;
+}
 .fast-doc-view-block :deep(.text-line::after) {
   content: '\200b';
 }
