@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, provide, onMounted, ref, watch } from 'vue'
 import { commentaryLiveBookIdsKey } from './commentaryLiveBooks'
 import CommentaryTreeSectionNode from './CommentaryTreeSectionNode.vue'
 // Dismiss12 removes a search token.
@@ -24,10 +24,13 @@ const props = defineProps<{
   /** Check-tree scope of the panel this tree is filtering (see commentaryScopeKey). */
   scopeKey: string
   scrollToBook: (bookId: number) => void
+  /** Books with content on the line the panel shows; others are greyed. null = no line. */
+  liveBookIds?: Set<number> | null
 }>()
 
 
-const liveBookIds = inject(commentaryLiveBookIdsKey, null)
+const liveBookIds = computed(() => props.liveBookIds ?? null)
+provide(commentaryLiveBookIdsKey, liveBookIds)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 onMounted(() => nextTick(() => searchInputRef.value?.focus({ preventScroll: true })))
 

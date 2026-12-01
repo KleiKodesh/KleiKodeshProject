@@ -217,6 +217,7 @@ defineExpose({ view })
     <div v-if="showFilterPopup" ref="popupRef" class="filter-popup">
       <CommentaryTreePanel
         :groups="filterGroups"
+        :live-book-ids="panel.liveBookIds.value"
         :tree-state="panel.treeState"
         :scope-key="panel.scopeKey"
         :scroll-to-book="scrollToBook"

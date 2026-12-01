@@ -20,7 +20,7 @@
  * That is what makes the two panels genuinely independent views of one line.
  */
 import type { CommentaryUserAnnotations } from './commentaryUserAnnotations'
-import { reactive, ref, computed, watch } from 'vue'
+import { reactive, ref, computed, shallowRef, watch } from 'vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useCommentarySearch } from './useCommentarySearch'
 import { useCommentaryRender } from './useCommentaryRender'
@@ -127,6 +127,19 @@ export function useCommentaryPanelSlot(
   const detachment = useCommentaryPanelDetach(slot)
   const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook)
 
+  // Books with content on the line this panel shows - the filter tree greys the rest.
+  // null: no line to compare with. Kept as it was while a load is in flight, so the
+  // tree does not flicker; a line with no commentary at all gives an empty set.
+  const liveBookIds = shallowRef<Set<number> | null>(null)
+  watch(
+    [source.loading, source.commentaryLineId, source.groups],
+    ([loading, lineId, groups]) => {
+      if (loading) return
+      liveBookIds.value = lineId == null ? null : new Set(groups.map((group) => group.bookId))
+    },
+    { immediate: true },
+  )
+
   const treeState = reactive<CommentaryTreeState>({ searchQuery: '', tokens: [], visibilityList: [] })
   const fraction = ref(DEFAULT_FRACTION[slot])
 
@@ -227,6 +240,7 @@ export function useCommentaryPanelSlot(
     slot,
     scopeKey,
     treeState,
+    liveBookIds,
     filterOpen,
     toggleFilter,
     closeFilter,
