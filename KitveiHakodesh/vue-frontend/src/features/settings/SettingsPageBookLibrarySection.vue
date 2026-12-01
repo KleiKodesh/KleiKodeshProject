@@ -136,7 +136,7 @@ async function changeLibraries(change: () => Promise<AdditionalLibrary[]>) {
 }
 
 async function addLibrary() {
-  const picked = await pickLocalFilePath()
+  const picked = await pickLocalFilePath({ dbOnly: true })
   if (!picked) return
   const label = picked.fileName.replace(/\.[^.]+$/, '')
   await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))

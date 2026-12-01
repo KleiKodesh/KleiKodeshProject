@@ -210,15 +210,21 @@ export async function pickLocalFile(
 }
 
 /**
- * Shows the open-file dialog (PDF files only with `pdfOnly`) and returns the chosen PATH - nothing opens. Null on
- * cancel or failure. Used where the caller stores the path and opens it itself.
+ * Shows the open-file dialog (PDF files only with `pdfOnly`, database files first with `dbOnly`) and returns the
+ * chosen PATH - nothing opens and nothing is saved. Null on cancel or failure. Used where the caller stores the
+ * path and opens it itself.
  */
-export async function pickLocalFilePath(options: { pdfOnly?: boolean } = {}): Promise<{ filePath: string; fileName: string } | null> {
+export async function pickLocalFilePath(options: { pdfOnly?: boolean; dbOnly?: boolean } = {}): Promise<{ filePath: string; fileName: string } | null> {
   try {
+    const devOp = options.dbOnly ? 'pickDatabaseFile' : options.pdfOnly ? 'pickLocalPdf' : 'pickLocalFile'
     const res = typeof window.__webviewAction !== 'function'
-      ? await serviceCall<{ path?: string; fileName?: string; cancelled?: boolean }>(options.pdfOnly ? 'pickLocalPdf' : 'pickLocalFile', options.pdfOnly ? {} : { value: '' })
+      ? await serviceCall<{ path?: string; fileName?: string; cancelled?: boolean }>(devOp, options.pdfOnly || options.dbOnly ? {} : { value: '' })
           .then((r) => ({ filePath: r?.path, fileName: r?.fileName, cancelled: r?.cancelled, error: undefined as string | undefined }))
-      : await action<{ filePath?: string; fileName?: string; cancelled?: boolean; error?: string }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
+      : options.dbOnly
+        // The host's database dialog (.db / .sqlite first); pickDbPath only PICKS - the page saves.
+        ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickDbPath')
+            .then((r) => ({ filePath: r?.path, fileName: undefined as string | undefined, cancelled: r?.cancelled, error: r?.error }))
+        : await action<{ filePath?: string; fileName?: string; cancelled?: boolean; error?: string }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
     if (res.error) console.error('[bridge] pickFile (pick only) failed in the host: ' + res.error)
     if (!res.filePath || res.cancelled) return null
     const fileName = res.fileName || res.filePath.substring(Math.max(res.filePath.lastIndexOf('\\'), res.filePath.lastIndexOf('/')) + 1)

@@ -308,6 +308,17 @@ public sealed class Dispatcher(
                         : new PickLocalFileResult { Path = pickedPdf, FileName = System.IO.Path.GetFileName(pickedPdf) }));
                 }
 
+                // Database-file picker (SQLite files first), pick only: nothing is saved. The settings page's
+                // "add a book library" - the dev counterpart of the hosted app's pickDbPath dialog.
+                case "pickDatabaseFile":
+                {
+                    string? pickedDb = await NativeFilePicker.PickAsync(
+                        NativeFilePicker.DatabaseFilter, NativeFilePicker.DatabaseDialogTitle);
+                    return RpcResponse.Ok(MsgPack.Ser(pickedDb is null
+                        ? new PickLocalFileResult { Cancelled = true }
+                        : new PickLocalFileResult { Path = pickedDb, FileName = System.IO.Path.GetFileName(pickedDb) }));
+                }
+
                 // Show the NATIVE browse-for-folder dialog on the service's desktop. The browser has
                 // no folder picker that yields an absolute path, so dev could not otherwise feed a
                 // real folder to the settings page. Returns only the chosen PATH — no grant is

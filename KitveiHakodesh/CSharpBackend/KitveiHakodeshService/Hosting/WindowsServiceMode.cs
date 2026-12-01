@@ -29,7 +29,7 @@ public static class WindowsServiceMode
     /// themselves; the service refuses them plainly instead of hanging in session 0.</summary>
     private static readonly HashSet<string> DesktopOnlyOps = new(StringComparer.Ordinal)
     {
-        "pickLocalFile", "pickLocalPdf", "pickFolder", "pickSeforimDbPath",
+        "pickLocalFile", "pickLocalPdf", "pickDatabaseFile", "pickFolder", "pickSeforimDbPath",
         "exportToWord", "pasteIntoWord", "openInDefaultApp", "revealInFolder",
     };
 
