@@ -49,6 +49,8 @@ import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
 import FastDocViewPagedView from './FastDocViewPagedView.vue'
+import FastDocViewThumbnails from './FastDocViewThumbnails.vue'
+import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
@@ -103,6 +105,8 @@ const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
 /** The Pages view's page at the top and its page count (the toolbar's page box). */
 const pagedPage = ref(1)
 const pagedPageCount = ref(1)
+/** Pages the Pages view has laid out (from the first): the thumbnails exist for these. */
+const pagedLaidOut = ref(0)
 /** Switches between the continuous column and pages at the block the reader is at. */
 async function togglePagesView() {
   const block = pagesView.value ? pagedView.value?.topBlock() : windowedScroller.value?.readFirstVisible(0)?.index
@@ -482,14 +486,22 @@ function toggleToc(toggleButton?: HTMLElement | null) {
 
 // The side bar (the readers' shared one): the TOC tab and the in-document search results tab.
 // The tab shown is the last one used, shared by every document (and window), as the PDF view's.
-type FastDocViewSideMode = 'toc' | 'search'
+type FastDocViewSideMode = 'toc' | 'search' | 'thumbnails'
 const SIDE_MODES: ReaderSideMode<FastDocViewSideMode>[] = [
   { id: 'toc', icon: IconTextBulletListTree16Regular, label: 'components.sideBar.toc', iconClass: 'dir-icon-ltr', shortcut: 'Ctrl+K' },
   { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
 ]
+/** The Pages view adds its page thumbnails (the PDF reader's tab, preview only). */
+const THUMBNAILS_MODE: ReaderSideMode<FastDocViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'fastDocView.thumbnails' }
+const sideModes = computed(() => pagesView.value ? [SIDE_MODES[0]!, THUMBNAILS_MODE, SIDE_MODES[1]!] : SIDE_MODES)
 const sideMode = useLocalStorage<FastDocViewSideMode>('fastDocView.sidePanelMode', 'toc')
-// The TOC tab unmounts when the search tab is chosen: its state is kept, as on close.
-watch(sideMode, (mode, previous) => { if (previous === 'toc' && mode !== 'toc') snapshotTocState() }, { flush: 'sync' })
+/** The tab shown: the saved one (shared by every document), the TOC where the thumbnails tab is not offered (continuous view). */
+const shownSideMode = computed<FastDocViewSideMode>({
+  get: () => !pagesView.value && sideMode.value === 'thumbnails' ? 'toc' : sideMode.value,
+  set: (mode) => { sideMode.value = mode },
+})
+// The TOC tab unmounts when another tab is shown: its state is kept, as on close.
+watch(() => shownSideMode.value, (mode, previous) => { if (previous === 'toc' && mode !== 'toc') snapshotTocState() }, { flush: 'sync' })
 const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
 /** The text's search marks show: the bar open on the text, or the side bar's search tab. */
 /** What the Pages view marks: the query (and the words a query language matched) while the text search is shown. */
@@ -1127,8 +1139,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     >
       <ReaderSideBar
         v-if="tocVisible"
-        v-model:mode="sideMode"
-        :modes="SIDE_MODES"
+        v-model:mode="shownSideMode"
+        :modes="sideModes"
         :toggle-button-el="tocToggleButton"
         :is-overlay="sidePanelIsOverlay"
         class="fast-doc-view-toc"
@@ -1137,8 +1149,17 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       >
         <template #default="{ mode }">
           <FastDocViewToc v-if="mode === 'toc'" ref="tocRef" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
+          <!-- the Pages view's page thumbnails (each drawing carries the document stylesheet's scope attribute itself) -->
+          <FastDocViewThumbnails
+            v-else-if="mode === 'thumbnails' && pagesView && pagedView?.thumbnailSource()"
+            :page-count="pagedPageCount"
+            :laid-out-count="pagedLaidOut"
+            :page-number="pagedPage"
+            :source="pagedView.thumbnailSource()"
+            @select="pagedView?.goToPage($event)"
+          />
           <SideBarSearchResults
-            v-else
+            v-else-if="mode !== 'thumbnails'"
             ref="sideSearchRef"
             :count="search.matchCount.value"
             :searching="search.isSearching.value"
@@ -1235,7 +1256,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
           @position="savePagedPosition"
-          @page-info="pagedPage = $event.page; pagedPageCount = $event.total"
+          @page-info="pagedPage = $event.page; pagedPageCount = $event.total; pagedLaidOut = $event.laidOut"
         />
         <SplitPane v-else-if="fastDocument.summary.value" class="fast-doc-view-notes-split" :data-fast-doc-view-root="contentRootId" v-model="notesFraction" :bottom-visible="notesVisible && hasNotes" :second-place="effectiveNotesPlace">
           <template #top>

@@ -35,6 +35,8 @@
   "notesPlaceBottom": "הערות למטה",
   "notesPlaceRight": "הערות מימין",
   "notesPlaceLeft": "הערות משמאל",
+  "thumbnails": "תמונות עמודים",
+  "thumbnailPage": "עמוד {n}",
   "pagesView": "תצוגת עמודים\nהצג את המסמך כעמודים, עם כותרות עליונות ותחתונות והערות שוליים",
   "pagesLoading": "מסדר את העמודים",
   "ignoreMargins": "התעלם משולי המסמך\nרוחב עמודת קריאה רגיל",

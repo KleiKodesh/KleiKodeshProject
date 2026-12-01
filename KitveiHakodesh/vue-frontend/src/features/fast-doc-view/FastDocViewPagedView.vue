@@ -11,6 +11,7 @@ import { ZOOM_CONFIG } from '@/composables/useZoom'
 import { logged } from '@/utils/errorLog'
 import { FAST_DOC_VIEW_PICTURE_ATTRIBUTE } from './useFastDocViewPictures'
 import { layoutTabs } from './fastDocViewTabs'
+import type { FastDocViewThumbnailSource } from './FastDocViewThumbImage.vue'
 import { layoutMath } from './fastDocViewMath'
 import { layoutFontwork } from './fastDocViewFontwork'
 import { layoutShapeText } from './fastDocViewShapeText'
@@ -42,7 +43,7 @@ const emit = defineEmits<{
   /** The exact reading position (page start + px below it), saved with the tab. */
   position: [anchor: ReadingAnchor]
   /** The page at the top and the page count (the toolbar's page box). */
-  pageInfo: [info: { page: number; total: number }]
+  pageInfo: [info: { page: number; total: number; laidOut: number }]
 }>()
 
 /** Blocks / notes per service call: the service answers at most 100 (FastDocViewOpenDocuments.MaxBlocksPerRequest). */
@@ -189,12 +190,22 @@ function decorate(root: HTMLElement) {
 }
 
 let layoutSaved = false
-let lastPage = -1, lastTotal = -1
+let lastPage = -1, lastTotal = -1, lastLaidOut = -1
 function reportPage() {
   const info = view?.pageInfo()
-  if (!info || (info.page === lastPage && info.total === lastTotal)) return
-  lastPage = info.page; lastTotal = info.total
-  emit('pageInfo', { page: info.page, total: info.total })
+  const laidOut = view?.laidOutPageCount() ?? 0
+  if (!info || (info.page === lastPage && info.total === lastTotal && laidOut === lastLaidOut)) return
+  lastPage = info.page; lastTotal = info.total; lastLaidOut = laidOut
+  emit('pageInfo', { page: info.page, total: info.total, laidOut })
+}
+
+/** The thumbnails panel's source: the paginator's own page drawing, scaled; a bounded cache of drawn pages (per view). */
+const thumbnailSource: FastDocViewThumbnailSource = {
+  draw: (page, container, width) => view ? view.drawThumbnail(page, container, width) : Promise.resolve(false),
+  aspect: page => view?.pageAspect(page) ?? 1 / Math.SQRT2,
+  label: page => view?.pageLabel(page) ?? null,
+  cache: new Map(),
+  scopeId: props.scopeId,
 }
 
 let lastTop = -1
@@ -319,6 +330,8 @@ defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view?.jumpToBlock(block).catch(logged('FastDocViewPagedView: jumpToBlock')),
   goToPage: (page: number) => view?.goToPage(page).catch(logged('FastDocViewPagedView: goToPage')),
+  /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
+  thumbnailSource: () => thumbnailSource,
   topBlock: () => view?.topBlock() ?? props.initialBlock,
   /** The scrolling element (the page's Ctrl+wheel zoom listens on it). */
   hostElement: () => host.value,
