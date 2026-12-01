@@ -191,7 +191,7 @@ async function updateLibrary(slot: number) {
     updateStatuses.value[slot] = await startAdditionalLibraryUpdate(slot)
   } catch (error) {
     console.error('[settings] startAdditionalLibraryUpdate failed:', error)
-    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error) }
+    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error), patchFallbackReason: '' }
     return
   }
   updatePoll ??= setInterval(pollUpdates, 1000)
@@ -209,6 +209,8 @@ async function pollUpdates() {
         // It was running and the service now knows nothing of it: the service restarted mid-update.
         now = { ...now, error: 'The update stopped unexpectedly (the service restarted?). The downloaded part is kept; try again.' }
       }
+      if (now.patchFallbackReason && now.patchFallbackReason !== before.patchFallbackReason)
+        console.warn('[settings] library update: patch not used, full download instead:', now.patchFallbackReason)
       updateStatuses.value[slot] = now
       if (now.phase === 'done') {
         delete updateChecks.value[slot]
@@ -237,9 +239,18 @@ function updateRunLine(slot: number): string {
   if (!s) return ''
   if (s.error) return t('settings.libraries.updateFailed', { error: s.error.split('\n')[0] })
   const mb = (bytes: number) => Math.round(bytes / 1048576)
+  const percent = (s.total > 0 ? Math.floor((s.done * 100) / s.total) : 0)
   switch (s.phase) {
-    case 'downloading':
-      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseDownloading', { done: mb(s.done), total: mb(s.total) }) })
+    case 'checking':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseChecking', { percent }) })
+    case 'downloading-patch':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseDownloadingPatch', { done: mb(s.done), total: mb(s.total) }) })
+    case 'patching':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phasePatching', { percent }) })
+    case 'downloading': {
+      const line = t('settings.libraries.updating', { phase: t('settings.libraries.phaseDownloading', { done: mb(s.done), total: mb(s.total) }) })
+      return s.patchFallbackReason ? line + ' ' + t('settings.libraries.patchNotUsed') : line
+    }
     case 'unpacking':
       return t('settings.libraries.updating', { phase: t('settings.libraries.phaseUnpacking') })
     case 'verifying':

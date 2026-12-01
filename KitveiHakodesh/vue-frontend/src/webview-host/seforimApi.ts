@@ -612,7 +612,8 @@ export function checkAdditionalLibraryUpdate(slot: number): Promise<AdditionalLi
 /** Where an extra library's update stands. */
 export interface AdditionalLibraryUpdateStatus {
   slot: number
-  /** 'idle' | 'downloading' | 'unpacking' | 'verifying' | 'replacing' | 'done' */
+  /** 'idle' | 'checking' | 'downloading-patch' | 'patching' | 'downloading' | 'unpacking' | 'verifying' | 'replacing' | 'done'
+   *  ('checking' hashes the installed file to see whether the small patch applies to it). */
   phase: string
   done: number
   total: number
@@ -620,6 +621,8 @@ export interface AdditionalLibraryUpdateStatus {
   version: number
   /** Empty unless the update stopped; the full reason. */
   error: string
+  /** Why the patch could not be used and the full download was taken instead; empty otherwise. */
+  patchFallbackReason: string
 }
 
 /** Starts installing the newer version in the background (the service downloads, verifies, replaces). */

@@ -57,6 +57,8 @@
        built-in corpus reader is not used from here. -->
   <ItemGroup>
     <InternalsVisibleTo Include="KitveiHakodeshService.Tests" />
+    <!-- CI rig of the extra-library delta update (.github/workflows/library-delta-check.yml). -->
+    <InternalsVisibleTo Include="LibraryDeltaCheck" />
   </ItemGroup>
 
   <ItemGroup>

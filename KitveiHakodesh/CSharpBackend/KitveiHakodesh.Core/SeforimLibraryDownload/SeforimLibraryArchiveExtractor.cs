@@ -109,8 +109,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             }
         }
 
-        /// <summary>Read-only, forward-only stream over files one after another, hashing each.</summary>
-        private sealed class ConcatenatedPartsStream : Stream
+        /// <summary>Read-only, forward-only stream over files one after another, hashing each (also feeds
+        /// <see cref="SeforimLibraryZstdPatchFrom"/>).</summary>
+        internal sealed class ConcatenatedPartsStream : Stream
         {
             private readonly IReadOnlyList<SeforimLibraryArchivePart> _parts;
             private int _index = -1;

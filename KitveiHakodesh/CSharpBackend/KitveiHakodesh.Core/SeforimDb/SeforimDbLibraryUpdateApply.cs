@@ -18,7 +18,8 @@ namespace KitveiHakodesh.Core.SeforimDb
     public sealed class AdditionalLibraryUpdateStatus
     {
         public int Slot { get; set; }
-        /// <summary>"idle", "downloading", "unpacking", "verifying", "replacing" or "done".</summary>
+        /// <summary>"idle", "checking" (hashing the installed file for a patch), "downloading-patch", "patching",
+        /// "downloading", "unpacking", "verifying", "replacing" or "done".</summary>
         public string Phase { get; set; } = "idle";
         /// <summary>Bytes done and in total of the current phase (0 when not measured).</summary>
         public long Done { get; set; }
@@ -27,11 +28,18 @@ namespace KitveiHakodesh.Core.SeforimDb
         public int Version { get; set; }
         /// <summary>Empty unless the update stopped; the full reason.</summary>
         public string Error { get; set; } = "";
+        /// <summary>Why the patch (delta) could not be used and the full download was taken instead; empty
+        /// when there was no patch for the installed version or it worked.</summary>
+        public string PatchFallbackReason { get; set; } = "";
     }
 
     /// <summary>
     /// Installs a newer version of an extra library from its signed manifest (see
-    /// <see cref="SeforimDbLibraryUpdateCheck"/>): downloads the full archive (resumable, each part's
+    /// <see cref="SeforimDbLibraryUpdateCheck"/>). When the manifest has a patch from the installed version
+    /// and the installed file is exactly that version (its sha256), the patch (~1% of the full download) is
+    /// downloaded and applied beside the library (<see cref="SeforimLibraryZstdPatchFrom"/>); the result goes
+    /// through the same verification and swap. Any failure of the patch path removes what it staged and the
+    /// same run continues with the full download: downloads the full archive (resumable, each part's
     /// sha256 checked), unpacks it NEXT TO the library file (same folder, so the final swap is one
     /// rename), verifies size and sha256 of the whole file and that it opens as a book database of the
     /// expected library and version, and only then replaces the old file. Any failure leaves the old
@@ -69,37 +77,201 @@ namespace KitveiHakodesh.Core.SeforimDb
                 catch (Exception e)
                 {
                     // The full reason goes to the settings page, which logs it to its console.
-                    Statuses[library.Slot] = new AdditionalLibraryUpdateStatus { Slot = library.Slot, Phase = "idle", Error = e.ToString() };
+                    Statuses[library.Slot] = new AdditionalLibraryUpdateStatus
+                    {
+                        Slot = library.Slot, Phase = "idle", Error = e.ToString(),
+                        PatchFallbackReason = StatusOf(library.Slot).PatchFallbackReason,
+                    };
                 }
                 finally { Running.TryRemove(library.Slot, out _); }
             });
             return true;
         }
 
-        private static void Report(int slot, string phase, long done, long total, int version = 0) =>
-            Statuses[slot] = new AdditionalLibraryUpdateStatus { Slot = slot, Phase = phase, Done = done, Total = total, Version = version };
+        private static void Report(int slot, string phase, long done, long total, int version = 0, string patchFallbackReason = "") =>
+            Statuses[slot] = new AdditionalLibraryUpdateStatus
+            {
+                Slot = slot, Phase = phase, Done = done, Total = total, Version = version,
+                PatchFallbackReason = patchFallbackReason.Length > 0 ? patchFallbackReason : StatusOf(slot).PatchFallbackReason,
+            };
 
         private static async Task RunAsync(SeforimDbAdditionalLibrary library, CancellationToken ct)
         {
             var (check, manifest) = await SeforimDbLibraryUpdateCheck.CheckWithManifestAsync(library, ct);
             if (check.Error.Length > 0) throw new InvalidOperationException(check.Error);
             if (manifest == null || !check.UpdateAvailable) throw new InvalidOperationException("There is no newer version to install.");
-            var full = manifest.Full;
-            if (full?.Parts == null || full.Parts.Count == 0 || !string.Equals(full.Compression, "zstd", StringComparison.Ordinal))
-                throw new InvalidDataException("The manifest has no full zstd archive to install.");
 
             string target = library.Path;
             string staged = target + ".update";
             // One installer per library file across processes (the service and another host): the staging files
             // beside the library are shared, so a second one must not start. Removed when this one ends.
             using var installLock = TryLockInstall(target + ".update-lock");
+
+            // The patch first. Anything short of a verified staged file is reported and the full download follows.
+            var (delta, skipReason) = await SelectDeltaAsync(manifest, check.InstalledVersion, target,
+                (done, total) => Report(library.Slot, "checking", done, total), ct);
+            if (delta != null)
+            {
+                string? failure = await TryStageFromDeltaAsync(manifest, delta, target, staged,
+                    (phase, done, total) => Report(library.Slot, phase, done, total), ct);
+                if (failure == null)
+                {
+                    try
+                    {
+                        SwapVerified(library, target, staged, manifest);
+                        return;
+                    }
+                    finally
+                    {
+                        SeforimDbQueries.ReleaseAllConnections();
+                        TryDelete(staged);
+                    }
+                }
+                skipReason = failure;
+            }
+            if (skipReason.Length > 0) Report(library.Slot, "downloading", 0, 0, patchFallbackReason: skipReason);
+            await InstallFullAsync(library, manifest, target, staged, ct);
+        }
+
+        /// <summary>The patch to use, or null and why not ("" when the manifest has none for this version).
+        /// Hashes the installed file: a patch applies only to the exact bytes it was made from.</summary>
+        internal static async Task<(LibraryUpdateDelta? Delta, string Reason)> SelectDeltaAsync(
+            LibraryUpdateManifest manifest, int installedVersion, string target, Action<long, long> onHashProgress, CancellationToken ct)
+        {
+            var delta = manifest.Delta?.Find(d => d.FromDbVersion == installedVersion);
+            if (delta == null) return (null, "");
+            if (!SeforimLibraryZstdPatchFrom.Enabled) return (null, "Patch updates are turned off in this build.");
+            if (!string.Equals(delta.Compression, SeforimLibraryZstdPatchFrom.Compression, StringComparison.Ordinal))
+                return (null, "The patch uses an unsupported compression (" + delta.Compression + ").");
+            if (delta.Parts == null || delta.Parts.Count == 0 || delta.Size <= 0 || delta.Sha256.Length == 0 || delta.FromSha256.Length == 0)
+                return (null, "The manifest's patch entry is incomplete.");
+            if (!Environment.Is64BitProcess) return (null, "Patching needs a 64-bit process.");
+            string installedSha;
+            try { installedSha = await Sha256OfAsync(target, ct, onHashProgress); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return (null, "The installed library file could not be read to check it (" + e.Message + ").");
+            }
+            if (!string.Equals(installedSha, delta.FromSha256, StringComparison.OrdinalIgnoreCase))
+                return (null, "The installed library file is not the exact version " + installedVersion + " the patch was made from (sha256 differs).");
+            return (delta, "");
+        }
+
+        /// <summary>Downloads the patch, applies it into <paramref name="staged"/> and verifies the result exactly as
+        /// the full path does. Returns null when <paramref name="staged"/> is verified, else the reason (and nothing
+        /// is left staged). The installed file is only read.</summary>
+        private static async Task<string?> TryStageFromDeltaAsync(LibraryUpdateManifest manifest, LibraryUpdateDelta delta,
+            string target, string staged, Action<string, long, long> report, CancellationToken ct)
+        {
+            var partFiles = new List<string>();
+            var resumeFiles = new List<string>();
+            var parts = new List<SeforimLibraryArchivePart>();
+            try
+            {
+                // The patch path's own need: the patch, plus the new file built beside the old one.
+                RequireFreeSpace(target, delta.TotalPartBytes(), delta.Size, ".update-patch");
+                long totalBytes = delta.TotalPartBytes(), doneBefore = 0;
+                var downloader = new SeforimLibraryResumableFileDownload(DownloadClient);
+                for (int i = 0; i < delta.Parts!.Count; i++)
+                {
+                    var part = delta.Parts[i];
+                    SeforimDbLibraryUpdateCheck.RequireTrustedUrl(part.Url);
+                    string partPath = target + ".update-patch" + i;
+                    string resumePath = partPath + ".resume";
+                    partFiles.Add(partPath);
+                    resumeFiles.Add(resumePath);
+                    long before = doneBefore;
+                    var asset = new SeforimLibraryReleaseAsset("patch" + i, part.Size, part.Url, part.Sha256);
+                    await downloader.DownloadAsync(manifest.DbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) + "-from-" +
+                        delta.FromDbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), asset,
+                        partPath, resumePath, (done, _) => report("downloading-patch", before + done, totalBytes), ct);
+                    doneBefore += part.Size;
+                    parts.Add(new SeforimLibraryArchivePart(partPath, part.Sha256));
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e)
+            {
+                foreach (string path in partFiles) TryDelete(path);
+                foreach (string path in resumeFiles) TryDelete(path);
+                return FallbackReason(e);
+            }
+            try { return await TryPatchAndVerifyAsync(manifest, delta, target, parts, staged, report, ct); }
+            finally
+            {
+                // Small (~1% of the full download): never kept once used, whatever the outcome.
+                foreach (string path in partFiles) TryDelete(path);
+                foreach (string path in resumeFiles) TryDelete(path);
+            }
+        }
+
+        /// <summary>Applies downloaded patch parts (each checked against its sha256) to the installed file into
+        /// <paramref name="staged"/> and verifies it. Null when <paramref name="staged"/> is verified; else the reason,
+        /// and <paramref name="staged"/> is removed. The installed file is only read.</summary>
+        internal static async Task<string?> TryPatchAndVerifyAsync(LibraryUpdateManifest manifest, LibraryUpdateDelta delta, string target,
+            IReadOnlyList<SeforimLibraryArchivePart> parts, string staged, Action<string, long, long> report, CancellationToken ct)
+        {
+            try
+            {
+                report("patching", 0, delta.Size);
+                await Task.Run(() => SeforimLibraryZstdPatchFrom.Apply(target, parts, staged, delta.Size,
+                    (done, total) => report("patching", done, total), ct), ct);
+                report("verifying", 0, delta.Size);
+                await VerifyStagedAsync(staged, delta.Size, delta.Sha256, manifest, ct);
+                return null;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e)
+            {
+                SeforimDbQueries.ReleaseAllConnections();
+                TryDelete(staged);
+                return FallbackReason(e);
+            }
+        }
+
+        /// <summary>Not swallowed: the reason is returned, shown in the status, and the full download follows.</summary>
+        private static string FallbackReason(Exception e) => "The patch could not be used (" + e.GetType().Name + ": " + e.Message + ")";
+
+        /// <summary>The whole staged file must be exactly what the signed manifest says, and be that library.
+        /// Size or sha256 wrong: <see cref="InvalidDataException"/> (the bytes are bad).</summary>
+        private static async Task VerifyStagedAsync(string staged, long size, string sha256, LibraryUpdateManifest manifest, CancellationToken ct)
+        {
+            if (new FileInfo(staged).Length != size)
+                throw new InvalidDataException("The new library file has the wrong size.");
+            if (!string.Equals(await Sha256OfAsync(staged, ct), sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The new library file does not match the manifest's sha256.");
+            string? problem = SeforimDbQueries.ProbeLibraryFile(staged);
+            if (problem != null) throw new InvalidOperationException("The new library file is not usable: " + problem);
+            var meta = SeforimDbQueries.ReadSchemaMetaOfFile(staged);
+            if (!meta.TryGetValue("library_id", out string? id) || id != manifest.LibraryId ||
+                !meta.TryGetValue("db_version", out string? version) || version != manifest.DbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                throw new InvalidOperationException("The new library file is not the library and version the manifest names.");
+        }
+
+        /// <summary>Swaps a verified staged file in. The user may have removed the library meanwhile: then nothing is replaced.</summary>
+        private static void SwapVerified(SeforimDbAdditionalLibrary library, string target, string staged, LibraryUpdateManifest manifest)
+        {
+            Report(library.Slot, "replacing", 0, 0);
+            if (!SeforimDbAdditionalLibraries.GetAll().Any(l => l.Slot == library.Slot &&
+                    string.Equals(l.Path, target, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
+            SwapIntoPlace(staged, target);
+            SeforimDbQueries.RaiseAdditionalLibraryInstalled(library.Slot);
+            Report(library.Slot, "done", 0, 0, manifest.DbVersion);
+        }
+
+        private static async Task InstallFullAsync(SeforimDbAdditionalLibrary library, LibraryUpdateManifest manifest, string target, string staged, CancellationToken ct)
+        {
+            var full = manifest.Full;
+            if (full?.Parts == null || full.Parts.Count == 0 || !string.Equals(full.Compression, "zstd", StringComparison.Ordinal))
+                throw new InvalidDataException("The manifest has no full zstd archive to install.");
             var partFiles = new List<string>();
             var resumeFiles = new List<string>();
             bool finished = false, discardParts = false;
             try
             {
                 RemoveStalePartsBeyond(target, full.Parts.Count);
-                RequireFreeSpace(target, full.TotalPartBytes(), full.Size);
+                RequireFreeSpace(target, full.TotalPartBytes(), full.Size, ".update-part");
 
                 // 1. Download every part, resumable; each part's sha256 is checked while it is unpacked.
                 long totalBytes = full.TotalPartBytes(), doneBefore = 0;
@@ -137,34 +309,16 @@ namespace KitveiHakodesh.Core.SeforimDb
 
                 // 3. The whole file must be exactly what the signed manifest says, and be that library.
                 Report(library.Slot, "verifying", 0, full.Size);
-                try
-                {
-                    if (new FileInfo(staged).Length != full.Size)
-                        throw new InvalidDataException("The unpacked library has the wrong size.");
-                    if (!string.Equals(await Sha256OfAsync(staged, ct), full.Sha256, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("The unpacked library does not match the manifest's sha256.");
-                }
+                try { await VerifyStagedAsync(staged, full.Size, full.Sha256, manifest, ct); }
                 catch (InvalidDataException)
                 {
-                    discardParts = true;
+                    discardParts = true;   // size or sha256 wrong: the downloaded bytes are bad
                     throw;
                 }
-                string? problem = SeforimDbQueries.ProbeLibraryFile(staged);
-                if (problem != null) throw new InvalidDataException("The new library file is not usable: " + problem);
-                var meta = SeforimDbQueries.ReadSchemaMetaOfFile(staged);
-                if (!meta.TryGetValue("library_id", out string? id) || id != manifest.LibraryId ||
-                    !meta.TryGetValue("db_version", out string? version) || version != manifest.DbVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    throw new InvalidDataException("The new library file is not the library and version the manifest names.");
 
-                // 4. Swap. The user may have removed the library meanwhile: then nothing is replaced.
-                Report(library.Slot, "replacing", 0, 0);
-                if (!SeforimDbAdditionalLibraries.GetAll().Any(l => l.Slot == library.Slot &&
-                        string.Equals(l.Path, target, StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
-                SwapIntoPlace(staged, target);
+                // 4. Swap.
+                SwapVerified(library, target, staged, manifest);
                 finished = true;
-                SeforimDbQueries.RaiseAdditionalLibraryInstalled(library.Slot);
-                Report(library.Slot, "done", 0, 0, manifest.DbVersion);
             }
             finally
             {
@@ -226,11 +380,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
-        /// <summary>Peak need: the parts still to download, plus the unpacked file, plus headroom.</summary>
-        private static void RequireFreeSpace(string target, long partBytes, long unpackedBytes)
+        /// <summary>Peak need: the parts still to download (<paramref name="partSuffix"/> files), plus the new file, plus headroom.</summary>
+        private static void RequireFreeSpace(string target, long partBytes, long unpackedBytes, string partSuffix)
         {
             string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
-            long alreadyDownloaded = Directory.EnumerateFiles(folder, Path.GetFileName(target) + ".update-part*")
+            long alreadyDownloaded = Directory.EnumerateFiles(folder, Path.GetFileName(target) + partSuffix + "*")
                 .Where(f => !f.EndsWith(".resume", StringComparison.Ordinal)).Sum(f => new FileInfo(f).Length);
             long needed = Math.Max(0, partBytes - alreadyDownloaded) + unpackedBytes + SpaceMarginBytes;
             long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(target))!).AvailableFreeSpace;
@@ -239,13 +393,20 @@ namespace KitveiHakodesh.Core.SeforimDb
                     (free / 1048576) + " MB free.");
         }
 
-        private static async Task<string> Sha256OfAsync(string path, CancellationToken ct)
+        internal static async Task<string> Sha256OfAsync(string path, CancellationToken ct, Action<long, long>? onProgress = null)
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            // ReadWrite: the installed library may be open in SQLite (read-only use) while it is hashed.
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20, FileOptions.SequentialScan);
             var buffer = new byte[1 << 20];
+            long total = stream.Length, done = 0;
             int read;
-            while ((read = await stream.ReadAsync(buffer, ct)) > 0) hash.AppendData(buffer, 0, read);
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                hash.AppendData(buffer, 0, read);
+                done += read;
+                onProgress?.Invoke(done, total);
+            }
             return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
         }
 
