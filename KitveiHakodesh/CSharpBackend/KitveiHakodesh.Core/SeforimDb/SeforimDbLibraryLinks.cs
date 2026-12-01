@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -221,8 +222,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Title, folder chain and tree order of books of any library, in the global id space
-        /// (an extra library's folder ids lifted too, so they never meet the main library's). An extra
-        /// library's books have no stored tree order: they sort after the main library's.</summary>
+        /// (an extra library's folder ids lifted too, so they never meet the main library's; its folder
+        /// chain is the merged tree's). An extra library's books have no stored tree order: they sort
+        /// after the main library's.</summary>
         private BookFactsData BookFactsAcrossLibraries(List<int> globalBookIds)
         {
             var all = new BookFactsData();
@@ -242,12 +244,17 @@ namespace KitveiHakodesh.Core.SeforimDb
                 }
                 var reader = ReaderOfLibrary(slot);
                 if (reader == null) continue;
-                using var session = reader.OpenReadSession();
-                var part = session.ReadBookFactsData(locals, withTreeOrders: false);
-                foreach (var (id, book) in part.Books)
-                    all.Books[SeforimDbLibraryId.ToGlobalSmall(slot, id)] =
-                        (book.Title, book.CategoryId is int category ? SeforimDbLibraryId.ToGlobalSmall(slot, category) : null);
-                foreach (var (id, chain) in part.CategoryChains) all.CategoryChains[SeforimDbLibraryId.ToGlobalSmall(slot, id)] = chain;
+                // The folders are those of the MERGED catalog tree (a library file need not have
+                // category_closure), leaf first like the main library's chains.
+                var graph = CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll());
+                foreach (var (local, title, categoryId) in reader.ReadBookTitlesAndCategories(locals))
+                {
+                    int? globalCategory = categoryId is int category ? SeforimDbLibraryId.ToGlobalSmall(slot, category) : null;
+                    all.Books[SeforimDbLibraryId.ToGlobalSmall(slot, local)] = (title, globalCategory);
+                    if (globalCategory is int lifted && !all.CategoryChains.ContainsKey(lifted)
+                        && graph.PathTitles(slot, categoryId!.Value) is { } rootFirst)
+                        all.CategoryChains[lifted] = Enumerable.Reverse(rootFirst).ToList();
+                }
             }
             return all;
         }
