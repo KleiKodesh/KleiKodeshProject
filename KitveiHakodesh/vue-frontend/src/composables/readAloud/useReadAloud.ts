@@ -273,12 +273,15 @@ export function useReadAloud() {
     }
   }
 
-  /** Starts reading: the selection if there is one, else the document from `fromLine`. */
-  function start(lineSource: ReadAloudLineSource, fromLine: number) {
+  /**
+   * Starts reading: the selection if there is one, else the document from `fromLine` - from its
+   * character `fromChar` (in the line's shown text) when the viewer knows where the screen starts.
+   */
+  function start(lineSource: ReadAloudLineSource, fromLine: number, fromChar = 0) {
     if (!isSupported) return
     stop()
     source = lineSource
-    void run(fromLine, true)
+    void run(fromLine, true, fromChar)
   }
 
   /** Restarts from another line of the same book - skip, or a changed voice or speed. */

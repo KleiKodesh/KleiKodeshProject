@@ -37,12 +37,12 @@ const props = defineProps<{
   highlight?: { query: string; words: readonly string[] | null } | null
   /** The match the search bar is on (null = none): its block and which of that block's matches. */
   currentMatch?: { block: number; occurrence: number } | null
+  /** The word being read aloud (null = none): its block and its letters - coloured on the page, followed. */
+  readAloudWord?: ReadAloudWordMark | null
   /** The page's stylesheet scope (data-fast-doc-view-root): the document's CSS applies inside it only. */
   scopeId: string
 }>()
 
-  /** The word being read aloud (null = none): its block and its letters - coloured on the page, followed. */
-  readAloudWord?: ReadAloudWordMark | null
 const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
   topBlock: [block: number]
@@ -312,14 +312,6 @@ watch(() => props.currentMatch, async match => {
 watch(() => props.zoom, zoom => { if (view && Math.abs(view.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
 watch(() => props.fit, fit => view?.setFit(fit ?? null))
 
-onBeforeUnmount(() => {
-  disposed = true
-  if (view) {
-    // left before the saved position was restored (the layout was still running): the pages are kept, the position is not the top
-    const snapshot = view.snapshot()
-    if (!positionReady) snapshot.anchor = snapshots.get(props.summary.documentId)?.anchor ?? null
-    rememberSnapshot(props.summary.documentId, snapshot)
-
 // ── Read aloud: the spoken word is coloured with the CSS Highlight API - the pages are measured once, so their HTML
 // is never changed for it - and kept in view as the reading goes on (the continuous view's following) ──
 const READ_ALOUD_HIGHLIGHT = 'kh-read-aloud'
@@ -349,14 +341,18 @@ function paintReadAloudWord(): Range[] {
   else win.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
   return ranges
 }
-/** The copy of the word a page shows (not clipped away by its page's body), else null. */
+/**
+ * The copy of the word a page shows, else null. Every page holds its blocks whole, laid out in CSS
+ * columns: the page shows its own column and the text before / after it sits in columns far to the
+ * side, clipped - so a copy counts only inside its page body on both axes (as isOnShownPage).
+ */
 function shownRange(ranges: Range[]): Range | null {
   for (const range of ranges) {
     const page = (range.startContainer.parentElement)?.closest<HTMLElement>('.paged-page')
     const body = page?.querySelector<HTMLElement>('.paged-page-body')
     if (!body) return range
     const r = range.getBoundingClientRect(), b = body.getBoundingClientRect()
-    if (r.bottom > b.top && r.top < b.bottom) return range
+    if (r.bottom > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right) return range
   }
   return null
 }
@@ -368,11 +364,24 @@ function bringIntoView(range: Range) {
   if (r.top >= v.top && r.bottom <= v.bottom) return
   scroller.scrollTop += Math.round(r.top - (v.top + v.height / 3))
 }
-/** Colours the word and keeps it in view; its page is drawn first when it is not shown. */
+const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+/**
+ * Colours the word and keeps it in view. A word on a page not drawn yet (the reading went on to the
+ * next page): the view scrolls on, as a reader would, and the page is drawn - a few steps at most.
+ * Only a word far away (the reader scrolled elsewhere) is jumped to: jumpToBlock shows the block's
+ * START at the top, which for a block running over a page break is back on the page before.
+ */
 async function followReadAloudWord() {
   const word = props.readAloudWord
   if (!view || !word) { paintReadAloudWord(); return }
   let range = shownRange(paintReadAloudWord())
+  for (let step = 0; !range && step < 3 && host.value; step++) {
+    const forward = word.lineIndex >= view.topBlock()
+    host.value.scrollTop += Math.round(host.value.clientHeight * 0.8) * (forward ? 1 : -1)
+    await nextFrame(); await nextFrame()
+    if (props.readAloudWord !== word || !view) return
+    range = shownRange(paintReadAloudWord())
+  }
   if (!range) {
     await view.jumpToBlock(word.lineIndex).catch(logged('FastDocViewPagedView: read-aloud jump'))
     if (props.readAloudWord !== word) return
@@ -381,8 +390,17 @@ async function followReadAloudWord() {
   if (range) bringIntoView(range)
 }
 watch(() => props.readAloudWord, () => { void followReadAloudWord() })
+
+onBeforeUnmount(() => {
+  disposed = true
+  if (view) {
+    // left before the saved position was restored (the layout was still running): the pages are kept, the position is not the top
+    const snapshot = view.snapshot()
+    if (!positionReady) snapshot.anchor = snapshots.get(props.summary.documentId)?.anchor ?? null
+    rememberSnapshot(props.summary.documentId, snapshot)
   }
   host.value?.removeEventListener('scroll', onScroll)
+  highlightWindow()?.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
   view?.dispose()
   view = null
   // the pictures' object URLs end with the view
@@ -391,7 +409,6 @@ watch(() => props.readAloudWord, () => { void followReadAloudWord() })
 })
 
 defineExpose({
-  highlightWindow()?.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view?.jumpToBlock(block).catch(logged('FastDocViewPagedView: jumpToBlock')),
   goToPage: (page: number) => view?.goToPage(page).catch(logged('FastDocViewPagedView: goToPage')),

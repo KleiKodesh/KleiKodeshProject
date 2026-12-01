@@ -30,7 +30,6 @@ import {
   IconWeatherMoon20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import PdfIconDropdown, { type IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
-import { choiceItems } from '@/composables/useToolbarMoreMenu'
 import type { PagedFit } from '@fast-doc-view-paged'
 import IconFastDocViewPages from './IconFastDocViewPages.vue'
 import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
@@ -178,9 +177,10 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
-  { key: 'read-aloud', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  // read aloud: its own group, first in the end zone (the left side in RTL)
+  { key: 'read-aloud', group: 'read-aloud', zone: 'end' },
   { key: 'pages-view', group: 'open', zone: 'end' },
   // the Pages view's layout dropdowns (as the PDF toolbar's fit menu)
   { key: 'pages-fit', group: 'open', zone: 'end' },
