@@ -36,7 +36,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             BookInfo? book = null;
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetBookById(SchemaOf(conn).BookHasDependenceType);
+            cmd.CommandText = SeforimDbSqlStrings.GetBookById(SchemaOf(conn));
             cmd.Parameters.AddWithValue("@id", id);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1560,6 +1560,63 @@ namespace KitveiHakodesh.Core.SeforimDb
             cmd.Parameters.AddWithValue("@categoryId", localCategoryId);
             using var r = cmd.ExecuteReader();
             while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
+        }
+
+        /// <summary>Title and category of each book (id, title, categoryId or null); ids the file does not
+        /// have are absent. Used for an additional library's summaries.</summary>
+        internal List<(int Id, string Title, int? CategoryId)> ReadBookTitlesAndCategories(List<int> bookIds)
+        {
+            var rows = new List<(int, string, int?)>();
+            if (bookIds.Count == 0) return rows;
+            using var conn = Open();
+            foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookTitlesAndCategories(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    rows.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? null : r.GetInt32(2)));
+            }
+            return rows;
+        }
+
+        /// <summary>Each book's authors, ', '-joined; empty when the library has no author tables.</summary>
+        internal Dictionary<int, string> ReadBookAuthorsOf(List<int> bookIds)
+        {
+            var authors = new Dictionary<int, string>();
+            if (bookIds.Count == 0) return authors;
+            using var conn = Open();
+            if (!SchemaOf(conn).HasBookAuthors) return authors;
+            foreach (var part in bookIds.Distinct().Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookAuthors(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    if (!r.IsDBNull(1)) authors[r.GetInt32(0)] = r.GetString(1);
+            }
+            return authors;
+        }
+
+        /// <summary>The books whose category row is missing, in every ADDITIONAL library that attached, as
+        /// (slot, library-local id). One connection for all of them.</summary>
+        internal List<(int Slot, int LocalId)> ReadOrphanBookIdsOfLibraries()
+        {
+            var ids = new List<(int, int)>();
+            using var conn = Open();
+            // A library that did not attach (file gone, not a book database) has no schema to ask.
+            foreach (var library in AttachAdditionalLibraries(conn))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetOrphanBookIdsIn(library.Alias);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids.Add((library.Slot, r.GetInt32(0)));
+            }
             return ids;
         }
 

@@ -50,6 +50,11 @@ function getInfo(item: FsItem): string {
   return [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
 }
 
+/** The extra library a book comes from, for the badge; '' for the main library, folders and files. */
+function getLibrary(item: FsItem): string {
+  return item.kind === 'book' ? item.book.library?.trim() ?? '' : ''
+}
+
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
 function getTooltip(item: FsItem) {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
@@ -114,7 +119,7 @@ function selectItem(index: number, event?: MouseEvent) {
         </span>
         <span class="item-text">
           <span class="title">{{ getTitle(item) }}</span>
-          <span v-if="getInfo(item)" class="info">{{ getInfo(item) }}</span>
+          <span v-if="getInfo(item) || getLibrary(item)" class="info"><span v-if="getLibrary(item)" class="library-badge">{{ getLibrary(item) }}</span>{{ getInfo(item) }}</span>
         </span>
         <span
           v-if="item.kind === 'folder' && canRemove?.(item.node)"
@@ -266,6 +271,17 @@ function selectItem(index: number, event?: MouseEvent) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The extra library a book comes from: a small pill before the author and categories. */
+.library-badge {
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 .title {
   font-size: var(--item-title);

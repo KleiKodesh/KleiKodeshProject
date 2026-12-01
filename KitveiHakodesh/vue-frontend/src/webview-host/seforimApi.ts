@@ -544,6 +544,8 @@ export interface BookSummary {
   categoryPath: string[]
   /** The book's authors, ', '-joined; '' when it has none. */
   authors: string
+  /** The extra library the book comes from (for a badge); '' or absent for the main library. */
+  library?: string
 }
 
 /** A subfolder in a folder's list: its title and the books in its whole subtree. */

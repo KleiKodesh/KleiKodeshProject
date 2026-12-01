@@ -208,6 +208,9 @@ namespace KitveiHakodesh.Core.SeforimDb
                 BookHasOrderIndex = ColumnExists(connection, "book", "orderIndex"),
                 BookHasIsBaseBook = ColumnExists(connection, "book", "isBaseBook"),
                 BookHasDependenceType = ColumnExists(connection, "book", "dependenceType"),
+                BookColumns = new System.Collections.Generic.HashSet<string>(
+                    System.Linq.Enumerable.Where(OptionalBookColumns, column => ColumnExists(connection, "book", column)),
+                    StringComparer.Ordinal),
                 BookHasHeDesc = ColumnExists(connection, "book", "heDesc"),
                 BookHasCollectiveTitleHe = ColumnExists(connection, "book", "collectiveTitleHe"),
                 LineHasCharCount = ColumnExists(connection, "line", "charCount"),
@@ -239,6 +242,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         public bool BookHasIsBaseBook { get; private init; }
         /// <summary><c>book.dependenceType</c> exists.</summary>
         public bool BookHasDependenceType { get; private init; }
+        /// <summary>The book columns the book-info query selects that a library may lack (a library
+        /// built without link data has no connection flags).</summary>
+        private static readonly string[] OptionalBookColumns =
+        {
+            "totalLines", "hasTeamim", "hasTargumConnection", "hasReferenceConnection",
+            "hasSourceConnection", "hasCommentaryConnection", "hasOtherConnection",
+        };
+
+        private System.Collections.Generic.HashSet<string> BookColumns { get; init; } = new();
+
+        /// <summary>One of the optional <c>book</c> columns exists (see <see cref="OptionalBookColumns"/>).</summary>
+        public bool BookHas(string column) => BookColumns.Contains(column);
+
         /// <summary><c>book.heDesc</c> exists.</summary>
         public bool BookHasHeDesc { get; private init; }
         /// <summary><c>book.collectiveTitleHe</c> exists.</summary>

@@ -100,6 +100,11 @@ export function bookAuthors(id: number): string {
   return summaryOf(id)?.authors ?? ''
 }
 
+/** The extra library the book comes from (for a badge); '' for the main library or until fetched. */
+export function bookLibrary(id: number): string {
+  return summaryOf(id)?.library ?? ''
+}
+
 /** What a result row shows of a book. */
 export interface SearchBook {
   readonly id: number
@@ -107,6 +112,8 @@ export interface SearchBook {
   readonly authors: string
   /** The catalog path, ' / '-joined. */
   readonly parentPath: string
+  /** The extra library the book comes from; '' for the main library. */
+  readonly library?: string
 }
 
 /**
@@ -121,5 +128,6 @@ export function summaryBook(id: number): SearchBook {
     get title() { return bookTitle(id) },
     get authors() { return bookAuthors(id) },
     get parentPath() { return bookCategoryPath(id).join(' / ') },
+    get library() { return bookLibrary(id) },
   }
 }

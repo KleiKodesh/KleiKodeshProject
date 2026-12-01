@@ -56,6 +56,16 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         private SeforimDbCategoryGraph() { }
 
+        private readonly Dictionary<(int Slot, int LocalId), Folder> _bySource = new();
+
+        /// <summary>The catalog path of a library's category, root first, in the MERGED tree (so a folder
+        /// that joined a primary folder shows the primary's whole path). Null for an unknown category.</summary>
+        public List<string>? PathTitles(int slot, int localCategoryId)
+        {
+            if (!_bySource.TryGetValue((slot, localCategoryId), out var folder)) return null;
+            return ChainOf(folder.GlobalId)?.ConvertAll(step => step.Title);
+        }
+
         /// <summary>The slots of libraries left out because a category id does not fit their id band.</summary>
         public List<int> SkippedSlots { get; } = new();
 
@@ -136,6 +146,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 else if (parent == null && folder.PathKey != path) byPath[path] = folder; // the split-root alias
 
                 folder.Sources.Add((source.Slot, id));
+                _bySource[(source.Slot, id)] = folder;
                 if (source.DirectBookCounts.TryGetValue(id, out int count)) folder.DirectBookCount += count;
                 resolving.Remove(id);
                 resolved[id] = folder;

@@ -20,7 +20,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         public CategoryContents GetCategoryContents(int? categoryId)
         {
             if (categoryId == OrphanCategoryId)
-                return new CategoryContents { BookIds = ReadCategoryContents(null, orphans: true).BookIds };
+                return new CategoryContents { BookIds = AllOrphanBookIds() };
 
             // Additional libraries configured: one merged tree. None: the primary library alone, as always.
             var libraries = SeforimDbAdditionalLibraries.GetAll();
@@ -42,6 +42,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             else contents.BookIds = bookIds;
             return contents;
+        }
+
+        /// <summary>The books with no category row: the primary library's, then each additional library's
+        /// (global ids). The "more books" folder lists them all.</summary>
+        private List<int> AllOrphanBookIds()
+        {
+            var ids = ReadCategoryContents(null, orphans: true).BookIds;
+            foreach (var (slot, localId) in ReadOrphanBookIdsOfLibraries())
+                ids.Add(SeforimDbLibraryId.ToGlobalSmall(slot, localId));
+            return ids;
         }
 
         private readonly object _categoryGraphLock = new();
@@ -66,7 +76,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             if (categoryId == null)
             {
-                int orphans = ReadCategoryContents(null, orphans: true).BookIds.Count;
+                int orphans = AllOrphanBookIds().Count;
                 if (orphans > 0)
                     contents.Folders.Add(new CategoryFolderRow { Id = OrphanCategoryId, Title = OrphanFolderTitle, BookCount = orphans });
                 return contents;

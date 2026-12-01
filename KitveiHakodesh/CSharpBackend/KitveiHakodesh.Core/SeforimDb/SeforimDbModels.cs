@@ -474,6 +474,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<string> CategoryPath { get; set; } = new();
         /// <summary>The book's authors, ', '-joined; "" when it has none.</summary>
         public string Authors { get; set; } = "";
+        /// <summary>The name of the extra library the book comes from; "" for the main library.</summary>
+        public string Library { get; set; } = "";
     }
 
     /// <summary>Where and when a book was printed (book_pub_place / book_pub_date), each as listed.</summary>

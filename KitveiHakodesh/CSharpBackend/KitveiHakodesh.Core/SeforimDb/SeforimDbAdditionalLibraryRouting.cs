@@ -37,7 +37,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         private BookInfo? GetBookByIdOfAdditionalLibrary(int globalBookId)
         {
             var (slot, localId) = SeforimDbLibraryId.ResolveSmall(globalBookId);
-            return ReaderOfLibrary(slot)?.GetBookById(localId);
+            var reader = ReaderOfLibrary(slot);
+            var book = reader?.GetBookById(localId);
+            if (reader == null || book == null) return book;
+
+            // The path shown is the one in the merged catalog tree, root first.
+            var category = reader.ReadBookTitlesAndCategories(new List<int> { localId });
+            if (category.Count > 0 && category[0].CategoryId is int categoryId &&
+                CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll()).PathTitles(slot, categoryId) is { } path)
+                book.CategoryPath = path;
+            return book;
         }
 
         /// <summary>The book's main TOC from its library, its ids lifted into the global id space. No
@@ -74,12 +83,30 @@ namespace KitveiHakodesh.Core.SeforimDb
             foreach (var group in globalBookIds.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveSmall(id).Slot))
             {
                 int slot = group.Key;
-                var reader = slot == 0 ? this : ReaderOfLibrary(slot);
-                if (reader == null) continue;
                 var locals = group.Select(id => SeforimDbLibraryId.ResolveSmall(id).LocalId).ToList();
-                foreach (var row in reader.GetBookSummaries(locals))
+                if (slot == 0)
                 {
-                    row.Id = SeforimDbLibraryId.ToGlobalSmall(slot, row.Id);
+                    foreach (var row in GetBookSummaries(locals)) found[row.Id] = row;
+                    continue;
+                }
+
+                var reader = ReaderOfLibrary(slot);
+                if (reader == null) continue;
+                var libraries = SeforimDbAdditionalLibraries.GetAll();
+                string label = libraries.FirstOrDefault(l => l.Slot == slot)?.Label ?? "";
+                var graph = CategoryGraphFor(libraries);
+                var authors = reader.ReadBookAuthorsOf(locals);
+                foreach (var (localId, title, categoryId) in reader.ReadBookTitlesAndCategories(locals))
+                {
+                    var row = new BookSummaryRow
+                    {
+                        Id = SeforimDbLibraryId.ToGlobalSmall(slot, localId),
+                        Title = title,
+                        Library = label,
+                        Authors = authors.TryGetValue(localId, out var names) ? names : "",
+                    };
+                    // The path of the merged tree (root first), not the library's own category table.
+                    if (categoryId is int category && graph.PathTitles(slot, category) is { } path) row.CategoryPath = path;
                     found[row.Id] = row;
                 }
             }
