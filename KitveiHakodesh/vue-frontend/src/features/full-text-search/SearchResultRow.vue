@@ -23,7 +23,7 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
 </script>
 
 <template>
-  <div class="result-item" data-nav-item :class="{ 'is-focused': focused }">
+  <div class="result-item" data-nav-item :class="{ 'is-focused': focused, 'result-card': path && pathAsSubtitle }">
     <div class="result-header" :class="{ 'has-subtitle': path && pathAsSubtitle }" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
       <span class="book-title">{{ title }}</span>
       <template v-if="path && !pathAsSubtitle">
@@ -70,7 +70,14 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   color: var(--accent-color);
   transition: color 120ms;
 }
+.result-item.result-card {
+  /* title, gray path and text read as ONE unit: a soft card, spaced from the next result */
+  margin-block: 3px;
+  padding-block: 10px;
+  border-radius: 8px;
+}
 .result-header.has-subtitle {
+  font-weight: 600;
   margin-bottom: 0;
   line-height: 1.2;
 }
@@ -107,7 +114,7 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
   font-size: 0.6em;
   line-height: 1.2;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

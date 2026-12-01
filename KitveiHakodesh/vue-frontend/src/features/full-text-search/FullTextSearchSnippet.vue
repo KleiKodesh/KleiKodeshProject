@@ -251,7 +251,7 @@ useHostResizeObserver(el, () => {
 <style scoped>
 .snippet {
   font-family: var(--text-font);
-  font-size: 1em;
+  font-size: 0.88em;
   line-height: var(--line-height, 1.5);
   color: var(--text-secondary);
   direction: rtl;
@@ -268,7 +268,7 @@ useHostResizeObserver(el, () => {
 .snippet :deep(.match),
 .snippet :deep(mark) {
   background: transparent;
-  color: var(--accent-color);
+  color: color-mix(in srgb, var(--accent-color) 70%, transparent);
   font-weight: 600;
   user-select: text;
 }
