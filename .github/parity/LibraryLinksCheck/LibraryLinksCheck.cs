@@ -224,18 +224,20 @@ static class LibraryLinksCheck
 
     static void CheckType(SeforimDbQueries q, SqliteConnection lib, SqliteConnection main, int slot, string type, int count)
     {
-        // Sample source lines spread over the table (by rowid).
-        long maxRow = Scalar(lib, "SELECT MAX(rowid) FROM external_link");
+        // Source lines spread evenly over this type's rows (each type sits in clusters of the table).
         var sources = new List<(int Book, int Index)>();
         var seen = new HashSet<(int, int)>();
-        for (int i = 0; sources.Count < count && i < count * 3; i++)
+        using (var cmd = lib.CreateCommand())
         {
-            using var cmd = lib.CreateCommand();
-            cmd.CommandText = "SELECT sourceBookId, sourceLineIndex FROM external_link WHERE rowid >= @r AND connectionType = @t ORDER BY rowid LIMIT 1";
-            cmd.Parameters.AddWithValue("@r", 1 + (long)((i + 0.5) * maxRow / (count * 3)));
+            cmd.CommandText = @"SELECT sourceBookId, sourceLineIndex FROM (
+                  SELECT sourceBookId, sourceLineIndex, ROW_NUMBER() OVER (ORDER BY rowid) AS rn, COUNT(*) OVER () AS n
+                  FROM external_link WHERE connectionType = @t)
+                WHERE (rn - 1) % MAX(1, n / @k) = 0 ORDER BY rn";
             cmd.Parameters.AddWithValue("@t", type);
+            cmd.Parameters.AddWithValue("@k", count * 3);
             using var r = cmd.ExecuteReader();
-            if (r.Read() && seen.Add((r.GetInt32(0), r.GetInt32(1)))) sources.Add((r.GetInt32(0), r.GetInt32(1)));
+            while (r.Read() && sources.Count < count)
+                if (seen.Add((r.GetInt32(0), r.GetInt32(1)))) sources.Add((r.GetInt32(0), r.GetInt32(1)));
         }
 
         int samplesOk = 0, linksAll = 0, linksResolved = 0, linksVerified = 0;
