@@ -38,6 +38,8 @@ export interface ZoomHandlerOptions {
   keyboard?: boolean
   /** The lowest zoom (default ZOOM_CONFIG.MIN); a ref follows the view. */
   min?: Ref<number> | number
+  /** Percentage points per wheel-delta unit (default ZOOM_CONFIG.WHEEL_SENSITIVITY). */
+  wheelSensitivity?: number
 }
 
 export function useZoomHandler(options: ZoomHandlerOptions) {
@@ -78,7 +80,7 @@ export function useZoomHandler(options: ZoomHandlerOptions) {
     (event: WheelEvent) => {
       if (!isEnabled() || !(event.ctrlKey || event.metaKey)) return
       event.preventDefault()
-      zoom.value = calculateZoom(zoom.value, -event.deltaY * ZOOM_CONFIG.WHEEL_SENSITIVITY, lowest())
+      zoom.value = calculateZoom(zoom.value, -event.deltaY * (options.wheelSensitivity ?? ZOOM_CONFIG.WHEEL_SENSITIVITY), lowest())
     },
     { passive: false },
   )

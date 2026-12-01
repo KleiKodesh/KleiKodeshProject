@@ -214,10 +214,12 @@ function zoomBoth(step: (current: number) => number) {
   notesZoom.value = step(notesZoom.value)
   void saveZoom()
 }
+/** Ctrl+wheel / pinch zoom here: percentage points per wheel-delta unit (the shared default of 1 was too sensitive). */
+const FAST_DOC_WHEEL_SENSITIVITY = 0.5
 const zoomModel = computed({ get: () => zoom.value, set: setZoom })
 /** The Pages view zooms out further than the text (whole pages, many at once). */
 const zoomMin = computed(() => (pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN))
-useZoomHandler({ zoom: zoomModel, target: computed(() => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value), keyboard: true, min: zoomMin })
+useZoomHandler({ zoom: zoomModel, target: computed(() => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value), keyboard: true, min: zoomMin, wheelSensitivity: FAST_DOC_WHEEL_SENSITIVITY })
 const notesPaneRef = ref<{
   scrollerElement: HTMLElement | null
   renderedRange: () => { start: number; end: number }
@@ -225,7 +227,7 @@ const notesPaneRef = ref<{
 } | null>(null)
 const notesScrollerElement = computed(() => notesPaneRef.value?.scrollerElement ?? null)
 const notesZoomModel = computed({ get: () => notesZoom.value, set: setNotesZoom })
-useZoomHandler({ zoom: notesZoomModel, target: notesScrollerElement, keyboard: true })
+useZoomHandler({ zoom: notesZoomModel, target: notesScrollerElement, keyboard: true, wheelSensitivity: FAST_DOC_WHEEL_SENSITIVITY })
 const fontPx = computed(() => (zoom.value / 100) * (settingsStore.fontSize / 100) * 15)
 
 // Page text width: each block's column is as wide as its section's text area in Word (page

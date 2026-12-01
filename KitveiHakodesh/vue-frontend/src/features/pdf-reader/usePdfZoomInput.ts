@@ -4,6 +4,9 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import type { PdfScroller } from './usePdfScroller'
 
+/** Zoom per wheel-delta unit (the factor is exp(-delta * gain)): about 0.5 % per unit. Bigger steps mean fewer redraws per gesture; 0.01 was too sensitive. */
+const WHEEL_ZOOM_GAIN = 0.005
+
 /**
  * Zoom input for the PDF scroller: Ctrl+wheel and trackpad pinch (both arrive as ctrl+wheel),
  * two-finger touch pinch, and Ctrl+= / Ctrl+- / Ctrl+0 - the book view's zoom keys.
@@ -18,7 +21,7 @@ export function usePdfZoomInput(root: Ref<HTMLElement | null>, scroller: Ref<HTM
     if (!e.ctrlKey) return
     e.preventDefault()
     const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
-    pdf.zoomBy(Math.exp(-delta * 0.002), [e.clientX, e.clientY])
+    pdf.zoomBy(Math.exp(-delta * WHEEL_ZOOM_GAIN), [e.clientX, e.clientY])
   }, { passive: false })
 
   // Two-finger touch pinch.
