@@ -36,6 +36,7 @@
   "notesPlaceRight": "Notes on the right",
   "notesPlaceLeft": "Notes on the left",
   "thumbnails": "Page thumbnails",
+  "copyFailed": "Could not copy the selected text.",
   "thumbnailPage": "Page {n}",
   "pagesView": "Page view\nShow the document as pages, with headers, footers and footnotes",
   "fitText": "Fit the text width",

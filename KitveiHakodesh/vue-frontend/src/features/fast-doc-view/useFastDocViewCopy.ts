@@ -1,8 +1,10 @@
-import { watch, type Ref } from 'vue'
+import type { Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { htmlToPlainText, wrapRtlHtml } from '@/composables/useLineCopy'
 import { logged } from '@/utils/errorLog'
+import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
 
 /** Blocks read per service call while the middle of a long selection is gathered. */
 const BLOCKS_PER_READ = 200
@@ -25,24 +27,18 @@ export interface FastDocViewCopyOptions {
  * Copy for the windowed FastDocView (continuous and Pages): the browser copies only the rows that are drawn, so
  * a selection that reaches over rows that are not drawn - a long drag, or select all - is stitched from the service:
  * the selected part of the first and last drawn row, and every block between them read in bounded steps.
- * A selection that is whole in the DOM keeps the browser's own copy (its formatting stays). Select all reads the
- * document as soon as it is selected (as the book view does), so the copy rarely waits; the text is dropped when
- * the selection ends. The write is asynchronous (the clipboard API, inside the key press's activation window).
+ * A selection that is whole in the DOM keeps the browser's own copy (its formatting stays). Nothing is held between
+ * copies: the blocks are read when the copy happens and only the text going onto the clipboard is in memory.
+ * The write is asynchronous (the clipboard API, inside the key press's activation window); a failure shows a message.
  */
 export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
   const hostWindow = useHostWindow()
-  let wholeDocument: Promise<string[]> | null = null
 
   const readRange = async (first: number, end: number): Promise<string[]> => {
     const blocks: string[] = []
     for (let at = first; at < end; at += BLOCKS_PER_READ) blocks.push(...await options.readBlocks(at, Math.min(BLOCKS_PER_READ, end - at)))
     return blocks
   }
-
-  watch(options.isSelectAll, (on) => {
-    wholeDocument = on ? readRange(0, options.blockCount()) : null
-    wholeDocument?.catch(logged('FastDocViewCopy: read the document'))
-  })
 
   function serialize(range: Range): string {
     const holder = hostWindow.document.createElement('div')
@@ -66,7 +62,7 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
     return null
   }
 
-  async function copyStitched(range: Range, gap: ReturnType<typeof gapBetween>, whole: Promise<string[]> | null) {
+  async function copyStitched(range: Range, gap: ReturnType<typeof gapBetween>) {
     let html: string
     if (gap) {
       const head = range.cloneRange()
@@ -75,7 +71,7 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
       tail.setStartBefore(gap.last)
       html = serialize(head) + (await readRange(gap.start + 1, gap.end)).join('') + serialize(tail)
     } else {
-      html = (await whole).join('')
+      html = (await readRange(0, options.blockCount())).join('')
     }
     const wrapped = options.isRightToLeft() ? wrapRtlHtml(html) : html
     const clipboard = hostWindow.navigator.clipboard
@@ -92,9 +88,12 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
     const range = selection.getRangeAt(0)
     if (!viewport.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== viewport) return
     // Decided synchronously (the event must be stopped before the first await).
-    const gap = options.isSelectAll.value && wholeDocument ? null : gapBetween(range, viewport)
-    if (!gap && !(options.isSelectAll.value && wholeDocument)) return
+    const gap = options.isSelectAll.value ? null : gapBetween(range, viewport)
+    if (!gap && !options.isSelectAll.value) return
     event.preventDefault()
-    void copyStitched(range.cloneRange(), gap, wholeDocument).catch(logged('FastDocViewCopy: copy'))
+    void copyStitched(range.cloneRange(), gap).catch((caught: unknown) => {
+      logged('FastDocViewCopy: copy')(caught)
+      showToast(t('fastDocView.copyFailed'))
+    })
   })
 }
