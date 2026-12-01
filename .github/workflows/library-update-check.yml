@@ -1,0 +1,67 @@
+name: Library update check
+
+# End-to-end update of the community library through the app's own update path: unpacks the PREVIOUS version
+# (v53), registers it like the settings page does, asks its own update source for a newer one (the signed
+# manifest on GitHub), installs it (download, sha256, unpack, verify, swap) and prints every phase, then
+# compares the old and the new file's ids (does any id exceed 32 bits?, what changed between the versions)
+# and opens a book of the new file through the app's readers.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LIBRARY_REPO: YairDaniel11/Otzarya-Unofficial-Books
+  OLD_TAG: db-v53
+  OLD_ASSET: otzarya-unofficial-books-53.db.zst
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build Core and the service
+        run: |
+          dotnet build -c Release KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/KitveiHakodesh.Core.csproj -v q
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Cache the community library
+        id: library-cache
+        uses: actions/cache@v4
+        with:
+          path: C:/libcache/${{ env.OLD_ASSET }}
+          key: community-library-${{ env.OLD_TAG }}
+      - name: Download the community library (once; cached by tag)
+        if: steps.library-cache.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/libcache
+          gh release download "$OLD_TAG" -R "$LIBRARY_REPO" -p "$OLD_ASSET" -D /c/libcache
+          ls -l /c/libcache
+      - name: Unpack the community library
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/library
+          zstd -d -q --long=31 "/c/libcache/$OLD_ASSET" -o /c/library/community.db
+          ls -l /c/library/community.db
+      - name: Update the library and compare
+        run: |
+          set -o pipefail
+          cp /c/library/community.db /c/library/old-copy.db
+          dotnet build -c Release .github/parity/LibraryUpdateCheck -o rig -v q             -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/LibraryUpdateCheck.exe 'C:/dlwork/seforim.db' 'C:/library/community.db' 'C:/library/old-copy.db' | tee check.txt
+          echo; echo "RESULTS"; grep -E '^(CHECK|UPDATE|IDS|DIFF|OPEN|RESULT)' check.txt
