@@ -359,9 +359,49 @@ const { word: readAloudWord } = useReadAloudHighlight(
   () => (pagesView.value ? null : (windowedScroller.value as unknown as WindowedScrollerApi | null)),
   (blockIndex) => (pagesView.value ? Promise.resolve(false) : landOnFlowRow(blockIndex)),
 )
+/**
+ * Where reading starts: the first word shown at the top of the screen - its block, and its
+ * character in the block's text (the same text read aloud counts, readAloudSkip's `full`).
+ * Found under points down the top of the view (caret at a point); falls back to the top block.
+ */
+function readingStartAt(): { block: number; char: number } {
+  const viewport = pagesView.value ? pagedView.value?.hostElement() : windowedScroller.value?.scrollerElement
+  const fallback = { block: pagesView.value ? (pagedView.value?.topBlock() ?? firstVisibleIndex.value) : firstVisibleIndex.value, char: 0 }
+  if (!viewport) return fallback
+  const doc = viewport.ownerDocument
+  const v = viewport.getBoundingClientRect()
+  const rowSelector = pagesView.value ? '.paged-block[data-block]' : '[data-index]'
+  for (let y = v.top + 6; y < v.top + v.height / 2; y += 10) {
+    for (const fx of [0.5, 0.3, 0.7]) {
+      const caret = caretAt(doc, v.left + v.width * fx, y)
+      if (!caret || caret.node.nodeType !== Node.TEXT_NODE) continue
+      const row = caret.node.parentElement?.closest<HTMLElement>(rowSelector)
+      if (!row || !viewport.contains(row)) continue
+      const block = Number(pagesView.value ? row.dataset.block : row.dataset.index)
+      if (!Number.isFinite(block)) continue
+      // characters of the row's text before the caret, back to the start of its word
+      let char = 0
+      const walker = doc.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node && node !== caret.node; node = walker.nextNode()) char += (node as Text).data.length
+      const data = (caret.node as Text).data
+      let offset = Math.min(caret.offset, data.length)
+      while (offset > 0 && !/\s/.test(data[offset - 1]!)) offset--
+      return { block, char: char + offset }
+    }
+  }
+  return fallback
+}
+function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+  const withPosition = doc as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null }
+  const position = withPosition.caretPositionFromPoint?.(x, y)
+  if (position) return { node: position.offsetNode, offset: position.offset }
+  const range = doc.caretRangeFromPoint?.(x, y)
+  return range ? { node: range.startContainer, offset: range.startOffset } : null
+}
 function startReadAloud() {
   const documentId = fastDocument.summary.value?.documentId
   if (!documentId) return
+  const from = readingStartAt()
   readAloud.start(
     {
       // Read on each pass: the count grows while the document's index is still being built.
@@ -372,7 +412,8 @@ function startReadAloud() {
           html: cleanHebrewText(block.html ?? '', settingsStore.cleanTextFlags),
         })),
     },
-    firstVisibleIndex.value,
+    from.block,
+    from.char,
   )
 }
 function toggleReadAloud() {
@@ -1336,6 +1377,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @zoom-change="onPagedZoomChange"
           :highlight="pagedHighlight"
           :current-match="pagedCurrentMatch"
+          :read-aloud-word="readAloudWord"
           :scope-id="contentRootId"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
@@ -1373,7 +1415,6 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 :landmark-tiers="fastDocument.landmarkTiers.value"
                 :row-weights="fastDocument.rowWeights.value"
                 tabindex="0"
-          :read-aloud-word="readAloudWord"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
                 @contextmenu="contextMenuRef?.show($event)"
