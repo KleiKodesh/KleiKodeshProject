@@ -195,7 +195,7 @@ async function updateLibrary(slot: number) {
     updateStatuses.value[slot] = await startAdditionalLibraryUpdate(slot)
   } catch (error) {
     console.error('[settings] startAdditionalLibraryUpdate failed:', error)
-    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error), patchFallbackReason: '' }
+    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error), patchFallbackReason: '', movedLines: 0, unmatchedLines: 0 }
     return
   }
   updatePoll ??= setInterval(pollUpdates, 1000)
@@ -261,8 +261,12 @@ function updateRunLine(slot: number): string {
       return t('settings.libraries.updating', { phase: t('settings.libraries.phaseVerifying') })
     case 'replacing':
       return t('settings.libraries.updating', { phase: t('settings.libraries.phaseReplacing') })
-    case 'done':
-      return t('settings.libraries.updated', { version: s.version })
+    case 'done': {
+      let line = t('settings.libraries.updated', { version: s.version })
+      if (s.movedLines > 0) line += ' ' + t('settings.libraries.rowsMoved', { count: s.movedLines })
+      if (s.unmatchedLines > 0) line += ' ' + t('settings.libraries.rowsLeft', { count: s.unmatchedLines })
+      return line
+    }
     default:
       return ''
   }

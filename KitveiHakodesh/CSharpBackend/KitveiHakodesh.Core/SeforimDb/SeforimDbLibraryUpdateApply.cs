@@ -34,6 +34,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>When the update gave the library's lines new ids: how many of the user's highlights, notes and
         /// bookmarks followed their lines (empty when nothing needed moving).</summary>
         public string Notice { get; set; } = "";
+        /// <summary>When the update gave the library's lines new ids: the lines whose highlights, notes and bookmarks
+        /// followed them, and the lines of a book no longer in the library whose rows were left as they were.</summary>
+        public int MovedLines { get; set; }
+        public int UnmatchedLines { get; set; }
     }
 
     /// <summary>
@@ -91,12 +95,14 @@ namespace KitveiHakodesh.Core.SeforimDb
             return true;
         }
 
-        private static void Report(int slot, string phase, long done, long total, int version = 0, string patchFallbackReason = "", string notice = "") =>
+        private static void Report(int slot, string phase, long done, long total, int version = 0, string patchFallbackReason = "", string notice = "", int movedLines = 0, int unmatchedLines = 0) =>
             Statuses[slot] = new AdditionalLibraryUpdateStatus
             {
                 Slot = slot, Phase = phase, Done = done, Total = total, Version = version,
                 PatchFallbackReason = patchFallbackReason.Length > 0 ? patchFallbackReason : StatusOf(slot).PatchFallbackReason,
                 Notice = notice.Length > 0 ? notice : StatusOf(slot).Notice,
+                MovedLines = movedLines > 0 ? movedLines : StatusOf(slot).MovedLines,
+                UnmatchedLines = unmatchedLines > 0 ? unmatchedLines : StatusOf(slot).UnmatchedLines,
             };
 
         private static async Task RunAsync(SeforimDbAdditionalLibrary library, CancellationToken ct)
@@ -280,7 +286,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             SwapIntoPlace(staged, target);
             migration?.Commit();
             SeforimDbQueries.RaiseAdditionalLibraryInstalled(library.Slot);
-            Report(library.Slot, "done", 0, 0, manifest.DbVersion, notice: migration?.Notice ?? "");
+            Report(library.Slot, "done", 0, 0, manifest.DbVersion, notice: migration?.Notice ?? "",
+                   movedLines: migration?.Moved ?? 0, unmatchedLines: migration?.Unmatched ?? 0);
         }
 
         private static async Task InstallFullAsync(SeforimDbAdditionalLibrary library, LibraryUpdateManifest manifest, string target, string staged, CancellationToken ct)

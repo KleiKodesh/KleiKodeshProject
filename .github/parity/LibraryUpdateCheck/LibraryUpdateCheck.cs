@@ -58,6 +58,7 @@ static class LibraryUpdateCheck
             if (sw.Elapsed.TotalMinutes > 60) { Fail("update did not finish in 60 min"); return 1; }
         }
         Console.WriteLine($"UPDATE done in {sw.Elapsed.TotalMinutes:F1} min, version {status.Version}, patch fallback '{status.PatchFallbackReason}', peak working set {peak / 1048576} MB");
+        Console.WriteLine($"UPDATE moved lines {status.MovedLines}, unmatched lines {status.UnmatchedLines}");
         Console.WriteLine($"UPDATE files beside the library: {string.Join(", ", Directory.GetFiles(Path.GetDirectoryName(library), Path.GetFileName(library) + "*").Select(Path.GetFileName))}");
 
         SqliteConnection.ClearAllPools();
