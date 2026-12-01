@@ -40,6 +40,7 @@ import { useFastDocViewSearch } from './useFastDocViewSearch'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
+import { useFastDocViewCopy } from './useFastDocViewCopy'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
@@ -274,7 +275,7 @@ const scrollerEndsStyle = computed(() => ({
 // The book view's text context menu, with the items a Word document can serve (useFastDocViewContextMenu).
 const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 const contextMenu = useFastDocViewContextMenu({ selectAllInContainer: () => selectAllInContainer(), paneNavigation })
-const { selectAllInContainer } = useScopedKeys(scrollerElement, {
+const { selectAllInContainer, isSelectAll: isContinuousSelectAll } = useScopedKeys(scrollerElement, {
   onCtrlF: () => openSearch(),
   onCtrlV: () => contextMenu.onPasteIntoWord(),
   onCtrlShiftC: () => contextMenu.onSearchInRepository(),
@@ -552,6 +553,24 @@ useStyleTag(scopedStylesheet)
 
 const isRightToLeft = computed(() => fastDocument.summary.value?.isRightToLeft ?? true)
 
+// Copy over rows that are not drawn (a long drag, select all): stitched from the service (useFastDocViewCopy).
+const isPagedSelectAll = ref(false)
+const isSelectAllShown = computed(() => pagesView.value ? isPagedSelectAll.value : isContinuousSelectAll.value)
+useFastDocViewCopy({
+  viewport: () => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value,
+  rowSelector: () => pagesView.value ? '.paged-block[data-block]' : '[data-index]',
+  rowIndex: (row) => Number(pagesView.value ? row.dataset.block : row.dataset.index),
+  isSelectAll: isSelectAllShown,
+  blockCount: () => fastDocument.blockCount.value,
+  isRightToLeft: () => isRightToLeft.value,
+  readBlocks: async (first, count) => {
+    const documentId = fastDocument.summary.value?.documentId
+    if (!documentId) return []
+    const blocks = await fastDocViewApi.blocks(documentId, first, count)
+    return blocks.map((block) => cleanHebrewText(block.html ?? '', settingsStore.cleanTextFlags))
+  },
+})
+
 // ── Side panel (TOC) and notes pane ──────────────────────────────────────────
 const pageElement = ref<HTMLElement | null>(null)
 // the document's embedded fonts, registered when the machine lacks them (the stylesheet's @font-face rules)
@@ -639,7 +658,9 @@ const pagedHighlight = computed(() => search.query.value.trim() && contentSearch
   ? { query: search.query.value, words: search.isLanguageSearch.value ? search.markWords.value : null } : null)
 /** The match the search bar is on (its block and which of that block's matches). */
 const pagedStep = ref(0)                                          // each step of the bar lands again, also on the match it is already on
-const pagedCurrentMatch = computed(() => (pagedStep.value >= 0 && pagedHighlight.value && search.matchCount.value ? search.currentMatchAsBlock() ?? null : null))
+// 0 = no step yet for this query: typing only highlights, the Pages view never scrolls to the nearest match by itself
+watch(() => search.query.value, () => { pagedStep.value = 0 }, { flush: 'sync' })
+const pagedCurrentMatch = computed(() => (pagedStep.value > 0 &&pagedHighlight.value && search.matchCount.value ? search.currentMatchAsBlock() ?? null : null))
 const contentSearchShown = computed(() => (searchVisible.value && !isNotesSearch.value) || sideSearchShown.value)
 const sideSearchResults = useFastDocViewSearchResults({
   api: fastDocViewApi,
@@ -675,6 +696,7 @@ function onSideStep(previous: boolean) {
 function onSideSearchSelect(index: number) {
   aimSearchAtText()
   const match = search.select(index)
+  if (match && pagesView.value) { pagedStep.value++; return }
   if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
 }
 
@@ -1403,6 +1425,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :scope-id="contentRootId"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
+          @select-all="isPagedSelectAll = $event"
           @position="savePagedPosition"
           @page-info="pagedPage = $event.page; pagedPageCount = $event.total; pagedLaidOut = $event.laidOut"
         />

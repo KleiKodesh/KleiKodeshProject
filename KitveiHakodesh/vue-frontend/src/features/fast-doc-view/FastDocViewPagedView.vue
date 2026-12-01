@@ -20,6 +20,8 @@ import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 import { readAloudWordRange, type ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 
+import { useSelectAllInContainer } from '@/composables/useSelectAllInContainer'
+
 const props = defineProps<{
   api: FastDocViewApi
   summary: FastDocViewSummary
@@ -57,6 +59,8 @@ const emit = defineEmits<{
   zoomChange: [percent: number]
   /** The page at the top and the page count (the toolbar's page box). */
   pageInfo: [info: { page: number; total: number; laidOut: number }]
+  /** Select all started / ended on the pages (a copy then covers the whole document). */
+  selectAll: [on: boolean]
 }>()
 
 /** A custom paper colour: the page and its text (black or white, whichever reads on it) take it, with none of the theme's adjustments. */
@@ -111,6 +115,15 @@ async function saveLayout(documentId: string, snapshot: PagedViewSnapshot) {
 }
 
 const host = ref<HTMLElement | null>(null)
+// Ctrl+A selects the pages only, never the toolbar and panels around them (the continuous view's scoped select-all).
+const { selectAll, isSelectAll } = useSelectAllInContainer(host)
+watch(isSelectAll, (on) => emit('selectAll', on))
+function onSelectAllKey(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.code !== 'KeyA') return
+  if ((event.target as HTMLElement | null)?.closest('input, textarea')) return
+  event.preventDefault()
+  selectAll()
+}
 /** The document is being laid out into pages: 0-100, NaN while the index is still growing, null once all is laid out. */
 const layoutPercent = ref<number | null>(null)
 let view: PagedView | null = null
@@ -462,7 +475,7 @@ defineExpose({
   <div class="fast-doc-view-pages-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('fastDocView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="fast-doc-view-pages" :class="{ 'paper-white': paper === 'white' }" :style="customPaperStyle" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
+    <div ref="host" class="fast-doc-view-pages" :class="{ 'paper-white': paper === 'white' }" :style="customPaperStyle" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" @keydown="onSelectAllKey" />
   </div>
 </template>
 
