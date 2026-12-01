@@ -1100,6 +1100,34 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static string GetLinePositions(int count) =>
             $"SELECT id, bookId, lineIndex FROM line WHERE id IN ({InPlaceholders("p", count)})";
 
+        // ── External links of an extra library (table external_link; see SeforimDbLibraryLinks.cs) ──
+
+        /// <summary>The external links of some lines of one book of the library (by line index), in line
+        /// order. Reads idx_external_link_source (sourceBookId, sourceLineIndex).</summary>
+        public static string ExternalLinksOfLineIndexes(int count) => $@"
+            SELECT sourceLineIndex, targetSource, targetTitle, targetLineIndex, connectionType
+            FROM external_link
+            WHERE sourceBookId = @bookId AND sourceLineIndex IN ({InPlaceholders("p", count)})
+            ORDER BY sourceLineIndex";
+
+        /// <summary>The external links of the lines of one book with lineIndex in [@from, @to), in line order.</summary>
+        public const string ExternalLinksOfLineRange = @"
+            SELECT sourceLineIndex, targetSource, targetTitle, targetLineIndex, connectionType
+            FROM external_link
+            WHERE sourceBookId = @bookId AND sourceLineIndex >= @from AND sourceLineIndex < @to
+            ORDER BY sourceLineIndex";
+
+        /// <summary>The connection types a book's external links have (the book's "has links" flags).</summary>
+        public const string ExternalLinkTypesOfBook =
+            "SELECT DISTINCT connectionType FROM external_link WHERE sourceBookId = @bookId";
+
+        /// <summary>Every book's id and title, by id (title lookup of external link targets).</summary>
+        public const string GetAllBookTitles = "SELECT id, title FROM book ORDER BY id";
+
+        /// <summary>The ids of some lines of one book, by line index (64-bit: a library's own ids pass 2^31).</summary>
+        public static string GetLineIdsByIndexes(int count) =>
+            $"SELECT id, lineIndex FROM line WHERE bookId = @bookId AND lineIndex IN ({InPlaceholders("p", count)})";
+
         // ── Dictionary sources living in the seforim DB (מצודת ציון, מלבי״ם, מנחם, ערוך) ──
 
         public const string GetBookIdByExactTitle = "SELECT id FROM book WHERE title = @title";

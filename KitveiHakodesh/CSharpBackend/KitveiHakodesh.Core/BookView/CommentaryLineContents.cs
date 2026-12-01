@@ -13,11 +13,12 @@ namespace KitveiHakodesh.Core.BookView
     public static class CommentaryLineContents
     {
         /// <param name="annotations">Null when no library is set (the user lists are then empty).</param>
-        public static CommentaryLineContentsResult Read(SeforimDbQueries library, UserAnnotationStore? annotations, List<int> lineIds)
+        /// <param name="lineIds">Lines of any library (an extra library's are read from its own file).</param>
+        public static CommentaryLineContentsResult Read(SeforimDbQueries library, UserAnnotationStore? annotations, List<long> lineIds)
         {
-            var result = new CommentaryLineContentsResult { Rows = library.GetLineContents(lineIds ?? new()) };
+            var result = new CommentaryLineContentsResult { Rows = library.GetLineContentsAcrossLibraries(lineIds ?? new()) };
             if (annotations != null && result.Rows.Count > 0)
-                (result.UserNotes, result.UserHighlights) = annotations.GetNotesAndHighlightsOfLines(result.Rows.Select(r => (long)r.Id).ToList());
+                (result.UserNotes, result.UserHighlights) = annotations.GetNotesAndHighlightsOfLines(result.Rows.Select(r => r.Id).ToList());
             return result;
         }
     }

@@ -353,11 +353,10 @@ public sealed class CatalogTreeResult { public CatalogTreeNode? Tree { get; set;
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CommentaryListArgs
 {
-    /// <summary>long: see LineIdsArgs; only the primary library has commentary links.</summary>
+    /// <summary>long: a line of an extra library has an id above 2^40 (its links come from its
+    /// external_link table, GetCommentaryListAcrossLibraries).</summary>
     public List<long> LineIds { get; set; } = new();
 
-    public List<int> Primary() =>
-        (LineIds ?? new()).FindAll(id => id < (1L << 40)).ConvertAll(id => (int)id);
     public int BookId { get; set; }
     public int FromIndex { get; set; }
     public int ToIndex { get; set; }

@@ -623,7 +623,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
-        public List<LineContentRow> GetLineContents(List<int> lineIds)
+        public List<LineContentRow> GetLineContents(List<long> lineIds)
         {
             var list = new List<LineContentRow>();
             if (lineIds is null || lineIds.Count == 0) return list;
@@ -634,7 +634,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             BindList(cmd, "p", lineIds);
             using var r = cmd.ExecuteReader();
             while (r.Read())
-                list.Add(new LineContentRow { Id = r.GetInt32(0), Content = codec.DecodeColumnOrEmpty(r, 1) });
+                list.Add(new LineContentRow { Id = r.GetInt64(0), Content = codec.DecodeColumnOrEmpty(r, 1) });
             return list;
         }
 
@@ -2426,6 +2426,117 @@ namespace KitveiHakodesh.Core.SeforimDb
             using var r = cmd.ExecuteReader();
             while (r.Read()) rows.Add(r.GetInt32(0));
             return rows;
+        }
+
+        // ── External links of an extra library (SeforimDbLibraryLinks.cs): calls only ──────────
+
+        /// <summary>The external links of the lines of book <paramref name="bookId"/> at
+        /// <paramref name="lineIndexes"/> (this library's own ids), in line order.</summary>
+        internal List<ExternalLinkRow> ReadExternalLinks(int bookId, IReadOnlyList<int> lineIndexes)
+        {
+            var rows = new List<ExternalLinkRow>();
+            if (lineIndexes.Count == 0) return rows;
+            using var conn = Open();
+            foreach (var part in lineIndexes.Distinct().Order().Chunk(900))   // under SQLite's 999 variables
+            {
+                var indexes = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.ExternalLinksOfLineIndexes(indexes.Count);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                BindList(cmd, "p", indexes);
+                ReadExternalLinkRows(cmd, rows);
+            }
+            return rows;
+        }
+
+        /// <summary>The external links of the lines of book <paramref name="bookId"/> with lineIndex in
+        /// [<paramref name="fromIndex"/>, <paramref name="toIndex"/>), in line order.</summary>
+        internal List<ExternalLinkRow> ReadExternalLinksInRange(int bookId, int fromIndex, int toIndex)
+        {
+            var rows = new List<ExternalLinkRow>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinksOfLineRange;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            cmd.Parameters.AddWithValue("@from", fromIndex);
+            cmd.Parameters.AddWithValue("@to", toIndex);
+            ReadExternalLinkRows(cmd, rows);
+            return rows;
+        }
+
+        private static void ReadExternalLinkRows(SqliteCommand cmd, List<ExternalLinkRow> rows)
+        {
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                rows.Add(new ExternalLinkRow(
+                    SourceLineIndex: r.GetInt32(0),
+                    TargetSource: r.IsDBNull(1) ? "" : r.GetString(1),
+                    TargetTitle: r.IsDBNull(2) ? "" : r.GetString(2),
+                    TargetLineIndex: r.IsDBNull(3) ? -1 : r.GetInt32(3),
+                    ConnectionType: r.IsDBNull(4) ? "" : r.GetString(4)));
+        }
+
+        /// <summary>The distinct connection types of the external links of one book.</summary>
+        internal List<string> ReadExternalLinkTypesOfBook(int bookId)
+        {
+            var types = new List<string>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ExternalLinkTypesOfBook;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) if (!r.IsDBNull(0)) types.Add(r.GetString(0));
+            return types;
+        }
+
+        /// <summary>Every book's id and title, by id.</summary>
+        internal List<(int Id, string Title)> ReadAllBookTitles()
+        {
+            var books = new List<(int, string)>();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetAllBookTitles;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) books.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1)));
+            return books;
+        }
+
+        /// <summary>line index -> line id of the given lines of one book (an index with no line is absent).</summary>
+        internal Dictionary<int, long> ReadLineIdsByIndexes(int bookId, IReadOnlyList<int> lineIndexes)
+        {
+            var ids = new Dictionary<int, long>();
+            if (lineIndexes.Count == 0) return ids;
+            using var conn = Open();
+            foreach (var part in lineIndexes.Distinct().Chunk(900))
+            {
+                var indexes = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetLineIdsByIndexes(indexes.Count);
+                cmd.Parameters.AddWithValue("@bookId", bookId);
+                BindList(cmd, "p", indexes);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) if (!r.IsDBNull(1)) ids[r.GetInt32(1)] = r.GetInt64(0);
+            }
+            return ids;
+        }
+
+        /// <summary>Book and lineIndex of each line id, 64-bit ids (a library's own ids pass 2^31); an id with no line is absent.</summary>
+        internal List<(long LineId, int BookId, int LineIndex)> ReadLinePositions(List<long> lineIds)
+        {
+            var list = new List<(long, int, int)>(lineIds.Count);
+            if (lineIds.Count == 0) return list;
+            using var conn = Open();
+            foreach (var part in lineIds.Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetLinePositions(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    list.Add((r.GetInt64(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), r.IsDBNull(2) ? 0 : r.GetInt32(2)));
+            }
+            return list;
         }
 
         // ── Read sessions: several reads on ONE open connection, for thinking code ────────

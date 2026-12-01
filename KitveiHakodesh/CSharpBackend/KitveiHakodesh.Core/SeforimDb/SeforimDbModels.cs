@@ -349,7 +349,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class LineContentRow { public int Id { get; set; } public string Content { get; set; } = ""; }
+    public sealed class LineContentRow { public long Id { get; set; } public string Content { get; set; } = ""; }
 
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class ConnectionTypeRow { public int Id { get; set; } public string Name { get; set; } = ""; }
@@ -442,8 +442,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         public string BookTitle { get; set; } = "";
         public string Path { get; set; } = "";
         public string[] ConnectionTypes { get; set; } = System.Array.Empty<string>();
-        /// <summary>The group's lines, ascending by line index (parallel to <see cref="LineIndexes"/>).</summary>
-        public int[] LineIds { get; set; } = System.Array.Empty<int>();
+        /// <summary>The group's lines, ascending by line index (parallel to <see cref="LineIndexes"/>).
+        /// long: a group of a book of an extra library holds that library's lifted line ids (above 2^40).
+        /// MessagePack writes an integer in its shortest form whatever its C# type, so a main-library
+        /// group's bytes are the same as when this was int[].</summary>
+        public long[] LineIds { get; set; } = System.Array.Empty<long>();
         public int[] LineIndexes { get; set; } = System.Array.Empty<int>();
         /// <summary>The section the book's folders put it in.</summary>
         public string Category { get; set; } = "";

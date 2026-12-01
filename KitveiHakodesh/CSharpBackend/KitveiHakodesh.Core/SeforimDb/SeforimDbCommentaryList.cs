@@ -58,7 +58,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         private void AttachProtection(List<CommentaryListGroup> groups)
         {
             if (groups.Count == 0 || !CurrentSchema().HasBookProtectionLevels) return;
-            var levels = ReadBookProtectionLevels(groups.Select(g => g.BookId).ToList());
+            // The main library's books only: an extra library's book ids are not this file's.
+            var levels = ReadBookProtectionLevels(groups.Select(g => g.BookId).Where(id => id < SeforimDbLibraryId.SmallIdBand).ToList());
             foreach (var group in groups)
                 if (levels.TryGetValue(group.BookId, out int level) && level > 0)
                     group.Protection = BookProtection.ForLevel(level);
@@ -74,7 +75,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         private void AttachTocPaths(List<CommentaryListGroup> groups, bool sectionMode)
         {
-            var lineOfGroup = new Dictionary<int, int>();   // group index -> the line whose own path is wanted
+            var lineOfGroup = new Dictionary<int, long>();   // group index -> the line whose own path is wanted
             var ranges = new List<SeforimDbLineRangeGroup>();   // groups that span several lines
             for (int i = 0; i < groups.Count; i++)
             {
@@ -85,12 +86,14 @@ namespace KitveiHakodesh.Core.SeforimDb
                     if (groups[i].LineIds[0] > 0) lineOfGroup[i] = groups[i].LineIds[0];
                 }
                 else if (real.Count == 1) lineOfGroup[i] = real[0];
+                // A book of an extra library: no enclosing-section query over its file; its first line names it.
+                else if (real.Max() >= 1L << SeforimDbLibraryId.LargeIdShift) lineOfGroup[i] = real[0];
                 else
-                    ranges.Add(new SeforimDbLineRangeGroup(GroupKey: i, FirstLineId: real.Min(), LastLineId: real.Max()));
+                    ranges.Add(new SeforimDbLineRangeGroup(GroupKey: i, FirstLineId: (int)real.Min(), LastLineId: (int)real.Max()));
             }
 
             var pathOfLine = lineOfGroup.Count > 0
-                ? TocPathOfLines(GetTocPathsForLines(lineOfGroup.Values.Distinct().Select(id => (long)id).ToList()))
+                ? TocPathOfLines(GetTocPathsForLinesAcrossLibraries(lineOfGroup.Values.Distinct().ToList()))
                 : new Dictionary<long, string>();
             var enclosingOfGroup = new Dictionary<int, string>();
             if (ranges.Count > 0)
@@ -99,7 +102,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             for (int i = 0; i < groups.Count; i++)
             {
-                if (lineOfGroup.TryGetValue(i, out int lineId) && pathOfLine.TryGetValue(lineId, out var linePath))
+                if (lineOfGroup.TryGetValue(i, out long lineId) && pathOfLine.TryGetValue(lineId, out var linePath))
                     groups[i].TocPath = linePath;
                 else if (enclosingOfGroup.TryGetValue(i, out var enclosing))
                     groups[i].TocPath = enclosing;
@@ -123,7 +126,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             public int BookId;
             public string Title = "";
             public List<string> ConnectionTypes = new();
-            public List<(int LineId, int LineIndex)> Lines = new();
+            public List<(long LineId, int LineIndex)> Lines = new();
             public string Category = "";
             public int TreeOrder;
             public string PrimaryType = "";
@@ -133,16 +136,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// order first seen.</summary>
         private static List<ListEntry> BuildSourceEntries(List<ReverseLineRefRow> rows, CommentaryBookFacts facts)
         {
-            var byBook = new List<(int BookId, List<int> LineIds)>();
+            var byBook = new List<(int BookId, List<long> LineIds)>();
             var at = new Dictionary<int, int>();
-            var lineIndexById = new Dictionary<int, int>();
+            var lineIndexById = new Dictionary<long, int>();
             var seen = new HashSet<(int, int)>();
             foreach (var row in rows)
             {
                 if (!at.TryGetValue(row.SourceBookId, out int slot))
                 {
                     at[row.SourceBookId] = slot = byBook.Count;
-                    byBook.Add((row.SourceBookId, new List<int>()));
+                    byBook.Add((row.SourceBookId, new List<long>()));
                 }
                 if (seen.Add((row.SourceBookId, row.SourceLineId))) byBook[slot].LineIds.Add(row.SourceLineId);
                 lineIndexById[row.SourceLineId] = row.LineIndex;
@@ -162,9 +165,9 @@ namespace KitveiHakodesh.Core.SeforimDb
                     ? "COMMENTARY"
                     : CanonicalConnectionType(typeNames.TryGetValue(typeId, out var name) ? name : typeId.ToString());
 
-            var byBookConnection = new List<(int BookId, string Type, List<int> LineIds, HashSet<int> Seen)>();
+            var byBookConnection = new List<(int BookId, string Type, List<long> LineIds, HashSet<long> Seen)>();
             var at = new Dictionary<(int, string), int>();
-            var lineIndexById = new Dictionary<int, int>();
+            var lineIndexById = new Dictionary<long, int>();
             var typesByBook = new Dictionary<int, List<string>>();
 
             void Add(int bookId, string type, int[] lineIds, int[] lineIndexes)
@@ -174,7 +177,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (!at.TryGetValue((bookId, type), out int slot))
                 {
                     at[(bookId, type)] = slot = byBookConnection.Count;
-                    byBookConnection.Add((bookId, type, new List<int>(), new HashSet<int>()));
+                    byBookConnection.Add((bookId, type, new List<long>(), new HashSet<long>()));
                     if (!typesByBook.TryGetValue(bookId, out var types)) typesByBook[bookId] = types = new List<string>();
                     if (!types.Contains(type)) types.Add(type);
                 }
@@ -206,8 +209,8 @@ namespace KitveiHakodesh.Core.SeforimDb
                 .ToList();
         }
 
-        private static ListEntry NewEntry(int bookId, List<string> connectionTypes, string primaryType, List<int> lineIds,
-            Dictionary<int, int> lineIndexById, CommentaryBookFacts facts)
+        private static ListEntry NewEntry(int bookId, List<string> connectionTypes, string primaryType, List<long> lineIds,
+            Dictionary<long, int> lineIndexById, CommentaryBookFacts facts)
         {
             var book = facts.Get(bookId);
             return new ListEntry

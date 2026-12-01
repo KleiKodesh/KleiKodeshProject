@@ -1041,13 +1041,13 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
-                        seforim.Queries, userSettings.AnnotationsOrNull, a.Primary())));
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? new())));
                 }
 
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary()) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary().ConvertAll(id => (long)id)) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
@@ -1265,7 +1265,7 @@ public sealed class Dispatcher(
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.Primary(), a.BookId, a.FromIndex, a.ToIndex)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryListAcrossLibraries(a.LineIds ?? new(), a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 // Book and lineIndex of each line id, in one call.
