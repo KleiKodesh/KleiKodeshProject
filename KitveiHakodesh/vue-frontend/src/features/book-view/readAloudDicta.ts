@@ -1,14 +1,17 @@
 import type { ReadAloudText } from './readAloudSkip'
+import { serviceCall } from '@/webview-host/serviceClient'
 
 /**
- * Prepares the text read aloud with Dicta, so the voice reads it better:
- *  1. Abbreviations (ראשי תיבות) are spoken in full - Dicta's abbreviation expander.
- *  2. Unpointed Hebrew gets nikkud - Dicta's Nakdan, as in the Word add-in.
- * Both are tasks of the same Dicta endpoint; each can be switched off on its own.
+ * Prepares the text read aloud, so the voice reads it better:
+ *  1. Abbreviations (ראשי תיבות) are spoken in full - Dicta's abbreviation expander (online).
+ *  2. Unpointed Hebrew gets nikkud - the Nakdimon model in our own service (op nakdanVowelize,
+ *     the same offline nikkud as the Word add-in's Nakdan pane): no internet, no Dicta request.
+ * Each can be switched off on its own.
  *
  * Built to never get in the reading's way:
  *  - Failure is silent: any error, timeout or blocked request means the line is read as it is.
- *  - Offline, or a recent failure, returns at once: no request is made until a pause has passed.
+ *  - A recent failure returns at once: no request is made until a pause has passed. Offline,
+ *    abbreviations are skipped and nikkud still comes from the service.
  *  - Economical: only upcoming lines that need it are sent (no Hebrew, already pointed, or -
  *    for abbreviations - no abbreviation mark, is skipped), in a few batched requests, one at
  *    a time, never the same line twice.
@@ -24,20 +27,6 @@ const ENDPOINTS = [
   'https://nakdan-u1-0.loadbalancer.dicta.org.il/api',
   'https://nakdan-5-1.loadbalancer.dicta.org.il/api',
 ]
-
-/** Settings for our corpus: the seforim - rabbinic Hebrew. Morphology isn't needed. */
-const NAKDAN_SETTINGS = {
-  task: 'nakdan',
-  genre: 'rabbinic',
-  addmorph: false,
-  keepmetagim: true,
-  useTokenization: true,
-  keepqq: false,
-  nodageshdefmem: false,
-  patachma: false,
-  matchpartial: true,
-  userData: 'gave permission',
-}
 
 const ABBREVIATION_SETTINGS = {
   task: 'abbrexp',
@@ -112,7 +101,6 @@ interface DictaToken {
   str?: string
   pStr?: string
   abbreviation?: { word?: string; options?: string[] }
-  nakdan?: { options?: { w?: string }[] }
 }
 
 /** The tokens of a batch sent as lines joined by newlines, grouped back per line. */
@@ -136,17 +124,6 @@ function tokensPerLine(data: unknown[], lineCount: number): DictaToken[][] | nul
 }
 
 export const tokensPerLineForTest = tokensPerLine
-
-/** Nikkud text of a line's tokens: the first option of each word. */
-function pointedTextOf(tokens: DictaToken[]): string {
-  let out = ''
-  for (const token of tokens) {
-    const first = token.nakdan?.options?.[0]?.w
-    if (first) out += first.replace(/\|/g, '').replace(/ֽ/g, '')
-    else out += token.str ?? ''
-  }
-  return out
-}
 
 /** A stretch of a line's spoken text, and what it is spoken as (an abbreviation in full, a number by its letters). */
 export interface Expansion {
@@ -293,8 +270,12 @@ export function createReadAloudDicta() {
   let busy = false
 
   function available(): boolean {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
     return Date.now() >= blockedUntil
+  }
+
+  /** Abbreviations need Dicta, so the internet; nikkud is our own service and does not. */
+  function online(): boolean {
+    return typeof navigator === 'undefined' || navigator.onLine !== false
   }
 
   function worthPreparing(line: string, options: DictaOptions): boolean {
@@ -318,21 +299,30 @@ export function createReadAloudDicta() {
     return result
   }
 
-  /** Stage 2: nikkud for each line's expanded text. Null if Dicta could not be reached. */
+  /**
+   * Stage 2: nikkud for each line's expanded text, by the service's Nakdimon model. The lines go
+   * as one text joined by newlines (the model keeps every non-Hebrew character, newlines too).
+   * Null if the service could not be reached.
+   */
   async function addNikkud(expandedLines: string[], signal: AbortSignal): Promise<(string | undefined)[] | null> {
-    const data = await postToDicta(NAKDAN_SETTINGS, expandedLines.join('\n'), signal)
-    if (!data) return null
-    const groups = tokensPerLine(data, expandedLines.length)
-    if (!groups) return expandedLines.map(() => undefined)
+    let pointedText: string
+    try {
+      pointedText = await serviceCall<string>('nakdanVowelize', { text: expandedLines.join('\n') }, signal)
+    } catch (error) {
+      if (!signal.aborted) console.error('[readAloud] nakdanVowelize failed', error)
+      return null
+    }
+    const pointedLines = (pointedText ?? '').split('\n')
+    if (pointedLines.length !== expandedLines.length) return expandedLines.map(() => undefined)
     return expandedLines.map((line, i) => {
-      const pointed = pointedTextOf(groups[i]!)
+      const pointed = pointedLines[i]!
       return stripMarks(pointed) === stripMarks(line) ? pointed : undefined
     })
   }
 
   async function send(lines: string[], options: DictaOptions, signal: AbortSignal) {
     try {
-      const expansions = options.abbreviations ? await expandAbbreviations(lines, signal) : lines.map(() => [] as Expansion[])
+      const expansions = options.abbreviations && online() ? await expandAbbreviations(lines, signal) : lines.map(() => [] as Expansion[])
       if (signal.aborted) return
       if (!expansions) throw new Error('unreachable')
       let pointed: (string | undefined)[] = lines.map(() => undefined)
@@ -345,7 +335,7 @@ export function createReadAloudDicta() {
       }
       lines.forEach((line, i) => ready.set(line, { options, expansions: expansions[i]!, pointed: pointed[i] }))
     } catch {
-      // Not reachable: the lines are read as they are, and Dicta is left alone for a while.
+      // Not reachable: the lines are read as they are, and Dicta / the service are left alone for a while.
       for (const line of lines) failed.add(line)
       blockedUntil = Date.now() + BACKOFF_MS
     }
