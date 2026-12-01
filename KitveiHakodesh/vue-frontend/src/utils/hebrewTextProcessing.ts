@@ -260,8 +260,21 @@ const SEARCH_QUOTE_ENTITIES: Record<string, string> = {
   '&apos;': "'", '&#39;': "'", '&#x27;': "'",
 }
 
+/**
+ * Hebrew presentation forms (U+FB1D-FB4E: a letter with its dagesh or dot in ONE code point, as some libraries
+ * store the Bible text) read as the plain letter, one char for one char. Mirror of the C# FoldChar
+ * (SeforimDbLineTextScan): the counts of both must agree.
+ */
+const SEARCH_PRESENTATION_FORMS = /[\uFB1D-\uFB4E]/g
+const PRESENTATION_FORM_BASE: Record<string, string> = {
+  '\uFB1D': '\u05D9', '\uFB20': '\u05E2', '\uFB21': '\u05D0', '\uFB22': '\u05D3', '\uFB23': '\u05D4', '\uFB24': '\u05DB', '\uFB25': '\u05DC', '\uFB26': '\u05DD', '\uFB27': '\u05E8', '\uFB28': '\u05EA', '\uFB2A': '\u05E9', '\uFB2B': '\u05E9', '\uFB2C': '\u05E9', '\uFB2D': '\u05E9', '\uFB2E': '\u05D0', '\uFB2F': '\u05D0', '\uFB30': '\u05D0', '\uFB31': '\u05D1', '\uFB32': '\u05D2', '\uFB33': '\u05D3', '\uFB34': '\u05D4', '\uFB35': '\u05D5', '\uFB36': '\u05D6', '\uFB38': '\u05D8', '\uFB39': '\u05D9', '\uFB3A': '\u05DA', '\uFB3B': '\u05DB', '\uFB3C': '\u05DC', '\uFB3E': '\u05DE', '\uFB40': '\u05E0', '\uFB41': '\u05E1', '\uFB43': '\u05E3', '\uFB44': '\u05E4', '\uFB46': '\u05E6', '\uFB47': '\u05E7', '\uFB48': '\u05E8', '\uFB49': '\u05E9', '\uFB4A': '\u05EA', '\uFB4B': '\u05D5', '\uFB4C': '\u05D1', '\uFB4D': '\u05DB', '\uFB4E': '\u05E4',
+}
+
 function foldQuotesForSearch(text: string): string {
-  return text.replace(SEARCH_DOUBLE_QUOTES, '"').replace(SEARCH_SINGLE_QUOTES, "'")
+  return text
+    .replace(SEARCH_DOUBLE_QUOTES, '"')
+    .replace(SEARCH_SINGLE_QUOTES, "'")
+    .replace(SEARCH_PRESENTATION_FORMS, (c) => PRESENTATION_FORM_BASE[c] ?? c)
 }
 
 /** Strip Hebrew diacritics for search matching, keeping the maqaf as a space. */

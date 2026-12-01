@@ -134,6 +134,50 @@ namespace KitveiHakodesh.Core.SeforimDb
                 case '־': return ' ';
                 case '"': case '״': case '“': case '”': case '„': return '"';
                 case '\'': case '׳': case '‘': case '’': case '‚': case '`': return '\'';
+                // Hebrew presentation forms (U+FB1D-FB4E: a letter with its dagesh or dot in ONE code point, as some
+                // libraries store the Bible text) read as the plain letter, so a typed query matches them.
+                case '\uFB1D': return '\u05D9';
+                case '\uFB20': return '\u05E2';
+                case '\uFB21': return '\u05D0';
+                case '\uFB22': return '\u05D3';
+                case '\uFB23': return '\u05D4';
+                case '\uFB24': return '\u05DB';
+                case '\uFB25': return '\u05DC';
+                case '\uFB26': return '\u05DD';
+                case '\uFB27': return '\u05E8';
+                case '\uFB28': return '\u05EA';
+                case '\uFB2A': return '\u05E9';
+                case '\uFB2B': return '\u05E9';
+                case '\uFB2C': return '\u05E9';
+                case '\uFB2D': return '\u05E9';
+                case '\uFB2E': return '\u05D0';
+                case '\uFB2F': return '\u05D0';
+                case '\uFB30': return '\u05D0';
+                case '\uFB31': return '\u05D1';
+                case '\uFB32': return '\u05D2';
+                case '\uFB33': return '\u05D3';
+                case '\uFB34': return '\u05D4';
+                case '\uFB35': return '\u05D5';
+                case '\uFB36': return '\u05D6';
+                case '\uFB38': return '\u05D8';
+                case '\uFB39': return '\u05D9';
+                case '\uFB3A': return '\u05DA';
+                case '\uFB3B': return '\u05DB';
+                case '\uFB3C': return '\u05DC';
+                case '\uFB3E': return '\u05DE';
+                case '\uFB40': return '\u05E0';
+                case '\uFB41': return '\u05E1';
+                case '\uFB43': return '\u05E3';
+                case '\uFB44': return '\u05E4';
+                case '\uFB46': return '\u05E6';
+                case '\uFB47': return '\u05E7';
+                case '\uFB48': return '\u05E8';
+                case '\uFB49': return '\u05E9';
+                case '\uFB4A': return '\u05EA';
+                case '\uFB4B': return '\u05D5';
+                case '\uFB4C': return '\u05D1';
+                case '\uFB4D': return '\u05DB';
+                case '\uFB4E': return '\u05E4';
                 default: return c;
             }
         }
