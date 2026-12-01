@@ -1,0 +1,83 @@
+name: Library delta check
+
+# Extra-library delta (patch) update: unpacks the community library at v52, then installs v53 from the
+# signed manifest's zstd patch-from delta with the checked-out Core (managed ZstdSharp decoder, old file
+# memory-mapped as the reference prefix). Checks the result's size and sha256 against the manifest and
+# prints wall time and peak memory (positive job), then the failure cases: a flipped patch byte, a
+# flipped byte in the installed file, an unsupported compression value (negative job).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [library-delta-update]
+    paths:
+      - .github/workflows/library-delta-check.yml
+      - .github/parity/LibraryDeltaCheck/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDb/SeforimDbLibraryUpdate*.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimLibraryDownload/**
+
+permissions:
+  contents: read
+
+env:
+  LIBRARY_REPO: YairDaniel11/Otzarya-Unofficial-Books
+  OLD_TAG: db-v52
+  OLD_ASSET: otzarya-unofficial-books-52.db.zst
+  NEW_TAG: db-v53
+  PATCH_ASSET: otzarya-unofficial-books-53.db.from-52.patch.zst
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [positive, negative]
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build Core, the service and the rig
+        run: |
+          dotnet build -c Release KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/KitveiHakodesh.Core.csproj -v q
+          dotnet build -c Debug KitveiHakodesh/CSharpBackend/KitveiHakodeshService/KitveiHakodeshService.csproj -v q
+          dotnet build -c Release .github/parity/LibraryDeltaCheck -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+      - name: Cache the v52 library
+        id: old-cache
+        uses: actions/cache@v4
+        with:
+          path: C:/libcache/${{ env.OLD_ASSET }}
+          key: community-library-${{ env.OLD_TAG }}
+      - name: Download the v52 library (once; cached by tag)
+        if: steps.old-cache.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/libcache
+          gh release download "$OLD_TAG" -R "$LIBRARY_REPO" -p "$OLD_ASSET" -D /c/libcache
+      - name: Download the v53 manifest, signature and patch
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /c/v53
+          gh release download "$NEW_TAG" -R "$LIBRARY_REPO" -p manifest.json -p manifest.json.sig -p "$PATCH_ASSET" -D /c/v53
+          ls -l /c/libcache /c/v53
+      - name: Unpack v52
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/library
+          zstd -d -q --long=31 "/c/libcache/$OLD_ASSET" -o /c/library/community.db
+          ls -l /c/library/community.db
+      - name: Run the ${{ matrix.mode }} checks
+        run: |
+          set -o pipefail
+          rig/LibraryDeltaCheck.exe '${{ matrix.mode }}' C:/library/community.db C:/v53/manifest.json C:/v53/manifest.json.sig \
+            "C:/v53/$PATCH_ASSET" C:/deltawork | tee check-${{ matrix.mode }}.txt
+          echo; echo "SUMMARY"; grep -E '^(MANIFEST|TIME|PEAK|OUTPUT|CASE|CHECK|NOTE|RESULT)' check-${{ matrix.mode }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: library-delta-${{ matrix.mode }}
+          path: check-${{ matrix.mode }}.txt
