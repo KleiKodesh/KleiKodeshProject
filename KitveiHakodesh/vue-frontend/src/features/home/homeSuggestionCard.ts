@@ -13,6 +13,8 @@ export interface HomeSuggestionCard {
   path: string
   /** Replaces the shortened path on the second line (a book's author, then its categories). */
   info?: string
+  /** One more line in the tooltip only (never on the card): e.g. the extra library a book comes from. */
+  tooltipExtra?: string
   icon: Component
   color?: string
   open: (openInNewTab: boolean) => void

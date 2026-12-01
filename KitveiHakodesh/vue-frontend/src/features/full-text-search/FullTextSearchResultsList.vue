@@ -20,7 +20,7 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { INDEX_REBUILD_BUTTON_LABELS } from '@/composables/useSearchIndexStatus'
 import { buildSelectedResultsHtml, resultReference } from './fullTextSearchResultsCopy'
 import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
-import { bookTitleOf, bookTitleWithLibraryOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
+import { bookLibraryOf, bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
 
@@ -260,7 +260,8 @@ function referenceOf(result: FullTextSearchResult): string {
 function resultTitle(result: FullTextSearchResult): string {
   // Shares resultReference with the copy path so a citation reads the same whether it
   // is hovered or pasted.
-  return withNewTabHint(referenceOf(result))
+  const library = bookLibraryOf(result)
+  return withNewTabHint(library ? `${referenceOf(result)}\n${library}` : referenceOf(result))
 }
 
 function captureScrollPos() {
@@ -459,7 +460,7 @@ defineExpose({
         <template #row="{ index, focused }">
           <SearchResultRow
             v-if="shownResults[index]"
-            :title="bookTitleWithLibraryOf(shownResults[index]!)"
+            :title="bookTitleOf(shownResults[index]!)"
             :path="tocPathOf(shownResults[index]!) ?? ''"
             :tooltip="resultTitle(shownResults[index]!)"
             :focused="focused"
