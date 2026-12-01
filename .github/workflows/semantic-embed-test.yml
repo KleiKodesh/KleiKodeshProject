@@ -1,0 +1,48 @@
+name: Semantic embed test
+
+# Tests the Pardes distilled embedding model (efrul/pardes-semantic, CC BY 4.0) on a sample of Otzaria seforim.db.
+# Prints throughput (extrapolated to the full DB) and top hits for sample questions. Results are in the log only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: "Number of passages to embed"
+        default: "30000"
+      model_release:
+        description: "pardes-semantic release tag with the ONNX student"
+        default: "student-onnx-695cbe2"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/scripts, sparse-checkout-cone-mode: true }
+      - name: Prepare
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd sqlite3
+          sudo mkdir -p /mnt/work && sudo chown "$USER" /mnt/work
+          pip install -q onnxruntime tokenizers numpy zstandard
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          echo "Otzaria release: $tag"
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /mnt/work/seforim.db
+          ls -l /mnt/work/seforim.db
+      - name: Download model
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.model_release }}" }
+        run: |
+          gh release download "$TAG" -R efrul/pardes-semantic -p '*.zip' -D /mnt/work/model-zip
+          cd /mnt/work/model-zip && for z in *.zip; do unzip -q "$z" -d ../model; done
+          find /mnt/work/model -type f -exec ls -l {} \;
+          sha256sum /mnt/work/model/*/model.int8.onnx || true
+      - name: Run test
+        env: { SAMPLE: "${{ inputs.sample }}" }
+        run: python3 .github/scripts/semantic_embed_test.py /mnt/work/seforim.db /mnt/work/model "$SAMPLE" .github/scripts/semantic_questions.txt | tee result.txt
