@@ -1337,6 +1337,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 :landmark-tiers="fastDocument.landmarkTiers.value"
                 :row-weights="fastDocument.rowWeights.value"
                 tabindex="0"
+          :read-aloud-word="readAloudWord"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
                 @contextmenu="contextMenuRef?.show($event)"
