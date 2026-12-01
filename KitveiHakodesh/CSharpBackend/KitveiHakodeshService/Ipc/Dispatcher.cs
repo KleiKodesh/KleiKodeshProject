@@ -1252,6 +1252,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryAutoUpdate(a.Slot, a.Enabled)));
                 }
 
+                // Renames the badge of one library (the short tag shown after a book's title).
+                case "renameAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryRenameArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.RenameAdditionalLibrary(a.Slot, a.Label)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);

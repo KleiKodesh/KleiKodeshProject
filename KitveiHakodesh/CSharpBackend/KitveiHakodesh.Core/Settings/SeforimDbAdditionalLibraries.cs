@@ -83,6 +83,22 @@ namespace KitveiHakodesh.Core.Settings
             }
         }
 
+        /// <summary>Changes the name shown on the library's badge. False when no library has this slot.</summary>
+        public static bool Rename(int slot, string label)
+        {
+            lock (Gate)
+            {
+                var all = Read();
+                int index = all.FindIndex(l => l.Slot == slot);
+                if (index < 0) return false;
+                string shown = CleanField(label);
+                if (shown.Length == 0) shown = all[index].Label;   // an empty name keeps the old one
+                all[index] = new SeforimDbAdditionalLibrary(slot, all[index].Path, shown);
+                Write(all);
+                return true;
+            }
+        }
+
         /// <summary>Removes the library with this slot. The slot is retired, not freed.</summary>
         public static bool Remove(int slot)
         {

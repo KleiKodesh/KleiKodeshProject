@@ -23,6 +23,13 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryRenameArgs
+    {
+        public int Slot { get; set; }
+        public string Label { get; set; } = "";
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
     public sealed class AdditionalLibraryAutoUpdateArgs
     {
         public int Slot { get; set; }
@@ -84,7 +91,33 @@ namespace KitveiHakodesh.Core.SeforimDb
                 throw new InvalidOperationException("This is the main library already; choose a different file.");
             string? problem = ProbeLibraryFile(full);
             if (problem != null) throw new InvalidDataException(problem);
-            SeforimDbAdditionalLibraries.Add(full, label);
+            SeforimDbAdditionalLibraries.Add(full, ShortTag(full, label));
+            return GetAdditionalLibraries();
+        }
+
+        /// <summary>
+        /// The badge name for a new library: the one given when it is not just the file name, else the library's own
+        /// display name (its schema_meta), else the file name without its extension, version number and separators
+        /// ("otzarya-unofficial-books-53.db" is shown as "otzarya unofficial books"). The user renames it in settings.
+        /// </summary>
+        private static string ShortTag(string path, string given)
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (!string.IsNullOrWhiteSpace(given) && !string.Equals(given.Trim(), stem, StringComparison.OrdinalIgnoreCase))
+                return given.Trim();
+            var meta = ReadSchemaMetaOfFile(path);
+            foreach (string key in new[] { "display_name", "library_name" })
+                if (meta.TryGetValue(key, out string? name) && !string.IsNullOrWhiteSpace(name)) return name.Trim();
+            string cleaned = System.Text.RegularExpressions.Regex.Replace(stem, @"[-_ ]*(v|ver|version)?[-_ ]*\d+([.]\d+)*$", "");
+            cleaned = cleaned.Replace('-', ' ').Replace('_', ' ').Trim();
+            return cleaned.Length > 0 ? cleaned : stem;
+        }
+
+        /// <summary>Renames the library's badge (the name shown after a book's title).</summary>
+        public AdditionalLibrariesResult RenameAdditionalLibrary(int slot, string label)
+        {
+            if (!SeforimDbAdditionalLibraries.Rename(slot, label))
+                throw new InvalidOperationException("There is no library in slot " + slot + ".");
             return GetAdditionalLibraries();
         }
 
