@@ -37,7 +37,7 @@ jobs:
             --external:qjs:std --external:qjs:os --outfile=bundle-qjs.mjs --log-level=warning
           ls -l bundle-qjs.mjs
       - name: Node (reference)
-        run: node extract-node.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee node.txt
+        run: node extract-node.mjs pdfs/english.pdf pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee node.txt
       - name: Node with the QuickJS polyfills (isolation)
         if: always()
         run: |
@@ -47,9 +47,9 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          ./qjs --stack-size 0 -m bundle-qjs.mjs pdfs/small.pdf 2>&1 | tee qjs.txt
+          ./qjs --stack-size 0 -m bundle-qjs.mjs pdfs/english.pdf pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf 2>&1 | tee qjs.txt
       - name: Compare
         if: always()
         run: |
-          node compare.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee cmp.txt
+          node compare.mjs pdfs/english.pdf pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee cmp.txt
           echo; echo RESULTS; cat node.txt qjs.txt cmp.txt 2>/dev/null | grep -E '^(RESULT|ERROR|ISO|  )'
