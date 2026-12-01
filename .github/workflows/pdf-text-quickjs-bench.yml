@@ -1,0 +1,49 @@
+name: PDF text QuickJS bench
+
+# Can the service extract PDF text with pdf.js running in QuickJS (no browser, no Node)?
+# Hebrew PDFs are made in CI from the app's own Dictionary.db text (LibreOffice), then pdf.js
+# getTextContent runs in Node (V8, reference) and in quickjs-ng; per file: time and whether every
+# page's text is identical. Read the RESULT lines at the end of the log.
+on:
+  push:
+    branches: ['bench/pdf-text-quickjs']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash, working-directory: .github/pdf-text-quickjs } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: LibreOffice + Hebrew fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libreoffice-writer fonts-culmus >/dev/null
+      - name: Hebrew PDFs
+        run: |
+          python3 -I make-texts.py "$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Dictionary/Dictionary.db" pdfs
+          cd pdfs && soffice --headless --convert-to pdf --infilter="Text (encoded):UTF8,,," *.txt >/dev/null && ls -l *.pdf
+      - name: pdf.js, esbuild, quickjs-ng
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          npm i --no-audit --no-fund pdfjs-dist web-streams-polyfill esbuild >/dev/null
+          echo "pdfjs-dist $(node -p 'require("./node_modules/pdfjs-dist/package.json").version')"
+          gh release download -R quickjs-ng/quickjs -p 'qjs-linux-x86_64' -O qjs && chmod +x qjs && ./qjs --help 2>&1 | head -1
+          npx esbuild extract-qjs.mjs --bundle --format=esm --platform=neutral --main-fields=module,main \
+            --external:qjs:std --external:qjs:os --outfile=bundle-qjs.mjs --log-level=warning
+          ls -l bundle-qjs.mjs
+      - name: Node (reference)
+        run: node extract-node.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee node.txt
+      - name: QuickJS
+        run: |
+          set -o pipefail
+          ./qjs --stack-size 0 -m bundle-qjs.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf 2>&1 | tee qjs.txt
+      - name: Compare
+        if: always()
+        run: |
+          node compare.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee cmp.txt
+          echo; echo RESULTS; cat node.txt qjs.txt cmp.txt 2>/dev/null | grep -E '^(RESULT|ERROR|  )'

@@ -1,0 +1,60 @@
+// What pdf.js's legacy build expects from a browser/Node and QuickJS lacks. Minimal, for text extraction only.
+import * as os from "qjs:os";
+import { ReadableStream, WritableStream, TransformStream } from "web-streams-polyfill";
+const g = globalThis;
+g.setTimeout ??= (fn, ms, ...a) => os.setTimeout(() => fn(...a), ms || 0);
+g.clearTimeout ??= h => os.clearTimeout(h);
+g.queueMicrotask ??= fn => Promise.resolve().then(fn);
+g.ReadableStream ??= ReadableStream; g.WritableStream ??= WritableStream; g.TransformStream ??= TransformStream;
+g.structuredClone ??= v => v;
+g.navigator ??= { userAgent: "QuickJS", platform: "", language: "he" };
+if (!g.TextDecoder) {
+  g.TextDecoder = class {
+    constructor(label = "utf-8", opts = {}) { this.enc = String(label).toLowerCase(); this.fatal = !!opts.fatal; }
+    get encoding() { return this.enc; }
+    decode(input) {
+      if (input === undefined) return "";
+      const b = input instanceof Uint8Array ? input : new Uint8Array(input.buffer ?? input, input.byteOffset ?? 0, input.byteLength);
+      let s = "";
+      if (this.enc === "utf-16be" || this.enc === "utf-16le" || this.enc === "utf-16") {
+        const be = this.enc === "utf-16be";
+        for (let i = 0; i + 1 < b.length; i += 2) s += String.fromCharCode(be ? (b[i] << 8) | b[i + 1] : b[i] | (b[i + 1] << 8));
+        return s;
+      }
+      if (this.enc === "utf-8" || this.enc === "utf8") {
+        for (let i = 0; i < b.length;) {
+          let c = b[i++];
+          if (c >= 0xf0) c = ((c & 7) << 18) | ((b[i++] & 63) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
+          else if (c >= 0xe0) c = ((c & 15) << 12) | ((b[i++] & 63) << 6) | (b[i++] & 63);
+          else if (c >= 0xc0) c = ((c & 31) << 6) | (b[i++] & 63);
+          s += String.fromCodePoint(c);
+        }
+        return s;
+      }
+      for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+      return s;
+    }
+  };
+}
+if (!g.TextEncoder) {
+  g.TextEncoder = class {
+    get encoding() { return "utf-8"; }
+    encode(str = "") {
+      const out = [];
+      for (const ch of str) {
+        let c = ch.codePointAt(0);
+        if (c < 0x80) out.push(c);
+        else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+        else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+        else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+      return new Uint8Array(out);
+    }
+  };
+}
+if (!g.URL) {
+  g.URL = class {
+    constructor(u, base) { const s = String(u); if (!/^[a-z][a-z0-9+.-]*:/i.test(s) && !base) throw new TypeError("Invalid URL"); this.href = s; this.protocol = (s.match(/^[a-z][a-z0-9+.-]*:/i) || [""])[0]; }
+    toString() { return this.href; }
+  };
+}

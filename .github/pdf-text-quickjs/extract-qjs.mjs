@@ -1,0 +1,29 @@
+// The same extraction in QuickJS (quickjs-ng qjs), bundled with esbuild together with pdf.js and polyfills.
+import "./qjs-polyfills.mjs";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import * as worker from "pdfjs-dist/legacy/build/pdf.worker.mjs";
+import * as std from "qjs:std";
+globalThis.pdfjsWorker = worker;   // main-thread ("fake") worker: no Worker in QuickJS
+
+function readBinary(path) {
+  const f = std.open(path, "rb");
+  f.seek(0, std.SEEK_END); const n = f.tell(); f.seek(0, std.SEEK_SET);
+  const buf = new Uint8Array(n); f.read(buf.buffer, 0, n); f.close();
+  return buf;
+}
+async function main() {
+  for (const path of scriptArgs.slice(1)) {
+    const t0 = Date.now();
+    const doc = await pdfjs.getDocument({ data: readBinary(path), useSystemFonts: false, disableFontFace: true, isEvalSupported: false }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const tc = await (await doc.getPage(i)).getTextContent();
+      pages.push(tc.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(""));
+    }
+    const ms = Date.now() - t0;
+    const out = std.open(path + ".qjs.json", "w"); out.puts(JSON.stringify(pages)); out.close();
+    console.log(`RESULT qjs ${path} pages=${doc.numPages} ms=${ms}`);
+    await doc.destroy();
+  }
+}
+main().catch(e => { console.log("ERROR " + e + "\n" + (e && e.stack)); std.exit(1); });
