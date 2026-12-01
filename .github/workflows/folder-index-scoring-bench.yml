@@ -1,0 +1,46 @@
+name: Folder index scoring bench
+
+# Scoring across separate indexes (the planned user-space index: one index per root folder).
+# Library books stand in for files (every third book split into 40-line "PDF pages"), the
+# library's top shelves for root folders. Checks that bm25 over summed word statistics gives
+# the combined index's order, how far naive merging is off, Lucene's MultiReader, the share of
+# PDF pages in the top 50, and the speed of each path. Read the RESULT lines at the end of the log.
+on:
+  push:
+    branches: ['bench/folder-index-scoring']
+    paths: ['KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLibTest/**', '.github/workflows/folder-index-scoring-bench.yml']
+  workflow_dispatch:
+    inputs:
+      max_books:
+        description: Books sampled from the library
+        default: '4000'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build
+        run: dotnet build KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLibTest/FtsLibTest.csproj -c Release -o rig -v q -nologo
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Run
+        run: |
+          set -o pipefail
+          books='${{ github.event.inputs.max_books }}'; [ -n "$books" ] || books=4000
+          rig/FtsLibTest.exe folderscoring 'C:/dlwork/seforim.db' 'C:/dlwork/scoring' "$books" | tee bench.txt
+          echo; echo "RESULTS"; grep '^RESULT' bench.txt

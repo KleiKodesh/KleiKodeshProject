@@ -22,6 +22,9 @@
          the engine — the test suite is what reads that corpus now. Pure-C# port, nothing native
          to package. -->
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+    <!-- Benchmarks/FolderIndexScoringBench.cs only: Lucene as the reference for scoring across indexes. -->
+    <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
+    <PackageReference Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
   </ItemGroup>
 
   <ItemGroup>

@@ -33,6 +33,7 @@ namespace FtsLibTest
                 case "trgmfull":          TrgmFull.Run(args); return;
                 case "fmbench":           FmIndexBench.Run(args); return;
                 case "fuzzybench":        FuzzyBench.Run(args); return;
+                case "folderscoring":     Benchmarks.FolderIndexScoringBench.Run(args); return;
                 case "fts5engine":        Fts5Engine.Fts5EngineBench.Run(args); return;
 
                 case "fts5buildat":
