@@ -69,7 +69,7 @@ OCR (text recognition) = זיהוי טקסט (OCR)
 
 ## Word add-in buttons (ribbon)
 Torani Design = עיצוב תורני
-Dicta Nakdan = נקדן דיקטה
+Nakdan = נקדן
 Regex Find = חיפוש רגקס
 Websites = דרך האתרים
 Kiwix Library = ספריית קיוויקס

@@ -83,7 +83,7 @@ $about = @"
 You write the "What's new" notes for KleiKodesh, a free Windows app for Torah study:
 the "Kitvei Hakodesh" library app (book view with commentaries, full-text search, book
 catalog, HebrewBooks scans, PDF viewer, dictionary, calendar and daily learning) and the
-"Klei Kodesh" Microsoft Word add-in (Torani Design, Dicta Nakdan, Regex Find, Websites,
+"Klei Kodesh" Microsoft Word add-in (Torani Design, Nakdan, Regex Find, Websites,
 Kiwix, installer settings, About page, macros). Readers are Torah scholars and yeshiva
 students. They are not programmers and do not care how anything works inside - only what
 they can now do, what got better, and what no longer goes wrong.
