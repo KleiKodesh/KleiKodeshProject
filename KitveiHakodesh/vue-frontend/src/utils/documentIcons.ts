@@ -184,7 +184,9 @@ export function iconKeyForEntry(
   // The name can be a display title without its extension (a scanned edition added from the
   // computer is named after the file, minus ".pdf"); then the path tells the type.
   const name = entry.localFileName
-  const fileName = name && /\.[^.\\/]+$/.test(name) ? name : entry.localFilePath || name
+  // The path wins when it has an extension: a title like "פרק א. ב" has a dot that is no extension.
+  const path = entry.localFilePath
+  const fileName = path && /\.[^.\\/]+$/.test(path) ? path : name && /\.[^.\\/]+$/.test(name) ? name : path || name
   if (entry.route !== '/book-view' && fileName && !entry.isOtzariaAddin) return iconKeyForFileName(fileName)
   return iconKeyForRoute(entry.route, entry.isOtzariaAddin)
 }
@@ -213,6 +215,7 @@ export function iconKeyForFileName(fileName: string, isAddin = false): DocumentI
     case 'dot':
     case 'dotx':
     case 'dotm':
+    case 'xml': // Word XML (Flat OPC / Word 2003): FastDocView opens it like any Word file
       return 'word'
     default:
       return 'document'

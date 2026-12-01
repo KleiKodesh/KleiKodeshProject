@@ -11,7 +11,7 @@ import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import {
   documentIcon,
-  iconKeyForRoute,
+  iconKeyForEntry,
   iconKeyForFileName,
   type DocumentIconKey,
 } from '@/utils/documentIcons'
@@ -248,8 +248,8 @@ function getFileIcon(item: FileSearchResult): FileIconInfo {
   return iconInfo(iconKeyForFileName(item.fileName, !!item.addinName))
 }
 
-function getTabIcon(route: string): FileIconInfo {
-  return iconInfo(iconKeyForRoute(route))
+function getTabIcon(tab: NavLocation): FileIconInfo {
+  return iconInfo(iconKeyForEntry(tab))
 }
 // The window this is drawn in: its menus and dialogs open there (hostWindow.ts).
 const hostWindow = useHostWindow()
@@ -295,9 +295,9 @@ const hostWindow = useHostWindow()
           @auxclick.middle="emit('selectTab', tab.id, wantsNewTab($event))"
         >
           <component
-            :is="getTabIcon(tab.route).component"
+            :is="getTabIcon(tab).component"
             class="global-search-dropdown__item-icon"
-            :style="getTabIcon(tab.route).color ? { color: getTabIcon(tab.route).color } : undefined"
+            :style="getTabIcon(tab).color ? { color: getTabIcon(tab).color } : undefined"
           />
           <span class="global-search-dropdown__item-title">
             {{ catalogBookTitle(tab) }}<span v-if="tab.tocPath" class="global-search-dropdown__item-toc"> · {{ tab.tocPath }}</span>

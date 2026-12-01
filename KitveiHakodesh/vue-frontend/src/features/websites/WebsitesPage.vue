@@ -3,7 +3,7 @@ import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { usePageGutterPx } from '@/composables/usePageDensity'
 import { computed, h, onMounted, ref } from 'vue'
 import { watchDebounced } from '@vueuse/core'
-import { IconDocument20Regular } from '@iconify-prerendered/vue-fluent'
+import { documentIcon, iconKeyForFileName } from '@/utils/documentIcons'
 import { useSettingsStore } from '@/stores/settingsStore'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as HomeSuggestionCardData } from '@/features/home/homeSuggestionCard'
@@ -109,7 +109,8 @@ const fileCards = computed<HomeSuggestionCardData[]>(() =>
     key: `file:${file.fullPath}`,
     title: file.displayName || file.fileName,
     path: file.fullPath,
-    icon: IconDocument20Regular,
+    icon: documentIcon(iconKeyForFileName(file.fileName)).icon20,
+    color: documentIcon(iconKeyForFileName(file.fileName)).color,
     open: (openInNewTab) => void fileNavigation.onSelectFile(file, openInNewTab),
   })),
 )
