@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using KitveiHakodesh.Core.Settings;
 using MessagePack;
 
@@ -69,6 +70,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (problem != null) throw new InvalidDataException(problem);
             SeforimDbAdditionalLibraries.Add(full, label);
             return GetAdditionalLibraries();
+        }
+
+        /// <summary>Asks the library's own update source whether a newer version exists (the user pressed
+        /// "check"; nothing is downloaded or changed).</summary>
+        public async System.Threading.Tasks.Task<AdditionalLibraryUpdateResult> CheckAdditionalLibraryUpdateAsync(
+            int slot, System.Threading.CancellationToken ct = default)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+                ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
+            return await SeforimDbLibraryUpdateCheck.CheckAsync(library, ct);
         }
 
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)

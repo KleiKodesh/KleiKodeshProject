@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
@@ -10,7 +10,9 @@ import {
   listAdditionalLibraries,
   addAdditionalLibrary,
   removeAdditionalLibrary,
+  checkAdditionalLibraryUpdate,
   type AdditionalLibrary,
+  type AdditionalLibraryUpdate,
 } from '@/webview-host/seforimApi'
 import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
 import {
@@ -142,6 +144,40 @@ async function addLibrary() {
   await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))
 }
 
+// "Check for update" on an extra library: asks its own signed manifest; nothing is downloaded.
+const updateChecks = ref<Record<number, AdditionalLibraryUpdate | 'checking'>>({})
+
+async function checkLibraryUpdate(slot: number) {
+  updateChecks.value[slot] = 'checking'
+  try {
+    updateChecks.value[slot] = await checkAdditionalLibraryUpdate(slot)
+  } catch (error) {
+    console.error('[settings] checkAdditionalLibraryUpdate failed:', error)
+    updateChecks.value[slot] = {
+      slot, hasUpdateSource: true, installedVersion: 0, latestVersion: 0, updateAvailable: false,
+      releaseNotes: '', fullDownloadBytes: 0, patchDownloadBytes: 0,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/** The one line shown under a library after a check. */
+function updateLine(slot: number): string {
+  const check = updateChecks.value[slot]
+  if (!check) return ''
+  if (check === 'checking') return t('settings.libraries.checkingUpdate')
+  if (check.error) {
+    console.error('[settings] library update check:', check.error)
+    return t('settings.libraries.checkFailed', { error: check.error })
+  }
+  if (!check.hasUpdateSource) return t('settings.libraries.noUpdateSource')
+  if (!check.updateAvailable) return t('settings.libraries.upToDate', { version: check.installedVersion })
+  const bytes = check.patchDownloadBytes || check.fullDownloadBytes
+  return t('settings.libraries.updateAvailable', {
+    latest: check.latestVersion, installed: check.installedVersion, size: Math.max(1, Math.round(bytes / 1048576)),
+  })
+}
+
 const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
 </script>
 
@@ -202,7 +238,16 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
             <span class="libraries-label">{{ library.label }}</span>
             <span class="libraries-path">{{ library.path }}</span>
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
+            <span v-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
           </div>
+          <button
+            class="libraries-remove libraries-check"
+            :title="$t('settings.libraries.checkUpdate')"
+            :disabled="isLibrariesBusy || updateChecks[library.slot] === 'checking'"
+            @click="checkLibraryUpdate(library.slot)"
+          >
+            <IconArrowSync20Regular />
+          </button>
           <button
             class="libraries-remove"
             :title="$t('settings.libraries.remove')"
@@ -278,6 +323,11 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
   color: var(--text-secondary);
 }
 
+.libraries-update {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 .libraries-problem {
   color: var(--status-danger);
 }
@@ -294,6 +344,14 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
 
 .libraries-remove:hover:not(:disabled) {
   background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+}
+
+.libraries-remove.libraries-check:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.libraries-remove.libraries-check svg {
+  color: var(--text-secondary);
 }
 
 .libraries-remove:disabled {

@@ -137,6 +137,12 @@
     "remove": "הסרה",
     "close": "סגירה",
     "pickFailed": "לא ניתן להוסיף את הקובץ",
+    "checkUpdate": "בדיקת עדכון",
+    "checkingUpdate": "בודק…",
+    "noUpdateSource": "לספרייה הזו אין מקור עדכונים.",
+    "upToDate": "מעודכן (גרסה {version}).",
+    "updateAvailable": "גרסה {latest} זמינה (מותקנת: {installed}). הורדה: {size} מ״ב.",
+    "checkFailed": "לא ניתן לבדוק עדכון: {error}",
     "listFailed": "לא ניתן לקרוא את רשימת הספריות",
     "restartHint": "פתח את הקטלוג מחדש כדי לראות את השינוי."
   },
