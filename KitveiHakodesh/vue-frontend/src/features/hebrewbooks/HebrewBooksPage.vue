@@ -177,12 +177,13 @@ function onBookClicked(
   height: 64px;
   border-radius: 50%;
   font-size: 32px;
-  color: #D35230;
+  color: var(--text-secondary);
+  opacity: 0.5;
 }
 .state-title {
   font-size: 15px;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 .search-icon {
