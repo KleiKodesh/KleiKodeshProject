@@ -132,18 +132,9 @@ const tooltip = computed(() => {
 .item:active {
   background: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
-/* Keyboard highlight: neutral grey fill plus the accent bar on the side edge. */
+/* Keyboard highlight: a neutral grey fill. */
 .item.is-focused {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-.item.is-focused::before {
-  content: '';
-  position: absolute;
-  inset-block: 6px;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent-color);
 }
 
 /* ── Spine: a small book cover with the title's first letter ── */

@@ -310,7 +310,8 @@ function onSearchEnter() {
 
 <style scoped>
 .root-pills {
-  padding: 6px var(--page-gutter, 12px) 2px;
+  /* The search bar already leaves 4px under itself, so 4px here makes 8px above = 8px below. */
+  padding: 4px var(--page-gutter, 12px) 8px;
 }
 /* The pill spans the card grid's width: the grid fills the page minus its 12px padding. */
 .matches-grid {

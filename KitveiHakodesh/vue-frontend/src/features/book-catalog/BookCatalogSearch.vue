@@ -69,16 +69,15 @@ watch(
 const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
     ? fileTitle(item.file)
-    : item.kind === 'toc'
-    ? `${item.book.title} · ${dotPath(item.tocPath)}`
     : item.book.title
+
+/** A table-of-contents hit's section path, shown after the title in its own colour. */
+const itemToc = (item: SearchFsItem) => (item.kind === 'toc' ? dotPath(item.tocPath) : '')
 
 function itemTooltip(item: SearchFsItem): string {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
-  const title = item.kind === 'toc' ? `${item.book.title} / ${item.tocPath}` : item.book.title
-  const parts = [title]
-  if (item.book.authors) parts.push(item.book.authors)
-  if (item.book.parentPath) parts.push(item.book.parentPath)
+  // The row as shown, in full, one thing per line: title, the matched section, author, categories.
+  const parts = [itemTitle(item), itemToc(item), item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean)
   return withNewTabHint(parts.join('\n'), OPEN_IN_NEW_TAB_HINT_HE)
 }
 
@@ -125,7 +124,7 @@ function selectListItem(i: number, event?: MouseEvent) {
             </span>
             <span v-else class="icon"><IconBookRtl20 /></span>
             <span class="item-text">
-              <span class="item-title">{{ itemTitle(items[index]!) }}</span>
+              <span class="item-title">{{ itemTitle(items[index]!) }}<span v-if="itemToc(items[index]!)" class="item-toc"> · {{ itemToc(items[index]!) }}</span></span>
               <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
             </span>
           </div>
@@ -183,18 +182,9 @@ function selectListItem(i: number, event?: MouseEvent) {
 .fs-item:active {
   background: var(--active-bg);
 }
-/* Keyboard highlight: neutral grey fill plus an accent bar on the side edge. */
+/* Keyboard highlight: a neutral grey fill. */
 .fs-item.is-focused {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-.fs-item.is-focused::before {
-  content: '';
-  position: absolute;
-  inset-block: 6px;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent-color);
 }
 .icon {
   display: flex;
@@ -228,6 +218,10 @@ function selectListItem(i: number, event?: MouseEvent) {
   min-width: 0;
   flex-shrink: 0;
   max-width: 100%;
+}
+/* The matched section: same look as the title, just slightly greyed out. */
+.item-toc {
+  color: color-mix(in srgb, var(--text-primary) 62%, transparent);
 }
 .item-path {
   font-size: 11px;

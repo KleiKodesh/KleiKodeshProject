@@ -58,7 +58,10 @@ function getLibrary(item: FsItem): string {
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
 function getTooltip(item: FsItem) {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
-  return item.kind === 'folder' ? item.node.title : withNewTabHint(item.book.title, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'folder') return item.node.title
+  // The title, then everything the row's second line shows - in full, not cut off, one per line.
+  const lines = [item.book.title, item.book.authors?.trim(), dotPath(item.book.parentPath), getLibrary(item)].filter(Boolean)
+  return withNewTabHint(lines.join('\n'), OPEN_IN_NEW_TAB_HINT_HE)
 }
 
 // Combobox model (see useInputListNavigation): DOM focus stays in the page's
@@ -181,18 +184,9 @@ function selectItem(index: number, event?: MouseEvent) {
 .fs-item:hover {
   background: var(--hover-bg);
 }
-/* Keyboard highlight: neutral grey fill plus an accent bar on the side edge. */
+/* Keyboard highlight: a neutral grey fill. */
 .fs-item.is-focused {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-.fs-item.is-focused::before {
-  content: '';
-  position: absolute;
-  inset-block: 6px;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent-color);
 }
 .fs-item:active {
   background: var(--active-bg);

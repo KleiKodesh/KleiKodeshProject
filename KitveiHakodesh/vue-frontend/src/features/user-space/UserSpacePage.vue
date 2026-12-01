@@ -338,7 +338,8 @@ function confirmRemove() {
 }
 /* Root pills: shared .filter-pills look (main.css), in a row under the bar. */
 .root-pills {
-  padding: 6px var(--page-gutter, 12px) 2px;
+  /* The search bar already leaves 4px under itself, so 4px here makes 8px above = 8px below. */
+  padding: 4px var(--page-gutter, 12px) 8px;
 }
 .notice {
   margin: 8px var(--page-gutter, 12px) 0;
