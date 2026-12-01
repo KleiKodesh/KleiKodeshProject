@@ -1,0 +1,180 @@
+Targum-Mikra Repeated-Word Candidates
+=====================================
+
+Status: first read-only corpus screen completed (Torah + Targum Onkelos).
+These remain candidates: verse co-occurrence is a heuristic signal, not proof
+of a word-for-word translation. Nothing here has been added to Dictionary.db.
+
+Purpose
+-------
+Curate repeated Hebrew-Mikra / Aramaic-Targum word correspondences using aligned
+verse text. Treat these entries as candidates, not as confirmed dictionary senses.
+
+Corpus-check heuristic
+----------------------
+1. Align the Mikra and Targum by book, chapter, and verse using seforim.db.
+2. Compare token sequences within aligned verses and accumulate repeated
+   co-occurrences. Keep verse references and counts with each reviewed result.
+3. Generate candidate surface forms by allowing common Hebrew and Aramaic
+   prefixes and suffixes, but do not strip letters indiscriminately:
+   Hebrew prefixes commonly include ו, ה, ב, כ, ל, מ, ש; Aramaic also commonly
+   uses ד as a prefix. Hebrew and Aramaic inflectional endings must be handled
+   separately, and a match must remain plausible in its verse context.
+4. Prefer repeated, one-to-one contextual matches. Flag short/common words,
+   ambiguous roots, inflected forms, and one-off matches for human review.
+5. Keep the original surface forms and the proposed normalized forms distinct.
+
+Candidate pairs (left and right sides kept as supplied)
+-------------------------------------------------------
+ית = את
+בר = בן
+גוי = עם
+ארי = כי
+בוקר = צפרא
+ויתן = ויהב
+מיא = מים
+שוי = שם
+נער = ילד = רביא
+ויכלו = ושלימו
+ותלך = ואזלת
+ותשב = ויתבת
+וישב = ויתב
+אראה = אחזי
+תיראי = תידחלי
+שאי = טולי
+גדול = סגי
+ורקבא = חמת
+ותקח = ונסיבת
+לו = ליה
+אשה = אתתא
+ארץ = ארעא
+והוה = והיה
+עת = עדנא
+אנת = אתה
+עתה = כען
+קיים = השבעה
+עשיתי = עבדית
+תעשה = תעביד
+אנא = אנכי
+מאן = מי
+אקיים = אשבע
+הדין = הזה
+ואף = וגם
+ודבר = ויקח
+עאן = צאן
+בקר = תורין
+כרתו = גזרו
+שניהם = תרויהון
+קים = ברית
+לבדהן = בלחודיהון
+תקח = תקבל
+לעדה = לסהדו
+הזאת = הדא
+שבו = תבו
+ארע = ארץ
+רבים = סגיאין
+אחר = בתר
+דברים = פתגמיא
+האלה = האלין
+קח = דבר
+אהבת = רחמת
+לך = איזל
+טוריא = הרים
+די = אשר
+אומר = אימר
+ויחבש = וזרז
+ודבר = ויקח
+וצלח = ויבקע
+אעי = עצים
+אזל = הלך
+וישא = וזקף
+וירא = וחזא
+רחוק = רחיק
+ית = את
+אשתא = אש
+ושוי = ושם
+למיכס = לשחוט
+דחל = ירא
+מני = ממני
+חלף = תחת = במקום
+טורא = הר
+
+Review notes
+------------
+- Repeated input entries (for example ית = את and ודבר = ויקח) are retained
+  here so the source list stays auditable; deduplicate only after checking
+  whether contexts or grammatical forms differ.
+- Chained entries represent multiple proposed equivalents, not proof that all
+  forms are interchangeable in every context.
+
+Initial corpus screen (read-only)
+---------------------------------
+Scope: Genesis through Deuteronomy and their default Targum Onkelos books in
+seforim.db. The database has 5,846 TARGUM-linked verse pairs for these books.
+
+For the exact screen, HTML and vocalization marks were removed, then a pair was
+counted when both exact forms occurred somewhere in the same linked verse pair.
+Direction below is the side on which the left-hand form occurred. Counts are
+verse-pair co-occurrences, not word-level alignments.
+
+The light prefix/suffix pass allowed one common prefix and one suffix (including
+Aramaic ד and endings such as ין, ים, ון, ות, הון, and יהון; minimum remaining
+stem length: three letters). It added no candidate with three or more new
+linked-verse matches. Do not treat this limited pass as a complete morphology
+model.
+
+Exact matches in 10 or more linked verse pairs
+----------------------------------------------
+Onkelos -> Mikra | ית = את | 1,895 | examples: Gen 39:19, Gen 39:22
+Onkelos -> Mikra | די = אשר | 1,186 | examples: Gen 39:17, Gen 39:19
+Onkelos -> Mikra | ארי = כי | 840 | examples: Gen 39:15, Gen 39:3
+Onkelos -> Mikra | בר = בן | 282 | examples: Gen 41:46, Gen 43:29
+Mikra -> Onkelos | לו = ליה | 250 | examples: Gen 39:4, Gen 39:5
+Onkelos -> Mikra | הדין = הזה | 185 | examples: Gen 39:9, Gen 40:14
+Onkelos -> Mikra | אנא = אנכי | 117 | examples: Gen 3:10, Gen 43:9
+Mikra -> Onkelos | ארץ = ארעא | 88 | examples: Gen 41:19, Gen 41:29
+Mikra -> Onkelos | הזאת = הדא | 78 | examples: Gen 39:9, Gen 42:21
+Mikra -> Onkelos | האלה = האלין | 77 | examples: Gen 39:17, Gen 39:19
+Mikra -> Onkelos | וירא = וחזא | 67 | examples: Gen 39:3, Gen 40:16
+Mikra -> Onkelos | ויתן = ויהב | 65 | examples: Gen 40:21, Gen 40:3
+Mikra -> Onkelos | אשה = אתתא | 54 | examples: Gen 12:11, Gen 21:21
+Onkelos -> Mikra | ואף = וגם | 49 | examples: Gen 40:15, Gen 42:22
+Onkelos -> Mikra | מיא = מים | 40 | examples: Gen 43:24, Gen 6:17
+Mikra -> Onkelos | שניהם = תרויהון | 32 | examples: Gen 3:7, Gen 40:5
+Mikra -> Onkelos | עתה = כען | 29 | examples: Gen 43:10, Gen 44:10
+Onkelos -> Mikra | ודבר = ויקח | 25 | examples: Gen 42:24, Gen 48:1
+Onkelos -> Mikra | חלף = תחת | 24 | examples: Gen 44:4, Gen 4:25
+Mikra -> Onkelos | בקר = תורין | 23 | examples: Gen 26:14, Ex 21:37
+Onkelos -> Mikra | קים = ברית | 21 | examples: Gen 9:13, Gen 9:16
+Onkelos -> Mikra | טורא = הר | 21 | examples: Ex 19:11, Ex 19:20
+Mikra -> Onkelos | אחר = בתר | 20 | examples: Gen 39:7, Gen 40:1
+Onkelos -> Mikra | אשתא = אש | 18 | examples: Ex 35:3, Ex 3:2
+Mikra -> Onkelos | וישב = ויתב | 16 | examples: Gen 13:18, Gen 19:30
+Mikra -> Onkelos | רבים = סגיאין | 16 | examples: Gen 21:34, Gen 37:34
+Mikra -> Onkelos | עשיתי = עבדית | 10 | examples: Gen 40:15, Gen 20:5
+Mikra -> Onkelos | גדול = סגי | 10 | examples: Gen 46:3, Gen 4:13
+
+Exact matches in 5-9 linked verse pairs
+---------------------------------------
+Mikra -> Onkelos | וישא = וזקף | 9
+Mikra -> Onkelos | ותקח = ונסיבת | 9
+Onkelos -> Mikra | ארע = ארץ | 9
+Onkelos -> Mikra | שוי = שם | 8
+Mikra -> Onkelos | קח = דבר | 8
+Mikra -> Onkelos | ותלך = ואזלת | 8
+Onkelos -> Mikra | מני = ממני | 8
+Onkelos -> Mikra | אזל = הלך | 8
+Onkelos -> Mikra | והוה = והיה | 7
+Mikra -> Onkelos | גוי = עם | 7
+Onkelos -> Mikra | עאן = צאן | 6
+Mikra -> Onkelos | אראה = אחזי | 5
+
+The other 37 unique candidate pairs had fewer than five exact co-occurrences
+in this Torah-Onkelos screen. That is not evidence that they are wrong: some
+may be rare, require stronger morphology/context, or occur in other Targumim.
+In particular, גוי = עם co-occurs in only 7 verse pairs while עם appears in
+304 Onkelos verses, so this is a low-specificity signal needing close review.
+
+Before promoting a candidate, inspect its cited verses, check token-level
+alignment and competing senses, and retain separate support counts for exact
+surface matches and prefix/suffix-assisted matches.
