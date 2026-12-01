@@ -34,6 +34,8 @@ namespace KleiKodesh.Helpers
             SidePanes.Configure(Globals.ThisAddIn.CustomTaskPanes, ActiveWindowHandle);
             SidePanes.UseRibbon(() => new KleiKodesh.Ribbon.KeliKodeshRibbon());
             SidePanes.MenuTitle = rtl => AddinUiLanguage.T("חלוניות", "Panes");
+            // The ribbon's side-pane slots follow every change of the side panes.
+            SidePanes.Changed = () => { try { KleiKodesh.Ribbon.AddinCommands.Ribbon?.Invalidate(); } catch { } };
             SidePanes.NewPaneText = rtl => KleiKodesh.Ribbon.AddinText.Label("NewPane");
             PaneMenu.Palette = () => OfficeThemeWatcher.MenuColors;
             // The task-pane title follows Office's UI language (Hebrew / Arabic UI: X at the left).
@@ -104,6 +106,11 @@ namespace KleiKodesh.Helpers
 
         /// <summary>Opens another side pane in the active window (ribbon "open new side pane").</summary>
         public static void OpenNewPane() { EnsureConfigured(); SidePanes.OpenNewPane(); }
+        public static List<SidePanes.PaneInfo> SidePanesOfWindow() { EnsureConfigured(); return SidePanes.PanesOfWindow(); }
+        public static void RevealSidePane(int number) { EnsureConfigured(); SidePanes.RevealPane(number); }
+        public static void SidePaneAction(int number, string action) { EnsureConfigured(); SidePanes.PaneAction(number, action); }
+        public static List<SidePanes.ViewInfo> SidePaneViews(int number) { EnsureConfigured(); return SidePanes.ViewsOf(number); }
+        public static void SidePaneView(int number, string viewId, bool close) { EnsureConfigured(); SidePanes.ViewAction(number, viewId, close); }
 
         /// <summary>Every live view of <paramref name="id"/>, the current side pane's first. Never creates one.</summary>
         public static List<T> FindAll<T>(string id) where T : Control =>

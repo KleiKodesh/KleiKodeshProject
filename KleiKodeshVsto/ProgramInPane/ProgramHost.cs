@@ -88,7 +88,7 @@ namespace KleiKodesh.ProgramInPane
             // A view of the side pane: swapped out (hidden), popped out (another top-level window) - the window follows.
             VisibleChanged += (s, e) => { if (_overlay && _taken) Safe("shown/hidden", () => Place(false)); };
             ParentChanged += (s, e) => { if (_overlay && _taken) Safe("moved", () => Place(false)); };
-            Disposed += (s, e) => { Hosts.Remove(this); CloseProgram(); _tick.Dispose(); _work.CompleteAdding(); _slotThread?.Dispose(); };
+            Disposed += (s, e) => { Hosts.Remove(this); EndVeil(); CloseProgram(); _tick.Dispose(); _work.CompleteAdding(); _slotThread?.Dispose(); };
         }
 
         /// <summary>Word is closing: close every hosted program and wait for them (else Word's exit cuts the wait short).</summary>
@@ -139,6 +139,7 @@ namespace KleiKodesh.ProgramInPane
             try
             {
                 var manager = (IApplicationActivationManager)new ApplicationActivationManager();
+                BeginVeil();                                                // its frame stays invisible until it is over the pane
                 manager.ActivateApplication(appId, null, AO_NOSPLASHSCREEN, out uint pid);   // no splash: it goes straight over the pane
                 Log("store app " + appId + " started: pid " + pid);
                 _process = Process.GetProcessById((int)pid); _started = true; _storeApp = true; _overlay = true;
@@ -146,10 +147,67 @@ namespace KleiKodesh.ProgramInPane
             }
             catch (Exception ex)
             {
+                EndVeil();
                 Log("store app start failed: " + ex.Message);
                 BeginInvoke((Action)(() => Failed?.Invoke("The app could not be started: " + ex.Message)));
             }
         }
+
+        // ---- veil: a Store app can't be started hidden (no STARTUPINFO), so the frame Windows creates for it is made
+        // fully transparent the moment it appears, and opaque again once it sits over the pane.
+        IntPtr _veilHook, _veiled;
+        WinEventProc _onVeil;
+        HashSet<IntPtr> _framesBefore;
+        bool _veiledWasLayered;
+        System.Windows.Forms.Timer _veilTimeout;
+
+        void BeginVeil()
+        {
+            _framesBefore = new HashSet<IntPtr>();
+            EnumWindows((h, l) => { if (ClassOf(h) == "ApplicationFrameWindow") _framesBefore.Add(h); return true; }, IntPtr.Zero);
+            _onVeil = OnVeilEvent;
+            // Created or shown, in any process (the frame belongs to ApplicationFrameHost, not to the app).
+            _veilHook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, IntPtr.Zero, _onVeil, 0, 0, WINEVENT_OUTOFCONTEXT);
+            _veilTimeout = new System.Windows.Forms.Timer { Interval = 30000 };                  // never left invisible: not taken in 30 s, shown as it is
+            _veilTimeout.Tick += (s, e) => EndVeil();
+            _veilTimeout.Start();
+        }
+
+        void OnVeilEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            try
+            {
+                if (evt == EVENT_OBJECT_DESTROY || idObject != 0 || idChild != 0 || _veiled != IntPtr.Zero || hwnd == IntPtr.Zero) return;
+                if (GetAncestor(hwnd, GA_ROOT) != hwnd || _framesBefore.Contains(hwnd) || ClassOf(hwnd) != "ApplicationFrameWindow") return;
+                long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+                _veiledWasLayered = (ex & WS_EX_LAYERED) != 0;
+                if (!_veiledWasLayered) SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex | WS_EX_LAYERED));
+                SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+                _veiled = hwnd;
+                if (_veilHook != IntPtr.Zero) { UnhookWinEvent(_veilHook); _veilHook = IntPtr.Zero; }
+                Log("veiled frame 0x" + hwnd.ToInt64().ToString("X"));
+            }
+            catch (Exception ex) { Log("veil: " + ex.Message); }
+        }
+
+        /// <summary>The frame opaque again (it is over the pane, or the start gave up) and the veil hook gone.</summary>
+        void EndVeil()
+        {
+            try
+            {
+                if (_veilHook != IntPtr.Zero) { UnhookWinEvent(_veilHook); _veilHook = IntPtr.Zero; }
+                _veilTimeout?.Dispose(); _veilTimeout = null;
+                IntPtr w = _veiled; _veiled = IntPtr.Zero;
+                if (w == IntPtr.Zero || !IsWindow(w)) return;
+                SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
+                if (!_veiledWasLayered) SetWindowLongPtr(w, GWL_EXSTYLE, new IntPtr(GetWindowLongPtr(w, GWL_EXSTYLE).ToInt64() & ~WS_EX_LAYERED));
+            }
+            catch (Exception ex) { Log("unveil: " + ex.Message); }
+        }
+
+        const uint EVENT_OBJECT_CREATE = 0x8000, LWA_ALPHA = 0x2;
+        const long WS_EX_LAYERED = 0x80000;
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
 
         [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IApplicationActivationManager
@@ -582,7 +640,7 @@ namespace KleiKodesh.ProgramInPane
                     SetWindowLongPtr(window, GWL_EXSTYLE, new IntPtr((ex & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW));
                 }
                 _taken = true; _takenAt = DateTime.Now;
-                try { BeginInvoke((Action)(() => Place(true))); } catch (InvalidOperationException) { /* closing */ }
+                try { BeginInvoke((Action)(() => { Place(true); EndVeil(); })); } catch (InvalidOperationException) { /* closing */ }   // placed: visible
                 Log("overlay 0x" + window.ToInt64().ToString("X") + ": title inset " + _inset);
             });
         }

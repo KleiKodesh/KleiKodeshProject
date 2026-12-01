@@ -48,7 +48,21 @@ namespace OfficePaneChrome
         Timer _retry;
         bool _failed, _disposed;
 
-        public OfficeTitleStrip(Control paneContent) { _content = paneContent; _proc = BarProc; Attach(); }
+        public OfficeTitleStrip(Control paneContent)
+        {
+            _content = paneContent; _proc = BarProc;
+            OfficeThemeWatcher.Changed += OnThemeChanged;                // our control covers the strip: it can't be re-read
+            Attach();
+        }
+
+        /// <summary>The Office theme changed: the strip takes the task pane's new colours, as the pane does.</summary>
+        void OnThemeChanged()
+        {
+            if (_disposed || OfficeThemeWatcher.BackColor.IsEmpty) return;
+            Background = OfficeThemeWatcher.BackColor;
+            Ink = OfficeThemeWatcher.ForeColor;
+            Repaint();
+        }
 
         /// <summary>Redraw after what the selector shows changed.</summary>
         public void Repaint() { if (_control != null && !_control.IsDisposed) { _control.Relayout(); _control.Invalidate(); } }
@@ -115,6 +129,9 @@ namespace OfficePaneChrome
             try { Background = ColorTranslator.FromWin32((int)Native.GetPixel(dc, s.X + s.Width / 2, s.Height / 2)); }
             finally { Native.ReleaseDC(_bar, dc); }
             Ink = Fluent.IsDark(Background) ? Color.FromArgb(0xF0, 0xF0, 0xF0) : Color.FromArgb(0x26, 0x26, 0x26);
+            // The colour Office really painted for this theme: every pane takes it (OfficeThemeWatcher).
+            if (OfficeThemeWatcher.Painted(Background) && _content.IsHandleCreated)
+                _content.BeginInvoke((Action)OfficeThemeWatcher.Refresh);
         }
 
         void Place()
@@ -206,7 +223,8 @@ namespace OfficePaneChrome
             _bar = _workPane = IntPtr.Zero;
         }
 
-        public void Dispose() { if (!_disposed) { _disposed = true; Remove(); } }
+        public void Dispose() { if (!_disposed) { _disposed = true; OfficeThemeWatcher.Changed -= OnThemeChanged; Remove(); } }
+
 
         // ================= our title bar =================
 

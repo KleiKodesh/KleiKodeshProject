@@ -40,9 +40,8 @@ namespace KleiKodesh.ProgramInPane
                 using (var picker = new AppPicker())
                 {
                     if (picker.ShowDialog() != DialogResult.OK) return;
-                    if (picker.BrowsedExe != null) Open(System.IO.Path.GetFileNameWithoutExtension(picker.BrowsedExe), h => h.Start(picker.BrowsedExe));
-                    else if (picker.Choice.IsStoreApp) { var id = picker.Choice.AppId; Open(picker.Choice.Name, h => h.StartApp(id)); }
-                    else { var exe = picker.Choice.ExePath; Open(picker.Choice.Name, h => h.Start(exe)); }
+                    if (picker.BrowsedExe != null) OpenRecent(new Recent { Target = picker.BrowsedExe, Title = System.IO.Path.GetFileNameWithoutExtension(picker.BrowsedExe), Icon = picker.BrowsedExe });
+                    else OpenRecent(new Recent { IsApp = picker.Choice.IsStoreApp, Target = picker.Choice.IsStoreApp ? picker.Choice.AppId : picker.Choice.ExePath, Title = picker.Choice.Name, Icon = picker.Choice.IconName ?? picker.Choice.ExePath });
                 }
             }
             catch (Exception ex) { ProgramHost.Log("open failed: " + ex); MessageBox.Show(ex.Message, "Klei Kodesh"); }
@@ -57,8 +56,70 @@ namespace KleiKodesh.ProgramInPane
                 {
                     if (dialog.ShowDialog() != DialogResult.OK) return;
                     string exe = dialog.FileName;
-                    Open(System.IO.Path.GetFileNameWithoutExtension(exe), h => h.Start(exe));
+                    OpenRecent(new Recent { Target = exe, Title = System.IO.Path.GetFileNameWithoutExtension(exe), Icon = exe });
                 }
+            }
+            catch (Exception ex) { ProgramHost.Log("open failed: " + ex); MessageBox.Show(ex.Message, "Klei Kodesh"); }
+        }
+
+        /// <summary>A program or app opened lately: what starts it, its name, and its icon's shell name (cached icon).</summary>
+        public sealed class Recent { public bool IsApp; public string Target, Title, Icon; }
+        const int RecentMax = 5;
+        const char Sep = '\u001F', RowSep = '\u001E';
+
+        /// <summary>The last <see cref="RecentMax"/> opened, newest first (registry: ProgramInPane / Recent).</summary>
+        public static List<Recent> RecentPrograms()
+        {
+            var list = new List<Recent>();
+            try
+            {
+                foreach (var row in SettingsManager.Get("ProgramInPane", "Recent", "").Split(new[] { RowSep }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var f = row.Split(Sep);
+                    if (f.Length == 4) list.Add(new Recent { IsApp = f[0] == "app", Target = f[1], Title = f[2], Icon = f[3] });
+                }
+            }
+            catch (Exception ex) { ProgramHost.Log("recent read: " + ex.Message); }
+            return list;
+        }
+
+        static void Remember(Recent r) => SaveRecent(r, keep: true);
+        static void Forget(Recent r) => SaveRecent(r, keep: false);
+
+        /// <summary>The recent list with <paramref name="r"/> first (keep) or left out.</summary>
+        static void SaveRecent(Recent r, bool keep)
+        {
+            try
+            {
+                var list = RecentPrograms();
+                list.RemoveAll(x => x.IsApp == r.IsApp && string.Equals(x.Target, r.Target, StringComparison.OrdinalIgnoreCase));
+                if (keep) list.Insert(0, r);
+                if (list.Count > RecentMax) list.RemoveRange(RecentMax, list.Count - RecentMax);
+                SettingsManager.Save("ProgramInPane", "Recent", string.Join(RowSep.ToString(),
+                    list.ConvertAll(x => (x.IsApp ? "app" : "exe") + Sep + x.Target + Sep + x.Title + Sep + (x.Icon ?? ""))));
+            }
+            catch (Exception ex) { ProgramHost.Log("recent save: " + ex.Message); }
+        }
+
+        /// <summary>The recent item's icon (from the icon cache beside the add-in), or null.</summary>
+        public static System.Drawing.Image RecentIcon(Recent r) =>
+            string.IsNullOrEmpty(r.Icon) ? null : AppPicker.IconOf(r.Icon);
+
+        /// <summary>Opens a program or app (the pickers, or the ribbon's recent list) and puts it first in the recent list.</summary>
+        public static void OpenRecent(Recent r)
+        {
+            try
+            {
+                if (!r.IsApp && !System.IO.File.Exists(r.Target))
+                {
+                    Forget(r);                                              // gone: off the recent list
+                    MessageBox.Show(AddinUiLanguage.T("התוכנה לא נמצאה: ", "Program not found: ") + r.Target, "Klei Kodesh");
+                    return;
+                }
+                Remember(r);
+                string target = r.Target;
+                if (r.IsApp) Open(r.Title, h => h.StartApp(target));
+                else Open(r.Title, h => h.Start(target));
             }
             catch (Exception ex) { ProgramHost.Log("open failed: " + ex); MessageBox.Show(ex.Message, "Klei Kodesh"); }
         }

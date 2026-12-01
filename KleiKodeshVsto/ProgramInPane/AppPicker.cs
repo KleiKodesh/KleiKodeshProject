@@ -233,8 +233,36 @@ namespace KleiKodesh.ProgramInPane
             finally { Marshal.FreeCoTaskMem(p); }
         }
 
-        /// <summary>The app's icon, 32 px, as Windows shows it in the Start menu.</summary>
+        /// <summary>Icons already read from the shell, as PNG files beside the add-in (the picker opens fast the next time).</summary>
+        static readonly string IconCache = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cache", "app-icons");
+
+        static string IconCacheFile(string parsingName)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                return System.IO.Path.Combine(IconCache, BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(parsingName))).Replace("-", "") + ".png");
+        }
+
+        /// <summary>The app's icon, 32 px, as Windows shows it in the Start menu: from the cache, else from the shell (then cached).</summary>
         internal static Image IconOf(string parsingName)
+        {
+            string file = null;
+            try
+            {
+                file = IconCacheFile(parsingName);
+                if (System.IO.File.Exists(file))
+                    using (var stream = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(file)))
+                    using (var cached = Image.FromStream(stream))
+                        return new Bitmap(cached);                         // no lock on the file
+            }
+            catch (Exception ex) { ProgramHost.Log("cached icon of " + parsingName + ": " + ex.Message); }
+            var icon = ShellIconOf(parsingName);
+            if (icon != null && file != null)
+                try { System.IO.Directory.CreateDirectory(IconCache); icon.Save(file, System.Drawing.Imaging.ImageFormat.Png); }
+                catch (Exception ex) { ProgramHost.Log("cache icon of " + parsingName + ": " + ex.Message); }
+            return icon;
+        }
+
+        static Image ShellIconOf(string parsingName)
         {
             try
             {
