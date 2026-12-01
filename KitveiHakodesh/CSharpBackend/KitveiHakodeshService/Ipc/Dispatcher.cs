@@ -1168,6 +1168,14 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.AddAdditionalLibrary(a.Path, a.Label)));
                 }
 
+                // The user pressed "check for update" on an extra library: its own signed manifest is fetched and
+                // verified (nothing is downloaded or changed).
+                case "checkAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await seforim.Queries.CheckAdditionalLibraryUpdateAsync(a.Slot)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
