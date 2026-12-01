@@ -113,7 +113,7 @@ useIntervalFn(() => {
   <div v-else-if="preparing" class="pdf-reader-preparing">
     <template v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'">
       <div class="pdf-reader-prep-title">{{ paneNavigation.activeTab.localFileName ?? paneNavigation.activeTab.title }}</div>
-      <div class="pdf-reader-prep-progress">{{ $t('stores.downloading') }}<template v-if="paneNavigation.activeTab.localFileDownloadProgress"> {{ paneNavigation.activeTab.localFileDownloadProgress }}</template></div>
+      <div class="pdf-reader-prep-progress"><template v-if="paneNavigation.activeTab.localFileDownloadProgress">{{ $t('stores.downloading') }} {{ paneNavigation.activeTab.localFileDownloadProgress }}</template><template v-else>{{ $t('stores.preparingDownload') }}</template></div>
     </template>
     <button
       v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'"
