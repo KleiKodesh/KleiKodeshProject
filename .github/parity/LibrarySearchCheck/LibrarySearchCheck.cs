@@ -20,6 +20,8 @@ using Microsoft.Data.Sqlite;
 
 static class LibrarySearchCheck
 {
+    // Not the file name (community.db): a name equal to the file name is replaced by the library's own display name.
+    const string CiLabel = "ci library";
     const long LibraryLineStart = 1L << 40;
     const long NoteStart = 1L << 52;
     static bool IsLibraryLine(long id) => id >= LibraryLineStart && id < NoteStart;
@@ -40,7 +42,7 @@ static class LibrarySearchCheck
         {
             string libraryPath = Path.GetFullPath(args[4]);
             PrintSchema(libraryPath);
-            new SeforimDbQueries(db).AddAdditionalLibrary(libraryPath, "community");
+            new SeforimDbQueries(db).AddAdditionalLibrary(libraryPath, CiLabel);
             libraries = SeforimDbFtsLibrarySet.Current();
             foreach (var l in libraries) Console.WriteLine($"SCHEMA library slot {l.Slot}: {l.Label} = {l.Path}");
             if (libraries.Count == 0) { Fail("the library was not registered"); return 1; }
@@ -178,7 +180,7 @@ static class LibrarySearchCheck
         {
             if (!texts.TryGetValue(h.LineId, out var t) || t.Unreadable || t.Text.Length == 0) { missing++; continue; }
             if (!titles.TryGetValue((int)h.BookId, out var book) || book.Title.Length == 0) noTitle++;
-            else if ((book.Library == "community") != isLibrary) notLibrary++;
+            else if ((book.Library == CiLabel) != isLibrary) notLibrary++;
             // A mark is right when it is a query word, allowing what the search itself allows: a
             // one-letter prefix (ו, ה, ב, ...) and a related form sharing the word's root letters.
             bool marksOk = h.SnippetMarks.Length > 0;
