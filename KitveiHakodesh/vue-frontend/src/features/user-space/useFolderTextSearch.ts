@@ -4,14 +4,15 @@ import {
   type FolderChangeMarker, type FolderTextSearchScope,
 } from '@/webview-host/bridge'
 import { logError, logged } from '@/utils/errorLog'
-import { scopeCoveredBy } from './folderSearchScope'
+import { scopeCoveredBy, scopeMatcher } from './folderSearchScope'
+import { isStricterQuery } from './folderQueryNarrowing'
 import { FolderSearchResults, chunkFromWire } from './folderSearchResults'
 import {
   activeFolderRun, claimFolderRun, releaseFolderRun, type ActiveFolderRun, type FolderRunListener,
 } from './folderSearchRuns'
 import {
-  adoptFolderSearchCache, appendFolderSearchChunk, beginFolderSearchCache, folderSearchKey, loadFolderSearchCache, loadFolderSearchCacheFor,
-  removeFolderSearchCache, resumeFolderSearchCache, updateFolderSearchState, type FolderSearchCacheMeta, type FolderSearchDescription,
+  adoptFolderSearchCache, appendFolderSearchChunk, beginFolderSearchCache, findFolderFocusSource, saveFolderSearchFiles, folderSearchKey, loadFolderSearchCache, loadFolderSearchCacheFor,
+  removeFolderSearchCache, resumeFolderSearchCache, updateFolderSearchState, type FolderFocusSource, type FolderSearchCacheMeta, type FolderSearchDescription,
 } from './folderSearchCacheStore'
 import type { FolderSearchChunk } from './folderSearchResults'
 
@@ -112,6 +113,7 @@ export function useFolderTextSearch(tabId: string) {
     interrupted.value = false
     restored.value = false
     lastComplete = true
+    entryFailed = false
     marker = null
   }
 
@@ -274,6 +276,12 @@ export function useFolderTextSearch(tabId: string) {
     let stored = running?.key === key ? null : await loadFolderSearchCacheFor(tabId, key)
     // no recorded moment of reading (an older entry, or the marker could not be taken): changes since cannot be known - searched afresh
     if (stored && !stored.meta.marker) stored = null
+    // a focused search stopped half way has no file prefix to continue from: searched afresh
+    if (stored && stored.meta.focused && !stored.meta.complete) stored = null
+    // A stricter query than a stored, finished one only matches in the files that had that one's hits: it starts from them.
+    const focus = stored || running ? null : await findFolderFocusSource((old) => isStricterQuery(
+      { query: described.sent, maxWordDistance: described.maxWordDistance, requireOrdered: described.requireOrdered },
+      { query: old.sent, maxWordDistance: old.maxWordDistance, requireOrdered: old.requireOrdered }))
     if (mine !== runToken) return
     needsRestart = false
     await asRunningSearch(async () => {
@@ -281,6 +289,10 @@ export function useFolderTextSearch(tabId: string) {
         currentMeta = stored.meta
         applyStored(stored.meta, stored.chunks)
         await continueStored(folders, skipped)
+        return
+      }
+      if (focus) {
+        await startFocused(focus, folders, skipped, described, mine)
         return
       }
       marker = await folderChangeMarker(folders).catch((e) => { logged('folder search: change marker')(e); return null })
@@ -335,6 +347,7 @@ export function useFolderTextSearch(tabId: string) {
     searched.length = 0
     searched.push(...search.searched)
     marker = meta.marker
+    entryFailed = meta.filesFailed
     lastComplete = meta.complete
     interrupted.value = !meta.complete
     generation.value++
@@ -376,8 +389,69 @@ export function useFolderTextSearch(tabId: string) {
     }
   }
 
+  /** Some file of the stored search could not be read (kept with the entry: a stricter query cannot start from it). */
+  let entryFailed = false
+
   /** The stored search being continued (kept from the last load). */
   let currentMeta: FolderSearchCacheMeta | null = null
+
+  /** The files changed (or gone) under the scopes since `since`, and the moment to scan from next time. Null when the search was replaced meanwhile. */
+  async function scanChanges(scopes: FolderTextSearchScope[], since: FolderChangeMarker, known: string[], mine: number) {
+    const changed = new Set<string>()
+    const deleted = new Set<string>()
+    const next: FolderChangeMarker = { cursors: [], utcMs: Number.MAX_SAFE_INTEGER }
+    for (const scope of scopes) {
+      const scan = await folderChangeScan(scope.folders, scope.skipped, since, known)
+      if (mine !== runToken) return null
+      scan.changed.forEach((p) => changed.add(p))
+      scan.deleted.forEach((p) => deleted.add(p))
+      next.utcMs = Math.min(next.utcMs, scan.marker.utcMs)
+      for (const cursor of scan.marker.cursors) {
+        const held = next.cursors.find((c) => c.drive === cursor.drive)
+        if (!held) next.cursors.push(cursor)
+        else if (BigInt(cursor.nextUsn) < BigInt(held.nextUsn)) held.nextUsn = cursor.nextUsn
+      }
+    }
+    for (const path of deleted) changed.delete(path)
+    return { changed, deleted, next }
+  }
+
+  /**
+   * A stricter query over the files a finished, broader search found hits in: those files (less the ones gone, plus the ones changed
+   * or created since that search read them - they may hold the words now) are read, and the rest of the scope - what the broader search
+   * never covered - is read as in any search. The result is the whole scope searched.
+   */
+  async function startFocused(source: FolderFocusSource, folders: string[], skipped: string[], described: FolderSearchDescription, mine: number) {
+    try {
+      const sourceScopes = source.meta.search.searched.map((s) => ({ folders: [...s.folders], skipped: [...s.skipped] }))
+      marker = await folderChangeMarker(folders).catch((e) => { logged('folder search: change marker')(e); return null })
+      if (mine !== runToken) return
+      running.value = true
+      const scan = await scanChanges(sourceScopes, source.meta.marker!, source.files, mine)
+      if (!scan) return
+      const candidates = new Set(source.files)
+      scan.changed.forEach((p) => candidates.add(p))
+      scan.deleted.forEach((p) => candidates.delete(p))
+      const inScope = scopeMatcher({ folders, skipped })
+      const files = [...candidates].filter(inScope)
+      await beginFolderSearchCache(tabId, described, marker)
+      updateFolderSearchState(tabId, { focused: true })
+      lastComplete = false
+      if (files.length && !(await run([], [], { onlyFiles: files }, true))) return
+      if (mine !== runToken) return
+      // the folders: what the broader search never covered (its scopes are left out of the listing)
+      searched.length = 0
+      searched.push(...sourceScopes)
+      await run(folders, skipped, {}, true)
+      if (mine !== runToken || !lastComplete) return
+      // the candidates stood for the broader search's scopes: the whole requested scope is read now, and that is all the entry says
+      searched.length = 0
+      searched.push({ folders: [...folders], skipped: [...skipped] })
+      updateFolderSearchState(tabId, { searched: copyScopes(), complete: true, focused: false })
+    } finally {
+      if (mine === runToken) running.value = false
+    }
+  }
 
   /**
    * Reads again the files that changed since the results were read - and drops the hits of the ones that are gone. The change journal
@@ -395,23 +469,9 @@ export function useFolderTextSearch(tabId: string) {
     }
     running.value = true
     try {
-      const known = results.allPaths()
-      const changed = new Set<string>()
-      const deleted = new Set<string>()
-      const next: FolderChangeMarker = { cursors: [], utcMs: Number.MAX_SAFE_INTEGER }
-      for (const scope of copyScopes()) {
-        const scan = await folderChangeScan(scope.folders, scope.skipped, since, known)
-        if (mine !== runToken) return
-        scan.changed.forEach((p) => changed.add(p))
-        scan.deleted.forEach((p) => deleted.add(p))
-        next.utcMs = Math.min(next.utcMs, scan.marker.utcMs)
-        for (const cursor of scan.marker.cursors) {
-          const held = next.cursors.find((c) => c.drive === cursor.drive)
-          if (!held) next.cursors.push(cursor)
-          else if (BigInt(cursor.nextUsn) < BigInt(held.nextUsn)) held.nextUsn = cursor.nextUsn
-        }
-      }
-      for (const path of deleted) changed.delete(path)
+      const scanned = await scanChanges(copyScopes(), since, results.allPaths(), mine)
+      if (!scanned) return
+      const { changed, deleted, next } = scanned
       results.supersede(deleted)
       results.flush()
       if (deleted.size) version.value++
@@ -427,6 +487,8 @@ export function useFolderTextSearch(tabId: string) {
         version.value++
       }
       if (finished) marker = next
+      // the file list first: a reader that sees the new moment of reading must find the list that goes with it
+      saveFolderSearchFiles(tabId, results.allPaths())
       updateFolderSearchState(tabId, { ...(finished ? { marker: next } : {}), superseded: results.supersededState() })
       broadcastSuperseded()
     } catch (e) {
@@ -488,6 +550,10 @@ export function useFolderTextSearch(tabId: string) {
         filesSearched.value = progress.filesSearched
         filesTotal.value = progress.filesTotal
         filesFailed.value = progress.filesFailed
+        if (progress.filesFailed > 0 && !entryFailed) {
+          entryFailed = true
+          updateFolderSearchState(tabId, { filesFailed: true })
+        }
         if (myRun) for (const listener of myRun.listeners) listener.progress({ filesSearched: progress.filesSearched, filesTotal: progress.filesTotal, filesFailed: progress.filesFailed })
         // what the stored search records about itself moves with the hits it holds
         if (wholeListing) updateFolderSearchState(tabId, { donePrefix: progress.donePrefix, donePrefixPath: progress.prefixPath, superseded: results.supersededState() })
@@ -499,6 +565,7 @@ export function useFolderTextSearch(tabId: string) {
             searched.push({ folders: [...folders], skipped: [...skipped] })
             lastComplete = true
             interrupted.value = false
+            saveFolderSearchFiles(tabId, results.allPaths())
             updateFolderSearchState(tabId, { complete: true, searched: copyScopes(), superseded: results.supersededState() })
           }
           break

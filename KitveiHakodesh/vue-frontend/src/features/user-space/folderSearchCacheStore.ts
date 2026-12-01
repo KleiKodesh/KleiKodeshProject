@@ -12,6 +12,7 @@ import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/b
  * block of UTF-8 text, see folderSearchResults.ts) - are addressed by the small numeric id the meta carries:
  *   `folder:meta:<key>`        - FolderSearchCacheMeta
  *   `folder:c:<id>:<i>`        - chunk i of the results
+ *   `folder:files:<id>`        - the files that have hits (a finished search's): a stricter query reads only these
  *   `folder:tab:<tab>`         - the key of the search a tab shows
  *   `folder:lru`               - the keys, most recently used first
  * Every chunk write is followed by a meta write counting it, so an interrupted search reads back as the hits it had.
@@ -48,6 +49,10 @@ export interface FolderSearchCacheMeta {
   donePrefix: number
   /** The listing's file at index donePrefix - 1 (see FolderTextSearchProgress.prefixPath). */
   donePrefixPath: string
+  /** Some file could not be read (locked, damaged): its hits, if any, are unknown - a stricter query cannot start from this search. */
+  filesFailed: boolean
+  /** The search started from another search's files (a focused one): it is not continued from a file prefix, it is searched afresh. */
+  focused: boolean
   /** When the files were read (the change scan's starting point). Null until the search has started. */
   marker: FolderChangeMarker | null
   /** Files read again since (changed or removed): from which chunk on their hits are current (see FolderSearchResults). */
@@ -72,6 +77,7 @@ function hashOf(key: string): string {
 const metaKey = (hash: string) => `folder:meta:${hash}`
 const chunkKey = (id: number, index: number) => `folder:c:${id}:${index}`
 const chunkPrefix = (id: number) => `folder:c:${id}:`
+const filesKey = (id: number) => `folder:files:${id}`
 const tabKey = (tabId: string) => `folder:tab:${tabId}`
 const NEXT_ID_KEY = 'folder:next-id'
 const LRU_KEY = 'folder:lru'
@@ -101,7 +107,7 @@ function touch(key: string): void {
       // a search some tab still writes to stays (the list is over its limit by that much until the next use)
       if (inUse.has(dropped)) { list.push(dropped); continue }
       const meta = await idbGet<FolderSearchCacheMeta>(metaKey(dropped))
-      if (meta) await idbDeleteByPrefix(chunkPrefix(meta.id))
+      if (meta) { await idbDeleteByPrefix(chunkPrefix(meta.id)); await idbDelete(filesKey(meta.id)) }
       await idbDelete(metaKey(dropped))
     }
     await idbSet(LRU_KEY, list)
@@ -118,10 +124,10 @@ function writeMeta(meta: FolderSearchCacheMeta): void {
 export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null): Promise<void> {
   const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered)
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
-  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', marker, superseded: { paths: [], from: [] }, search }
+  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)
   enqueue(async () => {
-    if (old) await idbDeleteByPrefix(chunkPrefix(old.id))
+    if (old) { await idbDeleteByPrefix(chunkPrefix(old.id)); await idbDelete(filesKey(old.id)) }
     await idbSet(metaKey(hashOf(key)), meta)
     await idbSet(tabKey(tabId), hashOf(key))
   })
@@ -157,7 +163,7 @@ export function appendFolderSearchChunk(tabId: string, chunk: FolderSearchChunk)
 }
 
 /** What the page knows beyond the chunks (how far the listing was read, which files were read again): written with the next meta. */
-export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'marker' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {
+export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'filesFailed' | 'focused' | 'marker' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {
   const meta = active.get(tabId)
   if (!meta) return
   const { searched, ...rest } = change
@@ -181,6 +187,8 @@ async function readEntry(hash: string): Promise<{ meta: FolderSearchCacheMeta; c
   meta.marker ??= null
   meta.donePrefix ??= 0
   meta.donePrefixPath ??= ''
+  meta.filesFailed ??= false
+  meta.focused ??= false
   meta.rev ??= 0
   return { meta, chunks }
 }
@@ -221,9 +229,45 @@ export async function adoptFolderSearchCache(tabId: string, key: string): Promis
   meta.marker ??= null
   meta.donePrefix ??= 0
   meta.donePrefixPath ??= ''
+  meta.filesFailed ??= false
+  meta.focused ??= false
   meta.rev ??= 0
   active.set(tabId, meta)
   enqueue(() => idbSet(tabKey(tabId), hashOf(key)))
   touch(key)
   return meta
+}
+
+/** The files that have hits, as of now: kept with the entry when its search is finished or brought up to date. */
+export function saveFolderSearchFiles(tabId: string, paths: string[]): void {
+  const meta = active.get(tabId)
+  if (!meta) return
+  const id = meta.id
+  enqueue(() => idbSet(filesKey(id), paths))
+}
+
+/** A stored search another query can start from, with the files that had its hits. */
+export interface FolderFocusSource {
+  meta: FolderSearchCacheMeta
+  files: string[]
+}
+
+/**
+ * The stored search to start a stricter query from: a FINISHED one (with the moment its files were read, so what changed since can be
+ * found) that `isBroader` accepts, and of those the one with the fewest files - the smallest set to read.
+ */
+export async function findFolderFocusSource(isBroader: (search: FolderSearchDescription) => boolean): Promise<FolderFocusSource | null> {
+  await chain
+  let best: FolderFocusSource | null = null
+  for (const hash of (await idbGet<string[]>(LRU_KEY)) ?? []) {
+    const meta = await idbGet<FolderSearchCacheMeta>(metaKey(hash))
+    if (!meta || !meta.complete || !meta.marker || meta.filesFailed || !isBroader(meta.search)) continue
+    const files = await idbGet<string[]>(filesKey(meta.id))
+    if (!files) continue
+    // another tab brought the entry up to date between the two reads: its list and its moment of reading no longer belong together
+    const again = await idbGet<FolderSearchCacheMeta>(metaKey(hash))
+    if (!again || again.rev !== meta.rev) continue
+    if (!best || files.length < best.files.length) best = { meta, files }
+  }
+  return best
 }
