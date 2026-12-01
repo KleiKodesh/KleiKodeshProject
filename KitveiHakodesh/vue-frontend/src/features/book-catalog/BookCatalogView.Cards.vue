@@ -47,8 +47,9 @@ function activateIndex(index: number, openInNewTab = false) {
   else emit('selectBook', item.book, openInNewTab)
 }
 
-/** Secondary line: book count for a folder; a book's author is in its title. */
+/** Secondary line: book count for a folder; for a book of an extra library, that library's name (its author is in its title). */
 function getSecondaryLine(item: FsItem): string {
+  if (item.kind === 'book') return item.book.library?.trim() ?? ''
   if (item.kind !== 'folder') return ''
   const count = item.node.bookCount ?? item.node.subtreeBookIds?.length ?? 0
   return count ? t('bookCatalog.bookCount', { n: count }) : ''
