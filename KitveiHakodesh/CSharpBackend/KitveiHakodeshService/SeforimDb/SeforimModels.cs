@@ -283,7 +283,7 @@ public sealed class BookIdsArgs { public List<int> BookIds { get; set; } = new()
 public sealed class OrderBooksArgs { public List<int> BookIds { get; set; } = new(); public string Order { get; set; } = ""; }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class BaseBookIdsArgs { public List<int> BookIds { get; set; } = new(); }
+public sealed class NonBaseBookIdsArgs { public List<int> BookIds { get; set; } = new(); }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class OrderBooksResult { public List<int> BookIds { get; set; } = new(); }

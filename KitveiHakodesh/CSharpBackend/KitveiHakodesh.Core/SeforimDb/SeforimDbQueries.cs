@@ -1485,9 +1485,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
-        /// <summary>The given books that are marked base books. A library without the isBaseBook
-        /// column has none.</summary>
-        internal List<int> ReadBaseBookIds(List<int> bookIds)
+        /// <summary>The given books this library holds and does not mark as base books. A library
+        /// without the isBaseBook column marks none, so none is returned (nothing to tell apart).</summary>
+        internal List<int> ReadNonBaseBookIds(List<int> bookIds)
         {
             var result = new List<int>();
             using var conn = Open();
@@ -1496,7 +1496,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 var ids = part.ToList();
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.GetBaseBookIds(ids.Count);
+                cmd.CommandText = SeforimDbSqlStrings.GetNonBaseBookIds(ids.Count);
                 BindList(cmd, "p", ids);
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) result.Add(r.GetInt32(0));

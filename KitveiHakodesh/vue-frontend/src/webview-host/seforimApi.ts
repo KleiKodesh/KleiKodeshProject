@@ -561,10 +561,10 @@ export async function orderBooks(bookIds: number[], order: 'catalogOrder' | 'boo
   return (await seforimOp<{ bookIds: number[] }>('orderBooks', { bookIds, order })).bookIds
 }
 
-/** Which of the given books are marked base books (book.isBaseBook). */
-export async function getBaseBookIds(bookIds: number[]): Promise<number[]> {
+/** Which of the given books the main library holds and does not mark as base books (book.isBaseBook). */
+export async function getNonBaseBookIds(bookIds: number[]): Promise<number[]> {
   if (bookIds.length === 0) return []
-  return (await seforimOp<{ bookIds: number[] }>('getBaseBookIds', { bookIds })).bookIds
+  return (await seforimOp<{ bookIds: number[] }>('getNonBaseBookIds', { bookIds })).bookIds
 }
 
 /** A folder's contents; categoryId null = the top level. */

@@ -3,7 +3,8 @@
  * (0 = the query words are adjacent) plus a penalty for each of:
  *   - the query words are NOT in the order they were typed
  *   - a matched word is not exactly the typed word (fuzzy / wildcard / inflection expansion)
- *   - the hit is not in a base book (book.isBaseBook), e.g. a commentary
+ *   - the hit is in a book the library holds that is not marked book.isBaseBook, e.g. a
+ *     commentary (a book the main library does not hold, such as an extra library's, is not ranked down)
  * Ties keep the streamed (catalog) order - the sort is stable.
  *
  * Order and exactness are read off the hit's own marks (start, length, termId), so a hit costs
@@ -39,7 +40,7 @@ export function typedWordsOf(sentQuery: string): string[] {
 export function relevanceKeyFactory(
   typedWords: readonly string[],
   termOf: (termId: number) => string | undefined,
-  isBaseBook: (bookId: number) => boolean,
+  isNonBaseBook: (bookId: number) => boolean,
 ): (hit: FullTextSearchResult) => number {
   const indexOfWord = new Map<string, number>()
   typedWords.forEach((w, i) => { if (!indexOfWord.has(w)) indexOfWord.set(w, i) })
@@ -78,7 +79,7 @@ export function relevanceKeyFactory(
       outOfOrder = next === -1 ? 0 : 1
     }
 
-    const notBase = isBaseBook(hit.bookId) ? 0 : 1
+    const notBase = isNonBaseBook(hit.bookId) ? 1 : 0
     return (hit.wordDistance ?? 0)
       + outOfOrder * PENALTY_OUT_OF_ORDER
       + inexact * PENALTY_INEXACT

@@ -18,7 +18,7 @@ import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { orderBooks, getBaseBookIds, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
+import { orderBooks, getNonBaseBookIds, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
 import { relevanceKeyFactory, typedWordsOf } from './fullTextSearchRelevance'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
@@ -348,10 +348,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       const typedWords = typedWordsOf(held.value?.query ?? '')
       const distinctBooks = new Set<number>()
       for (const r of streamedOrder) distinctBooks.add(sourceBookOf(r.bookId))
-      const baseBooks = new Set(await getBaseBookIds([...distinctBooks]))
+      const nonBaseBooks = new Set(await getNonBaseBookIds([...distinctBooks]))
       // A newer pick, or a result set replaced meanwhile (merge, scope add), makes this sort stale.
       if (sortOrder.value !== picked || streamedOrder !== sortedFrom) return
-      const keyOf = relevanceKeyFactory(typedWords, (id) => terms[id], (bookId) => baseBooks.has(sourceBookOf(bookId)))
+      const keyOf = relevanceKeyFactory(typedWords, (id) => terms[id], (bookId) => nonBaseBooks.has(sourceBookOf(bookId)))
       // Keys once per hit, then an index sort (stable): no per-comparison work.
       const keys = new Int32Array(sorted.length)
       for (let i = 0; i < sorted.length; i++) keys[i] = keyOf(sorted[i] as FullTextSearchResult)
