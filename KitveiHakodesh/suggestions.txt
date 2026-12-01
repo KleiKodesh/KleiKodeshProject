@@ -1,15 +1,9 @@
-need a smarter bookmarks system
-
-add a search in many docs pane with the fast doc view logic also support wild cards and fuzzy search 
-
 daress bar settings remove that section and inteasd introduce over floew
 rts 
 
 show scoller toltip after three screens no other ui
 
 add stop winows from sleeping widget
-
-vsto taskapnes add dock to righ and dock to left to teh dropdown
 
 idea add fal back switch to outer scroller so scerolling never gets stuck
 
@@ -18,16 +12,11 @@ commentary toolbar push aside the bookview toolbar
 read aloud feed the פרק זין with nikuud so its reads as פרק זיין
 also skipping mראי מקומות  within th etext like ויקרא ג יד etc seems to still be buggy the rest of teh skip options work perfectly
 
-gh build action to always kee teh מצודת ציון מלבים etc table up to date
-or rather do it n the app
-
 need to make sure dbs are wlays up to date
 
 move dictionary logic to companion
 
 שחרר זכרון for websites alos showed not hwen switching tabs ut when tab closed
-
-the vsto dro down sqitcher teh aption background doenst reach the end
 
 broken link icon showing on kiwix and not the rest while all weren't vailable and only kiwix was available since its offline
 actaullynow it is showing but not in the sidebar cion
@@ -38,20 +27,27 @@ side panek under the address bar when in small width vp?
 
 add info icon at end of each heaser in the fts which wil contain on hover the info for that book only fetch the info on hover though or click
 
-chrime tabs ui is too isntnt
-aloow תלישה
-allow splitview like in edge
-
 typing utor needs to eb clear teh methd is read - plan - type 
 fint size in typing area same as eth prompt area so they keep up wth each other
 it is wrong to expect seed prefer acuuracy over speed
-
-taskpane drop down etc disapeears once i click in teh document and come back once i hover over the taskpnes title area need to stay visible also when lose focus or maybe its a fight who comes on top
 
 raltove books i was in בראשית םרק יז פסוק י
 it navigated to ramban פסוק יז even though tehre is רמב"ן on פסוק יב which is earlie and also visible
 also rashi navigated to wrong 
 onkelos nvagted to correct though
+
+wernt the soused to show adet the websites
+
+installer calendar icon needs wite day squares
+unistaller show in isnatleld language not system languge
+
+herbew books icon in teh chrom tabs and home paeg needs to use teh Hebrew books icon from the sidebar
+
+
+add dark mode toggle to teh caeldar app
+also when lacnhng clndar diredtly therogh teh sirtcut need to set teh mode directly on its window currently it isn't setting the mode unless lanched therough teh app
+
+intllaer remove the לחצו שוב להסיר prompt
 
 script to download all hebre books files in teh coputer maybe also add adownload option eg create a dedicated repo for that
 
