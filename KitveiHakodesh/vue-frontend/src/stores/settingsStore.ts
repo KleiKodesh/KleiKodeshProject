@@ -295,7 +295,12 @@ const DEFAULTS = {
  * as it lands under one of these namespaces.
  */
 const PRESERVE_PREFIXES = ['tabs:', 'workspaces.']
-const PRESERVE_KEYS = new Set<string>([KEYS.SETTINGS_SETUP_DONE, KEYS.SETTINGS_TERMS_ACCEPTED])
+// The two accepted notices are answers the user gave once, not preferences.
+const PRESERVE_KEYS = new Set<string>([
+  KEYS.SETTINGS_SETUP_DONE,
+  KEYS.SETTINGS_TERMS_ACCEPTED,
+  KEYS.SETTINGS_MIDOT_DISCLAIMER,
+])
 
 function clearPersistedSettings(): void {
   for (const key of lsKeys()) {

@@ -206,6 +206,33 @@ namespace KitveiHakodesh.Core.Settings
         public static void SetServiceInstallPromptShown() =>
             Set(AppKitveiHakodesh, "Service", "InstallPromptShown", "1");
 
+        // ── App reset ─────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The app reset: deletes every KitveiHakodesh settings section EXCEPT the two that say
+        /// where data on disk is, which a reset must not forget:
+        /// "FtsIndex" - the chosen full-text index folder (and its pending move). Forgetting it
+        ///   left the index orphaned in the chosen folder, out of the uninstaller's reach.
+        /// "Library" - the added libraries and their slot counter. Slots are never reused
+        ///   (ids built from them live in the user's notes and bookmarks), so the counter must
+        ///   survive, and the service still has the listed libraries attached.
+        /// </summary>
+        public static void ResetAllExceptDataLocations()
+        {
+#if NET
+            if (!OperatingSystem.IsWindows()) return;
+#endif
+            string appKey = $@"Software\VB and VBA Program Settings\{AppKitveiHakodesh}";
+            using var app = UserProfile.Hive.OpenSubKey(appKey, writable: true);
+            if (app == null) return;
+            foreach (string section in app.GetSubKeyNames())
+            {
+                if (section.Equals("FtsIndex", StringComparison.OrdinalIgnoreCase)) continue;
+                if (section.Equals("Library", StringComparison.OrdinalIgnoreCase)) continue;
+                app.DeleteSubKeyTree(section, throwOnMissingSubKey: false);
+            }
+        }
+
         // ── Helpers ───────────────────────────────────────────────────────────────────
 
         private static int ReadInt(string section, string key, int fallback) =>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, computed } from 'vue'
+import { ref, computed, reactive } from 'vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSettings } from './useSettingsPage'
 import { resetting, resetEverything } from './appResetState'
 import { showToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
+import type { AppResetChoices } from '@/webview-host/bridge'
 
 const { resetSettings, resetSearchIndex, resetDocumentLocatorIndex, resetCatalogTocIndex } =
   useSettings()
@@ -16,6 +17,8 @@ type ConfirmAction = {
   desc: string
   action: () => Promise<void> | void
   successMessage?: string
+  /** The app reset: the dialog also shows the "also delete" boxes. */
+  withResetChoices?: boolean
 }
 /** The reset-all action's name. Single source for the button, the confirm dialog and the
  *  progress overlay — they named the same action in three separate literals before. */
@@ -81,12 +84,23 @@ function confirmResetDocumentLocatorIndex() {
   })
 }
 
+// What the app reset does only when ticked. Unticked every time the dialog opens.
+const resetChoices = reactive<AppResetChoices>({
+  deleteNotes: false,
+  removeLibraries: false,
+  defaultIndexFolder: false,
+})
+
 function confirmResetAll() {
+  resetChoices.deleteNotes = false
+  resetChoices.removeLibraries = false
+  resetChoices.defaultIndexFolder = false
   confirmAction({
     label: RESET_ALL_LABEL.value,
     desc: t('settings.reset.allConfirm'),
     // resetEverything sets the `resetting` flag itself before it starts.
-    action: resetEverything,
+    action: () => resetEverything({ ...resetChoices }),
+    withResetChoices: true,
   })
 }
 // The window this is drawn in: its menus and dialogs open there (hostWindow.ts).
@@ -135,9 +149,16 @@ const hostWindow = useHostWindow()
     v-if="pendingConfirm"
     :title="pendingConfirm.label"
     :desc="pendingConfirm.desc"
+    :enter-action="pendingConfirm.withResetChoices ? 'cancel' : undefined"
     @confirm="runConfirmed"
     @cancel="cancelConfirm"
-  />
+  >
+    <div v-if="pendingConfirm.withResetChoices" class="reset-choices">
+      <label><input v-model="resetChoices.deleteNotes" type="checkbox" /> {{ $t('settings.reset.alsoNotes') }}</label>
+      <label><input v-model="resetChoices.removeLibraries" type="checkbox" /> {{ $t('settings.reset.alsoLibraries') }}</label>
+      <label><input v-model="resetChoices.defaultIndexFolder" type="checkbox" /> {{ $t('settings.reset.alsoIndexFolder') }}</label>
+    </div>
+  </ConfirmDialog>
 
   <!--
     A reset can take many seconds: wiping the FTS index has to wait for an in-flight
@@ -196,6 +217,21 @@ const hostWindow = useHostWindow()
 <!-- Unscoped on purpose: the overlay is Teleported to <body>, so it is outside this
      component's subtree and a scoped rule's data attribute would never match it. -->
 <style>
+/* Inside ConfirmDialog's card (its slot), which is Teleported too. */
+.reset-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.reset-choices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .reset-overlay {
   position: fixed;
   inset: 0;

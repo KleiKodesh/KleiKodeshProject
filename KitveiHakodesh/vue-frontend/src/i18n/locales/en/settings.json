@@ -262,12 +262,15 @@
     "catalogDone": "The catalog search index was reset. Rebuilding now runs in the background.",
     "filesConfirm": "This deletes the file search index and rebuilds it from scratch. Rebuilding may take a few minutes.",
     "filesDone": "The file search index was reset. Rebuilding now runs in the background.",
-    "allConfirm": "This deletes all app data and all search indexes and reloads the app. Rebuilding the indexes may take a few minutes. This cannot be undone.",
+    "allConfirm": "This deletes all app data and all search indexes and reloads the app. Rebuilding the indexes may take a few minutes. This cannot be undone.\nYour notes, the libraries you added and the search index folder are kept unless ticked below.",
+    "alsoNotes": "Also delete my highlights, notes and bookmarks",
+    "alsoLibraries": "Also remove the libraries I added (the files stay)",
+    "alsoIndexFolder": "Also move the search index back to the default folder",
     "settingsDesc": "Resets only display and reading settings to defaults. The database, reading history and open tabs are kept.",
     "searchIndexDesc": "Deletes the search index and rebuilds it. Other app data is not affected.",
     "catalogDesc": "Deletes the book title and table of contents search index and rebuilds it from the library. Other app data is not affected.",
     "filesDesc": "Deletes the file search index and rebuilds it from scratch. Rebuilding may take a few minutes.",
-    "allDesc": "Deletes all app data: settings, reading history, scroll positions, open tabs, and the library, catalog and file search indexes. This cannot be undone."
+    "allDesc": "Deletes all app data: settings, reading history, scroll positions, open tabs, and the library, catalog and file search indexes. Your notes and added libraries are kept unless you choose otherwise. This cannot be undone."
   },
   "themeName": {
     "default": "Default",

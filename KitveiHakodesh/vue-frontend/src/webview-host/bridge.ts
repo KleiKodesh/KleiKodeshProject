@@ -545,7 +545,43 @@ const RESET_STEP_TIMEOUT_MS = 30_000
  * Called by resetEverything() in features/settings/appResetState.ts, which wipes
  * the local databases first — do not call this directly.
  */
-export async function resetHostApp(): Promise<void> {
+/** What "Reset the app" does only when the user ticks it in the confirm dialog. */
+export interface AppResetChoices {
+  /** Delete the user's highlights, notes, bookmarks and added editions. */
+  deleteNotes: boolean
+  /** Remove the added libraries from the list (their files stay on disk). */
+  removeLibraries: boolean
+  /** Put the full-text index back in its default folder beside the app. */
+  defaultIndexFolder: boolean
+}
+
+/**
+ * The chosen extras of the app reset. Runs before clearSeforimDbPath, which restarts the
+ * service. Each step is on its own so one failing does not skip the others.
+ */
+async function applyAppResetChoices(choices: AppResetChoices): Promise<void> {
+  // Each step has its own timeout, so a slow one cannot still be running when the reset
+  // goes on to restart the service.
+  if (choices.deleteNotes) {
+    await withTimeout(serviceCall('deleteAllUserData').catch(logged('bridge: deleteAllUserData')), RESET_STEP_TIMEOUT_MS)
+  }
+  if (choices.removeLibraries) {
+    const listed = await serviceCall<{ rows?: { slot: number }[] }>('listAdditionalLibraries')
+      .catch(logged('bridge: listAdditionalLibraries', null))
+    for (const library of listed?.rows ?? []) {
+      await withTimeout(
+        serviceCall('removeAdditionalLibrary', { slot: library.slot }).catch(logged('bridge: removeAdditionalLibrary')),
+        RESET_STEP_TIMEOUT_MS,
+      )
+    }
+  }
+  // Last: it restarts the service too (the index moves to the default folder at its start).
+  if (choices.defaultIndexFolder) {
+    await withTimeout(serviceCall('setFtsIndexFolder', { path: '' }).catch(logged('bridge: setFtsIndexFolder')), RESET_STEP_TIMEOUT_MS)
+  }
+}
+
+export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // The catalog TOC index is reset the same way in both modes now that the hosted app has its
   // own handler for it. It used to be an unguarded serviceCall sitting above this branch, on
   // the claim that "serviceCall reaches the service in both modes" — it does not: serviceClient
@@ -564,6 +600,10 @@ export async function resetHostApp(): Promise<void> {
     // outside the app's namespace.
     await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
     await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
+    // The excluded folders live in a file beside the file index, which no index wipe touches.
+    // Before clearSeforimDbPath: that call restarts the service.
+    await setExcludedFolders([]).catch(logged('bridge: setExcludedFolders'))
+    await applyAppResetChoices(choices)
     // Forget the saved database path, exactly as the hosted 'resetSettings' step below does
     // by deleting the whole settings subtree. Without this, dev kept the registry value and
     // the resolver's first step (saved choice, file still present) short-circuited before it
@@ -600,6 +640,10 @@ export async function resetHostApp(): Promise<void> {
   // window and theme settings are still the WebView2 host's to reset.
   await withTimeout(serviceCall('ftsResetIndex'), RESET_STEP_TIMEOUT_MS)
   await withTimeout(serviceCall('resetDocumentLocatorIndex'), RESET_STEP_TIMEOUT_MS)
+  // The excluded folders live in a file beside the file index, which no index wipe touches.
+  // Before clearSeforimDbPath: that call restarts the service.
+  await withTimeout(setExcludedFolders([]), RESET_STEP_TIMEOUT_MS)
+  await applyAppResetChoices(choices)
   await withTimeout(serviceCall('clearSeforimDbPath'), RESET_STEP_TIMEOUT_MS)
   await withTimeout(clearHbLocalFolder(), RESET_STEP_TIMEOUT_MS)
   await withTimeout(action('resetSettings'), RESET_STEP_TIMEOUT_MS)

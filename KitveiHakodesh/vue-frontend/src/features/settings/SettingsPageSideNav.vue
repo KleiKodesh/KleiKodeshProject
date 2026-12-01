@@ -28,6 +28,7 @@ const emit = defineEmits<{
   flex-shrink: 0;
   width: 200px;
   height: 100%;
+  box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 12px 0 40px;

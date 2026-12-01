@@ -46,6 +46,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   <DialogShell width="360px" @close="emit('cancel')">
         <p class="dlg-title">{{ title }}</p>
         <p v-if="desc" class="confirm-desc">{{ desc }}</p>
+        <!-- Extra choices the answer carries (e.g. the app reset's "also delete" boxes). -->
+        <slot />
         <div class="confirm-actions">
           <button v-if="extraLabel" class="confirm-extra-btn" @click="emit('extra')">{{ extraLabel }}</button>
           <button v-if="!noConfirm" class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>

@@ -345,15 +345,15 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>
-        /// Wipes the host's whole KitveiHakodesh settings subtree (window geometry, popup
-        /// bounds, the theme mirror). The data settings are reset through the service by the
+        /// Wipes the KitveiHakodesh settings (window geometry, popup bounds, the theme mirror),
+        /// except where the index and the added libraries are (see ResetAllExceptDataLocations). The data settings are reset through the service by the
         /// page before it calls this. Clearing the persisted dark mode means the app comes back
         /// light, so the title bar goes light at once to match the theme Vue applies after the
         /// reload that follows.
         /// </summary>
         private void HandleResetSettings(string id)
         {
-            try { Microsoft.VisualBasic.Interaction.DeleteSetting("KitveiHakodesh"); } catch (Exception swallowed) { HostErrorLog.Report("AppViewerMessageHandlers.HandleResetSettings", swallowed); }
+            try { AppSettingsRegistry.ResetAllExceptDataLocations(); } catch (Exception swallowed) { HostErrorLog.Report("AppViewerMessageHandlers.HandleResetSettings", swallowed); }
             if (InvokeRequired)
                 Invoke(new Action(() => ApplyTitleBarTheme(false)));
             else

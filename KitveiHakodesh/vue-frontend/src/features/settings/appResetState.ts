@@ -8,7 +8,7 @@ import {
   sealDatabase,
   sealLocalStorageKeys,
 } from '@/utils/persistence'
-import { resetHostApp } from '@/webview-host/bridge'
+import { resetHostApp, type AppResetChoices } from '@/webview-host/bridge'
 
 /** Set to true just before a reset/reload to block all interaction until the page reloads. */
 export const resetting = ref(false)
@@ -38,11 +38,11 @@ const RESET_LS_KEY = '__pendingReset'
  * still set — i.e. if we died partway through. The wipe clears the flag itself, and
  * only after every database is actually gone.
  */
-export async function resetEverything(): Promise<void> {
+export async function resetEverything(choices: AppResetChoices): Promise<void> {
   resetting.value = true
   scheduleReset()
   await clearAllLocalStorage()
-  await resetHostApp()
+  await resetHostApp(choices)
 }
 
 /** Schedule a full reset on next boot — synchronous localStorage write, zero IDB cost. */
