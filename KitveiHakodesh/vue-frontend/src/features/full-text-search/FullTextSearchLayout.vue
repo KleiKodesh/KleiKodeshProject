@@ -30,6 +30,8 @@ const props = defineProps<{
   /** The card's own filter button (the filter dropdown hangs from it in the card). */
   cardFilterLabel: string
   cardFilterActive?: boolean
+  /** Also show that filter button (with its caption) beside the bar once the card is gone. */
+  dockFilterButton?: boolean
 }>()
 
 const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
@@ -38,7 +40,9 @@ const optionsPanel = ref<InstanceType<typeof FullTextSearchOptionsPanel> | null>
 const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
 const cardFilterAnchor = computed<HTMLElement | null>(() => cardFilterBtn.value?.el ?? null)
 // The pages close the panels on an outside click (useFullTextSearchPanelsClose) and need these.
-defineExpose({ optionsPanel, cardFilterEl: cardFilterAnchor })
+const dockFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
+const dockFilterEl = computed<HTMLElement | null>(() => dockFilterBtn.value?.el ?? null)
+defineExpose({ optionsPanel, cardFilterEl: cardFilterAnchor, dockFilterEl })
 
 const cardBarSlotId = `fts-card-bar-${props.instanceKey.replace(/[^\w-]/g, '_')}`
 
@@ -88,20 +92,54 @@ const cardFilterStyle = computed(() => {
     '--card-filter-height': `${Math.max(0, filterLimitBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
   }
 })
+
+// Out of the card (dock button): the dropdown hangs from the dock button the same way. Its containing
+// block is the dock here, so the top is measured from the dock's top; the left edge is the same width as the results area's.
+const dockRef = ref<HTMLElement | null>(null)
+const { top: dockTop, update: updateDock } = useElementBounding(dockRef)
+useHostBoundingUpdates(dockRef, updateDock)
+const dockAnchor = useElementBounding(dockFilterEl)
+useHostBoundingUpdates(dockFilterEl, dockAnchor.update)
+watch(() => [props.isFilterOpen, props.showOptionsCard, dockFilterEl.value], () => {
+  dockAnchor.update()
+  updateDock()
+  updateResultsArea()
+}, { flush: 'post' })
+const dockFilterStyle = computed(() => {
+  if (!props.isFilterOpen || props.showOptionsCard || !dockFilterEl.value) return undefined
+  return {
+    '--dock-filter-top': `${dockAnchor.bottom.value - dockTop.value + 2}px`,
+    '--dock-filter-left': `${Math.max(8, Math.min(dockAnchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(260, resultsAreaWidth.value - 16)))}px`,
+    '--dock-filter-height': `${Math.max(0, resultsAreaBottom.value - dockAnchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
+  }
+})
 </script>
 
 <template>
   <div class="search-page">
     <!-- Hidden while the clean-page card holds the bar, so the empty dock takes no room. -->
     <!-- Height bound only while the dropdown is open: otherwise every resize frame re-rendered the page for it. -->
-    <div v-show="!showOptionsCard" class="search-bar-dock" :style="isOptionsOpen || isFilterOpen ? { '--options-panel-height': `${resultsAreaHeight}px` } : undefined">
+    <div ref="dockRef" v-show="!showOptionsCard" class="search-bar-dock" :style="isOptionsOpen || isFilterOpen ? { '--options-panel-height': `${resultsAreaHeight}px` } : undefined">
       <!-- On the clean page the bar lives inside the centered card; Teleport moves the SAME
            instance (no remount), so typing, focus and refs survive the hop back to the top.
            The filter dropdown hangs from the bar, so it moves with it. -->
-      <Teleport defer :to="`#${cardBarSlotId}`" :disabled="!showOptionsCard">
-        <slot name="bar" />
-        <slot v-if="isFilterOpen" name="filter" />
-      </Teleport>
+      <div class="dock-bar-row">
+        <div class="dock-bar-slot" :class="{ 'filter-anchored': !!dockFilterStyle }" :style="dockFilterStyle">
+          <Teleport defer :to="`#${cardBarSlotId}`" :disabled="!showOptionsCard">
+            <slot name="bar" />
+            <slot v-if="isFilterOpen" name="filter" />
+          </Teleport>
+        </div>
+        <!-- Out of the card the filter button (with its caption) stays beside the bar, as in the card. -->
+        <FullTextSearchCardFilterButton
+          v-if="dockFilterButton"
+          ref="dockFilterBtn"
+          :label="cardFilterLabel"
+          :active="cardFilterActive"
+          :expanded="isFilterOpen"
+          @toggle="emit('toggleFilter')"
+        />
+      </div>
       <FullTextSearchOptionsPanel
         v-if="isOptionsOpen"
         ref="optionsPanel"
@@ -160,6 +198,23 @@ const cardFilterStyle = computed(() => {
 }
 /* Anchor for the options panel: on wide screens it floats as a popup below
    the search bar, so it needs the bar's bottom edge as its containing block. */
+.dock-bar-row {
+  display: flex;
+  align-items: flex-start;
+}
+.dock-bar-slot {
+  flex: 1;
+  min-width: 0;
+}
+/* Hung from the dock's filter button (offsets measured above; the dock is the containing block). */
+.dock-bar-slot.filter-anchored :deep(.panel) {
+  top: var(--dock-filter-top);
+  left: var(--dock-filter-left);
+  right: auto;
+  inset-inline-start: auto;
+  margin-inline-start: 0;
+  height: var(--dock-filter-height);
+}
 .search-bar-dock {
   position: relative;
   flex-shrink: 0;

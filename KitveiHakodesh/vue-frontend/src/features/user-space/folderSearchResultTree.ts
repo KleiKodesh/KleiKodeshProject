@@ -34,7 +34,7 @@ function splitPath(path: string): string[] {
  * Groups the result files by their folders. The folders every result shares are left out (the tree starts
  * where the results part ways). Ids are negative and stable per folder, never clashing with UserSpace's own nodes.
  */
-export function buildFolderSearchResultTree(paths: readonly string[], display: Display, ids: FolderIds): FolderSearchResultTree {
+export function buildFolderSearchResultTree(paths: readonly string[], display: Display, ids: FolderIds, rootPaths: readonly string[] = []): FolderSearchResultTree {
   const makeNode = (title: string, folderPath: string): CategoryNode & { folderPath: string } => ({
     id: folderId(ids, folderPath), parentId: null, title, level: 0, children: [], books: [], files: [], folderPath,
   })
@@ -61,7 +61,17 @@ export function buildFolderSearchResultTree(paths: readonly string[], display: D
   // The shared folders: down while there is one folder and no file.
   let start: CategoryNode = top
   while (start.children.length === 1 && !start.files!.length) start = start.children[0]!
-  const roots = start === top ? top.children : start.files!.length ? [start] : start.children
+  let roots = start === top ? top.children : start.files!.length ? [start] : start.children
+  // The searched folders are the tree's roots (when they hold results), so the tree starts at the folder the
+  // user searched, not where the results happen to part ways. Nested searched folders: the outer one covers them.
+  const searched = rootPaths.map((r) => r.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase())
+  const anchoredRoots = [...new Set(searched)]
+    .filter((r) => !searched.some((o) => o !== r && r.startsWith(`${o}\\`)))
+    .map((r) => childByKey.get(r))
+    .filter((n): n is CategoryNode & { folderPath: string } => !!n)
+  // Only when they hold every result (a result outside them would vanish from the tree).
+  const covered = paths.every((p) => anchoredRoots.some((n) => p.replace(/\//g, '\\').toLowerCase().startsWith(`${n.folderPath.toLowerCase()}\\`)))
+  if (anchoredRoots.length && covered) roots = anchoredRoots
 
   const totals = new Map<number, number>()
   const visit = (node: CategoryNode, level: number, parentId: number | null): number => {

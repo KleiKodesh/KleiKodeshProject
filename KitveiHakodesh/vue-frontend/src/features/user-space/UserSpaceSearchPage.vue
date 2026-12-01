@@ -78,7 +78,7 @@ const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) a
 // In the card the filter toggle is the card's own button beside the bar (as on the library search).
 const cardFilterBtnRef = computed(() => layoutRef.value?.cardFilterEl ?? null)
 const panelToggles = computed(() => ({
-  filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : searchBarRef.value?.filterBtnRef ?? null,
+  filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : layoutRef.value?.dockFilterEl ?? null,
   optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
 }))
 useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
@@ -98,7 +98,6 @@ async function onSearch(q: string) {
 }
 // The folder button: the user picks any folder on the computer, and its files are searched.
 async function onFolderSearch(q: string) {
-  if (!q.trim()) return
   const folder = await pickFolder()
   if (!folder) return
   // The picked folder joins the filter tree on top, checked; the UserSpace roots go unchecked.
@@ -108,7 +107,8 @@ async function onFolderSearch(q: string) {
   const folders = new Set(uncheckedFolderIds.value)
   folders.delete(node.id)
   uncheckedFolderIds.value = folders
-  void startSearch(q)
+  // No query typed yet: the folder is only picked (it shows in the filter); the search comes with the query.
+  if (q.trim()) void startSearch(q)
 }
 function onClear() {
   searched.value = false
@@ -443,7 +443,7 @@ const resultTree = computed(() => {
   return buildFolderSearchResultTree(paths, {
     folderTitle: (p) => pathDisplay.titleOf(p, true),
     fileTitle: (p) => pathDisplay.titleOf(p, false),
-  }, resultFolderIds)
+  }, resultFolderIds, scope.value.folders)
 })
 const resultSelectAll = computed(() => {
   const shown = shownResultPaths.value.size
@@ -573,6 +573,7 @@ onMounted(async () => {
     :options-binding="optionsPanel"
     :card-filter-label="$t('userSpace.folderSearchFilter')"
     :card-filter-active="atFilters.length > 0"
+    dock-filter-button
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="`us-${tabId}`"
@@ -593,7 +594,7 @@ onMounted(async () => {
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
         :show-options-toggle="!showOptionsCard"
-        :show-filter-toggle="!showOptionsCard"
+        :show-filter-toggle="false"
         @search="onSearch"
         @folder-search="onFolderSearch"
         @cancel="folderSearch.cancel()"

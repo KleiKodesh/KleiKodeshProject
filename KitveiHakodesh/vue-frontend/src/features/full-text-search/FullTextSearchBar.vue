@@ -156,10 +156,9 @@ function handleSearch() {
   }
 }
 function handleFolderSearch() {
-  if (localQuery.value.trim()) {
-    recents.record()
-    emit('folderSearch', localQuery.value)
-  }
+  // Works without a query too: the page then only picks the folder.
+  if (localQuery.value.trim()) recents.record()
+  emit('folderSearch', localQuery.value)
 }
 function handleClear() {
   localQuery.value = ''
@@ -312,10 +311,10 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         @cancel="confirmDefaultOrder = null"
       />
       <button
-        v-if="showFolderSearch && !isSearching"
+        v-if="showFolderSearch"
         class="bar-btn"
         type="button"
-        :disabled="disabled || !localQuery.trim()"
+        :disabled="disabled"
         :title="$t('fullTextSearch.bar.folderSearch')"
         @click="handleFolderSearch"
       >
