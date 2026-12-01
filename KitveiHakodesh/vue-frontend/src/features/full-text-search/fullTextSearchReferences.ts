@@ -23,12 +23,9 @@ export function bookTitleOf(hit: FullTextSearchResult): string {
   return isNoteId(hit.bookId) && title ? NOTES_BOOK_PREFIX + title : title
 }
 
-/** The hit's title for its row: the book title, followed by the name of the extra library it comes from
- *  (nothing added for the main library). Plain `bookTitleOf` stays the copy/tooltip text. */
-export function bookTitleWithLibraryOf(hit: FullTextSearchResult): string {
-  const title = bookTitleOf(hit)
-  const library = isNoteId(hit.bookId) ? '' : bookLibrary(sourceBookOf(hit.bookId))
-  return title && library ? `${title} · ${library}` : title
+/** The extra library the hit's book comes from, for the row's tooltip only; '' for the main library. */
+export function bookLibraryOf(hit: FullTextSearchResult): string {
+  return isNoteId(hit.bookId) ? '' : bookLibrary(sourceBookOf(hit.bookId))
 }
 
 // ── On-demand TOC path cache ─────────────────────────────────────────────────────────

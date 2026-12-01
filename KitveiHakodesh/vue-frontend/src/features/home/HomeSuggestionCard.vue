@@ -43,7 +43,7 @@ const shortPath = computed(() => {
 // Tooltip: title + full path, plus the open-in-new-tab hint (every card honours
 // Ctrl+click / Ctrl+Enter).
 const cardTooltip = computed(() =>
-  [props.card.title, props.card.info, props.card.path, OPEN_IN_NEW_TAB_HINT].filter(Boolean).join('\n'),
+  [props.card.title, props.card.info, props.card.path, props.card.tooltipExtra, OPEN_IN_NEW_TAB_HINT].filter(Boolean).join('\n'),
 )
 
 // ── Touch: long-press reveals the actions (touch has no hover) ──────────────────

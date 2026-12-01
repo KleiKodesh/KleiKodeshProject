@@ -38,6 +38,7 @@ function cardAt(i: number): CardData {
     // A book's second line (info) is author · categories; its tooltip lists the same once, so path stays empty.
     path: item.kind === 'file' ? fileFolder(item.file) : '',
     info: item.kind === 'file' ? undefined : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ') || undefined,
+    tooltipExtra: item.kind === 'file' ? undefined : item.book.library?.trim() || undefined,
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     open: (openInNewTab) => {

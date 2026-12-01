@@ -46,9 +46,8 @@ function activateIndex(index: number, openInNewTab = false) {
   else emit('selectBook', item.book, openInNewTab)
 }
 
-/** Secondary line: book count for a folder; for a book of an extra library, that library's name (also in the tooltip). */
+/** Secondary line: the book count of a folder (a book's author is in its info line). */
 function getSecondaryLine(item: FsItem): string {
-  if (item.kind === 'book') return item.book.library?.trim() ?? ''
   if (item.kind !== 'folder') return ''
   const count = item.node.bookCount ?? item.node.subtreeBookIds?.length ?? 0
   return count ? t('bookCatalog.bookCount', { n: count }) : ''
@@ -60,9 +59,9 @@ function getTitle(item: FsItem): string {
   return stripCommentaryTarget(item.book.title)
 }
 
-/** A book's second line: its author (not in the title), then its extra library's name. */
+/** A book's second line: its author (not in the title). The extra library it comes from is in the tooltip only. */
 function getInfo(item: FsItem): string {
-  return item.kind === 'book' ? [item.book.authors?.trim(), item.book.library?.trim()].filter(Boolean).join(' · ') : ''
+  return item.kind === 'book' ? item.book.authors?.trim() ?? '' : ''
 }
 
 function folderOf(i: number): CategoryNode | null {
@@ -76,6 +75,7 @@ const cards = computed((): CardData[] =>
     title: getTitle(item),
     path: getSecondaryLine(item),
     info: getInfo(item) || undefined,
+    tooltipExtra: item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
     icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,

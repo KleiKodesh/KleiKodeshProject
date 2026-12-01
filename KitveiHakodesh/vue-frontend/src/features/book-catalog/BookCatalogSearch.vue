@@ -77,7 +77,7 @@ const itemToc = (item: SearchFsItem) => (item.kind === 'toc' ? dotPath(item.tocP
 function itemTooltip(item: SearchFsItem): string {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
   // The row as shown, in full, one thing per line: title, the matched section, author, categories.
-  const parts = [itemTitle(item), itemToc(item), item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean)
+  const parts = [itemTitle(item), itemToc(item), item.book.authors?.trim(), dotPath(item.book.parentPath), itemLibrary(item)].filter(Boolean)
   return withNewTabHint(parts.join('\n'), OPEN_IN_NEW_TAB_HINT_HE)
 }
 
@@ -93,7 +93,7 @@ const itemPath = (item: SearchFsItem) =>
     ? fileFolder(item.file)
     : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
 
-/** The extra library a book comes from, for the badge; '' for the main library, files and the main library's hits. */
+/** The extra library a book comes from, for the tooltip only; '' for the main library and files. */
 const itemLibrary = (item: SearchFsItem) => (item.kind === 'file' ? '' : item.book.library?.trim() ?? '')
 
 defineExpose({
@@ -128,7 +128,7 @@ function selectListItem(i: number, event?: MouseEvent) {
             <span v-else class="icon"><IconLibraryGradient /></span>
             <span class="item-text">
               <span class="item-title">{{ itemTitle(items[index]!) }}<span v-if="itemToc(items[index]!)" class="item-toc"> · {{ itemToc(items[index]!) }}</span></span>
-              <span v-if="itemPath(items[index]!) || itemLibrary(items[index]!)" class="item-path"><span v-if="itemLibrary(items[index]!)" class="library-badge">{{ itemLibrary(items[index]!) }}</span>{{ itemPath(items[index]!) }}</span>
+              <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
             </span>
           </div>
         </div>
@@ -225,17 +225,6 @@ function selectListItem(i: number, event?: MouseEvent) {
 /* The matched section: same look as the title, just slightly greyed out. */
 .item-toc {
   color: color-mix(in srgb, var(--text-primary) 62%, transparent);
-}
-/* The extra library a book comes from: a small pill before the author and categories (as in the list view). */
-.library-badge {
-  display: inline-block;
-  margin-inline-end: 6px;
-  padding: 0 6px;
-  border-radius: 8px;
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 .item-path {
   font-size: 11px;
