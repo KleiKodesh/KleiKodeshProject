@@ -813,24 +813,25 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Lines → their TOC entry, plus each distinct entry's path once. Lines of one
         /// section share an entry, so the path walk (and the wire) is per entry, not per line.</summary>
-        public TocPathsForLinesResult GetTocPathsForLines(List<int> lineIds)
+        public TocPathsForLinesResult GetTocPathsForLines(List<long> lineIds)
         {
             var result = new TocPathsForLinesResult();
             if (lineIds is null || lineIds.Count == 0) return result;
             using var conn = Open();
-            var entryIds = new List<int>();
+            if (!SchemaOf(conn).HasLineTocTables) return result;
+            var entryIds = new List<long>();
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = SeforimDbSqlStrings.GetTocEntryForLines(lineIds.Count);
                 BindList(cmd, "p", lineIds);
                 using var r = cmd.ExecuteReader();
-                var seen = new HashSet<int>();
+                var seen = new HashSet<long>();
                 while (r.Read())
                 {
-                    int entryId = r.GetInt32(2);
+                    long entryId = r.GetInt64(2);
                     result.Lines.Add(new LineTocEntryRow
                     {
-                        LineId = r.GetInt32(0),
+                        LineId = r.GetInt64(0),
                         BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
                         TocEntryId = entryId,
                     });
@@ -847,7 +848,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 {
                     result.Paths.Add(new TocEntryPathRow
                     {
-                        TocEntryId = r.GetInt32(0),
+                        TocEntryId = r.GetInt64(0),
                         Path = r.IsDBNull(1) ? "" : r.GetString(1),
                     });
                 }
@@ -2187,6 +2188,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         private static void BindList(SqliteCommand cmd, string prefix, List<int> values)
+        {
+            for (int i = 0; i < values.Count; i++) cmd.Parameters.AddWithValue("@" + prefix + i, values[i]);
+        }
+
+        private static void BindList(SqliteCommand cmd, string prefix, List<long> values)
         {
             for (int i = 0; i < values.Count; i++) cmd.Parameters.AddWithValue("@" + prefix + i, values[i]);
         }

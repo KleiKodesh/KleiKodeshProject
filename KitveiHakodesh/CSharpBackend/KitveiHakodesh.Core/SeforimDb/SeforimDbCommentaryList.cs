@@ -90,8 +90,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
 
             var pathOfLine = lineOfGroup.Count > 0
-                ? TocPathOfLines(GetTocPathsForLines(lineOfGroup.Values.Distinct().ToList()))
-                : new Dictionary<int, string>();
+                ? TocPathOfLines(GetTocPathsForLines(lineOfGroup.Values.Distinct().Select(id => (long)id).ToList()))
+                : new Dictionary<long, string>();
             var enclosingOfGroup = new Dictionary<int, string>();
             if (ranges.Count > 0)
                 foreach (var row in GetEnclosingTocPathForLineRanges(ranges))
@@ -108,11 +108,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>line id -> its path: each line's TOC entry looked up in the paths, the first one found
         /// per line (a line can sit under several entries).</summary>
-        private static Dictionary<int, string> TocPathOfLines(TocPathsForLinesResult result)
+        private static Dictionary<long, string> TocPathOfLines(TocPathsForLinesResult result)
         {
-            var pathOfEntry = new Dictionary<int, string>();
+            var pathOfEntry = new Dictionary<long, string>();
             foreach (var path in result.Paths) pathOfEntry.TryAdd(path.TocEntryId, path.Path);
-            var pathOfLine = new Dictionary<int, string>();
+            var pathOfLine = new Dictionary<long, string>();
             foreach (var line in result.Lines)
                 if (pathOfEntry.TryGetValue(line.TocEntryId, out var path)) pathOfLine.TryAdd(line.LineId, path);
             return pathOfLine;

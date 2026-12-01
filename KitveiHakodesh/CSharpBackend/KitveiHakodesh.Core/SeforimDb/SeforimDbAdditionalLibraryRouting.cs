@@ -100,6 +100,40 @@ namespace KitveiHakodesh.Core.SeforimDb
             return chains;
         }
 
+        /// <summary>
+        /// The TOC path of each line (search result rows): the primary library's lines as
+        /// <see cref="GetTocPathsForLines"/> answers them, an additional library's lines from that
+        /// library's file with their line, book and TOC entry ids lifted into the global id space.
+        /// A line of a library that is not configured, and a footnote line, has no path.
+        /// </summary>
+        public TocPathsForLinesResult GetTocPathsForLinesAcrossLibraries(List<long> lineIds)
+        {
+            const long firstLibraryLine = 1L << SeforimDbLibraryId.LargeIdShift;
+            var result = GetTocPathsForLines(lineIds.FindAll(id => id < firstLibraryLine));
+            var ofLibraries = lineIds.FindAll(id => id >= firstLibraryLine && !SeforimDbNoteIds.IsVirtual(id));
+            if (ofLibraries.Count == 0) return result;
+            foreach (var group in ofLibraries.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveLarge(id).Slot))
+            {
+                int slot = group.Key;
+                var reader = ReaderOfLibrary(slot);
+                if (reader == null) continue;
+                var part = reader.GetTocPathsForLines(group.Select(id => SeforimDbLibraryId.ResolveLarge(id).LocalId).ToList());
+                foreach (var line in part.Lines)
+                {
+                    line.LineId = SeforimDbLibraryId.ToGlobalLarge(slot, line.LineId);
+                    line.BookId = SeforimDbLibraryId.ToGlobalSmall(slot, line.BookId);
+                    line.TocEntryId = SeforimDbLibraryId.ToGlobalLarge(slot, line.TocEntryId);
+                    result.Lines.Add(line);
+                }
+                foreach (var path in part.Paths)
+                {
+                    path.TocEntryId = SeforimDbLibraryId.ToGlobalLarge(slot, path.TocEntryId);
+                    result.Paths.Add(path);
+                }
+            }
+            return result;
+        }
+
         /// <summary>The summaries of books that may belong to different libraries, in the order asked.</summary>
         private List<BookSummaryRow> GetBookSummariesAcrossLibraries(List<int> globalBookIds)
         {

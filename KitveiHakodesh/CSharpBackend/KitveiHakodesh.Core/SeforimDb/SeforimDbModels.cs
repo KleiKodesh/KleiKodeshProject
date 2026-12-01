@@ -392,11 +392,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// <summary>Which TOC entry a requested line sits under. The path TEXT is not here: lines of one
     /// section share an entry, so the text rides once per entry in <see cref="TocEntryPathRow"/>.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class LineTocEntryRow { public int LineId { get; set; } public int BookId { get; set; } public int TocEntryId { get; set; } }
+    public sealed class LineTocEntryRow { public long LineId { get; set; } public int BookId { get; set; } public long TocEntryId { get; set; } }
 
     /// <summary>Full TOC path (root to leaf, space-joined, book-title root stripped) of one entry.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class TocEntryPathRow { public int TocEntryId { get; set; } public string Path { get; set; } = ""; }
+    public sealed class TocEntryPathRow { public long TocEntryId { get; set; } public string Path { get; set; } = ""; }
 
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class TocPathsForLinesResult

@@ -1107,7 +1107,7 @@ public sealed class Dispatcher(
                 case "getTocPathsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLines(a.Primary())));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLinesAcrossLibraries(a.LineIds ?? new())));
                 }
 
                 case "getBookSummaries":

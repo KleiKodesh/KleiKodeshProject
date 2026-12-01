@@ -161,6 +161,13 @@ static class LibrarySearchCheck
         var shortIds = sample.Where(h => (h.SnippetFlags & FtsHit.SnippetFlagShort) != 0).Select(h => h.LineId).ToList();
         var texts = coordinator.SnippetTexts(sample.Select(h => h.LineId).ToList(), shortIds).ToDictionary(t => t.LineId);
         var titles = queries.GetBookSummaries(sample.Select(h => (int)h.BookId).Distinct().ToList()).ToDictionary(b => b.Id);
+        // The row header the page shows (ftsSearch rows: getTocPathsForLines), library lines included.
+        var toc = queries.GetTocPathsForLinesAcrossLibraries(sample.Select(h => h.LineId).ToList());
+        var pathOfEntry = toc.Paths.GroupBy(p => p.TocEntryId).ToDictionary(g => g.Key, g => g.First().Path);
+        var pathOfLine = new Dictionary<long, string>();
+        foreach (var row in toc.Lines)
+            if (pathOfEntry.TryGetValue(row.TocEntryId, out var p) && !pathOfLine.ContainsKey(row.LineId)) pathOfLine[row.LineId] = p;
+        int tocWrongBook = toc.Lines.Count(row => !sample.Any(h => h.LineId == row.LineId && h.BookId == row.BookId));
         string[] words = q.Split(' ').Select(Plain).ToArray();
         int good = 0, missing = 0, badMarks = 0, noTitle = 0, notLibrary = 0, printed = 0;
         foreach (var h in sample)
@@ -179,11 +186,11 @@ static class LibrarySearchCheck
             if (!marksOk) { badMarks++; if (badMarks <= 2) Console.WriteLine($"SNIPPETS bad marks | {q} | line {h.LineId}: {Render(t.Text, h)}"); continue; }
             good++;
             if (printed++ < 3)
-                Console.WriteLine($"SAMPLE {q} | {book?.Title} [{string.Join(" > ", book?.CategoryPath ?? new())}] ({book?.Library}) | line {h.LineId} | {Render(t.Text, h)}"
+                Console.WriteLine($"SAMPLE {q} | {book?.Title} [{string.Join(" > ", book?.CategoryPath ?? new())}] ({book?.Library}) | {(pathOfLine.TryGetValue(h.LineId, out var header) ? header : "(no TOC header)")} | line {h.LineId} | {Render(t.Text, h)}"
                                   + (t.Before.Length + t.After.Length > 0 ? $" | context {t.Before.Length}+{t.After.Length} chars" : ""));
         }
-        Console.WriteLine($"SNIPPETS {q,-12} | {good} of {sample.Count} sampled library hits: text read, marks inside it on the query words | no text {missing} | bad marks {badMarks} | no title {noTitle} | not the library's book {notLibrary}");
-        if (missing > 0 || badMarks > 0 || noTitle > 0 || notLibrary > 0) Fail($"snippets {q}");
+        Console.WriteLine($"SNIPPETS {q,-12} | {good} of {sample.Count} sampled library hits: text read, marks inside it on the query words | no text {missing} | bad marks {badMarks} | no title {noTitle} | not the library's book {notLibrary} | TOC header {pathOfLine.Count} of {sample.Count} (book mismatch {tocWrongBook})");
+        if (missing > 0 || badMarks > 0 || noTitle > 0 || notLibrary > 0 || tocWrongBook > 0) Fail($"snippets {q}");
     }
 
     /// <summary>A filter on the top folder of a library book (a main folder the library's folder joined,
