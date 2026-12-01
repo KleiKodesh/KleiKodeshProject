@@ -89,7 +89,12 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                             nuint inBefore = input.pos, outBefore = output.pos;
                             nuint ret = Methods.ZSTD_decompressStream(dctx, &output, &input);
                             if (Methods.ZSTD_isError(ret))
+                            {
+                                // A damaged part breaks the frame before its end: read the rest so a part that
+                                // fails its sha256 is named as such (as the full archive's extractor does).
+                                patch.DrainAndVerify();
                                 throw new InvalidDataException("The patch does not decode against the installed library: " + Methods.ZSTD_getErrorName(ret));
+                            }
                             if (ret == 0)
                             {
                                 frameDone = true;

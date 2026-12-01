@@ -66,6 +66,7 @@ static class LibraryDeltaCheck
         Check("output size = manifest size", size == delta.Size);
         Check("output sha256 = manifest sha256 (independent re-hash)", string.Equals(sha, delta.Sha256, StringComparison.OrdinalIgnoreCase));
         Check("output version is the manifest's", SeforimDbQueries.ReadSchemaMetaOfFile(staged)["db_version"] == manifest.DbVersion.ToString());
+        SeforimDbQueries.ReleaseAllConnections();   // pooled SQLite handles hold the file open
         File.Delete(staged);
     }
 
@@ -82,6 +83,7 @@ static class LibraryDeltaCheck
             new[] { new SeforimLibraryArchivePart(badPatch, delta.Parts![0].Sha256) }, staged, (_, _, _) => { }, default);
         Console.WriteLine("CASE flipped-patch (part hash checked): " + (reason ?? "<accepted>"));
         Check("flipped patch byte -> patch path fails, falls back", reason != null);
+        Check("flipped patch byte -> named as a damaged part", reason != null && reason.Contains("is damaged", StringComparison.Ordinal));
         Check("flipped patch byte -> nothing left staged", !File.Exists(staged));
 
         // 1b. Same patch with the part hash NOT checked: the decoder itself must refuse it (or the result fail verification).
@@ -105,7 +107,12 @@ static class LibraryDeltaCheck
             new[] { new SeforimLibraryArchivePart(patchPath, delta.Parts![0].Sha256) }, staged, (_, _, _) => { }, default);
         Console.WriteLine("CASE modified-old forced through the decoder: " + (reason ?? "<accepted>"));
         Check("modified old file forced -> patch fails (or the old byte was never referenced)", reason != null || Sha(modified) != oldSha);
-        if (reason == null) { Console.WriteLine("NOTE the flipped byte was not referenced by the patch; output still verified"); File.Delete(staged); }
+        if (reason == null)
+        {
+            Console.WriteLine("NOTE the flipped byte was not referenced by the patch; output still verified");
+            SeforimDbQueries.ReleaseAllConnections();
+            File.Delete(staged);
+        }
         Check("modified old forced -> nothing left staged on failure", reason == null || !File.Exists(staged));
         File.Delete(modified);
 
