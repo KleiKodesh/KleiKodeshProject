@@ -137,6 +137,10 @@
     "excludedHint": "Folders excluded from file search results. Changes take effect immediately; no index rebuild needed."
   },
   "libraries": {
+    "removeDataTitle": "Remove this library?",
+    "removeDataDesc": "You have {count} of your own on its books: highlights, notes, bookmarks and added editions. Delete them too?",
+    "removeKeep": "Remove, keep my notes",
+    "removeDelete": "Remove and delete my notes",
     "title": "Library extensions",
     "desc": "Each library is a database file. Its folders join the main library's folders of the same name.",
     "empty": "No extra libraries added.",
@@ -158,6 +162,7 @@
     "updateFailed": "The update failed: {error}",
     "autoUpdate": "Update automatically",
     "autoUpdateHint": "Checks the update address this library file provides, once a day while the app runs, and installs a newer version by itself. It might not work: the address can change or stop answering, and the download is large.",
+    "rename": "Click to rename the tag shown after this library's books",
     "checkUpdate": "Check for update",
     "checkingUpdate": "Checking…",
     "noUpdateSource": "This library has no update source.",

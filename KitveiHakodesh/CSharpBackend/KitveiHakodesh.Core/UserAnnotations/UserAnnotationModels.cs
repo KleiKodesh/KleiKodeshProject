@@ -72,4 +72,14 @@ namespace KitveiHakodesh.Core.UserAnnotations
     /// <summary>The bookmarks of one owner.</summary>
     [MessagePack.MessagePackObject(keyAsPropertyName: true)]
     public sealed class UserBookmarkList { public List<UserBookmark> Bookmarks { get; set; } = new(); }
+
+    /// <summary>How much of the user's own data sits on the books of one extra library.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserDataCounts
+    {
+        public long Highlights { get; set; }
+        public long Notes { get; set; }
+        public long Bookmarks { get; set; }
+        public long Editions { get; set; }
+    }
 }

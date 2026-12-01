@@ -640,9 +640,26 @@ export async function setAdditionalLibraryAutoUpdate(slot: number, enabled: bool
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryAutoUpdate', { slot, enabled })).rows
 }
 
+/** Renames the library's badge (the short tag shown after a book's title). Returns the new list. */
+export async function renameAdditionalLibrary(slot: number, label: string): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('renameAdditionalLibrary', { slot, label })).rows
+}
+
 /** Removes the library in this slot (its slot is never reused). Returns the new list. */
 export async function removeAdditionalLibrary(slot: number): Promise<AdditionalLibrary[]> {
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows
+}
+
+export interface LibraryUserDataCounts { highlights: number; notes: number; bookmarks: number; editions: number }
+
+/** What the user has (highlights, notes, bookmarks, editions) on the books of an extra library. */
+export async function countAdditionalLibraryUserData(slot: number): Promise<LibraryUserDataCounts> {
+  return seforimOp<LibraryUserDataCounts>('countAdditionalLibraryUserData', { slot })
+}
+
+/** Deletes the user's highlights, notes, bookmarks and editions on the books of an extra library. */
+export async function deleteAdditionalLibraryUserData(slot: number): Promise<void> {
+  await seforimOp<boolean>('deleteAdditionalLibraryUserData', { slot })
 }
 
 /** A category's ancestors and itself, root first. */

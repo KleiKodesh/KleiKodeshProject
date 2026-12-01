@@ -156,5 +156,36 @@ namespace KitveiHakodesh.Core.UserAnnotations
             EnsureCreated();
             _queries.WriteBookmarkEdits(owner ?? "", deleteIds ?? new(), upserts ?? new());
         }
+
+        /// <summary>What the user has on the books of one extra library (slot): shown before it is removed.</summary>
+        public UserDataCounts CountOfLibrarySlot(int slot)
+        {
+            EnsureCreated();
+            var (lo, hi) = SlotRange(slot);
+            var c = _queries.CountInBookRange(lo, hi);
+            return new UserDataCounts { Highlights = c.Highlights, Notes = c.Notes, Bookmarks = c.Bookmarks, Editions = c.Editions };
+        }
+
+        /// <summary>Deletes the user's highlights, notes, bookmarks and editions on the books of one extra library.</summary>
+        public void DeleteOfLibrarySlot(int slot)
+        {
+            EnsureCreated();
+            var (lo, hi) = SlotRange(slot);
+            _queries.DeleteInBookRange(lo, hi);
+        }
+
+        /// <summary>Deletes ALL the user's highlights, notes, bookmarks and added editions (every library, the main one too).</summary>
+        public void DeleteAll()
+        {
+            EnsureCreated();
+            _queries.DeleteAllUserData();
+        }
+
+        private static (long Lo, long Hi) SlotRange(int slot)
+        {
+            if (slot < 1) throw new ArgumentOutOfRangeException(nameof(slot), "Only extra libraries (slot 1 and up) have a range of their own.");
+            long lo = (long)slot * SeforimDb.SeforimDbLibraryId.SmallIdBand;
+            return (lo, lo + SeforimDb.SeforimDbLibraryId.SmallIdBand - 1);
+        }
     }
 }

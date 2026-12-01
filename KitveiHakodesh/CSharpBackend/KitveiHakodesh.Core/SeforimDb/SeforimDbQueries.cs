@@ -3362,15 +3362,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return list;
             }
 
-            /// <summary>bookId -> its first line (id, lineIndex - -1 when NULL).</summary>
-            internal Dictionary<int, (int LineId, int LineIndex)> ReadCatalogIndexFirstLines()
+            /// <summary>bookId -> its first line (id, lineIndex - -1 when NULL). The id is long: a library's line ids
+            /// can be above int range.</summary>
+            internal Dictionary<int, (long LineId, int LineIndex)> ReadCatalogIndexFirstLines()
             {
-                var map = new Dictionary<int, (int, int)>();
+                var map = new Dictionary<int, (long, int)>();
                 using var cmd = _conn.CreateCommand();
                 cmd.CommandText = SeforimDbSqlStrings.CatalogIndexFirstLines;
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
-                    map[r.GetInt32(0)] = (r.GetInt32(1), r.IsDBNull(2) ? -1 : r.GetInt32(2));
+                    map[r.GetInt32(0)] = (r.GetInt64(1), r.IsDBNull(2) ? -1 : r.GetInt32(2));
                 return map;
             }
 
@@ -3408,8 +3409,11 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var cmd = _conn.CreateCommand();
                 cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRowsAllBooks;
                 using var r = cmd.ExecuteReader();
+                // A TOC entry id and its parent id only have to agree WITHIN one book's tree. An extra library's ids can be
+                // above int range (consecutive per book), so they are folded to int the same way on both columns:
+                // the tree stays intact, and the main library's ids (always in range) come out unchanged.
                 while (r.Read())
-                    yield return (r.GetInt32(0), r.GetInt32(1), r.IsDBNull(2) ? null : r.GetInt32(2),
+                    yield return (r.GetInt32(0), unchecked((int)r.GetInt64(1)), r.IsDBNull(2) ? null : unchecked((int)r.GetInt64(2)),
                                   r.IsDBNull(3) ? "" : r.GetString(3), r.IsDBNull(4) ? -1 : r.GetInt32(4));
             }
 

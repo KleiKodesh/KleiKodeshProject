@@ -5,13 +5,17 @@ import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular 
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import {
   listAdditionalLibraries,
   addAdditionalLibrary,
   removeAdditionalLibrary,
+  countAdditionalLibraryUserData,
+  deleteAdditionalLibraryUserData,
   checkAdditionalLibraryUpdate,
   setAdditionalLibraryAutoUpdate,
+  renameAdditionalLibrary,
   startAdditionalLibraryUpdate,
   additionalLibraryUpdateStatus,
   type AdditionalLibraryUpdateStatus,
@@ -159,8 +163,8 @@ async function changeLibraries(change: () => Promise<AdditionalLibrary[]>) {
 async function addLibrary() {
   const picked = await pickLocalFilePath({ dbOnly: true })
   if (!picked) return
-  const label = picked.fileName.replace(/\.[^.]+$/, '')
-  await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))
+  // No name given: the service picks a short tag (the library's own display name, else the file name without its version).
+  await changeLibraries(() => addAdditionalLibrary(picked.filePath, ''))
 }
 
 // "Check for update" on an extra library: asks its own signed manifest; nothing is downloaded.
@@ -292,6 +296,24 @@ function updateLine(slot: number): string {
   })
 }
 
+// The tag shown after the books of a library: click the name to rename it.
+const renamingSlot = ref<number | null>(null)
+const renameText = ref('')
+
+function startRename(library: AdditionalLibrary) {
+  renamingSlot.value = library.slot
+  renameText.value = library.label
+}
+
+async function commitRename() {
+  const slot = renamingSlot.value
+  renamingSlot.value = null
+  if (slot === null) return
+  const current = libraries.value.find((l) => l.slot === slot)
+  if (!current || renameText.value.trim() === '' || renameText.value.trim() === current.label) return
+  await changeLibraries(() => renameAdditionalLibrary(slot, renameText.value.trim()))
+}
+
 // Automatic updates: only offered for a library that provides an update address; off until turned on here.
 const autoUpdateBusy = ref(false)
 
@@ -308,7 +330,32 @@ async function setAutoUpdate(slot: number, box: HTMLInputElement) {
   }
 }
 
-const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
+// Removing a library: when the user has highlights, notes, bookmarks or added editions on its books, ask whether
+// they go too (Enter keeps them - the safe answer).
+const pendingRemoval = ref<{ slot: number; count: number } | null>(null)
+
+async function removeLibrary(slot: number) {
+  try {
+    const c = await countAdditionalLibraryUserData(slot)
+    const count = c.highlights + c.notes + c.bookmarks + c.editions
+    if (count > 0) pendingRemoval.value = { slot, count }
+    else await changeLibraries(() => removeAdditionalLibrary(slot))
+  } catch (error) {
+    console.error('[settings] removing a library failed:', error)
+    librariesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+async function finishRemoval(deleteData: boolean) {
+  const pending = pendingRemoval.value
+  pendingRemoval.value = null
+  if (!pending) return
+  await changeLibraries(async () => {
+    const left = await removeAdditionalLibrary(pending.slot)
+    if (deleteData) await deleteAdditionalLibraryUserData(pending.slot)
+    return left
+  })
+}
 </script>
 
 <template>
@@ -365,7 +412,21 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
         <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
         <div v-for="library in libraries" :key="library.slot" class="libraries-item">
           <div class="libraries-text">
-            <span class="libraries-label">{{ library.label }}</span>
+            <input
+              v-if="renamingSlot === library.slot"
+              v-model="renameText"
+              class="libraries-rename"
+              :aria-label="$t('settings.libraries.rename')"
+              @keydown.enter.prevent="commitRename"
+              @keydown.esc.prevent="renamingSlot = null"
+              @blur="commitRename"
+            />
+            <span
+              v-else
+              class="libraries-label libraries-label-edit"
+              :title="$t('settings.libraries.rename')"
+              @click="startRename(library)"
+            >{{ library.label }}</span>
             <span class="libraries-path">{{ library.path }}</span>
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
             <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
@@ -416,6 +477,18 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
         <p v-if="isLibrariesChanged" class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
       </div>
     </SettingRow>
+
+    <ConfirmDialog
+      v-if="pendingRemoval"
+      :title="$t('settings.libraries.removeDataTitle')"
+      :desc="$t('settings.libraries.removeDataDesc', { count: pendingRemoval.count })"
+      :confirm-label="$t('settings.libraries.removeDelete')"
+      :extra-label="$t('settings.libraries.removeKeep')"
+      enter-action="extra"
+      @confirm="finishRemoval(true)"
+      @extra="finishRemoval(false)"
+      @cancel="pendingRemoval = null"
+    />
   </div>
 </template>
 
@@ -457,6 +530,22 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
   flex-direction: column;
   gap: 2px;
   padding-block: 4px;
+}
+
+.libraries-label-edit {
+  cursor: text;
+}
+
+.libraries-rename {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 1px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--accent-color);
+  border-radius: 3px;
 }
 
 .libraries-label {

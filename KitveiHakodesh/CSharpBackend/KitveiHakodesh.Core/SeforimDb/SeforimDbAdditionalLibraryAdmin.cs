@@ -23,6 +23,13 @@ namespace KitveiHakodesh.Core.SeforimDb
     }
 
     [MessagePackObject(keyAsPropertyName: true)]
+    public sealed class AdditionalLibraryRenameArgs
+    {
+        public int Slot { get; set; }
+        public string Label { get; set; } = "";
+    }
+
+    [MessagePackObject(keyAsPropertyName: true)]
     public sealed class AdditionalLibraryAutoUpdateArgs
     {
         public int Slot { get; set; }
@@ -84,7 +91,33 @@ namespace KitveiHakodesh.Core.SeforimDb
                 throw new InvalidOperationException("This is the main library already; choose a different file.");
             string? problem = ProbeLibraryFile(full);
             if (problem != null) throw new InvalidDataException(problem);
-            SeforimDbAdditionalLibraries.Add(full, label);
+            SeforimDbAdditionalLibraries.Add(full, ShortTag(full, label));
+            return GetAdditionalLibraries();
+        }
+
+        /// <summary>
+        /// The badge name for a new library: the one given when it is not just the file name, else the library's own
+        /// display name (its schema_meta), else the file name without its extension, version number and separators
+        /// ("otzarya-unofficial-books-53.db" is shown as "otzarya unofficial books"). The user renames it in settings.
+        /// </summary>
+        private static string ShortTag(string path, string given)
+        {
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (!string.IsNullOrWhiteSpace(given) && !string.Equals(given.Trim(), stem, StringComparison.OrdinalIgnoreCase))
+                return given.Trim();
+            var meta = ReadSchemaMetaOfFile(path);
+            foreach (string key in new[] { "display_name", "library_name" })
+                if (meta.TryGetValue(key, out string? name) && !string.IsNullOrWhiteSpace(name)) return name.Trim();
+            string cleaned = System.Text.RegularExpressions.Regex.Replace(stem, @"[-_ ]*(v|ver|version)?[-_ ]*\d+([.]\d+)*$", "");
+            cleaned = cleaned.Replace('-', ' ').Replace('_', ' ').Trim();
+            return cleaned.Length > 0 ? cleaned : stem;
+        }
+
+        /// <summary>Renames the library's badge (the name shown after a book's title).</summary>
+        public AdditionalLibrariesResult RenameAdditionalLibrary(int slot, string label)
+        {
+            if (!SeforimDbAdditionalLibraries.Rename(slot, label))
+                throw new InvalidOperationException("There is no library in slot " + slot + ".");
             return GetAdditionalLibraries();
         }
 
@@ -129,10 +162,38 @@ namespace KitveiHakodesh.Core.SeforimDb
             return GetAdditionalLibraries();
         }
 
+        /// <summary>
+        /// Removes a library from the app: its entry and settings, and any update files left beside it. The library
+        /// FILE itself is the user's and is never touched. Refused while an update of it is running (that would
+        /// leave its download half-way).
+        /// </summary>
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
         {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot);
+            if (library != null && SeforimDbLibraryUpdateApply.StatusOf(slot).Phase is not ("idle" or "done"))
+                throw new InvalidOperationException("An update of this library is running; wait until it has finished, then remove it.");
             SeforimDbAdditionalLibraries.Remove(slot);
+            if (library != null) DeleteUpdateLeftovers(library.Path);
             return GetAdditionalLibraries();
+        }
+
+        /// <summary>The files an update stages beside the library file (parts, resume records, the unpacked copy, the
+        /// lock). Only files with those exact name patterns are removed; one that is in use stays.</summary>
+        private static void DeleteUpdateLeftovers(string libraryPath)
+        {
+            string? folder = Path.GetDirectoryName(Path.GetFullPath(libraryPath));
+            if (folder == null || !Directory.Exists(folder)) return;
+            string name = Path.GetFileName(libraryPath);
+            foreach (string file in Directory.EnumerateFiles(folder, name + ".update*"))
+            {
+                string rest = Path.GetFileName(file).Substring(name.Length);
+                bool ours = rest == ".update" || rest == ".update-lock" || rest.StartsWith(".update-part", StringComparison.Ordinal) ||
+                            rest.StartsWith(".update-patch", StringComparison.Ordinal);
+                if (!ours) continue;
+                try { File.Delete(file); }
+                catch (IOException) { /* in use by something else: left for the user; the file is only our own staging copy */ }
+                catch (UnauthorizedAccessException) { /* read-only or protected: same */ }
+            }
         }
     }
 }

@@ -54,6 +54,9 @@ namespace KitveiHakodesh.Core.SeforimDb
             return ids;
         }
 
+        /// <summary>The merged folder tree of the main library and every extra library that opens (cached while the files stay).</summary>
+        internal SeforimDbCategoryGraph MergedCategoryGraph() => CategoryGraphFor(SeforimDbAdditionalLibraries.GetAll());
+
         private readonly object _categoryGraphLock = new();
         private string? _categoryGraphSignature;
         private SeforimDbCategoryGraph? _categoryGraph;

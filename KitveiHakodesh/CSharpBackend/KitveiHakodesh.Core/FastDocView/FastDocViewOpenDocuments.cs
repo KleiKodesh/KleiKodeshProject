@@ -228,6 +228,9 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                         FooterDefault = s.Headers.FooterDefault, FooterFirst = s.Headers.FooterFirst, FooterEven = s.Headers.FooterEven,
                     },
                     HasEvenAndOddHeaders = evenAndOdd,
+                    PageFootnotes = document is IWordDocumentWithNoteNumbering notes
+                                    && notes.FootnoteRuleAt(s.FirstBlockIndex) is { Restart: WordDocumentNoteRestart.EachPage } rule
+                        ? new FastDocViewPageFootnotes { Format = rule.Format, Start = rule.Start } : null,
                 });
             return sections;
         });
