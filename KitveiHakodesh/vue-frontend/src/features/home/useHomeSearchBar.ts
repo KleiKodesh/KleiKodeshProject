@@ -2,7 +2,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, watch, type Ref } from 'vue'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
 import { parseBookLink } from '@/utils/appDeepLink'
 
@@ -26,36 +26,6 @@ const SEARCH_PLACEHOLDERS = [
 ]
 
 const MINIMUM_QUERY_LENGTH = 2
-
-/**
- * Types the hero search bar's placeholder out character by character, cycling
- * through the hint phrases. Pauses while the user has typed something.
- */
-function useAnimatedPlaceholder(query: Ref<string>) {
-  const placeholder = ref(SEARCH_PLACEHOLDERS[0]!)
-  let phraseIndex = 0
-  let charIndex = 0
-  let pauseTicks = 0
-
-  const { pause, resume } = useIntervalFn(() => {
-    if (pauseTicks > 0) {
-      pauseTicks--
-      return
-    }
-    const target = SEARCH_PLACEHOLDERS[phraseIndex]!
-    if (charIndex < target.length) {
-      placeholder.value = target.slice(0, ++charIndex)
-    } else {
-      pauseTicks = 12
-      phraseIndex = (phraseIndex + 1) % SEARCH_PLACEHOLDERS.length
-      charIndex = 0
-    }
-  }, 80)
-
-  watch(query, (value) => (value ? pause() : resume()))
-
-  return placeholder
-}
 
 /**
  * Owns the hero search bar's dropdown: when it is open, where it is anchored,
@@ -89,7 +59,7 @@ export function useHomeSearchBar(options: {
   const hostWindow = useHostWindow()
   const { query, searchBarRef, hasAnyResults, isLoadingAny, clearResults } = options
 
-  const placeholder = useAnimatedPlaceholder(query)
+  const placeholder = useAnimatedPlaceholder(SEARCH_PLACEHOLDERS, () => query.value).placeholder
 
   const isDropdownOpen = ref(false)
   const anchorTop = ref(0)

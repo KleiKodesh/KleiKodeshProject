@@ -7,6 +7,7 @@ import {
 } from '@/utils/persistence'
 import { useWorkspaceStore } from './workspaceStore'
 import { useSearchCacheStore } from './searchCacheStore'
+import { removeFolderSearchCache } from '@/features/user-space/folderSearchCacheStore'
 
 /**
  * Key layout for the `app-tabs` IndexedDB database — the record shape of this slice,
@@ -37,6 +38,7 @@ export interface TabState {
   fastDocViewNotesZoom?: number   // per-tab zoom of the notes pane (as a book-view commentary panel's own zoom)
   fastDocViewBlockIndex?: number  // first visible block of a /fast-doc-view tab (position restore)
   fastDocViewBlockOffset?: number // pixels the viewport sits below that block's top
+  fastDocViewPendingSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean; inNotes?: boolean } // a folder search's query, put in the search bar once when the hit opens (the bar is never restored); cleared when read
   fastDocViewPendingBookmark?: string // a place to reach once the file is open (a Torat Emet cross-book link's anchor); cleared when reached
   fastDocViewPositionFile?: string // older saves' name of fastDocViewFile (read only, never written)
   fastDocViewFile?: string // the file the per-file fields (block position, fastDocViewToc) were saved for; another file starts fresh (fastDocViewFileKey)
@@ -254,6 +256,7 @@ export function writeAllStateForTab(tabId: string, records: TabStateRecords): Pr
 export function deleteAllStateForTab(tabId: string): void {
   const wsId = workspaceId()
   useSearchCacheStore().unpin(searchCachePinOwner(tabId)).catch(() => {/* non-fatal */})
+  removeFolderSearchCache(tabId)   // the tab stops showing its stored folder search (the search stays stored for its next use)
   idbTabsDelete(KEYS.tab(wsId, tabId))
   idbTabsDeleteByPrefix(KEYS.tabPrefix(wsId, tabId))
   tabStateCache.delete(KEYS.tab(wsId, tabId))

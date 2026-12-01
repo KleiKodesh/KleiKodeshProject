@@ -4,7 +4,7 @@ import { WindowedScroller } from 'vue-windowed-scroller'
 import type { FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 
@@ -36,6 +36,8 @@ const props = defineProps<{
   withPictureSources?: (html: string) => string
   /** The notes search's query (the search bar aimed at the notes pane): its matches are marked in the notes shown. */
   searchQuery?: string
+  /** The words a query language matched in the notes (marked instead of the typed query); null = a substring search. */
+  searchWords?: readonly string[] | null
 }>()
 const emit = defineEmits<{ goToReference: [note: FastDocViewIndexedNote]; close: [] }>()
 
@@ -98,7 +100,9 @@ function bodyHtml(note: FastDocViewIndexedNote, title: string): string {
   const cleaned = cleanHebrewText(note.html, settingsStore.cleanTextFlags).replace(NOTE_MARK, `${NOTE_MARK} role="button" tabindex="0" title="${title}"`)
   // The notes search's matches, as the text's search marks its blocks (FastDocViewPage blockHtml);
   // the picture sources last (never searched).
-  const html = props.searchQuery?.trim() ? highlightSearchMatches(cleaned, props.searchQuery, { ignoreCase: true }) : cleaned
+  const html = !props.searchQuery?.trim() ? cleaned
+    : props.searchWords ? highlightSearchWords(cleaned, props.searchWords, { ignoreCase: true })
+    : highlightSearchMatches(cleaned, props.searchQuery, { ignoreCase: true })
   return props.withPictureSources ? props.withPictureSources(html) : html
 }
 function onBodyActivate(event: Event, note: FastDocViewIndexedNote) {

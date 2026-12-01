@@ -1,32 +1,31 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import FilterPills from '@/components/FilterPills.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
-import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
-import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useHebrewBooks } from './useHebrewBooks'
-import type { HebrewBook } from './hebrewBooksCatalog'
-import { useInputListNavigation } from '@/composables/useInputListNavigation'
+import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { useLocalFileStore } from '@/stores/localFileStore'
-import { useTabStore } from '@/stores/tabStore'
+import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { storeToRefs } from 'pinia'
 
 const localFileStore = useLocalFileStore()
-const tabStore = useTabStore()
 const paneNavigation = usePaneNavigation()
 const { downloadErrorMessage } = storeToRefs(localFileStore)
 
 // This tab's id, captured at mount, for per-tab query persistence.
-const hebrewBooksTabId = paneNavigation.activeTabId
 
 const {
   displayedBooks,
+  tagPills,
+  selectedTags,
   isLoading,
   error,
   searchTerm,
@@ -36,38 +35,16 @@ const {
   search,
   openBook,
   downloadBook,
-  deleteLocalFile,
   revealInFolder,
 } = useHebrewBooks()
 
-// The book whose delete button was clicked, awaiting the user's choice in the confirm
-// dialog: delete permanently, move to the Recycle Bin, or cancel.
-const pendingDeleteBook = ref<HebrewBook | null>(null)
-
-function resolveDelete(toRecycleBin: boolean | null) {
-  const book = pendingDeleteBook.value
-  pendingDeleteBook.value = null
-  if (book && toRecycleBin !== null) deleteLocalFile(book, toRecycleBin)
-}
-
 const searchInputRef = ref<HTMLInputElement>()
-const windowedScroller = ref<WindowedScrollerApi | null>(null)
-// New results are a new list: re-keying the scroller starts it back at the top.
-const generation = ref(0)
-
 // Combobox model: focus stays in the search input; its keydown moves the list
 // highlight, Enter opens the highlighted book (Ctrl+Enter in a new tab).
-const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation({
-  getCount: () => displayedBooks.value.length,
+const { scroller: windowedScroller, generation, activeIndex, onKeydown: onSearchInputKeydown } = useWindowedListNav({
+  source: displayedBooks,
+  count: () => displayedBooks.value.length,
   onActivate: (i, openInNewTab) => openBook(displayedBooks.value[i]!, openInNewTab),
-  // Windowed: most rows have no element, so the scroller reveals the highlighted one.
-  scrollIntoView: (i) => windowedScroller.value?.revealIndex(i),
-})
-
-// New results make the old highlight point at a different book — drop it.
-watch(displayedBooks, () => {
-  activeIndex.value = -1
-  generation.value++
 })
 
 // Restore the query saved on the tab so switching away and back keeps the input.
@@ -79,18 +56,8 @@ onMounted(() => {
   searchInputRef.value?.focus()
 })
 
-// On unmount, mirror the file-search / catalog rule:
-//  • Tab still '/hebrewbooks' (tab switch, or a NEW tab opened via Ctrl+click) →
-//    save the query so it restores when the user returns to this tab.
-//  • Tab navigated in place to a book (startHbDownload set route '/pdf-view') →
-//    clear it.
-onBeforeUnmount(() => {
-  const tab = tabStore.tabs.find((t) => t.id === hebrewBooksTabId)
-  const stillHebrewBooks = tab?.route === '/hebrewbooks'
-  tabStore.updateTab(hebrewBooksTabId, {
-    hebrewBooksSearchQuery: stillHebrewBooks ? searchTerm.value || undefined : undefined,
-  })
-})
+// Saved on the tab on unmount, cleared when a book opened in place (useTabSearchQuery).
+useTabSearchQuery({ route: '/hebrewbooks', field: 'hebrewBooksSearchQuery', query: () => searchTerm.value })
 
 function onBookClicked(
   i: number,
@@ -119,6 +86,16 @@ function onBookClicked(
       </TopSearchBar>
     </template>
 
+    <FilterPills
+      v-if="searchTerm.trim() && tagPills.length > 1"
+      v-model="selectedTags"
+      class="hb-tag-pills"
+      one-row
+      :aria-label="$t('hebrewBooks.tagPills')"
+      :items="tagPills"
+      :all-label="$t('hebrewBooks.allTags')"
+    />
+
     <div class="hb-list">
       <LoadingAnimation v-if="isLoading" />
 
@@ -141,16 +118,15 @@ function onBookClicked(
             @book-clicked="(clicked, openInNewTab) => onBookClicked(index, clicked, openInNewTab)"
             :downloading="downloadingBookIds.has(String(displayedBooks[index]!.id))"
             @download-clicked="downloadBook"
-            @delete-clicked="pendingDeleteBook = $event"
             @reveal-clicked="revealInFolder"
           />
         </template>
       </WindowedScroller>
 
       <div v-else class="state">
-        <span class="state-icon">📚</span>
-        <span v-if="searchTerm">{{ $t('hebrewBooks.noBooksFound') }}</span>
-        <span v-else>{{ $t('hebrewBooks.noHistory') }}</span>
+        <span class="state-icon"><IconHebrewBooks /></span>
+        <span v-if="searchTerm" class="state-title">{{ $t('hebrewBooks.noBooksFound') }}</span>
+        <span v-else class="state-title">{{ $t('hebrewBooks.noHistory') }}</span>
       </div>
     </div>
 
@@ -160,21 +136,16 @@ function onBookClicked(
       :message="downloadErrorMessage"
       @dismiss="downloadErrorMessage = null"
     />
-
-    <ConfirmDialog
-      v-if="pendingDeleteBook"
-      :title="$t('hebrewBooks.deleteConfirm.title', { title: pendingDeleteBook.title })"
-      :desc="$t('hebrewBooks.deleteConfirm.warning')"
-      :confirm-label="$t('hebrewBooks.deleteConfirm.moveToRecycleBin')"
-      :extra-label="$t('hebrewBooks.deleteConfirm.deletePermanently')"
-      @confirm="resolveDelete(true)"
-      @extra="resolveDelete(false)"
-      @cancel="resolveDelete(null)"
-    />
   </SearchPageLayout>
 </template>
 
 <style scoped>
+
+/* Same spacing as the catalog's root pills. */
+.hb-tag-pills {
+  /* The search bar already leaves 4px under itself, so 4px here makes 8px above = 8px below. */
+  padding: 4px var(--page-gutter, 12px) 8px;
+}
 
 .hb-list {
   flex: 1;
@@ -199,8 +170,20 @@ function onBookClicked(
   padding: 32px var(--page-gutter, 32px);
 }
 .state-icon {
-  font-size: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  font-size: 32px;
+  color: var(--text-secondary);
   opacity: 0.5;
+}
+.state-title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .search-icon {

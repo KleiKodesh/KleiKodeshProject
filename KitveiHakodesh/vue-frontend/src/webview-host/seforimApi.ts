@@ -544,6 +544,8 @@ export interface BookSummary {
   categoryPath: string[]
   /** The book's authors, ', '-joined; '' when it has none. */
   authors: string
+  /** The extra library the book comes from (for a badge); '' or absent for the main library. */
+  library?: string
 }
 
 /** A subfolder in a folder's list: its title and the books in its whole subtree. */
@@ -562,6 +564,82 @@ export async function orderBooks(bookIds: number[], order: 'catalogOrder' | 'boo
 /** A folder's contents; categoryId null = the top level. */
 export function getCategoryContents(categoryId: number | null): Promise<CategoryContents> {
   return seforimOp<CategoryContents>('getCategoryContents', { categoryId })
+}
+
+/** One extra book library the user added beside the main one. `problem` is empty when it can be read. */
+export interface AdditionalLibrary {
+  slot: number
+  label: string
+  path: string
+  problem: string
+  /** The library file names an update address and key (so it can be checked and updated). */
+  hasUpdateSource: boolean
+  /** The user turned automatic updates on for this library. */
+  autoUpdate: boolean
+}
+
+/** The extra libraries, each with why it can't be read when it can't. */
+export async function listAdditionalLibraries(): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('listAdditionalLibraries')).rows
+}
+
+/** Adds a library file; rejects with the reason when it is not a book database. Returns the new list. */
+export async function addAdditionalLibrary(path: string, label: string): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('addAdditionalLibrary', { path, label })).rows
+}
+
+/** What "check for update" found for an extra library (nothing is downloaded or changed). */
+export interface AdditionalLibraryUpdate {
+  slot: number
+  /** False when the library file names no update source. */
+  hasUpdateSource: boolean
+  installedVersion: number
+  latestVersion: number
+  updateAvailable: boolean
+  releaseNotes: string
+  fullDownloadBytes: number
+  /** Bytes of the patch from the installed version; 0 when there is none. */
+  patchDownloadBytes: number
+  /** Empty when the check worked; else why not (network, signature, the key changed). */
+  error: string
+}
+
+/** Asks the library's own signed update manifest whether a newer version exists. */
+export function checkAdditionalLibraryUpdate(slot: number): Promise<AdditionalLibraryUpdate> {
+  return seforimOp<AdditionalLibraryUpdate>('checkAdditionalLibraryUpdate', { slot })
+}
+
+/** Where an extra library's update stands. */
+export interface AdditionalLibraryUpdateStatus {
+  slot: number
+  /** 'idle' | 'downloading' | 'unpacking' | 'verifying' | 'replacing' | 'done' */
+  phase: string
+  done: number
+  total: number
+  /** The version now installed once the phase is 'done'. */
+  version: number
+  /** Empty unless the update stopped; the full reason. */
+  error: string
+}
+
+/** Starts installing the newer version in the background (the service downloads, verifies, replaces). */
+export function startAdditionalLibraryUpdate(slot: number): Promise<AdditionalLibraryUpdateStatus> {
+  return seforimOp<AdditionalLibraryUpdateStatus>('startAdditionalLibraryUpdate', { slot })
+}
+
+/** Progress of the update the service is running for this library. */
+export function additionalLibraryUpdateStatus(slot: number): Promise<AdditionalLibraryUpdateStatus> {
+  return seforimOp<AdditionalLibraryUpdateStatus>('additionalLibraryUpdateStatus', { slot })
+}
+
+/** Turns automatic updates on or off for one library (only possible when it has an update address). Returns the new list. */
+export async function setAdditionalLibraryAutoUpdate(slot: number, enabled: boolean): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('setAdditionalLibraryAutoUpdate', { slot, enabled })).rows
+}
+
+/** Removes the library in this slot (its slot is never reused). Returns the new list. */
+export async function removeAdditionalLibrary(slot: number): Promise<AdditionalLibrary[]> {
+  return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows
 }
 
 /** A category's ancestors and itself, root first. */

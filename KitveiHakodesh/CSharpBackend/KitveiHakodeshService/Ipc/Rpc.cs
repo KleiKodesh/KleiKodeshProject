@@ -455,25 +455,12 @@ public sealed class HbCheckLocalResult
     public List<string> ExistingIds { get; set; } = new();
 }
 
-/// <summary>Args for <c>deleteHbLocalFile</c>.</summary>
+/// <summary>Plain ok / not-found / error reply of the HebrewBooks calls (cancel, clear folder, ...).</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class HbDeleteLocalArgs
-{
-    public string? BookId { get; set; }
-    public string? LocalFolder { get; set; }
-    /// <summary>Move to the Recycle Bin instead of deleting permanently. Dev only: the installed
-    /// service runs as LocalSystem, so the hosted page recycles through its user-side host.</summary>
-    public bool ToRecycleBin { get; set; }
-}
-
-/// <summary>Result of <c>deleteHbLocalFile</c>.</summary>
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class HbDeleteLocalResult
+public sealed class HbOkResult
 {
     public bool Ok { get; set; }
     public bool NotFound { get; set; }
-    /// <summary>The file's drive has no Recycle Bin; nothing was deleted.</summary>
-    public bool NoRecycleBin { get; set; }
     public string? Error { get; set; }
 }
 
@@ -534,8 +521,30 @@ public sealed class UserSpaceFolderTextSearchStartArgs
     public List<string>? Folders { get; set; }
     public List<string>? Skipped { get; set; }
     public bool MatchCase { get; set; }
+    /// <summary>The "word distance" option: how many words may lie between the first and last word of a multi-word query.
+    /// Null = no limit.</summary>
+    public int? MaxWordDistance { get; set; }
+    /// <summary>The "ordered" option: a multi-word query's words must appear in the typed order.</summary>
+    public bool RequireOrdered { get; set; }
     /// <summary>Scopes this query already searched (a widened filter): their files are left out.</summary>
     public List<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchScope>? Searched { get; set; }
+    /// <summary>Continue an earlier search of the same listing: its first this many files are not read again.</summary>
+    public int SkipFiles { get; set; }
+    /// <summary>Search just these files (the ones a change scan found), not the folders.</summary>
+    public List<string>? OnlyFiles { get; set; }
+    /// <summary>The listing's file the earlier run's prefix ended on; when it is not at that place now, nothing is skipped.</summary>
+    public string? SkipAfterPath { get; set; }
+}
+
+/// <summary>Args for <c>userSpaceFolderChangeMarker</c> / <c>userSpaceFolderChangeScan</c>: the scope, and for a scan the marker
+/// taken when the stored results were read and the files those results have hits in.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderChangeArgs
+{
+    public List<string>? Folders { get; set; }
+    public List<string>? Skipped { get; set; }
+    public global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeMarker? Marker { get; set; }
+    public List<string>? KnownPaths { get; set; }
 }
 
 /// <summary>Args for <c>userSpaceFolderTextSearchPoll</c> / <c>userSpaceFolderTextSearchCancel</c>.</summary>

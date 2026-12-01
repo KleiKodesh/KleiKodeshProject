@@ -1,78 +1,159 @@
 <script setup lang="ts">
-import { ref, shallowRef, triggerRef, watch } from 'vue'
-import { WindowedScroller } from 'vue-windowed-scroller'
+import { computed, onBeforeUnmount, onScopeDispose, ref, shallowRef } from 'vue'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { registerPositionCapture } from '@/webview-host/persistenceFlush'
+import SearchResultsScroller from '@/features/full-text-search/SearchResultsScroller.vue'
+import { buildSelectedResultsHtml, resultReference } from '@/features/full-text-search/fullTextSearchResultsCopy'
+import { censorDivineNames } from '@/utils/censorDivineNames'
+import { teamimFontStyle } from '@/utils/teamimFont'
+import SearchResultRow from '@/features/full-text-search/SearchResultRow.vue'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
-import type { FolderTextSearchFile, FolderTextSearchHit } from '@/webview-host/bridge'
+import type { FolderSearchResults } from './folderSearchResults'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
  * list (only the rows on screen exist) with ONE ROW PER HIT - every hit paragraph and note of every file,
  * each with its file as the header and the text around the hit as a justified snippet.
+ *
+ * The rows are not objects: the hits are packed chunks (folderSearchResults.ts) and a row's text is decoded from its chunk
+ * when the scroller asks for the window (`ensureRows`), together with the chunks the reader is scrolling toward.
  */
 const props = defineProps<{
-  files: FolderTextSearchFile[]
-  /** Bumped when `files` grows in place. */
+  results: FolderSearchResults
+  /** Bumped when `results` grows in place. */
   version: number
-  /** A new search (a new array). */
+  /** Bumped when the rows are REBUILT (a new search, a restore, a filter change): the highlight and the scroller start over. */
   generation: number
   query: string
+  zoom?: number
+  isSearching?: boolean
+  /** The row to open the scroller at (a restored tab's saved place). */
+  initialIndex?: number
+  initialOffsetPx?: number
 }>()
-const emit = defineEmits<{ open: [path: string, blockIndex: number] }>()
+const emit = defineEmits<{
+  open: [path: string, blockIndex: number, isNote: boolean]
+  saveScroll: [pos: { scrollIndex: number; scrollOffset: number }]
+}>()
 
-type Row = { path: string; hit: FolderTextSearchHit }
+/** Chunks decoded ahead of the window, in the direction the reader scrolls (the next window then mounts at once). */
+const CHUNKS_AHEAD = 2
 
-/**
- * The files' hits as rows, in found order, kept in place: a version bump appends only the NEW files' rows
- * (`filesRead` says how far `files` was read), so a poll costs its new hits, never all of them. A new search
- * (generation) or a new `files` array (the page's scope changed) starts over, once.
- */
-const rows = shallowRef<Row[]>([])
-const rowCount = ref(0)
-let filesRead = 0
-let readArray: FolderTextSearchFile[] | null = null
-let readGeneration = -1
+const settingsStore = useSettingsStore()
+const shell = ref<InstanceType<typeof SearchResultsScroller> | null>(null)
+
+const rowCount = computed(() => { void props.version; return props.results.rowCount })
+
+/** Where the scroller is created: the saved row once, then the top. */
+const TOP = { index: 0, offsetPx: 0 }
+const scrollerStart = shallowRef(props.initialIndex == null ? TOP : { index: props.initialIndex, offsetPx: props.initialOffsetPx ?? 0 })
+function onScrollerOpened() {
+  scrollerStart.value = TOP
+}
 
 // Torat Emet files and folders show their Hebrew names (Core LocalPathDisplay), as everywhere else; display only.
 const pathDisplay = useLocalPathDisplayStore()
 const askedPaths = new Set<string>()
-
-function readRows() {
-  if (props.generation !== readGeneration) askedPaths.clear()
-  if (props.files !== readArray || props.generation !== readGeneration) {
-    readArray = props.files
-    readGeneration = props.generation
-    filesRead = 0
-    rows.value = []
-  }
-  const out = rows.value
+function askNames(first: number, last: number) {
   const names: { path: string; isFolder: boolean }[] = []
-  for (; filesRead < props.files.length; filesRead++) {
-    const file = props.files[filesRead]!
-    for (const hit of file.hits) out.push({ path: file.path, hit })
-    if (!askedPaths.has(file.path)) {
-      askedPaths.add(file.path)
-      names.push({ path: file.path, isFolder: false })
-      const folder = folderOf(file.path)
-      if (!askedPaths.has(folder)) {
-        askedPaths.add(folder)
-        names.push({ path: folder, isFolder: true })
-      }
+  for (let row = first; row <= last; row++) {
+    const path = props.results.pathOf(row)
+    if (askedPaths.has(path)) continue
+    askedPaths.add(path)
+    names.push({ path, isFolder: false })
+    const folder = folderOf(path)
+    if (!askedPaths.has(folder)) {
+      askedPaths.add(folder)
+      names.push({ path: folder, isFolder: true })
     }
   }
   if (names.length) void pathDisplay.request(names)
-  rowCount.value = out.length
-  triggerRef(rows)
 }
-watch(() => [props.generation, props.version, props.files], readRows, { immediate: true })
+
+let lastStart = 0
+/**
+ * The scroller asks for rows before it shows them (the library list's model): the chunks they touch are decoded now, so the
+ * rows mount with their text, and the chunks ahead in the scroll direction are decoded with them.
+ */
+async function ensureRows(start: number, end: number): Promise<void> {
+  const last = Math.min(end, rowCount.value) - 1
+  if (last < start) return
+  props.results.prepare(start, last + 1, CHUNKS_AHEAD, start >= lastStart ? 1 : -1)
+  lastStart = start
+  askNames(start, last)
+}
+
+function openRow(index: number) {
+  if (index >= rowCount.value) return
+  shell.value?.setActive(index)
+  emit('open', props.results.pathOf(index), props.results.blockOf(index), props.results.isNote(index))
+}
+/** The scrollbar tooltip's label for a row. */
+function labelAt(index: number): { bookTitle: string; path: string } {
+  if (index >= rowCount.value) return { bookTitle: '', path: '' }
+  const path = props.results.pathOf(index)
+  return { bookTitle: `${(index + 1).toLocaleString()}. ${fileName(path)}`, path: folderText(path) }
+}
+/** A selection over several rows copies each hit with its file reference, like the library list. */
+function buildCopyHtml(range: { firstRowIndex: number; lastRowIndex: number } | null): string | null {
+  if (!range) return null
+  const last = Math.min(range.lastRowIndex, rowCount.value - 1)
+  if (last < 0) return null
+  props.results.prepare(range.firstRowIndex, last + 1)
+  return buildSelectedResultsHtml(
+    Array.from({ length: last + 1 }, (_, row) => row),
+    range,
+    (row) => hitHtml(row),
+    (row) => resultReference(fileName(props.results.pathOf(row)), folderText(props.results.pathOf(row))),
+    settingsStore.copyCleanFlags,
+  )
+}
+
+// ── Scroll position ───────────────────────────────────────────────────────────
+// Saved with the tab (as the library list does), so a tab switched back to, a reload or a restart opens where the reader was.
+function captureScrollPos() {
+  const first = shell.value?.scroller?.readFirstVisible(0)
+  if (!first) return null
+  return { scrollIndex: first.index, scrollOffset: Math.max(0, first.offsetWithinRow) }
+}
+function savePos() {
+  const pos = captureScrollPos()
+  if (pos) emit('saveScroll', pos)
+}
+// Browser hide/unload and the host's close all run through the shared flush.
+onScopeDispose(registerPositionCapture(() => savePos()))
+onBeforeUnmount(() => savePos())
+
+defineExpose({
+  onNavigationKeydown: (event: KeyboardEvent) => shell.value?.onKeydown(event) ?? false,
+  clearHighlight: () => shell.value?.clearHighlight(),
+  captureScrollPos,
+})
 
 function fileName(path: string): string {
   return pathDisplay.titleOf(path, false) || rawFileName(path)
 }
 function folderText(path: string): string {
   const folder = folderOf(path)
-  return pathDisplay.pathOf(folder, true) || folder
+  // the same small chevron the row puts between title and path; the full raw path stays in the row's tooltip
+  return (pathDisplay.pathOf(folder, true) || folder).replace(/\s*[\\/]+\s*/g, ' › ')
+}
+/** The hover tooltip: the full path, broken into lines of at most TOOLTIP_LINE_CHARS at its folder separators (the native tooltip has no width limit of its own). */
+const TOOLTIP_LINE_CHARS = 60
+function tooltipOf(path: string): string {
+  const lines: string[] = []
+  let line = ''
+  for (const part of path.split(/(?<=[\\/])/)) {
+    if (line && line.length + part.length > TOOLTIP_LINE_CHARS) {
+      lines.push(line)
+      line = ''
+    }
+    line += part
+  }
+  if (line) lines.push(line)
+  return lines.join('\n')
 }
 function rawFileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
@@ -83,35 +164,63 @@ function folderOf(path: string): string {
 function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
-function hitHtml(hit: FolderTextSearchHit): string {
-  return highlightFastDocViewSearchMatches(escapeHtml(hit.text), props.query)
+function hitHtml(row: number): string {
+  return censorDivineNames(markedHtml(row), settingsStore.censorOptions)
+}
+/** The hit's text with its matched words marked: a query language names them (marks); a plain word is marked by its own text. */
+function markedHtml(row: number): string {
+  const text = props.results.textOf(row)
+  const marks = props.results.marksOf(row)
+  if (!marks.length) return highlightFastDocViewSearchMatches(escapeHtml(text), props.query)
+  let html = ''
+  let at = 0
+  for (let i = 0; i + 1 < marks.length; i += 2) {
+    const start = marks[i]!
+    const end = start + marks[i + 1]!
+    if (start < at || end > text.length) continue
+    html += escapeHtml(text.slice(at, start)) + '<mark class="search-match">' + escapeHtml(text.slice(start, end)) + '</mark>'
+    at = end
+  }
+  return html + escapeHtml(text.slice(at))
 }
 </script>
 
 <template>
   <div dir="rtl" class="results-wrap">
-    <WindowedScroller
+    <SearchResultsScroller
+      ref="shell"
       :key="generation"
-      class="scroller"
       :count="rowCount"
-      :end-padding-em="1"
-      :row-source-version="version"
-      tabindex="0"
+      :row-source-version="generation"
+      :generation="generation"
+      :is-searching="isSearching"
+      :ensure-rows="ensureRows"
+      :initial-index="scrollerStart.index"
+      :initial-offset-px="scrollerStart.offsetPx"
+      :zoom="zoom"
+      :label-at="labelAt"
+      :build-copy-html="buildCopyHtml"
+      @activate="openRow"
+      @opened="onScrollerOpened"
     >
-      <template #row="{ index }">
-        <div v-if="rows[index]" class="result-item" @click="emit('open', rows[index]!.path, rows[index]!.hit.blockIndex)">
-          <div class="result-header" :title="rows[index]!.path">
-            <span class="file-title">{{ fileName(rows[index]!.path) }}</span>
-            <span class="sep">›</span>
-            <span class="folder-text">{{ folderText(rows[index]!.path) }}</span>
-          </div>
-          <span v-if="rows[index]!.hit.isNote" class="note-label">{{
-            $t(rows[index]!.hit.isEndnote ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: rows[index]!.hit.noteLabel })
+      <template #row="{ index, focused }">
+        <SearchResultRow
+          v-if="index < rowCount"
+          :title="fileName(results.pathOf(index))"
+          :path="folderText(results.pathOf(index))"
+          :tooltip="tooltipOf(results.pathOf(index))"
+          path-is-file-path
+          path-as-subtitle
+          :focused="focused"
+          @open="openRow(index)"
+        >
+          <span v-if="results.isNote(index)" class="note-label">{{
+            $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
-          <FullTextSearchSnippet :html="hitHtml(rows[index]!.hit)" />
-        </div>
+          <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
+        </SearchResultRow>
       </template>
-    </WindowedScroller>
+    </SearchResultsScroller>
   </div>
 </template>
 
@@ -119,73 +228,8 @@ function hitHtml(hit: FolderTextSearchHit): string {
 .results-wrap {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-  position: relative;
   display: flex;
   flex-direction: column;
-}
-.results-wrap > :deep(.windowed-scroller) {
-  flex: 1;
-  min-height: 0;
-}
-.scroller {
-  overflow-x: hidden;
-  outline: none;
-}
-/* The library search's row (FullTextSearchResultsList): the book view's text measure, centred. */
-.result-item {
-  padding: 8px var(--page-gutter, 14px);
-  max-width: var(--lines-content-max-width, none);
-  margin-inline: auto;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.result-item:hover {
-  background: var(--hover-bg);
-}
-@container app-shell (min-width: 600px) {
-  .result-item {
-    padding-inline: var(--page-gutter, 24px);
-  }
-}
-.result-header {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 4px;
-  font-family: var(--header-font);
-  font-weight: 500;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--accent-color);
-  cursor: pointer;
-  transition: color 120ms;
-}
-.result-header:hover {
-  color: color-mix(in srgb, var(--accent-color) 60%, white);
-}
-.file-title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 1;
-  min-width: 0;
-}
-.sep {
-  color: var(--text-secondary);
-  font-size: 0.85em;
-  flex-shrink: 0;
-}
-.folder-text {
-  font-size: 0.85em;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex-shrink: 2;
-  min-width: 0;
-  direction: ltr;
-  unicode-bidi: plaintext;
 }
 .note-label {
   display: block;

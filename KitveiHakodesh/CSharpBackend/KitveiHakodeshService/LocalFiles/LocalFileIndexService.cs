@@ -30,6 +30,9 @@ public sealed class LocalFileIndexService : IDisposable
 
     public List<string> GetExcludedFolders() => _coordinator.GetExcludedFolders();
 
+    /// <summary>The user's list plus the HebrewBooks folder: what search really leaves out.</summary>
+    public List<string> GetSearchExcludedFolders() => _coordinator.GetSearchExcludedFolders();
+
     public void SetExcludedFolders(IEnumerable<string> folders) => _coordinator.SetExcludedFolders(folders);
 
     public LocalFileIndexStatusResult GetIndexStatus() => _coordinator.GetIndexStatus();

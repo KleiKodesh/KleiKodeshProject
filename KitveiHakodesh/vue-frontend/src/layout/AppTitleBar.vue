@@ -23,7 +23,7 @@ import AppTitleBarHistoryButton from './AppTitleBarHistoryButton.vue'
 import WorkspaceSubmenu from './WorkspaceSubmenu.vue'
 const WidgetsDropdown = defineAsyncComponent(() => import('@/features/widgets/WidgetsDropdown.vue'))
 import { IconWrench20Regular } from '@iconify-prerendered/vue-fluent'
-import AppTitleBarBreadcrumbChevronDropdown from './AppTitleBarBreadcrumbChevronDropdown.vue'
+import BreadcrumbChevronDropdown from '@/components/BreadcrumbChevronDropdown.vue'
 import { useAppTitleBarTocBreadcrumb } from './useAppTitleBarTocBreadcrumb'
 import { useAppTitleBarShortcuts } from './useAppTitleBarShortcuts'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -360,7 +360,7 @@ ${updateItem.text}` : t('layout.menu')"
       <template v-else>
         <span class="bar-title-name">{{ activeTabTitle }}</span>
         <template v-for="segment in tocBreadcrumbPlainLabels" :key="segment">
-          <AppTitleBarBreadcrumbChevronDropdown :siblings="[]" :active-sibling-id="null" />
+          <BreadcrumbChevronDropdown :items="[]" :active-id="null" title-closed="" />
           <span class="bar-toc-segment"><bdi>{{ segment }}</bdi></span>
         </template>
       </template>

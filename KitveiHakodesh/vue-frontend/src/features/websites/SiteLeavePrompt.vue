@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { watch } from 'vue'
 import { t } from '@/i18n'
 import { answerLeavePrompt, leavePrompt } from './siteFrames'
 
@@ -8,18 +8,16 @@ import { answerLeavePrompt, leavePrompt } from './siteFrames'
  * background or free its memory. Never blocks anything; ignored, it fades and the site stays.
  */
 const AUTO_DISMISS_MS = 10000
-const remember = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 
 watch(leavePrompt, (prompt) => {
   if (timer) clearTimeout(timer)
   timer = null
-  remember.value = false
-  if (prompt) timer = setTimeout(() => answerLeavePrompt('keep', false), AUTO_DISMISS_MS)
+  if (prompt) timer = setTimeout(() => answerLeavePrompt('keep'), AUTO_DISMISS_MS)
 })
 
 function answer(choice: 'keep' | 'unload') {
-  answerLeavePrompt(choice, remember.value)
+  answerLeavePrompt(choice)
 }
 </script>
 
@@ -32,10 +30,6 @@ function answer(choice: 'keep' | 'unload') {
     <div class="site-leave-prompt__actions">
       <button type="button" class="site-leave-prompt__keep" @click="answer('keep')">{{ t('websites.keepOpen') }}</button>
       <button type="button" class="site-leave-prompt__unload" @click="answer('unload')">{{ t('websites.unloadNow') }}</button>
-      <label class="site-leave-prompt__remember">
-        <input v-model="remember" type="checkbox">
-        {{ t('websites.rememberForSite') }}
-      </label>
     </div>
   </div>
 </template>
@@ -79,11 +73,5 @@ function answer(choice: 'keep' | 'unload') {
   background: var(--bg-secondary, transparent);
   color: inherit;
   cursor: pointer;
-}
-.site-leave-prompt__remember {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
 }
 </style>

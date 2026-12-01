@@ -21,23 +21,23 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public static List<TocEntryRow> Merge(List<TocEntryRow> main, List<TocEntryRow> seifim, int structureId)
         {
-            var mainLeafByLine = new Dictionary<int, TocEntryRow>();
+            var mainLeafByLine = new Dictionary<long, TocEntryRow>();
             foreach (var m in main)
-                if (m.HasChildren == 0 && m.LineId is int lineId) mainLeafByLine[lineId] = m;
+                if (m.HasChildren == 0 && m.LineId is long lineId) mainLeafByLine[lineId] = m;
 
-            var seifimByParent = new Dictionary<int, List<TocEntryRow>>();
+            var seifimByParent = new Dictionary<long, List<TocEntryRow>>();
             foreach (var s in seifim)
-                if (s.ParentId is int parentId)
+                if (s.ParentId is long parentId)
                 {
                     if (!seifimByParent.TryGetValue(parentId, out var kids)) seifimByParent[parentId] = kids = new List<TocEntryRow>();
                     kids.Add(s);
                 }
 
-            var childrenByMainId = new Dictionary<int, List<TocEntryRow>>();
+            var childrenByMainId = new Dictionary<long, List<TocEntryRow>>();
             foreach (var siman in seifim)
             {
                 if (!seifimByParent.TryGetValue(siman.Id, out var kids)) continue;
-                if (siman.LineId is not int lineId || !mainLeafByLine.TryGetValue(lineId, out var twin) || twin.Text != siman.Text)
+                if (siman.LineId is not long lineId || !mainLeafByLine.TryGetValue(lineId, out var twin) || twin.Text != siman.Text)
                     return main;
                 childrenByMainId[twin.Id] = kids;
             }

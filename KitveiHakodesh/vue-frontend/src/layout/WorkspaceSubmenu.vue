@@ -29,7 +29,7 @@ const hostWindow = useHostWindow()
  * when the menu says it used it.
  *
  * Teleported to the body and `position: fixed`, like every other floating panel here
- * (AppTitleBarBreadcrumbChevronDropdown): the title bar clips its own overflow, and a panel
+ * (BreadcrumbChevronDropdown): the title bar clips its own overflow, and a panel
  * positioned inside it would be cut off at the bar's own height. Fixed to the viewport is
  * also what lets it be clamped to the viewport.
  *
@@ -301,7 +301,7 @@ onBeforeUnmount(() => observer?.disconnect())
    do). `left`/`top` are set inline by `place()`. */
 .ws-submenu {
   position: fixed;
-  /* 9999, matching AppTitleBarBreadcrumbChevronDropdown - the closest peer, a teleported
+  /* 9999, matching BreadcrumbChevronDropdown - the closest peer, a teleported
      dropdown off this same title bar. A number picked against the hamburger menu's 200
      would be wrong: teleporting to the body takes the panel out of that menu's stacking
      context and puts it up against the app's body-level layers, which run to 10001. */

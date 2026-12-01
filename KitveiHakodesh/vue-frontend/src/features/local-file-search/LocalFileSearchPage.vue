@@ -2,8 +2,8 @@
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 import { t } from '@/i18n'
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconSearch20Regular,
   IconArrowSort20Regular,
@@ -22,6 +22,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { openLocalFile } from '@/webview-host/bridge'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
 import { useTabStore } from '@/stores/tabStore'
 import { wantsNewTab } from '@/composables/useOpenInNewTab'
 
@@ -29,7 +30,6 @@ const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
 
 // Capture this tab's id at mount time (singleton — stable for component lifetime)
-const fileSearchTabId = paneNavigation.activeTabId
 
 const searchQuery = ref('')
 const settingsStore = useSettingsStore()
@@ -92,22 +92,7 @@ const PLACEHOLDERS = [
   t('localFileSearch.placeholderSearch'),
   t('localFileSearch.placeholderAddins'),
 ]
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0, charIdx = 0, pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-
-watch(searchQuery, (v) => (v ? pauseTyping() : resumeTyping()))
+const { placeholder, pause: pauseTyping } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
 
 // ── Query persistence across navigation ───────────────────────────────────────
 
@@ -121,20 +106,8 @@ onMounted(() => {
   nextTick(() => searchInputElement.value?.focus())
 })
 
-// The page unmounts on every switch away. Two cases:
-//  • Tab SWITCH — the tab is still a file-search tab, so persist the query and
-//    restore it when the user switches back.
-//  • In-place NAVIGATION (opened a file in this tab) — the tab's route has
-//    already changed to a viewer, so the query is stale and must be cleared, not
-//    saved. Opening in a NEW tab (Ctrl+click) leaves this tab a file-search tab
-//    with its query intact, which is the whole point of that path.
-onBeforeUnmount(() => {
-  const tab = tabStore.tabs.find((t) => t.id === fileSearchTabId)
-  const stillFileSearch = tab?.route === '/file-search'
-  tabStore.updateTab(fileSearchTabId, {
-    fileSearchQuery: stillFileSearch ? searchQuery.value || undefined : undefined,
-  })
-})
+// Saved on the tab on unmount, cleared when a file opened in place (useTabSearchQuery).
+useTabSearchQuery({ route: '/file-search', field: 'fileSearchQuery', query: () => searchQuery.value })
 
 // Combobox model: focus stays in the input; arrows/paging move the results
 // highlight, Enter opens the highlighted file.

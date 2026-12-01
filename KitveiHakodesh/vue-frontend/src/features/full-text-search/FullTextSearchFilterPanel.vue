@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, markRaw, onMounted, nextTick, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconDismiss12Regular,
   IconChevronDoubleDown20Regular,
@@ -229,26 +229,7 @@ function onSelectAllClick() {
 // ── Animated placeholder ──────────────────────────────────────────────────────
 
 const PLACEHOLDERS = ['רש"י @ רמב"ם', 'בבלי ברכות', 'תוספתא @ תנ"ך תורה']
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0, charIdx = 0, pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-
-// Pause when user is typing or tokens are committed
-watch([inputText, () => props.atFilters.length], ([text, count]) => {
-  if (text || count) pauseTyping()
-  else resumeTyping()
-})
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => inputText.value || props.atFilters.length)
 
 // The catalog's box comes from its rules; user space passes its own.
 const selectAll = computed(() => props.selectAllState ?? props.catalog?.selectAllState() ?? { checked: false, indet: false })
@@ -470,7 +451,9 @@ function onInputKeydown(e: KeyboardEvent) {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  width: 300px;
+  /* Fixed: the tree is windowed (only visible rows exist), so a content-sized width would jump
+     while scrolling. The layout's on-screen clamp uses the same 260. */
+  width: 260px;
   max-width: calc(100% - 16px);
   height: calc(var(--options-panel-height, 60vh) - 8px);
   min-height: 0;

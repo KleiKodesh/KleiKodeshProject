@@ -116,6 +116,12 @@ public sealed class FastDocViewSearchArgs
     public bool MatchCase { get; set; }
     public int FromBlock { get; set; }
     public int MaxBlocks { get; set; }
+    /// <summary>Read the query in the library search's language (wildcards, fuzzy words, several words...) instead of as a
+    /// substring - a folder search's hit opened with its query. A single plain word stays a substring either way.</summary>
+    public bool Language { get; set; }
+    /// <summary>The language's word distance (null = no limit) and word order.</summary>
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
 }
 
 /// <summary>The notes search's args: the same as <see cref="FastDocViewSearchArgs"/>, over notes (body order).</summary>
@@ -127,6 +133,10 @@ public sealed class FastDocViewSearchNotesArgs
     public bool MatchCase { get; set; }
     public int FromNote { get; set; }
     public int MaxNotes { get; set; }
+    /// <summary>As on <see cref="FastDocViewSearchArgs"/>: read the query in the library search's language.</summary>
+    public bool Language { get; set; }
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
 }
 
 /// <summary>One bounded search step: the hit blocks of the scanned range (ascending) with, parallel to them, how
@@ -142,6 +152,10 @@ public sealed class FastDocViewSearchResult
     /// <summary>Scanned blocks whose text used what only the final index knows: the page searches them again once the
     /// index is complete and replaces their hits (empty on a complete index).</summary>
     public int[] ProvisionalBlocks { get; set; } = [];
+    /// <summary>The words a query language matched in this step's hit blocks (the page marks them); empty for a substring search.</summary>
+    public string[] Words { get; set; } = [];
+    /// <summary>True when the step was matched by a query language (so the page marks <see cref="Words"/>, never the typed text); false for a substring search.</summary>
+    public bool Language { get; set; }
 }
 
 /// <summary>The block holding a bookmark (an internal link's target), or null when there is none.</summary>
@@ -157,6 +171,8 @@ public sealed class ToratEmetLinkTargetArgs
 {
     public string FromPath { get; set; } = "";
     public string BookName { get; set; } = "";
+    /// <summary>The book's UniqueId instead of its name (0 = look up by name).</summary>
+    public int UniqueId { get; set; }
 }
 
 /// <summary>The file of the linked book, or null when the library has no book of that name.</summary>

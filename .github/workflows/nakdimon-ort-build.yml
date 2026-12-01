@@ -1,0 +1,77 @@
+# Builds the minimal ONNX Runtime the Nakdan pane uses for offline nikud
+# (KleiKodeshVsto/nakdan/NakdanTaskPane/Nakdimon/win-x64|win-x86/onnxruntime.dll; see README.md there).
+# Run by hand only when the Nakdimon model or the runtime version changes, then commit the DLLs.
+# The source is our fork: microsoft/onnxruntime left GitHub (404, 2026-12-01).
+# NetFree blocks artifact downloads here, so the DLLs are also committed to the branch
+# nakdimon-ort-build, from where `git fetch` brings them.
+name: nakdimon-ort-build
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit in KleiKodesh/onnxruntime (default: v1.28.0, the official 1.28.0 source)'
+        default: da9b5e364c465de65c49d91e696cd6485270757f
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ONNX Runtime source
+        shell: bash
+        run: |
+          git init ort && cd ort
+          git remote add origin https://github.com/KleiKodesh/onnxruntime
+          git fetch --depth 1 origin ${{ inputs.commit }}
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+      - name: Build tools
+        run: pip install flatbuffers numpy
+      # Minimal build: ORT-format models only, only Nakdimon's operators. Exceptions stay ON:
+      # inside Word an error must throw to C#, never end the process.
+      - name: Build (${{ matrix.arch }})
+        shell: pwsh
+        working-directory: ort
+        run: |
+          $ops = Resolve-Path ../KleiKodeshVsto/nakdan/NakdanTaskPane/Nakdimon/nakdimon.ops.config
+          $a = @('--config','MinSizeRel','--build_shared_lib','--parallel','--skip_tests','--disable_ml_ops',
+                 '--include_ops_by_config',$ops,'--minimal_build','--cmake_generator','Visual Studio 18 2026',
+                 '--compile_no_warning_as_error','--cmake_extra_defines','onnxruntime_BUILD_UNIT_TESTS=OFF')
+          if ('${{ matrix.arch }}' -eq 'x86') { $a += '--x86' }
+          ./build.bat @a
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Size and hash
+        shell: pwsh
+        run: |
+          $d = Get-ChildItem ort/build -Recurse -Filter onnxruntime.dll | Where-Object FullName -like '*MinSizeRel*' | Select-Object -First 1
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $d.FullName out/onnxruntime-win-${{ matrix.arch }}.dll
+          Get-ChildItem out | ForEach-Object { '{0,12:N0}  {1}  {2}' -f $_.Length, $_.Name, (Get-FileHash $_.FullName).Hash }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onnxruntime-win-${{ matrix.arch }}
+          path: out/*.dll
+
+  commit:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dlls, merge-multiple: true }
+      - name: Commit the DLLs to branch nakdimon-ort-build
+        run: |
+          git init -q repo && cd repo
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout -q --orphan nakdimon-ort-build
+          cp ../dlls/*.dll .
+          git add . && git commit -qm "Minimal ONNX Runtime for Nakdimon, run ${{ github.run_id }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" nakdimon-ort-build
+          sha256sum *.dll

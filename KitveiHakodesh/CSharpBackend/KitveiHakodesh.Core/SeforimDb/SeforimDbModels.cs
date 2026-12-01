@@ -159,7 +159,9 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class LineRow
     {
-        public int Id { get; set; }
+        /// <summary>The line's id. long: a line of an additional library is lifted into a band above 2^40
+        /// (SeforimDbLibraryId.ToGlobalLarge); the primary library's ids are unchanged.</summary>
+        public long Id { get; set; }
         public int LineIndex { get; set; }
         public string Content { get; set; } = "";
     }
@@ -168,10 +170,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class TocEntryRow
     {
-        public int Id { get; set; }
-        public int? ParentId { get; set; }
+        /// <summary>long, like LineRow.Id: an additional library's ids sit in a band above 2^40.</summary>
+        public long Id { get; set; }
+        public long? ParentId { get; set; }
         public int Level { get; set; }
-        public int? LineId { get; set; }
+        public long? LineId { get; set; }
         public int HasChildren { get; set; }
         public string Text { get; set; } = "";
         public int? LineIndex { get; set; }
@@ -389,11 +392,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// <summary>Which TOC entry a requested line sits under. The path TEXT is not here: lines of one
     /// section share an entry, so the text rides once per entry in <see cref="TocEntryPathRow"/>.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class LineTocEntryRow { public int LineId { get; set; } public int BookId { get; set; } public int TocEntryId { get; set; } }
+    public sealed class LineTocEntryRow { public long LineId { get; set; } public int BookId { get; set; } public long TocEntryId { get; set; } }
 
     /// <summary>Full TOC path (root to leaf, space-joined, book-title root stripped) of one entry.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class TocEntryPathRow { public int TocEntryId { get; set; } public string Path { get; set; } = ""; }
+    public sealed class TocEntryPathRow { public long TocEntryId { get; set; } public string Path { get; set; } = ""; }
 
     [MessagePackObject(keyAsPropertyName: true)]
     public sealed class TocPathsForLinesResult
@@ -471,6 +474,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<string> CategoryPath { get; set; } = new();
         /// <summary>The book's authors, ', '-joined; "" when it has none.</summary>
         public string Authors { get; set; } = "";
+        /// <summary>The name of the extra library the book comes from; "" for the main library.</summary>
+        public string Library { get; set; } = "";
     }
 
     /// <summary>Where and when a book was printed (book_pub_place / book_pub_date), each as listed.</summary>

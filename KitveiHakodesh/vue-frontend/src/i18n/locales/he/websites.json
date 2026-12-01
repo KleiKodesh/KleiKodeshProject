@@ -10,17 +10,6 @@
   "leaveTypedWarning": "הקלדת באתר הזה - טקסט שלא נשמר יאבד אם האתר ייסגר.",
   "keepOpen": "השאר פתוח",
   "unloadNow": "שחרר זיכרון",
-  "rememberForSite": "זכור לאתר הזה",
   "unloadedForMemory": "{site} נסגר ברקע כדי לפנות זיכרון. הוא ייטען מחדש כשתפתח אותו.",
-  "settingsTitle": "אתרים",
-  "leaveActionLabel": "כשיוצאים מאתר כבד",
-  "leaveAsk": "לשאול",
-  "leaveKeep": "תמיד להשאיר פתוח",
-  "leaveUnload": "תמיד לשחרר זיכרון",
-  "heavyLabel": "אתר נחשב כבד מ-(MB)",
-  "rememberedLabel": "בחירות שנזכרו",
-  "rememberedNone": "אין",
-  "rememberedKeep": "להשאיר פתוח",
-  "rememberedUnload": "לשחרר זיכרון",
-  "forget": "שכח"
+  "settingsTitle": "אתרים"
 }

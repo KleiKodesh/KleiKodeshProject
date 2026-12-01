@@ -29,11 +29,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Single book by id — totalLines for virtual-scroll init + has* flags for the toolbar,
         /// and whether it is a commentary (clean text's heading rule). Older libraries lack
         /// <c>dependenceType</c>.</summary>
-        internal static string GetBookById(bool hasDependenceType) => $@"
-            SELECT totalLines, hasTeamim,
-                   hasTargumConnection, hasReferenceConnection, hasSourceConnection,
-                   hasCommentaryConnection, hasOtherConnection,
-                   {(hasDependenceType ? "dependenceType = 'commentary'" : "0")} AS isCommentary,
+        /// <summary>The column when the library has it, else a constant 0 (capability gating).</summary>
+        private static string BookColumnOrZero(SeforimDbSchema schema, string column) =>
+            schema.BookHas(column) ? column : "0";
+
+        internal static string GetBookById(SeforimDbSchema schema) => $@"
+            SELECT {BookColumnOrZero(schema, "totalLines")}, {BookColumnOrZero(schema, "hasTeamim")},
+                   {BookColumnOrZero(schema, "hasTargumConnection")}, {BookColumnOrZero(schema, "hasReferenceConnection")}, {BookColumnOrZero(schema, "hasSourceConnection")},
+                   {BookColumnOrZero(schema, "hasCommentaryConnection")}, {BookColumnOrZero(schema, "hasOtherConnection")},
+                   {(schema.BookHasDependenceType ? "dependenceType = 'commentary'" : "0")} AS isCommentary,
                    title, categoryId
             FROM book
             WHERE id = @id";
@@ -673,6 +677,23 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string AttachCompanion = "ATTACH DATABASE $path AS companion";
         public const string IsCompanionAttached = "SELECT 1 FROM pragma_database_list WHERE name = 'companion'";
+
+        // ── Additional libraries (extra seforim-shaped files, attached as schema "lib{slot}") ──────
+
+        /// <summary>The path is bound; the alias is built from the integer slot, so it is never text a user typed.</summary>
+        public static string AttachLibrary(string alias) => $"ATTACH DATABASE $path AS {alias}";
+
+        public static string DetachLibrary(string alias) => $"DETACH DATABASE {alias}";
+
+        /// <summary>Every key/value of a library file's own schema_meta (update source, version, id).</summary>
+        public const string ReadSchemaMetaAll = "SELECT key, value FROM schema_meta";
+
+        /// <summary>1 when the schema is attached on the connection.</summary>
+        public const string IsSchemaAttached = "SELECT 1 FROM pragma_database_list WHERE name = @name";
+
+        /// <summary>One row per table of the schema that a library must have to be browsed: book and line.</summary>
+        public static string LibraryRequiredTables(string alias) =>
+            $"SELECT name FROM {alias}.sqlite_master WHERE type = 'table' AND name IN ('book', 'line')";
         public const string CompanionHasTable = "SELECT 1 FROM companion.sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
 
         // ── Stored tree order (companion.book_tree_order, built by SeforimDbBookTreeOrderTable.cs) ──
@@ -831,6 +852,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE {(isRoot ? TopLevelCategory : "c.parentId = @categoryId")}
             ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}c.id";
 
+        // ── The category graph across the primary and the additional libraries ─────────────────────
+        // Schema "main" is the primary library, "lib{slot}" an attached one. The alias comes from an
+        // integer slot (never user text), so it is safe to put in the SQL.
+
+        /// <summary>1 when the category table of the schema has an orderIndex column.</summary>
+        public static string CategoryHasOrderIndexIn(string alias) =>
+            $"SELECT 1 FROM pragma_table_info('category', '{alias}') WHERE name = 'orderIndex'";
+
+        /// <summary>Every category of the schema (id, parentId, title) in sibling order.</summary>
+        public static string GetAllCategoriesIn(string alias, bool hasOrderIndex) => $@"
+            SELECT id, parentId, title FROM {alias}.category
+            ORDER BY {(hasOrderIndex ? CategorySiblingOrder + ", " : "")}id";
+
+        /// <summary>The number of books filed DIRECTLY in each category of the schema.</summary>
+        public static string GetDirectBookCountsIn(string alias) =>
+            $"SELECT categoryId, COUNT(*) FROM {alias}.book WHERE categoryId IS NOT NULL GROUP BY categoryId";
+
+        /// <summary>The ids of the books filed directly in a category of the schema, in book order.</summary>
+        public static string GetCategoryBookIdsIn(string alias) =>
+            $"SELECT id FROM {alias}.book WHERE categoryId = @categoryId ORDER BY orderIndex, id";
+
         /// <summary>Every top-level category (id, title).</summary>
         public const string GetTopLevelCategories = @"
             SELECT c.id, c.title FROM category c WHERE " + TopLevelCategory;
@@ -878,6 +920,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>1 when some book has no category row, else 0.</summary>
         public const string HasOrphanBooks = @"
             SELECT EXISTS (SELECT 1 FROM book WHERE categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category))";
+
+        /// <summary>The same, in the schema "main" or "lib{slot}".</summary>
+        public static string GetOrphanBookIdsIn(string alias) => $@"
+            SELECT id FROM {alias}.book WHERE categoryId IS NULL OR categoryId NOT IN (SELECT id FROM {alias}.category)
+            ORDER BY id";
 
         public const string GetOrphanBookIds = @"
             SELECT id FROM book WHERE categoryId IS NULL OR categoryId NOT IN (SELECT id FROM category)
@@ -1022,10 +1069,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>A category's chain, root first, from category_closure (one indexed join;
         /// category.level orders it, root = 0).</summary>
         public const string GetCategoryPath = @"
-            SELECT c.title
-            FROM category_closure cc JOIN category c ON c.id = cc.ancestorId
-            WHERE cc.descendantId = @categoryId
-            ORDER BY c.level";
+            WITH RECURSIVE chain(id, parentId, title, depth) AS (
+                SELECT id, parentId, title, 0 FROM category WHERE id = @categoryId
+                UNION ALL
+                SELECT c.id, c.parentId, c.title, chain.depth + 1
+                FROM category c JOIN chain ON c.id = chain.parentId
+                WHERE chain.depth < 64)
+            SELECT title FROM chain ORDER BY depth DESC";
 
         /// <summary>For each given book: its title and its category chain from category_closure
         /// (one row per category, root first; one row with a NULL category for a book with none).</summary>
@@ -1036,6 +1086,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             LEFT JOIN category c ON c.id = cc.ancestorId
             WHERE b.id IN ({InPlaceholders("p", count)})
             ORDER BY b.id, c.level";
+
+        /// <summary>Title and category of each given book (an additional library's summaries; the path
+        /// comes from the merged catalog tree, not from the library's own category table).</summary>
+        public static string GetBookTitlesAndCategories(int count) => $@"
+            SELECT id, title, categoryId FROM book WHERE id IN ({InPlaceholders("p", count)})";
 
         /// <summary>lineIndex + bookId for a single line id (open book at position after FTS).</summary>
         public const string GetLineIndexFromLineId =
@@ -1507,6 +1562,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                   AND l.connectionTypeId IN ({InPlaceholders("c", typeCount)})
                   AND l.sourceBookId = @base
                   {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
+
+        /// <summary>Every link target of @sourceLineId in @targetBookId, with its reference and link type.</summary>
+        internal const string RelatedLinkTargets = @"
+                SELECT ln.id, ln.lineIndex, ln.heRef, ct.name
+                FROM link lk
+                JOIN line ln ON ln.id = lk.targetLineId
+                LEFT JOIN connection_type ct ON ct.id = lk.connectionTypeId
+                WHERE lk.sourceLineId = @sourceLineId AND lk.targetBookId = @targetBookId";
+
+        internal const string RelatedLineHeRef = "SELECT heRef FROM line WHERE id = @id";
 
         /// <summary>The nearest line of @fromBookId ahead of (or behind) @lineIndex with any link to
         /// @targetBookId, probed by (sourceLineId, targetBookOrderIndex).</summary>

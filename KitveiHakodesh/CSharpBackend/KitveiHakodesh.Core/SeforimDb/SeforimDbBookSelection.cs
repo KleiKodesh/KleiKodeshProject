@@ -12,12 +12,27 @@ namespace KitveiHakodesh.Core.SeforimDb
         public List<BookCategoryChain> GetBookCategoryChains(List<int> bookIds)
         {
             var list = new List<BookCategoryChain>();
-            foreach (var (bookId, chain) in ReadBookCategoryChains(bookIds))
+            // A book of an additional library (global id at or above the first library band) takes
+            // its chain from the merged catalog tree; the primary library's books read theirs as always.
+            List<int>? ofLibraries = null;
+            if (bookIds is not null && bookIds.Exists(id => id >= SeforimDbLibraryId.SmallIdBand))
+            {
+                ofLibraries = bookIds.Where(id => id >= SeforimDbLibraryId.SmallIdBand).ToList();
+                bookIds = bookIds.Where(id => id < SeforimDbLibraryId.SmallIdBand).ToList();
+            }
+            foreach (var (bookId, chain) in ReadBookCategoryChains(bookIds!))
                 list.Add(new BookCategoryChain
                 {
                     BookId = bookId,
                     CategoryIds = chain.Count > 0 ? chain : new List<int> { OrphanCategoryId },
                 });
+            if (ofLibraries is { Count: > 0 })
+                foreach (var (bookId, chain) in ReadBookCategoryChainsOfAdditionalLibraries(ofLibraries))
+                    list.Add(new BookCategoryChain
+                    {
+                        BookId = bookId,
+                        CategoryIds = chain.Count > 0 ? chain : new List<int> { OrphanCategoryId },
+                    });
             return list;
         }
 

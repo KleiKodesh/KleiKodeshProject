@@ -34,6 +34,7 @@ import BookViewBookDetailsDialog from './BookViewBookDetailsDialog.vue'
 import BookViewWordLinkMarkersDropdown from './BookViewWordLinkMarkersDropdown.vue'
 import BookViewCleanTextCombo from './BookViewCleanTextCombo.vue'
 import BookViewExportToWordGlyph from '@/components/WordDocumentGlyph.vue'
+import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -142,6 +143,12 @@ function createBookmark() {
 function zoomStep(direction: 'in' | 'out') {
   if (direction === 'in') bookViewStore.zoomIn(props.tabId, props.bookId)
   else bookViewStore.zoomOut(props.tabId, props.bookId)
+}
+/** A typed percentage: the text and every commentary panel, as the buttons step them all. */
+function setZoomPercent(value: number) {
+  if (props.tabId == null || props.bookId == null) return
+  bookViewStore.setLinesZoom(props.tabId, props.bookId, value)
+  for (const slot of COMMENTARY_SLOTS) bookViewStore.setCommentaryZoom(props.tabId, props.bookId, slot, value)
 }
 const zoomRepeat = usePressRepeat()
 function startContinuousZoom(direction: 'in' | 'out') {
@@ -385,8 +392,8 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     <Teleport :to="hostWindow.document.body">
       <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
     </Teleport>
-    <!-- Three zones (RTL), as the PDF toolbar: navigation at the start (right); search, display and
-         commentary panels in the centre; the book's references and tools at the end (left). -->
+    <!-- Three zones (RTL), as the PDF toolbar: the side panel, the panels around the text and how it looks at the start
+         (right); navigation, search and zoom in the centre; marks, reading aloud, the book's editions and export at the end (left). -->
     <div class="tb-zone tb-zone-start" data-toolbar-background>
     <button
       ref="tocBtnRef"
@@ -399,101 +406,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <!-- The readers' side bar icon (as the PDF view's): filled while open. -->
       <IconReaderSideBar :filled="tocVisible" />
     </button>
-    <button
-      v-bind="collapseAttrs('line-step')"
-      :title="$t('bookView.toolbar.prevLine')"
-      @click="$emit('goToPreviousLine')"
-    >
-      <IconChevronRight20Regular class="dir-icon" />
-    </button>
-    <button
-      v-bind="collapseAttrs('line-step')"
-      :title="$t('bookView.toolbar.nextLine')"
-      @click="$emit('goToNextLine')"
-    >
-      <IconChevronLeft20Regular class="dir-icon" />
-    </button>
-    <!-- previous / next section (TOC entry) -->
-    <button
-      v-bind="collapseAttrs('section-jump')"
-      :disabled="!hasToc"
-      :title="$t('bookView.toolbar.navigateToPreviousSection')"
-      @click="$emit('navigateToPreviousSection')"
-    >
-      <IconPdfFirstPage />
-    </button>
-    <button
-      v-bind="collapseAttrs('section-jump')"
-      :disabled="!hasToc"
-      :title="$t('bookView.toolbar.navigateToNextSection')"
-      @click="$emit('navigateToNextSection')"
-    >
-      <IconPdfLastPage />
-    </button>
-    <BookViewRelatedBooksDropdown
-      v-if="hasRelatedBooks"
-      ref="relatedBooksRef"
-      v-bind="collapseAttrs('related-books')"
-      class="dropdown-host"
-      :book-id="bookId"
-      :current-scroll-line-index="currentScrollLineIndex"
-    />
-    <!--
-      Only for the minority of books that carry alternate versions. Absent rather
-      than disabled: a book with one text has no choice to offer.
-    -->
-    <BookViewVersionsDropdown
-      v-if="hasVersions"
-      ref="versionsRef"
-      v-bind="collapseAttrs('versions')"
-      class="dropdown-host"
-      :versions="versions"
-      :active-version-id="activeVersionId"
-      @select="$emit('selectVersion', $event)"
-    />
-    <!-- Scanned editions: catalog suggestions, the reader's own items, and adding more. -->
-    <BookViewHebrewBooksEditionsDropdown
-      v-if="hasHebrewBooksEditions"
-      ref="hebrewBooksEditionsRef"
-      v-bind="collapseAttrs('hebrewbooks-editions')"
-      class="dropdown-host"
-      :editions="hebrewBooksEditions"
-      :talmud-pdf-path="hebrewBooksTalmudPdfPath"
-    />
-    </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
-    <button
-      v-bind="collapseAttrs('search')"
-      :class="{ active: searchVisible }"
-      :title="$t('bookView.toolbar.search')"
-      @click="$emit('toggleSearch')"
-    >
-      <IconSearch20Regular />
-    </button>
-
-    <button
-      v-bind="collapseAttrs('zoom')"
-      :title="zoomOutTitle"
-      :disabled="zoom <= ZOOM_CONFIG.MIN && commentaryZoom <= ZOOM_CONFIG.MIN"
-      @pointerdown="startContinuousZoom('out')"
-      @pointerup="stopContinuousZoom"
-      @pointerleave="stopContinuousZoom"
-      @pointercancel="stopContinuousZoom"
-    >
-      <IconZoomOut20Regular />
-    </button>
-    <button
-      v-bind="collapseAttrs('zoom')"
-      :title="zoomInTitle"
-      :disabled="zoom >= ZOOM_CONFIG.MAX && commentaryZoom >= ZOOM_CONFIG.MAX"
-      @pointerdown="startContinuousZoom('in')"
-      @pointerup="stopContinuousZoom"
-      @pointerleave="stopContinuousZoom"
-      @pointercancel="stopContinuousZoom"
-    >
-      <IconZoomIn20Regular />
-    </button>
-
     <!--
       RTL: first child sits physically right. The three buttons run right → bottom
       → left, so each sits on the side of the panel it controls. Both side panels
@@ -547,7 +459,81 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconTimeline20Filled v-if="autoSelectTopLine" />
       <IconTimeline20Regular v-else />
     </button>
+    <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+    <button
+      v-bind="collapseAttrs('lines-layout')"
+      :class="{ active: flowText }"
+      :title="flowTextLabel"
+      @click="toggleFlowText"
+    >
+      <IconTextAlignJustify20Regular v-if="flowText" />
+      <IconTextAlignRight20Regular v-else />
+    </button>
+    </div>
+    <div class="tb-zone tb-zone-center" data-toolbar-background>
+    <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
+    <button
+      v-bind="collapseAttrs('section-jump')"
+      :disabled="!hasToc"
+      :title="$t('bookView.toolbar.navigateToPreviousSection')"
+      @click="$emit('navigateToPreviousSection')"
+    >
+      <IconPdfFirstPage />
+    </button>
+    <button
+      v-bind="collapseAttrs('line-step')"
+      :title="$t('bookView.toolbar.prevLine')"
+      @click="$emit('goToPreviousLine')"
+    >
+      <IconChevronRight20Regular class="dir-icon" />
+    </button>
+    <button
+      v-bind="collapseAttrs('line-step')"
+      :title="$t('bookView.toolbar.nextLine')"
+      @click="$emit('goToNextLine')"
+    >
+      <IconChevronLeft20Regular class="dir-icon" />
+    </button>
+    <button
+      v-bind="collapseAttrs('section-jump')"
+      :disabled="!hasToc"
+      :title="$t('bookView.toolbar.navigateToNextSection')"
+      @click="$emit('navigateToNextSection')"
+    >
+      <IconPdfLastPage />
+    </button>
+    <button
+      v-bind="collapseAttrs('search')"
+      :class="{ active: searchVisible }"
+      :title="$t('bookView.toolbar.search')"
+      @click="$emit('toggleSearch')"
+    >
+      <IconSearch20Regular />
+    </button>
 
+    <button
+      v-bind="collapseAttrs('zoom')"
+      :title="zoomOutTitle"
+      :disabled="zoom <= ZOOM_CONFIG.MIN && commentaryZoom <= ZOOM_CONFIG.MIN"
+      @pointerdown="startContinuousZoom('out')"
+      @pointerup="stopContinuousZoom"
+      @pointerleave="stopContinuousZoom"
+      @pointercancel="stopContinuousZoom"
+    >
+      <IconZoomOut20Regular />
+    </button>
+    <ToolbarZoomBox v-bind="collapseAttrs('zoom')" :value="linesZoomPct" :label="$t('pdfReader.zoomLevel')" @set="setZoomPercent" />
+    <button
+      v-bind="collapseAttrs('zoom')"
+      :title="zoomInTitle"
+      :disabled="zoom >= ZOOM_CONFIG.MAX && commentaryZoom >= ZOOM_CONFIG.MAX"
+      @pointerdown="startContinuousZoom('in')"
+      @pointerup="stopContinuousZoom"
+      @pointerleave="stopContinuousZoom"
+      @pointercancel="stopContinuousZoom"
+    >
+      <IconZoomIn20Regular />
+    </button>
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
     <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
@@ -575,24 +561,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconCommentAdd20Regular />
     </button>
-    <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
-
-    <button
-      v-bind="collapseAttrs('lines-layout')"
-      :class="{ active: flowText }"
-      :title="flowTextLabel"
-      @click="toggleFlowText"
-    >
-      <IconTextAlignJustify20Regular v-if="flowText" />
-      <IconTextAlignRight20Regular v-else />
-    </button>
-    <BookViewWordLinkMarkersDropdown
-      ref="wordLinkMarkersRef"
-      v-bind="collapseAttrs('word-link-markers')"
-      class="dropdown-host"
-      :book-id="bookId"
-      @presence-change="wordLinkMarkersPresent = $event"
-    />
     <button
       v-if="readAloudSupported"
       v-bind="collapseAttrs('read-aloud')"
@@ -603,6 +571,43 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconReadAloud20Filled v-if="readAloudOpen" />
       <IconReadAloud20Regular v-else />
     </button>
+    <BookViewRelatedBooksDropdown
+      v-if="hasRelatedBooks"
+      ref="relatedBooksRef"
+      v-bind="collapseAttrs('related-books')"
+      class="dropdown-host"
+      :book-id="bookId"
+      :current-scroll-line-index="currentScrollLineIndex"
+    />
+    <!--
+      Only for the minority of books that carry alternate versions. Absent rather
+      than disabled: a book with one text has no choice to offer.
+    -->
+    <BookViewVersionsDropdown
+      v-if="hasVersions"
+      ref="versionsRef"
+      v-bind="collapseAttrs('versions')"
+      class="dropdown-host"
+      :versions="versions"
+      :active-version-id="activeVersionId"
+      @select="$emit('selectVersion', $event)"
+    />
+    <!-- Scanned editions: catalog suggestions, the reader's own items, and adding more. -->
+    <BookViewHebrewBooksEditionsDropdown
+      v-if="hasHebrewBooksEditions"
+      ref="hebrewBooksEditionsRef"
+      v-bind="collapseAttrs('hebrewbooks-editions')"
+      class="dropdown-host"
+      :editions="hebrewBooksEditions"
+      :talmud-pdf-path="hebrewBooksTalmudPdfPath"
+    />
+    <BookViewWordLinkMarkersDropdown
+      ref="wordLinkMarkersRef"
+      v-bind="collapseAttrs('word-link-markers')"
+      class="dropdown-host"
+      :book-id="bookId"
+      @presence-change="wordLinkMarkersPresent = $event"
+    />
     <!-- The shared conversion button: while the export runs it is an animated X that cancels it. -->
     <!-- A publisher-restricted book keeps the button, dimmed, so its tooltip says why;
          a click shows the same message (BookViewPage.onExportToWord) and exports nothing. -->

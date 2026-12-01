@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * The chevron between a breadcrumb's crumbs: a button that opens a menu of that crumb's siblings or
+ * children (the title bar's book TOC, the book catalogue's address bar). With no items it is a plain,
+ * dimmed chevron. Height follows `--chevron-height` (18px unless the bar sets another).
+ */
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, nextTick } from 'vue'
 import { IconChevronDown16Regular } from '@iconify-prerendered/vue-fluent'
@@ -10,11 +15,13 @@ export interface BreadcrumbItem {
   text: string
 }
 
-const props = defineProps<{
-  /** All siblings to list in the dropdown. */
-  siblings: BreadcrumbItem[]
-  /** The currently active sibling id (highlighted). Null if none matches. */
-  activeSiblingId: number | null
+defineProps<{
+  items: BreadcrumbItem[]
+  /** The item shown highlighted; null = none. */
+  activeId: number | null
+  /** The button's tooltip while the menu is closed / open. */
+  titleClosed: string
+  titleOpen?: string
 }>()
 
 const emit = defineEmits<{ select: [item: BreadcrumbItem] }>()
@@ -24,9 +31,12 @@ const wrapperRef = ref<HTMLElement | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
 const toggleButtonRef = ref<HTMLElement | null>(null)
 
+// The teleported menu's place, in viewport coordinates.
 const dropdownTop = ref(0)
 const dropdownLeft = ref(0)
 
+// The wrapper is always mounted, so useDropdownClose has a stable element even while the teleported
+// menu is gone (v-if); the menu is `ignore`d so a click inside it is not an outside click.
 const { justClosed } = useDropdownClose(wrapperRef, () => (isOpen.value = false), {
   toggleButton: toggleButtonRef,
   ignore: [dropdownRef],
@@ -35,10 +45,10 @@ const { justClosed } = useDropdownClose(wrapperRef, () => (isOpen.value = false)
 })
 useDropdownViewportFit(dropdownRef)
 
-function onToggle(event: MouseEvent) {
-  event.stopPropagation()
+function onToggle() {
   if (justClosed.value) return
   if (!isOpen.value) {
+    // Measured before opening so the teleported menu lands under the button.
     const rect = toggleButtonRef.value?.getBoundingClientRect()
     if (rect) {
       dropdownTop.value = rect.bottom + 2
@@ -47,15 +57,11 @@ function onToggle(event: MouseEvent) {
   }
   isOpen.value = !isOpen.value
   if (isOpen.value) {
-    nextTick(() => {
-      const active = dropdownRef.value?.querySelector('.toc-chevron-dropdown-item.active')
-      active?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-    })
+    nextTick(() => dropdownRef.value?.querySelector('.chevron-dropdown-item.active')?.scrollIntoView({ block: 'nearest', behavior: 'instant' }))
   }
 }
 
-function onSelectItem(item: BreadcrumbItem, event: MouseEvent) {
-  event.stopPropagation()
+function onSelectItem(item: BreadcrumbItem) {
   isOpen.value = false
   emit('select', item)
 }
@@ -64,13 +70,14 @@ const hostWindow = useHostWindow()
 </script>
 
 <template>
-  <div v-if="siblings.length > 0" ref="wrapperRef" class="toc-chevron-wrapper">
+  <div v-if="items.length > 0" ref="wrapperRef" class="chevron-wrapper">
     <button
       ref="toggleButtonRef"
-      class="toc-chevron-button"
+      class="chevron-button"
       :class="{ open: isOpen }"
-      :title="$t('layout.openMenu')"
-      @click="onToggle"
+      :title="isOpen ? (titleOpen ?? titleClosed) : titleClosed"
+      @mousedown.prevent
+      @click.stop="onToggle"
     >
       <IconChevronDown16Regular />
     </button>
@@ -79,16 +86,17 @@ const hostWindow = useHostWindow()
       <div
         v-if="isOpen"
         ref="dropdownRef"
-        class="toc-chevron-dropdown"
+        class="chevron-dropdown"
+        dir="rtl"
         :style="{ top: dropdownTop + 'px', left: dropdownLeft + 'px' }"
         @click.stop
       >
         <button
-          v-for="item in siblings"
+          v-for="item in items"
           :key="item.id"
-          class="toc-chevron-dropdown-item"
-          :class="{ active: item.id === activeSiblingId }"
-          @click="onSelectItem(item, $event)"
+          class="chevron-dropdown-item"
+          :class="{ active: item.id === activeId }"
+          @click="onSelectItem(item)"
         >
           {{ item.text }}
         </button>
@@ -96,63 +104,63 @@ const hostWindow = useHostWindow()
     </Teleport>
   </div>
 
-  <span v-else class="toc-chevron-static">
+  <span v-else class="chevron-static">
     <IconChevronDown16Regular />
   </span>
 </template>
 
 <style scoped>
-.toc-chevron-wrapper {
-  display: contents;
+.chevron-wrapper {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
-.toc-chevron-button {
+.chevron-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
-  height: 18px;
+  height: var(--chevron-height, 18px);
   line-height: 1;
-  border-radius: 3px;
+  border-radius: 4px;
   color: var(--text-secondary);
   opacity: 0.6;
   padding: 0;
   transition: opacity 100ms, color 100ms;
-  flex-shrink: 0;
 }
 
-.toc-chevron-button:hover,
-.toc-chevron-button.open {
+.chevron-button:hover,
+.chevron-button.open {
   opacity: 1;
   color: var(--text-primary);
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
-.toc-chevron-button svg {
+.chevron-button svg {
   width: 12px;
   height: 12px;
   transition: transform 150ms;
   transform: rotate(90deg);
 }
 
-.toc-chevron-button.open svg {
+.chevron-button.open svg {
   transform: rotate(0deg);
 }
 
-.toc-chevron-static {
+.chevron-static {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
-  height: 18px;
+  height: var(--chevron-height, 18px);
   align-self: center;
   flex-shrink: 0;
   color: var(--text-secondary);
   opacity: 0.4;
-  margin-inline: 1px;
 }
 
-.toc-chevron-static svg {
+.chevron-static svg {
   width: 12px;
   height: 12px;
   transform: rotate(90deg);
@@ -160,8 +168,8 @@ const hostWindow = useHostWindow()
 </style>
 
 <style>
-/* Unscoped — teleported to <body>, lives outside this component's scope */
-.toc-chevron-dropdown {
+/* Unscoped — the menu is teleported to <body> and lives outside this component's scope */
+.chevron-dropdown {
   position: fixed;
   transform: translateX(-100%);
   min-width: 160px;
@@ -178,7 +186,7 @@ const hostWindow = useHostWindow()
   scrollbar-color: var(--border-color) transparent;
 }
 
-.toc-chevron-dropdown-item {
+.chevron-dropdown-item {
   display: block;
   width: 100%;
   height: 26px;
@@ -196,11 +204,11 @@ const hostWindow = useHostWindow()
   cursor: pointer;
 }
 
-.toc-chevron-dropdown-item:hover {
+.chevron-dropdown-item:hover {
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
-.toc-chevron-dropdown-item.active {
+.chevron-dropdown-item.active {
   color: var(--accent-color);
   font-weight: 600;
 }

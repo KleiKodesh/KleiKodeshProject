@@ -17,9 +17,10 @@ import SettingsPageThemeAndApplicationSection from './SettingsPageThemeAndApplic
 import SettingsPageBookAndCommentaryDisplaySection from './SettingsPageBookAndCommentaryDisplaySection.vue'
 import SettingsPageCensorDivineNamesSection from './SettingsPageCensorDivineNamesSection.vue'
 import SettingsPageCalendarSection from './SettingsPageCalendarSection.vue'
-import SettingsPageWebsitesSection from './SettingsPageWebsitesSection.vue'
 import SettingsPageUpdatesSection from './SettingsPageUpdatesSection.vue'
-import SettingsPageAdvancedSection from './SettingsPageAdvancedSection.vue'
+import SettingsPageHebrewBooksSection from './SettingsPageHebrewBooksSection.vue'
+import SettingsPageLocalFileSearchSection from './SettingsPageLocalFileSearchSection.vue'
+import SettingsPageBookLibrarySection from './SettingsPageBookLibrarySection.vue'
 import SettingsPageResetSection from './SettingsPageResetSection.vue'
 import SettingsPageKeyboardShortcutsSection from './SettingsPageKeyboardShortcutsSection.vue'
 import SettingsPageAboutSection from './SettingsPageAboutSection.vue'
@@ -204,8 +205,9 @@ async function navigateToSection(sectionId: string) {
         <SettingsPageBookAndCommentaryDisplaySection />
         <SettingsPageCensorDivineNamesSection />
         <SettingsPageCalendarSection />
-        <SettingsPageWebsitesSection />
-        <SettingsPageAdvancedSection />
+        <SettingsPageBookLibrarySection />
+        <SettingsPageHebrewBooksSection />
+        <SettingsPageLocalFileSearchSection />
         <SettingsPageResetSection />
         <SettingsPageUpdatesSection />
         <SettingsPageKeyboardShortcutsSection />
@@ -270,7 +272,7 @@ async function navigateToSection(sectionId: string) {
   gap: 6px;
   height: 32px;
   padding: 0 10px;
-  background: var(--input-bg, var(--bg-secondary));
+  background: var(--hover-bg);
   border: 1px solid var(--border-color);
   border-radius: 999px;
 }

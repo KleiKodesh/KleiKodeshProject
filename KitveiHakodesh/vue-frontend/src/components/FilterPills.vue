@@ -44,25 +44,31 @@ function measure() {
 useHostResizeObserver(measureRef, measure)
 watch(() => props.items, () => nextTick(measure), { deep: true })
 
-/** How many items (after "all") fit in one row; the rest go to the dropdown. */
-const visibleCount = computed(() => {
-  if (!isNarrow.value) return props.items.length
+/**
+ * Which items (after "all") sit in the row; the rest go to the dropdown. Packed greedily in
+ * order: an item too wide for what is left does not end the row - a later, narrower one that
+ * still fits takes the space (the row keeps its order; the dropdown holds what was skipped).
+ */
+const visibleKeys = computed<Set<string>>(() => {
+  const all = new Set(props.items.map((item) => item.key))
+  if (!isNarrow.value) return all
   const GAP = props.size === 'small' ? 4 : 6
   const widths = pillWidths.value
-  if (widths.length !== props.items.length + 1) return props.items.length
+  if (widths.length !== props.items.length + 1) return all
   const total = widths.reduce((sum, w) => sum + w + GAP, -GAP)
-  if (total <= rootWidth.value) return props.items.length
-  const widthAt = (i: number) => widths[i] ?? 0
-  let used = widthAt(0) + GAP + MORE_PILL_WIDTH.value
-  let count = 0
-  while (count < props.items.length && used + widthAt(count + 1) + GAP <= rootWidth.value) {
-    used += widthAt(count + 1) + GAP
-    count++
-  }
-  return count
+  if (total <= rootWidth.value) return all
+  let used = (widths[0] ?? 0) + GAP + MORE_PILL_WIDTH.value
+  const fits = new Set<string>()
+  props.items.forEach((item, i) => {
+    const width = widths[i + 1] ?? 0
+    if (used + width + GAP > rootWidth.value) return
+    used += width + GAP
+    fits.add(item.key)
+  })
+  return fits
 })
-const visibleItems = computed(() => props.items.slice(0, visibleCount.value))
-const hiddenItems = computed(() => props.items.slice(visibleCount.value))
+const visibleItems = computed(() => props.items.filter((item) => visibleKeys.value.has(item.key)))
+const hiddenItems = computed(() => props.items.filter((item) => !visibleKeys.value.has(item.key)))
 const hiddenSelectedCount = computed(
   () => hiddenItems.value.filter((i) => selected.value.includes(i.key)).length,
 )

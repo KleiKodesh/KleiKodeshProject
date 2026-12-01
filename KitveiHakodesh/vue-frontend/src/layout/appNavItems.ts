@@ -25,8 +25,6 @@ export interface AppNavItem {
   shortcut: string
   /** One short line on what the destination is for (tooltip / home card subtitle). */
   description: string
-  /** An external site that can't be reached right now - surfaces show a broken-connection badge. */
-  unreachable?: boolean
 }
 
 function navItem(label: string, iconKey: DocumentIconKey, shortcut: string): AppNavItem {

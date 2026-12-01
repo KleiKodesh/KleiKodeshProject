@@ -9,7 +9,9 @@ import { searchBibliography, getBookPublications, type BookPublication } from '@
 import { requestBookTitles } from '@/stores/bookSummaries'
 
 /** Publications held; a few screens' worth. */
-const CAP = 800
+const CAP = 1200
+/** Rows fetched beyond each ask, in the reader's direction (inside CAP). */
+const READ_AHEAD = 100
 /** Ids per publications request (the service binds one parameter per id). */
 const BATCH = 500
 const SEARCH_DEBOUNCE_MS = 200
@@ -54,8 +56,19 @@ export function useBibliographyList(query: Ref<string>) {
   void runSearch()
 
   /** Fetches titles and print data of rows [start, end); resolves when they can be drawn. */
+  let lastEnsureStart = 0
   async function ensureRows(start: number, end: number): Promise<void> {
+    const isGoingBack = start < lastEnsureStart
+    lastEnsureStart = start
+    const serial = searchSerial
     const rowIds = ids.value.slice(start, end)
+    const aheadIds = isGoingBack ? ids.value.slice(Math.max(0, start - READ_AHEAD), start) : ids.value.slice(end, end + READ_AHEAD)
+    await fetchRows(rowIds)
+    // Read ahead in the reader's direction, without waiting: the next extension finds the rows held.
+    if (serial === searchSerial && aheadIds.length) void fetchRows(aheadIds).catch((err) => console.error('[bibliography] read-ahead failed:', err))
+  }
+
+  async function fetchRows(rowIds: number[]): Promise<void> {
     const missing = rowIds.filter((id) => !publications.has(id))
     const fetchPublications = async () => {
       for (let i = 0; i < missing.length; i += BATCH) {

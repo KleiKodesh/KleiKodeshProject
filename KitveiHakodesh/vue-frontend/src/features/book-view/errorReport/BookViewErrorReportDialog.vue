@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import DialogShell from '@/components/DialogShell.vue'
 import { computed, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -190,11 +191,6 @@ async function onSaveForLater(): Promise<void> {
 }
 
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    emit('close')
-    return
-  }
   // Enter sends — but NOT while the caret is in one of the multi-line boxes, where
   // Enter is how the user writes a new line. Ctrl+Enter sends from there instead.
   if (event.key !== 'Enter') return
@@ -206,9 +202,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="report-backdrop" @click.self="emit('close')">
-      <div class="report-dialog">
+  <DialogShell width="460px" :card-style="{ gap: '12px', maxHeight: 'calc(100vh - 64px)' }" @close="emit('close')">
         <div class="report-titlebar">
           <p class="report-title">{{ $t('bookView.report.title') }}</p>
           <button
@@ -311,35 +305,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
           </button>
           <button class="report-cancel-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.report-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
 
-.report-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 460px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 64px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 
 .report-titlebar {
   display: flex;

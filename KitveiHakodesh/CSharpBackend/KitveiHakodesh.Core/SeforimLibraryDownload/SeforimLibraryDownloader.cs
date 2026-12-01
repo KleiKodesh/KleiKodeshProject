@@ -177,6 +177,42 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return RunExclusiveAsync(ct => UpdateAsync(ours, ct), hostStopping);
         }
 
+        /// <summary>How long "check now" waits for the update to decide before answering Updating.</summary>
+        private static readonly TimeSpan DecisionWait = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// The user's "check now": same update as <see cref="UpdateIfDueAsync"/> but without the daily
+        /// interval and the turned-off switch. Returns once the check has decided; a whole-library
+        /// download that follows keeps running in the background and reports on the progress stream.
+        /// </summary>
+        public async Task<SeforimLibraryUpdateCheck> CheckForUpdateNowAsync(CancellationToken hostStopping)
+        {
+            if (!IsOwnLibraryInUse) return SeforimLibraryUpdateCheck.NotOwnLibrary;
+            if (SeforimLibraryStagedDatabase.Exists) return SeforimLibraryUpdateCheck.WaitingForRestart;
+
+            var decided = new TaskCompletionSource<SeforimLibraryUpdateOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool started = false;
+            Task run = RunExclusiveAsync(ct =>
+            {
+                started = true;
+                return UpdateAsync(SeforimLibraryDownloadLocations.DatabasePath, ct, decided);
+            }, hostStopping);
+
+            // Patches download and apply before the outcome is known; past this wait the update is
+            // evidently working, and the progress stream carries the rest.
+            Task first = await Task.WhenAny(decided.Task, run, Task.Delay(DecisionWait, CancellationToken.None)).ConfigureAwait(false);
+            if (decided.Task.IsCompleted) return Map(decided.Task.Result);
+            if (first == run) return started ? SeforimLibraryUpdateCheck.Failed : SeforimLibraryUpdateCheck.Busy;
+            return SeforimLibraryUpdateCheck.Updating;
+
+            static SeforimLibraryUpdateCheck Map(SeforimLibraryUpdateOutcome outcome) => outcome switch
+            {
+                SeforimLibraryUpdateOutcome.UpToDate => SeforimLibraryUpdateCheck.UpToDate,
+                SeforimLibraryUpdateOutcome.Unversioned => SeforimLibraryUpdateCheck.Unversioned,
+                _ => SeforimLibraryUpdateCheck.Updating,
+            };
+        }
+
         /// <summary>True when the library in use is the copy this app downloaded (not Otzaria's or Zayit's).</summary>
         public static bool IsOwnLibraryInUse
         {
@@ -187,9 +223,10 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             }
         }
 
-        private async Task UpdateAsync(string dbPath, CancellationToken cancellationToken)
+        private async Task UpdateAsync(string dbPath, CancellationToken cancellationToken, TaskCompletionSource<SeforimLibraryUpdateOutcome>? decided = null)
         {
             var outcome = await _patchUpdate.RunAsync(dbPath, _progress, cancellationToken).ConfigureAwait(false);
+            decided?.TrySetResult(outcome);
             if (outcome == SeforimLibraryUpdateOutcome.NeedsFullDownload)
             {
                 if (!await _fullDownload.RunAsync(SeforimLibraryDownloadLocations.StagedPath, _progress, cancellationToken).ConfigureAwait(false))

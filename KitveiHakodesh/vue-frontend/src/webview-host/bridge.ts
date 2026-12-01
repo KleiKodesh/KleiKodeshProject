@@ -210,15 +210,21 @@ export async function pickLocalFile(
 }
 
 /**
- * Shows the open-file dialog (PDF files only with `pdfOnly`) and returns the chosen PATH - nothing opens. Null on
- * cancel or failure. Used where the caller stores the path and opens it itself.
+ * Shows the open-file dialog (PDF files only with `pdfOnly`, database files first with `dbOnly`) and returns the
+ * chosen PATH - nothing opens and nothing is saved. Null on cancel or failure. Used where the caller stores the
+ * path and opens it itself.
  */
-export async function pickLocalFilePath(options: { pdfOnly?: boolean } = {}): Promise<{ filePath: string; fileName: string } | null> {
+export async function pickLocalFilePath(options: { pdfOnly?: boolean; dbOnly?: boolean } = {}): Promise<{ filePath: string; fileName: string } | null> {
   try {
+    const devOp = options.dbOnly ? 'pickDatabaseFile' : options.pdfOnly ? 'pickLocalPdf' : 'pickLocalFile'
     const res = typeof window.__webviewAction !== 'function'
-      ? await serviceCall<{ path?: string; fileName?: string; cancelled?: boolean }>(options.pdfOnly ? 'pickLocalPdf' : 'pickLocalFile', options.pdfOnly ? {} : { value: '' })
+      ? await serviceCall<{ path?: string; fileName?: string; cancelled?: boolean }>(devOp, options.pdfOnly || options.dbOnly ? {} : { value: '' })
           .then((r) => ({ filePath: r?.path, fileName: r?.fileName, cancelled: r?.cancelled, error: undefined as string | undefined }))
-      : await action<{ filePath?: string; fileName?: string; cancelled?: boolean; error?: string }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
+      : options.dbOnly
+        // The host's database dialog (.db / .sqlite first); pickDbPath only PICKS - the page saves.
+        ? await action<{ path?: string; cancelled?: boolean; error?: string }>('pickDbPath')
+            .then((r) => ({ filePath: r?.path, fileName: undefined as string | undefined, cancelled: r?.cancelled, error: r?.error }))
+        : await action<{ filePath?: string; fileName?: string; cancelled?: boolean; error?: string }>('pickFile', { pickOnly: true, pdfOnly: !!options.pdfOnly })
     if (res.error) console.error('[bridge] pickFile (pick only) failed in the host: ' + res.error)
     if (!res.filePath || res.cancelled) return null
     const fileName = res.fileName || res.filePath.substring(Math.max(res.filePath.lastIndexOf('\\'), res.filePath.lastIndexOf('/')) + 1)
@@ -703,19 +709,21 @@ export async function userSpaceSearch(query: string, roots: UserSpaceSearchRoot[
   return serviceCall<UserSpaceSearchResult>('userSpaceSearch', { query, roots })
 }
 
-/** One hit of a folder search: the block FastDocView opens at (a note's: the block that refers to it) and its text. */
-export type FolderTextSearchHit = { blockIndex: number; text: string; isNote: boolean; isEndnote: boolean; noteLabel: string }
+/** A folder search's hits as the service packs them (Core UserSpaceFolderTextSearchChunk): columns of numbers and one block of UTF-8 text; see folderSearchResults.ts. */
+export type FolderTextSearchChunk = import('@/features/user-space/folderSearchResults').FolderSearchWireChunk
 
-/** One file with hits: every hit paragraph and note, in document order (body, then notes); each is a row of its own. */
-export type FolderTextSearchFile = { path: string; hits: FolderTextSearchHit[] }
-
-/** A folder search's files found after `fromFile`, and how far it got (filesTotal -1 = still listing). */
+/** A folder search's hits found after file `fromFile` (packed), the file the next poll asks from, and how far it got (filesTotal -1 = still listing). */
 export type FolderTextSearchProgress = {
-  files: FolderTextSearchFile[]
+  chunks: FolderTextSearchChunk[]
+  nextFile: number
   filesSearched: number
   filesTotal: number
   filesFailed: number
   done: boolean
+  /** Files of the listing, from its start, searched with their hits delivered: a later search of the same listing continues from here. */
+  donePrefix: number
+  /** The listing's file at index donePrefix - 1: a continuing search checks it still stands there. */
+  prefixPath: string
   found: boolean
 }
 
@@ -728,8 +736,29 @@ export type FolderTextSearchProgress = {
 export type FolderTextSearchScope = { folders: string[]; skipped: string[] }
 
 /** `searched`: scopes this query already read (a widened filter) - their files are left out. */
-export async function folderTextSearchStart(query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = []): Promise<string> {
-  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', { query, folders, skipped, matchCase, searched })).value
+export async function folderTextSearchStart(
+  query: string, folders: string[], skipped: string[], matchCase = false, searched: FolderTextSearchScope[] = [], maxWordDistance?: number,
+  requireOrdered = false, skipFiles = 0, onlyFiles?: string[], skipAfterPath?: string,
+): Promise<string> {
+  return (await serviceCall<{ value: string }>('userSpaceFolderTextSearchStart', {
+    query, folders, skipped, matchCase, searched, maxWordDistance, requireOrdered, skipFiles, onlyFiles, skipAfterPath,
+  })).value
+}
+
+/** "The moment the files were read" (Core UserSpaceFolderChangeMarker): journal positions where the journal can be read, and the time.
+ *  The journal numbers are decimal text (64-bit). */
+export type FolderChangeMarker = { cursors: { drive: string; journalId: string; nextUsn: string }[]; utcMs: number }
+/** What changed under the folders since a marker (Core UserSpaceFolderChanges), and the marker to scan from next. */
+export type FolderChanges = { changed: string[]; deleted: string[]; marker: FolderChangeMarker; usedJournal: boolean }
+
+/** Taken BEFORE a search starts, so a file written while it runs is found again by the next scan. */
+export async function folderChangeMarker(folders: string[]): Promise<FolderChangeMarker> {
+  return serviceCall<FolderChangeMarker>('userSpaceFolderChangeMarker', { folders })
+}
+
+/** The files under `folders` written, created or removed since `marker`; `knownPaths` = the files the stored results have hits in. */
+export async function folderChangeScan(folders: string[], skipped: string[], marker: FolderChangeMarker, knownPaths: string[]): Promise<FolderChanges> {
+  return serviceCall<FolderChanges>('userSpaceFolderChangeScan', { folders, skipped, marker, knownPaths })
 }
 
 export async function folderTextSearchPoll(searchId: string, fromFile: number): Promise<FolderTextSearchProgress> {
@@ -822,7 +851,7 @@ export async function resetDocumentLocatorIndex(): Promise<void> {
 /**
  * Read/write the excluded folders list. The service persists it to excluded_folders.json
  * beside the file-search index and applies it at search time, so a change takes effect
- * immediately with no reindex. One Vue dialog (SettingsExcludedFoldersDialog) in both runtimes.
+ * immediately with no reindex. Listed inline in SettingsPageLocalFileSearchSection, saved on each change.
  */
 export async function getExcludedFolders(): Promise<string[]> {
   try {
@@ -1290,33 +1319,6 @@ export function checkHbLocalFiles(
   }).catch(() => ({ existingIds: [] }))
 }
 
-type HbDeleteLocalResult = { ok?: boolean; notFound?: boolean; noRecycleBin?: boolean; error?: string }
-
-/**
- * Delete a HebrewBooks PDF from the user's configured local folder - permanently, or into
- * the Recycle Bin when `toRecycleBin` is set.
- * Returns { ok: true } on success, { notFound: true } if the file is not there,
- * { noRecycleBin: true } if the drive has no Recycle Bin (file left in place),
- * or { error: "..." } on failure.
- *
- * The Recycle Bin move goes through the user-side host when there is one: the installed
- * service runs as LocalSystem and would fill SYSTEM's bin. Dev has no host bridge, but its
- * service runs as the user, so the service path is right there.
- */
-export function deleteHbLocalFile(
-  bookId: string,
-  localFolder: string,
-  toRecycleBin = false,
-): Promise<HbDeleteLocalResult> {
-  if (toRecycleBin && typeof window.__webviewAction === 'function')
-    return action<HbDeleteLocalResult>('recycleHbLocalFile', { bookId, localFolder })
-  return serviceCall<HbDeleteLocalResult>('deleteHbLocalFile', {
-    bookId,
-    localFolder,
-    toRecycleBin,
-  })
-}
-
 /**
  * Open Windows Explorer with the book's local PDF file selected and highlighted.
  * Equivalent to VS Code's "Reveal in File Explorer" — explorer.exe /select,"path".
@@ -1656,6 +1658,27 @@ export async function isOwnSeforimLibraryInUse(): Promise<boolean> {
     return res?.value ?? false
   } catch {
     return false
+  }
+}
+
+/** Core's SeforimLibraryUpdateCheck, by name. */
+export type SeforimLibraryUpdateCheck =
+  | 'UpToDate'
+  | 'Updating'
+  | 'Busy'
+  | 'NotOwnLibrary'
+  | 'WaitingForRestart'
+  | 'Unversioned'
+  | 'Failed'
+
+/** The user's "check for a library update now". A newer release installs in the background (progress: seforimLibraryDownloadStream). */
+export async function checkSeforimLibraryUpdateNow(): Promise<SeforimLibraryUpdateCheck> {
+  try {
+    const res = await serviceCall<{ value?: string }>('checkSeforimLibraryUpdateNow')
+    return (res?.value as SeforimLibraryUpdateCheck) ?? 'Failed'
+  } catch (error) {
+    console.error('[settings] checkSeforimLibraryUpdateNow failed:', error)
+    return 'Failed'
   }
 }
 

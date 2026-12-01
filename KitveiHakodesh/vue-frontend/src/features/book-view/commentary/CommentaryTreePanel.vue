@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import CommentaryTreeSectionNode from './CommentaryTreeSectionNode.vue'
 // Dismiss12 removes a search token.
 import { IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import type { CommentaryGroup } from './useCommentary'
 import type { CommentaryTreeState, CommentaryVisibilityItem } from '../bookViewTypes'
 import { useCommentaryTreeSearch } from './useCommentaryTreeSearch'
@@ -31,28 +31,7 @@ onMounted(() => nextTick(() => searchInputRef.value?.focus({ preventScroll: true
 
 // ── Animated placeholder ──────────────────────────────────────────────────────
 const PLACEHOLDERS = ['\u05E8\u05E9\u05D9', '\u05E8\u05E9\u05D1\u05DD @ \u05E8\u05E9\u05D9', '\u05DE\u05E4\u05E8\u05E9\u05D9\u05DD \u05E8\u05D0\u05E9\u05D5\u05E0\u05D9\u05DD']
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIndex = 0, charIndex = 0, pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIndex]!
-  if (charIndex < target.length) {
-    placeholder.value = target.slice(0, ++charIndex)
-  } else {
-    pauseTicks = 14
-    phraseIndex = (phraseIndex + 1) % PLACEHOLDERS.length
-    charIndex = 0
-  }
-}, 80)
-
-watch(
-  [() => props.treeState.searchQuery, () => props.treeState.tokens.length],
-  ([query, tokenCount]) => {
-    if (query || tokenCount) pauseTyping()
-    else resumeTyping()
-  },
-)
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => props.treeState.searchQuery || props.treeState.tokens.length)
 
 // ── Search / tree logic ───────────────────────────────────────────────────────
 // One tree instance per commentary panel, so scopeKey is fixed by construction:

@@ -1,3 +1,8 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using KitveiHakodesh.Core.Settings;
+
 namespace KitveiHakodesh.Core.SeforimDb
 {
     /// <summary>Lazy catalog browsing: one folder at a time, thin (subfolders + book ids).
@@ -15,7 +20,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         public CategoryContents GetCategoryContents(int? categoryId)
         {
             if (categoryId == OrphanCategoryId)
-                return new CategoryContents { BookIds = ReadCategoryContents(null, orphans: true).BookIds };
+                return new CategoryContents { BookIds = AllOrphanBookIds() };
+
+            // Additional libraries configured: one merged tree. None: the primary library alone, as always.
+            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            if (libraries.Count > 0) return GetMergedCategoryContents(categoryId, libraries);
 
             var (folders, bookIds) = ReadCategoryContents(categoryId, orphans: false);
             var contents = new CategoryContents();
@@ -35,16 +44,111 @@ namespace KitveiHakodesh.Core.SeforimDb
             return contents;
         }
 
+        /// <summary>The books with no category row: the primary library's, then each additional library's
+        /// (global ids). The "more books" folder lists them all.</summary>
+        private List<int> AllOrphanBookIds()
+        {
+            var ids = ReadCategoryContents(null, orphans: true).BookIds;
+            foreach (var (slot, localId) in ReadOrphanBookIdsOfLibraries())
+                ids.Add(SeforimDbLibraryId.ToGlobalSmall(slot, localId));
+            return ids;
+        }
+
+        private readonly object _categoryGraphLock = new();
+        private string? _categoryGraphSignature;
+        private SeforimDbCategoryGraph? _categoryGraph;
+
+        /// <summary>One folder of the tree that merges the primary library with the additional ones
+        /// (see <see cref="SeforimDbCategoryGraph"/>). Book ids come back global.</summary>
+        private CategoryContents GetMergedCategoryContents(int? categoryId, IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+        {
+            var graph = CategoryGraphFor(libraries);
+            var children = graph.ChildFolders(categoryId);
+            if (children == null) return new CategoryContents();
+
+            var hidden = GetHiddenCategoryIds();
+            if (categoryId != null && hidden.Contains(categoryId.Value)) return new CategoryContents();
+
+            var contents = new CategoryContents();
+            foreach (var (id, title, count) in children)
+                if (categoryId != null || !hidden.Contains(id))
+                    contents.Folders.Add(new CategoryFolderRow { Id = id, Title = title, BookCount = count });
+
+            if (categoryId == null)
+            {
+                int orphans = AllOrphanBookIds().Count;
+                if (orphans > 0)
+                    contents.Folders.Add(new CategoryFolderRow { Id = OrphanCategoryId, Title = OrphanFolderTitle, BookCount = orphans });
+                return contents;
+            }
+
+            foreach (var (slot, localId) in graph.SourcesOf(categoryId.Value) ?? System.Array.Empty<(int, int)>())
+                foreach (int bookId in ReadCategoryBookIdsIn(slot, localId))
+                    contents.BookIds.Add(SeforimDbLibraryId.ToGlobalSmall(slot, bookId));
+            return contents;
+        }
+
+        /// <summary>The merged folder tree, rebuilt only when a library file or the list of libraries changes.</summary>
+        private SeforimDbCategoryGraph CategoryGraphFor(IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+        {
+            string signature = CategoryGraphSignature(libraries);
+            lock (_categoryGraphLock)
+            {
+                if (_categoryGraph != null && _categoryGraphSignature == signature) return _categoryGraph;
+                var graph = SeforimDbCategoryGraph.Build(ReadCategorySources());
+                _categoryGraph = graph;
+                _categoryGraphSignature = signature;
+                return graph;
+            }
+        }
+
+        private string CategoryGraphSignature(IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+        {
+            var sb = new StringBuilder();
+            AppendFileStamp(sb, 0, _databasePath);
+            foreach (var library in libraries) AppendFileStamp(sb, library.Slot, library.Path);
+            return sb.ToString();
+        }
+
+        private static void AppendFileStamp(StringBuilder sb, int slot, string? path)
+        {
+            sb.Append(slot.ToString(CultureInfo.InvariantCulture)).Append('|').Append(path).Append('|');
+            var file = string.IsNullOrEmpty(path) ? null : new FileInfo(path);
+            if (file is { Exists: true })
+                sb.Append(file.Length.ToString(CultureInfo.InvariantCulture)).Append(':')
+                  .Append(file.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture));
+            sb.Append(';');
+        }
+
         /// <summary>A category's ancestors and itself, root first; the orphan folder is its own chain.</summary>
-        public List<CategoryChainStep> GetCategoryChain(int categoryId) =>
-            categoryId == OrphanCategoryId
-                ? new List<CategoryChainStep> { new() { Id = OrphanCategoryId, Title = OrphanFolderTitle } }
-                : ReadCategoryChain(categoryId);
+        public List<CategoryChainStep> GetCategoryChain(int categoryId)
+        {
+            if (categoryId == OrphanCategoryId)
+                return new List<CategoryChainStep> { new() { Id = OrphanCategoryId, Title = OrphanFolderTitle } };
+            return MergedCategoryChain(categoryId) ?? ReadCategoryChain(categoryId);
+        }
+
+        /// <summary>The chain from the merged tree when additional libraries exist (a folder of a library
+        /// is not in the primary tables), else null: the primary library answers.</summary>
+        private List<CategoryChainStep>? MergedCategoryChain(int categoryId)
+        {
+            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            if (libraries.Count == 0) return null;
+            var chain = CategoryGraphFor(libraries).ChainOf(categoryId);
+            return chain?.ConvertAll(step => new CategoryChainStep { Id = step.Id, Title = step.Title });
+        }
 
         /// <summary>Per id, its chain exactly as <see cref="GetCategoryChain"/> answers it, in one
         /// call; same order as the ids.</summary>
         public List<List<CategoryChainStep>> GetCategoryChains(IReadOnlyList<int> categoryIds)
         {
+            if (SeforimDbAdditionalLibraries.GetAll().Count > 0)
+            {
+                var merged = new List<List<CategoryChainStep>>(categoryIds.Count);
+                foreach (int id in categoryIds) merged.Add(GetCategoryChain(id));
+                return merged;
+            }
+
             var chains = new List<List<CategoryChainStep>>(categoryIds.Count);
             var real = new List<int>();
             foreach (int id in categoryIds) if (id != OrphanCategoryId) real.Add(id);

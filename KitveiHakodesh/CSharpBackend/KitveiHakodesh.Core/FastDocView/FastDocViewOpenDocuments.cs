@@ -1,5 +1,6 @@
 ﻿using KitveiHakodesh.Core.Common;
 using global::FastDocView;
+using KitveiHakodesh.Core.LocalFiles.ToratEmet;
 
 namespace KitveiHakodesh.Core.FastDocView;
 
@@ -140,13 +141,16 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// <summary>One bounded step of an in-document search (the library's windowed Search, the app's book-view
     /// normalisation): scans up to <paramref name="maxBlocks"/> blocks from <paramref name="fromBlock"/>. The blocks'
     /// own text only - the notes are searched separately (<see cref="SearchNotes"/>).</summary>
-    public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks) =>
+    public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks,
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
         Use(documentId, document =>
         {
-            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase),
+            // The library search's query language, as the folder search read it (UserSpaceFolderSearchQuery); null for a single plain word.
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
-                                                 ProvisionalBlocks = batch.ProvisionalBlocks };
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
         });
 
     /// <summary>
@@ -154,13 +158,15 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// searches its commentary panel apart from its lines: up to <paramref name="maxNotes"/> notes from
     /// <paramref name="fromNote"/>, in the notes pane's order. The result's blocks are note indexes.
     /// </summary>
-    public FastDocViewSearchResult SearchNotes(string documentId, string query, bool matchCase, int fromNote, int maxNotes) =>
+    public FastDocViewSearchResult SearchNotes(string documentId, string query, bool matchCase, int fromNote, int maxNotes,
+        bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
         Use(documentId, document =>
         {
-            WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase),
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                                  Math.Max(0, fromNote), Math.Clamp(maxNotes, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
-                                                 ProvisionalBlocks = batch.ProvisionalBlocks };
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
         });
 
     /// <summary>The block holding bookmark <paramref name="name"/> (an internal link's target); an index
@@ -172,9 +178,19 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// is read (the library's windowed ReadPicture), never the block or the document. Null for an unknown id or a
     /// format a browser cannot show.</summary>
     public FastDocViewPicture? Picture(string documentId, string pictureId) =>
-        Use(documentId, document => document.ReadPicture(pictureId ?? "") is { } picture
+        Use(documentId, document => pictureId?.StartsWith(ToratEmetPicturePrefix, StringComparison.Ordinal) == true
+            ? ToratEmetPicture(document.FilePath, pictureId.Substring(ToratEmetPicturePrefix.Length))
+            : document.ReadPicture(pictureId ?? "") is { } picture
             ? new FastDocViewPicture { ContentType = picture.ContentType, Bytes = picture.Bytes }
             : null);
+
+    /// <summary>The id the page gives a Torat Emet book's picture (its relative source, from the install's Pics folder).</summary>
+    public const string ToratEmetPicturePrefix = "te:";
+
+    private static FastDocViewPicture? ToratEmetPicture(string bookFile, string source) =>
+        ToratEmetInstallResources.PicturePath(bookFile, source) is { } found
+            ? new FastDocViewPicture { ContentType = found.ContentType, Bytes = File.ReadAllBytes(found.Path) }
+            : null;
 
     /// <summary>Page text width and top / bottom margins per section (index-time data); the known ones while the index builds.</summary>
     public List<FastDocViewSection> Sections(string documentId) => Use(documentId, SectionsOf);

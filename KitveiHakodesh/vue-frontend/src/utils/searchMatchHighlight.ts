@@ -12,21 +12,55 @@ export function highlightSearchMatches(
   query: string,
   options: { ignoreCase?: boolean } = {},
 ): string {
+  return highlightNeedles(content, [query], false, options)
+}
+
+/**
+ * The same marking for a list of WORDS (the words a query language matched - wildcards, fuzzy, grammatical forms...): each
+ * is marked where it stands as a whole word, never inside a longer one.
+ */
+export function highlightSearchWords(
+  content: string,
+  words: readonly string[],
+  options: { ignoreCase?: boolean } = {},
+): string {
+  return highlightNeedles(content, words, true, options)
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u
+
+function highlightNeedles(
+  content: string,
+  needles: readonly string[],
+  wholeWords: boolean,
+  options: { ignoreCase?: boolean },
+): string {
   // ignoreCase: the FastDocView search folds case (library MatchCase false); lowercasing keeps
   // positions for the scripts it matters for (Latin, Hebrew has no case).
   const fold = (text: string) => (options.ignoreCase ? text.toLowerCase() : text)
-  const q = fold(removeDiacriticsForSearch(query.trim()))
-  if (!q) return content
+  const queries = [...new Set(needles.map((needle) => fold(removeDiacriticsForSearch(needle.trim()))).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+  if (!queries.length) return content
 
   const stripped = fold(stripHtmlForSearch(content))
 
-  const matchStarts = new Set<number>()
-  let idx = 0
-  while ((idx = stripped.indexOf(q, idx)) !== -1) {
-    matchStarts.add(idx)
-    idx++
+  // Each marked start with its length; a longer needle wins where two overlap.
+  const matchLengths = new Map<number, number>()
+  const taken = new Uint8Array(stripped.length)
+  for (const q of queries) {
+    let idx = 0
+    while ((idx = stripped.indexOf(q, idx)) !== -1) {
+      const end = idx + q.length
+      const bounded = !wholeWords || (!WORD_CHARACTER.test(stripped[idx - 1] ?? ' ') && !WORD_CHARACTER.test(stripped[end] ?? ' '))
+      if (bounded && !taken.subarray(idx, end).some(Boolean)) {
+        matchLengths.set(idx, q.length)
+        taken.fill(1, idx, end)
+      }
+      idx++
+    }
   }
-  if (!matchStarts.size) return content
+  if (!matchLengths.size) return content
+  let matchLength = 0
 
   const out: string[] = []
   let strippedPos = 0,
@@ -50,14 +84,15 @@ export function highlightSearchMatches(
       }
       if (entityEnd !== -1) {
         // Real entity — emit it atomically, never open/close a mark inside it.
-        if (!inMatch && matchStarts.has(strippedPos)) {
+        if (!inMatch && matchLengths.has(strippedPos)) {
           out.push('<mark class="search-match">')
           inMatch = true
           matchStrippedCount = 0
+          matchLength = matchLengths.get(strippedPos)!
         }
         for (let j = i; j <= entityEnd; j++) out.push(content[j]!)
         i = entityEnd + 1
-        if (inMatch && ++matchStrippedCount === q.length) {
+        if (inMatch && ++matchStrippedCount === matchLength) {
           out.push('</mark>')
           inMatch = false
         }
@@ -68,14 +103,15 @@ export function highlightSearchMatches(
     }
 
     const isDiacritic = isSearchIgnoredMark(ch)
-    if (!isDiacritic && matchStarts.has(strippedPos) && !inMatch) {
+    if (!isDiacritic && matchLengths.has(strippedPos) && !inMatch) {
       out.push('<mark class="search-match">')
       inMatch = true
       matchStrippedCount = 0
+      matchLength = matchLengths.get(strippedPos)!
     }
     out.push(ch)
     if (!isDiacritic) {
-      if (inMatch && ++matchStrippedCount === q.length) {
+      if (inMatch && ++matchStrippedCount === matchLength) {
         out.push('</mark>')
         inMatch = false
       }

@@ -4,11 +4,11 @@ import { ref, computed, watch } from 'vue'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import {
-  IconLibrary20Filled,
-  IconBookOpen20Filled,
   IconDismiss20Regular,
   IconDelete20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import {
   documentIcon,
   iconKeyForRoute,
@@ -221,6 +221,10 @@ const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation(
 
 // Any change to the flattened item list (typing, async sources landing) makes
 // the old index point at a different row — drop the highlight.
+/** Is the highlighted entry the one `match` finds? (Rows are grouped, the highlight indexes the flat list.) */
+const isFocused = (match: (item: (typeof allItems.value)[number]) => boolean) =>
+  activeIndex.value === allItems.value.findIndex(match)
+
 watch(allItems, () => {
   activeIndex.value = -1
 })
@@ -283,7 +287,7 @@ const hostWindow = useHostWindow()
           role="option"
           class="global-search-dropdown__item"
           :class="{
-            'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'tab' && i.id === tab.id),
+            'is-focused': isFocused((i) => i.kind === 'tab' && i.id === tab.id),
           }"
           data-nav-item
           :title="withNewTabHint(tab.tocPath ? `${catalogBookTitle(tab)} · ${tab.tocPath}` : catalogBookTitle(tab))"
@@ -330,7 +334,7 @@ const hostWindow = useHostWindow()
           :key="page.label"
           role="option"
           class="global-search-dropdown__item"
-          :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'page' && i.label === page.label) }"
+          :class="{ 'is-focused': isFocused((i) => i.kind === 'page' && i.label === page.label) }"
           data-nav-item
           :title="page.description"
           @click="emit('selectPage', page.label)"
@@ -349,7 +353,7 @@ const hostWindow = useHostWindow()
           :key="site.id"
           role="option"
           class="global-search-dropdown__item"
-          :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'website' && i.site.id === site.id) }"
+          :class="{ 'is-focused': isFocused((i) => i.kind === 'website' && i.site.id === site.id) }"
           data-nav-item
           :title="withNewTabHint(site.url)"
           @click="emit('selectWebsite', site, wantsNewTab($event))"
@@ -377,13 +381,13 @@ const hostWindow = useHostWindow()
             :key="item.book.id"
             role="option"
             class="global-search-dropdown__item"
-            :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'catalog' && i.bookId === item.book.id) }"
+            :class="{ 'is-focused': isFocused((i) => i.kind === 'catalog' && i.bookId === item.book.id) }"
             data-nav-item
             :title="withNewTabHint(item.book.parentPath ? `${item.book.title}\n${item.book.parentPath}` : item.book.title)"
             @click="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
             @auxclick.middle="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
           >
-            <IconLibrary20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
             <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
               {{ item.book.parentPath }}
@@ -395,13 +399,13 @@ const hostWindow = useHostWindow()
             :key="item.uid"
             role="option"
             class="global-search-dropdown__item"
-            :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'catalogToc' && i.item.uid === item.uid) }"
+            :class="{ 'is-focused': isFocused((i) => i.kind === 'catalogToc' && i.item.uid === item.uid) }"
             data-nav-item
             :title="withNewTabHint(`${item.book.title} / ${item.tocPath}`)"
             @click="emit('selectCatalogToc', item, wantsNewTab($event))"
             @auxclick.middle="emit('selectCatalogToc', item, wantsNewTab($event))"
           >
-            <IconLibrary20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }} / {{ item.tocPath }}</span>
             <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
               {{ item.book.parentPath }}
@@ -416,13 +420,13 @@ const hostWindow = useHostWindow()
             :key="item.book.id"
             role="option"
             class="global-search-dropdown__item"
-            :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'hebrewBooks' && i.book.id === item.book.id) }"
+            :class="{ 'is-focused': isFocused((i) => i.kind === 'hebrewBooks' && i.book.id === item.book.id) }"
             data-nav-item
             :title="withNewTabHint(item.book.author ? `${item.book.title}\n${item.book.author}` : item.book.title)"
             @click="emit('selectHebrewBook', item.book, wantsNewTab($event))"
             @auxclick.middle="emit('selectHebrewBook', item.book, wantsNewTab($event))"
           >
-            <IconBookOpen20Filled class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
+            <IconHebrewBooks class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
             <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
             <span v-if="item.book.author" class="global-search-dropdown__item-path">
               {{ item.book.author }}
@@ -447,7 +451,7 @@ const hostWindow = useHostWindow()
             :key="item.fullPath"
             role="option"
             class="global-search-dropdown__item"
-            :class="{ 'is-focused': activeIndex === allItems.findIndex((i) => i.kind === 'file' && i.item.fullPath === item.fullPath) }"
+            :class="{ 'is-focused': isFocused((i) => i.kind === 'file' && i.item.fullPath === item.fullPath) }"
             data-nav-item
             :title="withNewTabHint(`${item.addinName || item.displayName || item.fileName}\n${item.displayPath || item.fullPath}`)"
             @click="emit('selectFile', item, wantsNewTab($event))"
@@ -591,7 +595,8 @@ const hostWindow = useHostWindow()
 }
 
 .global-search-dropdown__item-icon--hebrewbooks {
-  color: #d94f1e;
+  color: #D35230; /* the HebrewBooks colour (documentIcons hbooks) */
+  font-size: 17px;
 }
 
 .global-search-dropdown__item-title {

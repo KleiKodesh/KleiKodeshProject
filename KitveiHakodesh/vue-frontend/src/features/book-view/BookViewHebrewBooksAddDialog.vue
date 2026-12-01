@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 /**
  * "Add from HebrewBooks" window of the book view's scanned-editions dropdown: the same
  * catalog search the HebrewBooks page runs (searchHbCatalog), shown with that page's own row
@@ -7,12 +6,11 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * this book. Starts searching the book's title.
  */
 import { ref, onMounted, nextTick } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { useDebounceFn } from '@vueuse/core'
 import { searchHbCatalog, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import HebrewBooksListItem from '@/features/hebrewbooks/HebrewBooksListItem.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
-
-const hostWindow = useHostWindow()
+import DialogShell from '@/components/DialogShell.vue'
 
 const props = defineProps<{ initialTerm: string }>()
 const emit = defineEmits<{ pick: [book: HebrewBook]; close: [] }>()
@@ -43,13 +41,6 @@ function onInput() {
   runSearch(term.value)
 }
 
-useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    emit('close')
-  }
-})
-
 onMounted(async () => {
   runSearch(term.value)
   await nextTick()
@@ -58,10 +49,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="hb-add-backdrop" @click.self="emit('close')">
-      <div class="hb-add-dialog" dir="rtl" role="dialog" :aria-label="$t('bookView.hebrewBooks.addFromHebrewBooks')">
-        <p class="hb-add-title">{{ $t('bookView.hebrewBooks.addFromHebrewBooks') }}</p>
+  <DialogShell width="min(560px, calc(100vw - 32px))" :aria-label="$t('bookView.hebrewBooks.addFromHebrewBooks')" @close="emit('close')">
+        <p class="dlg-title">{{ $t('bookView.hebrewBooks.addFromHebrewBooks') }}</p>
         <input
           ref="inputRef"
           v-model="term"
@@ -85,38 +74,10 @@ onMounted(async () => {
         <div class="hb-add-actions">
           <button class="hb-add-cancel" @click="emit('close')">{{ $t('components.cancel') }}</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.hb-add-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-.hb-add-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 16px 16px 12px;
-  width: min(560px, calc(100vw - 32px));
-  max-height: min(640px, calc(100vh - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.hb-add-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
 .hb-add-input {
   height: 30px;
   padding: 0 8px;

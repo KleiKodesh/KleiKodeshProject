@@ -28,17 +28,16 @@ import {
   IconRuler24Filled,
   IconApps24Filled,
   IconFolder24Filled,
-  IconDocumentSearch20Regular,
-  IconDocumentSearch24Regular,
+  IconDocumentSearch20Filled,
+  IconDocumentSearch24Filled,
   IconFolderPerson20Filled,
   IconFolderPerson24Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
-import IconBookRtl20 from '@/components/IconBookRtl20.vue'
-import IconBookRtl24 from '@/components/IconBookRtl24.vue'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
 import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 
 /**
@@ -86,7 +85,8 @@ export interface DocumentIcon {
 }
 
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
-  book:     { key: 'book',     color: '#c1440e', icon20: IconBookRtl20,             icon24: IconBookRtl24 },
+  // One filled book glyph, spine on the right, for every book.
+  book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
   pdf:      { key: 'pdf',      color: '#F2564F', icon20: IconDocumentPdf20Regular,   icon24: IconDocumentPdf24Regular },
   html:     { key: 'html',     color: '#0097fb', icon20: IconDocumentGlobe20Regular, icon24: IconDocumentGlobe24Regular },
   txt:      { key: 'txt',      color: '#9e9e9e', icon20: IconDocumentText20Regular,  icon24: IconDocumentText24Regular },
@@ -109,7 +109,7 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconApps20Filled,          icon24: IconApps24Filled },
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
-  userSpaceSearch: { key: 'userSpaceSearch', color: '#2564CF', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
+  userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).
@@ -177,8 +177,10 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
  * anything else its route's. One rule for home cards, history list and the tab strip.
  */
 export function iconKeyForEntry(
-  entry: { route: string; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string },
+  entry: { route: string; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string; localFileHbBookId?: string },
 ): DocumentIconKey {
+  // A scan downloaded from HebrewBooks is a PDF file, but it is a HebrewBooks book to the reader.
+  if (entry.localFileHbBookId) return 'hbooks'
   // The name can be a display title without its extension (a scanned edition added from the
   // computer is named after the file, minus ".pdf"); then the path tells the type.
   const name = entry.localFileName

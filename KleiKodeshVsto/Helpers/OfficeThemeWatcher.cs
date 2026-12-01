@@ -17,6 +17,15 @@ public static class OfficeThemeWatcher
     private static readonly OfficeTheme _theme = new OfficeTheme();
 
     /* ================= PUBLIC API ================= */
+    /// <summary>The task panes' background and text colours now (empty until a pane is attached).</summary>
+    public static Color BackColor => _theme.BackColor;
+    public static Color ForeColor => _theme.ForeColor;
+    /// <summary>Reads the colours again (Office repainted in another colour) and applies them to every pane.</summary>
+    public static void Refresh() { if (_roots.Count > 0) UpdateThemeSafe(ReadCurrentTheme()); }
+
+    /// <summary>Raised on the UI thread after the Office theme changed and the panes took the new colours.</summary>
+    public static event Action Changed;
+
     public static void Attach(Control root)
     {
         if (root == null || root.IsDisposed)
@@ -192,6 +201,7 @@ public static class OfficeThemeWatcher
         _theme.ButtonHover = newTheme.ButtonHover;
         _theme.ButtonPressed = newTheme.ButtonPressed;
         _theme.ButtonBorder = newTheme.ButtonBorder;
+        Changed?.Invoke();
     }
 
     /* ================= THEME READ ================= */
@@ -213,7 +223,44 @@ public static class OfficeThemeWatcher
         }
     }
 
+    /// <summary>The colours Office painted (a pane title strip's frame); only when none can be read, the table per theme.</summary>
     private static OfficeTheme ReadCurrentTheme()
+    {
+        var code = ReadThemeCode();
+        Color back;
+        bool found;
+        lock (_painted) found = _painted.TryGetValue(code, out back);
+        if (found)
+        {
+            bool dark = OfficePaneChrome.Fluent.IsDark(back);
+            return new OfficeTheme(
+                back,
+                dark ? Color.FromArgb(240, 240, 240) : Color.FromArgb(38, 38, 38),
+                dark ? ControlPaint.Light(back, 0.3f) : ControlPaint.Dark(back, 0.05f),
+                dark ? ControlPaint.Light(back, 0.5f) : ControlPaint.Dark(back, 0.1f),
+                dark ? ControlPaint.Light(back, 0.8f) : ControlPaint.Dark(back, 0.2f));
+        }
+        return ReadThemeTable();
+    }
+
+    // The title strip's colour as Office painted it (read before our title bar covers it), per Office theme: the
+    // registry says which theme is on, this says its real colour.
+    private static readonly Dictionary<OfficeThemeCode, Color> _painted = new Dictionary<OfficeThemeCode, Color>();
+
+    /// <summary>A strip Office just painted, under the theme on now. True when that colour is new (panes to refresh).</summary>
+    public static bool Painted(Color back)
+    {
+        if (back.IsEmpty) return false;
+        var code = ReadThemeCode();
+        lock (_painted)
+        {
+            if (_painted.TryGetValue(code, out var known) && known.ToArgb() == back.ToArgb()) return false;
+            _painted[code] = back;
+        }
+        return true;
+    }
+
+    private static OfficeTheme ReadThemeTable()
     {
         switch (ReadThemeCode())
         {

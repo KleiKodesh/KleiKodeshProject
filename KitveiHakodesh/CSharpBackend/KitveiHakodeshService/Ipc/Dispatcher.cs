@@ -42,6 +42,24 @@ public sealed class Dispatcher(
     IHostApplicationLifetime lifetime,
     ILogger<Dispatcher> logger)
 {
+    /// <summary>An update that replaced an extra library's file re-indexes it (the index stamp names each library's
+    /// size and time, so the check below sees the change).</summary>
+    private readonly Action<int> _onLibraryInstalled = HookLibraryInstalled(fts, logger);
+
+    private static Action<int> HookLibraryInstalled(FullTextSearchService search, ILogger<Dispatcher> log)
+    {
+        Action<int> handler = slot =>
+        {
+            _ = Task.Run(() =>
+            {
+                try { search.RebuildIfDbChanged(); }
+                catch (Exception ex) { log.LogError(ex, "full-text index rebuild after a library update failed"); }
+            });
+        };
+        global::KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.AdditionalLibraryInstalled += handler;
+        return handler;
+    }
+
     /// <summary>One id per process: a DB-path change restarts the service and the page waits
     /// until a reply carries a DIFFERENT id before it reloads (see DbPathResult.InstanceId).</summary>
     private static readonly string InstanceId = Guid.NewGuid().ToString("N");
@@ -213,12 +231,12 @@ public sealed class Dispatcher(
                 case "fastDocViewSearch":
                 {
                     var a = MsgPack.De<FastDocViewSearchArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Search(a.DocumentId, a.Query, a.MatchCase, a.FromBlock, a.MaxBlocks, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered)));
                 }
                 case "fastDocViewSearchNotes":
                 {
                     var a = MsgPack.De<FastDocViewSearchNotesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchNotes(a.DocumentId, a.Query, a.MatchCase, a.FromNote, a.MaxNotes)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SearchNotes(a.DocumentId, a.Query, a.MatchCase, a.FromNote, a.MaxNotes, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered)));
                 }
                 case "fastDocViewBookmark":
                 {
@@ -228,7 +246,7 @@ public sealed class Dispatcher(
                 case "toratEmetLinkTarget":
                 {
                     var a = MsgPack.De<ToratEmetLinkTargetArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new ToratEmetLinkTargetResult { Path = a.UniqueId > 0 ? ToratEmetLinkTargets.FindById(a.FromPath, a.UniqueId) : ToratEmetLinkTargets.Find(a.FromPath, a.BookName) }));
                 }
                 case "fastDocViewPicture":
                 {
@@ -249,6 +267,13 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconArgs>(req.Args);
                     var icon = await websiteIcons.GetAsync(a.Url, ct);
                     return RpcResponse.Ok(icon is null ? null : MsgPack.Ser(icon));
+                }
+                case "websiteReachable":
+                {
+                    // The site's own server answering (not a filter's block page) - the icon's broken-link badge.
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconArgs>(req.Args);
+                    bool reachable = await global::KitveiHakodesh.Core.WebsiteIcons.WebsiteReachabilityProbe.IsReachableAsync(a.Url, ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.WebsiteIcons.WebsiteReachable { Reachable = reachable }));
                 }
                 // The Websites & add-ins page: Otzaria's installed addins, read from its plugins folder (no index wait).
                 case "otzariaInstalledAddins":
@@ -310,6 +335,17 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(pickedPdf is null
                         ? new PickLocalFileResult { Cancelled = true }
                         : new PickLocalFileResult { Path = pickedPdf, FileName = System.IO.Path.GetFileName(pickedPdf) }));
+                }
+
+                // Database-file picker (SQLite files first), pick only: nothing is saved. The settings page's
+                // "add a book library" - the dev counterpart of the hosted app's pickDbPath dialog.
+                case "pickDatabaseFile":
+                {
+                    string? pickedDb = await NativeFilePicker.PickAsync(
+                        NativeFilePicker.DatabaseFilter, NativeFilePicker.DatabaseDialogTitle);
+                    return RpcResponse.Ok(MsgPack.Ser(pickedDb is null
+                        ? new PickLocalFileResult { Cancelled = true }
+                        : new PickLocalFileResult { Path = pickedDb, FileName = System.IO.Path.GetFileName(pickedDb) }));
                 }
 
                 // Show the NATIVE browse-for-folder dialog on the service's desktop. The browser has
@@ -709,11 +745,19 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(libraryDownload.Progress));
                 }
 
+                // The user's "check for a library update now": the outcome name (SeforimLibraryUpdateCheck).
+                // A newer release installs in the background; progress arrives on the download stream.
+                case "checkSeforimLibraryUpdateNow":
+                {
+                    var check = await libraryDownload.CheckForUpdateNowAsync();
+                    return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = check.ToString() }));
+                }
+
                 // Stop it and drop the request; downloaded bytes stay for a later resume.
                 case "cancelSeforimLibraryDownload":
                 {
                     bool cancelled = libraryDownload.Cancel();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Install a library the user downloaded by hand: any file of it (the .zst, a
@@ -744,14 +788,14 @@ public sealed class Dispatcher(
 
                 case "declineOwnSeforimLibraryDeletion":
                     OwnSeforimLibrary.Decline();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = true }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = true }));
 
                 case "deleteOwnSeforimLibrary":
                 {
                     // The user chose to delete it, so a download or update still running is
                     // pointless: stop it first. Core itself refuses while ours is in use.
                     bool deleted = await libraryDownload.CancelAndWaitAsync(ct) && OwnSeforimLibrary.TryDelete();
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = deleted }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = deleted }));
                 }
 
                 // Poll the live byte progress of an in-flight HB download (streamed in the service).
@@ -773,7 +817,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<HbProgressArgs>(req.Args);
                     bool cancelled = hebrewBooks.Cancel(a.BookId ?? "");
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Abort an in-flight Word/document conversion (the ביטול button). Trips the
@@ -783,7 +827,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<OpenLocalFileArgs>(req.Args);
                     bool cancelled = wordConversion.Cancel(a.FilePath ?? "");
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = cancelled }));
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = cancelled }));
                 }
 
                 // Restore a persisted HB tab: local/cache only, no download. A hit returns a
@@ -838,14 +882,6 @@ public sealed class Dispatcher(
                     string folder = HebrewBooksLocalFolder.Resolve(a.LocalFolder);
                     var existing = hebrewBooks.CheckLocalFiles(a.BookIds ?? new(), folder);
                     return RpcResponse.Ok(MsgPack.Ser(new HbCheckLocalResult { ExistingIds = existing }));
-                }
-
-                case "deleteHbLocalFile":
-                {
-                    var a = MsgPack.De<HbDeleteLocalArgs>(req.Args);
-                    string folder = HebrewBooksLocalFolder.Resolve(a.LocalFolder);
-                    var (ok, notFound, noRecycleBin, error) = hebrewBooks.DeleteLocalFile(a.BookId ?? "", folder, a.ToRecycleBin);
-                    return RpcResponse.Ok(MsgPack.Ser(new HbDeleteLocalResult { Ok = ok, NotFound = notFound, NoRecycleBin = noRecycleBin, Error = error }));
                 }
 
                 // HB local folder in the SHARED registry (same key the hosted AppSettings uses),
@@ -1016,25 +1052,25 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
-                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? [])));
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.Primary())));
                 }
 
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.LineIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary()) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorsForLines(a.Primary())));
                 }
 
                 case "getLineNotesForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineNotesForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineNotesForLines(a.Primary())));
                 }
 
                 case "getLineDecorationsForLines":
@@ -1100,7 +1136,7 @@ public sealed class Dispatcher(
                 case "getTocPathsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLinesAcrossLibraries(a.LineIds ?? new())));
                 }
 
                 case "getBookSummaries":
@@ -1152,6 +1188,53 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCategoryContents(a.CategoryId)));
                 }
 
+                case "listAdditionalLibraries":
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraries()));
+
+                case "addAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AddAdditionalLibraryArgs>(req.Args);
+                    var added = seforim.Queries.AddAdditionalLibrary(a.Path, a.Label);
+                    RebuildSearchIndexForLibraries(fts);
+                    return RpcResponse.Ok(MsgPack.Ser(added));
+                }
+
+                // The user pressed "check for update" on an extra library: its own signed manifest is fetched and
+                // verified (nothing is downloaded or changed).
+                case "checkAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await seforim.Queries.CheckAdditionalLibraryUpdateAsync(a.Slot)));
+                }
+
+                // Installs the newer version (background, resumable); the page polls the status while it runs.
+                case "startAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.StartAdditionalLibraryUpdate(a.Slot)));
+                }
+
+                case "additionalLibraryUpdateStatus":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraryUpdateStatus(a.Slot)));
+                }
+
+                // Turns automatic updates on or off for one library (off until the user turns them on).
+                case "setAdditionalLibraryAutoUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryAutoUpdateArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryAutoUpdate(a.Slot, a.Enabled)));
+                }
+
+                case "removeAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    var left = seforim.Queries.RemoveAdditionalLibrary(a.Slot);
+                    RebuildSearchIndexForLibraries(fts);
+                    return RpcResponse.Ok(MsgPack.Ser(left));
+                }
+
                 case "getCategoryChain":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);
@@ -1193,14 +1276,14 @@ public sealed class Dispatcher(
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.Primary(), a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 // Book and lineIndex of each line id, in one call.
                 case "getLinePositions":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.LineIds ?? []) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.Primary()) }));
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
@@ -1359,8 +1442,23 @@ public sealed class Dispatcher(
                 case "userSpaceFolderTextSearchStart":
                 {
                     var a = MsgPack.De<UserSpaceFolderTextSearchStartArgs>(req.Args);
-                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched);
+                    string id = userSpaceFolderTextSearch.Start(a.Query ?? "", a.Folders ?? new(), a.Skipped ?? new(), a.MatchCase, a.Searched, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, a.SkipFiles, a.OnlyFiles, a.SkipAfterPath);
                     return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = id }));
+                }
+                // A stored search is brought up to date by reading only the files that changed since (Core UserSpaceFolderChangeScan):
+                // the marker is taken before the search starts, the scan afterwards reports what changed under the folders since it.
+                case "userSpaceFolderChangeMarker":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var marker = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Capture(a.Folders ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(marker));
+                }
+                case "userSpaceFolderChangeScan":
+                {
+                    var a = MsgPack.De<UserSpaceFolderChangeArgs>(req.Args);
+                    var changes = await Task.Run(() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderChangeScan.Scan(
+                        a.Folders ?? new(), a.Skipped ?? new(), a.Marker ?? new(), a.KnownPaths ?? new()));
+                    return RpcResponse.Ok(MsgPack.Ser(changes));
                 }
                 case "userSpaceFolderTextSearchPoll":
                 {
@@ -1403,7 +1501,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<StringArg>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderCheck.Check(
-                        a.Value ?? "", locator.GetExcludedFolders())));
+                        a.Value ?? "", locator.GetSearchExcludedFolders())));
                 }
 
                 // Why each index last (re)built — polled by the frontend, which logs each new
@@ -1532,6 +1630,15 @@ public sealed class Dispatcher(
                 logger.LogInformation("Merged user settings {Source} -> {Destination}: {Counts}", result.Source, result.Destination, result.ToString()),
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
+
+    /// <summary>The full-text index covers the extra libraries: a changed set rebuilds it (its
+    /// stamp names the libraries). Off the request thread; the check itself is cheap.</summary>
+    private void RebuildSearchIndexForLibraries(FullTextSearchService search) =>
+        _ = Task.Run(() =>
+        {
+            try { search.RebuildIfDbChanged(); }
+            catch (Exception ex) { logger.LogError(ex, "full-text index rebuild after a library change failed"); }
+        });
 
     private static UpdateStatusResult ReadUpdateStatus()
     {

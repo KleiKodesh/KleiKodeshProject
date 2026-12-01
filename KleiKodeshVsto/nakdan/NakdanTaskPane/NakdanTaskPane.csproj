@@ -60,6 +60,9 @@
     <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=10.0.0.8, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Bcl.AsyncInterfaces.10.0.8\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
     </Reference>
+    <Reference Include="Microsoft.ML.OnnxRuntime">
+      <HintPath>..\packages\Microsoft.ML.OnnxRuntime.Managed.1.28.0\lib\netstandard2.0\Microsoft.ML.OnnxRuntime.dll</HintPath>
+    </Reference>
     <Reference Include="Microsoft.Office.Interop.Word, Version=15.0.0.0, Culture=neutral, PublicKeyToken=71e9bce111e9429c, processorArchitecture=MSIL">
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
@@ -117,7 +120,13 @@
     <Compile Include="Core\Token.cs" />
     <Compile Include="Core\TokenChunker.cs" />
     <Compile Include="Core\TokenTextConverter.cs" />
-    <Compile Include="Core\DictaApiClient.cs" />
+    <Compile Include="Core\DictaProClient.cs" />
+    <Compile Include="Core\DictaProKey.cs" />
+    <!-- Written at build time by Build/seal-dicta-key.ps1 (gitignored); without it the pane is offline-only. -->
+    <Compile Include="Core\DictaProKey.g.cs" Condition="Exists('Core\DictaProKey.g.cs')" />
+    <Compile Include="Core\Offline\NakdimonModel.cs" />
+    <Compile Include="Core\Offline\NakdimonNakdan.cs" />
+    <Compile Include="Core\Offline\NakdimonText.cs" />
     <Compile Include="Core\NakdanConfiguration.cs" />
     <Compile Include="Core\NakdanEngine.cs" />
     <Compile Include="Core\NakdanWrapper.cs" />
@@ -158,6 +167,18 @@
   <ItemGroup>
     <None Include="app.config" />
     <None Include="packages.config" />
+    <!-- Offline nikud: the Nakdimon model and a minimal ONNX Runtime per bitness (see Nakdimon\README.md). -->
+    <Content Include="Nakdimon\Nakdimon.int8.ort">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Nakdimon\win-x64\onnxruntime.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Nakdimon\win-x86\onnxruntime.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="Nakdimon\README.md" />
+    <Resource Include="UI\Images\DictaLogo.png" />
   </ItemGroup>
   <ItemGroup />
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

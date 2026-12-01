@@ -33,6 +33,11 @@
   "folderSearchListing": "נבדקו {searched} קבצים, ממשיך לאסוף קבצים…",
   "folderSearchSummary": "{hits} תוצאות ב-{files} קבצים",
   "folderSearchFailed": "{n} קבצים לא נפתחו",
+  "folderSearchInterrupted": "החיפוש הופסק באמצע - ייתכן שחסרות תוצאות. חפשו שוב כדי להשלים.",
+  "folderSearchBusyTitle": "חיפוש אחר פועל כרגע",
+  "folderSearchBusyDesc": "החיפוש \"{query}\" עדיין רץ. אפשר להריץ חיפוש אחד בכל פעם.",
+  "folderSearchBusyStop": "עצור אותו והרץ את החיפוש החדש",
+  "folderSearchBusyKeep": "השאר אותו רץ",
   "folderSearchNone": "לא נמצאו תוצאות.",
   "folderSearchFootnote": "הערת שוליים {label}:",
   "folderSearchEndnote": "הערת סיום {label}:"

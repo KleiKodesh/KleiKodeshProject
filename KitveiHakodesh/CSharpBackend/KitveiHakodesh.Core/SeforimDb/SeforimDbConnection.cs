@@ -16,6 +16,11 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         private readonly string? _databasePath;
 
+        /// <summary>True for an instance that reads ONE additional library file on its own, as if it were
+        /// the primary: it joins no companion and attaches no other library (see
+        /// <see cref="ForAdditionalLibrary"/>).</summary>
+        private readonly bool _isAdditionalLibrary;
+
         /// <summary>Finds the user's database the way the app does — the saved setting first,
         /// then the known install locations.</summary>
         public SeforimDbQueries()
@@ -28,6 +33,17 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             _databasePath = databasePath;
         }
+
+        private SeforimDbQueries(string databasePath, bool isAdditionalLibrary)
+            : this(databasePath)
+        {
+            _isAdditionalLibrary = isAdditionalLibrary;
+        }
+
+        /// <summary>The reader of one additional library file. Every query of this class works on it
+        /// unchanged, with that file's own schema probe and compression dictionary; ids it returns are
+        /// the library's LOCAL ids (the routing code lifts them into the global id space).</summary>
+        internal static SeforimDbQueries ForAdditionalLibrary(string libraryPath) => new(libraryPath, true);
 
         /// <summary>The resolved path, or null when none was found. A non-null value is not a
         /// promise the file is still there — see <see cref="IsAvailable"/>.</summary>
@@ -70,7 +86,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             ForgetShapeIfFileChanged(file);
             var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath!);
             // The companion (our derived data, in the app folder) joins the library as schema "companion".
+            if (_isAdditionalLibrary) return connection;
             AttachCompanionIfPresent(connection, CompanionDatabasePath());
+            // Extra libraries the user added join as schemas lib1, lib2, ... (none configured: nothing happens).
+            AttachAdditionalLibraries(connection);
             return connection;
         }
 

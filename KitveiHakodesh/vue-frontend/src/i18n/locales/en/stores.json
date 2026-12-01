@@ -25,6 +25,7 @@
   "downloadClose": "Close",
   "downloadCancel": "Cancel",
   "downloading": "Downloading...",
+  "preparingDownload": "Preparing download...",
   "defaultWorkspace": "Default",
   "workspace": "Workspace"
 }

@@ -25,6 +25,7 @@
   "downloadClose": "סגירה",
   "downloadCancel": "ביטול",
   "downloading": "מוריד...",
+  "preparingDownload": "מכין הורדה...",
   "defaultWorkspace": "ברירת מחדל",
   "workspace": "סביבת עבודה"
 }

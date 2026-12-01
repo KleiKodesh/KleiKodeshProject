@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { useFocusSearchOnClick } from '@/composables/useFocusSearchOnClick'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { ref, computed, inject, watch, onMounted, onBeforeUnmount, onScopeDispose, nextTick } from 'vue'
-import { useEventListener } from '@vueuse/core'
-import FullTextSearchCardFilterButton from '@/features/full-text-search/FullTextSearchCardFilterButton.vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useFullTextSearch, type HeldSearch } from './useFullTextSearch'
@@ -20,13 +17,14 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
 import FullTextSearchBar from './FullTextSearchBar.vue'
 import FullTextSearchResultsList from './FullTextSearchResultsList.vue'
-import MessageBanner from '@/components/MessageBanner.vue'
+import SearchStageRow from './SearchStageRow.vue'
+import { useSearchResultsKeyboard } from './useSearchResultsKeyboard'
+import { useOptionsPanelBinding } from './useOptionsPanelBinding'
+import SearchBanner from './SearchBanner.vue'
 import FullTextSearchFilterPanel from './FullTextSearchFilterPanel.vue'
-import FullTextSearchOptionsPanel from './FullTextSearchOptionsPanel.vue'
 import FullTextSearchIndexingOverlay from './FullTextSearchIndexingOverlay.vue'
 import FullTextSearchLayout from './FullTextSearchLayout.vue'
 
-const hostWindow = useHostWindow()
 
 const paneNavigation = usePaneNavigation()
 // For the page's own keyboard shortcuts: which pane this is, and whether it is the
@@ -148,7 +146,7 @@ const {
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 // A click anywhere in the page focuses the search field (silently: no recents popup), so the
 // results' keyboard navigation works after a click - in a tab and in the rail's side panel.
-const layoutRef = ref<{ $el: HTMLElement } | null>(null)
+const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
 useFocusSearchOnClick(
   computed(() => layoutRef.value?.$el ?? null),
   () => searchBarRef.value?.focus({ silent: true }),
@@ -164,7 +162,8 @@ const _scrollMirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
 const isOptionsOpen = ref(false)
-const optionsPanelRef = ref<HTMLElement | null>(null)
+const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
+const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
 // Scroll position owned here — updated by SearchResultsList via saveScroll emit
 // Set for one tick while the searchRestore watcher is applying a history position, so the
 // new-search reset can recognize that navigation no matter which watcher runs first.
@@ -183,8 +182,7 @@ const showOptionsCard = computed(
 )
 
 // In the card the filter toggle is the card's own dropdown button, not the bar's.
-const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
-const cardFilterBtnRef = computed(() => cardFilterBtn.value?.el ?? null)
+const cardFilterBtnRef = computed(() => layoutRef.value?.cardFilterEl ?? null)
 const panelToggles = computed(() => ({
   filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : searchBarRef.value?.filterBtnRef ?? null,
   optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
@@ -342,86 +340,8 @@ function onResultsKeydown(event: KeyboardEvent): boolean {
   return resultsListRef.value?.onNavigationKeydown(event) ?? false
 }
 
-/**
- * A focused field that owns EVERY one of these keys: the search field, where the
- * forwarding above runs anyway with the recent-searches dropdown ahead of it, any
- * other text input on the page, and `select`, whose options the arrows pick.
- */
-function focusedElementOwnsTheseKeys(element: Element | null): boolean {
-  if (!(element instanceof HTMLElement)) return false
-  return element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName)
-}
-
-/**
- * A focused control that Enter ACTIVATES: taking Enter there would open a result
- * instead of pressing the filter button. The arrows mean nothing to these, so they
- * keep only the one key — deliberately, and not as tidiness.
- *
- * Caret browsing is the reason. With it on, Chromium moves DOM focus to focusable
- * elements as the caret travels through the text, and every result row carries two
- * icon buttons. Were these to keep the arrows too, the list would stop responding
- * to them for as long as the caret happened to rest on a button: the bug this whole
- * change is about, back intermittently and nearly impossible to describe.
- */
-function focusedElementOwnsEnter(element: Element | null): boolean {
-  if (!(element instanceof HTMLElement)) return false
-  return element.getAttribute('role') === 'button' || ['BUTTON', 'A'].includes(element.tagName)
-}
-
-// The same keys from ANYWHERE on this page, not only from the search field.
-//
-// Bound to the field alone the feature was unreachable in practice, because focus is
-// usually not in the field by the time the reader wants the arrows:
-//
-//   · Running the first search teleports the bar out of the empty page's card into
-//     the dock. A Teleport MOVES the DOM node, and Chromium blurs a focused element
-//     that leaves the document even for an instant — so focus is on <body> exactly
-//     when the results appear.
-//   · The results scroller carries tabindex="0", so a click anywhere in the list —
-//     to scroll it, to select a word — focuses the scroller.
-//
-// From either state the field's keydown never fired and the arrows fell through to
-// whatever Chromium does with them on the focused scroller. For this app's readers
-// that is usually CARET BROWSING (F7): it is their normal working mode, not an edge
-// case — it is how they walk a book line by line — so with it on the arrows drag the
-// document caret through the result text while the highlight never moves and Enter
-// never arrives. That is the Word task pane's normal state, which is where it was
-// reported.
-//
-// Guarded like the title bar's and the book view's shortcuts: the active tab
-// actually being the search page. That guard IS the rule for
-// where the caret keeps the arrows and where the list takes them: the book view's
-// lines pane is another route, where this page is not mounted at all and the caret
-// goes on being driven by the arrows exactly as before. Caret browsing is never
-// turned off and no key is taken outside this page.
-//
-// CAPTURE phase, as those two also use: arrow scrolling, the caret-browsing caret
-// move and the scroller's own Home/End are all DEFAULT actions, which Blink runs
-// after dispatch and only for a key nobody cancelled — so preventDefault settles
-// the precedence, and capture gets there before any of the page's own handlers.
-// stopPropagation as well, so a key taken here never reaches the scroller's
-// viewport: a keydown there is what marks a scroll as the reader's own for the
-// scrollbar's position label, and the landing this handler performs would otherwise
-// raise that label's bubble over the bar for a keystroke that scrolled nothing by
-// hand. (The label is upstream's and is untouched; it still shows for real
-// scrolling — wheel, drag, hover.)
-useEventListener(
-  window,
-  'keydown',
-  (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return
-    if (!isSearchActive.value) return
-    if (focusedElementOwnsTheseKeys(hostWindow.document.activeElement)) return
-    // Space activates a focused button just as Enter does.
-    if ((event.code === 'Enter' || event.code === 'Space') && focusedElementOwnsEnter(hostWindow.document.activeElement)) return
-    // A dialog sits above the whole page: its own Enter must not open a result too.
-    if (hostWindow.document.querySelector('.confirm-backdrop, .alert-backdrop')) return
-    if (!onResultsKeydown(event)) return
-    event.preventDefault()
-    event.stopPropagation()
-  },
-  { capture: true },
-)
+// The same keys from ANYWHERE on this page, not only from the search field (see useSearchResultsKeyboard).
+useSearchResultsKeyboard(isSearchActive, onResultsKeydown)
 
 // `searchQuery` is the field's LIVE text (v-model), so this fires on every keystroke:
 // the results on screen are the previous query's until a search is actually run, and a
@@ -569,7 +489,11 @@ onBeforeUnmount(() => {
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
     :is-filter-open="isFilterOpen"
-    :card-filter-anchor="cardFilterBtnRef"
+    :options-binding="optionsPanel"
+    :card-filter-label="$t('fullTextSearch.bar.filterBooks')"
+    :card-filter-active="filterActive || atFilters.length > 0"
+    @close-options="isOptionsOpen = false"
+    @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="String(tabId)"
   >
     <template #bar>
@@ -598,52 +522,8 @@ onBeforeUnmount(() => {
         @clear="onClearSearch"
       />
     </template>
-    <template #options>
-      <FullTextSearchOptionsPanel
-        v-if="isOptionsOpen"
-        ref="optionsPanelRef"
-        :max-word-distance="maxWordDistance"
-        :require-ordered="requireOrdered"
-        :context-words="settings.searchContextMarginWords"
-        :all-words="allWords"
-        :per-word="perWord"
-        :query="searchQuery"
-        @update:max-word-distance="maxWordDistance = $event"
-        @update:require-ordered="requireOrdered = $event"
-        @update:context-words="settings.searchContextMarginWords = $event"
-        @set-all-words="setAllWords"
-        @update:per-word="perWord = $event"
-        @close="isOptionsOpen = false"
-      />
-    </template>
-    <template #card-options>
-      <FullTextSearchOptionsPanel
-        as-card
-        :max-word-distance="maxWordDistance"
-        :require-ordered="requireOrdered"
-        :context-words="settings.searchContextMarginWords"
-        :all-words="allWords"
-        :per-word="perWord"
-        :query="searchQuery"
-        @update:max-word-distance="maxWordDistance = $event"
-        @update:require-ordered="requireOrdered = $event"
-        @update:context-words="settings.searchContextMarginWords = $event"
-        @set-all-words="setAllWords"
-        @update:per-word="perWord = $event"
-      />
-    </template>
-    <template #card-bar-end>
-      <FullTextSearchCardFilterButton
-        ref="cardFilterBtn"
-        :label="$t('fullTextSearch.bar.filterBooks')"
-        :active="filterActive || atFilters.length > 0"
-        :expanded="isFilterOpen"
-        @toggle="isFilterOpen = !isFilterOpen"
-      />
-    </template>
     <template #results>
-      <!-- Always reserved (fixed height) so the results never jump when the text hides. -->
-      <div class="search-stage-row" aria-live="polite">
+      <SearchStageRow>
         <template v-if="isSearching">
           {{ stageLabel }}
           <span v-if="filteredCount" class="search-stage-count">{{ filteredCount.toLocaleString() }}</span>
@@ -652,11 +532,10 @@ onBeforeUnmount(() => {
           <span class="search-stage-count">{{ filteredCount.toLocaleString() }}<template v-if="filteredCount < resultCount"> / {{ resultCount.toLocaleString() }}</template></span>
           {{ $t('fullTextSearch.results') }}
         </span>
-      </div>
+      </SearchStageRow>
       <!-- Rows the search could not decode were skipped (issue #13): say so, the results may be incomplete. -->
-      <MessageBanner
+      <SearchBanner
         v-if="unreadableRowCount > 0"
-        class="unreadable-banner"
         severity="warning"
         :message="$t('fullTextSearch.error.unreadableRows', { count: unreadableRowCount.toLocaleString() })"
         @dismiss="unreadableRowCount = 0"
@@ -703,28 +582,3 @@ onBeforeUnmount(() => {
   </FullTextSearchLayout>
 </template>
 
-<style scoped>
-.unreadable-banner {
-  flex: none;
-  margin: 4px 8px;
-}
-.search-stage-row {
-  /* Text sits at the left edge (the row is RTL, so `end` = left). */
-  text-align: end;
-  height: 14px;
-  flex-shrink: 0;
-  line-height: 14px;
-  /* Physical: extra inset on the left nudges the left-aligned text rightward. */
-  padding: 0 12px 0 18px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  opacity: 0.75;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.search-stage-count {
-  unicode-bidi: isolate;
-  direction: ltr;
-}
-</style>

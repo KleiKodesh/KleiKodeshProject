@@ -1,0 +1,556 @@
+<script setup lang="ts">
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
+import SettingRow from './SettingRow.vue'
+import SettingsPagePathField from './SettingsPagePathField.vue'
+import MessageBanner from '@/components/MessageBanner.vue'
+import { onDbPathChanged } from '@/webview-host/seforimDb'
+import {
+  listAdditionalLibraries,
+  addAdditionalLibrary,
+  removeAdditionalLibrary,
+  checkAdditionalLibraryUpdate,
+  setAdditionalLibraryAutoUpdate,
+  startAdditionalLibraryUpdate,
+  additionalLibraryUpdateStatus,
+  type AdditionalLibraryUpdateStatus,
+  type AdditionalLibrary,
+  type AdditionalLibraryUpdate,
+} from '@/webview-host/seforimApi'
+import { useSeforimLibraryDownload } from '@/composables/useSeforimLibraryDownload'
+import {
+  clearDbPath,
+  getDbPathInfo,
+  setDbPath,
+  pickDbPath as pickDbPathWithDialog,
+  pickLibraryArchivePath,
+  pickLocalFilePath,
+  isOwnSeforimLibraryInUse,
+  getTurnOffLibraryUpdates,
+  checkSeforimLibraryUpdateNow,
+  type SeforimLibraryUpdateCheck,
+} from '@/webview-host/bridge'
+
+// The KitveiHakodesh service owns the database path: it validates, persists (one registry
+// value for every runtime) and restarts on the new DB. The page then reloads.
+const { t } = useI18n()
+
+const dbPath = ref('')
+const dbExists = ref(true)
+const isOwnLibrary = ref(false)
+const isUpdatesOff = ref(false)
+
+onMounted(async () => {
+  const [info, own, off] = await Promise.all([getDbPathInfo(), isOwnSeforimLibraryInUse(), getTurnOffLibraryUpdates()])
+  if (info) {
+    dbPath.value = info.path
+    dbExists.value = info.exists
+  }
+  isOwnLibrary.value = own
+  isUpdatesOff.value = off === true
+  await loadLibraries()
+})
+
+async function pickDbPath() {
+  const picked = await pickDbPathWithDialog()
+  if (!picked) return
+  const previous = dbPath.value
+  dbPath.value = picked
+  await onDbPathChanged(previous, picked)
+}
+
+async function commitDbPath(newPath: string) {
+  const prev = dbPath.value
+  try {
+    await setDbPath(newPath)
+    dbPath.value = newPath
+    await onDbPathChanged(prev, newPath)
+  } catch (err) {
+    console.error('[settings] setDbPath failed:', err)
+    dbPath.value = prev
+  }
+}
+
+async function resetDbPath() {
+  const previous = dbPath.value
+  const defaultPath = await clearDbPath()
+  if (defaultPath !== null) {
+    dbPath.value = defaultPath
+    await onDbPathChanged(previous, defaultPath)
+  }
+}
+
+// "Check now": only for our own copy while updates are on. The answer is one line under the button;
+// a newer release then installs in the background and the download status shows its progress.
+const isChecking = ref(false)
+const checkResult = ref<SeforimLibraryUpdateCheck | ''>('')
+
+async function checkNow() {
+  isChecking.value = true
+  checkResult.value = ''
+  try {
+    checkResult.value = await checkSeforimLibraryUpdateNow()
+  } finally {
+    isChecking.value = false
+  }
+}
+
+// Download / import of this app's own copy; only offered while no library is in use.
+// A library of Otzaria or Zayit is updated by those apps, not here.
+const libraryDownload = useSeforimLibraryDownload()
+
+async function importLibraryFile() {
+  const path = await pickLibraryArchivePath()
+  if (path) await libraryDownload.importArchive(path)
+}
+
+
+// ── More book libraries ───────────────────────────────────────────────────────
+// Extra book databases (files like the main seforim.db), listed right here. The service keeps
+// the list; every add / remove is saved at once.
+
+const libraries = ref<AdditionalLibrary[]>([])
+const isLibrariesLoading = ref(true)
+const isLibrariesBusy = ref(false)
+const librariesError = ref('')
+const isLibrariesChanged = ref(false)
+
+async function resumeRunningUpdates() {
+  for (const library of libraries.value) {
+    try {
+      const status = await additionalLibraryUpdateStatus(library.slot)
+      if (status.phase !== 'idle' && status.phase !== 'done') {
+        updateStatuses.value[library.slot] = status
+        updatePoll ??= setInterval(pollUpdates, 1000)
+      }
+    } catch (error) {
+      console.error('[settings] additionalLibraryUpdateStatus failed:', error)
+    }
+  }
+}
+
+async function loadLibraries() {
+  try {
+    libraries.value = await listAdditionalLibraries()
+    void resumeRunningUpdates()
+  } catch (error) {
+    console.error('[settings] listAdditionalLibraries failed:', error)
+    librariesError.value = error instanceof Error ? error.message : t('settings.libraries.listFailed')
+  } finally {
+    isLibrariesLoading.value = false
+  }
+}
+
+async function changeLibraries(change: () => Promise<AdditionalLibrary[]>) {
+  isLibrariesBusy.value = true
+  librariesError.value = ''
+  try {
+    libraries.value = await change()
+    isLibrariesChanged.value = true
+  } catch (error) {
+    console.error('[settings] additional libraries change failed:', error)
+    librariesError.value = error instanceof Error ? error.message : t('settings.libraries.pickFailed')
+  } finally {
+    isLibrariesBusy.value = false
+  }
+}
+
+async function addLibrary() {
+  const picked = await pickLocalFilePath({ dbOnly: true })
+  if (!picked) return
+  const label = picked.fileName.replace(/\.[^.]+$/, '')
+  await changeLibraries(() => addAdditionalLibrary(picked.filePath, label))
+}
+
+// "Check for update" on an extra library: asks its own signed manifest; nothing is downloaded.
+const updateChecks = ref<Record<number, AdditionalLibraryUpdate | 'checking'>>({})
+
+async function checkLibraryUpdate(slot: number) {
+  const run = updateStatuses.value[slot]
+  if (run && (run.phase === 'done' || run.phase === 'idle')) delete updateStatuses.value[slot]
+  updateChecks.value[slot] = 'checking'
+  try {
+    updateChecks.value[slot] = await checkAdditionalLibraryUpdate(slot)
+  } catch (error) {
+    console.error('[settings] checkAdditionalLibraryUpdate failed:', error)
+    updateChecks.value[slot] = {
+      slot, hasUpdateSource: true, installedVersion: 0, latestVersion: 0, updateAvailable: false,
+      releaseNotes: '', fullDownloadBytes: 0, patchDownloadBytes: 0,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+// "Update now": the service downloads, verifies and replaces the file in the background; this polls it.
+const updateStatuses = ref<Record<number, AdditionalLibraryUpdateStatus>>({})
+let updatePoll: ReturnType<typeof setInterval> | null = null
+
+async function updateLibrary(slot: number) {
+  try {
+    updateStatuses.value[slot] = await startAdditionalLibraryUpdate(slot)
+  } catch (error) {
+    console.error('[settings] startAdditionalLibraryUpdate failed:', error)
+    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error) }
+    return
+  }
+  updatePoll ??= setInterval(pollUpdates, 1000)
+}
+
+async function pollUpdates() {
+  let running = false
+  for (const slot of Object.keys(updateStatuses.value).map(Number)) {
+    const before = updateStatuses.value[slot]
+    if (!before) continue
+    if (before.phase === 'done' || (before.phase === 'idle' && before.error)) continue
+    try {
+      let now = await additionalLibraryUpdateStatus(slot)
+      if (now.phase === 'idle' && !now.error && before.phase !== 'idle') {
+        // It was running and the service now knows nothing of it: the service restarted mid-update.
+        now = { ...now, error: 'The update stopped unexpectedly (the service restarted?). The downloaded part is kept; try again.' }
+      }
+      updateStatuses.value[slot] = now
+      if (now.phase === 'done') {
+        delete updateChecks.value[slot]
+        isLibrariesChanged.value = true
+      }
+      if (now.error) console.error('[settings] library update failed:', now.error)
+      else if (now.phase !== 'done') running = true
+    } catch (error) {
+      console.error('[settings] additionalLibraryUpdateStatus failed:', error)
+      running = true   // one failed call (a service restart, a pipe hiccup) must not end the polling
+    }
+  }
+  if (!running && updatePoll) {
+    clearInterval(updatePoll)
+    updatePoll = null
+  }
+}
+
+onBeforeUnmount(() => {
+  if (updatePoll) clearInterval(updatePoll)
+})
+
+/** The one line shown while an update runs, after it, or when it failed; '' when none was started. */
+function updateRunLine(slot: number): string {
+  const s = updateStatuses.value[slot]
+  if (!s) return ''
+  if (s.error) return t('settings.libraries.updateFailed', { error: s.error.split('\n')[0] })
+  const mb = (bytes: number) => Math.round(bytes / 1048576)
+  switch (s.phase) {
+    case 'downloading':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseDownloading', { done: mb(s.done), total: mb(s.total) }) })
+    case 'unpacking':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseUnpacking') })
+    case 'verifying':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseVerifying') })
+    case 'replacing':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseReplacing') })
+    case 'done':
+      return t('settings.libraries.updated', { version: s.version })
+    default:
+      return ''
+  }
+}
+
+function canUpdate(slot: number): boolean {
+  const check = updateChecks.value[slot]
+  const phase = updateStatuses.value[slot]?.phase
+  return !!check && check !== 'checking' && check.updateAvailable && (!phase || phase === 'idle')
+}
+
+const isUpdateRunning = (slot: number) => {
+  const phase = updateStatuses.value[slot]?.phase
+  return !!phase && phase !== 'idle' && phase !== 'done'
+}
+
+/** The one line shown under a library after a check. */
+function updateLine(slot: number): string {
+  const check = updateChecks.value[slot]
+  if (!check) return ''
+  if (check === 'checking') return t('settings.libraries.checkingUpdate')
+  if (check.error) {
+    console.error('[settings] library update check:', check.error)
+    return t('settings.libraries.checkFailed', { error: check.error })
+  }
+  if (!check.hasUpdateSource) return t('settings.libraries.noUpdateSource')
+  if (!check.updateAvailable) return t('settings.libraries.upToDate', { version: check.installedVersion })
+  const bytes = check.patchDownloadBytes || check.fullDownloadBytes
+  return t('settings.libraries.updateAvailable', {
+    latest: check.latestVersion, installed: check.installedVersion, size: Math.max(1, Math.round(bytes / 1048576)),
+  })
+}
+
+// Automatic updates: only offered for a library that provides an update address; off until turned on here.
+const autoUpdateBusy = ref(false)
+
+async function setAutoUpdate(slot: number, box: HTMLInputElement) {
+  autoUpdateBusy.value = true
+  try {
+    libraries.value = await setAdditionalLibraryAutoUpdate(slot, box.checked)
+  } catch (error) {
+    console.error('[settings] setAdditionalLibraryAutoUpdate failed:', error)
+    librariesError.value = error instanceof Error ? error.message : String(error)
+    box.checked = libraries.value.find((l) => l.slot === slot)?.autoUpdate ?? false   // the box shows what is really set
+  } finally {
+    autoUpdateBusy.value = false
+  }
+}
+
+const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
+</script>
+
+<template>
+  <div data-section="section-library" :data-section-label="$t('settings.advanced.librarySection')">
+    <div id="section-library" class="section-label">{{ $t('settings.advanced.librarySection') }}</div>
+
+    <SettingRow
+      v-if="!dbExists"
+      :label="$t('settings.advanced.libraryMissing')"
+      :hint="$t('settings.advanced.libraryMissingHint')"
+    >
+      <button class="settings-btn" :disabled="libraryDownload.isRunning.value" @click="libraryDownload.start()">
+        {{ libraryDownload.statusText.value || $t('settings.db.downloadLibrary') }}
+      </button>
+      <button class="settings-btn" :disabled="libraryDownload.isRunning.value" @click="importLibraryFile">
+        {{ $t('settings.db.importLibrary') }}
+      </button>
+    </SettingRow>
+
+    <SettingRow
+      v-else
+      :label="isOwnLibrary ? $t('settings.advanced.libraryOwn') : $t('settings.advanced.libraryOther')"
+      :hint="isOwnLibrary ? (isUpdatesOff ? $t('settings.advanced.libraryUpdatesOff') : $t('settings.advanced.libraryOwnHint')) : ''"
+    >
+      <template v-if="isOwnLibrary && !isUpdatesOff">
+        <button class="settings-btn" :disabled="isChecking || libraryDownload.isRunning.value" @click="checkNow">
+          {{ isChecking ? $t('settings.advanced.libraryChecking') : $t('settings.advanced.libraryCheckNow') }}
+        </button>
+        <span v-if="libraryDownload.isRunning.value && libraryDownload.statusText.value" class="library-check-result">{{ libraryDownload.statusText.value }}</span>
+        <span v-else-if="checkResult" class="library-check-result">{{ $t(`settings.advanced.libraryCheck${checkResult}`) }}</span>
+      </template>
+    </SettingRow>
+
+    <SettingRow
+      :label="$t('settings.advanced.dbPath')"
+      :hint="$t('settings.advanced.dbPathHint')"
+    >
+      <SettingsPagePathField
+        :value="dbPath"
+        :placeholder="$t('settings.advanced.noPath')"
+        :clearable="true"
+        :editable="true"
+        @pick="pickDbPath"
+        @clear="resetDbPath"
+        @commit="commitDbPath"
+      />
+    </SettingRow>
+
+    <SettingRow
+      :label="$t('settings.libraries.title')"
+      :hint="$t('settings.libraries.desc')"
+    >
+      <div class="libraries">
+        <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
+        <div v-for="library in libraries" :key="library.slot" class="libraries-item">
+          <div class="libraries-text">
+            <span class="libraries-label">{{ library.label }}</span>
+            <span class="libraries-path">{{ library.path }}</span>
+            <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
+            <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
+            <span v-else-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
+            <label v-if="library.hasUpdateSource || library.autoUpdate" class="libraries-auto">
+              <input
+                type="checkbox"
+                :checked="library.autoUpdate"
+                :disabled="autoUpdateBusy"
+                @change="setAutoUpdate(library.slot, $event.target as HTMLInputElement)"
+              />
+              <span>{{ $t('settings.libraries.autoUpdate') }}</span>
+            </label>
+            <span v-if="library.hasUpdateSource" class="libraries-update">{{ $t('settings.libraries.autoUpdateHint') }}</span>
+          </div>
+          <button
+            v-if="canUpdate(library.slot)"
+            class="libraries-update-now"
+            :disabled="isLibrariesBusy || isUpdateRunning(library.slot)"
+            @click="updateLibrary(library.slot)"
+          >
+            {{ $t('settings.libraries.updateNow') }}
+          </button>
+          <button
+            class="libraries-remove libraries-check"
+            :title="$t('settings.libraries.checkUpdate')"
+            :disabled="isLibrariesBusy || updateChecks[library.slot] === 'checking'"
+            @click="checkLibraryUpdate(library.slot)"
+          >
+            <IconArrowSync20Regular />
+          </button>
+          <button
+            class="libraries-remove"
+            :title="$t('settings.libraries.remove')"
+            :disabled="isLibrariesBusy"
+            @click="removeLibrary(library.slot)"
+          >
+            <IconDelete20Regular />
+          </button>
+        </div>
+
+        <button class="libraries-item libraries-add" :disabled="isLibrariesBusy" @click="addLibrary">
+          <IconDatabaseLink20Regular />
+          <span>{{ $t('settings.libraries.add') }}</span>
+        </button>
+
+        <MessageBanner v-if="librariesError" :message="librariesError" @dismiss="librariesError = ''" />
+        <p v-if="isLibrariesChanged" class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
+      </div>
+    </SettingRow>
+  </div>
+</template>
+
+<style scoped>
+.library-check-result {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.libraries {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.libraries-empty,
+.libraries-note {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.libraries-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.libraries-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 4px;
+}
+
+.libraries-label {
+  font-weight: 600;
+}
+
+.libraries-path {
+  direction: ltr;
+  text-align: end;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.libraries-update-now {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.libraries-update-now:hover:not(:disabled) {
+  background: var(--control-bg-hover);
+}
+
+.libraries-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.libraries-update {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.libraries-problem {
+  color: var(--status-danger);
+}
+
+.libraries-remove {
+  flex: none;
+  display: inline-flex;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.libraries-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+}
+
+.libraries-remove.libraries-check:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.libraries-remove.libraries-check svg {
+  color: var(--text-secondary);
+}
+
+.libraries-remove:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* theme.css pins `svg { color: var(--text-secondary) }`; re-point the icons. */
+.libraries-remove svg {
+  width: 16px;
+  height: 16px;
+  color: var(--status-danger);
+}
+
+.libraries-add {
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  text-align: start;
+  color: var(--accent-color);
+}
+
+.libraries-add:hover:not(:disabled) span {
+  text-decoration: underline;
+}
+
+.libraries-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.libraries-add svg {
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}
+</style>

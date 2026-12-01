@@ -36,7 +36,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             BookInfo? book = null;
             using var conn = Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetBookById(SchemaOf(conn).BookHasDependenceType);
+            cmd.CommandText = SeforimDbSqlStrings.GetBookById(SchemaOf(conn));
             cmd.Parameters.AddWithValue("@id", id);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -137,6 +137,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <param name="fromLineIndex">first lineIndex to return (a range start, not a row offset).</param>
         public List<LineRow> GetLinesPaged(int bookId, int limit, int fromLineIndex, int versionId = 0)
         {
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return GetLinesPagedOfAdditionalLibrary(bookId, limit, fromLineIndex, versionId);
             var list = new List<LineRow>();
             using var conn = Open();
             using var codec = CodecFor(conn);
@@ -155,7 +156,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 list.Add(new LineRow
                 {
-                    Id = r.GetInt32(0),
+                    Id = r.GetInt64(0),
                     LineIndex = r.IsDBNull(1) ? 0 : r.GetInt32(1),
                     Content = isVersionRead
                         ? ReadVersionLineContent(r, codec)
@@ -418,10 +419,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 list.Add(new TocEntryRow
                 {
-                    Id = r.GetInt32(0),
-                    ParentId = r.IsDBNull(1) ? null : r.GetInt32(1),
+                    Id = r.GetInt64(0),
+                    ParentId = r.IsDBNull(1) ? null : r.GetInt64(1),
                     Level = r.IsDBNull(2) ? 0 : r.GetInt32(2),
-                    LineId = r.IsDBNull(3) ? null : r.GetInt32(3),
+                    LineId = r.IsDBNull(3) ? null : r.GetInt64(3),
                     HasChildren = r.IsDBNull(4) ? 0 : r.GetInt32(4),
                     Text = r.IsDBNull(5) ? "" : r.GetString(5),
                     LineIndex = r.IsDBNull(6) ? null : r.GetInt32(6),
@@ -812,24 +813,25 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Lines → their TOC entry, plus each distinct entry's path once. Lines of one
         /// section share an entry, so the path walk (and the wire) is per entry, not per line.</summary>
-        public TocPathsForLinesResult GetTocPathsForLines(List<int> lineIds)
+        public TocPathsForLinesResult GetTocPathsForLines(List<long> lineIds)
         {
             var result = new TocPathsForLinesResult();
             if (lineIds is null || lineIds.Count == 0) return result;
             using var conn = Open();
-            var entryIds = new List<int>();
+            if (!SchemaOf(conn).HasLineTocTables) return result;
+            var entryIds = new List<long>();
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = SeforimDbSqlStrings.GetTocEntryForLines(lineIds.Count);
                 BindList(cmd, "p", lineIds);
                 using var r = cmd.ExecuteReader();
-                var seen = new HashSet<int>();
+                var seen = new HashSet<long>();
                 while (r.Read())
                 {
-                    int entryId = r.GetInt32(2);
+                    long entryId = r.GetInt64(2);
                     result.Lines.Add(new LineTocEntryRow
                     {
-                        LineId = r.GetInt32(0),
+                        LineId = r.GetInt64(0),
                         BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1),
                         TocEntryId = entryId,
                     });
@@ -846,7 +848,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 {
                     result.Paths.Add(new TocEntryPathRow
                     {
-                        TocEntryId = r.GetInt32(0),
+                        TocEntryId = r.GetInt64(0),
                         Path = r.IsDBNull(1) ? "" : r.GetString(1),
                     });
                 }
@@ -1071,6 +1073,118 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// ATTACHes every additional library the user configured (Settings > Advanced) to a connection
+        /// on the primary database, each as schema "lib{slot}". Returns the ones now attached, and
+        /// reports the ones left out with the reason, so the host can show it. A library whose file is
+        /// gone or damaged, or that lacks book/line, is skipped: the primary library never depends on it.
+        /// </summary>
+        internal List<SeforimDbAdditionalLibrary> AttachAdditionalLibraries(
+            SqliteConnection conn, List<(SeforimDbAdditionalLibrary Library, string Reason)>? skipped = null)
+        {
+            var attached = new List<SeforimDbAdditionalLibrary>();
+            foreach (var library in SeforimDbAdditionalLibraries.GetAll())
+            {
+                // SQLite allows 10 attached databases and the companion takes one: leave headroom.
+                if (attached.Count >= MaxAttachedLibraries)
+                {
+                    skipped?.Add((library, "too many libraries: at most " + MaxAttachedLibraries + " are read at once"));
+                    continue;
+                }
+                string? reason = TryAttachLibrary(conn, library);
+                if (reason == null) attached.Add(library);
+                else skipped?.Add((library, reason));
+            }
+            return attached;
+        }
+
+        private static string? TryAttachLibrary(SqliteConnection conn, SeforimDbAdditionalLibrary library)
+        {
+            if (!File.Exists(library.Path)) return "the file is not on disk: " + library.Path;
+            try
+            {
+                // A pooled connection keeps the schema attached: it was probed when it was attached, and a
+                // slot's file never changes (slots are never reused), so there is nothing to ask again.
+                if (SchemaAttached(conn, library.Alias)) return null;
+
+                using (var attach = conn.CreateCommand())
+                {
+                    attach.CommandText = SeforimDbSqlStrings.AttachLibrary(library.Alias);
+                    attach.Parameters.AddWithValue("$path", library.Path);
+                    attach.ExecuteNonQuery();
+                }
+                using var probe = conn.CreateCommand();
+                probe.CommandText = SeforimDbSqlStrings.LibraryRequiredTables(library.Alias);
+                int found = 0;
+                using (var r = probe.ExecuteReader()) while (r.Read()) found++;
+                if (found == 2) return null;
+
+                // Not a book database: do not leave it attached, or the next open would take it for good.
+                DetachSchema(conn, library.Alias);
+                return "the file has no book/line tables (not a seforim database)";
+            }
+            catch (SqliteException e)
+            {
+                try { DetachSchema(conn, library.Alias); } catch (SqliteException) { /* not attached: nothing to undo */ }
+                return "SQLite could not open it: " + e.Message;
+            }
+        }
+
+        /// <summary>The most additional libraries attached at once (SQLite's limit is 10, the companion uses one).</summary>
+        private const int MaxAttachedLibraries = 8;
+
+        private static void DetachSchema(SqliteConnection conn, string alias)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.DetachLibrary(alias);
+            cmd.ExecuteNonQuery();
+        }
+
+        /// <summary>Closes every pooled connection, so no file they hold open blocks a rename or delete
+        /// (an extra library being replaced by its update).</summary>
+        internal static void ReleaseAllConnections() => SqliteConnection.ClearAllPools();
+
+        /// <summary>The schema_meta key/values of a library FILE (empty when it has no such table).</summary>
+        internal static Dictionary<string, string> ReadSchemaMetaOfFile(string path)
+        {
+            var meta = new Dictionary<string, string>(StringComparer.Ordinal);
+            using var conn = SqliteConnectionFactory.OpenCorpusRead(path);
+            if (!SeforimDbSchema.TableExists(conn, "schema_meta")) return meta;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.ReadSchemaMetaAll;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                if (!r.IsDBNull(0) && !r.IsDBNull(1)) meta[r.GetString(0)] = r.GetString(1);
+            return meta;
+        }
+
+        /// <summary>Null when the file opens as SQLite and has the book and line tables, else why not.</summary>
+        internal static string? ProbeLibraryFile(string path)
+        {
+            try
+            {
+                using var conn = SqliteConnectionFactory.OpenCorpusRead(path);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.LibraryRequiredTables("main");
+                int found = 0;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) found++;
+                return found == 2 ? null : "the file has no book/line tables (not a seforim database)";
+            }
+            catch (SqliteException e)
+            {
+                return "SQLite could not open it: " + e.Message;
+            }
+        }
+
+        private static bool SchemaAttached(SqliteConnection conn, string name)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.IsSchemaAttached;
+            cmd.Parameters.AddWithValue("@name", name);
+            return cmd.ExecuteScalar() != null;
         }
 
         private static bool CompanionAttached(SqliteConnection conn)
@@ -1354,6 +1468,7 @@ namespace KitveiHakodesh.Core.SeforimDb
         {
             var list = new List<BookSummaryRow>();
             if (bookIds is null || bookIds.Count == 0) return list;
+            if (bookIds.Exists(id => id >= SeforimDbLibraryId.SmallIdBand)) return GetBookSummariesAcrossLibraries(bookIds);
             using var conn = Open();
             var byId = new Dictionary<int, BookSummaryRow>();
             foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
@@ -1413,6 +1528,115 @@ namespace KitveiHakodesh.Core.SeforimDb
                 while (r.Read()) bookIds.Add(r.GetInt32(0));
             }
             return (folders, bookIds);
+        }
+
+        /// <summary>Every category and each category's direct book count, once for the primary library
+        /// (slot 0) and once for each additional library that attached. Small tables (hundreds of rows).</summary>
+        internal List<SeforimDbCategorySource> ReadCategorySources()
+        {
+            var sources = new List<SeforimDbCategorySource>();
+            using var conn = Open();
+            var attached = AttachAdditionalLibraries(conn);
+            sources.Add(ReadCategorySource(conn, 0, "main"));
+            foreach (var library in attached) sources.Add(ReadCategorySource(conn, library.Slot, library.Alias));
+            return sources;
+        }
+
+        private static SeforimDbCategorySource ReadCategorySource(SqliteConnection conn, int slot, string alias)
+        {
+            var source = new SeforimDbCategorySource(slot);
+            bool hasOrderIndex;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.CategoryHasOrderIndexIn(alias);
+                hasOrderIndex = cmd.ExecuteScalar() != null;
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.GetAllCategoriesIn(alias, hasOrderIndex);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    source.Categories.Add((r.GetInt32(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2)));
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = SeforimDbSqlStrings.GetDirectBookCountsIn(alias);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) source.DirectBookCounts[r.GetInt32(0)] = r.GetInt32(1);
+            }
+            return source;
+        }
+
+        /// <summary>The book ids (library-local) filed directly in one category of the primary library
+        /// (slot 0) or of an attached one, in book order.</summary>
+        internal List<int> ReadCategoryBookIdsIn(int slot, int localCategoryId)
+        {
+            var ids = new List<int>();
+            using var conn = Open();
+            string alias = slot == 0 ? "main" : "lib" + slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetCategoryBookIdsIn(alias);
+            cmd.Parameters.AddWithValue("@categoryId", localCategoryId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt32(0));
+            return ids;
+        }
+
+        /// <summary>Title and category of each book (id, title, categoryId or null); ids the file does not
+        /// have are absent. Used for an additional library's summaries.</summary>
+        internal List<(int Id, string Title, int? CategoryId)> ReadBookTitlesAndCategories(List<int> bookIds)
+        {
+            var rows = new List<(int, string, int?)>();
+            if (bookIds.Count == 0) return rows;
+            using var conn = Open();
+            foreach (var part in bookIds.Distinct().Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookTitlesAndCategories(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    rows.Add((r.GetInt32(0), r.IsDBNull(1) ? "" : r.GetString(1), r.IsDBNull(2) ? null : r.GetInt32(2)));
+            }
+            return rows;
+        }
+
+        /// <summary>Each book's authors, ', '-joined; empty when the library has no author tables.</summary>
+        internal Dictionary<int, string> ReadBookAuthorsOf(List<int> bookIds)
+        {
+            var authors = new Dictionary<int, string>();
+            if (bookIds.Count == 0) return authors;
+            using var conn = Open();
+            if (!SchemaOf(conn).HasBookAuthors) return authors;
+            foreach (var part in bookIds.Distinct().Chunk(900))
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBookAuthors(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                    if (!r.IsDBNull(1)) authors[r.GetInt32(0)] = r.GetString(1);
+            }
+            return authors;
+        }
+
+        /// <summary>The books whose category row is missing, in every ADDITIONAL library that attached, as
+        /// (slot, library-local id). One connection for all of them.</summary>
+        internal List<(int Slot, int LocalId)> ReadOrphanBookIdsOfLibraries()
+        {
+            var ids = new List<(int, int)>();
+            using var conn = Open();
+            // A library that did not attach (file gone, not a book database) has no schema to ask.
+            foreach (var library in AttachAdditionalLibraries(conn))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetOrphanBookIdsIn(library.Alias);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids.Add((library.Slot, r.GetInt32(0)));
+            }
+            return ids;
         }
 
         /// <summary>Raw rows of every top-level category (id, title).</summary>
@@ -1986,6 +2210,11 @@ namespace KitveiHakodesh.Core.SeforimDb
             for (int i = 0; i < values.Count; i++) cmd.Parameters.AddWithValue("@" + prefix + i, values[i]);
         }
 
+        private static void BindList(SqliteCommand cmd, string prefix, List<long> values)
+        {
+            for (int i = 0; i < values.Count; i++) cmd.Parameters.AddWithValue("@" + prefix + i, values[i]);
+        }
+
         // ── Schema probes (tables and columns differ across seforim-DB schema versions) ──────
 
         /// <summary>The probed shape of the open library (SeforimDbSchema caches it per file).</summary>
@@ -2287,15 +2516,26 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return rows;
             }
 
-            /// <summary>GetLinkTargetForSourceLineAndBook's first row: (line id, lineIndex - 0 when NULL).</summary>
-            internal (int LineId, int LineIndex)? ReadLinkTarget(int sourceLineId, int targetBookId)
+            /// <summary>Every link target of a source line in a target book: (line id, lineIndex - 0 when NULL, reference, link type name).</summary>
+            internal List<(int LineId, int LineIndex, string? HeRef, string? TypeName)> ReadLinkTargets(int sourceLineId, int targetBookId)
             {
+                var list = new List<(int, int, string?, string?)>();
                 using var cmd = _conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.GetLinkTargetForSourceLineAndBook;
+                cmd.CommandText = SeforimDbSqlStrings.RelatedLinkTargets;
                 cmd.Parameters.AddWithValue("@sourceLineId", sourceLineId);
                 cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
                 using var r = cmd.ExecuteReader();
-                return r.Read() ? (r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1)) : null;
+                while (r.Read())
+                    list.Add((r.GetInt32(0), r.IsDBNull(1) ? 0 : r.GetInt32(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+                return list;
+            }
+
+            internal string? ReadLineHeRef(int lineId)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.RelatedLineHeRef;
+                cmd.Parameters.AddWithValue("@id", lineId);
+                return cmd.ExecuteScalar() as string;
             }
 
             internal int? ReadNearestLinkedLineId(int fromBookId, int targetBookId, int lineIndex, bool ahead)

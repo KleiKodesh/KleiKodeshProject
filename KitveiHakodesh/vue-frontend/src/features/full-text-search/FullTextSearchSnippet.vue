@@ -186,7 +186,7 @@ const fitter: SnippetFitter = {
     if (!el.value) return false
     const at = matchPosition()
     if (!at || at.middle <= PAST_MIDDLE) return false
-    const markAt = props.html.indexOf('<mark>')
+    const markAt = props.html.indexOf('<mark')
     if (markAt < 0) return false
     lead = props.html.slice(0, markAt).trim().replace(/^…\s*/, '').split(/\s+/).filter(Boolean)
     rest = props.html.slice(markAt)
@@ -251,7 +251,7 @@ useHostResizeObserver(el, () => {
 <style scoped>
 .snippet {
   font-family: var(--text-font);
-  font-size: 1em;
+  font-size: 0.88em;
   line-height: var(--line-height, 1.5);
   color: var(--text-secondary);
   direction: rtl;
@@ -268,7 +268,7 @@ useHostResizeObserver(el, () => {
 .snippet :deep(.match),
 .snippet :deep(mark) {
   background: transparent;
-  color: var(--accent-color);
+  color: color-mix(in srgb, var(--accent-color) 70%, transparent);
   font-weight: 600;
   user-select: text;
 }

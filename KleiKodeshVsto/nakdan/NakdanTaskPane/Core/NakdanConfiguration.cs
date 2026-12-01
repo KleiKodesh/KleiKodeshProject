@@ -11,12 +11,21 @@ namespace NakdanTaskPane.Core
     // ═══════════════════════════════════════════════════════════
     //  DICTA GENRE
     // ═══════════════════════════════════════════════════════════
+    // The genres Dicta's Nakdan API accepts (2026-12-01: "bible" is refused, "poetry" gave the
+    // same result as "modern", so both were dropped). Offline nikud has no genres.
     public enum DictaGenre
     {
-        Bible,
         Rabbinic,
         Modern,
-        Poetry,
+        Premodern,
+    }
+
+    // Who adds the nikud: Dicta's server (most accurate, every genre) or the Nakdimon model on
+    // this computer (faster, no internet, modern Hebrew only).
+    public enum NakdanMode
+    {
+        Online,
+        Offline,
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -49,5 +58,7 @@ namespace NakdanTaskPane.Core
         public ICollection<string> IgnoredStyles { get; set; } = new List<string>();
 
         public DictaGenre Genre { get; set; } = DictaGenre.Modern;
+
+        public NakdanMode Mode { get; set; } = NakdanMode.Online;
     }
 }

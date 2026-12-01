@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import { computed, ref, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconSearch20Regular,
   IconDismiss20Regular,
@@ -50,7 +50,9 @@ const props = withDefaults(defineProps<{
   resultsKeydown?: (event: KeyboardEvent) => boolean
   /** Shows the folder-search button: searches the files in the page's folders without an index. */
   showFolderSearch?: boolean
-}>(), { indexSortOrder: 'catalogOrder' })
+  /** Storage name of the recent-searches list (חיפושים אחרונים); pages that must not share the library search's list pass their own. */
+  historyKey?: string
+}>(), { indexSortOrder: 'catalogOrder', historyKey: 'fts-search' })
 const emit = defineEmits<{
   search: [string]
   folderSearch: [string]
@@ -70,7 +72,7 @@ const optionsBtnRef = ref<HTMLElement | null>(null)
 // The app's own recent-searches list (works in WebView2, unlike the browser's native
 // form autofill). recents.query IS the input's model. Committing a suggestion
 // (click / Enter) runs the search immediately.
-const recents = useRecentSearches({ key: 'fts-search', onSelect: () => handleSearch() })
+const recents = useRecentSearches({ key: props.historyKey, onSelect: () => handleSearch() })
 const localQuery = recents.query
 localQuery.value = props.searchQuery
 
@@ -143,22 +145,7 @@ const PLACEHOLDERS = [
   'כי ביצחק @רשי @רמבן',
   'קיש קיש קריא @בבלי בבא מציעא',
 ]
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0, charIdx = 0, pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-
-watch(localQuery, (v) => (v ? pauseTyping() : resumeTyping()))
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => localQuery.value)
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 

@@ -1,4 +1,4 @@
-import { highlightSearchMatches, SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches, highlightSearchWords, SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 
 /**
  * The class FastDocView gives the span holding a phonetic guide's rest after its comma, on the base line
@@ -45,7 +45,7 @@ const HEAD_MARK = '<mark class="search-match">'
  * unmarked (and with a ruby, closes the ruby early). The first marks are numbered in reading order, which setCurrentMark
  * follows, since the page order of guide and base differs.
  */
-export function highlightFastDocViewSearchMatches(html: string, query: string): string {
+export function highlightFastDocViewSearchMatches(html: string, query: string, words: readonly string[] | null = null): string {
   const unshown: string[] = []
   const visible = html.includes(UNSHOWN_ATTRIBUTE) ? withoutUnshown(html, unshown) : html
   const shown = visible.includes(VISIBILITY_ATTRIBUTE) ? withoutInvisibleText(visible, unshown) : visible
@@ -57,7 +57,8 @@ export function highlightFastDocViewSearchMatches(html: string, query: string): 
     hidden.push(base.slice(rest.length))
     return `<ruby>${guide}${SPLIT}${COMMA_OPEN},${COMMA_CLOSE}${rest}${HIDDEN(hidden.length - 1)}</ruby>`
   })
-  const marked = highlightSearchMatches(reading, query, { ignoreCase: true })
+  // `words` (not null): the words a query language matched (wildcards, fuzzy...), marked instead of the typed text - none yet, none marked
+  const marked = words ? highlightSearchWords(reading, words, { ignoreCase: true }) : highlightSearchMatches(reading, query, { ignoreCase: true })
   if (marked === reading) return html
 
   const placed = splitMarksAtTags(marked)

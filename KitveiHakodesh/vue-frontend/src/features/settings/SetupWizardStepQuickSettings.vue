@@ -13,7 +13,7 @@ import ToggleGroup from './ToggleGroup.vue'
 const settings = useSettingsStore()
 const { resumeLastRead, hebrewBooksLocalFolder } = storeToRefs(settings)
 
-// Same wiring as the settings page (SettingsPageAdvancedSection).
+// Same wiring as the settings page (SettingsPageHebrewBooksSection / LocalFileSearchSection).
 async function pickHebrewBooksFolder() {
   const result = await pickFolder()
   if (result) hebrewBooksLocalFolder.value = result

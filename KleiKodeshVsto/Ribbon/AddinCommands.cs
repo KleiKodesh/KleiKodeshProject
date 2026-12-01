@@ -52,6 +52,12 @@ namespace KleiKodesh.Ribbon
                     case "RegexFind":
                         WpfTaskPane.Show(id, () => new RegexFindTaskPane.UI.RegexFindView(Globals.ThisAddIn.Application, Globals.Factory), AddinText.Label(id));
                         break;
+                    case "ProgramInPane":
+                        KleiKodesh.ProgramInPane.ProgramInPane.PickAndOpen();
+                        break;
+                    case "ExeInPane":
+                        KleiKodesh.ProgramInPane.ProgramInPane.PickExeAndOpen();
+                        break;
                     case "NewPane":
                         TaskPaneManager.OpenNewPane();
                         break;

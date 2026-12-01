@@ -15,7 +15,7 @@
 								getImage="getImage"
 								onAction="button_Click"/>
 
-						<menu itemSize="large">
+						<menu itemSize="normal">
 
 							<!-- Shown only while a downloaded update waits; its colour follows its age. tag="paneAction": the
 								 side-pane switcher lists it too (as an action row), but it is never a pane to open. -->
@@ -86,13 +86,6 @@
 									onAction="button_Click"
 									getVisible="getVisible"/>
 
-							<button id="NewPane"
-								getLabel="getLabel"
-								getScreentip="getLabel"
-								getSupertip="getSupertip"
-								getImage="getImage"
-								onAction="button_Click"/>
-
 							<!--<button id="OpenChildDoc"
 							label="פתח מסמך בחלונית משנה"
 							screentip="מסמך בחלונית משנה"
@@ -111,6 +104,31 @@
 									getLabel="getLabel"
 									getImage="getImage"
 									onAction="button_Click"/>
+
+							<!-- The submenus, together at the end. -->
+							<menuSeparator id="SubmenusSep"/>
+
+							<!-- One submenu per side pane of this window (shown or hidden): show / close it. Fixed slots, shown as
+							     many as there are panes - the ribbon is invalidated whenever a side pane opens, closes, hides or
+							     swaps its view (SidePanes.Changed). -->
+							<button id="NewPane"
+									getLabel="getLabel"
+									getSupertip="getSupertip"
+									getImage="getImage"
+									onAction="button_Click"/>
+							<dynamicMenu id="SidePaneSlot1" tag="1" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot2" tag="2" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot3" tag="3" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot4" tag="4" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot5" tag="5" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot6" tag="6" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot7" tag="7" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+							<dynamicMenu id="SidePaneSlot8" tag="8" getLabel="getSidePaneLabel" getVisible="getSidePaneVisible" getImage="getImage" getContent="getSidePaneContent" invalidateContentOnDrop="true"/>
+
+							<!-- Another program in a pane: in a submenu named for the user's own responsibility. -->
+							<!-- The two pickers, then the programs / apps opened lately (built on each open: KeliKodeshRibbon.getUserResponsibilityContent). -->
+							<dynamicMenu id="UserResponsibility" getLabel="getLabel" getImage="getImage"
+									getContent="getUserResponsibilityContent" invalidateContentOnDrop="true"/>
 
 						</menu>
 					</splitButton>

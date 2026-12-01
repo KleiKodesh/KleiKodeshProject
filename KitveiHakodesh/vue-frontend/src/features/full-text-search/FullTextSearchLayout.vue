@@ -3,16 +3,20 @@ import { computed, ref, watch } from 'vue'
 import { useElementBounding } from '@vueuse/core'
 import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 import PageCard from '@/components/PageCard.vue'
+import FullTextSearchOptionsPanel from './FullTextSearchOptionsPanel.vue'
+import FullTextSearchCardFilterButton from './FullTextSearchCardFilterButton.vue'
+import type { useOptionsPanelBinding } from './useOptionsPanelBinding'
 
 /**
  * The full-text search page's frame: the bar dock at the top, the clean-page options card,
  * and the results. Every page that searches with this UI (the library search, the
  * user-space search) fills the same frame through its slots, so the layout lives once.
  *
- * Slots: `bar` (the search bar - moved into the card while it shows), `options` (the
- * options dropdown under the bar), `card-options` (the options inside the clean-page
- * card), `card-bar-end` (controls beside the bar in the card), `results` (the results column), `filter` (the filter dropdown under the bar -
- * it travels with the bar), `overlay` (anything over the whole page).
+ * The frame draws the search options itself (the dropdown under the bar and the clean-page card's
+ * copy, both from `optionsBinding`) and the card's filter button, so the pages do not repeat them.
+ * Slots: `bar` (the search bar - moved into the card while it shows), `results` (the results
+ * column), `filter` (the filter dropdown under the bar - it travels with the bar), `overlay`
+ * (anything over the whole page).
  */
 const props = defineProps<{
   /** Clean page: the bar and the options show as a centered card. */
@@ -21,9 +25,20 @@ const props = defineProps<{
   isFilterOpen: boolean
   /** Unique per page instance - names the card's slot the bar is teleported into. */
   instanceKey: string
-  /** The card's own filter button: in the card the filter dropdown hangs from it. */
-  cardFilterAnchor?: HTMLElement | null
+  /** What FullTextSearchOptionsPanel is bound to (useOptionsPanelBinding). */
+  optionsBinding: ReturnType<typeof useOptionsPanelBinding>
+  /** The card's own filter button (the filter dropdown hangs from it in the card). */
+  cardFilterLabel: string
+  cardFilterActive?: boolean
 }>()
+
+const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
+
+const optionsPanel = ref<InstanceType<typeof FullTextSearchOptionsPanel> | null>(null)
+const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
+const cardFilterAnchor = computed<HTMLElement | null>(() => cardFilterBtn.value?.el ?? null)
+// The pages close the panels on an outside click (useFullTextSearchPanelsClose) and need these.
+defineExpose({ optionsPanel, cardFilterEl: cardFilterAnchor })
 
 const cardBarSlotId = `fts-card-bar-${props.instanceKey.replace(/[^\w-]/g, '_')}`
 
@@ -40,28 +55,37 @@ const { bottom: cardBarSlotBottom, update: updateCardBarSlot } = useElementBound
 useHostBoundingUpdates(cardBarSlotRef, updateCardBarSlot)
 const CARD_BAR_SLOT_PADDING = 4
 const FILTER_BOTTOM_GAP = 8
+// The dropdown never reaches below the card's bottom edge (nor the results area's).
+const cardRef = ref<InstanceType<typeof PageCard> | null>(null)
+// The visible card (inside PageCard's padded outer wrapper), not the wrapper.
+const cardEl = computed<HTMLElement | null>(() =>
+  ((cardRef.value?.$el as HTMLElement | undefined)?.querySelector('.page-card') as HTMLElement | null) ?? null)
+const { bottom: cardBottom, update: updateCard } = useElementBounding(cardEl)
+useHostBoundingUpdates(cardEl, updateCard)
+const filterLimitBottom = computed(() => Math.min(resultsAreaBottom.value, cardBottom.value))
 const cardFilterHeight = computed(() =>
-  Math.max(0, resultsAreaBottom.value - (cardBarSlotBottom.value - CARD_BAR_SLOT_PADDING) - FILTER_BOTTOM_GAP))
+  Math.max(0, filterLimitBottom.value - (cardBarSlotBottom.value - CARD_BAR_SLOT_PADDING) - FILTER_BOTTOM_GAP))
 
 // With a card filter button, the dropdown hangs from it instead: its left edge at the
 // button's, its top at the button's bottom (offsets in the results area, its containing block).
-const anchorRef = computed(() => props.cardFilterAnchor ?? null)
+const anchorRef = cardFilterAnchor
 const anchor = useElementBounding(anchorRef)
 useHostBoundingUpdates(anchorRef, anchor.update)
 // Measured afresh on every open: the card was hidden (v-show) when the bounds were first
 // read, and a button that never resizes would keep those stale zeros.
-watch(() => [props.isFilterOpen, props.showOptionsCard, props.cardFilterAnchor], () => {
+watch(() => [props.isFilterOpen, props.showOptionsCard, cardFilterAnchor.value], () => {
   anchor.update()
   updateResultsArea()
+  updateCard()
 }, { flush: 'post' })
 const cardFilterStyle = computed(() => {
   if (!props.isFilterOpen || !props.showOptionsCard) return undefined
-  if (!props.cardFilterAnchor) return { '--card-filter-height': `${cardFilterHeight.value}px` }
+  if (!cardFilterAnchor.value) return { '--card-filter-height': `${cardFilterHeight.value}px` }
   return {
     '--card-filter-top': `${anchor.bottom.value - resultsAreaTop.value + 2}px`,
     // Kept on screen: never past the results area's right edge (8px gap), never left of it.
-    '--card-filter-left': `${Math.max(8, Math.min(anchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(300, resultsAreaWidth.value - 16)))}px`,
-    '--card-filter-height': `${Math.max(0, resultsAreaBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
+    '--card-filter-left': `${Math.max(8, Math.min(anchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(260, resultsAreaWidth.value - 16)))}px`,
+    '--card-filter-height': `${Math.max(0, filterLimitBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
   }
 })
 </script>
@@ -78,12 +102,18 @@ const cardFilterStyle = computed(() => {
         <slot name="bar" />
         <slot v-if="isFilterOpen" name="filter" />
       </Teleport>
-      <slot name="options" />
+      <FullTextSearchOptionsPanel
+        v-if="isOptionsOpen"
+        ref="optionsPanel"
+        v-bind="optionsBinding.props"
+        v-on="optionsBinding.on"
+        @close="emit('closeOptions')"
+      />
     </div>
 
     <div ref="resultsAreaRef" class="results-area">
       <!-- v-show, not v-if: the Teleport target must stay in the DOM while the bar moves out. -->
-      <PageCard v-show="showOptionsCard">
+      <PageCard ref="cardRef" v-show="showOptionsCard">
         <!-- The bar and, beside it, the card's own controls (the library page's filter dropdown). -->
         <div class="card-bar-row">
           <!-- Height bound only while the dropdown is open, like the dock's. -->
@@ -94,9 +124,15 @@ const cardFilterStyle = computed(() => {
             :class="{ 'filter-anchored': !!cardFilterAnchor }"
             :style="cardFilterStyle"
           />
-          <slot name="card-bar-end" />
+          <FullTextSearchCardFilterButton
+            ref="cardFilterBtn"
+            :label="cardFilterLabel"
+            :active="cardFilterActive"
+            :expanded="isFilterOpen"
+            @toggle="emit('toggleFilter')"
+          />
         </div>
-        <slot name="card-options" />
+        <FullTextSearchOptionsPanel as-card v-bind="optionsBinding.props" v-on="optionsBinding.on" />
       </PageCard>
       <div v-if="!showOptionsCard" class="results-list-wrap">
         <slot name="results" />

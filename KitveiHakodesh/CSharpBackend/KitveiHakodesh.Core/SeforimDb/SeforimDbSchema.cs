@@ -208,12 +208,16 @@ namespace KitveiHakodesh.Core.SeforimDb
                 BookHasOrderIndex = ColumnExists(connection, "book", "orderIndex"),
                 BookHasIsBaseBook = ColumnExists(connection, "book", "isBaseBook"),
                 BookHasDependenceType = ColumnExists(connection, "book", "dependenceType"),
+                BookColumns = new System.Collections.Generic.HashSet<string>(
+                    System.Linq.Enumerable.Where(OptionalBookColumns, column => ColumnExists(connection, "book", column)),
+                    StringComparer.Ordinal),
                 BookHasHeDesc = ColumnExists(connection, "book", "heDesc"),
                 BookHasCollectiveTitleHe = ColumnExists(connection, "book", "collectiveTitleHe"),
                 LineHasCharCount = ColumnExists(connection, "line", "charCount"),
                 LinkHasTargetLineIndex = ColumnExists(connection, "link", "targetLineIndex"),
                 HasLinkAnchorTable = TableExists(connection, "link_anchor"),
                 HasLineNoteTable = TableExists(connection, "line_note"),
+                HasLineTocTables = HasTables("line_toc", "tocEntry", "tocText"),
                 HasBookVersionTables = HasTables("book_version", "version_line"),
                 HasSchemaMeta = TableExists(connection, "schema_meta"),
                 HasBookProtectionLevels = HasColumns("book_protection", "bookId", "level"),
@@ -239,6 +243,19 @@ namespace KitveiHakodesh.Core.SeforimDb
         public bool BookHasIsBaseBook { get; private init; }
         /// <summary><c>book.dependenceType</c> exists.</summary>
         public bool BookHasDependenceType { get; private init; }
+        /// <summary>The book columns the book-info query selects that a library may lack (a library
+        /// built without link data has no connection flags).</summary>
+        private static readonly string[] OptionalBookColumns =
+        {
+            "totalLines", "hasTeamim", "hasTargumConnection", "hasReferenceConnection",
+            "hasSourceConnection", "hasCommentaryConnection", "hasOtherConnection",
+        };
+
+        private System.Collections.Generic.HashSet<string> BookColumns { get; init; } = new();
+
+        /// <summary>One of the optional <c>book</c> columns exists (see <see cref="OptionalBookColumns"/>).</summary>
+        public bool BookHas(string column) => BookColumns.Contains(column);
+
         /// <summary><c>book.heDesc</c> exists.</summary>
         public bool BookHasHeDesc { get; private init; }
         /// <summary><c>book.collectiveTitleHe</c> exists.</summary>
@@ -251,6 +268,8 @@ namespace KitveiHakodesh.Core.SeforimDb
         public bool HasLinkAnchorTable { get; private init; }
         /// <summary><c>line_note</c> exists (Otzaria schema 7+).</summary>
         public bool HasLineNoteTable { get; private init; }
+        /// <summary><c>line_toc</c>, <c>tocEntry</c> and <c>tocText</c> exist (a line's TOC path can be read).</summary>
+        public bool HasLineTocTables { get; private init; }
         /// <summary><c>book_version</c> and <c>version_line</c> both exist.</summary>
         public bool HasBookVersionTables { get; private init; }
         /// <summary><c>schema_meta</c> exists.</summary>

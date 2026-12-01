@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.LocalFiles;
 
@@ -55,6 +56,21 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     /// <summary>The user-defined excluded folder list, freshly read from disk.</summary>
     public List<string> GetExcludedFolders()
         => LocalFileIndexExcludedFolders.Load(IndexPath);
+
+    /// <summary>
+    /// What file search actually leaves out: the user's list PLUS the HebrewBooks folder, when one
+    /// is designated (those books are searched directly on the HebrewBooks page, so a second copy
+    /// of every PDF in the file results is noise). Never saved to the user's list - the settings
+    /// dialog edits <see cref="GetExcludedFolders"/> only, and un-designating the folder brings
+    /// its files back with no reindex.
+    /// </summary>
+    public List<string> GetSearchExcludedFolders()
+    {
+        List<string> excluded = GetExcludedFolders();
+        string hebrewBooksFolder = AppSettingsRegistry.GetHebrewBooksLocalFolder();
+        if (!string.IsNullOrWhiteSpace(hebrewBooksFolder)) excluded.Add(hebrewBooksFolder);
+        return excluded;
+    }
 
     /// <summary>Persist the excluded folder list. Takes effect on the next search.</summary>
     public void SetExcludedFolders(IEnumerable<string> folders)
@@ -407,7 +423,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         // Apply user-defined folder exclusions AFTER the Lucene query, via the library so
         // this matches the net48 host exactly. Adjusts `total` for the dropped entries.
         entries = LocalFileIndexExcludedFolders.Filter(
-            entries, GetExcludedFolders(), ref total);
+            entries, GetSearchExcludedFolders(), ref total);
 
         var result = new LocateDocumentsResult { Total = total };
         foreach (var entry in entries)
@@ -460,15 +476,16 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         var index = await AcquireIndexAsync(ct);
         int total;
         List<PathEntry> entries;
+        List<string> excludedFolders = GetSearchExcludedFolders();
         try
         {
-            entries = index.SearchUnderFolders(query, drive: null, folders, GetExcludedFolders(), limit: 0, total: out total);
+            entries = index.SearchUnderFolders(query, drive: null, folders, excludedFolders, limit: 0, total: out total);
         }
         finally
         {
             lock (_useLock) _activeSearches--;
         }
-        return LocalFileIndexExcludedFolders.Filter(entries, GetExcludedFolders(), ref total);
+        return LocalFileIndexExcludedFolders.Filter(entries, excludedFolders, ref total);
     }
 
     /// <summary>

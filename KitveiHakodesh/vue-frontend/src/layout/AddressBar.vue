@@ -25,7 +25,7 @@ import { opensInFastDocView } from '@/utils/fastDocViewFiles'
  * pane it belongs to for all navigation, so results open in the right pane.
  */
 import { ref, computed, nextTick, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { showToast } from '@/composables/useToast'
 import { IconSearch20Regular, IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import GlobalSearchDropdown from '@/features/global-search/GlobalSearchDropdown.vue'
@@ -92,20 +92,7 @@ const PLACEHOLDERS = [
   t('layout.placeholderFileExample', { book: '\u05D1\u05E8\u05DB\u05D5\u05EA' }),
   t('layout.placeholderAddinsExample'),
 ]
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0, charIdx = 0, pauseTicks = 0
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) { pauseTicks--; return }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-watch(searchQuery, (v) => (v ? pauseTyping() : resumeTyping()), { immediate: true })
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
 
 const {
   catalogResults,

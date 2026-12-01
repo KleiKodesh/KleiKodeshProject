@@ -49,7 +49,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             result.Content = content.Count > 0 ? content[0].Content : "";
             if (result.Content.Length == 0) return result;
             result.BookTitle = ReadBookTitle(result.BookId);
-            var paths = GetTocPathsForLines(new List<int> { lineId });
+            var paths = GetTocPathsForLines(new List<long> { lineId });
             foreach (var line in paths.Lines)
             {
                 if (line.LineId != lineId) continue;

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import UnreachableBadge from './UnreachableBadge.vue'
 import { computed, inject, ref, useId, watch } from 'vue'
 import {
   IconPinOff20Regular,
@@ -118,7 +117,6 @@ ${item.description}`"
         @click="openDestination(item.label)"
       >
         <component :is="item.icon" :class="{ 'nav-icon--gradient': !!item.color }" :style="navIconStyle(item.color)" />
-        <UnreachableBadge v-if="item.unreachable" />
       </button>
       <!-- Space is what separates the destinations from the rail's own controls - a rule
            here would cut the one surface into two. A real element rather than an auto
@@ -272,12 +270,6 @@ ${updateItem.text}` : t('layout.moreItems')"
 .nav-spacer {
   flex: 1 1 0;
   min-height: 0;
-}
-
-/* The button is wider than its icon: pull the badge in onto the icon's corner. */
-.nav-btn > .unreachable-badge {
-  bottom: 5px;
-  right: 5px;
 }
 
 .nav-btn {

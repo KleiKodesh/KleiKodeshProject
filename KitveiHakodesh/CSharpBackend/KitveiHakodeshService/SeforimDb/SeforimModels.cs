@@ -130,10 +130,10 @@ public sealed class TocByBookArgs { public int BookId { get; set; } }
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class TocEntriesResult
 {
-    public int[] Ids { get; set; } = [];
-    public int[] ParentIds { get; set; } = [];
+    public long[] Ids { get; set; } = [];
+    public long[] ParentIds { get; set; } = [];
     public int[] Levels { get; set; } = [];
-    public int[] LineIds { get; set; } = [];
+    public long[] LineIds { get; set; } = [];
     public int[] LineIndexes { get; set; } = [];
     public byte[] HasChildren { get; set; } = [];
     public string[] Texts { get; set; } = [];
@@ -146,7 +146,7 @@ public sealed class TocEntriesResult
         int n = rows.Count;
         var result = new TocEntriesResult
         {
-            Ids = new int[n], ParentIds = new int[n], Levels = new int[n], LineIds = new int[n],
+            Ids = new long[n], ParentIds = new long[n], Levels = new int[n], LineIds = new long[n],
             LineIndexes = new int[n], HasChildren = new byte[n], TextIndex = new int[n],
         };
         var textIndexOf = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -205,7 +205,16 @@ public sealed class AltTocForBookResult
 // ── Commentary / links ────────────────────────────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineIdsArgs { public List<int> LineIds { get; set; } = new(); }
+public sealed class LineIdsArgs
+{
+    /// <summary>long: a line of an additional library has an id above 2^40.</summary>
+    public List<long> LineIds { get; set; } = new();
+
+    /// <summary>The ids of the primary library as int. The calls below read the primary library only, so a
+    /// library line (id above 2^40) finds nothing there instead of overflowing an int.</summary>
+    public List<int> Primary() =>
+        (LineIds ?? new()).FindAll(id => id < (1L << 40)).ConvertAll(id => (int)id);
+}
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookIdArgs { public int BookId { get; set; } }
 
@@ -344,7 +353,11 @@ public sealed class CatalogTreeResult { public CatalogTreeNode? Tree { get; set;
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CommentaryListArgs
 {
-    public List<int> LineIds { get; set; } = new();
+    /// <summary>long: see LineIdsArgs; only the primary library has commentary links.</summary>
+    public List<long> LineIds { get; set; } = new();
+
+    public List<int> Primary() =>
+        (LineIds ?? new()).FindAll(id => id < (1L << 40)).ConvertAll(id => (int)id);
     public int BookId { get; set; }
     public int FromIndex { get; set; }
     public int ToIndex { get; set; }

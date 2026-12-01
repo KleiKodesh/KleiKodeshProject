@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useEventListener } from '@vueuse/core'
+import DialogShell from '@/components/DialogShell.vue'
 
 const hostWindow = useHostWindow()
 
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   extra: []
 }>()
 
+// Escape and a click beside the card cancel through DialogShell; Enter answers here.
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (e.key === 'Enter') {
     e.preventDefault()
@@ -37,59 +39,24 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     else if (answer === 'cancel') emit('cancel')
     else if (!props.noConfirm) emit('confirm')
   }
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    emit('cancel')
-  }
 })
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="confirm-backdrop" @click.self="emit('cancel')">
-      <div class="confirm-dialog">
-        <p class="confirm-title">{{ title }}</p>
+  <DialogShell width="360px" @close="emit('cancel')">
+        <p class="dlg-title">{{ title }}</p>
         <p v-if="desc" class="confirm-desc">{{ desc }}</p>
         <div class="confirm-actions">
           <button v-if="extraLabel" class="confirm-extra-btn" @click="emit('extra')">{{ extraLabel }}</button>
           <button v-if="!noConfirm" class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
           <button class="confirm-cancel-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-.confirm-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
 
-.confirm-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 22px 14px;
-  width: 360px;
-  max-width: calc(100vw - 32px);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 
-.confirm-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
 
 .confirm-desc {
   margin: 0;

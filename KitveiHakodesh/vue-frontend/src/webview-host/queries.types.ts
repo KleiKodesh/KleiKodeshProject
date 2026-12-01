@@ -35,6 +35,8 @@ export interface BookRow {
   title: string
   hasTeamim?: number | null // 1 if the book has cantillation marks, 0/null if not
   authors?: string | null
+  /** The extra library the book comes from (shown as a badge); '' / absent for the main library. */
+  library?: string | null
   /**
    * The book's precedence in the library, computed ONCE by the service
    * (SeforimDbBookTreeOrder.cs) and shared with the catalog and full-text indexes, so every

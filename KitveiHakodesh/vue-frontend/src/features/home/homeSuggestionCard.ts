@@ -11,10 +11,10 @@ export interface HomeSuggestionCard {
   title: string
   /** Muted second line: where the card leads (category › book › TOC, a folder path…). */
   path: string
+  /** Replaces the shortened path on the second line (a book's author, then its categories). */
+  info?: string
   icon: Component
   color?: string
-  /** External destination that can't be reached right now: broken-connection badge. */
-  unreachable?: boolean
   open: (openInNewTab: boolean) => void
   /** A remove-only action (no pin), e.g. a UserSpace root. Called at once, no exit
    *  animation: the caller may still ask to confirm. */

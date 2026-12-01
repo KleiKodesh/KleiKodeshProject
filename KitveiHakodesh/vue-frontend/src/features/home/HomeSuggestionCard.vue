@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import UnreachableBadge from '@/layout/UnreachableBadge.vue'
 import { ref, computed } from 'vue'
 import { IconPin12Filled, IconDelete16Filled, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
@@ -44,7 +43,7 @@ const shortPath = computed(() => {
 // Tooltip: title + full path, plus the open-in-new-tab hint (every card honours
 // Ctrl+click / Ctrl+Enter).
 const cardTooltip = computed(() =>
-  [props.card.title, props.card.path, OPEN_IN_NEW_TAB_HINT].filter(Boolean).join('\n'),
+  [props.card.title, props.card.info, props.card.path, OPEN_IN_NEW_TAB_HINT].filter(Boolean).join('\n'),
 )
 
 // ── Touch: long-press reveals the actions (touch has no hover) ──────────────────
@@ -159,11 +158,10 @@ function onRemove() {
     >
       <span class="card-icon-wrap">
         <component :is="card.icon" class="card-icon" :style="card.color ? { color: card.color } : undefined" />
-        <UnreachableBadge v-if="card.unreachable" />
       </span>
       <span class="card-text">
         <span class="card-title">{{ card.title }}</span>
-        <span v-if="card.path && layout === 'cards'" class="card-path">{{ shortPath }}</span>
+        <span v-if="(card.info || card.path) && layout === 'cards'" class="card-path">{{ card.info || shortPath }}</span>
       </span>
     </button>
     <div

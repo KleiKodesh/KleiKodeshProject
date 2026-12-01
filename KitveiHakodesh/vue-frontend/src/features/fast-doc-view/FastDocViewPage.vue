@@ -233,10 +233,14 @@ useContextMenuLongPress(scrollerElement, (event) => contextMenuRef.value?.showAt
 // many matches each holds) in bounded steps. Matches are highlighted inside the rendered blocks only. Closing the bar keeps
 // the query for the next open, as in the book view.
 const searchVisible = ref(false)
+// A folder search's hit opens with its query in the bar (fastDocViewPendingSearch): while the bar still holds that text, the search reads
+// the same query language (wildcards, fuzzy words, several words) the folder search did, and the text marks the words it matched.
+const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
 const search = useFastDocViewSearch({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
+  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
@@ -249,10 +253,16 @@ const notesSearch = useFastDocViewSearch({
   documentId: () => fastDocument.summary.value?.documentId,
   currentBlock: () => notesPaneRef.value?.windowedScroller()?.readFirstVisible(0)?.index ?? 0,
   scope: 'notes',
+  language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
 const searchMode = ref<SearchMode>('content')
+// Once the bar's text is no longer the opened query, the query language is dropped (retyping the same text later is a plain search).
+watch([() => search.query.value, () => notesSearch.query.value], ([text, notesText]) => {
+  const opened = openedSearch.value
+  if (opened && text.trim() !== opened.query && notesText.trim() !== opened.query) openedSearch.value = null
+})
 /** The search bar's slot for the notes pane: where it sits (bottom, right, left). */
 const notesSearchSlot = computed<CommentarySlot>(() =>
   effectiveNotesPlace.value === 'right' ? 'side' : effectiveNotesPlace.value === 'left' ? 'side-left' : 'bottom')
@@ -321,12 +331,12 @@ async function onSearchStep(direction: 'forward' | 'backward') {
 // An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
 const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
   void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
-})
+}, () => /toratemet/i.test(filePath ?? ''))   // a Torat Emet book's own pictures (relative to its install's Pics folder)
 function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
   const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
-  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value) : html
+  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.isLanguageSearch.value ? search.markWords.value : null) : html
   return pictures.withPictureSources(marked)
 }
 
@@ -362,6 +372,19 @@ onMounted(async () => {
   stateReady.value = true
   if (filePath) await fastDocument.open(filePath, { reachIndex: initialIndex.value })
   // opened by a Torat Emet cross-book link: go to its verse once (a later restore keeps the reader's own position)
+  // opened from a folder search hit: its query goes in the search bar once, with the matches marked
+  const pendingSearch = fileState?.fastDocViewPendingSearch
+  if (pendingSearch?.query) {
+    void patchTabState({ fastDocViewPendingSearch: undefined })
+    openedSearch.value = { ...pendingSearch, query: pendingSearch.query.trim() }
+    if (pendingSearch.inNotes) {
+      // a footnote / endnote hit: the notes pane opens and its own search holds the query
+      notesVisible.value = true
+      searchMode.value = ('commentary-' + notesSearchSlot.value) as SearchMode
+      notesSearch.query.value = openedSearch.value.query
+    } else search.query.value = openedSearch.value.query
+    searchVisible.value = true
+  }
   const pendingBookmark = fileState?.fastDocViewPendingBookmark
   if (pendingBookmark) {
     void patchTabState({ fastDocViewPendingBookmark: undefined })
@@ -607,6 +630,8 @@ const notesPlace = ref<NotesPlace>('bottom')
 const { width: pageWidth } = useHostElementSize(pageElement)
 const canPlaceNotesBeside = computed(() => pageWidth.value >= 650)
 const effectiveNotesPlace = computed<NotesPlace>(() => (canPlaceNotesBeside.value ? notesPlace.value : 'bottom'))
+// The notes pane moving (the page widens or narrows, or the reader moves it) moves the bar's notes mode with it.
+watch(notesSearchSlot, (slot) => { if (isNotesSearch.value) searchMode.value = ('commentary-' + slot) as SearchMode })
 /** The notes split button's main half: opens / closes the pane in the chosen place. */
 function toggleNotes() {
   if (!hasNotes.value) return
@@ -898,7 +923,7 @@ function onLinkClick(event: MouseEvent): boolean {
     hostSearchStore.openSearchLink(searchQuery)
     return true
   }
-  if (href.startsWith(TORAT_EMET_LINK)) {
+  if (href.startsWith(TORAT_EMET_LINK) || href.startsWith(TORAT_EMET_ID_LINK)) {
     event.preventDefault()
     void openToratEmetLink(href)
     return true
@@ -913,8 +938,11 @@ function onLinkClick(event: MouseEvent): boolean {
 // A Torat Emet cross-book reference ("{דברים ו-ז}"; FastDocView writes "#torat-emet:<book>/<anchor>"): the book of that title in
 // this book's library opens in a new tab at the verse (its anchor is reached once the file is open, by the bookmark lookup).
 const TORAT_EMET_LINK = '#torat-emet:'
+// The marker form: "#torat-emet-id:<UniqueId>/<anchor>" - the book is found by its UniqueId in the install's BooksConfig.txt.
+const TORAT_EMET_ID_LINK = '#torat-emet-id:'
 async function openToratEmetLink(href: string) {
-  const rest = href.slice(TORAT_EMET_LINK.length)
+  const byId = href.startsWith(TORAT_EMET_ID_LINK)
+  const rest = href.slice((byId ? TORAT_EMET_ID_LINK : TORAT_EMET_LINK).length)
   const slash = rest.indexOf('/')
   if (slash <= 0 || !filePath) return
   let bookName: string
@@ -926,12 +954,15 @@ async function openToratEmetLink(href: string) {
     showToast(t('fastDocView.bookNotInLibrary'))
     return
   }
-  const target = await fastDocViewApi.toratEmetLinkTarget(filePath, bookName).catch(logged('FastDocViewPage: fastDocViewApi.toratEmetLinkTarget', null))
+  const uniqueId = byId ? Number.parseInt(bookName, 10) : undefined
+  if (byId && !/^\d+$/.test(bookName)) return
+  const target = await fastDocViewApi.toratEmetLinkTarget(filePath, byId ? '' : bookName, uniqueId).catch(logged('FastDocViewPage: fastDocViewApi.toratEmetLinkTarget', null))
   if (!target) {
     showToast(t('fastDocView.bookNotInLibrary'))
     return
   }
   const name = target.substring(Math.max(target.lastIndexOf('\\'), target.lastIndexOf('/')) + 1)
+  if (byId) bookName = name.replace(/\.[^.]+$/, '')   // an id link names no title: the file's name
   const route = '/fast-doc-view' as const
   const targetTabId = paneNavigation.openTab({ route, title: bookName }).id
   // the new page reads its file's view state when it mounts: the anchor to reach once the file is open
@@ -1009,6 +1040,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @toggle-notes-sync="notesSync = !notesSync"
       @zoom-in="zoomBoth(zoomIn)"
       @zoom-out="zoomBoth(zoomOut)"
+      @set-zoom="zoomBoth(() => $event)"
       :pdf-state="pdfState"
       :can-open-as-pdf="canOpenAsPdf"
       @open-as-pdf="openAsPdf"
@@ -1190,6 +1222,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               :font-px="notesFontPx"
               :with-picture-sources="pictures.withPictureSources"
               :search-query="searchVisible && isNotesSearch ? notesSearch.query.value : ''"
+              :search-words="notesSearch.isLanguageSearch.value ? notesSearch.markWords.value : null"
               @close="notesVisible = false"
               @go-to-reference="goToNoteReference"
             />
@@ -1319,6 +1352,20 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 /* A text file's line can be an empty run (<div class="text-line"><b></b></div>), which
    :empty does not catch: a zero-width space at its end gives it a line's height and adds
    nothing to a line that has text. */
+/* A line whose whole text sits inside <small> (a Torat Emet note line, nested down to 5 px): the glyphs shrink but the
+   line's own strut keeps the full size, so a one-line row stood 40 px tall around 5 px text (big gaps). The strut is
+   dropped (line-height 0 on the line) and the <small> sets its own leading, so the line follows its text. */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block])) {
+  line-height: 0;
+}
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small) {
+  line-height: var(--line-height, 1.6);
+}
+/* only the <small> that carries the text (data-te-block) keeps leading: the wrappers around it stay open around the line's end, and each with its own leading
+   made a phantom empty line under the text */
+.fast-doc-view-block :deep(.text-line:has(> small:only-child):has([data-te-block]) small:has(> small:only-child):not([data-te-block])) {
+  line-height: 0;
+}
 .fast-doc-view-block :deep(.text-line::after) {
   content: '\200b';
 }

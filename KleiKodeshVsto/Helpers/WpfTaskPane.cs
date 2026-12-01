@@ -40,6 +40,7 @@ namespace KleiKodesh.Helpers
             }
             SetColors();
             hostControl.ForeColorChanged += (_, __) => SetColors();
+            hostControl.BackColorChanged += (_, __) => SetColors();          // Dark Gray <-> Black: same text colour, new back
             return hostControl;
         }
     }

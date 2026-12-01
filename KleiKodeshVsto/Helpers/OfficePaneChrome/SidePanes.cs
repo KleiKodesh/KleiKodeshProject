@@ -56,6 +56,8 @@ namespace OfficePaneChrome
         /// <summary>The pop-out window's icon (Alt+Tab, system menu).</summary>
         public static Icon PopOutIcon;
 
+        /// <summary>The host's own rows, listed right after the panes in the selector's menu (e.g. more open views); null for none.</summary>
+        public static Func<bool, IList<PaneMenu.Row>> MoreRows = _ => null;
         /// <summary>Called once for each new side pane (dock position, theme, ...).</summary>
         public static Action<CustomTaskPane> PaneCreated = _ => { };
         /// <summary>Called once for each new view, after it is created and before it is shown (theme, owners, ...).</summary>
@@ -160,10 +162,131 @@ namespace OfficePaneChrome
             catch (Exception ex) { Log("ShowView " + id + ": " + ex.Message); return null; }
         }
 
-        /// <summary>Opens another side pane in the active window, showing the current view there too.</summary>
+        /// <summary>
+        /// Takes <paramref name="view"/> out of its side pane and disposes it. The side pane then shows the view shown
+        /// before it, or hides when none is left (the ribbon brings it back).
+        /// </summary>
+        public static async void RemoveView(Control view)
+        {
+          try
+          {
+            var side = All.FirstOrDefault(s => s.Views.ContainsValue(view));
+            if (side == null) { if (!view.IsDisposed) view.Dispose(); return; }
+            string id = side.Views.First(kv => kv.Value == view).Key;
+            side.Views.Remove(id);
+            side.Titles.Remove(id);
+            view.Visible = false;                                         // gone at once, not after the flush
+            // The next view comes in first, exactly as a switch does - only then is the closed one flushed and disposed
+            // (disposing a WebView2 view while the next one is swapped in left the next one blank).
+            if (side.ActiveId == id)
+            {
+                side.ActiveId = null;
+                string next = side.Views.Keys.LastOrDefault();
+                if (next != null) Activate(side, next);
+                else { side.Strip?.Repaint(); try { side.Pane.Visible = false; } catch (Exception ex) { Log("RemoveView hide: " + ex); } }
+            }
+            try { await ViewClosing(view); } catch (Exception ex) { Log("ViewClosing " + id + ": " + ex); }   // as the side pane's own X
+            try { side.Host.Views.Controls.Remove(view); view.Dispose(); } catch (Exception ex) { Log("RemoveView " + id + ": " + ex); }
+            RaiseChanged();
+          }
+          catch (Exception ex) { Log("RemoveView: " + ex); }                 // async void: nothing may escape into Word
+        }
+
+        /// <summary>
+        /// Opens another side pane in the active window, showing the current view there too. A side pane of this
+        /// window that is only hidden is shown again instead - no second one while the first is merely out of sight.
+        /// </summary>
         public static void OpenNewPane()
         {
-            OpenNewPane(CurrentFor(Window(), create: false));
+            int window = Window();
+            All.RemoveAll(s => s.Host.IsDisposed);
+            var hidden = All.LastOrDefault(s => s.Window == window && !s.Closing && !s.IsPoppedOut && !IsShown(s));
+            if (hidden != null) { Reveal(hidden); return; }
+            OpenNewPane(CurrentFor(window, create: false));
+        }
+
+        /// <summary>A side pane of the active window, for the ribbon's side panes menu.</summary>
+        public sealed class PaneInfo { public int Number; public string Title; public bool Shown, PoppedOut; }
+
+        /// <summary>The active window's side panes in opening order, numbered from 1 (hidden ones too).</summary>
+        public static List<PaneInfo> PanesOfWindow()
+        {
+            All.RemoveAll(s => s.Host.IsDisposed);
+            int window = Window(), n = 0;
+            return All.Where(s => s.Window == window && !s.Closing)
+                      .Select(s => new PaneInfo { Number = ++n, Title = s.ActiveTitle, Shown = s.IsPoppedOut || IsShown(s), PoppedOut = s.IsPoppedOut }).ToList();
+        }
+
+        /// <summary>Raised when a side pane opens, closes, shows/hides or swaps its view (the ribbon's list refreshes).</summary>
+        public static Action Changed = () => { };
+        static void RaiseChanged() { try { Changed(); } catch (Exception ex) { Log("Changed: " + ex.Message); } }
+
+        /// <summary>A view open in a side pane (as its switcher lists it): id, title, icon, whether it is the one shown.</summary>
+        public sealed class ViewInfo { public string Id, Title; public Image Icon; public bool Active; }
+
+        static SidePane PaneNumber(int number)
+        {
+            All.RemoveAll(s => s.Host.IsDisposed);
+            int window = Window();
+            return number < 1 ? null : All.Where(s => s.Window == window && !s.Closing).Skip(number - 1).FirstOrDefault();
+        }
+
+        /// <summary>The views open in side pane <paramref name="number"/>, in opening order.</summary>
+        public static List<ViewInfo> ViewsOf(int number)
+        {
+            var side = PaneNumber(number);
+            if (side == null) return new List<ViewInfo>();
+            return side.Views.Where(kv => !kv.Value.IsDisposed).Select(kv => new ViewInfo
+            {
+                Id = kv.Key,
+                Title = side.Titles.TryGetValue(kv.Key, out var t) ? t : kv.Key,
+                Icon = Ribbon?.IconFor(kv.Key),
+                Active = kv.Key == side.ActiveId,
+            }).ToList();
+        }
+
+        /// <summary>Switches side pane <paramref name="number"/> to view <paramref name="id"/> (showing the pane), or closes that view.</summary>
+        public static void ViewAction(int number, string id, bool close)
+        {
+            var side = PaneNumber(number);
+            if (side == null || !side.Views.TryGetValue(id, out var view) || view.IsDisposed) return;
+            if (close) { RemoveView(view); return; }
+            _current = side;
+            Activate(side, id);
+            Reveal(side);
+        }
+
+        /// <summary>
+        /// The ribbon's per-pane items on side pane <paramref name="number"/> (as <see cref="PanesOfWindow"/> numbers
+        /// them): Show, Hide (minimize: a pop-out window minimizes, a pane hides), PopOut (or back in), DockRight,
+        /// DockLeft, Close (for good).
+        /// </summary>
+        public static void PaneAction(int number, string action)
+        {
+            int window = Window();
+            var side = All.Where(s => s.Window == window && !s.Closing && !s.Host.IsDisposed).Skip(number - 1).FirstOrDefault();
+            if (side == null) return;
+            switch (action)
+            {
+                case "Show": Reveal(side); break;
+                case "Hide":
+                    if (side.IsPoppedOut) side.PopOut.WindowState = FormWindowState.Minimized;
+                    else try { side.Pane.Visible = false; } catch (Exception ex) { Log("hide: " + ex.Message); }
+                    break;
+                case "PopOut": _current = side; if (!side.IsPoppedOut) Reveal(side); TogglePopOut(side); break;
+                case "DockRight": _current = side; Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionRight); break;
+                case "DockLeft": _current = side; Dock(side, Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionLeft); break;
+                case "Close": Close(side); break;
+            }
+            RaiseChanged();
+        }
+
+        /// <summary>Shows side pane <paramref name="number"/> (as <see cref="PanesOfWindow"/> numbers them).</summary>
+        public static void RevealPane(int number)
+        {
+            int window = Window();
+            var side = All.Where(s => s.Window == window && !s.Closing && !s.Host.IsDisposed).Skip(number - 1).FirstOrDefault();
+            if (side != null) Reveal(side);
         }
 
         /// <summary>Another side pane next to <paramref name="from"/> (same document window), or in the active window.</summary>
@@ -230,6 +353,7 @@ namespace OfficePaneChrome
             side.PopOut?.RefreshTitle();
             foreach (var kv in side.Views) kv.Value.Visible = kv.Key == id;
             Log("side pane shows " + id);
+            RaiseChanged();
         }
 
         static void Reveal(SidePane side)
@@ -290,7 +414,9 @@ namespace OfficePaneChrome
             };
             host.Views.Enter += (s, e) => MakeCurrent(side);                  // focus moved into this side pane
             AttachStrip(side);
+            pane.VisibleChanged += (s, e) => RaiseChanged();
             Log("new side pane (" + All.Count(s => s.Window == window) + " in this window)");
+            RaiseChanged();
             return side;
         }
 
@@ -300,6 +426,7 @@ namespace OfficePaneChrome
             if (side.Closing) return;
             side.Closing = true;
             All.Remove(side);
+            RaiseChanged();
             if (_current == side) _current = All.LastOrDefault(s => s.Window == side.Window);
             if (side.IsPoppedOut) { RememberBounds(side.PopOut); try { side.PopOut.Hide(); } catch { } }   // gone at once, not after the flush
             foreach (var v in side.Views.Values.ToList())
@@ -329,8 +456,11 @@ namespace OfficePaneChrome
                 {
                     Text = e.Title, Image = e.Icon, DisposeImage = e.OwnsIcon, Current = e.Id == side.ActiveId, Tip = e.Tip, SuperTip = e.SuperTip,
                     Click = () => { if (e.Id == side.ActiveId || side.Closing) return; _current = side; OpenInto(side, e); },
+                    // Open in this side pane: an X on hover closes just this view.
+                    Close = side.Views.TryGetValue(e.Id, out var open) && !open.IsDisposed ? () => RemoveView(open) : (Action)null,
                 });
             }
+            try { var more = MoreRows(rtl); if (more != null) rows.AddRange(more); } catch (Exception ex) { Log("MoreRows: " + ex); }
             rows.Add(PaneMenu.Row.Separator);
             rows.Add(new PaneMenu.Row { Text = NewPaneText(rtl), Glyph = Fluent.NewPane, SuperTip = NewPaneSuperTip(rtl), Click = () => { if (!side.Closing) OpenNewPane(side); } });
             var dock = DockOf(side);

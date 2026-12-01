@@ -29,6 +29,9 @@ namespace NakdanTaskPane.Core
         // ── Options (set from UI before running) ─────────────────
         public NakdanOptions Options { get; set; } = new NakdanOptions();
 
+        /// <summary>True when the last vowelize asked for online nikud but had to finish offline.</summary>
+        public bool UsedOfflineFallback => _engine.UsedOfflineFallback;
+
         /// <summary>
         /// Callback for progress updates during vowelization.
         /// Set this before calling VowelizeSelectionAsync.

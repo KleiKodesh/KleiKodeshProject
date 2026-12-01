@@ -95,5 +95,19 @@ namespace NakdanTaskPane.UI
                     vm.RefreshActiveStylesAction();
             }), DispatcherPriority.ApplicationIdle);
         }
+
+        /// <summary>Credit links open in the default browser.</summary>
+        private void OnCreditLink(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine("Nakdan credit link failed: " + ex);
+            }
+            e.Handled = true;
+        }
     }
 }

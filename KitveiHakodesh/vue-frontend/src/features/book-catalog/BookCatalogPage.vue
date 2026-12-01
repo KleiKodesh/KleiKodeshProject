@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { useBookCatalog } from './useBookCatalog'
+import { useCatalogPageShell } from './useCatalogPageShell'
 import BookCatalogTitleBar from './BookCatalogTitleBar.vue'
-import BookCatalogViewList from './BookCatalogView.List.vue'
-import BookCatalogViewCards from './BookCatalogView.Cards.vue'
-import BookCatalogViewTiles from './BookCatalogView.Tiles.vue'
-import BookCatalogViewTree from './BookCatalogView.Tree.vue'
 import BookCatalogSearch from './BookCatalogSearch.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import FilterPills from '@/components/FilterPills.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useTabStore } from '@/stores/tabStore'
-import { useSettingsStore, type BooksView } from '@/stores/settingsStore'
+import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { storeToRefs } from 'pinia'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import type { BookRow } from '@/webview-host/queries.types'
@@ -23,14 +20,12 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { tHe } from '@/i18n'
-import type { ComponentPublicInstance } from 'vue'
 
 const paneNavigation = usePaneNavigation()
 // While the catalog index builds, the search spinner says so (with progress); when the
 // index is unavailable, the search area says why instead of spinning.
 const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } =
   useSearchIndexStatus('catalogToc', tHe)
-const tabStore = useTabStore()
 const {
   loading,
   error,
@@ -61,36 +56,21 @@ const selectedRootKeys = computed({
 // Persisted in settingsStore alongside every other display preference — it is
 // app-wide, not per-tab, so it needs no load-on-mount step.
 const { booksView: view } = storeToRefs(useSettingsStore())
-const VIEW_COMPONENTS = {
-  list: BookCatalogViewList,
-  cards: BookCatalogViewCards,
-  tiles: BookCatalogViewTiles,
-  tree: BookCatalogViewTree,
-}
-const activeViewComponent = computed(() => VIEW_COMPONENTS[view.value])
-// The three flat views show the current folder; the tree shows the whole catalog
-// and unfolds to wherever the path points.
-const activeViewProps = computed(() =>
-  view.value === 'tree' ? { root: ROOT.value, path: path.value } : { items: treeItems.value },
-)
-// Search results have no tree shape: in tree mode they list.
-const searchResultsView = computed(() => (view.value === 'tree' ? 'list' : view.value))
-
 // Cards view: the address bar lines up with the card grid's edges (.matches-grid).
 // The grid sizes itself in CSS (.catalog-cards); measuring it here cost a second
 // layout on every resize frame.
 const contentRef = ref<HTMLElement | null>(null)
-const isCardsView = computed(() => view.value === 'cards')
 
-function setView(v: BooksView) {
-  // Assigning the store ref persists it — settingsStore watches and writes.
-  view.value = v
-}
+const {
+  activeViewComponent, activeViewProps, searchResultsView, isCardsView, setView,
+  activeViewRef, searchResultsRef, searchInputRef,
+  editingSearch, showSearch, focusSearchInput, openSearch, onSearchBlur, onSearchKeydown: onShellKeydown,
+  onEnterFolder, onNavigate, onNavigateToSibling, onGoHome,
+} = useCatalogPageShell({ view, root: ROOT, path, treeItems, searchQuery, isSearching, enter, navigateTo, navigateToSibling })
 
 // This tab's id, captured at mount. The catalog is NOT a singleton (multiple
 // '/books' tabs can coexist), so we persist against the specific tab, never the
 // "active" tab, which may change after we navigate away.
-const booksTabId = paneNavigation.activeTabId
 
 // ── Query persistence across navigation ────────────────────────────────────────
 // Holds the query on the tab so leaving and coming back returns to the results
@@ -105,17 +85,8 @@ onMounted(() => {
   }
 })
 
-// On unmount, mirror the file-search rule:
-//  • Tab still '/books' (tab switch, or a NEW tab opened via Ctrl+click) → save
-//    the query so the results restore when the user returns to this tab.
-//  • Tab navigated in place to a book (route changed to '/book-view') → clear it.
-onBeforeUnmount(() => {
-  const tab = tabStore.tabs.find((t) => t.id === booksTabId)
-  const stillBooks = tab?.route === '/books'
-  tabStore.updateTab(booksTabId, {
-    booksSearchQuery: stillBooks ? searchQuery.value || undefined : undefined,
-  })
-})
+// Saved on the tab on unmount, cleared when a result opened in place (useTabSearchQuery).
+useTabSearchQuery({ route: '/books', field: 'booksSearchQuery', query: () => searchQuery.value })
 
 // Query pushed from the VSTO host ("חיפוש ספר בכתבי הקודש" context menu) arrives on
 // the tab as catalogQuery. Watch it (immediate) so it works both on first mount and
@@ -157,136 +128,15 @@ function copyDiagnostics() {
   const lines = Object.entries(diagData.value).map(([k, v]) => k + ': ' + v)
   void copyTextToClipboard(lines.join('\n'))
 }
-type ActiveViewInstance = ComponentPublicInstance & {
-  /** Both views forward the search input's keys, keeping the caret in the field. */
-  onSearchInputKeydown: (event: KeyboardEvent) => boolean
-  highlightFirst: () => void
-  /** Tree view only: folds every shelf back up. */
-  reset?: () => void
-}
-
-const activeViewRef = ref<ActiveViewInstance | null>(null)
-const searchResultsRef = ref<InstanceType<typeof BookCatalogSearch> | null>(null)
-const searchInputRef = ref<HTMLInputElement | null>(null)
-
-// One combobox for the whole page: DOM focus stays in the search input and the
-// arrows move a highlight through whichever list is on screen — the search results
-// while a query is running, the browse list otherwise. The caret never leaves the
-// field, so the user can keep typing at any point.
+// The shared combobox (useCatalogPageShell) takes the keys a list wants; an Enter nothing took (nothing
+// highlighted) falls through to the single-result shortcut.
 function onSearchKeydown(event: KeyboardEvent) {
-  // Escape first: it means "leave the field", whoever else might want the key.
-  if (event.code === 'Escape' && !searchQuery.value) {
-    editingSearch.value = false
-    return
-  }
-
-  const list = isSearching.value ? searchResultsRef.value : activeViewRef.value
-  const pathBefore = path.value
-  if (list?.onSearchInputKeydown?.(event)) {
-    // A keyboard drill-down lands on the first item, so the arrows work at once.
-    if (path.value !== pathBefore) highlightFirstAfterRender()
-    return
-  }
-
-  // An Enter the list did not consume (nothing highlighted) falls through to the
-  // single-result shortcut.
-  if (isSearching.value && event.code === 'Enter') {
-    onSearchEnter()
-    return
-  }
-}
-
-function highlightFirstAfterRender() {
-  void nextTick(() => activeViewRef.value?.highlightFirst())
+  if (onShellKeydown(event)) return
+  if (isSearching.value && event.code === 'Enter') onSearchEnter()
 }
 
 const PLACEHOLDERS = ['בראשית פרק ד', 'בבלי ברכות דף יד', 'רמב"ם משנה תורה']
-const placeholder = ref(PLACEHOLDERS[0]!)
-let phraseIdx = 0,
-  charIdx = 0,
-  pauseTicks = 0
-
-const { pause: pauseTyping, resume: resumeTyping } = useIntervalFn(() => {
-  if (pauseTicks > 0) {
-    pauseTicks--
-    return
-  }
-  const target = PLACEHOLDERS[phraseIdx]!
-  if (charIdx < target.length) {
-    placeholder.value = target.slice(0, ++charIdx)
-  } else {
-    pauseTicks = 12
-    phraseIdx = (phraseIdx + 1) % PLACEHOLDERS.length
-    charIdx = 0
-  }
-}, 80)
-
-watch(searchQuery, (val) => (val ? pauseTyping() : resumeTyping()))
-
-// ── Which face the address bar shows ─────────────────────────────────────────
-// The path is the resting state: the bar is a breadcrumb that becomes a text field
-// while the user is typing in it, like Explorer's.
-//
-// `showSearch` is DERIVED, never assigned — the field shows while the user is
-// editing OR whenever a query is live, because results are on screen then and a
-// path display would misdescribe what they are looking at. Deriving the second
-// half is what keeps the two from drifting: opening a result in a NEW tab leaves
-// this page mounted with its query intact, and a handler that merely flipped a
-// flag would strand those results under a breadcrumb.
-const editingSearch = ref(false)
-const showSearch = computed(() => editingSearch.value || !!searchQuery.value)
-
-function openSearch() {
-  editingSearch.value = true
-  focusSearchInput()
-}
-
-// The field drives the whole page's keyboard, so it has to hold focus even while
-// the bar is showing the path — otherwise the arrows stop working the moment the
-// user clicks anything. Clicking a row moves focus to it (or to <body>), so every
-// navigation puts it back.
-function focusSearchInput() {
-  nextTick(() => searchInputRef.value?.focus())
-}
-
-// Leaving the field returns the bar to the path — but only when there is no query.
-// A live query keeps the field regardless (see showSearch), so this is just the
-// empty-field case.
-function onSearchBlur() {
-  if (!searchQuery.value) editingSearch.value = false
-}
-
-// Opening anything — a folder, a book — puts the user back on the shelves, so the
-// bar goes back to showing where they are.
-function onEnterFolder(node: CategoryNode) {
-  editingSearch.value = false
-  enter(node)
-  focusSearchInput()
-}
-
-// Home from inside the search field: back to the root AND out of search, so the
-// bar returns to the path rather than sitting on an emptied field. navigateTo
-// clears the query; the face has to be switched here, since the page owns it.
-// Walking the path from a crumb (or its chevron dropdown) is a navigation like any
-// other: the list underneath changes, so the keyboard has to keep working on it.
-function onNavigate(index: number) {
-  navigateTo(index)
-  focusSearchInput()
-}
-
-function onNavigateToSibling(atIndex: number, node: CategoryNode) {
-  navigateToSibling(atIndex, node)
-  focusSearchInput()
-}
-
-// Home: the root folder in the flat views; in the tree, which is always at the
-// root, it folds everything back up instead.
-function onGoHome() {
-  editingSearch.value = false
-  navigateTo(0)
-  activeViewRef.value?.reset?.()
-  focusSearchInput()
-}
+const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
 
 // A category to open at, stamped on the tab by a home folder card. One-shot like
 // catalogQuery; Core resolves the category's chain, so it opens at once even on a cold start. Arriving at a folder is like
@@ -379,6 +229,7 @@ function onSearchEnter() {
       v-if="isSearching && rootPillItems.length > 1"
       v-model="selectedRootKeys"
       class="root-pills"
+      one-row
       :aria-label="$t('userSpace.rootPills')"
       :items="rootPillItems"
       :all-label="$t('userSpace.allRoots')"
@@ -459,7 +310,8 @@ function onSearchEnter() {
 
 <style scoped>
 .root-pills {
-  padding: 6px var(--page-gutter, 12px) 2px;
+  /* The search bar already leaves 4px under itself, so 4px here makes 8px above = 8px below. */
+  padding: 4px var(--page-gutter, 12px) 8px;
 }
 /* The pill spans the card grid's width: the grid fills the page minus its 12px padding. */
 .matches-grid {

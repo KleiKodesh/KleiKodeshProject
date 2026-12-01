@@ -400,6 +400,8 @@ kleikodesh-website
 # HebrewBooks download fallbacks (R2 keys): shipped in builds, never committed
 KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/hb-mirror.json
 KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksMirrorKey.g.cs
+# Dicta API key + address, written by Build/seal-dicta-key.ps1 (Dicta asks they stay out of public repos)
+**/DictaProKey.g.cs
 
 /SearchExpansion-models/
 

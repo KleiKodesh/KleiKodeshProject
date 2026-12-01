@@ -10,10 +10,8 @@ namespace NakdanTaskPane.Core
 {
     public class NakdanEngine
     {
-        private const int DictaMaxChars = 5000;
-
-        private readonly DictaApiClient _dictaApi =
-            new DictaApiClient();
+        /// <summary>True when the last run asked for online nikud but had to finish offline.</summary>
+        public bool UsedOfflineFallback { get; private set; }
 
         /// <summary>
         /// Callback for progress updates during vowelization.
@@ -54,21 +52,35 @@ namespace NakdanTaskPane.Core
             List<List<Token>> chunks =
                 TokenChunker.Chunk(
                     tokens,
-                    DictaMaxChars);
+                    DictaProClient.MaxChars);
 
-            string genre =
-                opts.Genre.ToString().ToLowerInvariant();
-
-            OnProgress?.Invoke("🌐 " + string.Format(NakdanTaskPane.Properties.Strings.Prog_Send, chunks.Count));
-            Task<string>[] tasks = chunks
-                .Select(c => _dictaApi.NakdanAsync(
-                    TokenTextConverter.ToPlainText(c),
-                    genre,
-                    cancellationToken))
-                .ToArray();
-
-            string[] vowelizedChunks =
-                await Task.WhenAll(tasks);
+            var vowelizedChunks = new string[chunks.Count];
+            bool online = opts.Mode == NakdanMode.Online && DictaProClient.IsAvailable;
+            UsedOfflineFallback = false;
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                string plain = TokenTextConverter.ToPlainText(chunks[i]);
+                if (online)
+                {
+                    try
+                    {
+                        // One request at a time, spaced as Dicta asks (DictaProClient waits as needed).
+                        OnProgress?.Invoke("🌐 " + string.Format(NakdanTaskPane.Properties.Strings.Prog_Send, i + 1, chunks.Count));
+                        vowelizedChunks[i] = await DictaProClient.VowelizeAsync(plain, opts.Genre, cancellationToken);
+                        continue;
+                    }
+                    catch (OnlineUnreachableException) when (Offline.NakdimonModel.IsInstalled)
+                    {
+                        // No internet or Dicta is down: the rest is done offline, and the pane says so.
+                        online = false;
+                        UsedOfflineFallback = true;
+                    }
+                }
+                if (!Offline.NakdimonModel.IsInstalled)
+                    throw new InvalidOperationException(NakdanTaskPane.Properties.Strings.Err_OfflineUnavailable);
+                OnProgress?.Invoke("💻 " + string.Format(NakdanTaskPane.Properties.Strings.Prog_Offline, i + 1, chunks.Count));
+                vowelizedChunks[i] = await Task.Run(() => Offline.NakdimonNakdan.Vowelize(plain, cancellationToken), cancellationToken);
+            }
 
             OnProgress?.Invoke("🎯 " + NakdanTaskPane.Properties.Strings.Prog_Apply);
             for (int i = 0; i < chunks.Count; i++)

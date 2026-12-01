@@ -113,6 +113,9 @@
          the one path where a native binding could win is a full FTS index rebuild, which
          is measurable if it ever matters. -->
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
+    <!-- Ed25519 signature check of an extra library's update manifest (SeforimDbLibraryUpdateCheck): pure
+         managed, no native code; only the static Rfc8032 Ed25519.Verify is used (no reflection). -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.5.1" />
     <!-- Core's models ARE the wire types: one shared set, serialized directly by the service
          transports, with no mirror types and no mapping layer. The version matches the
          Service's. Its source generator emits a formatter per [MessagePackObject] type in

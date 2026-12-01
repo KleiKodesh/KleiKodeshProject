@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import DialogShell from '@/components/DialogShell.vue'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
-import { useEventListener } from '@vueuse/core'
 import { IconArrowRight20Regular, IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import { getCategoryContents } from '@/webview-host/seforimApi'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import { t } from '@/i18n'
 
-const hostWindow = useHostWindow()
 
 // Walks the catalog's folders - the same shelves the catalog page browses - and hands back
 // the one the user picks. Folders only: a user-space root is a folder, never a book.
@@ -63,19 +61,16 @@ function retry() {
   else if (failedNode.value) void enter(failedNode.value)
 }
 
-useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    emit('cancel')
-  }
-})
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="picker-backdrop" dir="rtl" @click.self="emit('cancel')">
-      <div class="picker-dialog" role="dialog" :aria-label="$t('userSpace.picker.title')">
-        <p class="picker-title">{{ $t('userSpace.picker.title') }}</p>
+  <DialogShell
+    width="420px"
+    :card-style="{ height: 'min(520px, calc(100vh - 64px))', maxHeight: 'none' }"
+    :aria-label="$t('userSpace.picker.title')"
+    @close="emit('cancel')"
+  >
+        <p class="dlg-title">{{ $t('userSpace.picker.title') }}</p>
         <div class="picker-path">
           <button v-if="trail.length" class="bar-btn" :title="$t('userSpace.picker.back')" @click="back">
             <IconArrowRight20Regular />
@@ -100,40 +95,11 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           >{{ $t('userSpace.picker.addThis', { title: current.title }) }}</button>
           <button class="picker-cancel-btn" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
 /* The shared dialog look (ConfirmDialog), taller for a folder list. */
-.picker-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-.picker-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 420px;
-  max-width: calc(100vw - 32px);
-  height: min(520px, calc(100vh - 64px));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.picker-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
 .picker-path {
   display: flex;
   align-items: center;

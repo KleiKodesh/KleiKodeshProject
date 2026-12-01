@@ -93,7 +93,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         private static DailyLearningPlace At(DailyLearningPlace place, TocEntryRow entry)
         {
-            place.TocEntryId = entry.Id;
+            place.TocEntryId = checked((int)entry.Id);   // daily learning reads the primary library only
             place.LineIndex = entry.LineIndex ?? -1;
             return place;
         }
@@ -120,12 +120,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// </summary>
         public static TocEntryRow? FindTocPathEntry(IReadOnlyList<TocEntryRow> entries, IReadOnlyList<DailyLearningTocStep> tocPath)
         {
-            var childrenOf = new Dictionary<int, List<TocEntryRow>>();
+            var childrenOf = new Dictionary<long, List<TocEntryRow>>();
             var roots = new List<TocEntryRow>();
-            var knownIds = new HashSet<int>(entries.Select(e => e.Id));
+            var knownIds = new HashSet<long>(entries.Select(e => e.Id));
             foreach (var entry in entries)
             {
-                if (entry.ParentId is int parent && knownIds.Contains(parent))
+                if (entry.ParentId is long parent && knownIds.Contains(parent))
                 {
                     if (!childrenOf.TryGetValue(parent, out var siblings)) childrenOf[parent] = siblings = new List<TocEntryRow>();
                     siblings.Add(entry);
@@ -136,7 +136,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             List<TocEntryRow> Descendants(TocEntryRow? under)
             {
                 var output = new List<TocEntryRow>();
-                void Visit(int id)
+                void Visit(long id)
                 {
                     if (!childrenOf.TryGetValue(id, out var children)) return;
                     foreach (var child in children) { output.Add(child); Visit(child.Id); }

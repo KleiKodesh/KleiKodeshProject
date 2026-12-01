@@ -61,8 +61,8 @@ public sealed class UserSpaceSearchResult
 /// and hands back only its ordered top <see cref="LocalFileIndex.MaterializeCap"/>. Nothing
 /// is measured here: this is a merge of two ranked lists on their keys.
 ///
-/// Final order: the catalog's ranking keys (with proximity for a 2+ word query), then Level,
-/// then the UserSpace tree order — root index in the user's list, then the catalog TreeOrder
+/// Final order: root index in the user's list first, then within a root the catalog's ranking
+/// keys (with proximity for a 2+ word query), then Level, then the catalog TreeOrder
 /// (catalog hits) or the path, ordinal ignoring case (file hits).
 /// </summary>
 public static class UserSpaceSearch
@@ -142,11 +142,13 @@ public static class UserSpaceSearch
         {
             var a = ranked[x];
             var b = ranked[y];
-            int c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, proximity);
+            // The user's root order comes first: a root listed earlier shows all its hits before
+            // a later root (a catalog root added last never jumps ahead of the folders above it).
+            int c = a.RootIndex.CompareTo(b.RootIndex);
+            if (c != 0) return c;
+            c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, proximity);
             if (c != 0) return c;
             c = a.Level.CompareTo(b.Level);   // the keys rank title-or-not only; depth is catalog order
-            if (c != 0) return c;
-            c = a.RootIndex.CompareTo(b.RootIndex);
             if (c != 0) return c;
             // Same root = same kind: a root is a category OR a folder, never both.
             c = a.FilePath.Length == 0 && b.FilePath.Length == 0

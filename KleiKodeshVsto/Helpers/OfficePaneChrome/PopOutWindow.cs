@@ -19,9 +19,19 @@ namespace OfficePaneChrome
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;                                  // part of Word's window: no taskbar button of its own (as before 5c948a18)
             if (side.Strip != null) { TitleBack = side.Strip.Background; TitleInk = side.Strip.Ink; TitleRightToLeft = side.Strip.RightToLeft; }
+            // The title in the task pane's own colours, following the Office theme as the pane does.
+            ApplyTheme();
+            OfficeThemeWatcher.Changed += ApplyTheme;
+            Disposed += (s, e) => OfficeThemeWatcher.Changed -= ApplyTheme;
             Text = side.ActiveTitle;
             TitleButtons.Add(new TitleButton { Glyph = Fluent.PopIn, Tip = SidePanes.PopInTip(TitleRightToLeft), Click = () => SidePanes.PopIn(_side) });
             if (SidePanes.PopOutIcon != null) { Icon = SidePanes.PopOutIcon; ShowIcon = true; }
+        }
+
+        void ApplyTheme()
+        {
+            if (IsDisposed || OfficeThemeWatcher.BackColor.IsEmpty) return;
+            SetTitleColors(OfficeThemeWatcher.BackColor, OfficeThemeWatcher.ForeColor);
         }
 
         public void RefreshTitle() { Text = _side.ActiveTitle; InvalidateTitle(); }

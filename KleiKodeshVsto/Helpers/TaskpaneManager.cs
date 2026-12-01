@@ -34,6 +34,8 @@ namespace KleiKodesh.Helpers
             SidePanes.Configure(Globals.ThisAddIn.CustomTaskPanes, ActiveWindowHandle);
             SidePanes.UseRibbon(() => new KleiKodesh.Ribbon.KeliKodeshRibbon());
             SidePanes.MenuTitle = rtl => AddinUiLanguage.T("חלוניות", "Panes");
+            // The ribbon's side-pane slots follow every change of the side panes.
+            SidePanes.Changed = () => { try { KleiKodesh.Ribbon.AddinCommands.Ribbon?.Invalidate(); } catch { } };
             SidePanes.NewPaneText = rtl => KleiKodesh.Ribbon.AddinText.Label("NewPane");
             PaneMenu.Palette = () => OfficeThemeWatcher.MenuColors;
             // The task-pane title follows Office's UI language (Hebrew / Arabic UI: X at the left).
@@ -43,6 +45,20 @@ namespace KleiKodesh.Helpers
                 catch { return System.Globalization.CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft; }
             };
             SidePanes.NewPaneSuperTip = rtl => KleiKodesh.Ribbon.AddinText.Tip("NewPane");
+            // The programs / apps open right now as views (ProgramInPane; opened from the ribbon), listed with the
+            // panes - no heading here: the ribbon's "own risk" separator says it where they are opened.
+            SidePanes.MoreRows = rtl =>
+            {
+                var open = KleiKodesh.ProgramInPane.ProgramInPane.OpenPrograms();
+                if (open.Count == 0) return null;
+                var rows = new List<PaneMenu.Row>();
+                foreach (var p in open)
+                {
+                    var program = p;
+                    rows.Add(new PaneMenu.Row { Text = program.Title, Glyph = '\uE71D' /* Fluent "all apps" */, Click = () => KleiKodesh.ProgramInPane.ProgramInPane.Reveal(program), Close = () => SidePanes.RemoveView(program.Host) });
+                }
+                return rows;
+            };
 
             try
             {
@@ -90,6 +106,11 @@ namespace KleiKodesh.Helpers
 
         /// <summary>Opens another side pane in the active window (ribbon "open new side pane").</summary>
         public static void OpenNewPane() { EnsureConfigured(); SidePanes.OpenNewPane(); }
+        public static List<SidePanes.PaneInfo> SidePanesOfWindow() { EnsureConfigured(); return SidePanes.PanesOfWindow(); }
+        public static void RevealSidePane(int number) { EnsureConfigured(); SidePanes.RevealPane(number); }
+        public static void SidePaneAction(int number, string action) { EnsureConfigured(); SidePanes.PaneAction(number, action); }
+        public static List<SidePanes.ViewInfo> SidePaneViews(int number) { EnsureConfigured(); return SidePanes.ViewsOf(number); }
+        public static void SidePaneView(int number, string viewId, bool close) { EnsureConfigured(); SidePanes.ViewAction(number, viewId, close); }
 
         /// <summary>Every live view of <paramref name="id"/>, the current side pane's first. Never creates one.</summary>
         public static List<T> FindAll<T>(string id) where T : Control =>
@@ -152,6 +173,10 @@ namespace KleiKodesh.Helpers
         {
             if (view is KitveiHakodeshLib.AppViewer viewer && !viewer.IsDisposed)
                 await viewer.FlushPersistenceAsync();
+            // A program in the pane: its window out of the view and asked to close before the view's handles go
+            // (disposing first destroys the window, unsaved work and all).
+            else if (view is global::KleiKodesh.ProgramInPane.ProgramHost host && !host.IsDisposed)
+                await host.CloseAsync();
         }
 
         /// <summary>Makes a top-level window (a window.open popup) an owned window of Word's frame.</summary>
