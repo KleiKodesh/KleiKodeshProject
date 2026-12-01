@@ -205,7 +205,16 @@ public sealed class AltTocForBookResult
 // ── Commentary / links ────────────────────────────────────────────────────────
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class LineIdsArgs { public List<int> LineIds { get; set; } = new(); }
+public sealed class LineIdsArgs
+{
+    /// <summary>long: a line of an additional library has an id above 2^40.</summary>
+    public List<long> LineIds { get; set; } = new();
+
+    /// <summary>The ids of the primary library as int. The calls below read the primary library only, so a
+    /// library line (id above 2^40) finds nothing there instead of overflowing an int.</summary>
+    public List<int> Primary() =>
+        (LineIds ?? new()).FindAll(id => id < (1L << 40)).ConvertAll(id => (int)id);
+}
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class BookIdArgs { public int BookId { get; set; } }
 
@@ -344,7 +353,11 @@ public sealed class CatalogTreeResult { public CatalogTreeNode? Tree { get; set;
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class CommentaryListArgs
 {
-    public List<int> LineIds { get; set; } = new();
+    /// <summary>long: see LineIdsArgs; only the primary library has commentary links.</summary>
+    public List<long> LineIds { get; set; } = new();
+
+    public List<int> Primary() =>
+        (LineIds ?? new()).FindAll(id => id < (1L << 40)).ConvertAll(id => (int)id);
     public int BookId { get; set; }
     public int FromIndex { get; set; }
     public int ToIndex { get; set; }

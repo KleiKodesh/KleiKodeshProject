@@ -1012,25 +1012,25 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.BookView.CommentaryLineContents.Read(
-                        seforim.Queries, userSettings.AnnotationsOrNull, a.LineIds ?? [])));
+                        seforim.Queries, userSettings.AnnotationsOrNull, a.Primary())));
                 }
 
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.LineIds) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary()) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetWordLinkAnchorsForLines(a.Primary())));
                 }
 
                 case "getLineNotesForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineNotesForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetLineNotesForLines(a.Primary())));
                 }
 
                 case "getLineDecorationsForLines":
@@ -1096,7 +1096,7 @@ public sealed class Dispatcher(
                 case "getTocPathsForLines":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLines(a.LineIds)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetTocPathsForLines(a.Primary())));
                 }
 
                 case "getBookSummaries":
@@ -1204,14 +1204,14 @@ public sealed class Dispatcher(
                 case "getCommentaryList":
                 {
                     var a = MsgPack.De<CommentaryListArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.LineIds, a.BookId, a.FromIndex, a.ToIndex)));
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetCommentaryList(a.Primary(), a.BookId, a.FromIndex, a.ToIndex)));
                 }
 
                 // Book and lineIndex of each line id, in one call.
                 case "getLinePositions":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.LineIds ?? []) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.Primary()) }));
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
