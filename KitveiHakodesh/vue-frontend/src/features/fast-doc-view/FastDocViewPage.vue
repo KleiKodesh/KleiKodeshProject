@@ -482,7 +482,7 @@ onMounted(async () => {
   const saved = await tabStore.getTabViewState(tabId)
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
-  if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit
+  if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
   else if (saved?.fastDocViewZoom != null) pagesFit.value = null
   if (saved?.fastDocViewPagesPaper) pagesPaper.value = saved.fastDocViewPagesPaper
   if (saved?.fastDocViewPagesScroll) pagesScroll.value = saved.fastDocViewPagesScroll

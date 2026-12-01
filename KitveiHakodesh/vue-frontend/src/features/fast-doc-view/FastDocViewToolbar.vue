@@ -23,7 +23,6 @@ import {
   IconReadAloud20Filled,
   IconAutoFitWidth20Regular,
   IconScaleFit20Regular,
-  IconRatioOneToOne20Regular,
   IconPageFit20Regular,
   IconTextColumnOne20Regular,
   IconColor20Regular,
@@ -130,7 +129,6 @@ const emit = defineEmits<{
 const fitOptions = computed<IconDropdownOption<PagedFit>[]>(() => [
   { value: 'width', label: t('pdfReader.fitWidth'), icon: IconAutoFitWidth20Regular },
   { value: 'auto', label: t('pdfReader.fitAuto'), icon: IconScaleFit20Regular },
-  { value: 'actual', label: t('pdfReader.fitActual'), icon: IconRatioOneToOne20Regular },
   { value: 'page', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
   { value: 'text', label: t('fastDocView.fitText'), icon: IconTextColumnOne20Regular },
 ])
