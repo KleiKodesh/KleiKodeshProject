@@ -58,3 +58,16 @@ if (!g.URL) {
     toString() { return this.href; }
   };
 }
+// Stubs for browser classes pdf.js touches at load or in code paths text extraction does not use.
+g.Blob ??= class { constructor(parts = [], opts = {}) { this.parts = parts; this.type = opts.type || ""; } };
+g.URL.createObjectURL ??= () => "blob:qjs"; g.URL.revokeObjectURL ??= () => {};
+g.DOMMatrix ??= class { constructor(m) { [this.a, this.b, this.c, this.d, this.e, this.f] = m || [1, 0, 0, 1, 0, 0]; } };
+g.Path2D ??= class { addPath() {} moveTo() {} lineTo() {} bezierCurveTo() {} rect() {} closePath() {} };
+g.ImageData ??= class { constructor(d, w, h) { this.data = d; this.width = w; this.height = h; } };
+g.EventTarget ??= class { addEventListener() {} removeEventListener() {} dispatchEvent() { return true; } };
+g.Event ??= class { constructor(type) { this.type = type; } };
+g.AbortController ??= class { constructor() { this.signal = { aborted: false, addEventListener() {}, removeEventListener() {} }; } abort() { this.signal.aborted = true; } };
+g.performance ??= { now: () => Date.now() };
+g.crypto ??= { getRandomValues: a => { for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 256) | 0; return a; } };
+g.FinalizationRegistry ??= class { register() {} unregister() {} };
+g.WeakRef ??= class { constructor(v) { this.v = v; } deref() { return this.v; } };
