@@ -7,6 +7,7 @@ using Lucene.Net.Store;
 using Lucene.Net.Util;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
+using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 
@@ -239,7 +240,11 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// restore) made the recorded hash unmatchable and rebuilt this index on every launch
     /// thereafter.</summary>
     public static string ComputeDbHash(string dbPath)
-        => SeforimDbContentFingerprint.Compute(dbPath, IndexFormatVersion);
+        // With extra libraries the index holds their books too: the suffix names each library (slot, path, size,
+        // time), so adding, removing or updating one rebuilds it. Empty without libraries: an index built before
+        // keeps its hash and is not rebuilt.
+        => SeforimDbContentFingerprint.Compute(dbPath, IndexFormatVersion)
+           + SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.StampSuffix(SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.Current());
 
     private string VerFile => Path.Combine(rootPath, "catalogtoc.ver");
 
@@ -332,6 +337,22 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // Every category id above each book, its own first — the scope filter's field.
         var ancestorsByBook = ComputeCategoryAncestors(categoryList, books);
 
+        // Extra libraries: their books join the same index under their GLOBAL ids (the catalog opens a hit by
+        // book id + line index, which the library routing already understands), after the main library in tree
+        // order, with the merged catalog path and folder ids. The Tanach verse pass below stays main-only.
+        var mainBooks = books;
+        var libraryScans = new List<SeforimDbAdditionalLibrary>();
+        if (SeforimDbFullTextSearch.SeforimDbFtsLibrarySet.Current() is { Count: > 0 } configured)
+        {
+            foreach (var library in configured)
+                if (SeforimDbQueries.ProbeLibraryFile(library.Path) == null) libraryScans.Add(library);   // one that does not open is left out
+        }
+        if (libraryScans.Count > 0)
+        {
+            books = new List<(int Id, string Title, int CategoryId, string? Authors)>(mainBooks);
+            AddLibraryBooks(libraryScans, books, firstLines, bookRank, catalogPathByBook, ancestorsByBook);
+        }
+
         // Reuse the already-open directory handle if one exists (a committed reader may
         // be serving off it); otherwise open one. A single handle per index path avoids
         // write-lock contention from two FSDirectory instances on the same folder.
@@ -416,6 +437,21 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             if (++bookNo % NrtRefreshEveryBooks == 0) Progress(bookNo, books.Count);
         }
 
+        // Extra libraries' regular TOC docs (their alt structures are not read: the community libraries have none).
+        foreach (var library in libraryScans)
+        {
+            using var librarySession = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);
+            foreach (var group in StreamTocRowsByBook(librarySession))
+            {
+                ct.ThrowIfCancellationRequested();
+                int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, group.BookId);
+                if (!bookMeta.TryGetValue(globalId, out var book)) continue;
+                docCount += IndexTocTree(writer, group.Rows, book, TreeOrder,
+                    catalogPathByBook.GetValueOrDefault(globalId, ""), ancestorsByBook.GetValueOrDefault(globalId, []), RegularTocStructureId);
+                if (++bookNo % NrtRefreshEveryBooks == 0) Progress(bookNo, books.Count);
+            }
+        }
+
         // Alt-TOC docs — alternative structures (parshiot/aliyot, dapim, …), same shape.
         foreach (var group in StreamAltTocRowsByStructure(session))
         {
@@ -436,9 +472,51 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // documents (same fields, analyzer, ordering). 6. Final commit here. The writer
         // is left OPEN — the caller writes the ver file, does the final NRT refresh (so
         // the verses become visible), then disposes it.
-        docCount += IndexTanachVerses(writer, session, books, TreeOrder, catalogPathByBook, ancestorsByBook, _mainWorkByBook, ct);
+        docCount += IndexTanachVerses(writer, session, mainBooks, TreeOrder, catalogPathByBook, ancestorsByBook, _mainWorkByBook, ct);
         writer.Commit();
         return docCount;
+    }
+
+    /// <summary>Adds each extra library's books to the build's collections under their global ids: first line,
+    /// tree-order rank (after every main book), merged catalog path, merged folder ids (own folder first) and
+    /// main-work tier.</summary>
+    private void AddLibraryBooks(
+        List<SeforimDbAdditionalLibrary> libraries,
+        List<(int Id, string Title, int CategoryId, string? Authors)> books,
+        Dictionary<int, (long LineId, int LineIndex)> firstLines,
+        Dictionary<int, int> bookRank,
+        Dictionary<int, string> catalogPathByBook,
+        Dictionary<int, int[]> ancestorsByBook)
+    {
+        var graph = new SeforimDbQueries(dbPath).MergedCategoryGraph();
+        int rankBase = bookRank.Count == 0 ? 0 : bookRank.Values.Max() + 1;
+        foreach (var library in libraries)
+        {
+            using var session = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);
+            var libraryBooks = session.ReadCatalogIndexBooks();
+            var libraryFirstLines = session.ReadCatalogIndexFirstLines();
+            var (treeCategories, treeBooks) = session.ReadTreeOrderInputs();
+            var libraryRank = SeforimDbBookTreeOrder.Compute(treeCategories, treeBooks);
+            var libraryMainWork = SeforimDbBookTreeOrder.MainWorkTiers(treeBooks);
+            int highest = 0;
+            foreach (var book in libraryBooks)
+            {
+                int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, book.Id);
+                books.Add((globalId, book.Title, book.CategoryId, book.Authors));
+                if (libraryFirstLines.TryGetValue(book.Id, out var first)) firstLines[globalId] = first;
+                if (libraryRank.TryGetValue(book.Id, out int rank))
+                {
+                    bookRank[globalId] = rankBase + rank;
+                    if (rank > highest) highest = rank;
+                }
+                if (libraryMainWork.TryGetValue(book.Id, out int tier)) _mainWorkByBook[globalId] = tier;
+                var titles = graph.PathTitles(library.Slot, book.CategoryId);
+                catalogPathByBook[globalId] = titles == null ? "" : string.Join(" ", titles.Where(t => !string.IsNullOrWhiteSpace(t)));
+                var chain = graph.ChainIds(library.Slot, book.CategoryId);
+                ancestorsByBook[globalId] = chain == null ? [] : chain.AsEnumerable().Reverse().ToArray();   // own folder first, as for main books
+            }
+            rankBase += highest + 1;
+        }
     }
 
     // ── Tanach verse extraction (compensates for missing verse-level TOC) ─────────

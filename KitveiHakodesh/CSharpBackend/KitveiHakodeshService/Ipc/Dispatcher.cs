@@ -44,9 +44,9 @@ public sealed class Dispatcher(
 {
     /// <summary>An update that replaced an extra library's file re-indexes it (the index stamp names each library's
     /// size and time, so the check below sees the change).</summary>
-    private readonly Action<int> _onLibraryInstalled = HookLibraryInstalled(fts, logger);
+    private readonly Action<int> _onLibraryInstalled = HookLibraryInstalled(fts, catalogToc, logger);
 
-    private static Action<int> HookLibraryInstalled(FullTextSearchService search, ILogger<Dispatcher> log)
+    private static Action<int> HookLibraryInstalled(FullTextSearchService search, CatalogTocSearchService catalog, ILogger<Dispatcher> log)
     {
         Action<int> handler = slot =>
         {
@@ -54,6 +54,8 @@ public sealed class Dispatcher(
             {
                 try { search.RebuildIfDbChanged(); }
                 catch (Exception ex) { log.LogError(ex, "full-text index rebuild after a library update failed"); }
+                try { catalog.RebuildIfDbChanged(); }
+                catch (Exception ex) { log.LogError(ex, "catalog index rebuild after a library update failed"); }
             });
         };
         global::KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.AdditionalLibraryInstalled += handler;
@@ -1252,6 +1254,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.SetAdditionalLibraryAutoUpdate(a.Slot, a.Enabled)));
                 }
 
+                // Renames the badge of one library (the short tag shown in the tooltip after a book's title).
+                case "renameAdditionalLibrary":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibraryRenameArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.RenameAdditionalLibrary(a.Slot, a.Label)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
@@ -1656,13 +1665,15 @@ public sealed class Dispatcher(
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
 
-    /// <summary>The full-text index covers the extra libraries: a changed set rebuilds it (its
-    /// stamp names the libraries). Off the request thread; the check itself is cheap.</summary>
+    /// <summary>The full-text index and the catalog (title and TOC) index cover the extra libraries: a changed set
+    /// rebuilds them (their stamps name the libraries). Off the request thread; the check itself is cheap.</summary>
     private void RebuildSearchIndexForLibraries(FullTextSearchService search) =>
         _ = Task.Run(() =>
         {
             try { search.RebuildIfDbChanged(); }
             catch (Exception ex) { logger.LogError(ex, "full-text index rebuild after a library change failed"); }
+            try { catalogToc.RebuildIfDbChanged(); }
+            catch (Exception ex) { logger.LogError(ex, "catalog index rebuild after a library change failed"); }
         });
 
     private static UpdateStatusResult ReadUpdateStatus()
