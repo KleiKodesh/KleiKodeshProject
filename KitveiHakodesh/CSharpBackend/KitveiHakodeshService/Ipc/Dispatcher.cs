@@ -705,6 +705,14 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(libraryDownload.Progress));
                 }
 
+                // The user's "check for a library update now": the outcome name (SeforimLibraryUpdateCheck).
+                // A newer release installs in the background; progress arrives on the download stream.
+                case "checkSeforimLibraryUpdateNow":
+                {
+                    var check = await libraryDownload.CheckForUpdateNowAsync();
+                    return RpcResponse.Ok(MsgPack.Ser(new StringResult { Value = check.ToString() }));
+                }
+
                 // Stop it and drop the request; downloaded bytes stay for a later resume.
                 case "cancelSeforimLibraryDownload":
                 {

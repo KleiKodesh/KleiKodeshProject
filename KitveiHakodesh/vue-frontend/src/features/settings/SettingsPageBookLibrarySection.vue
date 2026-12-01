@@ -12,6 +12,8 @@ import {
   pickLibraryArchivePath,
   isOwnSeforimLibraryInUse,
   getTurnOffLibraryUpdates,
+  checkSeforimLibraryUpdateNow,
+  type SeforimLibraryUpdateCheck,
 } from '@/webview-host/bridge'
 
 // The KitveiHakodesh service owns the database path: it validates, persists (one registry
@@ -60,6 +62,21 @@ async function resetDbPath() {
   }
 }
 
+// "Check now": only for our own copy while updates are on. The answer is one line under the button;
+// a newer release then installs in the background and the download status shows its progress.
+const isChecking = ref(false)
+const checkResult = ref<SeforimLibraryUpdateCheck | ''>('')
+
+async function checkNow() {
+  isChecking.value = true
+  checkResult.value = ''
+  try {
+    checkResult.value = await checkSeforimLibraryUpdateNow()
+  } finally {
+    isChecking.value = false
+  }
+}
+
 // Download / import of this app's own copy; only offered while no library is in use.
 // A library of Otzaria or Zayit is updated by those apps, not here.
 const libraryDownload = useSeforimLibraryDownload()
@@ -92,7 +109,15 @@ async function importLibraryFile() {
       v-else
       :label="isOwnLibrary ? $t('settings.advanced.libraryOwn') : $t('settings.advanced.libraryOther')"
       :hint="isOwnLibrary ? (isUpdatesOff ? $t('settings.advanced.libraryUpdatesOff') : $t('settings.advanced.libraryOwnHint')) : ''"
-    />
+    >
+      <template v-if="isOwnLibrary && !isUpdatesOff">
+        <button class="settings-btn" :disabled="isChecking || libraryDownload.isRunning.value" @click="checkNow">
+          {{ isChecking ? $t('settings.advanced.libraryChecking') : $t('settings.advanced.libraryCheckNow') }}
+        </button>
+        <span v-if="libraryDownload.isRunning.value && libraryDownload.statusText.value" class="library-check-result">{{ libraryDownload.statusText.value }}</span>
+        <span v-else-if="checkResult" class="library-check-result">{{ $t(`settings.advanced.libraryCheck${checkResult}`) }}</span>
+      </template>
+    </SettingRow>
 
     <SettingRow
       :label="$t('settings.advanced.dbPath')"
@@ -110,3 +135,12 @@ async function importLibraryFile() {
     </SettingRow>
   </div>
 </template>
+
+<style scoped>
+.library-check-result {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+</style>

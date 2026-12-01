@@ -72,6 +72,9 @@ public sealed class SeforimLibraryDownloadService(
         _ = Task.Run(() => _downloader.ImportAsync(pickedPath, _stopping));
     }
 
+    /// <summary>The user's "check for a library update now" (own copy only).</summary>
+    public Task<SeforimLibraryUpdateCheck> CheckForUpdateNowAsync() => _downloader.CheckForUpdateNowAsync(_stopping);
+
     public bool Cancel() => _downloader.Cancel();
 
     /// <summary>Stops a run in progress and waits for it to let go of its files. False when it

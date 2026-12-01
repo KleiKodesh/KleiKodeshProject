@@ -1630,6 +1630,27 @@ export async function isOwnSeforimLibraryInUse(): Promise<boolean> {
   }
 }
 
+/** Core's SeforimLibraryUpdateCheck, by name. */
+export type SeforimLibraryUpdateCheck =
+  | 'UpToDate'
+  | 'Updating'
+  | 'Busy'
+  | 'NotOwnLibrary'
+  | 'WaitingForRestart'
+  | 'Unversioned'
+  | 'Failed'
+
+/** The user's "check for a library update now". A newer release installs in the background (progress: seforimLibraryDownloadStream). */
+export async function checkSeforimLibraryUpdateNow(): Promise<SeforimLibraryUpdateCheck> {
+  try {
+    const res = await serviceCall<{ value?: string }>('checkSeforimLibraryUpdateNow')
+    return (res?.value as SeforimLibraryUpdateCheck) ?? 'Failed'
+  } catch (error) {
+    console.error('[settings] checkSeforimLibraryUpdateNow failed:', error)
+    return 'Failed'
+  }
+}
+
 /** Whether automatic updates of the downloaded library are turned off. Null when the service cannot answer. */
 export async function getTurnOffLibraryUpdates(): Promise<boolean | null> {
   try {
