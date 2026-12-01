@@ -64,3 +64,34 @@ export function markReadAloudWord(html: string, word: ReadAloudWordMark): string
   const wrapped = `${OPEN}${inner.replace(/<[^>]*>/g, (tag) => `${CLOSE}${tag}${OPEN}`)}${CLOSE}`
   return before + wrapped.split(`${OPEN}${CLOSE}`).join('') + after
 }
+
+/**
+ * The same word as a DOM Range in an element already on screen, found by the same letter count -
+ * for a view that must not re-render its HTML to mark it (FastDocView's Pages view: its pages are
+ * measured once). Colour it with the CSS Highlight API (`::highlight(kh-read-aloud)`).
+ */
+export function readAloudWordRange(root: Element, word: ReadAloudWordMark): Range | null {
+  if (word.letterCount <= 0) return null
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let seen = 0
+  let range: Range | null = null
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const data = node.data
+    for (let i = 0; i < data.length; i++) {
+      if (!LETTER.test(data[i]!)) continue
+      if (seen === word.letterStart) {
+        range = root.ownerDocument.createRange()
+        range.setStart(node, i)
+      }
+      if (seen === word.letterStart + word.letterCount - 1) {
+        if (!range) return null
+        let end = i + 1
+        while (end < data.length && MARK.test(data[end]!)) end++
+        range.setEnd(node, end)
+        return range
+      }
+      seen++
+    }
+  }
+  return null
+}
