@@ -17,12 +17,16 @@ impl Text {
     }
 }
 
-/// `--lang en|he` wins; otherwise Hebrew when the Windows display language is Hebrew.
-pub fn start_in_english(args: &[String]) -> bool {
+/// `--lang en|he` wins; then the language of the existing install (`installed`);
+/// otherwise Hebrew when the Windows display language is Hebrew.
+pub fn start_in_english(args: &[String], installed: Option<bool>) -> bool {
     if let Some(i) = args.iter().position(|a| a == "--lang") {
         if let Some(value) = args.get(i + 1) {
             return value != "he";
         }
+    }
+    if let Some(english) = installed {
+        return english;
     }
     const LANG_HEBREW: u16 = 0x0D;
     let primary = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff;

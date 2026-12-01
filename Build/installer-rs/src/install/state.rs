@@ -91,6 +91,16 @@ pub fn set_addin_language(layout: &Layout, english: bool) {
     let _ = Hkcu::new(layout).set_str(&format!(r"{ADDIN_SETTINGS}\General"), "UiLanguage", if english { "en" } else { "he" });
 }
 
+/// The language the last install ran in (`Some(true)` = English); None when never installed.
+pub fn installed_language_is_english(layout: &Layout) -> Option<bool> {
+    let value = Hkcu::new(layout).get_str(&format!(r"{ADDIN_SETTINGS}\General"), "UiLanguage")?;
+    match value.trim() {
+        "en" => Some(true),
+        "he" => Some(false),
+        _ => None,
+    }
+}
+
 /// The full-text index the user moved elsewhere (Settings > Search index) lives in an
 /// `FtsIndex` folder INSIDE the folder saved in the registry, possibly on another drive, where
 /// deleting the install folder never reaches it. Only that subfolder is deleted - never the

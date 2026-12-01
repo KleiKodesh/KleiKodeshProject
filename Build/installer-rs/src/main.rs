@@ -5,7 +5,7 @@
 //!   KleiKodeshSetup.exe --uninstall     remove (window, opens on the modify screen)
 //!   KleiKodeshSetup.exe --silent        install / update the installed products, no window
 //!   KleiKodeshSetup.exe --silent --uninstall
-//!   --lang he|en                        UI language (default: Windows display language)
+//!   --lang he|en                        UI language (default: installed language, else Windows display language)
 //!   --sandbox <dir>                     everything under <dir> + a test registry key
 //!   --close-apps                        silent mode may close Word / the app
 //!
@@ -45,7 +45,7 @@ fn main() {
     log::init(layout.install_dir.join(layout::LOG_FILE));
     // Release builds abort on panic with no window to show it: keep the reason in the log.
     std::panic::set_hook(Box::new(|info| log::line(&format!("panic: {info}"))));
-    let english = i18n::start_in_english(&args);
+    let english = i18n::start_in_english(&args, install::state::installed_language_is_english(&layout));
     let payload = Payload::of_current_exe().map(Arc::new);
     let installed = install::state::installed(&layout);
 
