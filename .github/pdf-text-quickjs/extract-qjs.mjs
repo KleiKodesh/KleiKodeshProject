@@ -14,7 +14,7 @@ function readBinary(path) {
 async function main() {
   for (const path of scriptArgs.slice(1)) {
     const t0 = Date.now();
-    const doc = await pdfjs.getDocument({ data: readBinary(path), useSystemFonts: false, disableFontFace: true, isEvalSupported: false }).promise;
+    const task = pdfjs.getDocument({ data: readBinary(path), useSystemFonts: false, disableFontFace: true, isEvalSupported: false }); const doc = await task.promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const tc = await (await doc.getPage(i)).getTextContent();
@@ -23,7 +23,7 @@ async function main() {
     const ms = Date.now() - t0;
     const out = std.open(path + ".qjs.json", "w"); out.puts(JSON.stringify(pages)); out.close();
     console.log(`RESULT qjs ${path} pages=${doc.numPages} ms=${ms}`);
-    await doc.destroy();
+    await task.destroy();
   }
 }
 main().catch(e => { console.log("ERROR " + e + "\n" + (e && e.stack)); std.exit(1); });
