@@ -146,15 +146,30 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (delta.Parts == null || delta.Parts.Count == 0 || delta.Size <= 0 || delta.Sha256.Length == 0 || delta.FromSha256.Length == 0)
                 return (null, "The manifest's patch entry is incomplete.");
             if (!Environment.Is64BitProcess) return (null, "Patching needs a 64-bit process.");
+            // The patch reads and writes the files through raw memory-mapped pointers: when the drive drops (a network
+            // share, a USB stick) Windows raises a fault there that .NET cannot turn into an exception and the service
+            // would die. Only a fixed local drive is trusted with it; anything else takes the full download.
+            if (!IsFixedLocalDrive(target))
+                return (null, "The library is not on a fixed local drive, so the small patch is not used.");
             string installedSha;
             try { installedSha = await Sha256OfAsync(target, ct, onHashProgress); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                return (null, "The installed library file could not be read to check it (" + e.Message + ").");
+                // Whatever went wrong reading it, the full download still works.
+                return (null, "The installed library file could not be read to check it (" + e.GetType().Name + ": " + e.Message + ").");
             }
             if (!string.Equals(installedSha, delta.FromSha256, StringComparison.OrdinalIgnoreCase))
                 return (null, "The installed library file is not the exact version " + installedVersion + " the patch was made from (sha256 differs).");
             return (delta, "");
+        }
+
+        /// <summary>True when the file sits on a fixed local drive (not a UNC path, network share or removable drive).</summary>
+        private static bool IsFixedLocalDrive(string path)
+        {
+            string full = Path.GetFullPath(path);
+            if (full.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            try { return new DriveInfo(Path.GetPathRoot(full)!).DriveType == DriveType.Fixed; }
+            catch (ArgumentException) { return false; }   // not a drive letter: treat as not fixed
         }
 
         /// <summary>Downloads the patch, applies it into <paramref name="staged"/> and verifies the result exactly as
