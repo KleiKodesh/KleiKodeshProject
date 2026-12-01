@@ -11,6 +11,8 @@ export interface HomeSuggestionCard {
   title: string
   /** Muted second line: where the card leads (category › book › TOC, a folder path…). */
   path: string
+  /** Replaces the shortened path on the second line (a book's author, then its categories). */
+  info?: string
   icon: Component
   color?: string
   open: (openInNewTab: boolean) => void

@@ -6,7 +6,6 @@ import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggest
 import type { SearchFsItem } from './useBookCatalogSearch'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
-import { titleWithAuthor } from './titleWithAuthor'
 import { dotPath } from './dotPath'
 import { stripCommentaryTarget } from './stripCommentaryTarget'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
@@ -26,7 +25,7 @@ const itemTitle = (item: SearchFsItem) =>
     ? fileTitle(item.file)
     : item.kind === 'toc'
     ? `${item.book.title} · ${dotPath(item.tocPath)}`
-    : titleWithAuthor(stripCommentaryTarget(item.book.title), item.book.authors)
+    : stripCommentaryTarget(item.book.title)
 
 // Same shape as the search list row: author in the title, folder path below. Built per RENDERED
 // card, never for all hits: reading a hit's book (title, authors, path) is what asks for its
@@ -36,7 +35,9 @@ function cardAt(i: number): CardData {
   return {
     key: item.uid,
     title: itemTitle(item),
-    path: item.kind === 'file' ? fileFolder(item.file) : dotPath(item.book.parentPath),
+    // A book's second line (info) is author · categories; its tooltip lists the same once, so path stays empty.
+    path: item.kind === 'file' ? fileFolder(item.file) : '',
+    info: item.kind === 'file' ? undefined : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ') || undefined,
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     open: (openInNewTab) => {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
+import { dotPath } from './dotPath'
 import { useFolderReorder } from './useFolderReorder'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { FsItem } from './useBookCatalog'
@@ -45,7 +46,10 @@ function getTitle(item: FsItem) {
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
 function getTooltip(item: FsItem) {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
-  return item.kind === 'folder' ? item.node.title : withNewTabHint(item.book.title, OPEN_IN_NEW_TAB_HINT_HE)
+  if (item.kind === 'folder') return item.node.title
+  // As the list row: title, author, categories, library - one per line.
+  const lines = [item.book.title, item.book.authors?.trim(), dotPath(item.book.parentPath), item.book.library?.trim()].filter(Boolean)
+  return withNewTabHint(lines.join('\n'), OPEN_IN_NEW_TAB_HINT_HE)
 }
 
 

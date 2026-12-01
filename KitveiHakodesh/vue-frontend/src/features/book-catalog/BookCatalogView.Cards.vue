@@ -11,7 +11,6 @@ import { fileIcon, fileTitle } from './fsItemFileIcon'
 import { documentIcon } from '@/utils/documentIcons'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation, countGridColumns } from '@/composables/useInputListNavigation'
-import { titleWithAuthor } from './titleWithAuthor'
 import { stripCommentaryTarget } from './stripCommentaryTarget'
 import { useFolderReorder } from './useFolderReorder'
 
@@ -47,7 +46,7 @@ function activateIndex(index: number, openInNewTab = false) {
   else emit('selectBook', item.book, openInNewTab)
 }
 
-/** Secondary line: book count for a folder; for a book of an extra library, that library's name (its author is in its title). */
+/** Secondary line: book count for a folder; for a book of an extra library, that library's name (also in the tooltip). */
 function getSecondaryLine(item: FsItem): string {
   if (item.kind === 'book') return item.book.library?.trim() ?? ''
   if (item.kind !== 'folder') return ''
@@ -58,7 +57,12 @@ function getSecondaryLine(item: FsItem): string {
 function getTitle(item: FsItem): string {
   if (item.kind === 'folder') return item.node.title
   if (item.kind === 'file') return fileTitle(item.file)
-  return titleWithAuthor(stripCommentaryTarget(item.book.title), item.book.authors)
+  return stripCommentaryTarget(item.book.title)
+}
+
+/** A book's second line: its author (not in the title), then its extra library's name. */
+function getInfo(item: FsItem): string {
+  return item.kind === 'book' ? [item.book.authors?.trim(), item.book.library?.trim()].filter(Boolean).join(' · ') : ''
 }
 
 function folderOf(i: number): CategoryNode | null {
@@ -71,6 +75,7 @@ const cards = computed((): CardData[] =>
     key: item.uid,
     title: getTitle(item),
     path: getSecondaryLine(item),
+    info: getInfo(item) || undefined,
     icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
