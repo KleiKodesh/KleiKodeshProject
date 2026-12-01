@@ -1238,6 +1238,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.OrderBooks(a.BookIds, a.Order) }));
                 }
 
+                case "getBaseBookIds":
+                {
+                    var a = MsgPack.De<BaseBookIdsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new OrderBooksResult { BookIds = seforim.Queries.GetBaseBookIds(a.BookIds) }));
+                }
+
                 case "getCategoryContents":
                 {
                     var a = MsgPack.De<CategoryIdArgs>(req.Args);

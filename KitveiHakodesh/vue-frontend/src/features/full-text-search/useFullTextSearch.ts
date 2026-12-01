@@ -18,7 +18,8 @@ import { serviceStream } from '@/webview-host/serviceClient'
 import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { orderBooks, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
+import { orderBooks, getBaseBookIds, isScopeWithin, filterBooksBySelection } from '@/webview-host/seforimApi'
+import { relevanceKeyFactory, typedWordsOf } from './fullTextSearchRelevance'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
 import { seedSnippetTexts, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
@@ -336,14 +337,26 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     if (sortOrder.value === streamedIn) {
       // The streamed order itself: nothing to sort.
     } else if (sortOrder.value === 'relevance') {
-      // Sole relevancy key: minimum word distance (0 = query words adjacent → most relevant).
-      // Ties keep their original streamed (catalog) order. We deliberately do NOT tiebreak on
-      // `score` (character span) — that reorders equally-adjacent hits by irrelevant length
-      // differences (nikud, word length), which reads as nonsense to the user.
-      // `?? 0` guards results restored from a cache written before wordDistance existed on
-      // the wire — treat a missing distance as "closest" rather than sorting to NaN.
-      const wd = (r: FullTextSearchResult) => r.wordDistance ?? 0
-      sorted.sort((a, b) => wd(a) - wd(b))
+      // Score (fullTextSearchRelevance.ts): word distance (0 = adjacent) plus penalties for
+      // out-of-order words, inexact words and a non-base book. Ties keep their streamed order. We
+      // deliberately do NOT tiebreak on `score` (character span) — that reorders equally-adjacent
+      // hits by irrelevant length differences (nikud, word length), which reads as nonsense.
+      // `?? 0` guards results restored from a cache written before wordDistance existed.
+      const picked = sortOrder.value
+      const sortedFrom = streamedOrder
+      const terms = searchTerms
+      const typedWords = typedWordsOf(held.value?.query ?? '')
+      const distinctBooks = new Set<number>()
+      for (const r of streamedOrder) distinctBooks.add(sourceBookOf(r.bookId))
+      const baseBooks = new Set(await getBaseBookIds([...distinctBooks]))
+      // A newer pick, or a result set replaced meanwhile (merge, scope add), makes this sort stale.
+      if (sortOrder.value !== picked || streamedOrder !== sortedFrom) return
+      const keyOf = relevanceKeyFactory(typedWords, (id) => terms[id], (bookId) => baseBooks.has(sourceBookOf(bookId)))
+      // Keys once per hit, then an index sort (stable): no per-comparison work.
+      const keys = new Int32Array(sorted.length)
+      for (let i = 0; i < sorted.length; i++) keys[i] = keyOf(sorted[i] as FullTextSearchResult)
+      const order = Array.from(keys.keys()).sort((a, b) => (keys[a] as number) - (keys[b] as number))
+      for (let i = 0; i < order.length; i++) sorted[i] = streamedOrder[order[i] as number] as FullTextSearchResult
     } else {
       // A book-level order: Core orders the result's distinct books (catalog, title, author, or
       // chronology: author year -> work -> era folder -> library order) and the hits then sort by

@@ -561,6 +561,12 @@ export async function orderBooks(bookIds: number[], order: 'catalogOrder' | 'boo
   return (await seforimOp<{ bookIds: number[] }>('orderBooks', { bookIds, order })).bookIds
 }
 
+/** Which of the given books are marked base books (book.isBaseBook). */
+export async function getBaseBookIds(bookIds: number[]): Promise<number[]> {
+  if (bookIds.length === 0) return []
+  return (await seforimOp<{ bookIds: number[] }>('getBaseBookIds', { bookIds })).bookIds
+}
+
 /** A folder's contents; categoryId null = the top level. */
 export function getCategoryContents(categoryId: number | null): Promise<CategoryContents> {
   return seforimOp<CategoryContents>('getCategoryContents', { categoryId })

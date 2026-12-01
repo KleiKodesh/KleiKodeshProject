@@ -842,6 +842,10 @@ namespace KitveiHakodesh.Core.SeforimDb
         public static string GetBookTreeOrders(int count) =>
             $"SELECT bookId, treeOrder FROM companion.book_tree_order WHERE bookId IN ({InPlaceholders("p", count)})";
 
+        /// <summary>Which of the given books are marked base books (book.isBaseBook = 1).</summary>
+        public static string GetBaseBookIds(int count) =>
+            $"SELECT id FROM book WHERE isBaseBook = 1 AND id IN ({InPlaceholders("p", count)})";
+
         /// <summary>The direct subcategories of a category (parent NULL = the top level), in sibling
         /// order, each with the number of books in its whole subtree (category_closure).</summary>
         public static string GetCategoryChildren(bool hasOrderIndex, bool isRoot) => $@"

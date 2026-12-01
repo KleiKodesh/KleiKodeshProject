@@ -12,6 +12,11 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// another order the index's default.</summary>
         public const string BookOrderCatalog = "catalogOrder";
 
+        /// <summary>The given books that are marked base books (book.isBaseBook): a relevance
+        /// sort ranks a hit in one above the same hit in a commentary.</summary>
+        public List<int> GetBaseBookIds(List<int> bookIds) =>
+            bookIds is null || bookIds.Count == 0 ? new List<int>() : ReadBaseBookIds(bookIds.Distinct().ToList());
+
         /// <summary>The given books (distinct, first occurrence kept) in <paramref name="order"/>.
         /// Unknown orders and ids the library does not have keep their place among the ties.
         /// Text compares ordinally: the service runs with invariant globalization, and for

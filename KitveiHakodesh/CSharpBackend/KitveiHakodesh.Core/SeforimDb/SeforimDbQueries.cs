@@ -1485,6 +1485,25 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
+        /// <summary>The given books that are marked base books. A library without the isBaseBook
+        /// column has none.</summary>
+        internal List<int> ReadBaseBookIds(List<int> bookIds)
+        {
+            var result = new List<int>();
+            using var conn = Open();
+            if (!SchemaOf(conn).BookHasIsBaseBook) return result;
+            foreach (var part in bookIds.Chunk(900))   // under SQLite's 999 variables
+            {
+                var ids = part.ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetBaseBookIds(ids.Count);
+                BindList(cmd, "p", ids);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) result.Add(r.GetInt32(0));
+            }
+            return result;
+        }
+
         /// <summary>The title of one book, or "" when the library does not have it.</summary>
         internal string ReadBookTitle(int bookId)
         {

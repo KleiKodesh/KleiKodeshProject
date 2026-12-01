@@ -81,7 +81,8 @@ export type SearchFailReason = 'indexNotReady' | 'indexMerging' | 'searchFailed'
  * catalogOrder  — the library's catalog tree order, each book in reading order. The streamed
  *                 order unless the user made another book order the index's default (then
  *                 that order streams, and this one is a sort like the others).
- * relevance     — by minimum word distance (0 = adjacent), then catalog order.
+ * relevance     — by score: word distance (0 = adjacent) plus penalties for out-of-order words,
+ *                 inexact words and a non-base book (fullTextSearchRelevance.ts), then catalog order.
  * bookName      — alphabetically by book title (Hebrew collation), then catalog order.
  * authorName    — alphabetically by author name (Hebrew collation), then book name, then catalog order.
  * chronological — by era (תנ"ך → חז"ל → ראשונים → אחרונים → …), then author year within an
