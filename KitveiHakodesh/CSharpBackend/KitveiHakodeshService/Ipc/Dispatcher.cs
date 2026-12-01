@@ -1279,6 +1279,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(true));
                 }
 
+                // The app reset's opt-in choice: all of the user's own highlights, notes, bookmarks and editions.
+                case "deleteAllUserData":
+                {
+                    userSettings.AnnotationsOrNull?.DeleteAll();
+                    return RpcResponse.Ok(MsgPack.Ser(true));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);

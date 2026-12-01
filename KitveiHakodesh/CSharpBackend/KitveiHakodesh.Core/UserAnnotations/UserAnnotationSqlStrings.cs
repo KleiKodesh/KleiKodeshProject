@@ -183,6 +183,14 @@ namespace KitveiHakodesh.Core.UserAnnotations
             "DELETE FROM user_editions WHERE bookId BETWEEN @lo AND @hi",
         };
 
+        internal static readonly string[] DeleteAllUserData =
+        {
+            "DELETE FROM user_highlights",
+            "DELETE FROM user_notes",
+            "DELETE FROM user_bookmarks",
+            "DELETE FROM user_editions",
+        };
+
         // ── carry-over: merging a previous library's file (attached as src) into this one ──
 
         internal const string AttachSource = "ATTACH DATABASE @path AS src";

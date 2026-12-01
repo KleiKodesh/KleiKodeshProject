@@ -422,6 +422,21 @@ namespace KitveiHakodesh.Core.UserAnnotations
             transaction.Commit();
         }
 
+        /// <summary>Deletes every highlight, note, bookmark and edition, in one transaction.</summary>
+        public void DeleteAllUserData()
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var transaction = connection.BeginTransaction();
+            foreach (string sql in S.DeleteAllUserData)
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+
         private static UserEditions.UserEdition ReadEdition(SqliteDataReader r) => new()
         {
             Id = r.GetInt64(0),

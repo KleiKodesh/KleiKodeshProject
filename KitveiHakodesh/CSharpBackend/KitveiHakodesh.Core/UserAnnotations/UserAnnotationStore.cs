@@ -174,6 +174,13 @@ namespace KitveiHakodesh.Core.UserAnnotations
             _queries.DeleteInBookRange(lo, hi);
         }
 
+        /// <summary>Deletes ALL the user's highlights, notes, bookmarks and added editions (every library, the main one too).</summary>
+        public void DeleteAll()
+        {
+            EnsureCreated();
+            _queries.DeleteAllUserData();
+        }
+
         private static (long Lo, long Hi) SlotRange(int slot)
         {
             if (slot < 1) throw new ArgumentOutOfRangeException(nameof(slot), "Only extra libraries (slot 1 and up) have a range of their own.");
