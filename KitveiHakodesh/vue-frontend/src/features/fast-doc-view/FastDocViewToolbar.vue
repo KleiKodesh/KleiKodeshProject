@@ -30,7 +30,13 @@ import {
   IconWeatherMoon20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import PdfIconDropdown, { type IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
-import type { PagedFit } from '@fast-doc-view-paged'
+import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
+import IconPdfScrollVertical from '@/features/pdf-reader/icons/IconPdfScrollVertical.vue'
+import IconPdfScrollWrapped from '@/features/pdf-reader/icons/IconPdfScrollWrapped.vue'
+import IconPdfScrollPage from '@/features/pdf-reader/icons/IconPdfScrollPage.vue'
+import IconPdfSpreadNone from '@/features/pdf-reader/icons/IconPdfSpreadNone.vue'
+import IconPdfSpreadOdd from '@/features/pdf-reader/icons/IconPdfSpreadOdd.vue'
+import IconPdfSpreadEven from '@/features/pdf-reader/icons/IconPdfSpreadEven.vue'
 import IconFastDocViewPages from './IconFastDocViewPages.vue'
 import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
@@ -80,6 +86,8 @@ const props = defineProps<{
   /** The Pages view's zoom fit (null = the reader's own zoom) and paper. */
   pagesFit?: PagedFit | null
   pagesPaper?: 'theme' | 'white'
+  pagesScroll?: PagedScrollMode
+  pagesSpread?: PagedSpreadMode
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
 }>()
@@ -94,6 +102,8 @@ const emit = defineEmits<{
   goToPage: [page: number]
   setPagesFit: [fit: PagedFit]
   setPagesPaper: [paper: 'theme' | 'white']
+  setPagesScroll: [mode: PagedScrollMode]
+  setPagesSpread: [mode: PagedSpreadMode]
   toggleNotesSync: []
   zoomIn: []
   zoomOut: []
@@ -118,6 +128,16 @@ const fitOptions = computed<IconDropdownOption<PagedFit>[]>(() => [
   { value: 'actual', label: t('pdfReader.fitActual'), icon: IconRatioOneToOne20Regular },
   { value: 'page', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
   { value: 'text', label: t('fastDocView.fitText'), icon: IconTextColumnOne20Regular },
+])
+const scrollOptions = computed<IconDropdownOption<PagedScrollMode>[]>(() => [
+  { value: 'vertical', label: t('pdfReader.scrollVertical'), icon: IconPdfScrollVertical },
+  { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },
+  { value: 'page', label: t('pdfReader.scrollPage'), icon: IconPdfScrollPage },
+])
+const spreadOptions = computed<IconDropdownOption<PagedSpreadMode>[]>(() => [
+  { value: 'none', label: t('pdfReader.spreadNone'), icon: IconPdfSpreadNone },
+  { value: 'odd', label: t('pdfReader.spreadOdd'), icon: IconPdfSpreadOdd },
+  { value: 'even', label: t('pdfReader.spreadEven'), icon: IconPdfSpreadEven },
 ])
 const paperOptions = computed<IconDropdownOption<'theme' | 'white'>[]>(() => [
   { value: 'theme', label: t('fastDocView.paperTheme'), icon: IconWeatherMoon20Regular },
@@ -161,7 +181,7 @@ const { t } = useI18n()
 // RTL: navigation at the start (right); search, display and the notes pane in the centre;
 // the file's other ways to open at the end (left).
 type FastDocToolbarKey =
-  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
+  | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper' | 'pages-scroll' | 'pages-spread'
   | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, the notes pane, how the text looks.
@@ -183,6 +203,8 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'read-aloud', group: 'read-aloud', zone: 'end' },
   { key: 'pages-view', group: 'open', zone: 'end' },
   // the Pages view's layout dropdowns (as the PDF toolbar's fit menu)
+  { key: 'pages-spread', group: 'open', zone: 'end' },
+  { key: 'pages-scroll', group: 'open', zone: 'end' },
   { key: 'pages-fit', group: 'open', zone: 'end' },
   { key: 'pages-paper', group: 'open', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
@@ -190,14 +212,14 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
-  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
+  'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-scroll', 'pages-spread', 'pages-view', 'notes-sync', 'clean-text',
   'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc',
 ]
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'page-box' || key === 'pages-fit' || key === 'pages-paper') return props.pagesView
+  if (key === 'page-box' || key === 'pages-fit' || key === 'pages-paper' || key === 'pages-scroll' || key === 'pages-spread') return props.pagesView
   if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
@@ -298,6 +320,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-fit':
         items.push({ type: 'submenu', icon: (fitOptions.value.find(o => o.value === props.pagesFit) ?? fitOptions.value[0])?.icon, label: t('pdfReader.menuFit'), items: choiceItems(fitOptions.value, props.pagesFit ?? null, fit => emit('setPagesFit', fit), hide) })
+        break
+      case 'pages-scroll':
+        items.push({ type: 'submenu', icon: (scrollOptions.value.find(o => o.value === (props.pagesScroll ?? 'vertical')) ?? scrollOptions.value[0])?.icon, label: t('pdfReader.menuScroll'), items: choiceItems(scrollOptions.value, props.pagesScroll ?? 'vertical', mode => emit('setPagesScroll', mode), hide) })
+        break
+      case 'pages-spread':
+        items.push({ type: 'submenu', icon: (spreadOptions.value.find(o => o.value === (props.pagesSpread ?? 'none')) ?? spreadOptions.value[0])?.icon, label: t('pdfReader.menuSpread'), items: choiceItems(spreadOptions.value, props.pagesSpread ?? 'none', mode => emit('setPagesSpread', mode), hide) })
         break
       case 'pages-paper':
         items.push({ type: 'submenu', icon: (paperOptions.value.find(o => o.value === (props.pagesPaper ?? 'theme')) ?? paperOptions.value[0])?.icon, label: t('fastDocView.paper'), items: choiceItems(paperOptions.value, props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper), hide) })
@@ -508,6 +536,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconFastDocViewContinuous v-else />
       </button>
       <!-- the Pages view's zoom fit and paper (menus as the PDF toolbar's fit menu) -->
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-spread')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuSpread')" :options="spreadOptions" :value="pagesSpread ?? 'none'" @select="emit('setPagesSpread', $event)" />
+      </span>
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-scroll')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuScroll')" :options="scrollOptions" :value="pagesScroll ?? 'vertical'" @select="emit('setPagesScroll', $event)" />
+      </span>
       <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
         <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
       </span>

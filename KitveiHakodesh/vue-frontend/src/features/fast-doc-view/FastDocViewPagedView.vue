@@ -4,7 +4,7 @@
 // the viewport are measured and drawn; blocks come a window at a time. Footnotes sit at each page's foot, endnotes after
 // the text, headers and footers on every page.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor, type PagedFit } from '@fast-doc-view-paged'
+import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -32,6 +32,9 @@ const props = defineProps<{
   initialAnchor?: ReadingAnchor | null
   /** The zoom follows the window (fit width / page / text / actual / auto); null = the reader's own zoom. */
   fit?: PagedFit | null
+  /** How the pages are arranged: one column / as many per row as fit / snapping to page tops; one page or two side by side. */
+  scrollMode?: PagedScrollMode
+  spread?: PagedSpreadMode
   /** The paper: the theme's colours, or white with black text. */
   paper?: 'theme' | 'white'
   /** The in-document search to mark in the text (null = none): the typed text, and the words a query language matched. */
@@ -256,6 +259,8 @@ onMounted(async () => {
     view = new PagedView(host.value, withEndnotes(source, endnotes), {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate,
       fit: props.fit ?? null,
+      scrollMode: props.scrollMode ?? 'vertical',
+      spread: props.spread ?? 'none',
       onZoomChange: zoom => emit('zoomChange', zoom * ZOOM_CONFIG.DEFAULT),
       snapshot: startSnapshot,
       layoutWholeDocument: true,
@@ -322,6 +327,7 @@ watch(() => props.currentMatch, async match => {
 // the zoom the view set itself (a fit) comes back through the page: not applied again (it would undo the text column's centring)
 watch(() => props.zoom, zoom => { if (view && Math.abs(view.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
 watch(() => props.fit, fit => view?.setFit(fit ?? null))
+watch(() => [props.scrollMode, props.spread] as const, ([scrollMode, spread]) => view?.setArrangement(scrollMode ?? 'vertical', spread ?? 'none'))
 
 // ── Read aloud: the spoken word is coloured with the CSS Highlight API - the pages are measured once, so their HTML
 // is never changed for it - and kept in view as the reading goes on (the continuous view's following) ──

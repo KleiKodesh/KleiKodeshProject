@@ -49,6 +49,8 @@ export interface TabState {
   fastDocViewPagedAnchor?: { block: number; offset: number; delta: number } // the Pages view's exact reading position (page start at the top + px below it); valid while its block is fastDocViewBlockIndex
   fastDocViewPagesFit?: 'width' | 'page' | 'text' | 'actual' | 'auto' | 'manual' // the Pages view's zoom fit; 'manual' = the reader's own zoom
   fastDocViewPagesPaper?: 'theme' | 'white' // the Pages view's paper
+  fastDocViewPagesScroll?: 'vertical' | 'wrapped' | 'page' // the Pages view's arrangement: one column, as many pages per row as fit, snapping to page tops
+  fastDocViewPagesSpread?: 'none' | 'odd' | 'even' // one page, or two side by side (odd pages first / even pages first)
   fastDocViewPagesView?: boolean // the document shown as pages (the paged view) instead of one continuous column
   fastDocViewTocVisible?: boolean   // the TOC panel open (book view: TocPersistState.visible)
   fastDocViewToc?: { searchQuery?: string; expanded?: number[]; scrollTop?: number } // TOC search, expanded headings, scroll

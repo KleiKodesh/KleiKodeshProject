@@ -51,7 +51,7 @@ import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane
 import FastDocViewPagedView from './FastDocViewPagedView.vue'
 import FastDocViewThumbnails from './FastDocViewThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
-import type { PagedFit } from '@fast-doc-view-paged'
+import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
@@ -102,6 +102,17 @@ const initialIndex = ref<number | undefined>(undefined)
 /** The Pages view's zoom follows the window ('auto' by default, as the PDF viewer); null = the reader's own zoom (a typed / stepped / wheel zoom). */
 const pagesFit = ref<PagedFit | null>('auto')
 const pagesPaper = ref<'theme' | 'white'>('theme')
+/** How the pages are arranged (one column / wrapped / snapping; one page or two side by side), per tab. */
+const pagesScroll = ref<PagedScrollMode>('vertical')
+const pagesSpread = ref<PagedSpreadMode>('none')
+function setPagesScroll(mode: PagedScrollMode) {
+  pagesScroll.value = mode
+  void patchTabState({ fastDocViewPagesScroll: mode })
+}
+function setPagesSpread(mode: PagedSpreadMode) {
+  pagesSpread.value = mode
+  void patchTabState({ fastDocViewPagesSpread: mode })
+}
 function setPagesFit(fit: PagedFit) {
   pagesFit.value = fit
   void patchTabState({ fastDocViewPagesFit: fit })
@@ -472,6 +483,8 @@ onMounted(async () => {
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit
   else if (saved?.fastDocViewZoom != null) pagesFit.value = null
   if (saved?.fastDocViewPagesPaper) pagesPaper.value = saved.fastDocViewPagesPaper
+  if (saved?.fastDocViewPagesScroll) pagesScroll.value = saved.fastDocViewPagesScroll
+  if (saved?.fastDocViewPagesSpread) pagesSpread.value = saved.fastDocViewPagesSpread
   if (saved?.fastDocViewNotesZoom != null) notesZoom.value = saved.fastDocViewNotesZoom
   // Per FILE (another file in this tab starts fresh): the position and the TOC's search, expanded headings and scroll -
   // places in that file's text. Per TAB (kept across files, as the book view keeps them per tab): zoom, the TOC and
@@ -1226,6 +1239,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :page-count="pagedPageCount"
       :pages-fit="pagesFit"
       :pages-paper="pagesPaper"
+      :pages-scroll="pagesScroll"
+      :pages-spread="pagesSpread"
+      @set-pages-scroll="setPagesScroll"
+      @set-pages-spread="setPagesSpread"
       @set-pages-fit="setPagesFit"
       @set-pages-paper="setPagesPaper"
       @go-to-page="pagedView?.goToPage($event)"
@@ -1374,6 +1391,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :initial-anchor="initialPagedAnchor"
           :fit="pagesFit"
           :paper="pagesPaper"
+          :scroll-mode="pagesScroll"
+          :spread="pagesSpread"
           @zoom-change="onPagedZoomChange"
           :highlight="pagedHighlight"
           :current-match="pagedCurrentMatch"
