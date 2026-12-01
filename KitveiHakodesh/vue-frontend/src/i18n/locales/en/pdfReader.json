@@ -185,7 +185,13 @@
     "copy": "Copy",
     "cut": "Cut",
     "delete": "Delete",
-    "exportSelected": "Export selected\u2026",
+    "exportSelected": "Export selected",
+    "rotateRight": "Rotate right",
+    "rotateLeft": "Rotate left",
+    "addImage": "Add image as page",
+    "exportImages": "Export selected as images",
+    "imagesAdded": "{count} image page(s) added",
+    "imagesSuffix": "images",
     "copyOne": "1 page copied",
     "copyMany": "{count} pages copied",
     "cutOne": "1 page cut",
@@ -279,5 +285,8 @@
     "forceTitle": "Force: read the area again from the image, ignoring the text layer",
     "startNewTitle": "Close and select a new area"
   },
-  "sidePanel": "Navigation"
+  "sidePanel": "Navigation",
+  "pageNumbersSaveInDocument": "Save the numbers in the document",
+  "pageNumbersStaged": "Numbers added to {count} pages. Save to keep them in the file (then turn the page numbers off here).",
+  "pageNumbersFailed": "The page numbers could not be added."
 }

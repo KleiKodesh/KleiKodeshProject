@@ -102,5 +102,12 @@
     "size": "גודל",
     "fileCreated": "הקובץ נוצר",
     "fileModified": "הקובץ שונה"
-  }
+  },
+  "pageNumberPlace": "מספרי עמודים",
+  "pageNumberNone": "ללא מספרי עמודים",
+  "pageNumberTop": "למעלה",
+  "pageNumberBottom": "למטה",
+  "pageNumberLeft": "שמאל",
+  "pageNumberRight": "ימין",
+  "pageNumberHebrew": "מספר עברי (א, ב, ג)"
 }

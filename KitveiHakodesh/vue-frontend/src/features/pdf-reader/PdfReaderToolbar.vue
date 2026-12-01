@@ -55,6 +55,7 @@ import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/c
 import { choiceItems } from '@/composables/useToolbarMoreMenu'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
+import { usePageNumberPlace } from '@/composables/usePageNumberPlace'
 import PdfIconDropdown, { type IconDropdownOption } from './PdfIconDropdown.vue'
 import { PDF_KEYS as K, withKey } from './usePdfReaderShortcuts'
 import { MAX_SCALE, MIN_SCALE, ScrollMode, SpreadMode, type ScalePreset } from './usePdfScroller'
@@ -111,6 +112,8 @@ const emit = defineEmits<{
   toggleToc: [toggleButton: HTMLElement]
   presentation: []
   properties: []
+  /** Write the page numbers into the document (annotations, saved by the next Save). */
+  stampPageNumbers: []
   print: []
   cancelPrint: []
   addBookmark: []
@@ -130,6 +133,7 @@ const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor } = s
 const toolbarEl = ref<HTMLElement | null>(null)
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 
+const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
 // Dropdowns: the button shows the chosen item's icon, its name in the tooltip.
 const presetOptions = computed<IconDropdownOption<ScalePreset>[]>(() => [
   { value: 'page-width', label: t('pdfReader.fitWidth'), icon: IconAutoFitWidth20Regular },
@@ -186,7 +190,7 @@ const paperColorInput = ref<HTMLInputElement | null>(null)
 // -- Overflow: a narrow toolbar collapses controls into the "more" menu (the book view's
 // shared fit arithmetic, useToolbarOverflow). First key = first to go; reading essentials last.
 const OVERFLOW_ORDER = [
-  'print', 'organize', 'presentation', 'rotate', 'paper', 'scroll', 'preset',
+  'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
   'bookmark', 'note', 'edit', 'ocr', 'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
@@ -196,6 +200,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'preset', group: 'layout', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
   { key: 'paper', group: 'layout', zone: 'start' },
+  { key: 'page-numbers', group: 'layout', zone: 'start' },
   { key: 'rotate', group: 'layout', zone: 'start', width: 2 },
   { key: 'presentation', group: 'document', zone: 'start' },
   { key: 'first-last', group: 'pages', zone: 'center', width: 2 },
@@ -286,7 +291,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     else if (key === 'rotate') {
       items.push({ icon: IconPdfRotateCounterclockwise, label: t('pdfReader.rotateLeft'), shortcut: K.rotateLeft, action: () => emit('rotate', -90) })
       items.push({ icon: IconPdfRotateClockwise, label: t('pdfReader.rotateRight'), shortcut: K.rotateRight, action: () => emit('rotate', 90) })
-    } else if (key === 'paper') items.push({
+    } else if (key === 'page-numbers') items.push({ type: 'submenu', icon: pageNumbers.buttonIcon.value, label: t('fastDocView.pageNumberPlace'), items: [...radio(pageNumbers.options.value, pageNumbers.place.value, pageNumbers.select), { type: 'separator' }, ...pageNumbers.extraItems.value] })
+    else if (key === 'paper') items.push({
       type: 'submenu', icon: IconColor20Regular, label: t('fastDocView.paper'),
       items: [
         ...radio(paperOptions.value, paperValue.value, (v) => settings.setPdfPaper(v)),
@@ -386,6 +392,9 @@ function discardZoom(event: KeyboardEvent) {
     </template>
     <template v-if="shown('paper')">
     <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :button-icon="IconColor20Regular" :options="paperOptions" :extra-items="paperExtraItems" :value="paperValue" @select="settings.setPdfPaper($event)" />
+    </template>
+    <template v-if="shown('page-numbers')">
+    <PdfIconDropdown :menu-title="$t('fastDocView.pageNumberPlace')" :button-icon="pageNumbers.buttonIcon.value" :options="pageNumbers.options.value" :extra-items="pageNumbers.extraItems.value" :value="pageNumbers.place.value" @select="pageNumbers.select" />
     </template>
     <input ref="paperColorInput" class="paper-color-hidden" type="color" tabindex="-1" aria-hidden="true" :value="customPaperColor" @input="settings.setPdfPaper(($event.target as HTMLInputElement).value)" />
     <template v-if="shown('rotate')">

@@ -102,5 +102,12 @@
     "size": "Size",
     "fileCreated": "File created",
     "fileModified": "File modified"
-  }
+  },
+  "pageNumberPlace": "Page numbers",
+  "pageNumberNone": "No page numbers",
+  "pageNumberTop": "Top",
+  "pageNumberBottom": "Bottom",
+  "pageNumberLeft": "Left",
+  "pageNumberRight": "Right",
+  "pageNumberHebrew": "Hebrew numerals (א, ב, ג)"
 }

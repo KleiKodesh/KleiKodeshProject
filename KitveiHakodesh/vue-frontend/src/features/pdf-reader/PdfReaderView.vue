@@ -22,6 +22,7 @@ import { usePdfHighlightDelete } from './usePdfHighlightDelete'
 import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
+import { stagePageNumbers } from './pdfPageNumberStamp'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
@@ -409,6 +410,19 @@ const output = usePdfReaderOutput(pdf, () => props.fileName ?? null)
 // Save (in place) / Save As, and the document's unsaved state (usePdfSave).
 const tabStore = useTabStore()
 const bookViewStore = useBookViewStore()
+/** Writes the page numbers into the document: text annotations staged for the next Save (pdfPageNumberStamp). */
+async function stampPageNumbersInDocument() {
+  const doc = pdf.pdfDocument.value
+  const { pageNumberPlace, pageNumberHebrew } = useSettingsStore()
+  if (!doc || pageNumberPlace === 'none') return
+  try {
+    const { count } = await stagePageNumbers(doc, pageNumberPlace, pageNumberHebrew)
+    showToast(t('pdfReader.pageNumbersStaged', { count }))
+  } catch (error) {
+    console.error('PDF page numbers: could not be put into the document', error)
+    showToast(t('pdfReader.pageNumbersFailed'))
+  }
+}
 const saving = usePdfSave(pdf, outlineEdit, notes, {
   filePath: () => props.filePath ?? null,
   fileName: () => props.fileName ?? null,
@@ -803,6 +817,7 @@ function showSideMode(mode: PdfSideMode) {
       @set-spread-mode="pdf.setSpreadMode"
       @presentation="presentation.start"
       @properties="showProperties = true"
+      @stamp-page-numbers="stampPageNumbersInDocument"
       :printing="printing"
       @print="printDocument"
       @cancel-print="cancelPrint"

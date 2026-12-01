@@ -1,0 +1,23 @@
+/* Page numbers on the PDF viewer's pages, as if the page were numbered.
+   <html data-page-number-place="none|top|bottom|left|right"> (settingsStore pageNumberPlace); the text is the
+   PDF page's own data-page-number.
+   <html data-page-number-format="hebrew"> writes it as a Hebrew numeral: CSS counts the pages in order (pdf.js keeps a
+   div for every page) and writes the count in the `hebrew` counter style. */
+:root[data-page-number-format='hebrew'] .pdf-reader-scroller .pdfViewer { counter-reset: kk-page; }
+:root[data-page-number-format='hebrew'] .pdf-reader-scroller .pdfViewer .page { counter-increment: kk-page; }
+:root[data-page-number-place]:not([data-page-number-place='none']) .pdf-reader-scroller .pdfViewer .page::before {
+  content: attr(data-page-number);
+  position: absolute;
+  z-index: 5;
+  font: 12px/1 sans-serif;
+  color: #888;
+  pointer-events: none;
+  user-select: none;
+}
+:root[data-page-number-place='top'] .pdf-reader-scroller .pdfViewer .page::before { top: 8px; left: 0; right: 0; text-align: center; }
+:root[data-page-number-place='bottom'] .pdf-reader-scroller .pdfViewer .page::before { bottom: 8px; left: 0; right: 0; text-align: center; }
+:root[data-page-number-place='left'] .pdf-reader-scroller .pdfViewer .page::before { left: 8px; top: 50%; transform: translateY(-50%); }
+:root[data-page-number-place='right'] .pdf-reader-scroller .pdfViewer .page::before { right: 8px; top: 50%; transform: translateY(-50%); }
+:root[data-page-number-format='hebrew']:not([data-page-number-place='none']) .pdf-reader-scroller .pdfViewer .page::before {
+  content: counter(kk-page, hebrew);
+}

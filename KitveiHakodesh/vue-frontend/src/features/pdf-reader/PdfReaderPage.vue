@@ -9,6 +9,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useLocalFileStore } from '@/stores/localFileStore'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import './pdfReaderTheme.css'
+import '@/assets/styles/pageNumberPlace.css'
 
 /**
  * The /pdf-view route on the new viewer: the tab's PDF in PdfReaderView. Keyed by the tab, not
