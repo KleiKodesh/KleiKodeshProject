@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace KitveiHakodesh.Core.LocalFiles.ToratEmet;
 
@@ -14,7 +13,6 @@ public static class ToratEmetInstallResources
     private sealed record IdMap(DateTime Stamp, Dictionary<int, string> RelativeFileById);
 
     private static readonly ConcurrentDictionary<string, IdMap> Maps = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Regex SectionFile = new(@"^Books\\(?<path>(?:[^\\\]]+\\)*[^\\\]]+?\.[A-Za-z0-9]+)_", RegexOptions.CultureInvariant);
 
     /// <summary>The install root (the folder holding Books) of a file under an install's Books folder; null otherwise.</summary>
     internal static string? InstallRoot(string? bookFile)
@@ -40,8 +38,7 @@ public static class ToratEmetInstallResources
             Maps[root] = map;
         }
         if (!map.RelativeFileById.TryGetValue(uniqueId, out var relative)) return null;
-        string path = Path.Combine(root, "Books", relative);
-        return File.Exists(path) ? path : null;
+        return ExistingFile(Path.Combine(root, "Books"), relative);
     }
 
     private static Dictionary<int, string> Parse(string config)
@@ -53,13 +50,24 @@ public static class ToratEmetInstallResources
             string line = raw.Trim();
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
-                var match = SectionFile.Match(line.Substring(1, line.Length - 2));
-                current = match.Success ? match.Groups["path"].Value : null;
+                string section = line.Substring(1, line.Length - 2);
+                current = section.StartsWith("Books\\", StringComparison.OrdinalIgnoreCase) ? section.Substring(6) : null;
             }
             else if (current != null && line.StartsWith("UniqueId=", StringComparison.Ordinal) && int.TryParse(line.AsSpan(9), out int id))
                 byId.TryAdd(id, current);
         }
         return byId;
+    }
+
+    // a section is "<dir>\<file>_<title>": the file is the longest-or-shortest "_" cut that names a file that is there (a name may hold "_" itself)
+    private static string? ExistingFile(string booksFolder, string section)
+    {
+        for (int cut = section.IndexOf('_'); cut > 0; cut = section.IndexOf('_', cut + 1))
+        {
+            string candidate = Path.Combine(booksFolder, section.Substring(0, cut));
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
     }
 
     private static Encoding HebrewWindows()
