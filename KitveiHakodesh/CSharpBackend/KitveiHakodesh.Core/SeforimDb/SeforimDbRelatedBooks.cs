@@ -69,6 +69,9 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public RelatedBooksList GetRelatedBooks(int bookId)
         {
+            // A book of an extra library: its links are per line (external_link), with no book-level
+            // relations to list; its id means nothing in this file.
+            if (bookId >= SeforimDbLibraryId.SmallIdBand) return new RelatedBooksList();
             bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             using var db = OpenReadSession();
             var typeNames = db.ReadConnectionTypeNames();
