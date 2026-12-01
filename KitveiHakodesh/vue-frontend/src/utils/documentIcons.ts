@@ -28,8 +28,8 @@ import {
   IconRuler24Filled,
   IconApps24Filled,
   IconFolder24Filled,
-  IconDocumentSearch20Regular,
-  IconDocumentSearch24Regular,
+  IconDocumentSearch20Filled,
+  IconDocumentSearch24Filled,
   IconFolderPerson20Filled,
   IconFolderPerson24Filled,
 } from '@iconify-prerendered/vue-fluent'
@@ -109,7 +109,7 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   apps:     { key: 'apps',     color: '#6b7fc4', icon20: IconApps20Filled,          icon24: IconApps24Filled },
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
-  userSpaceSearch: { key: 'userSpaceSearch', color: '#2564CF', icon20: IconDocumentSearch20Regular, icon24: IconDocumentSearch24Regular },
+  userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).

@@ -13,21 +13,26 @@ withDefaults(defineProps<{
   tooltip?: string
   /** The path is a file-system path: drawn left to right inside the right-to-left header. */
   pathIsFilePath?: boolean
+  /** Draw the path as a gray subtitle line under the title, not inline after it. */
+  pathAsSubtitle?: boolean
   /** The keyboard highlight (useInputListNavigation). */
   focused?: boolean
-}>(), { path: '', tooltip: '', pathIsFilePath: false, focused: false })
+}>(), { path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, focused: false })
 
 const emit = defineEmits<{ open: [event: MouseEvent] }>()
 </script>
 
 <template>
   <div class="result-item" data-nav-item :class="{ 'is-focused': focused }">
-    <div class="result-header" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
+    <div class="result-header" :class="{ 'has-subtitle': path && pathAsSubtitle }" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
       <span class="book-title">{{ title }}</span>
-      <span v-if="path" class="sep">›</span>
-      <span v-if="path" class="toc-text" :class="{ 'file-path': pathIsFilePath }">{{ path }}</span>
+      <template v-if="path && !pathAsSubtitle">
+        <span class="sep">›</span>
+        <span class="toc-text" :class="{ 'file-path': pathIsFilePath }">{{ path }}</span>
+      </template>
       <slot name="actions" />
     </div>
+    <div v-if="path && pathAsSubtitle" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathIsFilePath }">{{ path }}</span></div>
     <slot />
   </div>
 </template>
@@ -65,6 +70,10 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   color: var(--accent-color);
   transition: color 120ms;
 }
+.result-header.has-subtitle {
+  margin-bottom: 0;
+  line-height: 1.2;
+}
 .result-header:hover {
   color: color-mix(in srgb, var(--accent-color) 60%, white);
   cursor: pointer;
@@ -93,6 +102,25 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   flex-shrink: 2;
   min-width: 0;
   user-select: text;
+}
+.result-subtitle {
+  color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
+  font-size: 0.6em;
+  line-height: 1.2;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.result-subtitle {
+  /* Too long: the START is cut (ellipsis on the left), the end of the path stays visible. */
+  direction: rtl;
+  text-align: left;
+}
+.subtitle-text {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 .toc-text.file-path {
   direction: ltr;

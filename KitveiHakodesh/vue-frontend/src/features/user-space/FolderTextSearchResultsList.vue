@@ -140,6 +140,21 @@ function folderText(path: string): string {
   // the same small chevron the row puts between title and path; the full raw path stays in the row's tooltip
   return (pathDisplay.pathOf(folder, true) || folder).replace(/\s*[\\/]+\s*/g, ' › ')
 }
+/** The hover tooltip: the full path, broken into lines of at most TOOLTIP_LINE_CHARS at its folder separators (the native tooltip has no width limit of its own). */
+const TOOLTIP_LINE_CHARS = 60
+function tooltipOf(path: string): string {
+  const lines: string[] = []
+  let line = ''
+  for (const part of path.split(/(?<=[\\/])/)) {
+    if (line && line.length + part.length > TOOLTIP_LINE_CHARS) {
+      lines.push(line)
+      line = ''
+    }
+    line += part
+  }
+  if (line) lines.push(line)
+  return lines.join('\n')
+}
 function rawFileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
@@ -193,8 +208,9 @@ function markedHtml(row: number): string {
           v-if="index < rowCount"
           :title="fileName(results.pathOf(index))"
           :path="folderText(results.pathOf(index))"
-          :tooltip="results.pathOf(index)"
+          :tooltip="tooltipOf(results.pathOf(index))"
           path-is-file-path
+          path-as-subtitle
           :focused="focused"
           @open="openRow(index)"
         >

@@ -21,8 +21,8 @@
       "description": "Your chosen books and folders, in one place"
     },
     "userSpaceSearch": {
-      "label": "Search personal files on this computer",
-      "description": "Search the text of your own books and files"
+      "label": "Search file contents in UserSpace or on the computer",
+      "description": "Searches the text inside your UserSpace folders by default, or any folder you choose"
     },
     "fileSearch": {
       "label": "File search",
