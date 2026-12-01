@@ -18,6 +18,7 @@ async function main() {
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const tc = await (await doc.getPage(i)).getTextContent();
+      if (i === 1) console.log(`DIAG items=${tc.items.length} first=${JSON.stringify(tc.items.slice(0, 3))} styles=${Object.keys(tc.styles).length}`);
       pages.push(tc.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(""));
     }
     const ms = Date.now() - t0;
