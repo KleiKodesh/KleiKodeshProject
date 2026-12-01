@@ -46,6 +46,11 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// their notes' hits, are dropped from every search. Null = nothing hidden.</summary>
     private readonly Func<IReadOnlySet<int>>? _hiddenBookIds;
 
+    /// <summary>The extra libraries the index covers beside the main one
+    /// (<see cref="SeforimDbFtsLibrarySet.Current"/>), read at start and again by
+    /// <see cref="RebuildIfDbChanged"/>. Empty = the main library alone, as before extra libraries.</summary>
+    private IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> _libraries;
+
     /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
     private IReadOnlySet<int>? HiddenBookIds()
     {
@@ -73,6 +78,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         _external = indexIsExternal;
         _log = log;
         _bookOrder = ReadSavedBookOrder();
+        _libraries = SeforimDbFtsLibrarySet.Current();
     }
 
     /// <summary>The build mechanics — the at-start and at-completion stamps, resume state,
@@ -81,7 +87,7 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// to index; RunBuild is never reached without one.</summary>
     private SeforimDbFtsIndexer Indexer
     {
-        get { lock (_lock) return _indexer ??= new SeforimDbFtsIndexer(_indexPath, _dbPath!, _bookOrder); }
+        get { lock (_lock) return _indexer ??= new SeforimDbFtsIndexer(_indexPath, _dbPath!, _bookOrder, _libraries); }
     }
     private SeforimDbFtsIndexer? _indexer;
 
@@ -268,7 +274,7 @@ public sealed class SeforimDbFtsIndexCoordinator
 
     private SeforimDbFtsEngine GetEngine()
     {
-        lock (_lock) { return _engine ??= new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder); }
+        lock (_lock) { return _engine ??= new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder, _libraries); }
     }
 
     /// <summary>
@@ -539,6 +545,18 @@ public sealed class SeforimDbFtsIndexCoordinator
         // Not now: a file still being written reads as "changed". The watcher asks again.
         if (!SeforimDbReadiness.IsReadyToIndex(_dbPath!, out _)) return false;
 
+        // An extra library added or removed: the stamp of the new set no longer matches the
+        // index's, so the check below rebuilds it.
+        var libraries = SeforimDbFtsLibrarySet.Current();
+        lock (_lock)
+        {
+            if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
+            {
+                _libraries = libraries;
+                _indexer = null;
+            }
+        }
+
         // Core's check, read-only and cheap: fts.ver (completed) or fts.src (in progress) —
         // either is a valid provenance record to invalidate, because a DB swapped MID-BUILD
         // must cancel and restart rather than append the new DB's lines onto the old DB's
@@ -677,7 +695,8 @@ public sealed class SeforimDbFtsIndexCoordinator
                 _engine?.Invalidate(); // drop the SegmentStore so it holds no file references
                 // A fresh engine on next use: it carries the book order, which a SetBookOrder
                 // may just have changed.
-                if (_engine != null && _engine.BookOrder != _bookOrder) _engine = null;
+                if (_engine != null && (_engine.BookOrder != _bookOrder ||
+                    !SeforimDbFtsLibrarySet.SameLibraries(_engine.AdditionalLibraries, _libraries))) _engine = null;
                 // Step 1 guarantees no build is running by now, and the generation bump in
                 // ResetIndex stopped a superseded one from writing these fields at all.
                 // This re-asserts against the narrow case of a build that had already
@@ -884,7 +903,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         if (!HasDb || (lineIds.Count == 0 && shortLineIds.Count == 0)) return new List<FtsSnippetText>();
         try
         {
-            using var corpus = new SeforimDbFtsCorpus(_dbPath!);
+            using var corpus = GetEngine().OpenCorpus();
             return corpus.FetchSnippetTexts(lineIds, shortLineIds);
         }
         catch (Exception ex)

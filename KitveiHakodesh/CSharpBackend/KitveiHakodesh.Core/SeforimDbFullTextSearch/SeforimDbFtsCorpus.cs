@@ -25,7 +25,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// one connection for the corpus's life, streaming rows, instead of the per-method connection
     /// the request/response queries use. This file holds no SQL and no connection.
     /// </summary>
-    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus
+    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus, ISeforimDbFtsSearchCorpus
     {
         /// <summary>SQLite's default variable limit is 999; staying under it caps the IN-lists.
         /// How many ids a fetch is asked for at a time is the CALLER's decision (the searcher's
@@ -49,7 +49,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// catalog tree order, or a book order the user made the default.</summary>
         private readonly string _bookOrder;
 
-        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null)
+        /// <param name="includeNotes">False leaves a <c>line_note</c> table unread: an extra library's
+        /// lines are lifted into a band the notes id encoding cannot hold
+        /// (<see cref="SeforimDbFtsCompositeCorpus"/>).</param>
+        public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true)
         {
             _databasePath = databasePath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
@@ -57,7 +60,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // line of a multi-gigabyte file in one pass, which earns a bigger page cache.
             _session = SeforimDbQueries.OpenScanSession(databasePath, scanTuning: true);
             _codec = _session.Codec;
-            _hasNotes = _session.Schema.HasLineNoteTable;
+            _hasNotes = includeNotes && _session.Schema.HasLineNoteTable;
         }
 
         public long CountDocuments()

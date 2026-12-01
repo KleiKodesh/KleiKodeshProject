@@ -1165,13 +1165,17 @@ public sealed class Dispatcher(
                 case "addAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AddAdditionalLibraryArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.AddAdditionalLibrary(a.Path, a.Label)));
+                    var added = seforim.Queries.AddAdditionalLibrary(a.Path, a.Label);
+                    RebuildSearchIndexForLibraries(fts);
+                    return RpcResponse.Ok(MsgPack.Ser(added));
                 }
 
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.RemoveAdditionalLibrary(a.Slot)));
+                    var left = seforim.Queries.RemoveAdditionalLibrary(a.Slot);
+                    RebuildSearchIndexForLibraries(fts);
+                    return RpcResponse.Ok(MsgPack.Ser(left));
                 }
 
                 case "getCategoryChain":
@@ -1554,6 +1558,15 @@ public sealed class Dispatcher(
                 logger.LogInformation("Merged user settings {Source} -> {Destination}: {Counts}", result.Source, result.Destination, result.ToString()),
             onCarryOverFailed: ex =>
                 logger.LogWarning(ex, "Could not carry user settings over to the new library"));
+
+    /// <summary>The full-text index covers the extra libraries: a changed set rebuilds it (its
+    /// stamp names the libraries). Off the request thread; the check itself is cheap.</summary>
+    private void RebuildSearchIndexForLibraries(FullTextSearchService search) =>
+        _ = Task.Run(() =>
+        {
+            try { search.RebuildIfDbChanged(); }
+            catch (Exception ex) { logger.LogError(ex, "full-text index rebuild after a library change failed"); }
+        });
 
     private static UpdateStatusResult ReadUpdateStatus()
     {

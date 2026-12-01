@@ -2,6 +2,7 @@ using System;
 using FtsLib.SeforimDb;
 using FtsLib.Fts5;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.Settings;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 {
@@ -31,6 +32,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly string _indexPath;
         private readonly string _seforimDbPath;
         private readonly string _bookOrder;
+        private readonly IReadOnlyList<SeforimDbAdditionalLibrary> _libraries;
 
         private Fts5SeforimIndex? _index;
         private bool _disposed;
@@ -39,7 +41,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="seforimDbPath">The library the index is built from.</param>
         /// <param name="bookOrder">The order the index stores its books in
         /// (<see cref="SeforimDbFtsBookOrder"/>); null = catalog order.</param>
-        public SeforimDbFtsEngine(string indexPath, string seforimDbPath, string? bookOrder = null)
+        /// <param name="additionalLibraries">The extra libraries the index covers after the main one
+        /// (<see cref="SeforimDbFtsLibrarySet.Current"/>), ascending by slot; null or empty = the
+        /// main library alone, exactly as before extra libraries existed.</param>
+        public SeforimDbFtsEngine(string indexPath, string seforimDbPath, string? bookOrder = null,
+                                  IReadOnlyList<SeforimDbAdditionalLibrary>? additionalLibraries = null)
         {
             if (string.IsNullOrWhiteSpace(indexPath))
                 throw new ArgumentException("indexPath is required", nameof(indexPath));
@@ -49,9 +55,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             _indexPath = indexPath;
             _seforimDbPath = seforimDbPath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
+            _libraries = additionalLibraries ?? Array.Empty<SeforimDbAdditionalLibrary>();
         }
 
         public string BookOrder => _bookOrder;
+
+        /// <summary>The extra libraries this engine's corpus covers (empty = the main library alone).</summary>
+        public IReadOnlyList<SeforimDbAdditionalLibrary> AdditionalLibraries => _libraries;
 
         public string IndexPath => _indexPath;
 
@@ -75,7 +85,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // share one connection — so the engine opens one per operation and disposes it.
                     return _index ?? (_index = new Fts5SeforimIndex(
                         _indexPath,
-                        () => new SeforimDbFtsCorpus(_seforimDbPath, _bookOrder)));
+                        () => OpenCorpus()));
                 }
             }
         }
@@ -85,7 +95,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// engine's own API does not carry (snippet descriptors need neighbour line IDS, not
         /// just their text). One per operation; the caller disposes it.
         /// </summary>
-        internal SeforimDbFtsCorpus OpenCorpus() => new SeforimDbFtsCorpus(_seforimDbPath, _bookOrder);
+        internal ISeforimDbFtsSearchCorpus OpenCorpus() => SeforimDbFtsLibrarySet.OpenCorpus(_seforimDbPath, _bookOrder, _libraries);
 
         /// <summary>
         /// The index position of a line — what a search resumes after

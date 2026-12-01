@@ -76,6 +76,30 @@ namespace KitveiHakodesh.Core.SeforimDb
             return lines;
         }
 
+        /// <summary>
+        /// The category chain of each given book of an additional library (global book ids): the ids of
+        /// its folder in the MERGED tree and every folder above it, root first (empty when the book has
+        /// no category). A book whose library is not configured, or that its file lacks, is absent.
+        /// </summary>
+        private Dictionary<int, List<int>> ReadBookCategoryChainsOfAdditionalLibraries(List<int> globalBookIds)
+        {
+            var chains = new Dictionary<int, List<int>>();
+            var libraries = SeforimDbAdditionalLibraries.GetAll();
+            if (libraries.Count == 0) return chains;
+            var graph = CategoryGraphFor(libraries);
+            foreach (var group in globalBookIds.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveSmall(id).Slot))
+            {
+                int slot = group.Key;
+                var reader = slot == 0 ? null : ReaderOfLibrary(slot);
+                if (reader == null) continue;
+                var locals = group.Select(id => SeforimDbLibraryId.ResolveSmall(id).LocalId).ToList();
+                foreach (var (localId, _, categoryId) in reader.ReadBookTitlesAndCategories(locals))
+                    chains[SeforimDbLibraryId.ToGlobalSmall(slot, localId)] =
+                        categoryId is int category && graph.ChainIds(slot, category) is { } chain ? chain : new List<int>();
+            }
+            return chains;
+        }
+
         /// <summary>The summaries of books that may belong to different libraries, in the order asked.</summary>
         private List<BookSummaryRow> GetBookSummariesAcrossLibraries(List<int> globalBookIds)
         {
