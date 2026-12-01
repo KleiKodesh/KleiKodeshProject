@@ -29,7 +29,7 @@ const hostWindow = useHostWindow()
 
 const src = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
 
-const htmlMaskEnabled = computed(() => settingsStore.pdfPageFilters)
+const htmlMaskEnabled = computed(() => settingsStore.htmlPageFilters)
 
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const loaded = ref(false)

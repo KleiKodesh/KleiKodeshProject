@@ -81,6 +81,7 @@
   "findInText": "חיפוש בטקסט (Ctrl+F)",
   "ocrSelect": "בחירת טקסט באזור (OCR)",
   "home": "בית (Ctrl+G)",
+  "htmlTheme": "החל ערכת נושא על דפי HTML",
   "widgets": {
     "title": "ווידג'טים וכלים",
     "close": "סגור",

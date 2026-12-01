@@ -3,7 +3,8 @@
 // docs/paged-view/PAGED-VIEW-DESIGN.md there) over the same windowed service calls as the continuous view. Only pages near
 // the viewport are measured and drawn; blocks come a window at a time. Footnotes sit at each page's foot, endnotes after
 // the text, headers and footers on every page.
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
@@ -35,8 +36,8 @@ const props = defineProps<{
   /** How the pages are arranged: one column / as many per row as fit / snapping to page tops; one page or two side by side. */
   scrollMode?: PagedScrollMode
   spread?: PagedSpreadMode
-  /** The paper: the theme's colours, or white with black text. */
-  paper?: 'theme' | 'white'
+  /** The paper: the theme's colours, white with black text, or a custom colour ("#rrggbb") with text readable on it. */
+  paper?: string
   /** The in-document search to mark in the text (null = none): the typed text, and the words a query language matched. */
   highlight?: { query: string; words: readonly string[] | null } | null
   /** The match the search bar is on (null = none): its block and which of that block's matches. */
@@ -57,6 +58,25 @@ const emit = defineEmits<{
   /** The page at the top and the page count (the toolbar's page box). */
   pageInfo: [info: { page: number; total: number; laidOut: number }]
 }>()
+
+/** A custom paper colour: the page and its text (black or white, whichever reads on it) take it, with none of the theme's adjustments. */
+const customPaperStyle = computed(() => {
+  const background = props.paper
+  if (!isPaperColor(background)) return undefined
+  const text = readableTextOn(background)
+  return {
+    '--paged-page-background': background,
+    '--paged-page-color': text,
+    // the document's explicit colours take the variant made for a light / dark ground
+    colorScheme: text === '#000' ? 'light' : 'dark',
+    '--fdv-text': text,
+    '--fdv-muted': `color-mix(in srgb, ${text} 65%, ${background})`,
+    '--fdv-muted-strong': `color-mix(in srgb, ${text} 80%, ${background})`,
+    '--fdv-rule': `color-mix(in srgb, ${text} 25%, ${background})`,
+    '--fdv-frame-border': `color-mix(in srgb, ${text} 25%, ${background})`,
+    '--fdv-table-border': `color-mix(in srgb, ${text} 45%, ${background})`,
+  }
+})
 
 /** Blocks / notes per service call: the service answers at most 100 (FastDocViewOpenDocuments.MaxBlocksPerRequest). */
 const MAX_PER_CALL = 100
@@ -442,7 +462,7 @@ defineExpose({
   <div class="fast-doc-view-pages-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('fastDocView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="fast-doc-view-pages" :class="{ 'paper-white': paper === 'white' }" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
+    <div ref="host" class="fast-doc-view-pages" :class="{ 'paper-white': paper === 'white' }" :style="customPaperStyle" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
   </div>
 </template>
 
@@ -471,6 +491,16 @@ defineExpose({
 .fast-doc-view-pages.paper-white {
   --paged-page-background: #fff;
   --paged-page-color: #000;
+  /* and none of the theme's adjustments on the document: light-dark() colours take their light (Word's own)
+     value, and the page's --fdv-* theme colours fall back to the library stylesheet's own (Word's) values */
+  color-scheme: light;
+  --fdv-text: initial;
+  --fdv-link: initial;
+  --fdv-muted: initial;
+  --fdv-muted-strong: initial;
+  --fdv-rule: initial;
+  --fdv-table-border: initial;
+  --fdv-frame-border: initial;
 }
 /* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
 .fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }

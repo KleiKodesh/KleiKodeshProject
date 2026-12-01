@@ -14,7 +14,7 @@ import UiLanguageToggle from './UiLanguageToggle.vue'
 const { t } = useI18n()
 
 const settings = useSettingsStore()
-const { appZoom, newTabPage, titleBarHiddenButtons, pdfPageFilters, scrollbarsHidden, showRecentlyOpened, showFrequentFolders } = storeToRefs(settings)
+const { appZoom, newTabPage, titleBarHiddenButtons, scrollbarsHidden, showRecentlyOpened, showFrequentFolders } = storeToRefs(settings)
 
 const themeStore = useThemeStore()
 const { themePreset } = storeToRefs(themeStore)
@@ -23,10 +23,6 @@ const isDarkMode = computed(() => themePreset.value.includes('-dark'))
 
 function applyDarkMode(value: boolean) {
   if (value !== isDarkMode.value) themeStore.toggleDarkMode()
-}
-
-function applyPdfPageFilters(value: boolean) {
-  if (value !== pdfPageFilters.value) settings.togglePdfPageFilters()
 }
 
 const TITLE_BAR_BUTTONS = computed(() => [
@@ -72,17 +68,6 @@ function toggleTitleBarButton(buttonId: string) {
           { label: $t('settings.theme.dark'), value: true },
         ]"
         @update:model-value="applyDarkMode"
-      />
-    </SettingRow>
-
-    <SettingRow id="nav-pdf-filters" :data-nav-label="$t('settings.theme.pdfNav')" :label="$t('settings.theme.pdf')" :hint="$t('settings.theme.pdfHint')">
-      <ToggleGroup
-        :model-value="pdfPageFilters"
-        :options="[
-          { label: $t('settings.yes'), value: true },
-          { label: $t('settings.no'), value: false },
-        ]"
-        @update:model-value="applyPdfPageFilters"
       />
     </SettingRow>
 

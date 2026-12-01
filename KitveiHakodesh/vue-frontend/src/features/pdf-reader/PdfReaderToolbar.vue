@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
-import { computed, ref, watch } from 'vue'
+import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import {
@@ -24,18 +24,20 @@ import {
   IconDismiss20Regular,
   IconSave20Regular,
   IconSaveEdit20Regular,
+  IconColor20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import IconFastDocViewPaper from '@/features/fast-doc-view/IconFastDocViewPaper.vue'
+import PaperColorPickerRow from '@/components/PaperColorPickerRow.vue'
+import { isPaperColor } from '@/utils/paperColor'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { useToolbarDrag } from '@/composables/useToolbarDrag'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import IconPdfScrollPage from './icons/IconPdfScrollPage.vue'
 import IconPdfScrollVertical from './icons/IconPdfScrollVertical.vue'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import IconPdfScrollHorizontal from './icons/IconPdfScrollHorizontal.vue'
 import IconPdfScrollWrapped from './icons/IconPdfScrollWrapped.vue'
-import IconPdfSpreadNone from './icons/IconPdfSpreadNone.vue'
 import IconPdfSpreadOdd from './icons/IconPdfSpreadOdd.vue'
 import IconPdfSpreadEven from './icons/IconPdfSpreadEven.vue'
 import IconPdfFirstPage from './icons/IconPdfFirstPage.vue'
@@ -63,6 +65,8 @@ const props = defineProps<{
   scale: number
   preset: ScalePreset | null
   scrollMode: number
+  /** Which way the sideways row runs: from the right or from the left. */
+  horizontalDirection: 'rtl' | 'ltr'
   spreadMode: number
   searchVisible: boolean
   handTool: boolean
@@ -92,6 +96,7 @@ const emit = defineEmits<{
   setZoom: [percent: number]
   setPreset: [preset: ScalePreset]
   setScrollMode: [mode: number]
+  setHorizontalDirection: [direction: 'rtl' | 'ltr']
   setSpreadMode: [mode: number]
   rotate: [delta: 90 | -90]
   toggleSearch: []
@@ -116,7 +121,8 @@ const zoomRepeat = usePressRepeat()
 
 // The book view's toolbar shell and position (shared useToolbarDrag + app-wide toolbar position).
 // The PDF viewer's own toolbar position (not the book view's): settingsStore.pdfToolbarPosition.
-const { pdfToolbarPosition: toolbarPosition } = storeToRefs(useSettingsStore())
+const settings = useSettingsStore()
+const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor } = storeToRefs(settings)
 const toolbarEl = ref<HTMLElement | null>(null)
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 
@@ -127,22 +133,56 @@ const presetOptions = computed<IconDropdownOption<ScalePreset>[]>(() => [
   { value: 'page-actual', label: t('pdfReader.fitActual'), icon: IconRatioOneToOne20Regular },
   { value: 'page-fit', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
 ])
-const scrollOptions = computed<IconDropdownOption<number>[]>(() => [
-  { value: ScrollMode.VERTICAL, label: t('pdfReader.scrollVertical'), icon: IconPdfScrollVertical },
-  { value: ScrollMode.PAGE, label: t('pdfReader.scrollPage'), icon: IconPdfScrollPage },
-  { value: ScrollMode.HORIZONTAL, label: t('pdfReader.scrollHorizontal'), icon: IconPdfScrollHorizontal },
-  { value: ScrollMode.WRAPPED, label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },
+/**
+ * One page-display dropdown (the scroll and spread modes together): a single column, starting with a pair (pages 1-2 together),
+ * starting with a single page (page 1 alone, like a book), as many pages per row as fit, or one row sideways.
+ */
+type DisplayChoice = 'single' | 'pair-first' | 'single-first' | 'wrapped' | 'horizontal-rtl' | 'horizontal-ltr'
+const SidewaysLtrIcon = () => h(IconPdfScrollHorizontal, { style: { transform: 'scaleX(-1)' } })   // the row from the left: the right-to-left icon mirrored
+const displayOptions = computed<IconDropdownOption<DisplayChoice>[]>(() => [
+  { value: 'single', label: t('pdfReader.scrollVertical'), icon: IconPdfScrollVertical },
+  { value: 'pair-first', label: t('fastDocView.spreadPairFirst'), icon: IconPdfSpreadOdd },
+  { value: 'single-first', label: t('fastDocView.spreadSingleFirst'), icon: IconPdfSpreadEven },
+  { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },
+  { value: 'horizontal-rtl', label: t('fastDocView.scrollHorizontalRtl'), icon: IconPdfScrollHorizontal },
+  { value: 'horizontal-ltr', label: t('fastDocView.scrollHorizontalLtr'), icon: SidewaysLtrIcon },
 ])
-const spreadOptions = computed<IconDropdownOption<number>[]>(() => [
-  { value: SpreadMode.NONE, label: t('pdfReader.spreadNone'), icon: IconPdfSpreadNone },
-  { value: SpreadMode.ODD, label: t('pdfReader.spreadOdd'), icon: IconPdfSpreadOdd },
-  { value: SpreadMode.EVEN, label: t('pdfReader.spreadEven'), icon: IconPdfSpreadEven },
+const displayValue = computed<DisplayChoice>(() => {
+  if (props.scrollMode === ScrollMode.WRAPPED) return 'wrapped'
+  if (props.scrollMode === ScrollMode.HORIZONTAL) return props.horizontalDirection === 'ltr' ? 'horizontal-ltr' : 'horizontal-rtl'
+  return props.spreadMode === SpreadMode.ODD ? 'pair-first' : props.spreadMode === SpreadMode.EVEN ? 'single-first' : 'single'
+})
+function pickDisplay(choice: DisplayChoice) {
+  const sideways = choice === 'horizontal-rtl' || choice === 'horizontal-ltr'
+  const scroll = choice === 'wrapped' ? ScrollMode.WRAPPED : sideways ? ScrollMode.HORIZONTAL : ScrollMode.VERTICAL
+  const direction = choice === 'horizontal-ltr' ? 'ltr' : 'rtl'
+  if (sideways && props.horizontalDirection !== direction) emit('setHorizontalDirection', direction)
+  const spread = choice === 'pair-first' ? SpreadMode.ODD : choice === 'single-first' ? SpreadMode.EVEN : SpreadMode.NONE
+  if (props.scrollMode !== scroll) emit('setScrollMode', scroll)
+  if (props.spreadMode !== spread) emit('setSpreadMode', spread)
+}
+// Paper: the theme's colours on the PDF's pages (the app-wide page filter setting), the pages' own white,
+// or a custom colour tinting them (settingsStore pdfPaperColor).
+const PaperThemeIcon = () => h(IconFastDocViewPaper)
+const PaperWhiteIcon = () => h(IconFastDocViewPaper, { white: true })
+const paperOptions = computed<IconDropdownOption<string>[]>(() => [
+  { value: 'theme', label: t('fastDocView.paperTheme'), icon: PaperThemeIcon },
+  { value: 'white', label: t('fastDocView.paperWhite'), icon: PaperWhiteIcon },
 ])
+const paperValue = computed<string>(() => (pdfPaperColor.value || (pdfPageFilters.value ? 'theme' : 'white')))
+const customPaperColor = computed(() => (isPaperColor(pdfPaperColor.value) ? pdfPaperColor.value : '#f4ecd8'))
+const paperExtraItems = computed<ContextMenuItem[]>(() => [{
+  type: 'component',
+  component: PaperColorPickerRow,
+  props: { color: customPaperColor.value, label: t('fastDocView.paperCustom'), active: !!pdfPaperColor.value, onPick: (color: string) => settings.setPdfPaper(color) },
+}])
+// A colour input out of sight, for the "more" menu's row (a submenu cannot hold the swatch row itself).
+const paperColorInput = ref<HTMLInputElement | null>(null)
 
 // -- Overflow: a narrow toolbar collapses controls into the "more" menu (the book view's
 // shared fit arithmetic, useToolbarOverflow). First key = first to go; reading essentials last.
 const OVERFLOW_ORDER = [
-  'print', 'organize', 'presentation', 'rotate', 'spread', 'scroll', 'preset',
+  'print', 'organize', 'presentation', 'rotate', 'paper', 'scroll', 'preset',
   'bookmark', 'note', 'edit', 'ocr', 'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
@@ -151,7 +191,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'preset', group: 'layout', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
-  { key: 'spread', group: 'layout', zone: 'start' },
+  { key: 'paper', group: 'layout', zone: 'start' },
   { key: 'rotate', group: 'layout', zone: 'start', width: 2 },
   { key: 'presentation', group: 'document', zone: 'start' },
   { key: 'first-last', group: 'pages', zone: 'center', width: 2 },
@@ -242,8 +282,15 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     else if (key === 'rotate') {
       items.push({ icon: IconPdfRotateCounterclockwise, label: t('pdfReader.rotateLeft'), shortcut: K.rotateLeft, action: () => emit('rotate', -90) })
       items.push({ icon: IconPdfRotateClockwise, label: t('pdfReader.rotateRight'), shortcut: K.rotateRight, action: () => emit('rotate', 90) })
-    } else if (key === 'spread') items.push({ type: 'submenu', icon: spreadOptions.value.find((o) => o.value === props.spreadMode)?.icon, label: withKey(t('pdfReader.menuSpread'), K.spreadCycle), items: radio(spreadOptions.value, props.spreadMode, (v) => emit('setSpreadMode', v)) })
-    else if (key === 'scroll') items.push({ type: 'submenu', icon: scrollOptions.value.find((o) => o.value === props.scrollMode)?.icon, label: withKey(t('pdfReader.menuScroll'), K.scrollCycle), items: radio(scrollOptions.value, props.scrollMode, (v) => emit('setScrollMode', v)) })
+    } else if (key === 'paper') items.push({
+      type: 'submenu', icon: IconColor20Regular, label: t('fastDocView.paper'),
+      items: [
+        ...radio(paperOptions.value, paperValue.value, (v) => settings.setPdfPaper(v)),
+        { type: 'separator' },
+        { type: 'checkbox', icon: IconColor20Regular, label: t('fastDocView.paperCustom'), checked: !!pdfPaperColor.value, onChange: () => { moreMenu.value?.hide(); paperColorInput.value?.click() } },
+      ],
+    })
+    else if (key === 'scroll') items.push({ type: 'submenu', icon: displayOptions.value.find((o) => o.value === displayValue.value)?.icon, label: withKey(t('fastDocView.viewMenu'), K.scrollCycle), items: radio(displayOptions.value, displayValue.value, pickDisplay) })
     else if (key === 'preset') items.push({ type: 'submenu', icon: (presetOptions.value.find((o) => o.value === props.preset) ?? presetOptions.value[0])?.icon, label: withKey(t('pdfReader.menuFit'), K.fitCycle), items: radio(presetOptions.value, props.preset, (v) => emit('setPreset', v)) })
     else if (key === 'ocr') items.push({ type: 'checkbox', label: withKey(t('pdfReader.ocr'), K.ocr), icon: IconScanText20Regular, checked: props.ocrActive, onChange: () => { emit('toggleOcr'); moreMenu.value?.hide() } })
     else if (key === 'note') items.push({ type: 'checkbox', label: withKey(t('pdfReader.notes.add'), K.editTool.note), title: t('pdfReader.notes.tool'), icon: IconComment20Regular, checked: props.noteActive, onChange: () => { emit('addNote'); moreMenu.value?.hide() } })
@@ -329,11 +376,12 @@ function discardZoom(event: KeyboardEvent) {
     <PdfIconDropdown :menu-title="withKey($t('pdfReader.menuFit'), K.fitCycle)" :options="presetOptions" :value="preset" @select="emit('setPreset', $event)" />
     </template>
     <template v-if="shown('scroll')">
-    <PdfIconDropdown :menu-title="withKey($t('pdfReader.menuScroll'), K.scrollCycle)" :options="scrollOptions" :value="scrollMode" @select="emit('setScrollMode', $event)" />
+    <PdfIconDropdown :menu-title="withKey($t('fastDocView.viewMenu'), K.scrollCycle)" :options="displayOptions" :value="displayValue" @select="pickDisplay" />
     </template>
-    <template v-if="shown('spread')">
-    <PdfIconDropdown :menu-title="withKey($t('pdfReader.menuSpread'), K.spreadCycle)" :options="spreadOptions" :value="spreadMode" @select="emit('setSpreadMode', $event)" />
+    <template v-if="shown('paper')">
+    <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :button-icon="IconColor20Regular" :options="paperOptions" :extra-items="paperExtraItems" :value="paperValue" @select="settings.setPdfPaper($event)" />
     </template>
+    <input ref="paperColorInput" class="paper-color-hidden" type="color" tabindex="-1" aria-hidden="true" :value="customPaperColor" @input="settings.setPdfPaper(($event.target as HTMLInputElement).value)" />
     <template v-if="shown('rotate')">
     <button :title="withKey($t('pdfReader.rotateLeft'), K.rotateLeft)" @click="emit('rotate', -90)">
       <IconPdfRotateCounterclockwise />
@@ -501,6 +549,8 @@ function discardZoom(event: KeyboardEvent) {
 
 <style scoped>
 /* The shell, orientations, edge line and drag preview: assets/styles/readingToolbar.css. */
+/* the "more" menu's colour input: present (so it can open its picker) but out of sight */
+.paper-color-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 button {
   display: flex;
   align-items: center;

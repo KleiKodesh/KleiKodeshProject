@@ -162,7 +162,10 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     preset.value = (SCALE_PRESETS as readonly string[]).includes(e.presetValue ?? '') ? (e.presetValue as ScalePreset) : null
   })
   eventBus.on('rotationchanging', (e: { pagesRotation: number }) => (rotation.value = e.pagesRotation))
-  eventBus.on('scrollmodechanged', (e: { mode: number }) => (scrollMode.value = e.mode))
+  eventBus.on('scrollmodechanged', (e: { mode: number }) => {
+    scrollMode.value = e.mode
+    applyHorizontalDirection()
+  })
   eventBus.on('spreadmodechanged', (e: { mode: number }) => (spreadMode.value = e.mode))
   eventBus.on('updatefindmatchescount', (e: { matchesCount: { current: number; total: number } }) => {
     matchCount.value = e.matchesCount.total
@@ -473,7 +476,38 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const fitWidth = () => setPreset('page-width')
   const rotate = (delta: 90 | -90) => viewer.value && (viewer.value.pagesRotation = (rotation.value + delta + 360) % 360)
 
-  const setScrollMode = (m: number) => viewer.value && (viewer.value.scrollMode = m)
+  /**
+   * Which way the pages run in the sideways row (PDF.js lays them out along the container's own text direction):
+   * from the right (right to left) or from the left. Applied to the container only while the row is sideways.
+   */
+  const horizontalDirection = ref<'rtl' | 'ltr'>('rtl')
+  function applyHorizontalDirection() {
+    const el = container.value
+    if (!el) return
+    const wanted = scrollMode.value === ScrollMode.HORIZONTAL ? horizontalDirection.value : ''
+    if (el.style.direction === wanted) return
+    el.style.direction = wanted
+    viewer.value?.update()
+  }
+  const setScrollMode = (m: number) => {
+    if (!viewer.value) return
+    // the direction first, so the pages are laid out the right way round from the start
+    if (container.value) container.value.style.direction = m === ScrollMode.HORIZONTAL ? horizontalDirection.value : ''
+    viewer.value.scrollMode = m
+  }
+  const setHorizontalDirection = (direction: 'rtl' | 'ltr') => {
+    horizontalDirection.value = direction
+    const v = viewer.value
+    if (!v) return
+    if (v.scrollMode === ScrollMode.HORIZONTAL) {
+      // PDF.js ignores a mode it is already in: leave the row and come back, on the same page
+      const page = v.currentPageNumber
+      v.scrollMode = ScrollMode.VERTICAL
+      if (container.value) container.value.style.direction = direction
+      v.scrollMode = ScrollMode.HORIZONTAL
+      v.currentPageNumber = page
+    }
+  }
   const setSpreadMode = (m: number) => viewer.value && (viewer.value.spreadMode = m)
 
   /** Find with PDF.js's own highlighting; `again` steps to the next / previous match of the same query. */
@@ -532,7 +566,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     pageNumber, pageCount, goToPage, jumpToPage, goToDestination, pageLabels, pageLabel, goToPageLabel, scriptAlerts,
     scale, zoomIn, zoomOut, zoomBy, setScale, fitWidth, preset, setPreset,
     rotation, rotate,
-    scrollMode, setScrollMode, spreadMode, setSpreadMode,
+    scrollMode, setScrollMode, horizontalDirection, setHorizontalDirection, spreadMode, setSpreadMode,
     find, findOptions, clearFind, matchCount, currentMatch, findController, rangeTransport,
   }
 }

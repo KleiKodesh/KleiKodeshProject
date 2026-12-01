@@ -17,13 +17,17 @@ const props = defineProps<{
   value: T | null
   /** The menu's name; the tooltip reads "<menu>: <chosen item>". */
   menuTitle: string
+  /** A fixed icon for the button instead of the chosen item's icon. */
+  buttonIcon?: Component
+  /** Rows after the options, below a separator (e.g. a colour picker). */
+  extraItems?: ContextMenuItem[]
 }>()
 const emit = defineEmits<{ select: [value: T] }>()
 
 const shown = computed(() => props.options.find((o) => o.value === props.value) ?? props.options[0]!)
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
-const items = computed<ContextMenuItem[]>(() =>
-  props.options.map((o) => ({
+const items = computed<ContextMenuItem[]>(() => [
+  ...props.options.map((o): ContextMenuItem => ({
     type: 'checkbox',
     label: o.label,
     icon: o.icon,
@@ -33,7 +37,8 @@ const items = computed<ContextMenuItem[]>(() =>
       menuRef.value?.hide()
     },
   })),
-)
+  ...(props.extraItems?.length ? [{ type: 'separator' } as ContextMenuItem, ...props.extraItems] : []),
+])
 function open(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   // A hair below the toolbar (3px), as all the PDF toolbar's dropdowns.
@@ -43,7 +48,7 @@ function open(event: MouseEvent) {
 
 <template>
   <button :title="`${menuTitle}: ${shown.label}`" @mousedown.prevent @click="open">
-    <component :is="shown.icon" :key="String(shown.value)" />
+    <component :is="buttonIcon ?? shown.icon" :key="buttonIcon ? 'fixed' : String(shown.value)" />
   </button>
   <ContextMenu ref="menuRef" :items="items" />
 </template>

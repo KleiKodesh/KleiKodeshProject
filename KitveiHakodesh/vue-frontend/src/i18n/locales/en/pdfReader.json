@@ -49,8 +49,7 @@
   },
   "menuFit": "Page fit",
   "menuScroll": "Scrolling",
-  "menuSpread": "Page display",
-  "ocr": "Select text in an area (OCR)",
+  "menuSpread": "Page display",  "ocr": "Select text in an area (OCR)",
   "toggleEdit": "Editing tools",
   "edit": {
     "text": "Add text",

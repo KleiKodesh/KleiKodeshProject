@@ -104,6 +104,8 @@ const KEYS = {
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
+  SETTINGS_HTML_FILTERS: 'html.pageFilters',
+  SETTINGS_PDF_PAPER_COLOR: 'pdf.paperColor',
   SETTINGS_DICTIONARY_ZOOM: 'dictionary.zoom',
   SETTINGS_DICTIONARY_SOURCE_FILTER: 'dictionary.sourceFilter',
   SETTINGS_MIDOT_DISCLAIMER: 'midot.disclaimerAccepted',
@@ -218,6 +220,8 @@ const DEFAULTS = {
   // it once, not once per report; empty means they have never filled it in.
   errorReportSenderEmail: '',
   pdfPageFilters: false,
+  htmlPageFilters: false,
+  pdfPaperColor: '',
   resumeLastRead: true,
   showClock: false,
   dateBarPinned: false,
@@ -356,6 +360,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const dictionarySourceFilter = ref<string[]>([...DEFAULTS.dictionarySourceFilter])
   const newTabPage = ref<NewTabPage>(DEFAULTS.newTabPage)
   const pdfPageFilters = ref(DEFAULTS.pdfPageFilters)
+  /** The theme's colours on HTML pages (the html view's colour mask): its own setting, apart from the PDF's. */
+  const htmlPageFilters = ref(DEFAULTS.htmlPageFilters)
+  /** A custom paper colour ("#rrggbb") tinting the PDF's pages; '' = none (the theme filter / the pages' own colours). */
+  const pdfPaperColor = ref(DEFAULTS.pdfPaperColor)
   const resumeLastRead = ref(DEFAULTS.resumeLastRead)
   const showClock = ref(DEFAULTS.showClock)
   const dateBarPinned = ref(DEFAULTS.dateBarPinned)
@@ -539,6 +547,7 @@ export const useSettingsStore = defineStore('settings', () => {
     style.setProperty('--commentary-line-height', commentaryLinePadding.value.toString())
     style.setProperty('--lines-content-max-width', linesContentMaxWidth.value > 0 ? `${linesContentMaxWidth.value}px` : 'none')
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
+    applyPdfPaperColor()
     // The app's zoom, in every window it draws (an extra window's root is #app too).
     for (const host of allHostWindows()) {
       const app = host.document.getElementById('app')
@@ -578,6 +587,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const storedNewTabPage = normalizeNewTabPage(lsGet<LegacyNewTabPage>(KEYS.SETTINGS_NEW_TAB_PAGE))
     if (storedNewTabPage != null) newTabPage.value = storedNewTabPage
     loadSetting(KEYS.SETTINGS_PDF_FILTERS, pdfPageFilters)
+    loadSetting(KEYS.SETTINGS_HTML_FILTERS, htmlPageFilters)
+    loadSetting(KEYS.SETTINGS_PDF_PAPER_COLOR, pdfPaperColor)
     loadSetting(KEYS.SETTINGS_RESUME_LAST_READ, resumeLastRead)
     loadSetting(KEYS.SETTINGS_SHOW_CLOCK, showClock)
     loadSetting(KEYS.SETTINGS_DATE_BAR_PINNED, dateBarPinned)
@@ -691,6 +702,8 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(dictionarySourceFilter, KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER)
   persistSetting(newTabPage, KEYS.SETTINGS_NEW_TAB_PAGE)
   persistSetting(pdfPageFilters, KEYS.SETTINGS_PDF_FILTERS)
+  persistSetting(htmlPageFilters, KEYS.SETTINGS_HTML_FILTERS)
+  persistSetting(pdfPaperColor, KEYS.SETTINGS_PDF_PAPER_COLOR)
   persistSetting(resumeLastRead, KEYS.SETTINGS_RESUME_LAST_READ)
   persistSetting(showClock, KEYS.SETTINGS_SHOW_CLOCK)
   persistSetting(dateBarPinned, KEYS.SETTINGS_DATE_BAR_PINNED)
@@ -792,9 +805,23 @@ export const useSettingsStore = defineStore('settings', () => {
     toggleWordLinkMarkers([...new Set(targets.map((t) => t.targetBookId))])
   }
 
-  function togglePdfPageFilters() {
-    pdfPageFilters.value = !pdfPageFilters.value
+  /** The PDF paper choice: the theme filter, none (the pages' own colours) or a custom colour tinting the pages. */
+  function setPdfPaper(paper: 'theme' | 'white' | string) {
+    pdfPaperColor.value = paper === 'theme' || paper === 'white' ? '' : paper
+    pdfPageFilters.value = paper === 'theme'
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
+    applyPdfPaperColor()
+  }
+  /** Mirrored on <html> (every window copies it): CSS tints the page pictures from --pdf-paper-color. */
+  function applyPdfPaperColor() {
+    const root = document.documentElement
+    if (pdfPaperColor.value) {
+      root.setAttribute('data-pdf-paper', 'custom')
+      root.style.setProperty('--pdf-paper-color', pdfPaperColor.value)
+    } else {
+      root.removeAttribute('data-pdf-paper')
+      root.style.removeProperty('--pdf-paper-color')
+    }
   }
 
   function completeSetup() {
@@ -852,6 +879,8 @@ export const useSettingsStore = defineStore('settings', () => {
     dictionarySourceFilter.value = [...DEFAULTS.dictionarySourceFilter]
     newTabPage.value = DEFAULTS.newTabPage
     pdfPageFilters.value = DEFAULTS.pdfPageFilters
+    htmlPageFilters.value = DEFAULTS.htmlPageFilters
+    pdfPaperColor.value = DEFAULTS.pdfPaperColor
     resumeLastRead.value = DEFAULTS.resumeLastRead
     // Reset re-teaches the address bar: the key is not in PRESERVE_KEYS, so it is
     // cleared from disk, and the ref has to follow or the hint stays retired for the
@@ -922,7 +951,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, resumeLastRead,
+    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, resumeLastRead,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
@@ -960,7 +989,7 @@ export const useSettingsStore = defineStore('settings', () => {
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,
-    togglePdfPageFilters, reset, completeSetup, acceptTerms, acceptMidotDisclaimer, completeAddressBarHint,
+    setPdfPaper, reset, completeSetup, acceptTerms, acceptMidotDisclaimer, completeAddressBarHint,
   }
 })
   function normalizeNewTabPage(value: LegacyNewTabPage | null): NewTabPage | null {

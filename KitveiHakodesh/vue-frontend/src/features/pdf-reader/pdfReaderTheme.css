@@ -25,6 +25,22 @@
   filter: var(--pdf-page-filter, none);
 }
 
+/* ── Custom paper colour ────────────────────────────────────────────────────────
+   data-pdf-paper="custom" + --pdf-paper-color on <html> (settingsStore pdfPaperColor): the page picture
+   is multiplied by the colour - white paper becomes the colour, black text stays black. It replaces the
+   theme filter (setPdfPaper turns that off). */
+:root[data-pdf-paper='custom'] .pdf-reader-scroller .page .canvasWrapper {
+  isolation: isolate;
+}
+:root[data-pdf-paper='custom'] .pdf-reader-scroller .page .canvasWrapper::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--pdf-paper-color);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
 /* ── Pages ──────────────────────────────────────────────────────────────────── */
 
 /* PDF.js sizes the page box as content-box (its width = the canvas, plus a 9px border outside).

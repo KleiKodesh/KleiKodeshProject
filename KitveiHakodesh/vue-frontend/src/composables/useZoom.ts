@@ -11,16 +11,19 @@ export const ZOOM_CONFIG = {
   PINCH_SENSITIVITY: 2,
 } as const
 
-export function calculateZoom(current: number, delta: number): number {
-  return Math.max(ZOOM_CONFIG.MIN, Math.min(ZOOM_CONFIG.MAX, current + delta))
+/** The lowest zoom of a paged view (whole pages, many at once): lower than the text views' (the paged view's own floor is 10 %). */
+export const PAGES_ZOOM_MIN = 10
+
+export function calculateZoom(current: number, delta: number, min: number = ZOOM_CONFIG.MIN): number {
+  return Math.max(min, Math.min(ZOOM_CONFIG.MAX, current + delta))
 }
 
-export function zoomIn(currentZoom: number): number {
-  return calculateZoom(currentZoom, ZOOM_CONFIG.STEP)
+export function zoomIn(currentZoom: number, min: number = ZOOM_CONFIG.MIN): number {
+  return calculateZoom(currentZoom, ZOOM_CONFIG.STEP, min)
 }
 
-export function zoomOut(currentZoom: number): number {
-  return calculateZoom(currentZoom, -ZOOM_CONFIG.STEP)
+export function zoomOut(currentZoom: number, min: number = ZOOM_CONFIG.MIN): number {
+  return calculateZoom(currentZoom, -ZOOM_CONFIG.STEP, min)
 }
 
 export function resetZoom(): number {
@@ -33,10 +36,13 @@ export interface ZoomHandlerOptions {
   enabled?: Ref<boolean> | boolean
   /** Set to false to skip attaching the keyboard (Ctrl+±/0) handler. Defaults to true. */
   keyboard?: boolean
+  /** The lowest zoom (default ZOOM_CONFIG.MIN); a ref follows the view. */
+  min?: Ref<number> | number
 }
 
 export function useZoomHandler(options: ZoomHandlerOptions) {
   const { zoom, target = window, enabled = true, keyboard = true } = options
+  const lowest = () => (options.min === undefined ? ZOOM_CONFIG.MIN : typeof options.min === 'number' ? options.min : options.min.value)
 
   let initialDistance = 0
   let initialZoom = 0
@@ -59,7 +65,7 @@ export function useZoomHandler(options: ZoomHandlerOptions) {
       zoom.value = zoomIn(zoom.value)
     } else if (ctrl && (event.code === 'Minus' || event.code === 'NumpadSubtract')) {
       event.preventDefault()
-      zoom.value = zoomOut(zoom.value)
+      zoom.value = zoomOut(zoom.value, lowest())
     } else if (ctrl && (event.code === 'Digit0' || event.code === 'Numpad0')) {
       event.preventDefault()
       zoom.value = resetZoom()
@@ -72,7 +78,7 @@ export function useZoomHandler(options: ZoomHandlerOptions) {
     (event: WheelEvent) => {
       if (!isEnabled() || !(event.ctrlKey || event.metaKey)) return
       event.preventDefault()
-      zoom.value = calculateZoom(zoom.value, -event.deltaY * ZOOM_CONFIG.WHEEL_SENSITIVITY)
+      zoom.value = calculateZoom(zoom.value, -event.deltaY * ZOOM_CONFIG.WHEEL_SENSITIVITY, lowest())
     },
     { passive: false },
   )
@@ -98,7 +104,7 @@ export function useZoomHandler(options: ZoomHandlerOptions) {
       event.preventDefault()
       const [t1, t2] = [event.touches[0]!, event.touches[1]!]
       const delta = (getTouchDistance(t1, t2) - initialDistance) * ZOOM_CONFIG.PINCH_SENSITIVITY
-      zoom.value = calculateZoom(initialZoom, delta)
+      zoom.value = calculateZoom(initialZoom, delta, lowest())
     },
     { passive: false },
   )

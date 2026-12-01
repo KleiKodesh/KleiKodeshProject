@@ -10,8 +10,8 @@ import {
   IconOptions24Regular,
   IconOptions24Filled,
   IconChevronDoubleDown16Regular,
-  // IconColor24Regular,
-  // IconColor24Filled,
+  IconColor24Regular,
+  IconColor24Filled,
 } from '@iconify-prerendered/vue-fluent'
 import ThemeToggle from '@/theme/ThemeToggle.vue'
 // The dropdown is v-if — lazy-load it so its imports (including fluent-color icons)
@@ -97,9 +97,8 @@ const navBtnRef = ref<HTMLElement | null>(null)
 const widgetsOpen = ref(false)
 const widgetsBtnRef = ref<HTMLElement | null>(null)
 
-// const isPdfTab = computed(
-//   () => activeTab.value?.route === '/pdf-view' || activeTab.value?.route === '/html-view',
-// )
+/** An HTML page or add-in tab: the theme-colours toggle shows for these only (the PDF has its own in its toolbar). */
+const isHtmlTab = computed(() => activeTab.value?.route === '/html-view')
 
 // Computed from the active tab the shell shows.
 const isBookViewActive = computed(() => activeTab.value?.route === '/book-view')
@@ -396,16 +395,17 @@ ${updateItem.text}` : t('layout.menu')"
         <component :is="workspacesIcon.icon24" />
       </button>
       <ThemeToggle v-if="isTitleBarButtonVisible('theme-toggle')" tabindex="-1" />
-      <!-- <button
-        v-if="isTitleBarButtonVisible('pdf-filter') && isPdfTab"
+      <button
+        v-if="isHtmlTab"
         class="bar-btn"
         tabindex="-1"
-        :title="pdfFilterTitle"
-        @click.stop="settingsStore.togglePdfPageFilters()"
+        :title="t('layout.htmlTheme')"
+        :aria-pressed="settingsStore.htmlPageFilters"
+        @click.stop="settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters"
       >
-        <IconColor24Filled v-if="settingsStore.pdfPageFilters" />
+        <IconColor24Filled v-if="settingsStore.htmlPageFilters" />
         <IconColor24Regular v-else />
-      </button> -->
+      </button>
       <button
         v-if="isTitleBarButtonVisible('toolbar-toggle') && (isBookViewActive || activeTab?.route === '/pdf-view' || activeTab?.route === '/fast-doc-view')"
         class="bar-btn"

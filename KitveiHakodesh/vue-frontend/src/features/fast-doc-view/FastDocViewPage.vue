@@ -14,7 +14,7 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useScopedKeys } from '@/composables/useTextSelectionKeys'
 import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
-import { useZoomHandler, zoomIn, zoomOut, ZOOM_CONFIG } from '@/composables/useZoom'
+import { useZoomHandler, zoomIn, zoomOut, PAGES_ZOOM_MIN, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useFastDocViewCommands } from '@/composables/fastDocViewCommands'
@@ -101,7 +101,7 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
 const initialIndex = ref<number | undefined>(undefined)
 /** The Pages view's zoom follows the window ('auto' by default, as the PDF viewer); null = the reader's own zoom (a typed / stepped / wheel zoom). */
 const pagesFit = ref<PagedFit | null>('auto')
-const pagesPaper = ref<'theme' | 'white'>('theme')
+const pagesPaper = ref<string>('theme')   // 'theme', 'white' or a custom colour ("#rrggbb")
 /** How the pages are arranged (one column / wrapped / snapping; one page or two side by side), per tab. */
 const pagesScroll = ref<PagedScrollMode>('vertical')
 const pagesSpread = ref<PagedSpreadMode>('none')
@@ -117,7 +117,7 @@ function setPagesFit(fit: PagedFit) {
   pagesFit.value = fit
   void patchTabState({ fastDocViewPagesFit: fit })
 }
-function setPagesPaper(paper: 'theme' | 'white') {
+function setPagesPaper(paper: string) {
   pagesPaper.value = paper
   void patchTabState({ fastDocViewPagesPaper: paper })
 }
@@ -214,7 +214,9 @@ function zoomBoth(step: (current: number) => number) {
   void saveZoom()
 }
 const zoomModel = computed({ get: () => zoom.value, set: setZoom })
-useZoomHandler({ zoom: zoomModel, target: computed(() => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value), keyboard: true })
+/** The Pages view zooms out further than the text (whole pages, many at once). */
+const zoomMin = computed(() => (pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN))
+useZoomHandler({ zoom: zoomModel, target: computed(() => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value), keyboard: true, min: zoomMin })
 const notesPaneRef = ref<{
   scrollerElement: HTMLElement | null
   renderedRange: () => { start: number; end: number }
@@ -744,7 +746,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const focused = hostWindow.document.activeElement
   event.preventDefault()
   if (scrollerElement.value?.contains(focused) || notesScrollerElement.value?.contains(focused)) return
-  zoomBoth(isZoomIn ? zoomIn : isZoomOut ? zoomOut : () => ZOOM_CONFIG.DEFAULT)
+  zoomBoth(isZoomIn ? (current) => zoomIn(current, zoomMin.value) : isZoomOut ? (current) => zoomOut(current, zoomMin.value) : () => ZOOM_CONFIG.DEFAULT)
 })
 // Ctrl+D opens the clean-text options dropdown, as in the book view.
 const toolbarRef = ref<InstanceType<typeof FastDocViewToolbar> | null>(null)
@@ -1229,6 +1231,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :has-headings="outline.length > 0"
       :has-notes="hasNotes && !pagesView"
       :zoom="zoom"
+      :zoom-min="zoomMin"
       :notes-zoom="notesZoom"
       @toggle-toc="toggleToc"
       @toggle-notes="toggleNotes"
@@ -1249,8 +1252,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @toggle-pages-view="togglePagesView"
       @toggle-ignore-margins="settingsStore.fastDocViewIgnoreMargins = !settingsStore.fastDocViewIgnoreMargins"
       @toggle-notes-sync="notesSync = !notesSync"
-      @zoom-in="zoomBoth(zoomIn)"
-      @zoom-out="zoomBoth(zoomOut)"
+      @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))"
+      @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))"
       @set-zoom="zoomBoth(() => $event)"
       :pdf-state="pdfState"
       :can-open-as-pdf="canOpenAsPdf"

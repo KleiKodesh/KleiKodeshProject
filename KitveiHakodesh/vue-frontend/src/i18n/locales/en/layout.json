@@ -81,6 +81,7 @@
   "findInText": "Find in text (Ctrl+F)",
   "ocrSelect": "Select text in an area (OCR)",
   "home": "Home (Ctrl+G)",
+  "htmlTheme": "Apply theme to HTML pages",
   "widgets": {
     "title": "Widgets & tools",
     "close": "Close",

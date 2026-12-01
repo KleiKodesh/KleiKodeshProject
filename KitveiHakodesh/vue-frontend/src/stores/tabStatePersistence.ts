@@ -48,9 +48,9 @@ export interface TabState {
   fastDocViewNotesFractions?: Partial<Record<'bottom' | 'right' | 'left', number>> // the text pane's share per place
   fastDocViewPagedAnchor?: { block: number; offset: number; delta: number } // the Pages view's exact reading position (page start at the top + px below it); valid while its block is fastDocViewBlockIndex
   fastDocViewPagesFit?: 'width' | 'page' | 'text' | 'actual' | 'auto' | 'manual' // the Pages view's zoom fit; 'manual' = the reader's own zoom
-  fastDocViewPagesPaper?: 'theme' | 'white' // the Pages view's paper
-  fastDocViewPagesScroll?: 'vertical' | 'wrapped' | 'page' // the Pages view's arrangement: one column, as many pages per row as fit, snapping to page tops
-  fastDocViewPagesSpread?: 'none' | 'odd' | 'even' // one page, or two side by side (odd pages first / even pages first)
+  fastDocViewPagesPaper?: string // the Pages view's paper: 'theme', 'white' or a custom colour ("#rrggbb")
+  fastDocViewPagesScroll?: 'vertical' | 'wrapped' | 'page' | 'horizontal-rtl' | 'horizontal-ltr' // the Pages view's arrangement: one column, as many pages per row as fit, snapping to page tops, one row scrolled sideways
+  fastDocViewPagesSpread?: 'none' | 'pair-first' | 'single-first' // one page, or two side by side (starting with a pair / starting with a single page)
   fastDocViewPagesView?: boolean // the document shown as pages (the paged view) instead of one continuous column
   fastDocViewTocVisible?: boolean   // the TOC panel open (book view: TocPersistState.visible)
   fastDocViewToc?: { searchQuery?: string; expanded?: number[]; scrollTop?: number } // TOC search, expanded headings, scroll
