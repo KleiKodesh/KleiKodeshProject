@@ -277,6 +277,16 @@ public sealed class FastDocViewPageSection
     public string? PageNumberFormat { get; set; }
     public FastDocViewHeaderFooterIds Headers { get; set; } = new();
     public bool HasEvenAndOddHeaders { get; set; }
+    /// <summary>Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew.</summary>
+    public FastDocViewPageFootnotes? PageFootnotes { get; set; }
+}
+
+/// <summary>A section's per-page footnote numbering: the number format (ST_NumberFormat) and the first number on each page.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPageFootnotes
+{
+    public string Format { get; set; } = "decimal";
+    public int Start { get; set; } = 1;
 }
 
 /// <summary>A section's header / footer story ids (0 = none), linked-to-previous resolved.</summary>
