@@ -407,7 +407,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconColor24Regular v-else />
       </button> -->
       <button
-        v-if="isTitleBarButtonVisible('toolbar-toggle') && (isBookViewActive || activeTab?.route === '/pdf-view')"
+        v-if="isTitleBarButtonVisible('toolbar-toggle') && (isBookViewActive || activeTab?.route === '/pdf-view' || activeTab?.route === '/fast-doc-view')"
         class="bar-btn"
         tabindex="-1"
         :title="toolbarTitle"
