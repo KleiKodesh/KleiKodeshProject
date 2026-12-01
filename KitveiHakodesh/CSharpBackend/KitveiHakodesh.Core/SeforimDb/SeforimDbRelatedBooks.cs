@@ -80,10 +80,14 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             var bases = new BaseTextLookup(db, dependantTypeIds);
 
-            // The open book's own groups: what depends on it, and what it depends on.
-            var ownGroups = BuildStaticGroups(
-                db.ReadStaticForward(bookId, dependantTypeIds), bases.BasesOf(new[] { bookId })[bookId],
-                typeNames, facts);
+            // The open book's own groups: what depends on it (by its links, plus every book the
+            // library lists as based on it that has no such link), and what it depends on.
+            int commentaryTypeId = typeNames.FirstOrDefault(kv => kv.Value == "COMMENTARY").Key;
+            var ownForward = db.ReadStaticForward(bookId, dependantTypeIds);
+            var ownLinked = new HashSet<int>(ownForward.Select(f => f.Item1));
+            foreach (int extra in bases.BooksBasedOn(new[] { bookId }))
+                if (extra != bookId && ownLinked.Add(extra)) ownForward.Add((extra, commentaryTypeId));
+            var ownGroups = BuildStaticGroups(ownForward, bases.BasesOf(new[] { bookId })[bookId], typeNames, facts);
 
             // Its base texts, once each, in list order.
             var sourceIds = new List<int>();
@@ -92,7 +96,6 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             // Each base text's own groups. Their base texts are in ONE query for all of them.
             var sourceBases = bases.BasesOf(sourceIds);
-            int commentaryTypeId = typeNames.FirstOrDefault(kv => kv.Value == "COMMENTARY").Key;
             var sourceGroups = sourceIds.ToDictionary(id => id, id =>
             {
                 // What depends on the base text by its links, plus every book the library lists
