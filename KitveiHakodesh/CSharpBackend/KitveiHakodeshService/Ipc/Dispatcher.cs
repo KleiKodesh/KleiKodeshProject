@@ -42,6 +42,24 @@ public sealed class Dispatcher(
     IHostApplicationLifetime lifetime,
     ILogger<Dispatcher> logger)
 {
+    /// <summary>An update that replaced an extra library's file re-indexes it (the index stamp names each library's
+    /// size and time, so the check below sees the change).</summary>
+    private readonly Action<int> _onLibraryInstalled = HookLibraryInstalled(fts, logger);
+
+    private static Action<int> HookLibraryInstalled(FullTextSearchService search, ILogger<Dispatcher> log)
+    {
+        Action<int> handler = slot =>
+        {
+            _ = Task.Run(() =>
+            {
+                try { search.RebuildIfDbChanged(); }
+                catch (Exception ex) { log.LogError(ex, "full-text index rebuild after a library update failed"); }
+            });
+        };
+        global::KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.AdditionalLibraryInstalled += handler;
+        return handler;
+    }
+
     /// <summary>One id per process: a DB-path change restarts the service and the page waits
     /// until a reply carries a DIFFERENT id before it reloads (see DbPathResult.InstanceId).</summary>
     private static readonly string InstanceId = Guid.NewGuid().ToString("N");

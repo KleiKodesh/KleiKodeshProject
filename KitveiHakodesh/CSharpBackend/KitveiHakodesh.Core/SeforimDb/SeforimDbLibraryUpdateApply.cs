@@ -157,6 +157,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                     throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
                 SwapIntoPlace(staged, target);
                 finished = true;
+                SeforimDbQueries.RaiseAdditionalLibraryInstalled(library.Slot);
                 Report(library.Slot, "done", 0, 0, manifest.DbVersion);
             }
             finally

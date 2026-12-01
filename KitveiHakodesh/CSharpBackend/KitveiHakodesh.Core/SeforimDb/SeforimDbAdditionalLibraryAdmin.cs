@@ -82,6 +82,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             return await SeforimDbLibraryUpdateCheck.CheckAsync(library, ct);
         }
 
+        /// <summary>Raised when an update has replaced a library's file (the slot): whatever was built from the
+        /// old file, the full-text index first, is out of date.</summary>
+        public static event Action<int>? AdditionalLibraryInstalled;
+
+        internal static void RaiseAdditionalLibraryInstalled(int slot) => AdditionalLibraryInstalled?.Invoke(slot);
+
         /// <summary>Starts installing the newer version of the library in the background (the user pressed
         /// "update"); progress is read with <see cref="GetAdditionalLibraryUpdateStatus"/>.</summary>
         public AdditionalLibraryUpdateStatus StartAdditionalLibraryUpdate(int slot)

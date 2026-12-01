@@ -38,8 +38,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public SeforimDbFtsCompositeCorpus(string mainPath, string? bookOrder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
         {
             _mainPath = mainPath;
-            _libraries = libraries;
-            _extras = new SeforimDbFtsCorpus?[libraries.Count];
+            // The set was taken when the service started; a file may have gone or been locked since. A library
+            // that does not open is served as absent (its hits are missing), never as a failure of all search.
+            var usable = new List<SeforimDbAdditionalLibrary>(libraries.Count);
+            foreach (var library in libraries)
+                if (SeforimDbQueries.ProbeLibraryFile(library.Path) == null) usable.Add(library);
+            _libraries = usable;
+            _extras = new SeforimDbFtsCorpus?[usable.Count];
             _main = new SeforimDbFtsCorpus(mainPath, bookOrder);
         }
 
@@ -234,10 +239,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public IEnumerable<(long Id, string Text)> ReadDocumentsAfter(long afterId, int limit = 0, CancellationToken ct = default)
         {
             int owner = SourceOfLine(afterId);
+            int afterSlot = SeforimDbNoteIds.IsVirtual(afterId) ? 0 : SeforimDbLibraryId.ResolveLarge(afterId).Slot;
             int left = limit;
             for (int source = -1; source < _libraries.Count; source++)
             {
                 if (owner >= 0 && source < owner) continue;
+                if (owner == -2 && (source == -1 || _libraries[source].Slot <= afterSlot)) continue;   // slot not served: only later slots follow
                 var feed = source == owner
                     ? Source(source).ReadDocumentsAfter(LocalLine(source, afterId), limit == 0 ? 0 : left, ct)
                     : Source(source).ReadDocuments(limit == 0 ? 0 : left, ct);
