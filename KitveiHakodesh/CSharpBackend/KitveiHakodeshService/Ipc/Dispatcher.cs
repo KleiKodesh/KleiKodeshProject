@@ -1176,6 +1176,19 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await seforim.Queries.CheckAdditionalLibraryUpdateAsync(a.Slot)));
                 }
 
+                // Installs the newer version (background, resumable); the page polls the status while it runs.
+                case "startAdditionalLibraryUpdate":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.StartAdditionalLibraryUpdate(a.Slot)));
+                }
+
+                case "additionalLibraryUpdateStatus":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.GetAdditionalLibraryUpdateStatus(a.Slot)));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);

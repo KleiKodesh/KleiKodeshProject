@@ -605,6 +605,29 @@ export function checkAdditionalLibraryUpdate(slot: number): Promise<AdditionalLi
   return seforimOp<AdditionalLibraryUpdate>('checkAdditionalLibraryUpdate', { slot })
 }
 
+/** Where an extra library's update stands. */
+export interface AdditionalLibraryUpdateStatus {
+  slot: number
+  /** 'idle' | 'downloading' | 'unpacking' | 'verifying' | 'replacing' | 'done' */
+  phase: string
+  done: number
+  total: number
+  /** The version now installed once the phase is 'done'. */
+  version: number
+  /** Empty unless the update stopped; the full reason. */
+  error: string
+}
+
+/** Starts installing the newer version in the background (the service downloads, verifies, replaces). */
+export function startAdditionalLibraryUpdate(slot: number): Promise<AdditionalLibraryUpdateStatus> {
+  return seforimOp<AdditionalLibraryUpdateStatus>('startAdditionalLibraryUpdate', { slot })
+}
+
+/** Progress of the update the service is running for this library. */
+export function additionalLibraryUpdateStatus(slot: number): Promise<AdditionalLibraryUpdateStatus> {
+  return seforimOp<AdditionalLibraryUpdateStatus>('additionalLibraryUpdateStatus', { slot })
+}
+
 /** Removes the library in this slot (its slot is never reused). Returns the new list. */
 export async function removeAdditionalLibrary(slot: number): Promise<AdditionalLibrary[]> {
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows

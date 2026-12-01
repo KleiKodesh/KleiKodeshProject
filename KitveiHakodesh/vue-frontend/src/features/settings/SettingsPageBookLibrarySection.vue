@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
@@ -11,6 +11,9 @@ import {
   addAdditionalLibrary,
   removeAdditionalLibrary,
   checkAdditionalLibraryUpdate,
+  startAdditionalLibraryUpdate,
+  additionalLibraryUpdateStatus,
+  type AdditionalLibraryUpdateStatus,
   type AdditionalLibrary,
   type AdditionalLibraryUpdate,
 } from '@/webview-host/seforimApi'
@@ -112,9 +115,24 @@ const isLibrariesBusy = ref(false)
 const librariesError = ref('')
 const isLibrariesChanged = ref(false)
 
+async function resumeRunningUpdates() {
+  for (const library of libraries.value) {
+    try {
+      const status = await additionalLibraryUpdateStatus(library.slot)
+      if (status.phase !== 'idle' && status.phase !== 'done') {
+        updateStatuses.value[library.slot] = status
+        updatePoll ??= setInterval(pollUpdates, 1000)
+      }
+    } catch (error) {
+      console.error('[settings] additionalLibraryUpdateStatus failed:', error)
+    }
+  }
+}
+
 async function loadLibraries() {
   try {
     libraries.value = await listAdditionalLibraries()
+    void resumeRunningUpdates()
   } catch (error) {
     console.error('[settings] listAdditionalLibraries failed:', error)
     librariesError.value = error instanceof Error ? error.message : t('settings.libraries.listFailed')
@@ -148,6 +166,8 @@ async function addLibrary() {
 const updateChecks = ref<Record<number, AdditionalLibraryUpdate | 'checking'>>({})
 
 async function checkLibraryUpdate(slot: number) {
+  const run = updateStatuses.value[slot]
+  if (run && (run.phase === 'done' || run.phase === 'idle')) delete updateStatuses.value[slot]
   updateChecks.value[slot] = 'checking'
   try {
     updateChecks.value[slot] = await checkAdditionalLibraryUpdate(slot)
@@ -159,6 +179,88 @@ async function checkLibraryUpdate(slot: number) {
       error: error instanceof Error ? error.message : String(error),
     }
   }
+}
+
+// "Update now": the service downloads, verifies and replaces the file in the background; this polls it.
+const updateStatuses = ref<Record<number, AdditionalLibraryUpdateStatus>>({})
+let updatePoll: ReturnType<typeof setInterval> | null = null
+
+async function updateLibrary(slot: number) {
+  try {
+    updateStatuses.value[slot] = await startAdditionalLibraryUpdate(slot)
+  } catch (error) {
+    console.error('[settings] startAdditionalLibraryUpdate failed:', error)
+    updateStatuses.value[slot] = { slot, phase: 'idle', done: 0, total: 0, version: 0, error: error instanceof Error ? error.message : String(error) }
+    return
+  }
+  updatePoll ??= setInterval(pollUpdates, 1000)
+}
+
+async function pollUpdates() {
+  let running = false
+  for (const slot of Object.keys(updateStatuses.value).map(Number)) {
+    const before = updateStatuses.value[slot]
+    if (!before) continue
+    if (before.phase === 'done' || (before.phase === 'idle' && before.error)) continue
+    try {
+      let now = await additionalLibraryUpdateStatus(slot)
+      if (now.phase === 'idle' && !now.error && before.phase !== 'idle') {
+        // It was running and the service now knows nothing of it: the service restarted mid-update.
+        now = { ...now, error: 'The update stopped unexpectedly (the service restarted?). The downloaded part is kept; try again.' }
+      }
+      updateStatuses.value[slot] = now
+      if (now.phase === 'done') {
+        delete updateChecks.value[slot]
+        isLibrariesChanged.value = true
+      }
+      if (now.error) console.error('[settings] library update failed:', now.error)
+      else if (now.phase !== 'done') running = true
+    } catch (error) {
+      console.error('[settings] additionalLibraryUpdateStatus failed:', error)
+      running = true   // one failed call (a service restart, a pipe hiccup) must not end the polling
+    }
+  }
+  if (!running && updatePoll) {
+    clearInterval(updatePoll)
+    updatePoll = null
+  }
+}
+
+onBeforeUnmount(() => {
+  if (updatePoll) clearInterval(updatePoll)
+})
+
+/** The one line shown while an update runs, after it, or when it failed; '' when none was started. */
+function updateRunLine(slot: number): string {
+  const s = updateStatuses.value[slot]
+  if (!s) return ''
+  if (s.error) return t('settings.libraries.updateFailed', { error: s.error.split('\n')[0] })
+  const mb = (bytes: number) => Math.round(bytes / 1048576)
+  switch (s.phase) {
+    case 'downloading':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseDownloading', { done: mb(s.done), total: mb(s.total) }) })
+    case 'unpacking':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseUnpacking') })
+    case 'verifying':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseVerifying') })
+    case 'replacing':
+      return t('settings.libraries.updating', { phase: t('settings.libraries.phaseReplacing') })
+    case 'done':
+      return t('settings.libraries.updated', { version: s.version })
+    default:
+      return ''
+  }
+}
+
+function canUpdate(slot: number): boolean {
+  const check = updateChecks.value[slot]
+  const phase = updateStatuses.value[slot]?.phase
+  return !!check && check !== 'checking' && check.updateAvailable && (!phase || phase === 'idle')
+}
+
+const isUpdateRunning = (slot: number) => {
+  const phase = updateStatuses.value[slot]?.phase
+  return !!phase && phase !== 'idle' && phase !== 'done'
 }
 
 /** The one line shown under a library after a check. */
@@ -238,8 +340,17 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
             <span class="libraries-label">{{ library.label }}</span>
             <span class="libraries-path">{{ library.path }}</span>
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
-            <span v-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
+            <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
+            <span v-else-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
           </div>
+          <button
+            v-if="canUpdate(library.slot)"
+            class="libraries-update-now"
+            :disabled="isLibrariesBusy || isUpdateRunning(library.slot)"
+            @click="updateLibrary(library.slot)"
+          >
+            {{ $t('settings.libraries.updateNow') }}
+          </button>
           <button
             class="libraries-remove libraries-check"
             :title="$t('settings.libraries.checkUpdate')"
@@ -321,6 +432,21 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-secondary);
+}
+
+.libraries-update-now {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.libraries-update-now:hover:not(:disabled) {
+  background: var(--control-bg-hover);
 }
 
 .libraries-update {

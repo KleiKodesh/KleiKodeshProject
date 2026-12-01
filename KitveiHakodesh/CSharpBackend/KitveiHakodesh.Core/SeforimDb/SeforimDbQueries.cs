@@ -1141,6 +1141,10 @@ namespace KitveiHakodesh.Core.SeforimDb
             cmd.ExecuteNonQuery();
         }
 
+        /// <summary>Closes every pooled connection, so no file they hold open blocks a rename or delete
+        /// (an extra library being replaced by its update).</summary>
+        internal static void ReleaseAllConnections() => SqliteConnection.ClearAllPools();
+
         /// <summary>The schema_meta key/values of a library FILE (empty when it has no such table).</summary>
         internal static Dictionary<string, string> ReadSchemaMetaOfFile(string path)
         {

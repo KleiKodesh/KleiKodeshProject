@@ -46,24 +46,58 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         private const int MaxManifestBytes = 256 * 1024;
 
-        private static readonly HttpClient Http = CreateClient();
+        private static readonly HttpClient Http = CreateTrustedClient(TimeSpan.FromSeconds(30));
 
-        private static HttpClient CreateClient()
+        /// <summary>A client that follows redirects only to trusted hosts: every hop is checked BEFORE the
+        /// request for it is sent, so a manifest or download cannot lead the app to another server.</summary>
+        internal static HttpClient CreateTrustedClient(TimeSpan timeout)
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-library-update-check");
+            var client = new HttpClient(new TrustedRedirectHandler()) { Timeout = timeout };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-library-update");
             return client;
         }
 
-        public static async Task<AdditionalLibraryUpdateResult> CheckAsync(SeforimDbAdditionalLibrary library, CancellationToken ct)
+        private sealed class TrustedRedirectHandler : DelegatingHandler
+        {
+            public TrustedRedirectHandler() : base(new HttpClientHandler { AllowAutoRedirect = false }) { }
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                for (int hop = 0; ; hop++)
+                {
+                    RequireTrustedUrl(request.RequestUri!.ToString());
+                    var response = await base.SendAsync(request, ct).ConfigureAwait(false);
+                    int code = (int)response.StatusCode;
+                    if (code < 300 || code > 399 || response.Headers.Location is null) return response;
+                    if (hop >= 5)
+                    {
+                        response.Dispose();
+                        throw new HttpRequestException("Too many redirects.");
+                    }
+                    var next = new Uri(request.RequestUri, response.Headers.Location);
+                    response.Dispose();
+                    var follow = new HttpRequestMessage(request.Method, next);
+                    foreach (var header in request.Headers) follow.Headers.TryAddWithoutValidation(header.Key, header.Value);   // keeps Range
+                    request = follow;
+                }
+            }
+        }
+
+        public static async Task<AdditionalLibraryUpdateResult> CheckAsync(SeforimDbAdditionalLibrary library, CancellationToken ct) =>
+            (await CheckWithManifestAsync(library, ct)).Result;
+
+        /// <summary>The check, plus the verified manifest (null when the check did not get that far) for the installer.</summary>
+        internal static async Task<(AdditionalLibraryUpdateResult Result, LibraryUpdateManifest? Manifest)> CheckWithManifestAsync(
+            SeforimDbAdditionalLibrary library, CancellationToken ct)
         {
             var result = new AdditionalLibraryUpdateResult { Slot = library.Slot };
+            LibraryUpdateManifest? verified = null;
             try
             {
                 var meta = SeforimDbQueries.ReadSchemaMetaOfFile(library.Path);
                 if (!meta.TryGetValue("update_manifest_url", out string? manifestUrl) || string.IsNullOrWhiteSpace(manifestUrl) ||
                     !meta.TryGetValue("update_public_key", out string? publicKeyText) || string.IsNullOrWhiteSpace(publicKeyText))
-                    return result;   // no update source: nothing to check
+                    return (result, null);   // no update source: nothing to check
                 result.HasUpdateSource = true;
                 result.InstalledVersion = meta.TryGetValue("db_version", out string? v) && int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out int installed) ? installed : 0;
 
@@ -80,6 +114,8 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (meta.TryGetValue("library_id", out string? id) && !string.Equals(manifest.LibraryId, id, StringComparison.Ordinal))
                     throw new InvalidDataException("The update manifest belongs to another library (" + manifest.LibraryId + ").");
 
+                if (manifest.Format != 1) throw new InvalidDataException("The update manifest has an unknown format (" + manifest.Format + ").");
+                verified = manifest;
                 result.LatestVersion = manifest.DbVersion;
                 result.UpdateAvailable = manifest.DbVersion > result.InstalledVersion;
                 result.ReleaseNotes = manifest.ReleaseNotes ?? "";
@@ -91,12 +127,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             {
                 // The reason goes to the settings page (shown under the library); the details to the console there.
                 result.Error = e.GetType().Name + ": " + e.Message;
+                verified = null;
             }
-            return result;
+            return (result, verified);
         }
 
         /// <summary>https, and a GitHub host: a library file must not be able to send the app to any server.</summary>
-        private static void RequireTrustedUrl(string url)
+        internal static void RequireTrustedUrl(string url)
         {
             var uri = new Uri(url);
             bool trusted = uri.Scheme == Uri.UriSchemeHttps &&
@@ -125,7 +162,22 @@ namespace KitveiHakodesh.Core.SeforimDb
         private static async Task<string> GetTextAsync(string url, CancellationToken ct) =>
             System.Text.Encoding.UTF8.GetString(await GetBytesAsync(url, ct));
 
+        /// <summary>One GET, retried a couple of times: GitHub's redirect to a signed storage link now and then
+        /// answers with an expired link (a 6xx or 5xx) that works on the very next try.</summary>
         private static async Task<byte[]> GetBytesAsync(string url, CancellationToken ct)
+        {
+            const int Attempts = 3;
+            for (int attempt = 1; ; attempt++)
+            {
+                try { return await GetBytesOnceAsync(url, ct); }
+                catch (HttpRequestException) when (attempt < Attempts)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(attempt), ct);
+                }
+            }
+        }
+
+        private static async Task<byte[]> GetBytesOnceAsync(string url, CancellationToken ct)
         {
             RequireTrustedUrl(url);
             using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);

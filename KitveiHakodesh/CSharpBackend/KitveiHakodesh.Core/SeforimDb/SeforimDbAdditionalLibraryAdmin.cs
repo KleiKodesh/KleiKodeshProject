@@ -82,6 +82,19 @@ namespace KitveiHakodesh.Core.SeforimDb
             return await SeforimDbLibraryUpdateCheck.CheckAsync(library, ct);
         }
 
+        /// <summary>Starts installing the newer version of the library in the background (the user pressed
+        /// "update"); progress is read with <see cref="GetAdditionalLibraryUpdateStatus"/>.</summary>
+        public AdditionalLibraryUpdateStatus StartAdditionalLibraryUpdate(int slot)
+        {
+            var library = SeforimDbAdditionalLibraries.GetAll().FirstOrDefault(l => l.Slot == slot)
+                ?? throw new InvalidOperationException("There is no library in slot " + slot + ".");
+            SeforimDbLibraryUpdateApply.Start(library);
+            return SeforimDbLibraryUpdateApply.StatusOf(slot);
+        }
+
+        public AdditionalLibraryUpdateStatus GetAdditionalLibraryUpdateStatus(int slot) =>
+            SeforimDbLibraryUpdateApply.StatusOf(slot);
+
         public AdditionalLibrariesResult RemoveAdditionalLibrary(int slot)
         {
             SeforimDbAdditionalLibraries.Remove(slot);
