@@ -1,7 +1,7 @@
 Targum-Mikra Repeated-Word Candidates
 =====================================
 
-Status: first read-only corpus screen completed (Torah + Targum Onkelos).
+Status: read-only corpus screens completed (Torah + Targum Onkelos).
 These remain candidates: verse co-occurrence is a heuristic signal, not proof
 of a word-for-word translation. Nothing here has been added to Dictionary.db.
 
@@ -232,6 +232,183 @@ Mikra -> Onkelos | בניו = בנוהי | 53 | Gen 46:15, Gen 46:7
 Mikra -> Onkelos | אחת = חדא | 53 | Gen 27:38, Gen 2:21
 Mikra -> Onkelos | ויחנו = ושרו | 52 | Ex 13:20, Ex 15:27
 Mikra -> Onkelos | השמים = שמיא | 51 | Gen 6:17, Gen 7:11
+
+Broader mutual-nearest candidates (additional review pool)
+----------------------------------------------------------
+An independent token-alignment pass found 160 more surface-form candidates
+in the same 5,846 linked verses, beyond the seed pairs and the candidates
+above. After removing vocalization and normalizing final letters, each token
+was linked to its closest token by relative verse position; only reciprocal
+(mutual-nearest) links were counted. A pair was retained when it had links in
+at least 20 linked verses, at least 40% of each form's mutual-nearest links
+matched the proposed partner, and mean normalized position gap was at most
+0.05. Prefixes and suffixes are kept in the cited surface forms, not stripped.
+
+Each row gives linked verses, mutual-nearest token links, source/target
+alignment coverage, and two examples. This is a broader, lower-confidence
+shortlist than the preceding pass: aligned positions are useful evidence, not
+proof of translation. Review names, homographs, and context before use.
+
+Mikra -> Onkelos | יהוה = יי | 867 verses, 942 links | 0.63/0.58 | Gen 39:3, Gen 39:5
+Mikra -> Onkelos | ויאמר = ואמר | 527 verses, 546 links | 0.87/0.87 | Gen 39:8, Gen 3:1
+Mikra -> Onkelos | ויהי = והוה | 151 verses, 158 links | 0.81/0.87 | Gen 39:15, Gen 39:18
+Mikra -> Onkelos | אלהיך = אלהך | 142 verses, 157 links | 0.64/0.68 | Gen 27:20, Ex 15:26
+Mikra -> Onkelos | מצרים = דמצרים | 129 verses, 134 links | 0.56/0.86 | Gen 40:1, Gen 40:5
+Mikra -> Onkelos | יהיה = יהי | 120 verses, 127 links | 0.62/0.60 | Gen 44:10, Gen 48:19
+Mikra -> Onkelos | אלה = אלין | 113 verses, 119 links | 0.90/0.91 | Gen 46:15, Gen 46:18
+Mikra -> Onkelos | והיה = ויהי | 111 verses, 118 links | 0.77/0.70 | Gen 41:36, Gen 44:31
+Mikra -> Onkelos | אחד = חד | 105 verses, 137 links | 0.73/0.52 | Gen 40:5, Gen 41:11
+Mikra -> Onkelos | והנה = והא | 96 verses, 100 links | 0.85/0.81 | Gen 40:16, Gen 40:9
+Mikra -> Onkelos | שם = תמן | 93 verses, 98 links | 0.48/0.59 | Gen 39:20, Gen 40:3
+Mikra -> Onkelos | ימים = יומין | 88 verses, 90 links | 0.74/0.65 | Gen 40:12, Gen 40:13
+Mikra -> Onkelos | אתה = את | 84 verses, 89 links | 0.41/0.58 | Gen 3:11, Gen 3:19
+Mikra -> Onkelos | גם = אף | 78 verses, 94 links | 0.78/0.73 | Gen 3:22, Gen 3:6
+Mikra -> Onkelos | בו = ביה | 76 verses, 77 links | 0.58/0.76 | Gen 41:38, Gen 44:5
+Mikra -> Onkelos | נא = כען | 71 verses, 79 links | 0.72/0.54 | Gen 40:8, Gen 44:18
+Mikra -> Onkelos | אהל = משכן | 66 verses, 67 links | 0.69/0.84 | Ex 29:10, Ex 29:11
+Mikra -> Onkelos | תעשה = תעבד | 64 verses, 73 links | 0.74/0.90 | Gen 6:14, Gen 26:29
+Mikra -> Onkelos | שני = תרין | 62 verses, 68 links | 0.57/0.47 | Gen 40:2, Gen 42:37
+Mikra -> Onkelos | משפחת = זרעית | 61 verses, 103 links | 0.99/0.97 | Gen 10:32, Gen 12:3
+Mikra -> Onkelos | נתן = יהב | 58 verses, 59 links | 0.56/0.66 | Gen 41:48, Gen 43:23
+Mikra -> Onkelos | ויסעו = ונטלו | 57 verses, 57 links | 0.97/0.93 | Gen 35:16, Gen 35:5
+Mikra -> Onkelos | הנה = הא | 56 verses, 56 links | 0.57/0.42 | Gen 41:29, Gen 42:2
+Mikra -> Onkelos | אחרי = בתר | 54 verses, 55 links | 0.67/0.57 | Gen 44:4, Gen 48:1
+Mikra -> Onkelos | ותאמר = ואמרת | 49 verses, 50 links | 0.88/0.91 | Gen 39:7, Gen 3:13
+Mikra -> Onkelos | האיש = גברא | 48 verses, 50 links | 0.78/0.47 | Gen 42:30, Gen 42:33
+Mikra -> Onkelos | סביב = סחור | 47 verses, 53 links | 0.98/0.47 | Gen 23:17, Ex 16:13
+Mikra -> Onkelos | למשפחתם = לזרעיתהון | 46 verses, 47 links | 0.98/0.90 | Gen 10:20, Gen 10:31
+Mikra -> Onkelos | שתי = תרתין | 45 verses, 51 links | 0.76/0.68 | Gen 4:19, Gen 19:36
+Mikra -> Onkelos | למטה = לשבטא | 42 verses, 44 links | 0.96/0.86 | Ex 31:2, Ex 31:6
+Mikra -> Onkelos | במדבר = במדברא | 42 verses, 43 links | 0.73/0.77 | Gen 16:7, Gen 21:20
+Mikra -> Onkelos | כנען = דכנען | 42 verses, 44 links | 0.70/0.83 | Gen 42:29, Gen 42:32
+Mikra -> Onkelos | מבן = מבר | 41 verses, 41 links | 0.98/0.98 | Ex 30:14, Ex 38:26
+Mikra -> Onkelos | תעשו = תעבדון | 41 verses, 44 links | 0.90/0.81 | Gen 41:55, Gen 19:8
+Mikra -> Onkelos | השביעי = שביעאה | 40 verses, 43 links | 0.90/0.84 | Gen 8:4, Gen 2:2
+Mikra -> Onkelos | ממנו = מניה | 39 verses, 41 links | 0.54/0.67 | Gen 48:19, Ex 25:15
+Mikra -> Onkelos | ואלה = ואלין | 38 verses, 38 links | 1.00/1.00 | Gen 46:8, Gen 10:1
+Mikra -> Onkelos | ויהיו = והוו | 38 verses, 38 links | 0.84/0.76 | Gen 40:4, Gen 46:12
+Mikra -> Onkelos | עולם = עלם | 38 verses, 39 links | 0.67/0.78 | Gen 48:4, Gen 9:16
+Mikra -> Onkelos | תהיה = תהי | 37 verses, 37 links | 0.60/0.59 | Gen 41:40, Ex 13:9
+Mikra -> Onkelos | הדברים = פתגמיא | 36 verses, 36 links | 0.84/0.80 | Gen 39:7, Gen 40:1
+Mikra -> Onkelos | ימי = יומי | 36 verses, 37 links | 0.82/0.76 | Gen 3:14, Gen 3:17
+Mikra -> Onkelos | אבתם = אבהתהון | 35 verses, 36 links | 0.92/0.88 | Ex 6:14, Lev 26:40
+Mikra -> Onkelos | בשמן = במשח | 35 verses, 40 links | 0.87/0.93 | Ex 29:2, Ex 29:40
+Mikra -> Onkelos | תאכלו = תיכלון | 35 verses, 37 links | 0.82/0.80 | Gen 3:1, Gen 3:3
+Mikra -> Onkelos | אשת = אתת | 35 verses, 39 links | 0.89/0.80 | Gen 39:7, Gen 39:8
+Mikra -> Onkelos | פן = דילמא | 35 verses, 36 links | 0.62/0.75 | Gen 3:22, Gen 3:3
+Mikra -> Onkelos | כסף = דכסף | 35 verses, 39 links | 0.41/0.87 | Gen 44:8, Gen 24:53
+Mikra -> Onkelos | ויעשו = ועבדו | 34 verses, 34 links | 0.87/0.94 | Gen 3:7, Gen 42:20
+Mikra -> Onkelos | ומעלה = ולעלא | 34 verses, 34 links | 0.87/0.89 | Lev 27:7, Num 14:29
+Mikra -> Onkelos | ואיש = וגבר | 34 verses, 34 links | 0.85/0.89 | Ex 32:27, Lev 13:29
+Mikra -> Onkelos | אך = ברם | 34 verses, 34 links | 0.83/0.72 | Gen 44:28, Gen 7:23
+Mikra -> Onkelos | בתוך = בגו | 34 verses, 37 links | 0.74/0.62 | Gen 3:8, Gen 40:20
+Mikra -> Onkelos | ההר = טורא | 34 verses, 36 links | 0.78/0.61 | Ex 19:14, Ex 19:16
+Mikra -> Onkelos | שבעת = שבעא | 34 verses, 35 links | 0.55/0.52 | Gen 50:10, Gen 8:10
+Mikra -> Onkelos | המים = מיא | 34 verses, 39 links | 0.76/0.47 | Gen 7:17, Gen 7:18
+Mikra -> Onkelos | היה = הוה | 34 verses, 34 links | 0.64/0.40 | Gen 39:22, Gen 3:1
+Mikra -> Onkelos | ויחי = וחיא | 33 verses, 33 links | 0.94/1.00 | Gen 47:28, Gen 50:22
+Mikra -> Onkelos | טהור = דכי | 33 verses, 34 links | 0.74/0.76 | Ex 25:11, Ex 25:17
+Mikra -> Onkelos | ואמרת = ותימר | 33 verses, 33 links | 0.82/0.73 | Gen 44:4, Gen 32:19
+Mikra -> Onkelos | כבשים = אמרין | 33 verses, 33 links | 0.94/0.73 | Ex 29:38, Lev 14:10
+Mikra -> Onkelos | עליה = עלה | 33 verses, 37 links | 0.74/0.71 | Gen 24:42, Gen 26:21
+Mikra -> Onkelos | ותלד = וילידת | 32 verses, 32 links | 0.86/0.94 | Gen 46:18, Gen 46:25
+Mikra -> Onkelos | הלוים = לואי | 32 verses, 37 links | 0.74/0.80 | Num 18:6, Num 1:50
+Mikra -> Onkelos | ויבאו = ואתו | 32 verses, 32 links | 0.68/0.94 | Gen 42:29, Gen 42:5
+Mikra -> Onkelos | ויצא = ונפק | 32 verses, 32 links | 0.58/0.82 | Gen 39:15, Gen 43:31
+Mikra -> Onkelos | ידו = ידיה | 32 verses, 32 links | 0.52/0.78 | Gen 41:42, Gen 8:9
+Mikra -> Onkelos | ואתה = ואת | 31 verses, 33 links | 0.82/0.82 | Gen 3:15, Gen 45:19
+Mikra -> Onkelos | רק = לחוד | 31 verses, 31 links | 0.78/0.72 | Gen 47:22, Gen 50:8
+Mikra -> Onkelos | אחיך = אחוך | 31 verses, 32 links | 0.59/0.86 | Gen 22:20, Gen 27:35
+Mikra -> Onkelos | באהל = במשכן | 30 verses, 31 links | 0.79/0.97 | Ex 27:21, Ex 30:36
+Mikra -> Onkelos | בהר = בטורא | 30 verses, 33 links | 0.75/0.85 | Gen 19:30, Gen 31:23
+Mikra -> Onkelos | חמשים = חמשין | 30 verses, 31 links | 0.79/0.69 | Gen 6:15, Gen 18:24
+Mikra -> Onkelos | יהיו = יהון | 30 verses, 31 links | 0.72/0.48 | Gen 48:5, Gen 48:6
+Mikra -> Onkelos | קרבנו = קרבניה | 29 verses, 30 links | 0.83/0.81 | Lev 2:1, Lev 3:1
+Mikra -> Onkelos | שמו = שמיה | 29 verses, 29 links | 0.49/0.85 | Gen 17:19, Gen 19:37
+Mikra -> Onkelos | הדם = דמא | 29 verses, 32 links | 0.63/0.46 | Ex 12:13, Ex 12:23
+Mikra -> Onkelos | וביום = וביומא | 28 verses, 30 links | 0.86/0.94 | Ex 12:16, Ex 16:26
+Mikra -> Onkelos | ויולד = ואוליד | 28 verses, 28 links | 0.82/0.78 | Gen 5:10, Gen 5:12
+Mikra -> Onkelos | משם = מתמן | 28 verses, 28 links | 0.76/0.78 | Gen 3:23, Gen 42:2
+Mikra -> Onkelos | והיו = ויהון | 28 verses, 29 links | 0.72/0.67 | Gen 1:15, Gen 2:24
+Mikra -> Onkelos | במים = במיא | 28 verses, 29 links | 0.57/0.64 | Ex 20:4, Ex 29:4
+Mikra -> Onkelos | האנשים = גבריא | 28 verses, 29 links | 0.67/0.49 | Gen 43:15, Gen 43:16
+Mikra -> Onkelos | לעלה = לעלתא | 27 verses, 27 links | 0.87/0.84 | Gen 22:13, Gen 22:7
+Mikra -> Onkelos | לחטאת = לחטאתא | 27 verses, 27 links | 0.82/0.82 | Lev 4:14, Lev 4:3
+Mikra -> Onkelos | וילך = ואזל | 27 verses, 29 links | 0.72/0.76 | Gen 12:4, Gen 13:3
+Mikra -> Onkelos | הערב = רמשא | 27 verses, 29 links | 0.67/0.74 | Ex 18:13, Lev 11:24
+Mikra -> Onkelos | הצאן = ענא | 27 verses, 30 links | 0.73/0.61 | Gen 47:17, Gen 27:9
+Mikra -> Onkelos | ארבעים = ארבעין | 27 verses, 28 links | 0.85/0.61 | Gen 50:3, Gen 7:12
+Mikra -> Onkelos | עשרים = עשרין | 27 verses, 29 links | 0.57/0.78 | Gen 18:31, Ex 27:10
+Mikra -> Onkelos | מתוך = מגו | 27 verses, 27 links | 0.84/0.49 | Gen 19:29, Ex 24:16
+Mikra -> Onkelos | נפש = נפשא | 27 verses, 29 links | 0.43/0.71 | Gen 46:18, Gen 46:22
+Mikra -> Onkelos | תחת = תחות | 27 verses, 38 links | 0.42/0.86 | Gen 41:35, Gen 44:33
+Mikra -> Onkelos | שטים = שטין | 26 verses, 26 links | 0.96/0.96 | Ex 25:10, Ex 25:13
+Mikra -> Onkelos | ולקח = ויסב | 26 verses, 26 links | 0.90/0.93 | Gen 3:22, Lev 4:25
+Mikra -> Onkelos | בלולה = דפילא | 26 verses, 27 links | 0.93/0.87 | Lev 2:5, Lev 7:10
+Mikra -> Onkelos | אלהינו = אלהנא | 26 verses, 27 links | 0.90/0.84 | Ex 10:25, Ex 10:26
+Mikra -> Onkelos | לחדש = לירחא | 26 verses, 27 links | 0.87/0.84 | Gen 8:13, Gen 8:4
+Mikra -> Onkelos | צבא = חילא | 26 verses, 26 links | 0.90/0.74 | Num 10:15, Num 10:16
+Mikra -> Onkelos | הנגע = מכתשא | 26 verses, 35 links | 0.64/0.88 | Lev 13:12, Lev 13:13
+Mikra -> Onkelos | בנו = בריה | 26 verses, 28 links | 0.54/0.88 | Gen 9:24, Gen 11:31
+Mikra -> Onkelos | אלהי = אלהא | 26 verses, 27 links | 0.40/0.47 | Gen 46:3, Gen 50:17
+Mikra -> Onkelos | ובניו = ובנוהי | 25 verses, 25 links | 0.86/0.76 | Gen 46:8, Gen 7:7
+Mikra -> Onkelos | וישם = ושוי | 25 verses, 26 links | 0.79/0.72 | Gen 41:42, Gen 47:26
+Mikra -> Onkelos | בגדיו = לבושוהי | 25 verses, 27 links | 0.71/0.82 | Gen 37:29, Ex 29:21
+Mikra -> Onkelos | דברי = פתגמי | 25 verses, 25 links | 0.61/0.71 | Gen 44:24, Gen 45:27
+Mikra -> Onkelos | זכר = דכורא | 25 verses, 26 links | 0.47/0.81 | Gen 17:10, Gen 17:14
+Mikra -> Onkelos | השני = תנינא | 24 verses, 24 links | 0.75/0.86 | Gen 41:52, Gen 8:14
+Mikra -> Onkelos | וישלח = ושלח | 24 verses, 24 links | 0.75/0.86 | Gen 41:14, Gen 41:8
+Mikra -> Onkelos | וראה = ויחזי | 24 verses, 24 links | 0.73/0.96 | Ex 12:23, Ex 34:10
+Mikra -> Onkelos | לתת = למתן | 24 verses, 25 links | 0.69/0.74 | Gen 42:27, Gen 15:7
+Mikra -> Onkelos | לב = לבא | 24 verses, 24 links | 0.75/0.65 | Gen 8:21, Gen 31:20
+Mikra -> Onkelos | בכור = בוכרא | 24 verses, 32 links | 0.80/0.63 | Gen 35:23, Gen 36:15
+Mikra -> Onkelos | מעשה = עובד | 24 verses, 24 links | 0.59/0.86 | Gen 40:17, Ex 26:1
+Mikra -> Onkelos | בנים = בנין | 24 verses, 25 links | 0.58/0.60 | Gen 3:16, Gen 5:10
+Mikra -> Onkelos | נתתי = יהבית | 24 verses, 25 links | 0.58/0.76 | Gen 48:22, Gen 9:13
+Mikra -> Onkelos | במספר = במנין | 23 verses, 24 links | 1.00/0.96 | Lev 25:15, Lev 25:50
+Mikra -> Onkelos | ונתן = ויתן | 23 verses, 23 links | 0.66/0.70 | Ex 21:30, Lev 2:1
+Mikra -> Onkelos | טוב = טב | 23 verses, 23 links | 0.62/0.79 | Gen 3:5, Gen 3:6
+Mikra -> Onkelos | שלשה = תלתא | 23 verses, 27 links | 0.79/0.57 | Gen 40:10, Gen 40:16
+Mikra -> Onkelos | העיר = קרתא | 23 verses, 23 links | 0.66/0.56 | Gen 41:48, Gen 44:4
+Mikra -> Onkelos | ביד = בידא | 23 verses, 23 links | 0.51/0.66 | Gen 39:22, Gen 39:6
+Mikra -> Onkelos | ונתתה = ותתן | 23 verses, 23 links | 0.88/0.51 | Ex 21:23, Ex 25:12
+Mikra -> Onkelos | והיתה = ותהי | 23 verses, 24 links | 0.77/0.46 | Gen 9:13, Gen 9:16
+Mikra -> Onkelos | ראש = ריש | 23 verses, 24 links | 0.43/0.62 | Gen 40:20, Ex 12:2
+Mikra -> Onkelos | פתח = בתרע | 23 verses, 24 links | 0.42/0.86 | Gen 43:19, Gen 18:1
+Mikra -> Onkelos | סיני = דסיני | 22 verses, 22 links | 0.81/0.85 | Ex 19:1, Ex 19:11
+Mikra -> Onkelos | ולקחת = ותסב | 22 verses, 22 links | 0.71/0.88 | Gen 24:40, Gen 24:7
+Mikra -> Onkelos | יומת = יתקטל | 22 verses, 23 links | 0.70/0.82 | Gen 26:11, Ex 19:12
+Mikra -> Onkelos | וכפר = ויכפר | 22 verses, 22 links | 0.69/0.69 | Ex 30:10, Lev 4:20
+Mikra -> Onkelos | היו = הוו | 22 verses, 22 links | 0.65/0.69 | Gen 41:48, Gen 42:11
+Mikra -> Onkelos | בבקר = בצפרא | 22 verses, 22 links | 0.55/0.79 | Gen 40:6, Gen 41:8
+Mikra -> Onkelos | ואני = ואנא | 22 verses, 22 links | 0.76/0.55 | Gen 42:37, Gen 43:14
+Mikra -> Onkelos | וימת = ומית | 22 verses, 22 links | 0.55/0.73 | Gen 46:12, Gen 50:26
+Mikra -> Onkelos | האש = אשתא | 22 verses, 22 links | 0.79/0.48 | Gen 22:7, Lev 3:5
+Mikra -> Onkelos | השדה = חקלא | 22 verses, 23 links | 0.46/0.77 | Gen 49:30, Gen 49:32
+Mikra -> Onkelos | הראשון = קדמאה | 21 verses, 22 links | 0.88/0.73 | Gen 25:25, Gen 26:1
+Mikra -> Onkelos | ויקם = וקם | 21 verses, 21 links | 0.78/0.70 | Gen 46:5, Gen 4:8
+Mikra -> Onkelos | תאכל = תיכול | 21 verses, 22 links | 0.69/0.76 | Gen 3:14, Gen 3:17
+Mikra -> Onkelos | עבדת = פלחן | 21 verses, 21 links | 0.78/0.64 | Ex 30:16, Ex 36:1
+Mikra -> Onkelos | בדרך = בארחא | 21 verses, 22 links | 0.58/0.79 | Gen 42:38, Gen 45:24
+Mikra -> Onkelos | באש = בנורא | 21 verses, 21 links | 0.57/0.72 | Ex 12:10, Ex 29:14
+Mikra -> Onkelos | איל = דכר | 21 verses, 21 links | 0.75/0.55 | Ex 29:22, Ex 29:31
+Mikra -> Onkelos | יצא = נפק | 21 verses, 21 links | 0.49/0.62 | Gen 19:23, Gen 25:26
+Mikra -> Onkelos | הבהמה = בעירא | 21 verses, 23 links | 0.79/0.43 | Gen 6:20, Gen 7:14
+Mikra -> Onkelos | פי = מימרא | 21 verses, 24 links | 0.41/0.42 | Ex 17:1, Ex 38:21
+Mikra -> Onkelos | הערים = קרויא | 20 verses, 22 links | 0.92/1.00 | Gen 19:25, Gen 19:29
+Mikra -> Onkelos | השנית = תניתא | 20 verses, 20 links | 0.91/0.95 | Gen 47:18, Gen 4:19
+Mikra -> Onkelos | ויצו = ופקיד | 20 verses, 20 links | 0.91/1.00 | Gen 42:25, Gen 44:1
+Mikra -> Onkelos | השלישי = תליתאה | 20 verses, 21 links | 0.95/0.84 | Gen 40:20, Gen 42:18
+Mikra -> Onkelos | מלאך = מלאכא | 20 verses, 20 links | 0.91/0.83 | Gen 16:10, Gen 16:11
+Mikra -> Onkelos | עצי = דאעי | 20 verses, 20 links | 0.80/0.95 | Ex 25:10, Ex 25:13
+Mikra -> Onkelos | לדרתיכם = לדריכון | 20 verses, 20 links | 0.74/0.87 | Ex 12:14, Ex 12:17
+Mikra -> Onkelos | מצרימה = למצרים | 20 verses, 20 links | 0.74/0.71 | Gen 41:57, Gen 45:4
+Mikra -> Onkelos | לאשה = לאנתו | 20 verses, 20 links | 0.67/0.87 | Gen 16:3, Gen 20:12
+Mikra -> Onkelos | ושם = ושום | 20 verses, 21 links | 0.62/1.00 | Gen 4:19, Gen 4:21
+Mikra -> Onkelos | ואשר = ודי | 20 verses, 25 links | 0.74/0.58 | Gen 7:23, Gen 24:7
+Mikra -> Onkelos | המזבחה = למדבחא | 20 verses, 20 links | 0.71/0.49 | Ex 29:13, Ex 29:25
+Mikra -> Onkelos | שלשים = תלתין | 20 verses, 20 links | 0.43/0.56 | Gen 41:46, Gen 46:15
+Mikra -> Onkelos | יעשה = יעבד | 20 verses, 20 links | 0.40/0.74 | Gen 41:34, Ex 21:11
 
 Observed affixed/inflected surface variants
 -------------------------------------------
