@@ -3,6 +3,7 @@ import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { ref, computed, onMounted } from 'vue'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import FilterPills from '@/components/FilterPills.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
@@ -23,6 +24,8 @@ const { downloadErrorMessage } = storeToRefs(localFileStore)
 
 const {
   displayedBooks,
+  tagPills,
+  selectedTags,
   isLoading,
   error,
   searchTerm,
@@ -83,6 +86,16 @@ function onBookClicked(
       </TopSearchBar>
     </template>
 
+    <FilterPills
+      v-if="searchTerm.trim() && tagPills.length > 1"
+      v-model="selectedTags"
+      class="hb-tag-pills"
+      one-row
+      :aria-label="$t('hebrewBooks.tagPills')"
+      :items="tagPills"
+      :all-label="$t('hebrewBooks.allTags')"
+    />
+
     <div class="hb-list">
       <LoadingAnimation v-if="isLoading" />
 
@@ -127,6 +140,11 @@ function onBookClicked(
 </template>
 
 <style scoped>
+
+/* Same spacing as the catalog's root pills. */
+.hb-tag-pills {
+  padding: 6px var(--page-gutter, 12px) 2px;
+}
 
 .hb-list {
   flex: 1;

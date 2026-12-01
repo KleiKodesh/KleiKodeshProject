@@ -7,6 +7,7 @@ import type { SearchFsItem } from './useBookCatalogSearch'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { titleWithAuthor } from './titleWithAuthor'
+import { dotPath } from './dotPath'
 import { stripCommentaryTarget } from './stripCommentaryTarget'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 
@@ -24,7 +25,7 @@ const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
     ? fileTitle(item.file)
     : item.kind === 'toc'
-    ? `${item.book.title} / ${item.tocPath}`
+    ? `${item.book.title} · ${dotPath(item.tocPath)}`
     : titleWithAuthor(stripCommentaryTarget(item.book.title), item.book.authors)
 
 // Same shape as the search list row: author in the title, folder path below. Built per RENDERED
@@ -35,7 +36,7 @@ function cardAt(i: number): CardData {
   return {
     key: item.uid,
     title: itemTitle(item),
-    path: item.kind === 'file' ? fileFolder(item.file) : item.book.parentPath ?? '',
+    path: item.kind === 'file' ? fileFolder(item.file) : dotPath(item.book.parentPath),
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : '#c1440e',
     open: (openInNewTab) => {

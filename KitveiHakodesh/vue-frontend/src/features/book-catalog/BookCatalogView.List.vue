@@ -4,11 +4,11 @@ import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from 
 import IconBookRtl20 from '@/components/IconBookRtl20.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
-import { fileIcon, fileTitle } from './fsItemFileIcon'
+import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
+import { dotPath } from './dotPath'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
-import { titleWithAuthor } from './titleWithAuthor'
 import { useFolderReorder } from './useFolderReorder'
 
 const props = defineProps<{
@@ -40,7 +40,14 @@ function activateIndex(index: number, openInNewTab = false) {
 
 function getTitle(item: FsItem) {
   if (item.kind === 'file') return fileTitle(item.file)
-  return item.kind === 'folder' ? item.node.title : titleWithAuthor(item.book.title, item.book.authors)
+  return item.kind === 'folder' ? item.node.title : item.book.title
+}
+
+/** Second line, one dot-separated list: a book's author then its categories; a file's folder on disk. */
+function getInfo(item: FsItem): string {
+  if (item.kind === 'file') return fileFolder(item.file)
+  if (item.kind !== 'book') return ''
+  return [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
 }
 
 // Books open in a tab (so they get the new-tab hint); folders just navigate in.
@@ -105,7 +112,10 @@ function selectItem(index: number, event?: MouseEvent) {
           <IconFolder20Filled v-if="item.kind === 'folder'" />
           <IconBookRtl20 v-else />
         </span>
-        <span class="title">{{ getTitle(item) }}</span>
+        <span class="item-text">
+          <span class="title">{{ getTitle(item) }}</span>
+          <span v-if="getInfo(item)" class="info">{{ getInfo(item) }}</span>
+        </span>
         <span
           v-if="item.kind === 'folder' && canRemove?.(item.node)"
           class="row-move"
@@ -142,31 +152,42 @@ function selectItem(index: number, event?: MouseEvent) {
   overflow-y: auto;
   scrollbar-width: thin;
 }
+/* Same row look as the HebrewBooks list: rounded cards inset from the page edge (start side
+   lines up with the search field), a small gap from the scrollbar on the end side. */
 .list-items {
   min-height: 100%;
+  padding-inline: var(--page-gutter, 12px) 6px;
 }
 .fs-item {
+  position: relative;
   display: flex;
   align-items: center;
-  /* Sizes shared with the home page's list (main.css --item-*): keep them the same. */
   gap: var(--item-gap);
-  padding: 0 var(--item-padding-inline);
-  height: var(--catalog-row-height, 38px);
+  padding: 5px 10px;
+  min-height: 42px;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background 0.1s;
+  border-radius: 6px;
+  transition: background-color 0.12s;
   /* Off-screen rows skip rendering — big folders without a virtualizer. */
   content-visibility: auto;
-  contain-intrinsic-size: auto var(--catalog-row-height, 38px);
+  contain-intrinsic-size: auto 42px;
 }
 .fs-item:hover {
   background: var(--hover-bg);
 }
-/* Selected: Explorer's selection look, shared with the home page (main.css --item-selected-*). */
+/* Keyboard highlight: neutral grey fill plus an accent bar on the side edge. */
 .fs-item.is-focused {
-  background: var(--item-selected-bg);
-  box-shadow: inset 0 0 0 1px var(--item-selected-border);
-  border-radius: 0;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.fs-item.is-focused::before {
+  content: '';
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent-color);
 }
 .fs-item:active {
   background: var(--active-bg);
@@ -231,12 +252,30 @@ function selectItem(index: number, event?: MouseEvent) {
   color: var(--status-danger);
   background: var(--hover-bg);
 }
+.item-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+/* Second line, like the HebrewBooks info line: author and categories, small and grey. */
+.info {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .title {
   font-size: var(--item-title);
+  font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 </style>

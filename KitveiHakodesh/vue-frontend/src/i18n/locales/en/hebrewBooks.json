@@ -5,6 +5,8 @@
     "pages": "{n} pages"
   },
   "searchPlaceholder": "Search books, authors or topics...",
+  "allTags": "All",
+  "tagPills": "Filter by topic",
   "noBooksFound": "No books found",
   "noHistory": "Search for a book to start",
   "error": {

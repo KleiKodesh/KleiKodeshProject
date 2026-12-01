@@ -5,6 +5,8 @@
     "pages": "{n} דפים"
   },
   "searchPlaceholder": "חפש ספרים, מחברים או נושאים...",
+  "allTags": "הכל",
+  "tagPills": "סינון לפי נושא",
   "noBooksFound": "לא נמצאו ספרים",
   "noHistory": "חפש ספר כדי להתחיל",
   "error": {

@@ -9,6 +9,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 import { triggerHbDownload, triggerHbSaveAs, checkHbLocalFiles, revealHbLocalFile } from '@/webview-host/bridge'
 import { logged } from '@/utils/errorLog'
+import type { FilterPillItem } from '@/components/FilterPills.vue'
 
 /**
  * Where an edition opened from a text book lands: a new tab. Side by side in the book view's left
@@ -172,10 +173,36 @@ export function useHebrewBooks() {
     revealHbLocalFile(String(book.id), folder).catch(logged('useHebrewBooks: String'))
   }
 
-  const displayedBooks = computed(() => books.value)
+  // ── Tag pills: the categories of the books on show, most common first ──────────
+  const selectedTags = ref<string[]>([])
+
+  const tagsOf = (book: HebrewBook): string[] =>
+    (book.categories || '').split(';').map((tag) => tag.trim()).filter(Boolean)
+
+  const tagPills = computed<FilterPillItem[]>(() => {
+    const counts = new Map<string, number>()
+    for (const book of books.value) {
+      for (const tag of new Set(tagsOf(book))) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    }
+    return [...counts]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'he'))
+      .map(([tag, count]) => ({ key: tag, label: tag, title: `${tag} (${count})` }))
+  })
+
+  // A new result set can lack a picked tag: only tags still on offer filter (none picked = all).
+  const displayedBooks = computed(() => {
+    // The pills only show while searching, so the history list is never filtered.
+    if (!searchTerm.value.trim()) return books.value
+    const available = new Set(tagPills.value.map((pill) => pill.key))
+    const picked = selectedTags.value.filter((tag) => available.has(tag))
+    if (!picked.length) return books.value
+    return books.value.filter((book) => tagsOf(book).some((tag) => picked.includes(tag)))
+  })
 
   return {
     displayedBooks,
+    tagPills,
+    selectedTags,
     isLoading,
     error,
     searchTerm,

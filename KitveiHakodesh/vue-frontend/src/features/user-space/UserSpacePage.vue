@@ -258,6 +258,7 @@ function confirmRemove() {
       v-if="isSearching && roots.length > 1"
       v-model="selectedRootKeys"
       class="root-pills"
+      one-row
       :aria-label="$t('userSpace.rootPills')"
       :items="rootPillItems"
       :all-label="$t('userSpace.allRoots')"

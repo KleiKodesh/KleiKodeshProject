@@ -9,7 +9,7 @@ import type { BookRow } from '@/webview-host/queries.types'
 import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
 import type { BooksView } from '@/stores/settingsStore'
-import { titleWithAuthor } from './titleWithAuthor'
+import { dotPath } from './dotPath'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 import type { LocalFileItem } from './bookCatalogTree'
 
@@ -70,8 +70,8 @@ const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
     ? fileTitle(item.file)
     : item.kind === 'toc'
-    ? `${item.book.title} / ${item.tocPath}`
-    : titleWithAuthor(item.book.title, item.book.authors)
+    ? `${item.book.title} · ${dotPath(item.tocPath)}`
+    : item.book.title
 
 function itemTooltip(item: SearchFsItem): string {
   if (item.kind === 'file') return withNewTabHint(item.file.path, OPEN_IN_NEW_TAB_HINT_HE)
@@ -88,8 +88,11 @@ function onSelect(item: SearchFsItem, openInNewTab = false) {
   else emit('selectBook', item.book, openInNewTab)
 }
 
-/** Second line: the book's catalog folder, or the file's folder on disk. */
-const itemPath = (item: SearchFsItem) => (item.kind === 'file' ? fileFolder(item.file) : item.book.parentPath ?? '')
+/** Second line: the book's author and catalog folder (one dot-separated list), or the file's folder on disk. */
+const itemPath = (item: SearchFsItem) =>
+  item.kind === 'file'
+    ? fileFolder(item.file)
+    : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
 
 defineExpose({
   onSearchInputKeydown: (event: KeyboardEvent) =>
@@ -109,24 +112,23 @@ function selectListItem(i: number, event?: MouseEvent) {
          the rows near the viewport exist. -->
     <WindowedScroller ref="windowedScroller" :key="generation" :count="items.length" class="windowed">
       <template #row="{ index }">
-        <div
-          v-if="items[index]"
-          class="fs-item"
-          data-nav-item
-          :class="{ 'is-focused': listActiveIndex === index }"
-          :title="itemTooltip(items[index]!)"
-          @mousedown.prevent
-          @click="selectListItem(index, $event)"
-          @auxclick.middle="selectListItem(index, $event)"
-        >
-          <span v-if="items[index]!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((items[index] as FileSearchFsItem).file).color }">
-            <component :is="fileIcon((items[index] as FileSearchFsItem).file).icon20" />
-          </span>
-          <span v-else class="icon"><IconBookRtl20 /></span>
-          <span class="item-text">
-            <span class="item-title">{{ itemTitle(items[index]!) }}</span>
-            <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
-          </span>
+        <div v-if="items[index]" class="row" data-nav-item :title="itemTooltip(items[index]!)">
+          <div
+            class="fs-item"
+            :class="{ 'is-focused': listActiveIndex === index }"
+            @mousedown.prevent
+            @click="selectListItem(index, $event)"
+            @auxclick.middle="selectListItem(index, $event)"
+          >
+            <span v-if="items[index]!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((items[index] as FileSearchFsItem).file).color }">
+              <component :is="fileIcon((items[index] as FileSearchFsItem).file).icon20" />
+            </span>
+            <span v-else class="icon"><IconBookRtl20 /></span>
+            <span class="item-text">
+              <span class="item-title">{{ itemTitle(items[index]!) }}</span>
+              <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
+            </span>
+          </div>
         </div>
       </template>
     </WindowedScroller>
@@ -158,20 +160,41 @@ function selectListItem(i: number, event?: MouseEvent) {
 .scroller > :deep(.windowed) {
   height: 100%;
 }
+/* Same row look as the HebrewBooks list: rounded cards inset from the page edge (start side
+   lines up with the search field), a small gap from the scrollbar on the end side. */
+.row {
+  padding-inline: var(--page-gutter, 12px) 6px;
+}
 .fs-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
-  min-height: 44px;
+  padding: 5px 10px;
+  min-height: 42px;
   cursor: pointer;
   box-sizing: border-box;
+  border-radius: 6px;
+  transition: background-color 0.12s;
 }
 .fs-item:hover {
   background: var(--hover-bg);
 }
 .fs-item:active {
   background: var(--active-bg);
+}
+/* Keyboard highlight: neutral grey fill plus an accent bar on the side edge. */
+.fs-item.is-focused {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.fs-item.is-focused::before {
+  content: '';
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent-color);
 }
 .icon {
   display: flex;
@@ -190,23 +213,26 @@ function selectListItem(i: number, event?: MouseEvent) {
 .item-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  flex: 1;
+  gap: 0;
   min-width: 0;
 }
 .item-title {
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
-  line-height: 1.3;
+  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 .item-path {
   font-size: 11px;
   color: var(--text-secondary);
-  line-height: 1.3;
+  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
