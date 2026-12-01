@@ -356,6 +356,10 @@
     <Content Include="Resources\Nakdan.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- Ready-made small sizes (16/20/24/32 px): Office's own shrink of the 256 px file is blocky (LoadResourceImage). -->
+    <Content Include="Resources\Nakdan.*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Resources\RegexFind.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

@@ -298,13 +298,36 @@ namespace KleiKodesh.Ribbon
         {
             try
             {
-                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", name + ".png");
-                return new System.Drawing.Bitmap(path);
+                string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources");
+                // A ready-made copy at the ribbon's icon size for this screen scale (Nakdan.20.png at 125 %),
+                // when the icon has one: Office's own shrink of a large image is blocky.
+                string sized = Path.Combine(folder, name + "." + SmallIconPixels() + ".png");
+                return ReadBitmap(File.Exists(sized) ? sized : Path.Combine(folder, name + ".png"));
             }
             catch
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// The image in memory, the file closed: new Bitmap(path) keeps the file open for the bitmap's life,
+        /// and Word holds ribbon images for its whole session (a rebuild or an update could not replace them).
+        /// </summary>
+        private static System.Drawing.Image ReadBitmap(string path)
+        {
+            using (var stream = new MemoryStream(File.ReadAllBytes(path)))
+            using (var decoded = System.Drawing.Image.FromStream(stream))
+                return new System.Drawing.Bitmap(decoded);
+        }
+
+        /// <summary>The ribbon's small icon size in pixels for the screen scale: 16 at 100 %, 20 / 24 / 32 at 125 / 150 / 200 %.</summary>
+        private static int SmallIconPixels()
+        {
+            float dpi;
+            using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) dpi = g.DpiX;
+            int px = (int)Math.Round(16 * dpi / 96f);
+            return px <= 16 ? 16 : px <= 20 ? 20 : px <= 24 ? 24 : 32;
         }
 
         // Ribbon text comes from AddinText, so a language switch is one table.
