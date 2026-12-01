@@ -46,6 +46,7 @@ export interface TabState {
   fastDocViewNotesSync?: boolean // the notes pane follows the text (FastDocView default: on)
   fastDocViewNotesPlace?: 'bottom' | 'right' | 'left' // the notes pane's place (toolbar toggle; sides on a wide page)
   fastDocViewNotesFractions?: Partial<Record<'bottom' | 'right' | 'left', number>> // the text pane's share per place
+  fastDocViewPagedAnchor?: { block: number; offset: number; delta: number } // the Pages view's exact reading position (page start at the top + px below it); valid while its block is fastDocViewBlockIndex
   fastDocViewPagesView?: boolean // the document shown as pages (the paged view) instead of one continuous column
   fastDocViewTocVisible?: boolean   // the TOC panel open (book view: TocPersistState.visible)
   fastDocViewToc?: { searchQuery?: string; expanded?: number[]; scrollTop?: number } // TOC search, expanded headings, scroll

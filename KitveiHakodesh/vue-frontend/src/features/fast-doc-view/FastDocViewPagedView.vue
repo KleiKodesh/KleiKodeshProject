@@ -4,7 +4,8 @@
 // the viewport are measured and drawn; blocks come a window at a time. Footnotes sit at each page's foot, endnotes after
 // the text, headers and footers on every page.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { PagedView, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection } from '@fast-doc-view-paged'
+import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type PagedViewSnapshot, type ReadingAnchor } from '@fast-doc-view-paged'
+import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import { logged } from '@/utils/errorLog'
@@ -13,6 +14,8 @@ import { layoutTabs } from './fastDocViewTabs'
 import { layoutMath } from './fastDocViewMath'
 import { layoutFontwork } from './fastDocViewFontwork'
 import { layoutShapeText } from './fastDocViewShapeText'
+import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
+import { SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 
 const props = defineProps<{
   api: FastDocViewApi
@@ -23,6 +26,12 @@ const props = defineProps<{
   zoom: number
   /** Where to start (the reading position of the tab, shared with the continuous view). */
   initialBlock: number
+  /** The exact reading position saved with it (used when its block is `initialBlock`). */
+  initialAnchor?: ReadingAnchor | null
+  /** The in-document search to mark in the text (null = none): the typed text, and the words a query language matched. */
+  highlight?: { query: string; words: readonly string[] | null } | null
+  /** The match the search bar is on (null = none): its block and which of that block's matches. */
+  currentMatch?: { block: number; occurrence: number } | null
   /** The page's stylesheet scope (data-fast-doc-view-root): the document's CSS applies inside it only. */
   scopeId: string
 }>()
@@ -30,12 +39,47 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
   topBlock: [block: number]
+  /** The exact reading position (page start + px below it), saved with the tab. */
+  position: [anchor: ReadingAnchor]
+  /** The page at the top and the page count (the toolbar's page box). */
+  pageInfo: [info: { page: number; total: number }]
 }>()
 
 /** Blocks / notes per service call: the service answers at most 100 (FastDocViewOpenDocuments.MaxBlocksPerRequest). */
 const MAX_PER_CALL = 100
 
+/**
+ * The pages measured so far and the reading position, per open document: leaving the tab and coming back shows the same
+ * pages at the same place at once (the page index is data, not a live view), instead of measuring again from the block
+ * the reader was at - which cuts the pages elsewhere.
+ */
+const SNAPSHOT_LIMIT = 12
+const snapshots = new Map<string, PagedViewSnapshot>()
+function rememberSnapshot(documentId: string, snapshot: PagedViewSnapshot) {
+  snapshots.delete(documentId)
+  snapshots.set(documentId, snapshot)
+  if (snapshots.size > SNAPSHOT_LIMIT) snapshots.delete(snapshots.keys().next().value!)
+}
+
+/**
+ * The finished page index is saved beside the document's lines index (the service's cache folder, a compact binary: about 6 bytes a page): opening the file again -
+ * after a reload or a restart - shows the same pages at once, with no layout pass. A file that changed has another path /
+ * size / write time, so its old index is not found; a paginator of another version has another key.
+ */
+const LAYOUT_KEY = `v${PAGED_LAYOUT_VERSION}`
+async function loadSavedLayout(documentId: string): Promise<PagedViewSnapshot | undefined> {
+  if (!props.api.pagedLayout) return undefined
+  const data = await props.api.pagedLayout(documentId, LAYOUT_KEY)
+  return data.length > 0 ? { layout: decodePagedLayout(data), anchor: null } : undefined
+}
+async function saveLayout(documentId: string, snapshot: PagedViewSnapshot) {
+  if (!props.api.savePagedLayout) return
+  await props.api.savePagedLayout(documentId, LAYOUT_KEY, encodePagedLayout(snapshot.layout))
+}
+
 const host = ref<HTMLElement | null>(null)
+/** The document is being laid out into pages: 0-100, NaN while the index is still growing, null once all is laid out. */
+const layoutPercent = ref<number | null>(null)
 let view: PagedView | null = null
 let disposed = false
 
@@ -69,6 +113,7 @@ const indexChange = () => new Promise<void>(resolve => { indexChanged = resolve 
 function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
   const documentId = props.summary.documentId
   const source = {
+    markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
     isRightToLeft: props.summary.isRightToLeft,
     sections: [] as PagedSection[],
@@ -143,11 +188,26 @@ function decorate(root: HTMLElement) {
   layoutShapeText(root)
 }
 
+let layoutSaved = false
+let lastPage = -1, lastTotal = -1
+function reportPage() {
+  const info = view?.pageInfo()
+  if (!info || (info.page === lastPage && info.total === lastTotal)) return
+  lastPage = info.page; lastTotal = info.total
+  emit('pageInfo', { page: info.page, total: info.total })
+}
+
 let lastTop = -1
+/** False until the saved position is restored (it waits for the layout): the top at that time is not the reader's position. */
+let positionReady = false
 const onScroll = () => {
   if (!view) return
+  reportPage()
+  if (!positionReady) return
   const top = view.topBlock()
   if (top !== lastTop) { lastTop = top; emit('topBlock', top) }
+  const anchor = view.position()
+  if (anchor) emit('position', anchor)
 }
 
 let source: ReturnType<typeof createSource> | null = null
@@ -166,21 +226,87 @@ onMounted(async () => {
   try {
     source = createSource()
     endnotes = createEndnotes(props.summary.documentId)
-    await Promise.all([source.refresh(), endnotes.load()])
+    const documentId = props.summary.documentId
+    const [, , saved] = await Promise.all([source.refresh(), endnotes.load(), snapshots.has(documentId) ? undefined : loadSavedLayout(documentId).catch(logged('FastDocViewPagedView: saved layout'))])
     if (disposed || !host.value) return
-    view = new PagedView(host.value, withEndnotes(source, endnotes), { zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate })
+    // a finished layout (from the disk or from this session) is not saved again; a part-finished one is, once it completes
+    const startSnapshot = snapshots.get(documentId) ?? saved
+    layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
+      && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
+    view = new PagedView(host.value, withEndnotes(source, endnotes), {
+      zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate,
+      snapshot: startSnapshot,
+      layoutWholeDocument: true,
+      onPageFilled: markCurrentMatch,
+      onLayoutProgress: percent => {
+        layoutPercent.value = percent
+        reportPage()
+        // the whole document is laid out: save it (once per view) for the next opening
+        if (percent === null && !layoutSaved && view) { layoutSaved = true; void saveLayout(documentId, view.snapshot()).catch(logged('FastDocViewPagedView: save layout')) }
+      },
+    })
     host.value.addEventListener('scroll', onScroll, { passive: true })
-    if (props.initialBlock > 0) await view.jumpToBlock(props.initialBlock)
+    // the kept position is used only when the tab still is where it was left (a toggle to the continuous view and back, or a jump from
+    // elsewhere, opens at its block); the kept pages are used either way
+    if (view.hasSnapshotPosition && view.snapshotPositionBlock !== props.initialBlock) view.clearSnapshotPosition()
+    if (view.hasSnapshotPosition) await view.restorePosition()
+    else if (props.initialAnchor && props.initialAnchor.block === props.initialBlock) await view.jumpToPosition(props.initialAnchor)
+    else if (props.initialBlock > 0) await view.jumpToBlock(props.initialBlock)
     else await view.ready
+    positionReady = true
+    reportPage()
   } catch (caught) {
     logged('FastDocViewPagedView: open')(caught)
   }
+})
+
+// ── Search marks: the text is marked when a page is drawn; the current match is the nth mark of its block ──
+let scrollToCurrent = false
+/** Puts `current` on the current match's mark in a page (and in every page the block is drawn on), then brings it into view once. */
+function markCurrentMatch(page: HTMLElement) {
+  page.querySelectorAll<HTMLElement>('mark.search-match.current, mark.' + SEARCH_MATCH_CONTINUED_CLASS + '.current').forEach(mark => mark.classList.remove('current'))
+  const match = props.currentMatch
+  if (!match || !props.highlight?.query.trim()) return
+  const rows = page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${match.block}"]`)
+  let first: HTMLElement | null = null
+  for (const row of rows) {
+    const numbered = row.querySelector<HTMLElement>(`mark.search-match[data-search-part="${match.occurrence}"]`)
+    const mark = numbered ?? row.querySelectorAll<HTMLElement>('mark.search-match')[match.occurrence]
+    if (!mark) continue
+    mark.classList.add('current')
+    if (numbered) row.querySelectorAll<HTMLElement>(`mark.${SEARCH_MATCH_CONTINUED_CLASS}[data-search-part="${match.occurrence}"]`).forEach(part => part.classList.add('current'))
+    first ??= mark
+  }
+  if (first && scrollToCurrent && isOnShownPage(first, page)) { scrollToCurrent = false; first.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }) }
+}
+/** A block cut by a page edge is drawn on two pages: the mark to scroll to is the one the page shows (not clipped away). */
+function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
+  const body = page.querySelector<HTMLElement>('.paged-page-body')
+  if (!body) return false
+  const rect = mark.getBoundingClientRect(), bodyRect = body.getBoundingClientRect()
+  return rect.bottom > bodyRect.top && rect.top < bodyRect.bottom && rect.right > bodyRect.left && rect.left < bodyRect.right
+}
+// a new search or a new query: the pages are drawn again with the marks
+watch(() => [props.highlight?.query, props.highlight?.words] as const, () => view?.redraw())
+// the search bar moved to another match: show it (the page holding it is drawn first, if it is not shown)
+watch(() => props.currentMatch, async match => {
+  if (!view || !match) { for (const page of view?.shownPages() ?? []) markCurrentMatch(page); return }
+  scrollToCurrent = true
+  await view.jumpToBlock(match.block).catch(logged('FastDocViewPagedView: jump to match'))
+  for (const page of view.shownPages()) markCurrentMatch(page)
+  scrollToCurrent = false                       // not found on a shown page: a later page fill must not pull the reader there
 })
 
 watch(() => props.zoom, zoom => view?.setZoom(zoom / ZOOM_CONFIG.DEFAULT))
 
 onBeforeUnmount(() => {
   disposed = true
+  if (view) {
+    // left before the saved position was restored (the layout was still running): the pages are kept, the position is not the top
+    const snapshot = view.snapshot()
+    if (!positionReady) snapshot.anchor = snapshots.get(props.summary.documentId)?.anchor ?? null
+    rememberSnapshot(props.summary.documentId, snapshot)
+  }
   host.value?.removeEventListener('scroll', onScroll)
   view?.dispose()
   view = null
@@ -192,6 +318,7 @@ onBeforeUnmount(() => {
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => view?.jumpToBlock(block).catch(logged('FastDocViewPagedView: jumpToBlock')),
+  goToPage: (page: number) => view?.goToPage(page).catch(logged('FastDocViewPagedView: goToPage')),
   topBlock: () => view?.topBlock() ?? props.initialBlock,
   /** The scrolling element (the page's Ctrl+wheel zoom listens on it). */
   hostElement: () => host.value,
@@ -200,19 +327,49 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="fast-doc-view-pages" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
+  <div class="fast-doc-view-pages-frame">
+    <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
+    <TopProgressBar v-if="layoutPercent !== null" :label="$t('fastDocView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
+    <div ref="host" class="fast-doc-view-pages" :data-fast-doc-view-root="scopeId" data-fast-doc-view-pages tabindex="0" />
+  </div>
 </template>
 
 <style scoped>
+.fast-doc-view-pages-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .fast-doc-view-pages {
   /* fills the page's main column as the continuous view's split pane does (SplitPane.vue: flex 1, min-height 0) */
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* the view keeps its own reading position: no browser scroll anchoring while pages are added below */
+  overflow-anchor: none;
   background: var(--bg-secondary);
   /* the paper follows the theme (block colours are theme-aware, as in the continuous view) */
   --paged-page-background: var(--bg-primary);
   --paged-page-color: var(--text-primary);
 }
 .fast-doc-view-pages:focus { outline: none; }
+/* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
+.fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }
+.fast-doc-view-pages :deep(mark.search-match),
+.fast-doc-view-pages :deep(mark.search-match-continued) {
+  background: rgba(255, 165, 0, 0.4);
+  color: inherit;
+  border-radius: 2px;
+}
+.fast-doc-view-pages :deep(mark.search-match.current),
+.fast-doc-view-pages :deep(mark.search-match-continued.current) {
+  background: rgba(255, 165, 0, 0.9);
+  color: #000;
+}
+.fast-doc-view-pages :deep(.note-reference--current) {
+  background: color-mix(in srgb, var(--accent-color) 25%, transparent);
+  border-radius: 2px;
+}
 </style>

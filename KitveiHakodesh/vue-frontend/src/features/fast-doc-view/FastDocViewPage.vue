@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useLocalStorage, useStyleTag } from '@vueuse/core'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import SplitPane from '@/components/SplitPane.vue'
@@ -92,26 +92,32 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
 
 // ── Position and zoom (per tab, in TabState) ─────────────────────────────────
 const initialIndex = ref<number | undefined>(undefined)
+/** The Pages view's exact saved reading position (page start + px below it), used when it is for the block opened at. */
+const initialPagedAnchor = ref<{ block: number; offset: number; delta: number } | null>(null)
 const initialOffsetPx = ref(0)
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const stateReady = ref(false)
 /** The document as pages (the paged view, FastDocViewPagedView) instead of one continuous column; per tab. */
-const pagesView = ref(false)
+const pagesView = ref(true)
 const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
+/** The Pages view's page at the top and its page count (the toolbar's page box). */
+const pagedPage = ref(1)
+const pagedPageCount = ref(1)
 /** Switches between the continuous column and pages at the block the reader is at. */
 async function togglePagesView() {
   const block = pagesView.value ? pagedView.value?.topBlock() : windowedScroller.value?.readFirstVisible(0)?.index
   initialIndex.value = block ?? initialIndex.value ?? 0
   initialOffsetPx.value = 0
+  initialPagedAnchor.value = null
   pagesView.value = !pagesView.value
-  await patchTabState({ fastDocViewPagesView: pagesView.value || undefined, fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewFile: filePath ?? undefined })
+  await patchTabState({ fastDocViewPagesView: pagesView.value, fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewFile: filePath ?? undefined })
 }
-/** The pages' top block is the tab's reading position too (the continuous view opens there). */
-const savePagedPosition = useDebounceFn((block: number) => {
+/** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
+const savePagedPosition = useDebounceFn((anchor: { block: number; offset: number; delta: number }) => {
   if (!pagesView.value) return                                    // switched back meanwhile: the continuous view saves its own
-  initialIndex.value = block
-  firstVisibleIndex.value = block                                 // the TOC's current heading follows the pages too
-  void patchTabState({ fastDocViewBlockIndex: block, fastDocViewBlockOffset: 0, fastDocViewFile: filePath ?? undefined })
+  initialIndex.value = anchor.block
+  firstVisibleIndex.value = anchor.block                          // the TOC's current heading follows the pages too
+  void patchTabState({ fastDocViewBlockIndex: anchor.block, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: anchor, fastDocViewFile: filePath ?? undefined })
 }, 400)
 
 /**
@@ -134,6 +140,7 @@ async function savePositionNow() {
   await patchTabState({
     fastDocViewBlockIndex: first.index,
     fastDocViewBlockOffset: Math.round(first.offsetWithinRow),
+    fastDocViewPagedAnchor: undefined,
     fastDocViewFile: filePath ?? undefined,
   })
 }
@@ -239,7 +246,7 @@ const openedSearch = ref<{ query: string; maxWordDistance: number; requireOrdere
 const search = useFastDocViewSearch({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
-  currentBlock: () => windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
+  currentBlock: () => pagesView.value ? pagedView.value?.topBlock() ?? 0 : windowedScroller.value?.readFirstVisible(0)?.index ?? 0,
   language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   isIndexComplete: () => fastDocument.isIndexComplete.value,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
@@ -323,6 +330,8 @@ async function onSearchStep(direction: 'forward' | 'backward') {
   }
   const match = search.step(direction)
   if (!match) return
+  // the Pages view follows the search bar's current match itself (FastDocViewPagedView: it draws the marks and brings it into view)
+  if (pagesView.value) { pagedStep.value++; return }
   // The block's nth mark becomes the current one (setCurrentMark), as the book view's per-line occurrence.
   await landOnRow(match.block, { occurrence: match.occurrence, direction })
 }
@@ -362,10 +371,12 @@ onMounted(async () => {
   if (saved?.fastDocViewNotesSync != null) notesSync.value = saved.fastDocViewNotesSync
   if (saved?.fastDocViewNotesPlace) notesPlace.value = saved.fastDocViewNotesPlace
   if (saved?.fastDocViewNotesFractions) notesFractions.value = { ...saved.fastDocViewNotesFractions }
-  if (saved?.fastDocViewPagesView) pagesView.value = true
+  // Pages is the default view; the tab keeps the reader's own choice (a folder search's hit opens continuous: it sets false)
+  if (saved?.fastDocViewPagesView != null) pagesView.value = saved.fastDocViewPagesView
   // another file starts at the top (else it opened scrolled, and the search's first Enter re-anchored past its first match)
   initialIndex.value = fileState?.fastDocViewBlockIndex ?? 0
   initialOffsetPx.value = fileState?.fastDocViewBlockOffset ?? 0
+  initialPagedAnchor.value = fileState?.fastDocViewPagedAnchor ?? null
   // The text opens AT this block, so it is the block in view from the start: the notes
   // pane's scroller is created at the note in sync with it, not at note 0.
   firstVisibleIndex.value = initialIndex.value
@@ -481,6 +492,12 @@ const sideMode = useLocalStorage<FastDocViewSideMode>('fastDocView.sidePanelMode
 watch(sideMode, (mode, previous) => { if (previous === 'toc' && mode !== 'toc') snapshotTocState() }, { flush: 'sync' })
 const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
 /** The text's search marks show: the bar open on the text, or the side bar's search tab. */
+/** What the Pages view marks: the query (and the words a query language matched) while the text search is shown. */
+const pagedHighlight = computed(() => search.query.value.trim() && contentSearchShown.value
+  ? { query: search.query.value, words: search.isLanguageSearch.value ? search.markWords.value : null } : null)
+/** The match the search bar is on (its block and which of that block's matches). */
+const pagedStep = ref(0)                                          // each step of the bar lands again, also on the match it is already on
+const pagedCurrentMatch = computed(() => (pagedStep.value >= 0 && pagedHighlight.value && search.matchCount.value ? search.currentMatchAsBlock() ?? null : null))
 const contentSearchShown = computed(() => (searchVisible.value && !isNotesSearch.value) || sideSearchShown.value)
 const sideSearchResults = useFastDocViewSearchResults({
   api: fastDocViewApi,
@@ -852,7 +869,47 @@ function noteHtmlForReference(element: HTMLElement): string | null {
   const html = fastDocument.blockAt(Number(row?.dataset.index ?? -1))?.notes.find((note) => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
   return html == null ? null : cleanHebrewText(html, settingsStore.cleanTextFlags)
 }
+/** The block (and its position among the block's references) a note reference in the Pages view belongs to. */
+function pagedReferenceBlock(element: HTMLElement): { block: number; ordinal: number; row: HTMLElement } | null {
+  const row = element.closest<HTMLElement>('.paged-block[data-block]')
+  if (!row) return null
+  const kind = element.dataset.noteKind ?? ''
+  const ordinal = [...row.querySelectorAll<HTMLElement>(`.note-reference[data-note-kind="${kind}"]`)].indexOf(element)
+  return { block: Number(row.dataset.block), ordinal: Math.max(0, ordinal), row }
+}
+/** The Pages view's tooltip: the note's HTML from its block (the note is not mounted when it sits on a page not shown). */
+async function pagedNoteHtml(element: HTMLElement): Promise<string | null> {
+  const found = pagedReferenceBlock(element)
+  const documentId = fastDocument.summary.value?.documentId
+  if (!found || !documentId) return null
+  const key = referenceKey(element)
+  const [block] = await fastDocViewApi.blocks(documentId, found.block, 1)
+  const html = block?.notes?.find(note => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
+  return html == null ? null : cleanHebrewText(html, settingsStore.cleanTextFlags)
+}
+/** A click on a reference in the Pages view: the page shows its footnote at its foot - scroll there and flash it. */
+function landPagedNote(element: HTMLElement) {
+  const found = pagedReferenceBlock(element)
+  if (!found || element.dataset.noteKind !== 'footnote') return
+  const page = element.closest<HTMLElement>('.paged-page')
+  const note = page?.querySelector<HTMLElement>(`.paged-note[data-note-block="${found.block}"][data-note-ordinal="${found.ordinal}"]`)
+  // scrolled to smoothly, no highlight
+  note?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+/** A click on a footnote's number at a page's foot (Pages view): scroll back to its reference in the text of that page. */
+function landPagedNoteReference(event: MouseEvent): boolean {
+  const mark = (event.target as HTMLElement | null)?.closest<HTMLElement>('.note-mark')
+  const note = mark?.closest<HTMLElement>('.paged-note')
+  const page = note?.closest<HTMLElement>('.paged-page')
+  if (!note || !page) return false
+  const row = page.querySelector<HTMLElement>(`.paged-block[data-block="${note.dataset.noteBlock}"]`)
+  const reference = row?.querySelectorAll<HTMLElement>('.note-reference[data-note-kind="footnote"]')[Number(note.dataset.noteOrdinal)]
+  if (!reference) return false
+  reference.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  return true
+}
 function onContentClick(event: MouseEvent) {
+  if (pagesView.value && landPagedNoteReference(event)) return
   onLinkClick(event)
 }
 // A reference previews its note in the book view's word-link tooltip, with its whole lifecycle
@@ -861,21 +918,24 @@ function onContentClick(event: MouseEvent) {
 // close button, a text scroll, a window resize or a click. Its toolbar (text size, close),
 // selection, copy, scrolling and resize are the panel's own. A plain click on the reference is
 // the book view's "open": the note lands in the notes pane.
+// the element the references live in: the continuous view's scroller, or the Pages view's
+const linkContainer = ref<HTMLElement | null>(null)
+watchEffect(() => { linkContainer.value = pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value }, { flush: 'post' })
 const {
   linkPreview: noteTooltip,
   closeLinkPreview: closeNoteTooltip,
   keepOpen: keepNoteTooltipOpen,
   releaseOpen: releaseNoteTooltip,
   beginSelection: beginNoteTooltipSelection,
-} = useLinkPreviewTooltip(scrollerElement, {
+} = useLinkPreviewTooltip(linkContainer, {
   selector: '.note-reference[data-note-kind]',
   linkKey: (element) => referenceKey(element as HTMLElement),
   preview: async (element) => {
-    const html = noteHtmlForReference(element as HTMLElement)
+    const html = pagesView.value ? await pagedNoteHtml(element as HTMLElement) : noteHtmlForReference(element as HTMLElement)
     // the tooltip shows its HTML once: wait for the note's pictures' sources (a picture without one is an empty box)
     return html == null ? null : { bookTitle: '', tocPath: '', html: await pictures.withLoadedPictureSources(html) }
   },
-  activate: (element) => openNoteFromReference(element as HTMLElement),
+  activate: (element) => pagesView.value ? landPagedNote(element as HTMLElement) : openNoteFromReference(element as HTMLElement),
 })
 const REFERENCE_FLASH_MS = 2000
 
@@ -1035,6 +1095,9 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @set-notes-place="setNotesPlace"
       :ignore-margins="settingsStore.fastDocViewIgnoreMargins"
       :pages-view="pagesView"
+      :page-number="pagedPage"
+      :page-count="pagedPageCount"
+      @go-to-page="pagedView?.goToPage($event)"
       @toggle-pages-view="togglePagesView"
       @toggle-ignore-margins="settingsStore.fastDocViewIgnoreMargins = !settingsStore.fastDocViewIgnoreMargins"
       @toggle-notes-sync="notesSync = !notesSync"
@@ -1128,6 +1191,16 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
             <button type="button" class="fast-doc-view-banner-action" data-fast-doc-view-retry-read @click="fastDocument.retryRead">{{ $t('fastDocView.retry') }}</button>
           </template>
         </MessageBanner>
+        <!-- the note preview of the Pages view (the continuous view draws its own inside its pane; both are teleported) -->
+        <WordLinkTooltip
+          v-if="pagesView && noteTooltip"
+          :key="`note-${noteTooltip.id}`"
+          :data="noteTooltip"
+          @pointer-enter="keepNoteTooltipOpen"
+          @pointer-leave="releaseNoteTooltip"
+          @select-start="beginNoteTooltipSelection"
+          @close="closeNoteTooltip"
+        />
         <MessageBanner
           v-if="!filePath"
           severity="info"
@@ -1155,10 +1228,14 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :file-path="filePath"
           :zoom="zoom"
           :initial-block="initialIndex ?? 0"
+          :initial-anchor="initialPagedAnchor"
+          :highlight="pagedHighlight"
+          :current-match="pagedCurrentMatch"
           :scope-id="contentRootId"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
-          @top-block="savePagedPosition"
+          @position="savePagedPosition"
+          @page-info="pagedPage = $event.page; pagedPageCount = $event.total"
         />
         <SplitPane v-else-if="fastDocument.summary.value" class="fast-doc-view-notes-split" :data-fast-doc-view-root="contentRootId" v-model="notesFraction" :bottom-visible="notesVisible && hasNotes" :second-place="effectiveNotesPlace">
           <template #top>

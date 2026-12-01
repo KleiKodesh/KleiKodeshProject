@@ -185,6 +185,10 @@ export interface FastDocViewApi {
   pageAnchors?(documentId: string): Promise<FastDocViewPageAnchor[]>
   /** The paged view: one header / footer story's HTML ('' when unknown). */
   headerFooter?(documentId: string, story: number): Promise<string>
+  /** The paged view: the saved page index of this file as it is now (empty when none; saved beside the lines index). */
+  pagedLayout?(documentId: string, key: string): Promise<Uint8Array>
+  /** The paged view: saves the finished page index (the paginator's compact bytes). */
+  savePagedLayout?(documentId: string, key: string, data: Uint8Array): Promise<void>
   /** The paged view: one byte per known note (body order), 0 footnote, 1 endnote. */
   noteKinds?(documentId: string): Promise<Uint8Array>
   /** The document's properties, read when the details dialog opens. Optional: a host without it shows only what the summary knows. */
@@ -320,6 +324,11 @@ export const fastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewPageAnchor[]>('fastDocViewPageAnchors', { documentId })) ?? [],
   headerFooter: async (documentId, story) =>
     (await serviceCall<{ html?: string }>('fastDocViewHeaderFooter', { documentId, story }))?.html ?? '',
+  pagedLayout: async (documentId, key) =>
+    (await serviceCall<{ data?: Uint8Array }>('fastDocViewPagedLayoutLoad', { documentId, key }))?.data ?? new Uint8Array(0),
+  savePagedLayout: async (documentId, key, data) => {
+    await serviceCall('fastDocViewPagedLayoutSave', { documentId, key, data })
+  },
   noteKinds: async (documentId) =>
     (await serviceCall<Uint8Array>('fastDocViewNoteKinds', { documentId })) ?? new Uint8Array(0),
 }
