@@ -5,9 +5,11 @@ import type { FastDocViewPlacedNote } from './useFastDocViewDocument'
 import { logged } from '@/utils/errorLog'
 
 /** Notes kept near the notes pane's window (each a note's HTML). Several windows; never all notes. */
-export const FAST_DOC_VIEW_NOTE_CACHE_CAPACITY = 300
+export const FAST_DOC_VIEW_NOTE_CACHE_CAPACITY = 800
 /** Largest single notes request (the service clamps to 100); a longer missing span goes in pieces. */
 export const FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST = 100
+/** Notes fetched beyond each ask, in the reader's direction (inside the cache capacity). */
+const NOTES_READ_AHEAD = 60
 /** While a first open builds its index, the note -> block list is refreshed at most this often (ms). */
 const NOTE_BLOCKS_REFRESH_MS = 500
 
@@ -196,14 +198,29 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     })
   }
 
+  let lastEnsureStart = 0
+
   /** The notes scroller's row source: resolves once notes [start, end) are cached. */
   async function ensureNotes(start: number, end: number): Promise<void> {
     await whenNoteKnown(start)
     const clampedEnd = Math.min(end, noteCount.value)
     const focus = [start, clampedEnd] as const
     const documentId = options.summary.value?.documentId
+    const isGoingBack = start < lastEnsureStart
+    lastEnsureStart = start
     try {
       for (const [spanStart, spanEnd] of cache.missingSpans(start, clampedEnd)) await fetchSpan(spanStart, spanEnd, focus)
+      // Read ahead in the reader's direction, without waiting: the next extension finds the notes cached.
+      const aheadStart = isGoingBack ? Math.max(0, start - NOTES_READ_AHEAD) : clampedEnd
+      const aheadEnd = isGoingBack ? start : Math.min(noteCount.value, clampedEnd + NOTES_READ_AHEAD)
+      if (aheadEnd > aheadStart) {
+        void (async () => {
+          for (const [spanStart, spanEnd] of cache.missingSpans(aheadStart, aheadEnd)) {
+            if (options.summary.value?.documentId !== documentId) return
+            await fetchSpan(spanStart, spanEnd, focus)
+          }
+        })().catch(logged('useFastDocViewNotes: read-ahead'))
+      }
     } catch (caught) {
       // A changed file reopens; the new summary resets these rows.
       if (!isFastDocViewSourceChangedError(caught)) throw caught

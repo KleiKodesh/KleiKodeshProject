@@ -10,7 +10,9 @@ import {
 } from '@/webview-host/biographiesApi'
 
 /** Cards held; a few screens' worth is plenty. */
-const CAP = 600
+const CAP = 1000
+/** Cards fetched beyond each ask, in the reader's direction (inside CAP). */
+const READ_AHEAD = 40
 const SEARCH_DEBOUNCE_MS = 150
 
 export function useBiographyCards(query: Ref<string>, eraId: Ref<number | null>) {
@@ -55,8 +57,7 @@ export function useBiographyCards(query: Ref<string>, eraId: Ref<number | null>)
   void runSearch()
 
   /** Fetches the cards of rows [start, end) not held yet; resolves when they can be drawn. */
-  async function ensureRows(start: number, end: number): Promise<void> {
-    const missing = ids.value.slice(start, end).filter((id) => !cards.has(id))
+  async function fetchCards(missing: number[]): Promise<void> {
     for (let i = 0; i < missing.length; i += MAX_CARDS_PER_CALL) {
       try {
         for (const card of await getBiographyCards(missing.slice(i, i + MAX_CARDS_PER_CALL))) remember(card)
@@ -65,6 +66,18 @@ export function useBiographyCards(query: Ref<string>, eraId: Ref<number | null>)
       }
     }
     if (missing.length) cardsVersion.value++
+  }
+
+  let lastEnsureStart = 0
+  async function ensureRows(start: number, end: number): Promise<void> {
+    const isGoingBack = start < lastEnsureStart
+    lastEnsureStart = start
+    const serial = searchSerial
+    // Read ahead in the reader's direction, without waiting: the next extension finds the cards held.
+    const ahead = (isGoingBack ? ids.value.slice(Math.max(0, start - READ_AHEAD), start) : ids.value.slice(end, end + READ_AHEAD))
+      .filter((id) => !cards.has(id))
+    await fetchCards(ids.value.slice(start, end).filter((id) => !cards.has(id)))
+    if (serial === searchSerial && ahead.length) void fetchCards(ahead).catch((err) => console.error('[biographies] read-ahead failed:', err))
   }
 
   /** The card of row `index`, when held. Reactive. */

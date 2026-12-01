@@ -75,17 +75,17 @@ const style = computed(() => {
   width: max-content;
   max-width: min(220px, 40vw);
   box-sizing: border-box;
-  /* DMScrollBar's info label: a dark rounded bubble with light text that fades and
-     grows in beside the bar, inverted against the page in every theme. */
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--text-primary) 78%, transparent);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
-  color: var(--bg-primary);
-  animation: scrollbar-toc-tooltip-in 160ms ease-out;
+  /* Quiet by design: a small, flat, muted label on the page's own surface (hairline border,
+     no shadow, no pop) that fades in and stays out of the way of the text beside it. */
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  color: var(--text-secondary, var(--text-primary));
+  animation: scrollbar-toc-tooltip-in 140ms ease-out;
   font-family: var(--ui-font, inherit);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 10.5px;
+  line-height: 1.3;
   /* The title and path are Hebrew text — RTL, and wrapped rather than ellipsised
      so a long path stays readable (the same call the breadcrumb makes). */
   direction: rtl;
@@ -93,14 +93,6 @@ const style = computed(() => {
   white-space: normal;
   overflow-wrap: anywhere;
   text-wrap: pretty;
-}
-/* Dark theme: not inverted (a white bubble glares on a dark page) — a raised dark
-   surface with light text and a hairline border, as browsers and VS Code do. */
-:global(:root.dark) .scrollbar-toc-tooltip {
-  background: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
-  border: 1px solid var(--border-color);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-  color: var(--text-primary);
 }
 /* Following the thumb through a scroll: the thumb's own ease-out glide
    (WindowedScrollerBar), so the two move as one. Hover follows the pointer, unanimated. */
@@ -110,17 +102,17 @@ const style = computed(() => {
 /* The book leads: it is the coarser answer, and the one that survives when no TOC
    entry covers the current line. */
 .book-title {
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 .toc-path {
-  opacity: 0.75;
+  opacity: 0.8;
   /* Main path and each alt TOC path on its own line. */
   white-space: pre-line;
 }
 @keyframes scrollbar-toc-tooltip-in {
   from {
     opacity: 0;
-    transform: scale(0.92);
   }
 }
 /* Only when both are present — a lone title must not carry a hanging gap. */

@@ -13,9 +13,11 @@ import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
-export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 400
+export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
 /** Largest single blocks request; a longer missing span is asked for in pieces. */
 export const FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST = 100
+/** Blocks fetched beyond each ask, in the reader's direction (well inside the cache capacity). */
+export const FAST_DOC_VIEW_READ_AHEAD_BLOCKS = 100
 /** Index-building step on a first open: the most blocks one fastDocViewScan call may index.
  * The service also stops each call after a few ms, so a block fetch never waits long behind it. */
 export const FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN = 5000
@@ -341,6 +343,25 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     })
   }
 
+  let lastEnsureStart = 0
+
+  /**
+   * Fetches the blocks beyond the asked range, in the reader's direction, without waiting: the next
+   * extension of the window finds them cached, so a fast scroll never waits on a round trip.
+   * Best effort - a failure is logged and the scroller's own ask retries.
+   */
+  function readAhead(start: number, end: number, isGoingBack: boolean, focus: readonly [number, number], generation: number) {
+    const aheadStart = isGoingBack ? Math.max(0, start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS) : end
+    const aheadEnd = isGoingBack ? start : Math.min(blockCount.value, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS)
+    if (aheadEnd <= aheadStart) return
+    void (async () => {
+      for (const [spanStart, spanEnd] of cache.missingSpans(aheadStart, aheadEnd)) {
+        if (generation !== openGeneration) return
+        await fetchSpan(spanStart, spanEnd, focus)
+      }
+    })().catch(logged('useFastDocViewDocument: read-ahead'))
+  }
+
   /**
    * The scroller's row source: resolves once [start, end) is cached, rejects when it
    * cannot be had. A "source changed" error reopens the document and tries once more.
@@ -357,9 +378,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     }
     const generation = openGeneration
+    const isGoingBack = start < lastEnsureStart
+    lastEnsureStart = start
     try {
       try {
         await fetchMissing()
+        readAhead(start, clampedEnd, isGoingBack, focus, generation)
       } catch (caught) {
         if (!isFastDocViewSourceChangedError(caught)) throw caught
         try {

@@ -26,6 +26,8 @@ const KEEP_MARGIN_LINES = 1000
 const MIN_FETCH_LINES = 200
 // Opening window the restored position prefetches, before the scroller asks.
 const PREFETCH_LINES = 200
+// Lines read ahead of each ensureLines, in the reader's direction (within KEEP_MARGIN_LINES, so eviction keeps them).
+const PREFETCH_AHEAD_LINES = 600
 // Pages readLines has in flight at once.
 const CONCURRENT_READS = 3
 
@@ -225,10 +227,17 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
    */
   async function ensureLines(start: number, end: number): Promise<void> {
     if (end <= start) return
+    const isGoingBack = start < focusStart
     focusStart = start
     focusEnd = end
     evictFarText()
     await ensureRange(start, end)
+    // Read AHEAD, in the direction the reader is going: the text for the next extensions is
+    // already here when the scroller asks, so a fast scroll never waits on a round trip.
+    const total = lines.value.length
+    const aheadStart = isGoingBack ? Math.max(0, start - PREFETCH_AHEAD_LINES) : end
+    const aheadEnd = isGoingBack ? start : Math.min(total, end + PREFETCH_AHEAD_LINES)
+    if (aheadEnd > aheadStart) void ensureRange(aheadStart, aheadEnd).catch(logged('useBookViewLinesTable: read-ahead'))
   }
 
   async function ensureRange(start: number, end: number): Promise<void> {
