@@ -451,7 +451,9 @@ function onInputKeydown(e: KeyboardEvent) {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  width: 300px;
+  /* Fixed: the tree is windowed (only visible rows exist), so a content-sized width would jump
+     while scrolling. The layout's on-screen clamp uses the same 260. */
+  width: 260px;
   max-width: calc(100% - 16px);
   height: calc(var(--options-panel-height, 60vh) - 8px);
   min-height: 0;

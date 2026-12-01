@@ -55,8 +55,16 @@ const { bottom: cardBarSlotBottom, update: updateCardBarSlot } = useElementBound
 useHostBoundingUpdates(cardBarSlotRef, updateCardBarSlot)
 const CARD_BAR_SLOT_PADDING = 4
 const FILTER_BOTTOM_GAP = 8
+// The dropdown never reaches below the card's bottom edge (nor the results area's).
+const cardRef = ref<InstanceType<typeof PageCard> | null>(null)
+// The visible card (inside PageCard's padded outer wrapper), not the wrapper.
+const cardEl = computed<HTMLElement | null>(() =>
+  ((cardRef.value?.$el as HTMLElement | undefined)?.querySelector('.page-card') as HTMLElement | null) ?? null)
+const { bottom: cardBottom, update: updateCard } = useElementBounding(cardEl)
+useHostBoundingUpdates(cardEl, updateCard)
+const filterLimitBottom = computed(() => Math.min(resultsAreaBottom.value, cardBottom.value))
 const cardFilterHeight = computed(() =>
-  Math.max(0, resultsAreaBottom.value - (cardBarSlotBottom.value - CARD_BAR_SLOT_PADDING) - FILTER_BOTTOM_GAP))
+  Math.max(0, filterLimitBottom.value - (cardBarSlotBottom.value - CARD_BAR_SLOT_PADDING) - FILTER_BOTTOM_GAP))
 
 // With a card filter button, the dropdown hangs from it instead: its left edge at the
 // button's, its top at the button's bottom (offsets in the results area, its containing block).
@@ -68,6 +76,7 @@ useHostBoundingUpdates(anchorRef, anchor.update)
 watch(() => [props.isFilterOpen, props.showOptionsCard, cardFilterAnchor.value], () => {
   anchor.update()
   updateResultsArea()
+  updateCard()
 }, { flush: 'post' })
 const cardFilterStyle = computed(() => {
   if (!props.isFilterOpen || !props.showOptionsCard) return undefined
@@ -75,8 +84,8 @@ const cardFilterStyle = computed(() => {
   return {
     '--card-filter-top': `${anchor.bottom.value - resultsAreaTop.value + 2}px`,
     // Kept on screen: never past the results area's right edge (8px gap), never left of it.
-    '--card-filter-left': `${Math.max(8, Math.min(anchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(300, resultsAreaWidth.value - 16)))}px`,
-    '--card-filter-height': `${Math.max(0, resultsAreaBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
+    '--card-filter-left': `${Math.max(8, Math.min(anchor.left.value - resultsAreaLeft.value, resultsAreaWidth.value - 8 - Math.min(260, resultsAreaWidth.value - 16)))}px`,
+    '--card-filter-height': `${Math.max(0, filterLimitBottom.value - anchor.bottom.value - 2 - FILTER_BOTTOM_GAP)}px`,
   }
 })
 </script>
@@ -104,7 +113,7 @@ const cardFilterStyle = computed(() => {
 
     <div ref="resultsAreaRef" class="results-area">
       <!-- v-show, not v-if: the Teleport target must stay in the DOM while the bar moves out. -->
-      <PageCard v-show="showOptionsCard">
+      <PageCard ref="cardRef" v-show="showOptionsCard">
         <!-- The bar and, beside it, the card's own controls (the library page's filter dropdown). -->
         <div class="card-bar-row">
           <!-- Height bound only while the dropdown is open, like the dock's. -->
