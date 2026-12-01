@@ -14,7 +14,7 @@ function readBinary(path) {
 async function main() {
   for (const path of scriptArgs.slice(1)) {
     const t0 = Date.now();
-    const task = pdfjs.getDocument({ data: readBinary(path), useSystemFonts: false, disableFontFace: true, isEvalSupported: false }); const doc = await task.promise;
+    const task = pdfjs.getDocument({ data: readBinary(path), useSystemFonts: false, disableFontFace: true, isEvalSupported: false, verbosity: 5 }); const doc = await task.promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const tc = await (await doc.getPage(i)).getTextContent();

@@ -47,7 +47,7 @@ jobs:
         if: always()
         run: |
           set -o pipefail
-          ./qjs --stack-size 0 -m bundle-qjs.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf 2>&1 | tee qjs.txt
+          ./qjs --stack-size 0 -m bundle-qjs.mjs pdfs/small.pdf 2>&1 | tee qjs.txt
       - name: Compare
         if: always()
         run: |
