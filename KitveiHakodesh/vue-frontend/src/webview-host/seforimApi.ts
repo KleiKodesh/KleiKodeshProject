@@ -650,6 +650,18 @@ export async function removeAdditionalLibrary(slot: number): Promise<AdditionalL
   return (await seforimOp<{ rows: AdditionalLibrary[] }>('removeAdditionalLibrary', { slot })).rows
 }
 
+export interface LibraryUserDataCounts { highlights: number; notes: number; bookmarks: number; editions: number }
+
+/** What the user has (highlights, notes, bookmarks, editions) on the books of an extra library. */
+export async function countAdditionalLibraryUserData(slot: number): Promise<LibraryUserDataCounts> {
+  return seforimOp<LibraryUserDataCounts>('countAdditionalLibraryUserData', { slot })
+}
+
+/** Deletes the user's highlights, notes, bookmarks and editions on the books of an extra library. */
+export async function deleteAdditionalLibraryUserData(slot: number): Promise<void> {
+  await seforimOp<boolean>('deleteAdditionalLibraryUserData', { slot })
+}
+
 /** A category's ancestors and itself, root first. */
 export async function getCategoryChain(categoryId: number): Promise<CategoryChainStep[]> {
   return (await seforimOp<{ rows: CategoryChainStep[] }>('getCategoryChain', { categoryId })).rows

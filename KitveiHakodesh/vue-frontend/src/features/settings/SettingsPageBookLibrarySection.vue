@@ -5,11 +5,14 @@ import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular 
 import SettingRow from './SettingRow.vue'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import {
   listAdditionalLibraries,
   addAdditionalLibrary,
   removeAdditionalLibrary,
+  countAdditionalLibraryUserData,
+  deleteAdditionalLibraryUserData,
   checkAdditionalLibraryUpdate,
   setAdditionalLibraryAutoUpdate,
   renameAdditionalLibrary,
@@ -327,7 +330,32 @@ async function setAutoUpdate(slot: number, box: HTMLInputElement) {
   }
 }
 
-const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLibrary(slot))
+// Removing a library: when the user has highlights, notes, bookmarks or added editions on its books, ask whether
+// they go too (Enter keeps them - the safe answer).
+const pendingRemoval = ref<{ slot: number; count: number } | null>(null)
+
+async function removeLibrary(slot: number) {
+  try {
+    const c = await countAdditionalLibraryUserData(slot)
+    const count = c.highlights + c.notes + c.bookmarks + c.editions
+    if (count > 0) pendingRemoval.value = { slot, count }
+    else await changeLibraries(() => removeAdditionalLibrary(slot))
+  } catch (error) {
+    console.error('[settings] removing a library failed:', error)
+    librariesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+async function finishRemoval(deleteData: boolean) {
+  const pending = pendingRemoval.value
+  pendingRemoval.value = null
+  if (!pending) return
+  await changeLibraries(async () => {
+    const left = await removeAdditionalLibrary(pending.slot)
+    if (deleteData) await deleteAdditionalLibraryUserData(pending.slot)
+    return left
+  })
+}
 </script>
 
 <template>
@@ -449,6 +477,18 @@ const removeLibrary = (slot: number) => changeLibraries(() => removeAdditionalLi
         <p v-if="isLibrariesChanged" class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
       </div>
     </SettingRow>
+
+    <ConfirmDialog
+      v-if="pendingRemoval"
+      :title="$t('settings.libraries.removeDataTitle')"
+      :desc="$t('settings.libraries.removeDataDesc', { count: pendingRemoval.count })"
+      :confirm-label="$t('settings.libraries.removeDelete')"
+      :extra-label="$t('settings.libraries.removeKeep')"
+      enter-action="extra"
+      @confirm="finishRemoval(true)"
+      @extra="finishRemoval(false)"
+      @cancel="pendingRemoval = null"
+    />
   </div>
 </template>
 

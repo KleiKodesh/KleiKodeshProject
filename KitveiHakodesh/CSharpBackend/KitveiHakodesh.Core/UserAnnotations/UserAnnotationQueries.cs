@@ -392,6 +392,36 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return command.ExecuteNonQuery() > 0;
         }
 
+        /// <summary>Highlights, notes, bookmarks, editions on books whose id is in [lo, hi].</summary>
+        public (long Highlights, long Notes, long Bookmarks, long Editions) CountInBookRange(long lo, long hi)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.CountInBookRange;
+            command.Parameters.AddWithValue("@lo", lo);
+            command.Parameters.AddWithValue("@hi", hi);
+            using var r = command.ExecuteReader();
+            r.Read();
+            return (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3));
+        }
+
+        /// <summary>Deletes all four kinds on books whose id is in [lo, hi], in one transaction.</summary>
+        public void DeleteInBookRange(long lo, long hi)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var transaction = connection.BeginTransaction();
+            foreach (string sql in S.DeleteInBookRange)
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = sql;
+                command.Parameters.AddWithValue("@lo", lo);
+                command.Parameters.AddWithValue("@hi", hi);
+                command.ExecuteNonQuery();
+            }
+            transaction.Commit();
+        }
+
         private static UserEditions.UserEdition ReadEdition(SqliteDataReader r) => new()
         {
             Id = r.GetInt64(0),

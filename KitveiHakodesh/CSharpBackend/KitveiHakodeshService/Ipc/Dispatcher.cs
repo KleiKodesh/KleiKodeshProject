@@ -1261,6 +1261,23 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(seforim.Queries.RenameAdditionalLibrary(a.Slot, a.Label)));
                 }
 
+                // What the user has on a library's books (asked before removing it).
+                case "countAdditionalLibraryUserData":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    var counts = userSettings.AnnotationsOrNull?.CountOfLibrarySlot(a.Slot)
+                                 ?? new global::KitveiHakodesh.Core.UserAnnotations.UserDataCounts();
+                    return RpcResponse.Ok(MsgPack.Ser(counts));
+                }
+
+                // Deletes the user's highlights, notes, bookmarks and editions on a (removed) library's books.
+                case "deleteAdditionalLibraryUserData":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);
+                    userSettings.AnnotationsOrNull?.DeleteOfLibrarySlot(a.Slot);
+                    return RpcResponse.Ok(MsgPack.Ser(true));
+                }
+
                 case "removeAdditionalLibrary":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SeforimDb.AdditionalLibrarySlotArgs>(req.Args);

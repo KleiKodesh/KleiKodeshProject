@@ -126,7 +126,7 @@
     "indexFolderDefault": "Beside the app (default)",
     "indexFolderUnreachable": "The index folder \"{folder}\" cannot be reached (a disconnected drive or network folder?). Search is unavailable until you reconnect it or choose another folder.",
     "indexMoveFailed": "The old index could not be moved and is still in \"{folder}\" ({reason}). Delete that folder yourself to free the space; a new index is being built in the chosen folder.",
-    "indexFolderNotUsable": "That folder cannot be reached. Choose another folder.",
+    "indexFolderNotUsable": "That folder cannot be used (not reachable or not writable). Choose another folder.",
     "dbPath": "Set database path",
     "dbPathHint": "Changing the path restarts the data service and rebuilds the search index if needed.",
     "freeOwnLibraryTitle": "Free disk space?",
@@ -137,6 +137,10 @@
     "excludedHint": "Folders excluded from file search results. Changes take effect immediately; no index rebuild needed."
   },
   "libraries": {
+    "removeDataTitle": "Remove this library?",
+    "removeDataDesc": "You have {count} of your own on its books: highlights, notes, bookmarks and added editions. Delete them too?",
+    "removeKeep": "Remove, keep my notes",
+    "removeDelete": "Remove and delete my notes",
     "title": "Library extensions",
     "desc": "Each library is a database file. Its folders join the main library's folders of the same name.",
     "empty": "No extra libraries added.",
