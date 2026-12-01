@@ -48,6 +48,8 @@ const props = defineProps<{
   readAloudWord?: ReadAloudWordMark | null
   /** The page's stylesheet scope (data-fast-doc-view-root): the document's CSS applies inside it only. */
   scopeId: string
+  /** A call that failed because the document was closed or changed on disk: the page reopens it (a new document id remounts this view). */
+  reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
 }>()
 
 const emit = defineEmits<{
@@ -156,6 +158,11 @@ async function withPictures(html: string): Promise<string> {
 let indexChanged: (() => void) | null = null
 const indexChange = () => new Promise<void>(resolve => { indexChanged = resolve })
 
+/** A failed service call: a closed or changed document is reopened by the page; the error still reaches the caller. */
+function reopenOnFailure<T>(documentId: string, call: () => Promise<T>): Promise<T> {
+  return call().catch((caught: unknown) => { void props.reopenIfSourceChanged?.(caught, documentId); throw caught })
+}
+
 function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
   const documentId = props.summary.documentId
   const source = {
@@ -175,7 +182,7 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
     },
     async renderBlocks(first: number, count: number) {
       const blocks = []
-      for (let at = first; at < first + count; at += MAX_PER_CALL) blocks.push(...await props.api.blocks(documentId, at, Math.min(MAX_PER_CALL, first + count - at)))
+      for (let at = first; at < first + count; at += MAX_PER_CALL) blocks.push(...await reopenOnFailure(documentId, () => props.api.blocks(documentId, at, Math.min(MAX_PER_CALL, first + count - at))))
       return Promise.all(blocks.map(async block => ({
         index: block.index,
         html: await withPictures(block.html),
@@ -188,11 +195,11 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
     findBookmark: (name: string) => props.api.bookmark(documentId, name),
     /** Index data that grows with the index: weights, sections, saved page breaks. */
     async refresh() {
-      const [weights, sections, anchors] = await Promise.all([
+      const [weights, sections, anchors] = await reopenOnFailure(documentId, () => Promise.all([
         props.api.weights(documentId),
         props.api.pageSections ? props.api.pageSections(documentId) : Promise.resolve([]),
         props.api.pageAnchors ? props.api.pageAnchors(documentId) : Promise.resolve([]),
-      ])
+      ]))
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
       source.anchors = anchors
@@ -208,7 +215,7 @@ function createEndnotes(documentId: string) {
     /** Reads which notes are endnotes (again once the index is complete: it lists every note then). */
     async load() {
       if (!props.api.noteKinds) return
-      const kinds = await props.api.noteKinds(documentId)
+      const kinds = await reopenOnFailure(documentId, () => props.api.noteKinds!(documentId))
       positions = [...kinds].map((kind, index) => kind === 1 ? index : -1).filter(index => index >= 0)
     },
     count: () => positions.length,
@@ -317,6 +324,7 @@ onMounted(async () => {
     reportPage()
   } catch (caught) {
     logged('FastDocViewPagedView: open')(caught)
+    void props.reopenIfSourceChanged?.(caught, props.summary.documentId)
   }
 })
 

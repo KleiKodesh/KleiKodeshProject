@@ -1423,6 +1423,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :current-match="pagedCurrentMatch"
           :read-aloud-word="readAloudWord"
           :scope-id="contentRootId"
+          :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
           @select-all="isPagedSelectAll = $event"
