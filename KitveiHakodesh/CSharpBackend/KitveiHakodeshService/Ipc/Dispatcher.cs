@@ -680,6 +680,7 @@ public sealed class Dispatcher(
 
                 case "clearSeforimDbPath":
                 {
+                    seforim.Queries.RemoveAllAdditionalLibraries();   // the app reset forgets the extra libraries too
                     SeforimDbLocator.ClearRegistryPath();
                     string? p = SeforimDbLocator.Resolve();
                     RestartSoon();
