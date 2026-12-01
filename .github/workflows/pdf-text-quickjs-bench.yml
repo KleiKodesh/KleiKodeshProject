@@ -38,6 +38,11 @@ jobs:
           ls -l bundle-qjs.mjs
       - name: Node (reference)
         run: node extract-node.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee node.txt
+      - name: Node with the QuickJS polyfills (isolation)
+        if: always()
+        run: |
+          node --import ./node-streams.mjs extract-node.mjs pdfs/small.pdf | sed 's/^RESULT/ISO-streams/'
+          node --import ./node-textdecoder.mjs extract-node.mjs pdfs/small.pdf | sed 's/^RESULT/ISO-textdecoder/'
       - name: QuickJS
         if: always()
         run: |
@@ -47,4 +52,4 @@ jobs:
         if: always()
         run: |
           node compare.mjs pdfs/small.pdf pdfs/medium.pdf pdfs/large.pdf | tee cmp.txt
-          echo; echo RESULTS; cat node.txt qjs.txt cmp.txt 2>/dev/null | grep -E '^(RESULT|ERROR|  )'
+          echo; echo RESULTS; cat node.txt qjs.txt cmp.txt 2>/dev/null | grep -E '^(RESULT|ERROR|ISO|  )'

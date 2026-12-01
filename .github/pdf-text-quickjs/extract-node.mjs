@@ -7,6 +7,7 @@ for (const path of process.argv.slice(2)) {
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const tc = await (await doc.getPage(i)).getTextContent();
+    if (i === 1) console.log(`DIAG items=${tc.items.length}`);
     pages.push(tc.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(""));
   }
   const ms = performance.now() - t0;
