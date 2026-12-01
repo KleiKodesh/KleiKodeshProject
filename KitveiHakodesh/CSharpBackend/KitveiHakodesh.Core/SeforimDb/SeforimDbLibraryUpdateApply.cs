@@ -31,6 +31,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// <summary>Why the patch (delta) could not be used and the full download was taken instead; empty
         /// when there was no patch for the installed version or it worked.</summary>
         public string PatchFallbackReason { get; set; } = "";
+        /// <summary>When the update gave the library's lines new ids: how many of the user's highlights, notes and
+        /// bookmarks followed their lines (empty when nothing needed moving).</summary>
+        public string Notice { get; set; } = "";
     }
 
     /// <summary>
@@ -88,11 +91,12 @@ namespace KitveiHakodesh.Core.SeforimDb
             return true;
         }
 
-        private static void Report(int slot, string phase, long done, long total, int version = 0, string patchFallbackReason = "") =>
+        private static void Report(int slot, string phase, long done, long total, int version = 0, string patchFallbackReason = "", string notice = "") =>
             Statuses[slot] = new AdditionalLibraryUpdateStatus
             {
                 Slot = slot, Phase = phase, Done = done, Total = total, Version = version,
                 PatchFallbackReason = patchFallbackReason.Length > 0 ? patchFallbackReason : StatusOf(slot).PatchFallbackReason,
+                Notice = notice.Length > 0 ? notice : StatusOf(slot).Notice,
             };
 
         private static async Task RunAsync(SeforimDbAdditionalLibrary library, CancellationToken ct)
@@ -270,9 +274,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             if (!SeforimDbAdditionalLibraries.GetAll().Any(l => l.Slot == library.Slot &&
                     string.Equals(l.Path, target, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The library was removed while it was being updated; the file was left as it was.");
+            // The user's rows on this library's lines follow the lines to their ids in the new file (a new version may
+            // number every line again): changed in one transaction that is kept only once the new file is in place.
+            using var migration = SeforimDbLibraryAnnotationMigration.Begin(library.Slot, target, staged);
             SwapIntoPlace(staged, target);
+            migration?.Commit();
             SeforimDbQueries.RaiseAdditionalLibraryInstalled(library.Slot);
-            Report(library.Slot, "done", 0, 0, manifest.DbVersion);
+            Report(library.Slot, "done", 0, 0, manifest.DbVersion, notice: migration?.Notice ?? "");
         }
 
         private static async Task InstallFullAsync(SeforimDbAdditionalLibrary library, LibraryUpdateManifest manifest, string target, string staged, CancellationToken ct)

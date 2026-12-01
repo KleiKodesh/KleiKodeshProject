@@ -11,6 +11,8 @@
 using System.Diagnostics;
 using System.Text;
 using KitveiHakodesh.Core.SeforimDb;
+using KitveiHakodesh.Core.Settings;
+using KitveiHakodesh.Core.UserAnnotations;
 using Microsoft.Data.Sqlite;
 
 static class LibraryUpdateCheck
@@ -28,6 +30,7 @@ static class LibraryUpdateCheck
         Console.WriteLine($"CHECK registered slot {slot}: {library}");
 
         Ids("old", oldCopy);
+        var seeded = Seed(main, slot, oldCopy);
 
         var check = await queries.CheckAdditionalLibraryUpdateAsync(slot);
         Console.WriteLine($"CHECK hasSource={check.HasUpdateSource} installed={check.InstalledVersion} latest={check.LatestVersion} available={check.UpdateAvailable} " +
@@ -70,6 +73,7 @@ static class LibraryUpdateCheck
         Ids("new", library);
         Diff(oldCopy, library);
         Open(queries, slot, library);
+        CheckSeeded(seeded, slot, library, status.Notice);
 
         var again = await queries.CheckAdditionalLibraryUpdateAsync(slot);
         Console.WriteLine($"CHECK after update: installed={again.InstalledVersion} latest={again.LatestVersion} available={again.UpdateAvailable}");
@@ -77,6 +81,87 @@ static class LibraryUpdateCheck
 
         Console.WriteLine(failures == 0 ? "RESULT ALL CHECKS PASSED" : $"RESULT {failures} CHECK(S) FAILED");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>What was written before the update: the library lines (global ids as the app stores them) with their place in the book, and a main-library line that must not move.</summary>
+    sealed record Seeded(string UserDb, long GlobalBook, int LocalBook, List<(long OldLocalId, int LineIndex)> Lines, long MainBook, long MainLine);
+
+    /// <summary>The user's highlights, notes and bookmarks on a few lines of a big library book (and one on a main book),
+    /// written the way the app writes them, BEFORE the update renumbers the lines.</summary>
+    static Seeded Seed(string main, int slot, string oldCopy)
+    {
+        SeforimDbPathResolver.SavePath(Path.GetFullPath(main));
+        string userDb = UserAnnotationStore.DeriveDatabasePath(Path.GetFullPath(main));
+        var store = new UserAnnotationStore(userDb);
+        int book; var lines = new List<(long, int)>();
+        using (var c = new SqliteConnection("Data Source=" + oldCopy + ";Mode=ReadOnly"))
+        {
+            c.Open();
+            book = (int)Scalar(c, "select bookId from line group by bookId order by count(*) desc limit 1");
+            foreach (int index in new[] { 3, 1000, 50_000, 120_000, 200_000, 242_000 })
+            {
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "select id from line where bookId = $b and lineIndex = $i";
+                cmd.Parameters.AddWithValue("$b", book); cmd.Parameters.AddWithValue("$i", index);
+                if (cmd.ExecuteScalar() is long id) lines.Add((id, index));
+            }
+        }
+        long globalBook = (long)slot * 50_000_000 + book;
+        long mainBook = 0, mainLine = 0;
+        using (var m = new SqliteConnection("Data Source=" + main + ";Mode=ReadOnly"))
+        {
+            m.Open();
+            mainBook = Scalar(m, "select bookId from line group by bookId order by count(*) desc limit 1");
+            mainLine = Scalar(m, $"select id from line where bookId = {mainBook} order by lineIndex limit 1 offset 10");
+        }
+        foreach (var (oldId, index) in lines)
+        {
+            long global = ((long)slot << 40) + oldId;
+            store.AddNote(globalBook, global, 0, 3, "q" + index);
+            store.ApplyHighlightEdits(new() { new UserHighlightEdit { Kind = "insert", BookId = globalBook, LineId = global, StartOffset = 0, EndOffset = 2, ColorArgb = 1 } });
+            store.ApplyBookmarkEdits(globalBook.ToString(), new(), new() { new UserBookmark { BookmarkId = index + 1, LineId = global, LineIndex = index, Label = "b" + index } });
+        }
+        store.AddNote(mainBook, mainLine, 0, 3, "main");
+        Console.WriteLine($"SEED book {globalBook}: {lines.Count} lines with a note, a highlight and a bookmark each (old local ids {string.Join(",", lines.Select(l => l.Item1))}); main book {mainBook} line {mainLine} with a note");
+        return new Seeded(userDb, globalBook, book, lines, mainBook, mainLine);
+    }
+
+    /// <summary>After the update every row must sit on the line at the same place in the book, whatever its new id; the main row must not have moved.</summary>
+    static void CheckSeeded(Seeded seeded, int slot, string newFile, string notice)
+    {
+        var store = new UserAnnotationStore(seeded.UserDb);
+        var expected = new Dictionary<int, long>();
+        using (var c = new SqliteConnection("Data Source=" + newFile + ";Mode=ReadOnly"))
+        {
+            c.Open();
+            foreach (var (_, index) in seeded.Lines)
+            {
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "select id from line where bookId = $b and lineIndex = $i";
+                cmd.Parameters.AddWithValue("$b", seeded.LocalBook); cmd.Parameters.AddWithValue("$i", index);
+                expected[index] = ((long)slot << 40) + (long)cmd.ExecuteScalar();
+            }
+        }
+        var notes = store.GetBookNotes(seeded.GlobalBook).Notes;
+        var highlights = store.GetHighlights(new List<long> { seeded.GlobalBook }).Highlights;
+        var bookmarks = store.GetBookmarks(seeded.GlobalBook.ToString()).Bookmarks;
+        int right = 0, wrong = 0;
+        foreach (var (oldId, index) in seeded.Lines)
+        {
+            long want = expected[index];
+            bool n = notes.Any(x => x.Quote == "q" + index && x.LineId == want);
+            bool h = highlights.Count(x => x.LineId == want) == 1;
+            bool b = bookmarks.Any(x => x.BookmarkId == index + 1 && x.LineId == want && x.LineIndex == index);
+            Console.WriteLine($"SEED line index {index}: old local id {oldId:N0} -> new local id {want - ((long)slot << 40):N0} | note {(n ? "followed" : "WRONG")}, highlight {(h ? "followed" : "WRONG")}, bookmark {(b ? "followed" : "WRONG")}");
+            if (n && h && b) right++; else wrong++;
+        }
+        var mainRow = store.GetBookNotes(seeded.MainBook).Notes.FirstOrDefault(x => x.Quote == "main");
+        Console.WriteLine($"SEED main-library note stayed on line {seeded.MainLine}: {mainRow?.LineId == seeded.MainLine}");
+        Console.WriteLine($"SEED notice: '{notice}'");
+        Console.WriteLine($"SEED followed {right} of {seeded.Lines.Count} lines");
+        if (wrong > 0 || right == 0) Fail("rows did not follow their lines to the new ids");
+        if (mainRow?.LineId != seeded.MainLine) Fail("a main-library row was changed");
+        if (notice.Length == 0) Fail("no notice about the moved rows");
     }
 
     static long Scalar(SqliteConnection c, string sql)

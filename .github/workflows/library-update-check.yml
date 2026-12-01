@@ -64,4 +64,4 @@ jobs:
           cp /c/library/community.db /c/library/old-copy.db
           dotnet build -c Release .github/parity/LibraryUpdateCheck -o rig -v q             -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
           rig/LibraryUpdateCheck.exe 'C:/dlwork/seforim.db' 'C:/library/community.db' 'C:/library/old-copy.db' | tee check.txt
-          echo; echo "RESULTS"; grep -E '^(CHECK|UPDATE|IDS|DIFF|OPEN|RESULT)' check.txt
+          echo; echo "RESULTS"; grep -E '^(CHECK|UPDATE|IDS|DIFF|OPEN|SEED|RESULT)' check.txt
