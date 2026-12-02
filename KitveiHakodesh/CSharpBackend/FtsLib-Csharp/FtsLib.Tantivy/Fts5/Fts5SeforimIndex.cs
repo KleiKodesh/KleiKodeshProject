@@ -34,6 +34,9 @@ namespace FtsLib.Fts5
         /// <summary>The block runs the build stored (block id, first position, count).</summary>
         const string BlockPositionsFileName = "block_positions.txt";
 
+        /// <summary>Each block's scope keys as the build read them from the corpus.</summary>
+        const string BlockKeysFileName = "block_keys.txt";
+
         readonly string _indexPath;
         readonly Func<IFtsCorpus> _openCorpus;
         readonly object _lock = new object();
@@ -394,21 +397,67 @@ namespace FtsLib.Fts5
             lock (_lock)
             {
                 if (_blockKeys != null) return _blockKeys;
-                var map = new Dictionary<long, string[]>();
-                using (var corpus = _openCorpus())
-                {
-                    var ordered = corpus as IFtsOrderedCorpus;
-                    var scoped = corpus as IFtsScopedCorpus;
-                    var keys = scoped?.BlockScopeKeys();
-                    if (ordered != null)
-                        foreach (var (blockId, _) in ordered.BlocksInResultOrder())
-                            map[blockId] = keys != null && keys.TryGetValue(blockId, out var k) ? k.ToArray() : Array.Empty<string>();
-                    if (keys != null)
-                        foreach (var kv in keys)
-                            if (!map.ContainsKey(kv.Key)) map[kv.Key] = kv.Value.ToArray();
-                }
+                // the keys the build stored (FtsLib bakes them into its index the same way);
+                // an index built without them reads them from the corpus
+                var map = ReadBlockKeys();
+                if (map == null)
+                    using (var corpus = _openCorpus()) map = BlockKeysOf(corpus);
                 return _blockKeys = map;
             }
+        }
+
+        /// <summary>Every block in the corpus's result order with its scope keys (a block
+        /// without keys carries none).</summary>
+        static Dictionary<long, string[]> BlockKeysOf(IFtsCorpus corpus)
+        {
+            var map = new Dictionary<long, string[]>();
+            var ordered = corpus as IFtsOrderedCorpus;
+            var keys = (corpus as IFtsScopedCorpus)?.BlockScopeKeys();
+            if (ordered != null)
+                foreach (var (blockId, _) in ordered.BlocksInResultOrder())
+                    map[blockId] = keys != null && keys.TryGetValue(blockId, out var k) ? k.ToArray() : Array.Empty<string>();
+            if (keys != null)
+                foreach (var kv in keys)
+                    if (!map.ContainsKey(kv.Key)) map[kv.Key] = kv.Value.ToArray();
+            return map;
+        }
+
+        /// <summary>The block scope keys the build stored, one line per block: its id, then its
+        /// keys, space-separated. Null when the index has none.</summary>
+        Dictionary<long, string[]> ReadBlockKeys()
+        {
+            string path = Path.Combine(_indexPath, BlockKeysFileName);
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var map = new Dictionary<long, string[]>();
+                foreach (string line in File.ReadLines(path))
+                {
+                    var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length == 0) continue;
+                    var keys = new string[parts.Length - 1];
+                    Array.Copy(parts, 1, keys, 0, keys.Length);
+                    map[long.Parse(parts[0], CultureInfo.InvariantCulture)] = keys;
+                }
+                return map;
+            }
+            catch (IOException) { return null; }
+            catch (FormatException) { return null; }
+        }
+
+        void WriteBlockKeys(Dictionary<long, string[]> map)
+        {
+            var sb = new StringBuilder();
+            foreach (var kv in map)
+            {
+                sb.Append(kv.Key.ToString(CultureInfo.InvariantCulture));
+                foreach (string k in kv.Value) sb.Append(' ').Append(k);
+                sb.Append('\n');
+            }
+            string path = Path.Combine(_indexPath, BlockKeysFileName);
+            File.WriteAllText(path + ".tmp", sb.ToString());
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(path + ".tmp", path);
         }
 
         /// <param name="batchSizeAt">The caller's batch plan: ids fetched as batch number n.</param>
@@ -787,7 +836,8 @@ namespace FtsLib.Fts5
                 string stem = name.IndexOf('.') is int dot && dot > 0 ? name.Substring(0, dot) : name;
                 bool segment = stem.Length == 32 && stem.All(Uri.IsHexDigit);
                 if (segment || name == IndexFileName || name == ".managed.json" || name == "engine_options.json" || name == "background_merge.json" || name == "chunk_keys.json" || name.StartsWith(".tantivy", StringComparison.Ordinal)
-                    || name == BlockPositionsFileName || name == BlockPositionsFileName + ".tmp")
+                    || name == BlockPositionsFileName || name == BlockPositionsFileName + ".tmp"
+                    || name == BlockKeysFileName || name == BlockKeysFileName + ".tmp")
                     File.Delete(f);
             }
         }
@@ -813,7 +863,11 @@ namespace FtsLib.Fts5
             var ordered = corpus as IFtsOrderedCorpus
                 ?? throw new InvalidOperationException("the corpus must give its lines in result order (IFtsOrderedCorpus)");
             var blocks = ordered.BlocksInResultOrder();
-            if (!resume) WriteBlockPositions(blocks);
+            if (!resume)
+            {
+                WriteBlockPositions(blocks);
+                WriteBlockKeys(BlockKeysOf(corpus));
+            }
 
             // The block of each position, walked alongside the line stream.
             int block = -1;
