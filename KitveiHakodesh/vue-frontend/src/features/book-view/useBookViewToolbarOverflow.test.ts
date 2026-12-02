@@ -40,7 +40,6 @@ describe('collapse order', () => {
       'sync-commentaries',
       'related-books',
       'clean-text',
-      'display-settings',
       'pages-text-layout',
       'pages-paper',
       'pages-fit',
@@ -50,13 +49,10 @@ describe('collapse order', () => {
       'page-box',
       'side-commentaries',
       'bottom-commentary',
-      'note-add',
-      'bookmark-add',
       'search',
       'section-jump',
       'line-step',
       'toc',
-      'rail-toggle',
     ])
   })
 })

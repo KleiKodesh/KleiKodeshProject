@@ -20,6 +20,7 @@ const KEYS = {
   SETTINGS_TEAMIM_TEXT_FONT: 'text.teamimTextFont',
   SETTINGS_FONT_SIZE: 'text.fontSize',
   SETTINGS_FONT_WEIGHT: 'text.fontWeight',
+  SETTINGS_HEADER_FONT_WEIGHT: 'text.headerFontWeight',
   SETTINGS_LINE_PADDING: 'text.linePadding',
   SETTINGS_FIXED_LINE_HEIGHT: 'text.fixedLineHeight',
   SETTINGS_LINES_CONTENT_MAX_WIDTH: 'text.maxWidth',
@@ -33,6 +34,7 @@ const KEYS = {
   SETTINGS_COMMENTARY_TEXT_FONT: 'commentary.textFont',
   SETTINGS_COMMENTARY_FONT_SIZE: 'commentary.fontSize',
   SETTINGS_COMMENTARY_FONT_WEIGHT: 'commentary.fontWeight',
+  SETTINGS_COMMENTARY_HEADER_FONT_WEIGHT: 'commentary.headerFontWeight',
   SETTINGS_COMMENTARY_LINE_PADDING: 'commentary.linePadding',
   SETTINGS_DEFAULT_AUTO_SYNC_COMMENTARY: 'commentary.defaultAutoSync',
 
@@ -207,6 +209,8 @@ const DEFAULTS = {
   // slider is 1:1 mapped to real weight values across the full range. Taamey Frank CLM
   // (for teamim books only) is discrete with 400/700 only.
   fontWeight: 400,
+  // headings used to follow the text's weight + 300; now their own level (the same look by default)
+  headerFontWeight: 700,
   linePadding: 1.6,
   // Off by default: with an absolute line box, a word larger than the body text
   // overlaps the neighbouring row instead of pushing it apart. That trade — even
@@ -219,6 +223,7 @@ const DEFAULTS = {
   // actually sees rather than a value that only takes effect once they opt in.
   commentaryFontSize: 100,
   commentaryFontWeight: 400,
+  commentaryHeaderFontWeight: 800,
   commentaryLinePadding: 1.6,
   wordLinkTooltipFontSize: 100,
   appZoom: 1.0,
@@ -369,12 +374,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const teamimTextFont = ref(DEFAULTS.teamimTextFont)
   const fontSize = ref(DEFAULTS.fontSize)
   const fontWeight = ref(DEFAULTS.fontWeight)
+  const headerFontWeight = ref(DEFAULTS.headerFontWeight)
   const linePadding = ref(DEFAULTS.linePadding)
   const fixedLineHeight = ref(DEFAULTS.fixedLineHeight)
   const commentaryHeaderFont = ref(DEFAULTS.commentaryHeaderFont)
   const commentaryTextFont = ref(DEFAULTS.commentaryTextFont)
   const commentaryFontSize = ref(DEFAULTS.commentaryFontSize)
   const commentaryFontWeight = ref(DEFAULTS.commentaryFontWeight)
+  const commentaryHeaderFontWeight = ref(DEFAULTS.commentaryHeaderFontWeight)
   const commentaryLinePadding = ref(DEFAULTS.commentaryLinePadding)
   const wordLinkTooltipFontSize = ref(DEFAULTS.wordLinkTooltipFontSize)
   const appZoom = ref(DEFAULTS.appZoom)
@@ -551,6 +558,7 @@ export const useSettingsStore = defineStore('settings', () => {
     style.setProperty('--teamim-text-font', teamimTextFont.value)
     style.setProperty('--font-size', `${fontSize.value}%`)
     style.setProperty('--font-weight', fontWeight.value.toString())
+    style.setProperty('--header-font-weight', headerFontWeight.value.toString())
     style.setProperty('--line-height', linePadding.value.toString())
     // Exact line spacing: the reading views resolve --line-height against their own
     // font-size once (an absolute length) instead of letting every inline element
@@ -574,6 +582,7 @@ export const useSettingsStore = defineStore('settings', () => {
     style.setProperty('--commentary-text-font', commentaryTextFont.value)
     style.setProperty('--commentary-font-size', `${commentaryFontSize.value}%`)
     style.setProperty('--commentary-font-weight', commentaryFontWeight.value.toString())
+    style.setProperty('--commentary-header-font-weight', commentaryHeaderFontWeight.value.toString())
     style.setProperty('--commentary-line-height', commentaryLinePadding.value.toString())
     style.setProperty('--lines-content-max-width', linesContentMaxWidth.value > 0 ? `${linesContentMaxWidth.value}px` : 'none')
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
@@ -604,12 +613,14 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_TEAMIM_TEXT_FONT, teamimTextFont)
     loadSetting(KEYS.SETTINGS_FONT_SIZE, fontSize)
     loadSetting(KEYS.SETTINGS_FONT_WEIGHT, fontWeight)
+    loadSetting(KEYS.SETTINGS_HEADER_FONT_WEIGHT, headerFontWeight)
     loadSetting(KEYS.SETTINGS_LINE_PADDING, linePadding)
     loadSetting(KEYS.SETTINGS_FIXED_LINE_HEIGHT, fixedLineHeight)
     loadSetting(KEYS.SETTINGS_COMMENTARY_HEADER_FONT, commentaryHeaderFont)
     loadSetting(KEYS.SETTINGS_COMMENTARY_TEXT_FONT, commentaryTextFont)
     loadSetting(KEYS.SETTINGS_COMMENTARY_FONT_SIZE, commentaryFontSize)
     loadSetting(KEYS.SETTINGS_COMMENTARY_FONT_WEIGHT, commentaryFontWeight)
+    loadSetting(KEYS.SETTINGS_COMMENTARY_HEADER_FONT_WEIGHT, commentaryHeaderFontWeight)
     loadSetting(KEYS.SETTINGS_COMMENTARY_LINE_PADDING, commentaryLinePadding)
     loadSetting(KEYS.SETTINGS_WORD_LINK_TOOLTIP_FONT_SIZE, wordLinkTooltipFontSize)
     loadSetting(KEYS.SETTINGS_APP_ZOOM, appZoom)
@@ -725,12 +736,14 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(teamimTextFont, KEYS.SETTINGS_TEAMIM_TEXT_FONT, applyCSSVariables)
   persistSetting(fontSize, KEYS.SETTINGS_FONT_SIZE, applyCSSVariables)
   persistSetting(fontWeight, KEYS.SETTINGS_FONT_WEIGHT, applyCSSVariables)
+  persistSetting(headerFontWeight, KEYS.SETTINGS_HEADER_FONT_WEIGHT, applyCSSVariables)
   persistSetting(linePadding, KEYS.SETTINGS_LINE_PADDING, applyCSSVariables)
   persistSetting(fixedLineHeight, KEYS.SETTINGS_FIXED_LINE_HEIGHT, applyCSSVariables)
   persistSetting(commentaryHeaderFont, KEYS.SETTINGS_COMMENTARY_HEADER_FONT, applyCSSVariables)
   persistSetting(commentaryTextFont, KEYS.SETTINGS_COMMENTARY_TEXT_FONT, applyCSSVariables)
   persistSetting(commentaryFontSize, KEYS.SETTINGS_COMMENTARY_FONT_SIZE, applyCSSVariables)
   persistSetting(commentaryFontWeight, KEYS.SETTINGS_COMMENTARY_FONT_WEIGHT, applyCSSVariables)
+  persistSetting(commentaryHeaderFontWeight, KEYS.SETTINGS_COMMENTARY_HEADER_FONT_WEIGHT, applyCSSVariables)
   persistSetting(commentaryLinePadding, KEYS.SETTINGS_COMMENTARY_LINE_PADDING, applyCSSVariables)
   persistSetting(wordLinkTooltipFontSize, KEYS.SETTINGS_WORD_LINK_TOOLTIP_FONT_SIZE)
   persistSetting(appZoom, KEYS.SETTINGS_APP_ZOOM, applyCSSVariables)
@@ -919,12 +932,14 @@ export const useSettingsStore = defineStore('settings', () => {
     teamimTextFont.value = DEFAULTS.teamimTextFont
     fontSize.value = DEFAULTS.fontSize
     fontWeight.value = DEFAULTS.fontWeight
+    headerFontWeight.value = DEFAULTS.headerFontWeight
     linePadding.value = DEFAULTS.linePadding
     fixedLineHeight.value = DEFAULTS.fixedLineHeight
     commentaryHeaderFont.value = DEFAULTS.commentaryHeaderFont
     commentaryTextFont.value = DEFAULTS.commentaryTextFont
     commentaryFontSize.value = DEFAULTS.commentaryFontSize
     commentaryFontWeight.value = DEFAULTS.commentaryFontWeight
+    commentaryHeaderFontWeight.value = DEFAULTS.commentaryHeaderFontWeight
     commentaryLinePadding.value = DEFAULTS.commentaryLinePadding
     wordLinkTooltipFontSize.value = DEFAULTS.wordLinkTooltipFontSize
     appZoom.value = DEFAULTS.appZoom
@@ -1007,8 +1022,8 @@ export const useSettingsStore = defineStore('settings', () => {
 
   return {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
-    cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, linePadding, fixedLineHeight,
-    commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
+    cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
+    commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, resumeLastRead,
     showClock,
     dateBarPinned,

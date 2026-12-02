@@ -1190,7 +1190,7 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
 .line :deep(h5),
 .line :deep(h6) {
   font-family: var(--commentary-header-font);
-  font-weight: 800;
+  font-weight: var(--commentary-header-font-weight, 800);
 }
 .line-no-text {
   color: var(--text-secondary);

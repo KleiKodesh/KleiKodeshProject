@@ -6,51 +6,20 @@
  * The two punctuation options exclude each other; "all" already removes quotes.
  * The choice is per book (useBookCleanTextOptions), saved with the book's position.
  */
-import { computed, ref } from 'vue'
-import { useBookCleanTextOptions } from './useBookCleanTextOptions'
+import { ref } from 'vue'
+import { useCleanTextChoices } from './useCleanTextChoices'
 import { IconEraser20Regular, IconEraser20Filled } from '@iconify-prerendered/vue-fluent'
 import { submenuRow } from '@/composables/useToolbarMoreMenu'
 import type { ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { useI18n } from 'vue-i18n'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
-import { ALL_PUNCTUATION, MODERN_PUNCTUATION, PUNCTUATION_MASK, QUOTES_MASK, QUOTES_REMOVED } from '@/utils/punctuationModes'
 
 const { t } = useI18n()
 const dropdownRef = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 // This book's own choice (global last choice in FastDocView); saved with the book's position.
-const cleanTextOptions = useBookCleanTextOptions()
+const { cleanTextOptions, removeAll, removeModern, removeQuotes, toggleFlag, toggleAll, toggleModern, toggleQuotes } = useCleanTextChoices()
 const cleanTextFlags = cleanTextOptions
-
-/** Punctuation bits other than quotes - what picks "all" vs "modern only". */
-const punctuation = computed(() => cleanTextOptions.value & PUNCTUATION_MASK & ~(QUOTES_MASK))
-const removeAll = computed(() => punctuation.value === (ALL_PUNCTUATION & ~(QUOTES_MASK)))
-const removeModern = computed(() => punctuation.value === MODERN_PUNCTUATION)
-const removeQuotes = computed(() => (cleanTextOptions.value & QUOTES_MASK) === QUOTES_REMOVED)
-
-function toggleFlag(flag: number) {
-  cleanTextOptions.value ^= flag
-}
-
-/** Sets the punctuation preset (or none), keeping nikkud/teamim and the quotes toggle. */
-function setPunctuation(preset: number, dibburHamatchil: boolean) {
-  const kept = cleanTextOptions.value & ~PUNCTUATION_MASK & ~CLEAN_TEXT.DIBBUR_HAMATCHIL_DASH
-  // Quotes removed only because "all" was on go with it.
-  const quotes = removeQuotes.value && !removeAll.value ? QUOTES_REMOVED : 0
-  cleanTextOptions.value = kept | preset | quotes | (dibburHamatchil ? CLEAN_TEXT.DIBBUR_HAMATCHIL_DASH : 0)
-}
-
-function toggleAll() {
-  setPunctuation(removeAll.value ? 0 : ALL_PUNCTUATION, false)
-}
-
-function toggleModern() {
-  setPunctuation(removeModern.value ? 0 : MODERN_PUNCTUATION, !removeModern.value)
-}
-
-function toggleQuotes() {
-  cleanTextOptions.value ^= QUOTES_REMOVED
-}
 
 /**
  * This control as a row of the toolbar's "more" menu: the on/off switch (Ctrl+D) first, then the

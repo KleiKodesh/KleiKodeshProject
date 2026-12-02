@@ -26,7 +26,6 @@ import {
   IconDismiss20Regular,
   IconBookmarkAdd20Regular,
   IconCommentAdd20Regular,
-  IconLayoutColumnOneThirdLeft20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
@@ -35,14 +34,13 @@ import BookViewHebrewBooksEditionsDropdown from './BookViewHebrewBooksEditionsDr
 import BookViewBookDetailsDialog from './BookViewBookDetailsDialog.vue'
 import BookViewWordLinkMarkersDropdown from './BookViewWordLinkMarkersDropdown.vue'
 import BookViewCleanTextCombo from './BookViewCleanTextCombo.vue'
-import BookViewDisplaySettingsDropdown from './BookViewDisplaySettingsDropdown.vue'
 import BookViewExportToWordGlyph from '@/components/WordDocumentGlyph.vue'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
-import { useBookViewToolbarOverflow, barHasKey, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
+import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
@@ -57,7 +55,6 @@ import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
-import BookPagesTextLayoutDropdown from './pages/BookPagesTextLayoutDropdown.vue'
 import { usePagesTextLayoutChoices } from './pages/usePagesTextLayoutChoices'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
@@ -118,10 +115,8 @@ const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; togg
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
 const { zoom, commentaryZoom, toolbarPosition: railSide, autoSelectTopLine } = storeToRefs(bookViewStore)
-const { readingRailVisible } = storeToRefs(settingsStore)
 /** Where this bar sits: the top bar on top, the rail on the reader's chosen side. */
 const toolbarPosition = computed<'top' | 'left' | 'right'>(() => (props.bar === 'top' ? 'top' : railSide.value === 'left' ? 'left' : 'right'))
-const RAIL_LABEL = t('bookView.toolbar.rail')
 
 /** The export control's name - its tooltip on the toolbar, its text in the flyout. */
 const EXPORT_TO_WORD_LABEL = t('bookView.toolbar.exportToWord')
@@ -157,6 +152,10 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
 const { moreMenuRow: textLayoutMoreMenuRow } = usePagesTextLayoutChoices()
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+/** The Pages view menu: the view choices. */
+const pagesViewMenuItems = computed<ContextMenuItem[]>(() => {
+  return viewMenuItems(() => viewMenu.value?.hide())
+})
 function openViewMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
@@ -178,7 +177,6 @@ const versionsRef = ref<InstanceType<typeof BookViewVersionsDropdown> | null>(nu
 const hebrewBooksEditionsRef = ref<InstanceType<typeof BookViewHebrewBooksEditionsDropdown> | null>(null)
 const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdown> | null>(null)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
-const displaySettingsRef = ref<InstanceType<typeof BookViewDisplaySettingsDropdown> | null>(null)
 
 /** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
  *  opens the new-bookmark dropdown under this button (BookViewPage.createBookmark). */
@@ -306,7 +304,9 @@ const wordLinkMarkersPresent = ref(false)
  * that is and leaves it overflowing the pane.
  */
 function isPresent(key: ToolbarOverflowKey): boolean {
-  if (!barHasKey(props.bar, key)) return false
+  return barHasKey(props.bar, key) && isRendered(key)
+}
+function isRendered(key: ToolbarOverflowKey): boolean {
   switch (key) {
     case 'hebrewbooks-editions': return hasHebrewBooksEditions.value
     case 'versions': return hasVersions.value
@@ -316,7 +316,7 @@ function isPresent(key: ToolbarOverflowKey): boolean {
     // the Pages view: the desktop app and dev only, not the Word add-in for now
     case 'pages-view': return !isVstoEnvironment
     case 'pages-paper': return true
-    case 'pages-fit': case 'page-box': case 'pages-text-layout': return !isVstoEnvironment && !!props.pagesView
+    case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
@@ -325,7 +325,7 @@ function isPresent(key: ToolbarOverflowKey): boolean {
   }
 }
 
-const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useBookViewToolbarOverflow(
+const { overflowedInToolbarOrder, toolbarButtonVisible } = useBookViewToolbarOverflow(
   toolbarEl,
   isPresent,
   isVerticalToolbar,
@@ -333,11 +333,18 @@ const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolb
 
 /** What a control on the toolbar wears so it can collapse into the flyout. */
 function collapseAttrs(key: ToolbarOverflowKey) {
-  // a control of the other bar is not drawn here at all
+  // a menu-only control is not drawn on the bar at all
   if (!barHasKey(props.bar, key)) return { class: { collapsible: true, collapsed: true, 'other-bar': true }, inert: true }
   const visible = toolbarButtonVisible(key)
   return { class: { collapsible: true, collapsed: !visible }, inert: !visible }
 }
+
+/** Every control the "more" menu lists, in toolbar order: the menu-only ones plus the bar's that no longer fit. */
+const menuKeys = computed<ToolbarOverflowKey[]>(() => {
+  const collapsed = new Set(overflowedInToolbarOrder.value)
+  return TOOLBAR_ITEMS.map((it) => it.key).filter((k) => collapsed.has(k) || (!barHasKey(props.bar, k) && isRendered(k)))
+})
+const hasMenu = computed(() => menuKeys.value.length > 0)
 
 /** The book details dialog (opened from the "more" menu). */
 const bookDetailsOpen = ref(false)
@@ -358,8 +365,11 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = []
   const hide = () => more.hide()
   const firstLine = (text: string) => text.split('\n')[0] ?? text
-  for (const key of overflowedInToolbarOrder.value) {
-    if (items.length && overflowGroupStarts.value.has(key)) items.push({ type: 'separator' })
+  let prevGroup = ''
+  for (const key of menuKeys.value) {
+    const group = TOOLBAR_ITEMS.find((it) => it.key === key)?.group ?? ''
+    if (items.length && group !== prevGroup) items.push({ type: 'separator' })
+    prevGroup = group
     switch (key) {
       case 'toc':
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('bookView.toolbar.toc'), checked: props.tocVisible, disabled: !props.hasToc, onChange: () => { hide(); emit('toggleToc') } })
@@ -372,12 +382,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ icon: IconPdfFirstPage, label: t('bookView.toolbar.navigateToPreviousSection'), disabled: !props.hasToc, action: () => emit('navigateToPreviousSection') })
         items.push({ icon: IconPdfLastPage, label: t('bookView.toolbar.navigateToNextSection'), disabled: !props.hasToc, action: () => emit('navigateToNextSection') })
         break
-      case 'bookmark-add':
-        items.push({ icon: IconBookmarkAdd20Regular, label: t('bookView.bookmarks.add'), shortcut: 'Ctrl+Shift+D', disabled: props.bookId == null, action: () => void createBookmark() })
-        break
-      case 'note-add':
-        items.push({ type: 'checkbox', icon: IconCommentAdd20Regular, label: t('bookView.toolbar.addNote'), title: t('bookView.toolbar.addNoteTitle'), checked: !!props.noteToolArmed, disabled: props.bookId == null, onChange: () => { hide(); emit('toggleNoteTool') } })
-        break
       case 'search':
         items.push({ type: 'checkbox', icon: IconSearch20Regular, label: t('bookView.toolbar.search'), checked: props.searchVisible, onChange: () => { hide(); emit('toggleSearch') } })
         break
@@ -388,9 +392,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'clean-text':
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
-        break
-      case 'display-settings':
-        if (displaySettingsRef.value) items.push(displaySettingsRef.value.moreMenuRow())
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })
@@ -405,7 +406,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push(paperMoreMenuRow(hide))
         break
       case 'pages-text-layout':
-        items.push(textLayoutMoreMenuRow.value)
+        items.push({ ...textLayoutMoreMenuRow.value, disabled: !props.pagesView } as ContextMenuItem)
         break
       case 'page-box':
         break
@@ -437,9 +438,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'book-info':
         items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })
         break
-      case 'rail-toggle':
-        items.push({ type: 'checkbox', icon: IconLayoutColumnOneThirdLeft20Regular, label: RAIL_LABEL, checked: readingRailVisible.value, onChange: () => { hide(); readingRailVisible.value = !readingRailVisible.value } })
-        break
       case 'export-to-word':
         // A publisher-restricted book keeps the row: a click shows the reason (BookViewPage.onExportToWord).
         items.push(props.exportingToWord
@@ -452,12 +450,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 })
 
 /** Ctrl+D: opens the clean-text options dropdown. */
-async function openCleanText() {
-  // The combo lives on the rail: a hidden rail is shown first, or the dropdown would open unseen.
-  if (!readingRailVisible.value) {
-    readingRailVisible.value = true
-    await nextTick()
-  }
+function openCleanText() {
   cleanTextRef.value?.open()
 }
 
@@ -465,7 +458,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
 </script>
 
 <template>
-  <div ref="toolbarEl" class="book-view-toolbar reading-toolbar has-zones" dir="rtl" :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasToolbarOverflow, 'window-resizing': isWindowResizing }]">
+  <div ref="toolbarEl" class="book-view-toolbar reading-toolbar has-zones" dir="rtl" :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasMenu, 'window-resizing': isWindowResizing }]">
     <!-- Three zones (RTL), as the PDF toolbar: the side panel, the panels around the text and how it looks at the start
          (right); navigation, search and zoom in the centre; marks, reading aloud, the book's editions and export at the end (left). -->
     <div class="tb-zone tb-zone-start">
@@ -533,36 +526,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconTimeline20Filled v-if="autoSelectTopLine" />
       <IconTimeline20Regular v-else />
     </button>
-    <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
-    <BookViewDisplaySettingsDropdown ref="displaySettingsRef" v-bind="collapseAttrs('display-settings')" class="dropdown-host" />
-    <button
-      v-bind="collapseAttrs('lines-layout')"
-      :class="{ active: flowText }"
-      :title="flowTextLabel"
-      @click="toggleFlowText"
-    >
-      <IconTextAlignJustify20Regular v-if="flowText" />
-      <IconTextAlignRight20Regular v-else />
-    </button>
-    <button
-      v-if="!isVstoEnvironment"
-      v-bind="collapseAttrs('pages-view')"
-      :title="`${$t('components.pagedView.viewMenu')}: ${viewOption.label}`"
-      @mousedown.prevent
-      @click="openViewMenu"
-    >
-      <component :is="viewOption.icon" />
-    </button>
-    <ContextMenu v-if="!isVstoEnvironment" ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
-    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-fit')" class="dropdown-host">
-      <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
-    </span>
-    <span v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
-      <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
-    </span>
-    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-text-layout')" class="dropdown-host">
-      <BookPagesTextLayoutDropdown />
-    </span>
     </div>
     <div class="tb-zone tb-zone-center">
     <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
@@ -581,13 +544,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconChevronRight20Regular class="dir-icon" />
     </button>
-    <button
-      v-bind="collapseAttrs('line-step')"
-      :title="$t('bookView.toolbar.nextLine')"
-      @click="$emit('goToNextLine')"
-    >
-      <IconChevronLeft20Regular class="dir-icon" />
-    </button>
     <!-- the Pages view's page box (as the PDF toolbar's "27 / 112") -->
     <ToolbarPageBox
       v-if="!isVstoEnvironment && pagesView"
@@ -598,6 +554,13 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       @go="emit('goToPage', $event)"
     />
     <button
+      v-bind="collapseAttrs('line-step')"
+      :title="$t('bookView.toolbar.nextLine')"
+      @click="$emit('goToNextLine')"
+    >
+      <IconChevronLeft20Regular class="dir-icon" />
+    </button>
+    <button
       v-bind="collapseAttrs('section-jump')"
       :disabled="!hasToc"
       :title="$t('bookView.toolbar.navigateToNextSection')"
@@ -605,15 +568,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconPdfLastPage />
     </button>
-    <button
-      v-bind="collapseAttrs('search')"
-      :class="{ active: searchVisible }"
-      :title="$t('bookView.toolbar.search')"
-      @click="$emit('toggleSearch')"
-    >
-      <IconSearch20Regular />
-    </button>
-
     <button
       v-bind="collapseAttrs('zoom')"
       :title="zoomOutTitle"
@@ -637,51 +591,16 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconZoomIn20Regular />
     </button>
-    </div>
-    <div class="tb-zone tb-zone-end">
-    <!-- The rail's switch: shown or hidden for every reading view alike. -->
+    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-fit')" class="dropdown-host">
+      <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+    </span>
     <button
-      v-bind="collapseAttrs('rail-toggle')"
-      :class="{ active: readingRailVisible }"
-      :title="RAIL_LABEL"
-      @click="readingRailVisible = !readingRailVisible"
+      v-bind="collapseAttrs('search')"
+      :class="{ active: searchVisible }"
+      :title="$t('bookView.toolbar.search')"
+      @click="$emit('toggleSearch')"
     >
-      <IconLayoutColumnOneThirdLeft20Regular />
-    </button>
-    <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
-         top of the view - the same as Ctrl+Shift+D. -->
-    <button
-      data-book-bookmark-button
-      v-bind="collapseAttrs('bookmark-add')"
-      :disabled="bookId == null"
-      :title="`${$t('bookView.bookmarks.add')} (Ctrl+Shift+D)`"
-      @mousedown.prevent
-      @click="createBookmark()"
-    >
-      <IconBookmarkAdd20Regular />
-    </button>
-    <!-- Add a note: arms the tool (as the PDF reader's note mode); selecting text within one
-         line drops a note on it and opens its editor. Esc or a second click disarms. -->
-    <button
-      v-bind="collapseAttrs('note-add')"
-      :class="{ active: noteToolArmed }"
-      :aria-pressed="!!noteToolArmed"
-      :disabled="bookId == null"
-      :title="$t('bookView.toolbar.addNoteTitle')"
-      @mousedown.prevent
-      @click="emit('toggleNoteTool')"
-    >
-      <IconCommentAdd20Regular />
-    </button>
-    <button
-      v-if="readAloudSupported"
-      v-bind="collapseAttrs('read-aloud')"
-      :class="{ active: readAloudOpen }"
-      :title="readAloudTitle"
-      @click="$emit('toggleReadAloud')"
-    >
-      <IconReadAloud20Filled v-if="readAloudOpen" />
-      <IconReadAloud20Regular v-else />
+      <IconSearch20Regular />
     </button>
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"
@@ -713,6 +632,43 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       :editions="hebrewBooksEditions"
       :talmud-pdf-path="hebrewBooksTalmudPdfPath"
     />
+
+    </div>
+    <div class="tb-zone tb-zone-end">
+    <!-- How the text looks (the left group): paragraph view, paper, text cleaning. -->
+    <button
+      v-if="!isVstoEnvironment"
+      v-bind="collapseAttrs('pages-view')"
+      :title="`${$t('components.pagedView.viewMenu')}: ${viewOption.label}`"
+      @mousedown.prevent
+      @click="openViewMenu"
+    >
+      <component :is="viewOption.icon" />
+    </button>
+    <ContextMenu v-if="!isVstoEnvironment" ref="viewMenu" :items="pagesViewMenuItems" />
+    <button
+      v-bind="collapseAttrs('lines-layout')"
+      :class="{ active: flowText }"
+      :title="flowTextLabel"
+      @click="toggleFlowText"
+    >
+      <IconTextAlignJustify20Regular v-if="flowText" />
+      <IconTextAlignRight20Regular v-else />
+    </button>
+    <span v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
+      <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+    </span>
+    <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+    <button
+      v-if="readAloudSupported"
+      v-bind="collapseAttrs('read-aloud')"
+      :class="{ active: readAloudOpen }"
+      :title="readAloudTitle"
+      @click="$emit('toggleReadAloud')"
+    >
+      <IconReadAloud20Filled v-if="readAloudOpen" />
+      <IconReadAloud20Regular v-else />
+    </button>
     <BookViewWordLinkMarkersDropdown
       ref="wordLinkMarkersRef"
       v-bind="collapseAttrs('word-link-markers')"
@@ -756,10 +712,10 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       always enabled: book info lives only in its flyout.
     -->
     <button
-      v-if="hasToolbarOverflow"
+      v-if="hasMenu"
       ref="overflowButtonEl"
       class="overflow-btn"
-      :class="{ 'has-collapsed': hasToolbarOverflow }"
+      :class="{ 'has-collapsed': hasMenu }"
       :title="MORE_LABEL"
       aria-haspopup="menu"
       @click="openMore"

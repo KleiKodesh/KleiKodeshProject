@@ -50,8 +50,7 @@ html[data-fixed-line-height='true'] .reading-column-line font {
     padding-inline: 22px;
   }
 }
-/* Headings are always 300 units heavier than the body so they stay visually
-   distinct at every slider stop (calc() is clamped to 100–900 by the browser). */
+/* Headings have their own bold level (the display settings' headings line). */
 .reading-column-line h1,
 .reading-column-line h2,
 .reading-column-line h3,
@@ -59,7 +58,7 @@ html[data-fixed-line-height='true'] .reading-column-line font {
 .reading-column-line h5,
 .reading-column-line h6 {
   font-family: var(--header-font);
-  font-weight: calc(var(--font-weight, 400) + 300);
+  font-weight: var(--header-font-weight, 700);
 }
 .reading-column-line mark.search-match,
 .reading-column-line mark.search-match-continued {

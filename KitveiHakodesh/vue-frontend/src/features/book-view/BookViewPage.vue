@@ -2,8 +2,6 @@
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, watch, nextTick, inject, onBeforeUnmount, shallowReactive } from 'vue'
-import { storeToRefs } from 'pinia'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { watchDebounced } from '@vueuse/core'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookView } from './useBookView'
@@ -62,14 +60,12 @@ const { t } = useI18n()
 
 // One word-link targets query per book for the whole view (toolbar dropdown + lines).
 provideBookWordLinkTargets()
-const { readingRailVisible } = storeToRefs(useSettingsStore())
 const topToolbarRef = ref<InstanceType<typeof BookViewToolbar> | null>(null)
-const railToolbarRef = ref<InstanceType<typeof BookViewToolbar> | null>(null)
 /** What the page's shortcuts reach: the side-panel button is on the top bar, bookmark and clean text on the rail. */
 const toolbarRef = {
   get tocBtnRef() { return topToolbarRef.value?.tocBtnRef ?? null },
-  createBookmark: () => railToolbarRef.value?.createBookmark(),
-  openCleanText: () => railToolbarRef.value?.openCleanText(),
+  createBookmark: () => topToolbarRef.value?.createBookmark(),
+  openCleanText: () => topToolbarRef.value?.openCleanText(),
 }
 const linesContentRef = ref<InstanceType<typeof BookViewLinesContent> | null>(null)
 const pagesViewRef = ref<InstanceType<typeof BookViewPagesView> | null>(null)
@@ -864,37 +860,6 @@ function getSideEditionOutlineTarget(): string | undefined {
     <!-- Middle row: side toolbar + main area (RTL: first child = physical right) -->
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
     <div class="body-row" dir="rtl">
-      <!-- The rail: an icon-only column; hidden (not unmounted) so Ctrl+D and the clean-text shortcut still reach it. -->
-      <BookViewToolbar
-        v-if="showBookToolbar"
-        ref="railToolbarRef"
-        bar="rail"
-        v-bind="toolbarProps"
-        v-show="readingRailVisible"
-        :class="toolbarPosition === 'left' ? 'toolbar-order-end' : ''"
-        @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
-        @toggle-side-commentary="toggleCommentaryPanel('side')"
-        @toggle-side-left-commentary="toggleCommentaryPanel('side-left')"
-        @toggle-search="toggleSearch"
-        @toggle-toc="toggleTocPanel"
-        @export-to-word="onExportToWord"
-        @cancel-export-to-word="onCancelExportToWord"
-        @go-to-next-line="stepLine(1)"
-        @add-bookmark="createBookmark"
-        :note-tool-armed="noteToolArmed"
-        @toggle-note-tool="noteToolArmed = !noteToolArmed"
-        @toggle-pages-view="togglePagesView"
-        @set-pages-fit="setPagesSetting({ fit: $event })"
-        @set-pages-paper="setPagesSetting({ paper: $event })"
-        @set-pages-scroll="setPagesSetting({ scroll: $event })"
-        @set-pages-spread="setPagesSetting({ spread: $event })"
-        @go-to-page="pagesViewRef?.goToPage($event)"
-        @go-to-previous-line="stepLine(-1)"
-        @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
-        @navigate-to-next-section="navigateToAdjacentTocSection('next')"
-        @select-version="selectVersion"
-        @toggle-read-aloud="toggleReadAloud"
-      />
 
       <!--
         main-area: flex row containing the inline side panel (when wide) + content-area.
@@ -1309,11 +1274,6 @@ function getSideEditionOutlineTarget(): string | undefined {
   flex-direction: row;
   flex: 1;
   min-height: 0;
-}
-
-/* Pushes the left-position toolbar to the physical left end of body-row */
-.toolbar-order-end {
-  order: 1;
 }
 
 /* main-area: flex row containing inline side panel (when visible) + content-area.

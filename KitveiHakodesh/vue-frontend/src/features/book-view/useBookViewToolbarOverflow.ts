@@ -39,7 +39,6 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'sync-commentaries',
   'related-books',
   'clean-text',
-  'display-settings',
   'pages-text-layout',
   'pages-paper',
   'pages-fit',
@@ -49,14 +48,11 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'page-box',
   'side-commentaries',
   'bottom-commentary',
-  'note-add',
-  'bookmark-add',
   'search',
   'section-jump',
   'line-step',
   'toc',
   // the top bar's switch for the rail: the last to leave the bar
-  'rail-toggle',
 ] as const
 
 export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
@@ -73,45 +69,37 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'side-commentaries', group: 'commentary', zone: 'start', width: 2 },
   { key: 'bottom-commentary', group: 'commentary', zone: 'start' },
   { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
-  { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
-  { key: 'display-settings', group: 'view', zone: 'start' },
-  { key: 'lines-layout', group: 'view', zone: 'start' },
-  { key: 'pages-view', group: 'view', zone: 'start' },
-  { key: 'pages-fit', group: 'view', zone: 'start' },
-  { key: 'pages-paper', group: 'view', zone: 'start' },
-  { key: 'pages-text-layout', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
-  { key: 'search', group: 'search', zone: 'center' },
-  // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
-  { key: 'rail-toggle', group: 'rail', zone: 'end' },
+  { key: 'pages-fit', group: 'view', zone: 'center' },
+  { key: 'search', group: 'search', zone: 'center' },
+  { key: 'related-books', group: 'book', zone: 'center' },
+  { key: 'versions', group: 'book', zone: 'center' },
+  { key: 'hebrewbooks-editions', group: 'book', zone: 'center' },
+  // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   // END: the reader's own marks, reading aloud, the book's other editions and references, export.
-  { key: 'bookmark-add', group: 'annotate', zone: 'end' },
-  { key: 'note-add', group: 'annotate', zone: 'end' },
+  // how the text looks: fonts, paragraph view, paper, text cleaning (the left group, as the reader asked)
+  { key: 'pages-view', group: 'view', zone: 'end' },
+  { key: 'pages-text-layout', group: 'view', zone: 'end' },
+  { key: 'lines-layout', group: 'view', zone: 'end' },
+  { key: 'pages-paper', group: 'view', zone: 'end' },
+  { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
-  { key: 'related-books', group: 'book', zone: 'end' },
-  { key: 'versions', group: 'book', zone: 'end' },
-  { key: 'hebrewbooks-editions', group: 'book', zone: 'end' },
   { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'export-to-word', group: 'tools', zone: 'end' },
   { key: 'book-info', group: 'tools', zone: 'end' },
 ]
 
-/**
- * What the top bar carries - navigation, search, zoom, the side panel, the commentary panel toggles and the rail's switch. Every other
- * control lives on the rail (an icon-only column), so a control is on exactly one of the two bars.
- */
-export const TOP_BAR_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>([
-  'toc', 'side-commentaries', 'bottom-commentary', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'rail-toggle',
-])
+/** The controls that live only in the "more" menu; every other control is on the bar (and collapses into the menu when it is too narrow). */
+export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions', 'hebrewbooks-editions'])
 
-/** Whether a control sits on the given bar. */
-export function barHasKey(bar: 'top' | 'rail', key: ToolbarOverflowKey): boolean {
-  return TOP_BAR_KEYS.has(key) === (bar === 'top')
+/** Whether a control is drawn on the bar. */
+export function barHasKey(_bar: 'top' | 'rail', key: ToolbarOverflowKey): boolean {
+  return !MENU_ONLY_KEYS.has(key)
 }
 
 /**
