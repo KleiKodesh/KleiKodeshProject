@@ -1,0 +1,118 @@
+# Times the ways of listing a document's in-use styles through Word COM (unactivated Office on a runner).
+# Question: is Styles enumeration or Style.InUse the slow part, and does IEnumVARIANT.Next(n) batching help?
+# Caveat: PowerShell talks to Word out-of-process, so every call costs more than in the in-process add-in;
+# compare the variants with each other, not with the add-in's absolute 3.5 s.
+name: Word styles listing benchmark
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Install Word with the Office Deployment Tool (no activation)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force odt | Out-Null
+          Invoke-WebRequest https://officecdn.microsoft.com/pr/wsus/setup.exe -OutFile odt\setup.exe
+          @'
+          <Configuration>
+            <Add OfficeClientEdition="64" Channel="PerpetualVL2024">
+              <Product ID="ProPlus2024Volume">
+                <Language ID="en-us" />
+                <ExcludeApp ID="Access" /><ExcludeApp ID="Excel" /><ExcludeApp ID="Lync" />
+                <ExcludeApp ID="OneDrive" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Outlook" />
+                <ExcludeApp ID="PowerPoint" /><ExcludeApp ID="Publisher" />
+              </Product>
+            </Add>
+            <Display Level="None" AcceptEULA="TRUE" />
+            <Property Name="AUTOACTIVATE" Value="0" />
+            <Updates Enabled="FALSE" />
+          </Configuration>
+          '@ | Set-Content odt\config.xml
+          $p = Start-Process odt\setup.exe -ArgumentList '/configure', 'odt\config.xml' -Wait -PassThru
+          "ODT exit code: $($p.ExitCode)"
+
+      - name: Benchmark
+        shell: powershell
+        run: |
+          Add-Type -ReferencedAssemblies Microsoft.CSharp, System.Core -TypeDefinition @'
+          using System;
+          using System.Collections;
+          using System.Diagnostics;
+          using System.Runtime.InteropServices;
+
+          [ComImport, Guid("00020404-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          interface IEnumVARIANT
+          {
+              [PreserveSig] int Next(int celt, [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.Struct, SizeParamIndex = 0)] object[] rgVar, out int fetched);
+              [PreserveSig] int Skip(int celt);
+              [PreserveSig] int Reset();
+          }
+
+          public static class StyleBench
+          {
+              static double Ms(Stopwatch s) { return s.Elapsed.TotalMilliseconds; }
+
+              public static string Run(object docObj)
+              {
+                  dynamic doc = docObj;
+                  var sb = new System.Text.StringBuilder();
+                  int count = doc.Styles.Count;
+                  sb.AppendLine("Styles.Count = " + count);
+
+                  for (int pass = 1; pass <= 3; pass++)
+                  {
+                      sb.AppendLine("--- pass " + pass);
+                      Stopwatch sw; int n, inuse;
+
+                      sw = Stopwatch.StartNew(); n = 0;
+                      foreach (object s in doc.Styles) n++;
+                      sb.AppendLine(string.Format("A enumerate only (foreach)            {0,8:F0} ms  n={1}", Ms(sw), n));
+
+                      sw = Stopwatch.StartNew(); n = 0; inuse = 0;
+                      foreach (dynamic s in doc.Styles) { n++; if (s.InUse) inuse++; }
+                      sb.AppendLine(string.Format("B foreach + InUse                     {0,8:F0} ms  inuse={1}", Ms(sw), inuse));
+
+                      sw = Stopwatch.StartNew(); n = 0; inuse = 0;
+                      foreach (dynamic s in doc.Styles) { n++; if (s.InUse) { inuse++; string a = s.NameLocal; bool b = s.BuiltIn; } }
+                      sb.AppendLine(string.Format("C foreach + InUse + NameLocal+BuiltIn {0,8:F0} ms  inuse={1}  (the add-in's current walk)", Ms(sw), inuse));
+
+                      sw = Stopwatch.StartNew(); n = 0; inuse = 0;
+                      dynamic styles = doc.Styles;
+                      for (int i = 1; i <= count; i++) { dynamic s = styles[i]; n++; if (s.InUse) inuse++; }
+                      sb.AppendLine(string.Format("D index loop + InUse                  {0,8:F0} ms  inuse={1}", Ms(sw), inuse));
+
+                      try
+                      {
+                          sw = Stopwatch.StartNew(); n = 0; inuse = 0;
+                          IEnumVARIANT e = (IEnumVARIANT)((dynamic)doc.Styles)._NewEnum;
+                          var buf = new object[256]; int got;
+                          while (e.Next(256, buf, out got) == 0 || got > 0)
+                          {
+                              for (int i = 0; i < got; i++) { n++; if (((dynamic)buf[i]).InUse) inuse++; }
+                              if (got < 256) break;
+                          }
+                          sb.AppendLine(string.Format("E Next(256) batch + InUse             {0,8:F0} ms  n={1} inuse={2}", Ms(sw), n, inuse));
+                      }
+                      catch (Exception ex) { sb.AppendLine("E Next(256) failed: " + ex.GetType().Name + " " + ex.Message); }
+
+                      sw = Stopwatch.StartNew();
+                      string xml = doc.Range(0, 0).WordOpenXML;
+                      sb.AppendLine(string.Format("F Range(0,0).WordOpenXML only         {0,8:F0} ms  chars={1}", Ms(sw), xml.Length));
+                  }
+                  return sb.ToString();
+              }
+          }
+          '@
+
+          $word = New-Object -ComObject Word.Application
+          $word.Visible = $false; $word.DisplayAlerts = 0
+          "Word $($word.Version) build $($word.Build)"
+          $doc = $word.Documents.Add()
+          # Add a few custom styles so the document is not the bare template
+          1..40 | ForEach-Object { [void]$doc.Styles.Add("BenchStyle$_", 1) }
+          [StyleBench]::Run($doc)
+          $doc.Close(0); $word.Quit(0)
