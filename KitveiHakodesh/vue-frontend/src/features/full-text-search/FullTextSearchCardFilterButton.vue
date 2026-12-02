@@ -36,7 +36,8 @@ defineExpose({ el })
   /* Same size as the search bar's pill (TopSearchBar). */
   height: var(--page-search-height, 28px);
   /* The bar's padding is 10px above, 4px below: its pill sits 3px under the row's middle. */
-  margin-top: 6px;
+  /* The side panel's bar padding is 4px above, 6px below (--page-bar-padding): there the pill sits 1px above the middle. */
+  margin-top: var(--page-filter-btn-margin-top, 6px);
   /* Outer edge lines up with the search bar's pill (TopSearchBar's 12px inline padding). */
   margin-inline: 0 12px;
   padding: 0 8px;

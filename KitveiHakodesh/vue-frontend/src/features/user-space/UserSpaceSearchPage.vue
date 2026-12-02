@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { watchDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -46,6 +48,8 @@ import { useFolderIndexes } from './useFolderIndexes'
  */
 
 const paneNavigation = usePaneNavigation()
+const hostWindow = useHostWindow()
+const inSidePanel = useIsInNavSidePanel()
 const tabId = paneNavigation.activeTabId
 const settings = useSettingsStore()
 const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
@@ -208,6 +212,15 @@ function fileName(path: string): string {
 
 /** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in a new tab so the results stay. */
 async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false) {
+  try {
+    await openHitTab(path, blockIndex, isNote, isPdfPage)
+  } finally {
+    // In the side panel the reader keeps working in the results: the opened page took the focus, so it goes back to the search field.
+    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+  }
+}
+
+async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean) {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
@@ -221,7 +234,7 @@ async function openHit(path: string, blockIndex: number, isNote = false, isPdfPa
   // The page reads its start block from the tab's view state when it mounts.
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
-  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote } } : {}) })
+  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) })
   tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 
@@ -674,7 +687,7 @@ onMounted(async () => {
           <span>{{ shownHitCount ? $t('userSpace.folderSearchFound', { n: shownHitCount.toLocaleString() }) : '' }}</span>
           <span v-if="folderSearch.filesSearched.value">{{ $t('userSpace.folderSearchFilesSearched', { n: folderSearch.filesSearched.value.toLocaleString() }) }}</span>
         </SearchStageRow>
-        <div v-if="searched && folderSearch.running.value && !resultsMode" style="position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
+        <div v-if="searched && folderSearch.running.value && !resultsMode" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
           <LoadingAnimation />
         </div>
         <FolderTextSearchResultsList

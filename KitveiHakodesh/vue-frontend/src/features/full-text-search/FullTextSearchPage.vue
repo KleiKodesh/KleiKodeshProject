@@ -542,7 +542,7 @@ onBeforeUnmount(() => {
         :message="$t('fullTextSearch.error.unreadableRows', { count: unreadableRowCount.toLocaleString() })"
         @dismiss="unreadableRowCount = 0"
       />
-      <div v-if="isSearching && !filteredCount" style="position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
+      <div v-if="isSearching && !filteredCount" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
         <LoadingAnimation />
       </div>
       <FullTextSearchResultsList
