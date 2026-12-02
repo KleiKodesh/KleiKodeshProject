@@ -62,8 +62,8 @@ async function blankImage(size: { width: number; height: number }): Promise<Imag
 
 /**
  * Where PDF.js's page editor draws a picture on its page (#makeImagePage): fitted inside a margin
- * of 10% of the page width, centred. The page is cropped to that rectangle, so a picture page is
- * as big as its picture and has no white frame.
+ * of 10% of the page width, centred. This box is where the
+ * picture lands; the page is then scaled to the picture's own size (setPageRotations).
  */
 function pictureBox(view: PageBox, imgW: number, imgH: number): PageBox {
   const [x0, y0, x1, y1] = view
@@ -130,12 +130,18 @@ export async function assemblePdf(
   if (!bytes) throw new Error('page editor returned nothing')
   const turns = new Map<number, number>()
   const boxes = new Map<number, PageBox | ((view: PageBox) => PageBox)>()
+  const pictures = new Map<number, { width: number; height: number }>()
   pages.forEach((p, i) => {
     if (p.rotation % 360) turns.set(i, p.rotation)
-    if (p.image) boxes.set(i, (view) => pictureBox(view, p.image!.width, p.image!.height))
+    if (p.image) {
+      // The page is the picture's own size (a downscaled copy may be what the page editor got).
+      const size = p.blankSize ?? { width: p.image.width, height: p.image.height }
+      boxes.set(i, (view) => pictureBox(view, p.image!.width, p.image!.height))
+      pictures.set(i, size)
+    }
     else if (p.crop && p.pageIndex >= 0) boxes.set(i, p.crop)
   })
-  return turns.size || boxes.size ? setPageRotations(bytes, turns, boxes) : bytes
+  return turns.size || boxes.size || pictures.size ? setPageRotations(bytes, turns, boxes, pictures) : bytes
 }
 
 /**
