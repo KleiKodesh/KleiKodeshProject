@@ -21,6 +21,14 @@ export const useHebrewBooksSideEditionStore = defineStore('hebrewBooksSideEditio
   const pickSignal = ref<{ count: number }>({ count: 0 })
   /** The edition on screen in the left side panel right now; null = none shown. */
   const shownEditionId = ref<number | null>(null)
+  /** The picked edition covers the book's text ("in place of the book" side setting) right now, per tab. */
+  const inPlaceOpenByTab = ref<Record<string, boolean>>({})
+  function isInPlaceOpen(tabId: string): boolean {
+    return inPlaceOpenByTab.value[tabId] === true
+  }
+  function setInPlaceOpen(tabId: string, open: boolean) {
+    inPlaceOpenByTab.value = { ...inPlaceOpenByTab.value, [tabId]: open }
+  }
 
   function getPickedEditionId(tabId: string, bookId: number | undefined): number | null {
     return pickedEditionIdByTabBook.value[`${tabId}:${bookId}`] ?? null
@@ -57,6 +65,8 @@ export const useHebrewBooksSideEditionStore = defineStore('hebrewBooksSideEditio
     pickedEditionIdByTabBook,
     pickSignal,
     shownEditionId,
+    isInPlaceOpen,
+    setInPlaceOpen,
     getPickedEditionId,
     pickEdition,
     restorePickedEdition,

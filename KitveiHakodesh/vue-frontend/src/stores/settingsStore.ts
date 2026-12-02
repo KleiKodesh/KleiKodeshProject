@@ -140,8 +140,8 @@ import { logged } from '@/utils/errorLog'
  * the whole app while it is visible. The idle limit is a separate setting.
  */
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
-/** Physical side of the book view a HebrewBooks edition shows in, side by side with the text. */
-export type HbEditionSide = 'left' | 'right'
+/** Where a HebrewBooks edition shows: a side column of the book view (left / right), or in place of the book's text ('replace'). */
+export type HbEditionSide = 'left' | 'right' | 'replace'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one

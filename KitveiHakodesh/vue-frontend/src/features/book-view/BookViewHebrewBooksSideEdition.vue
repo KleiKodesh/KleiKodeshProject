@@ -17,12 +17,15 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
 import { editionAsHebrewBook } from '@/features/hebrewbooks/useHebrewBooks'
 import PdfReaderView from '@/features/pdf-reader/PdfReaderView.vue'
+import type { PdfBookControls } from '@/features/pdf-reader/pdfBookControls'
 import { logged } from '@/utils/errorLog'
 
 const props = defineProps<{
   edition: HebrewBooksEdition
   /** Read when the edition loads: the book view breadcrumb the viewer jumps to. */
   getOutlineTarget: () => string | undefined
+  /** In place of the book: the PDF toolbar carries the way back and the commentary toggles. */
+  bookControls?: PdfBookControls
 }>()
 
 const { t } = useI18n()
@@ -83,7 +86,7 @@ onBeforeUnmount(() => {
     <div v-else-if="errorMessage" class="side-edition-status">{{ errorMessage }}</div>
     <div v-else class="side-edition-frame-wrap">
       <!-- Keyed by the file: another edition is a fresh view (its own document, OCR and position). -->
-      <PdfReaderView :key="pdfUrl!" :url="pdfUrl!" :file-name="edition.title" :outline-target="outlineTarget" />
+      <PdfReaderView :key="pdfUrl!" :url="pdfUrl!" :file-name="edition.title" :outline-target="outlineTarget" :book-controls="bookControls" />
     </div>
   </div>
 </template>

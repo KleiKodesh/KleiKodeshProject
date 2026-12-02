@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n'
 
 /**
  * What the scanned-editions list offers and what picking each thing does - ONE implementation
- * shared by the list shown in the toolbar dropdown (BookViewHebrewBooksEditionsList) and by the
+ * shared by the list shown in the toolbar dropdown (BookViewHebrewBooksPicker) and by the
  * dropdown's row in the toolbar's "more" menu, so the two never drift apart.
  *
  * Every pick opens at the outline entry for the section the reader is in now - read at click

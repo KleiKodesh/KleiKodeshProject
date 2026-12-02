@@ -145,6 +145,7 @@ button.active {
 
 /* ── Dropdown panel ── */
 .versions-dropdown {
+  cursor: default; /* not the toolbar's grab cursor: dragging belongs to the bar only */
   position: absolute;
   min-width: 180px;
   max-width: 300px;

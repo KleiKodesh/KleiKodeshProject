@@ -1092,7 +1092,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
 }
 .sticky-nav {
   flex-shrink: 0;
-  height: 32px;
+  height: var(--toolbar-horizontal-height); /* the same height as the book toolbar */
   font-size: 13px;
 }
 .state-overlay {

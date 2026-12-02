@@ -37,6 +37,7 @@ import CommentaryTreePanel from './commentary/CommentaryTreePanel.vue'
 import CommentaryPanelHost from './commentary/CommentaryPanelHost.vue'
 import DetachedWindow from '@/components/DetachedWindow.vue'
 import BookViewHebrewBooksSideEdition from './BookViewHebrewBooksSideEdition.vue'
+import type { PdfBookControls } from '@/features/pdf-reader/pdfBookControls'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
 import { userItemAsEdition } from './useBookEditionOpen'
 import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
@@ -672,7 +673,7 @@ watch(() => bookViewStore.toggleSearchPanelSignal, () => { onToggleSearchPanel()
 // opens that column.
 const paneNavigation = usePaneNavigation()
 const sideEditionStore = useHebrewBooksSideEditionStore()
-const { opensSideBySide: editionOpensSideBySide, slot: editionSlot } = useHebrewBooksSideEditionMode()
+const { opensSideBySide: editionOpensSideBySide, slot: editionSlot, replacesBook: editionReplacesBook } = useHebrewBooksSideEditionMode()
 
 // The reader's own HebrewBooks items can show side by side too; their own PDFs cannot
 // (the side panel is a HebrewBooks scan).
@@ -693,7 +694,25 @@ type SideSlot = 'side' | 'side-left'
 function isSideSlotOpen(slot: CommentarySlot): boolean {
   return slot === 'side' ? sideCommentaryOpen.value : slot === 'side-left' ? sideLeftCommentaryOpen.value : false
 }
-const sideEditionShown = computed(() => isSideSlotOpen(editionSlot.value) && sideEdition.value != null)
+const sideEditionShown = computed(() => !editionReplacesBook.value && isSideSlotOpen(editionSlot.value) && sideEdition.value != null)
+// "In place of the book": the edition covers the text area (the text view stays mounted underneath, so
+// its position is kept) until the reader goes back. Opened by a pick, never by the setting alone.
+const editionInPlace = computed(() => editionReplacesBook.value && sideEditionStore.isInPlaceOpen(tabId) && sideEdition.value != null)
+/** The edition covers the text: the book toolbar steps aside and the PDF toolbar carries the way back + the panel toggles. */
+const showBookToolbar = computed(() => toolbarVisible.value && !editionInPlace.value)
+const inPlaceBookControls = computed<PdfBookControls>(() => ({
+  backLabel: t('bookView.hebrewBooks.backToBook'),
+  back: () => sideEditionStore.setInPlaceOpen(tabId, false),
+  panels: hasCommentaries.value
+    ? [
+        ...(isWideScreen.value ? [{ slot: 'side' as const, visible: sideCommentaryOpen.value || isDetached('side'), title: t(sideCommentaryOpen.value ? 'bookView.toolbar.close_right' : 'bookView.toolbar.open_right') }] : []),
+        ...(isWideScreen.value ? [{ slot: 'side-left' as const, visible: sideLeftCommentaryOpen.value || isDetached('side-left'), title: t(sideLeftCommentaryOpen.value ? 'bookView.toolbar.close_left' : 'bookView.toolbar.open_left') }] : []),
+      ]
+    : [],
+  togglePanel: toggleCommentaryPanel,
+}))
+watch(editionReplacesBook, (on) => { if (!on) sideEditionStore.setInPlaceOpen(tabId, false) })
+onBeforeUnmount(() => sideEditionStore.setInPlaceOpen(tabId, false))
 /** Whether this side column shows the edition (not commentary) right now. */
 function isSideEditionIn(slot: CommentarySlot): boolean {
   return sideEditionShown.value && editionSlot.value === slot
@@ -713,7 +732,7 @@ function sideColumnFraction(slot: SideSlot): number {
 }
 
 watch(
-  () => (sideEditionShown.value ? sideEdition.value!.id : null),
+  () => (sideEditionShown.value || editionInPlace.value ? sideEdition.value!.id : null),
   (shownId) => sideEditionStore.setShownEditionId(shownId),
   { immediate: true },
 )
@@ -737,6 +756,7 @@ function sideEditionPersistState(): SideEditionPersistState {
 }
 
 watch(() => sideEditionStore.pickSignal, (signal) => {
+  if (editionReplacesBook.value) { sideEditionStore.setInPlaceOpen(tabId, true); return }
   if (!isWideScreen.value) return
   // The edition takes that side column, so a commentary detached from it comes back first.
   panels[editionSlot.value].detachment.attach()
@@ -744,7 +764,9 @@ watch(() => sideEditionStore.pickSignal, (signal) => {
 })
 // Switching sides while an edition is on screen moves it: the new side opens, and the side
 // it leaves closes (it was open only to show the edition).
-watch(editionSlot, (newSlot, oldSlot) => {
+// (null while the edition replaces the book: no column to move)
+watch(() => (editionReplacesBook.value ? null : editionSlot.value), (newSlot, oldSlot) => {
+  if (!newSlot || !oldSlot) return
   // Only a column open in place can be showing the edition; a commentary in its own window is not one.
   if (!isWideScreen.value || !isOpenInPlace(oldSlot) || !sideEdition.value) return
   panels[oldSlot].visible.value = false
@@ -782,7 +804,7 @@ function getSideEditionOutlineTarget(): string | undefined {
     />
     <!-- Top toolbar -->
     <BookViewToolbar
-      v-if="toolbarVisible && toolbarPosition === 'top'"
+      v-if="showBookToolbar && toolbarPosition === 'top'"
       ref="toolbarRef"
       v-bind="toolbarProps"
       @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
@@ -812,7 +834,7 @@ function getSideEditionOutlineTarget(): string | undefined {
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
     <div class="body-row" dir="rtl">
       <BookViewToolbar
-        v-if="toolbarVisible && (toolbarPosition === 'right' || toolbarPosition === 'left')"
+        v-if="showBookToolbar && (toolbarPosition === 'right' || toolbarPosition === 'left')"
         ref="toolbarRef"
         v-bind="toolbarProps"
         :class="toolbarPosition === 'left' ? 'toolbar-order-end' : ''"
@@ -962,6 +984,14 @@ function getSideEditionOutlineTarget(): string | undefined {
             </template>
 
             <div class="side-lines">
+              <!-- "In place of the book": the scanned edition covers the text area (the editions button then returns to the book); the text view below keeps its place. -->
+              <BookViewHebrewBooksSideEdition
+                v-if="editionInPlace"
+                class="in-place-edition"
+                :edition="sideEdition!"
+                :get-outline-target="getSideEditionOutlineTarget"
+                :book-controls="inPlaceBookControls"
+              />
               <SplitPane v-model="panels.bottom.fraction.value" :bottom-visible="bottomCommentaryOpen">
                 <template #top>
                   <!-- Created only once the saved position has been read: a windowed
@@ -1211,7 +1241,7 @@ function getSideEditionOutlineTarget(): string | undefined {
 
     <!-- Bottom toolbar -->
     <BookViewToolbar
-      v-if="toolbarVisible && toolbarPosition === 'bottom'"
+      v-if="showBookToolbar && toolbarPosition === 'bottom'"
       ref="toolbarRef"
       v-bind="toolbarProps"
       @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
@@ -1345,11 +1375,18 @@ function getSideEditionOutlineTarget(): string | undefined {
 }
 
 .side-lines {
+  position: relative;
   flex: 1;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.in-place-edition {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
 }
 
 /* VS Code's sash model, as in SplitPane: a hairline at rest, a wide invisible grab

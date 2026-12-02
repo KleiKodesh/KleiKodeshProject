@@ -8,6 +8,7 @@ import PdfFindOptions from './PdfFindOptions.vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import PdfReaderToolbar from './PdfReaderToolbar.vue'
+import type { PdfBookControls } from './pdfBookControls'
 import { usePdfScroller } from './usePdfScroller'
 import { disposeThumbnailEngine, thumbnailEngineFor } from './pdfThumbnailEngine'
 import { usePdfZoomInput } from './usePdfZoomInput'
@@ -85,6 +86,8 @@ const props = defineProps<{
   initialPage?: number | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
+  /** Shown in place of a book (book view): the toolbar then carries the way back and the commentary panel toggles. */
+  bookControls?: PdfBookControls
 }>()
 
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
@@ -809,6 +812,7 @@ function showSideMode(mode: PdfSideMode) {
   <div ref="root" class="pdf-reader" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
     <PdfReaderToolbar
       v-if="toolbarVisible"
+      :book-controls="bookControls"
       :file-path="filePath ?? null"
       :page-number="pdf.pageNumber.value"
       :page-count="pdf.pageCount.value"

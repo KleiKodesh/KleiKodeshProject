@@ -86,13 +86,17 @@
     "pages": "{n} pp.",
     "possibleMatch": "Possible match",
     "recommended": "Recommended",
-    "showInSidePanel": "Show in side panel",
-    "sidePanelSide": "Side",
-    "sidePanelRight": "Right",
-    "sidePanelLeft": "Left",
+    "addFileShort": "From computer",
+    "addHebrewBooksShort": "From HebrewBooks",
+    "openIn": "Open in -",
+    "openInTab": "New tab",
+    "openInPlace": "In place of the book",
+    "openInRight": "Right panel",
+    "openInLeft": "Left panel",
+    "backToBook": "Back to the book",
     "sideLoadFailed": "Loading the edition failed",
     "sideLoading": "Loading edition...",
-    "title": "Scanned editions on HebrewBooks"
+    "title": "Scanned editions"
   },
   "link": {
     "copied": "Link copied",

@@ -19,7 +19,8 @@ import { storeToRefs } from 'pinia'
 import { IconDocumentPdf20Regular as IconHebrewBooks } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import BookViewHebrewBooksEditionsList from './BookViewHebrewBooksEditionsList.vue'
+import { HB_EDITION_TARGETS } from './useHebrewBooksSideEditionMode'
+import BookViewHebrewBooksPicker from './BookViewHebrewBooksPicker.vue'
 import BookViewHebrewBooksAddDialog from './BookViewHebrewBooksAddDialog.vue'
 import { userItemAsEdition } from './useBookEditionOpen'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -92,16 +93,9 @@ function moreMenuRow() {
   const c = choices
   const items: ContextMenuLeafItem[] = []
   if (c.sideBySide.isSideBySideAvailable.value) {
-    items.push({ type: 'checkbox', label: t('bookView.hebrewBooks.showInSidePanel'), checked: c.sideBySide.isToggleOn.value, onChange: (on) => { c.sideBySide.isToggleOn.value = on } })
-    if (c.sideBySide.isToggleOn.value) {
-      for (const side of ['right', 'left'] as const) {
-        items.push({
-          type: 'checkbox',
-          label: `${t('bookView.hebrewBooks.sidePanelSide')}: ${t(side === 'right' ? 'bookView.hebrewBooks.sidePanelRight' : 'bookView.hebrewBooks.sidePanelLeft')}`,
-          checked: c.sideBySide.side.value === side,
-          onChange: () => { c.sideBySide.side.value = side },
-        })
-      }
+    items.push({ type: 'heading', label: t('bookView.hebrewBooks.openIn') })
+    for (const choice of HB_EDITION_TARGETS) {
+      items.push({ type: 'checkbox', label: t(choice.labelKey), checked: c.sideBySide.target.value === choice.value, onChange: () => { c.sideBySide.target.value = choice.value } })
     }
     items.push({ type: 'separator' })
   }
@@ -159,7 +153,7 @@ const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`
     </button>
 
     <div v-if="isOpen" ref="dropdownRef" class="editions-dropdown" :class="dropdownPositionClass">
-      <BookViewHebrewBooksEditionsList :editions="editions" :talmud-pdf-path="talmudPdfPath" @picked="setOpen(false)" @add-hebrew-book="openAddDialog" />
+      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" @picked="setOpen(false)" @add-hebrew-book="openAddDialog" />
     </div>
     <BookViewHebrewBooksAddDialog
       v-if="isAddDialogOpen"
@@ -194,17 +188,14 @@ const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`
 /* ── Dropdown panel ── */
 .editions-dropdown {
   position: absolute;
-  min-width: 180px;
-  max-width: 300px;
-  max-height: 320px;
-  overflow-y: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 4px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   z-index: 100;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-color) transparent;
+  overflow: hidden;
+  /* the toolbar's grab cursor is inherited by what hangs off it; dragging belongs to the bar only */
+  cursor: default;
 }
 
 /* ── Positioning based on toolbar position ── */

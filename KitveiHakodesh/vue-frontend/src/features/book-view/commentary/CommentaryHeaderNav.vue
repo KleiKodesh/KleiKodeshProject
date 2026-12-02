@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, h, onMounted, nextTick } from 'vue'
 import { normalize } from '@/utils/normalizeText'
 import {
   IconChevronDown20Regular,
@@ -11,9 +11,12 @@ import {
   IconFilter20Regular,
   IconLink20Regular,
   IconLinkDismiss20Regular,
+  IconMoreHorizontal20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
+import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import type { PinnedCommentaryGroup } from '../bookViewTypes'
 import { useI18n } from 'vue-i18n'
 
@@ -45,6 +48,60 @@ const filterBtnRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)
 
 defineExpose({ filterBtnRef })
+
+// ── Overflow ──────────────────────────────────────────────────────────────────
+// A narrow panel cannot hold every button: they collapse into a "more" menu, worst-first, the way the
+// book toolbar's do. The filter button, the search box (kept at least MIN_SEARCH wide) and the close
+// button always stay. Widths are a button (24) plus the row's gap (2), a separator-and-gap for the pairs.
+const navEl = ref<HTMLElement | null>(null)
+const navWidth = useHostElementSize(navEl).width
+type OverflowKey = 'detach' | 'follow' | 'open-book' | 'sections' | 'groups'
+const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'open-book', 'sections', 'groups']
+const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
+const MIN_SEARCH = 70
+const FIXED_WIDTH = 26 + 20 // the filter button, its separator and gaps
+const MORE_WIDTH = 26 // the more button: only counted once something has to collapse
+const collapsedKeys = computed<Set<OverflowKey>>(() => {
+  const collapsed = new Set<OverflowKey>()
+  const present = COLLAPSE_ORDER.filter((key) => key !== 'follow' || props.detached)
+  if (!navWidth.value) return collapsed
+  let used = FIXED_WIDTH + MIN_SEARCH + present.reduce((sum, key) => sum + ITEM_WIDTH[key], 0)
+  // Nothing collapses (and no more button shows) until the row really does not fit.
+  if (used <= navWidth.value) return collapsed
+  used += MORE_WIDTH
+  for (const key of present) {
+    if (used <= navWidth.value) break
+    collapsed.add(key)
+    used -= ITEM_WIDTH[key]
+  }
+  return collapsed
+})
+const hasOverflow = computed(() => collapsedKeys.value.size > 0)
+const moreBtnRef = ref<HTMLElement | null>(null)
+const moreMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+function openMore() {
+  const r = moreBtnRef.value?.getBoundingClientRect()
+  if (r) void moreMenu.value?.showAtPosition(r.left, r.bottom + 3, r.right)
+}
+const DetachGlyph = () => h(PaneWindowGlyph, { kind: props.detached ? 'pop-in' : 'pop-out' })
+/** One row per collapsed button, in the row's own order; each does what its button does. */
+const moreItems = computed<ContextMenuItem[]>(() => {
+  const items: ContextMenuItem[] = []
+  const collapsed = collapsedKeys.value
+  const group = (list: ContextMenuItem[]) => { if (items.length) items.push({ type: 'separator' }); items.push(...list) }
+  if (collapsed.has('groups')) group([
+    { icon: IconChevronUp20Regular, label: t('bookView.commentary.prevCommentary'), disabled: !hasPrevious.value, action: () => navigateToGroup(props.groups[activeIndex.value - 1]!) },
+    { icon: IconChevronDown20Regular, label: t('bookView.commentary.nextCommentary'), disabled: !hasNext.value, action: () => navigateToGroup(props.groups[activeIndex.value + 1]!) },
+  ])
+  if (collapsed.has('sections')) group([
+    { icon: IconChevronRight20Regular, label: t('bookView.commentary.prevSection'), disabled: !props.activePinnedGroup, action: () => props.activePinnedGroup && emit('navigate-section', 'prev', props.activePinnedGroup.bookId) },
+    { icon: IconChevronLeft20Regular, label: t('bookView.commentary.nextSection'), disabled: !props.activePinnedGroup, action: () => props.activePinnedGroup && emit('navigate-section', 'next', props.activePinnedGroup.bookId) },
+  ])
+  if (collapsed.has('open-book')) group([{ icon: IconBookOpen20Regular, label: openBookTooltip.value, action: openActiveBook }])
+  if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
+  if (collapsed.has('detach')) group([{ icon: DetachGlyph, label: props.detached ? t('bookView.commentary.attach') : t('bookView.commentary.detach'), action: () => emit('toggle-detached') }])
+  return items
+})
 const componentId = Math.random().toString(36).slice(2)
 
 onMounted(() => nextTick(() => inputRef.value?.focus()))
@@ -145,7 +202,7 @@ function handleKeydown(e: KeyboardEvent) {
 
 <template>
   <!-- Always RTL, even in English UI: it sits over Hebrew text. -->
-  <div class="nav" dir="rtl">
+  <div ref="navEl" class="nav" dir="rtl">
     <button
       ref="filterBtnRef"
       class="btn c-pointer hover-bg"
@@ -172,6 +229,7 @@ function handleKeydown(e: KeyboardEvent) {
         <option v-for="g in groups" :key="`${g.bookId}::${g.sectionLabel ?? ''}::${g.subSectionLabel ?? ''}`" :value="groupLabel(g)" />
       </datalist>
     </div>
+    <template v-if="!collapsedKeys.has('groups')">
     <button
       class="btn c-pointer hover-bg"
       :disabled="!hasPrevious"
@@ -189,6 +247,8 @@ function handleKeydown(e: KeyboardEvent) {
       <IconChevronDown20Regular />
     </button>
     <div class="sep" />
+    </template>
+    <template v-if="!collapsedKeys.has('sections')">
     <button
       class="btn c-pointer hover-bg"
       :title="$t('bookView.commentary.prevSection')"
@@ -206,7 +266,9 @@ function handleKeydown(e: KeyboardEvent) {
       <IconChevronLeft20Regular class="dir-icon" />
     </button>
     <div class="sep" />
+    </template>
     <button
+      v-if="!collapsedKeys.has('open-book')"
       class="btn c-pointer hover-bg"
       :title="openBookTooltip"
       @click.stop="openActiveBook()"
@@ -214,7 +276,7 @@ function handleKeydown(e: KeyboardEvent) {
       <IconBookOpen20Regular />
     </button>
     <button
-      v-if="detached"
+      v-if="detached && !collapsedKeys.has('follow')"
       class="btn c-pointer hover-bg"
       :class="{ active: followsBook }"
       data-testid="commentary-follow-book"
@@ -225,6 +287,7 @@ function handleKeydown(e: KeyboardEvent) {
       <IconLinkDismiss20Regular v-else />
     </button>
     <button
+      v-if="!collapsedKeys.has('detach')"
       class="btn c-pointer hover-bg"
       data-testid="commentary-toggle-detached"
       :title="detached ? $t('bookView.commentary.attach') : $t('bookView.commentary.detach')"
@@ -232,6 +295,17 @@ function handleKeydown(e: KeyboardEvent) {
     >
       <PaneWindowGlyph :kind="detached ? 'pop-in' : 'pop-out'" />
     </button>
+    <button
+      v-if="hasOverflow"
+      ref="moreBtnRef"
+      class="btn c-pointer hover-bg"
+      :title="$t('bookView.toolbar.more')"
+      aria-haspopup="menu"
+      @click.stop="openMore"
+    >
+      <IconMoreHorizontal20Regular />
+    </button>
+    <ContextMenu ref="moreMenu" :items="moreItems" />
     <button
       class="btn c-pointer hover-bg close-btn"
       :title="$t('bookView.commentary.closePanel')"
@@ -248,7 +322,7 @@ function handleKeydown(e: KeyboardEvent) {
   align-items: center;
   gap: 2px;
   width: 100%;
-  height: 32px;
+  height: var(--toolbar-horizontal-height);
   overflow: hidden;
   /* --bg-toolbar plus the same bottom rule the book view's top toolbar carries: this strip
      is a row of controls, not reading surface, so it should read as chrome like the

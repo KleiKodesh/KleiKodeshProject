@@ -7,10 +7,11 @@ import {
   IconSearch20Regular,
   IconInfo20Regular,
   IconLayoutRowTwo20Regular,
-  IconLayoutColumnTwo20Regular,
   IconLayoutRowTwoFocusBottom20Filled,
-  IconLayoutColumnTwoFocusRight20Filled,
-  IconLayoutColumnTwoFocusLeft20Filled,
+  IconPanelRight20Regular,
+  IconPanelRight20Filled,
+  IconPanelLeft20Regular,
+  IconPanelLeft20Filled,
   IconZoomIn20Regular,
   IconZoomOut20Regular,
   IconTimeline20Regular,
@@ -246,9 +247,9 @@ const bottomCommentaryTitle = computed(() =>
 
 // While a side column shows a scanned edition instead of commentary, its button says so.
 const sideEditionStore = useHebrewBooksSideEditionStore()
-const { slot: editionSlot } = useHebrewBooksSideEditionMode()
+const { slot: editionSlot, replacesBook: editionReplacesBook } = useHebrewBooksSideEditionMode()
 function showsEdition(slot: 'side' | 'side-left'): boolean {
-  return sideEditionStore.isEditionShown() && editionSlot.value === slot
+  return sideEditionStore.isEditionShown() && !editionReplacesBook.value && editionSlot.value === slot
 }
 
 const sideCommentaryTitle = computed(() =>
@@ -397,8 +398,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'page-box':
         break
       case 'side-commentaries':
-        items.push({ type: 'checkbox', icon: props.sideCommentaryVisible ? IconLayoutColumnTwoFocusRight20Filled : IconLayoutColumnTwo20Regular, label: sideCommentaryTitle.value, checked: !!props.sideCommentaryVisible, onChange: () => { hide(); emit('toggleSideCommentary') } })
-        items.push({ type: 'checkbox', icon: props.sideLeftCommentaryVisible ? IconLayoutColumnTwoFocusLeft20Filled : IconLayoutColumnTwo20Regular, label: sideLeftCommentaryTitle.value, checked: !!props.sideLeftCommentaryVisible, onChange: () => { hide(); emit('toggleSideLeftCommentary') } })
+        items.push({ type: 'checkbox', icon: props.sideCommentaryVisible ? IconPanelRight20Filled : IconPanelRight20Regular, label: sideCommentaryTitle.value, checked: !!props.sideCommentaryVisible, onChange: () => { hide(); emit('toggleSideCommentary') } })
+        items.push({ type: 'checkbox', icon: props.sideLeftCommentaryVisible ? IconPanelLeft20Filled : IconPanelLeft20Regular, label: sideLeftCommentaryTitle.value, checked: !!props.sideLeftCommentaryVisible, onChange: () => { hide(); emit('toggleSideLeftCommentary') } })
         break
       case 'bottom-commentary':
         items.push({ type: 'checkbox', icon: props.bottomCommentaryVisible ? IconLayoutRowTwoFocusBottom20Filled : IconLayoutRowTwo20Regular, label: bottomCommentaryTitle.value, checked: !!props.bottomCommentaryVisible, onChange: () => { hide(); emit('toggleBottomCommentary') } })
@@ -476,8 +477,8 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       :title="sideCommentaryTitle"
       @click="$emit('toggleSideCommentary')"
     >
-      <IconLayoutColumnTwoFocusRight20Filled v-if="sideCommentaryVisible" />
-      <IconLayoutColumnTwo20Regular v-else />
+      <IconPanelRight20Filled v-if="sideCommentaryVisible" />
+      <IconPanelRight20Regular v-else />
     </button>
     <button
       v-if="hasCommentaries"
@@ -496,8 +497,8 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       :title="sideLeftCommentaryTitle"
       @click="$emit('toggleSideLeftCommentary')"
     >
-      <IconLayoutColumnTwoFocusLeft20Filled v-if="sideLeftCommentaryVisible" />
-      <IconLayoutColumnTwo20Regular v-else />
+      <IconPanelLeft20Filled v-if="sideLeftCommentaryVisible" />
+      <IconPanelLeft20Regular v-else />
     </button>
     <!--
       Hidden with the panel toggles above, though it is one app-wide persisted
