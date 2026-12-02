@@ -11,6 +11,11 @@ name: Service AOT publish
 
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Put the result on the shared service-aot pre-release (off = only check that it publishes)
+        type: boolean
+        default: true
 
 permissions:
   contents: write   # the service-aot pre-release
@@ -56,6 +61,7 @@ jobs:
           retention-days: 7
 
       - name: Put it on the service-aot pre-release
+        if: inputs.upload
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
