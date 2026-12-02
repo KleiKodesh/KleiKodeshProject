@@ -12,12 +12,12 @@ namespace RegexFindTaskPaneDebugger
 
         public int GetStylesCount() => 15;
 
-        public IEnumerable<string> GetStyleNames() => new[]
+        public void LoadStyleNames(System.Action<List<string>> done) => done(new List<string>
         {
             "Normal", "Heading 1", "Heading 2", "Heading 3",
             "Body Text", "Caption", "Quote", "Intense Quote",
             "List Paragraph", "Title", "Subtitle", "Emphasis",
             "Strong", "Book Title", "Default Paragraph Style"
-        };
+        });
     }
 }

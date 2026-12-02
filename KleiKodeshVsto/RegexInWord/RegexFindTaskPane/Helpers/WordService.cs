@@ -16,16 +16,15 @@ namespace RegexFindTaskPane.Helpers
             catch { return -1; }
         }
 
-        public IEnumerable<string> GetStyleNames()
+        public void LoadStyleNames(System.Action<List<string>> done)
         {
             var doc = ActiveDocument;
-            if (doc == null) yield break;
-            foreach (Style s in doc.Styles)
-            {
-                string name = null;
-                try { if (s.InUse) name = s.NameLocal; } catch { }
-                if (name != null) yield return name;
-            }
+            if (doc == null) { done(new List<string>()); return; }
+
+            var names = new List<string>();
+            KleiKodesh.Helpers.ChunkedStyleWalk.Run(doc,
+                s => { if (s.InUse) names.Add(s.NameLocal); },
+                completed => done(completed ? names : null));
         }
     }
 }

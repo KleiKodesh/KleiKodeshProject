@@ -14,8 +14,12 @@ namespace RegexFindTaskPane.Search
         Document ActiveDocument { get; }
         Selection Selection { get; }
 
-        /// <summary>Returns all in-use style names from the active document.</summary>
-        IEnumerable<string> GetStyleNames();
+        /// <summary>
+        /// Reads the in-use style names of the active document in short UI-thread slices (Word
+        /// stays responsive) and hands the finished list to <paramref name="done"/>; null when the
+        /// read failed, so the caller keeps its previous list.
+        /// </summary>
+        void LoadStyleNames(System.Action<List<string>> done);
 
         /// <summary>
         /// The active document's total style count, or -1 with no document. One

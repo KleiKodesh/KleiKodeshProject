@@ -82,8 +82,23 @@ namespace RegexFindTaskPane.UI
             {
                 _lastSeenStylesCount = _word.GetStylesCount();
                 try { _lastSeenDocName = _word.ActiveDocument?.Name; } catch { }
-                var names = _word.GetStyleNames().ToList();
+            }
+            catch { _styleRefreshInProgress = false; return; }
 
+            // The walk runs in short slices; the in-progress flag stays set until it finishes.
+            _word.LoadStyleNames(names =>
+            {
+                try { if (names != null) ApplyStyleNames(names); }
+                finally { _styleRefreshInProgress = false; }
+
+                // The document may have changed while the walk ran; a refresh asked for then was dropped by the flag.
+                if (StylesLookChanged()) LoadStyles();
+            });
+        }
+
+        void ApplyStyleNames(System.Collections.Generic.List<string> names)
+        {
+            {
                 // Only rebuild if actually changed — avoids clearing ComboBox selection
                 bool changed = names.Count != StyleList.Count
                             || !names.SequenceEqual(StyleList);
@@ -103,10 +118,6 @@ namespace RegexFindTaskPane.UI
                     if (!string.IsNullOrEmpty(replaceStyle))
                         ReplaceFormatting.StyleName = replaceStyle;
                 }
-            }
-            finally
-            {
-                _styleRefreshInProgress = false;
             }
         }
 

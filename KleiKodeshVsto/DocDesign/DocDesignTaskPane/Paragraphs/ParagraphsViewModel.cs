@@ -109,40 +109,49 @@ namespace DocDesignTaskPane.Paragraphs
             if (_refreshInProgress) return;
             _refreshInProgress = true;
 
+            var doc = Vsto.ActiveDocument;
+            if (doc == null) { _refreshInProgress = false; return; }
+
             try
             {
-                var doc = Vsto.ActiveDocument;
-                if (doc == null) return;
+                _lastSeenStylesCount = doc.Styles.Count;
+                _lastSeenDocName = doc.Name;
+            }
+            catch { }
 
-                try
+            // The walk runs in short slices (Word stays responsive); the flag stays set until it ends.
+            // Collect (name, builtIn) per in-use style, apply once at the end.
+            var found = new List<KeyValuePair<string, bool>>();
+            KleiKodesh.Helpers.ChunkedStyleWalk.Run(doc,
+                s => { if (s.InUse) found.Add(new KeyValuePair<string, bool>(s.NameLocal.ToLower(), s.BuiltIn)); },
+                completed =>
                 {
-                    _lastSeenStylesCount = doc.Styles.Count;
-                    _lastSeenDocName = doc.Name;
-                }
-                catch { }
+                    try { if (completed) ApplyFoundStyles(found); }
+                    finally { _refreshInProgress = false; }
 
-                // Single-pass: build fetched set and add new entries in one loop
+                    // The document may have changed while the walk ran; a refresh asked for then was dropped by the flag.
+                    if (StylesLookChanged()) RefreshActiveStylesAction();
+                });
+        }
+
+        void ApplyFoundStyles(List<KeyValuePair<string, bool>> found)
+        {
+            {
                 var fetchedNames = new HashSet<string>();
                 var existingNames = new HashSet<string>(ActiveStyles.Select(s => s.Name));
 
-                foreach (Style s in doc.Styles)
+                foreach (var entry in found)
                 {
-                    try
+                    string name = entry.Key;
+                    fetchedNames.Add(name);
+                    if (!existingNames.Contains(name))
                     {
-                        if (!s.InUse) continue;
-                        string name = s.NameLocal.ToLower();
-                        fetchedNames.Add(name);
-                        if (!existingNames.Contains(name))
+                        ActiveStyles.Add(new ActiveStyle
                         {
-                            bool builtIn = s.BuiltIn;
-                            ActiveStyles.Add(new ActiveStyle
-                            {
-                                Name = name,
-                                Apply = !(builtIn && (name.StartsWith("head") || name.StartsWith("כותר")))
-                            });
-                        }
+                            Name = name,
+                            Apply = !(entry.Value && (name.StartsWith("head") || name.StartsWith("כותר")))
+                        });
                     }
-                    catch { }
                 }
 
                 // Remove styles no longer in the doc
@@ -155,10 +164,6 @@ namespace DocDesignTaskPane.Paragraphs
                 CheckAllStyles = ActiveStyles.All(s => s.Apply) ? true
                                : ActiveStyles.All(s => !s.Apply) ? false
                                : (bool?)null;
-            }
-            finally
-            {
-                _refreshInProgress = false;
             }
         }
 
