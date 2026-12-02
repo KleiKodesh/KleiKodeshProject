@@ -155,6 +155,8 @@ export interface Tab {
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
+  // The User Space search page was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
+  userSpaceSearchBlank?: boolean
   // Query for the local-file-search page (route '/file-search'), saved so the input
   // survives navigating away and back. Kept separate from searchQuery, which the FTS
   // page owns — sharing that field leaked an FTS query into the file-search input.
@@ -298,6 +300,7 @@ const WATCHED_FIELDS = [
   'fileSearchQuery',
   'catalogBrowseCategoryId',
   'userSpaceBrowsePath',
+  'userSpaceSearchBlank',
   'tocPath',
 ] as const satisfies readonly (keyof Tab)[]
 
@@ -806,6 +809,7 @@ export const useTabStore = defineStore('tabs', () => {
       isFileRoute &&
       (tab.localFilePath !== patch.localFilePath || tab.localFileHbBookId !== patch.localFileHbBookId)
     if (fileChanged) patch.localFileVirtualUrl = undefined
+    delete tab.userSpaceSearchBlank   // Back/Forward shows that frame's own search
     Object.assign(tab, patch)
     if (fileChanged) {
       void useLocalFileStore().restoreTab(tab.id, true)
@@ -1364,6 +1368,9 @@ export const useTabStore = defineStore('tabs', () => {
       freshSearchTabs.add(tab.id)
       // The old query would keep the page out of its blank (options card) state.
       delete tab.searchQuery
+      if (patch.route === '/user-space-search') tab.userSpaceSearchBlank = true
+    } else if (restoringLocation && patch.route === '/user-space-search') {
+      delete tab.userSpaceSearchBlank
     }
 
     // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;

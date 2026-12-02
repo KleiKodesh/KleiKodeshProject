@@ -177,6 +177,7 @@ async function startSearch(term: string) {
   // One search runs at a time: another tab's different one is stopped or kept by the user's answer, before this page changes anything.
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
+  tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
   forgetScroll()
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
@@ -592,7 +593,7 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
 const startFresh = tabStore.consumeFreshSearch(tabId)
 
 async function restoreResults() {
-  if (startFresh) return
+  if (startFresh || tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank) return
   const saved = await tabStore.getTabViewState(tabId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
   if (saved?.searchSortOrder === 'relevance') {
