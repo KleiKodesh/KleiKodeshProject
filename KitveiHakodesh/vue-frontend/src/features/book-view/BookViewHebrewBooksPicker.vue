@@ -88,7 +88,7 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
       </button>
 
       <template v-if="visibleEditions.length">
-        <div v-if="userEditions.length || talmudPdfPath" class="hb-group">{{ $t('bookView.hebrewBooks.suggestions') }}</div>
+        <div v-if="userEditions.length || talmudPdfPath" class="hb-separator" role="separator" />
         <button
           v-for="edition in visibleEditions"
           :key="edition.id"
@@ -174,6 +174,10 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
 }
+.hb-separator {
+  height: 1px;
+  background: var(--border-color, rgba(0, 0, 0, 0.12));
+}
 .hb-group {
   padding: 4px 10px 2px;
   font-size: 10px;
@@ -221,6 +225,10 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A title straight in the row (no tags line): it must not grow to the row's height and sit at its top. */
+.hb-card > .hb-title {
+  flex: 0 0 auto;
 }
 .hb-meta {
   font-size: 10px;
