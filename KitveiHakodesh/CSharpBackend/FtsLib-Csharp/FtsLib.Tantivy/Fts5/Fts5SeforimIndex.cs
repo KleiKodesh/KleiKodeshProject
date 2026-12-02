@@ -167,7 +167,10 @@ namespace FtsLib.Fts5
             }
 
             onStage?.Invoke("expand");
-            var request = ToRequest(query);
+            // A query with a quoted phrase is sent as FtsLib parsed it: its words as a plain AND
+            // (the phrase is checked on each fetched line, CarriesPhrases), with no quote that
+            // would turn on the engine's Otzaria literal-phrase mode (adjacency, across lines).
+            var request = ToRequest(QueryParser.QuotedPhrases(query).Count > 0 ? FromParsed(parsed) : query);
             if (books != null) request.Books = books;
             if (afterPosition > 0) request.AfterPosition = afterPosition - 1;
             if (noHits) request.PositionRanges = new List<(long First, long Last)>();
@@ -320,6 +323,30 @@ namespace FtsLib.Fts5
                 }
             }
             return request;
+        }
+
+        /// <summary>FtsLib's parse written back as an engine query, one token per word, '|'
+        /// between a group's alternatives: a literal as its pattern (quotes and marks already
+        /// gone, a quoted phrase's operators dropped), a wildcard with its '*' / '?', fuzzy with
+        /// '~N', grammar with its '%' sides, '^' for spelling variants.</summary>
+        static string FromParsed(ParsedQuery parsed)
+        {
+            var sb = new StringBuilder();
+            foreach (var group in parsed.Groups)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                for (int a = 0; a < group.Alternatives.Count; a++)
+                {
+                    var alt = group.Alternatives[a];
+                    if (a > 0) sb.Append(" | ");
+                    if (alt.ExpandKetiv) sb.Append('^');
+                    if (alt.GrammarExpandPrefixes) sb.Append('%');
+                    sb.Append(alt.Pattern);
+                    if (alt.GrammarExpandSuffixes) sb.Append('%');
+                    if (alt.IsFuzzy) sb.Append('~').Append(alt.FuzzyDistance.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            return sb.ToString();
         }
 
         /// <summary>The blocks (books) a scope takes, by FtsLib's scope rules over the corpus's
