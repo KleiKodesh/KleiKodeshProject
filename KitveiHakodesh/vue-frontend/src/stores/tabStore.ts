@@ -148,6 +148,13 @@ export interface Tab {
   // Computer folder the UserSpace page (route '/user-space') opens at, stamped by a home
   // folder card. One-shot: UserSpacePage consumes and clears it. Transient.
   userSpaceFolderPath?: string
+  // The folder the catalog page (route '/books') was left in, saved when the page unmounts so a tab
+  // switch, Back/Forward or a session reload returns to it. Persisted. A fresh navigation to the page
+  // (nav button, home tile) clears it (applyTabPatch), and a new tab never has it.
+  catalogBrowseCategoryId?: number
+  // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
+  // (useUserSpace.pathKeys).
+  userSpaceBrowsePath?: string[]
   // Query for the local-file-search page (route '/file-search'), saved so the input
   // survives navigating away and back. Kept separate from searchQuery, which the FTS
   // page owns — sharing that field leaked an FTS query into the file-search input.
@@ -289,6 +296,8 @@ const WATCHED_FIELDS = [
   'booksSearchQuery',
   'hebrewBooksSearchQuery',
   'fileSearchQuery',
+  'catalogBrowseCategoryId',
+  'userSpaceBrowsePath',
   'tocPath',
 ] as const satisfies readonly (keyof Tab)[]
 
@@ -1335,6 +1344,13 @@ export const useTabStore = defineStore('tabs', () => {
     // Fields the patch DOES set survive: they are written by the Object.assign below.
     if (changesIdentity(tab, patch)) {
       for (const field of POSITION_FIELDS) delete tab[field]
+    }
+
+    // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;
+    // Back/Forward and tab switches never come through here, so they keep the saved folder.
+    if (patch.route !== undefined && patch.route !== tab.route) {
+      if (patch.route === '/books') delete tab.catalogBrowseCategoryId
+      if (patch.route === '/user-space') delete tab.userSpaceBrowsePath
     }
 
     Object.assign(tab, patch)

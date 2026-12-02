@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useTabStore } from '@/stores/tabStore'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { useBookCatalog } from './useBookCatalog'
 import { useCatalogPageShell } from './useCatalogPageShell'
@@ -154,10 +155,29 @@ watch(
   { immediate: true },
 )
 
+// The folder the page was left in (tab switch, Back/Forward, session reload) comes back; a fresh
+// navigation or a new tab has none saved (tabStore.applyTabPatch). A home folder card's stamp wins.
+const tabId = paneNavigation.activeTabId
+const savedCategoryId = paneNavigation.activeTab.catalogBrowseCategoryId
+const restoringFolder = savedCategoryId !== undefined && paneNavigation.activeTab.catalogCategoryId === undefined
+const openingFolder = ref(restoringFolder)
+if (restoringFolder) {
+  void openCategory(savedCategoryId!).catch(() => false).then((opened) => {
+    openingFolder.value = false
+    if (!opened) return openSearch()
+    editingSearch.value = false
+    focusSearchInput()
+  })
+}
+onBeforeUnmount(() => {
+  const here = path.value[path.value.length - 1]!
+  useTabStore().updateTab(tabId, { catalogBrowseCategoryId: path.value.length > 1 ? here.id : undefined })
+})
+
 onMounted(() => {
   load()
   // Already at a folder (a home folder card) — keep the path showing.
-  if (path.value.length > 1) return
+  if (path.value.length > 1 || restoringFolder) return
   // Open with the field ready to type in — the catalog is a place you usually
   // arrive at looking for something. openSearch (not a bare focus call) because
   // the input only exists while showSearch is true: the default is the crumbs, so
@@ -200,7 +220,7 @@ function onSearchEnter() {
   <SearchPageLayout class="books-page" dir="rtl">
     <template #bar>
       <BookCatalogTitleBar
-        :class="{ 'matches-grid': isCardsView }"
+        :class="{ 'matches-grid': isCardsView, 'is-opening': openingFolder }"
         :view="view"
         :path="path"
         :show-search="showSearch"
@@ -235,7 +255,7 @@ function onSearchEnter() {
       :all-label="$t('userSpace.allRoots')"
       item-test-id="catalog-root-pill"
     />
-    <div ref="contentRef" class="books-content">
+    <div ref="contentRef" class="books-content" :class="{ 'is-opening': openingFolder }">
       <LoadingAnimation v-if="loading" />
       <div v-else-if="error" class="state error">
         <MessageBanner class="error-msg" :message="error" :dismissible="false" />
@@ -309,6 +329,10 @@ function onSearchEnter() {
 </template>
 
 <style scoped>
+/* Bar and content stay hidden while a saved folder is walked to, so the root never flashes first. */
+.is-opening {
+  visibility: hidden;
+}
 .root-pills {
   /* The search bar already leaves 4px under itself, so 4px here makes 8px above = 8px below. */
   padding: 4px var(--page-gutter, 12px) 8px;

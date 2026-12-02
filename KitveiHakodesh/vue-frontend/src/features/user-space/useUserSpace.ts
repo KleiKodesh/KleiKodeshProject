@@ -306,6 +306,32 @@ export function useUserSpace() {
     return true
   }
 
+  /** A folder's stable key across page lifetimes: its disk path, or `cat:<id>` for a catalog folder. */
+  function stepKey(node: CategoryNode): string {
+    return computerPathById.get(node.id) ?? `cat:${node.id}`
+  }
+
+  /** The folders on the current path (root excluded), as keys a later page can walk again. */
+  function pathKeys(): string[] {
+    return path.value.slice(1).map(stepKey)
+  }
+
+  /** Walks the saved keys from the root, loading each folder on the way; stops at the first one now missing. */
+  async function restorePathKeys(keys: string[]): Promise<boolean> {
+    await store.ensureLoaded()
+    const next = [ROOT.value]
+    for (const key of keys) {
+      const parent = next[next.length - 1]!
+      if (next.length > 1) await ensureLoaded(parent)
+      const child = parent.children.find((c) => stepKey(c) === key)
+      if (!child) break
+      next.push(child)
+    }
+    if (next.length === 1) return false
+    setPath(next)
+    return next.length === keys.length + 1
+  }
+
   /** A computer folder outside the roots (the search page's picked folder): loads and unloads like a root's. */
   function folderNode(folderPath: string): CategoryNode {
     const trimmed = folderPath.replace(/[\\/]+$/, '')
@@ -317,6 +343,8 @@ export function useUserSpace() {
     ROOT,
     folderNode,
     openFolderPath,
+    pathKeys,
+    restorePathKeys,
     pathOf,
     path,
     treeItems,
