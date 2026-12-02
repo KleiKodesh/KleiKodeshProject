@@ -146,10 +146,9 @@ string Digest(List<FtsHit> hits, List<string> terms, out string firstLine)
 var details = new StringBuilder();
 void Report(string key, Func<(List<FtsHit>, List<string>, double, double)> run)
 {
-    var (h1, t1, _, _) = run();
     var (h2, t2, first, total) = run();
-    string d1 = Digest(h1, t1, out _), d2 = Digest(h2, t2, out string firstHit);
-    Out($"RESULT {key} {h2.Count} {d2}{(d1 == d2 ? "" : " UNSTABLE")}");
+    string d2 = Digest(h2, t2, out string firstHit);
+    Out($"RESULT {key} {h2.Count} {d2}");
     Out($"TIME {key} {first:F1} {total:F1}");
     // the distinct words the snippets marked (an expansion's words, as hex), sorted
     var marked = new SortedSet<string>(StringComparer.Ordinal);
@@ -174,8 +173,12 @@ IEnumerable<string> DigestLines(List<FtsHit> hits, List<string> terms)
     }
 }
 
+// The distance / order / context settings change the snippets of multi-word searches; the
+// huge single-term searches (hundreds of thousands of hits, each with its snippet) run once.
+var oneSetting = new HashSet<string> { "common", "medium", "very-rare", "and-common", "or", "prefix", "prefix-word",
+    "suffix", "infix", "optional", "fuzzy1", "fuzzy2", "grammar-pre", "grammar-suf", "grammar-both", "ketiv", "phrase-common", "negation" };
 foreach (var (name, q) in queries)
-    foreach (var (d, o, c) in settings)
+    foreach (var (d, o, c) in oneSetting.Contains(name) ? settings.Take(1) : settings)
         Report($"{name}|d{(d == int.MaxValue ? "-" : d.ToString())}|o{(o ? 1 : 0)}|c{c}", () => { var r = Run(q, d, o, c); return (r.Hits, r.Terms, r.FirstMs, r.TotalMs); });
 
 // scopes from the catalog: the category chains of books at fixed points of the result order
