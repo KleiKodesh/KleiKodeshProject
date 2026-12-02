@@ -52,7 +52,8 @@ internal static class UserSpaceFolderIndexPass
         else
         {
             UserSpaceFolderChanges changes = UserSpaceFolderChangeScan.Scan(folders, skippedFolders, meta.Marker,
-                stamps.Keys.Select(UserSpaceFolderIndexPaths.WindowsForm).ToList(), token, IsIndexedFile);
+                stamps.Keys.Select(UserSpaceFolderIndexPaths.WindowsForm).ToList(), token, IsIndexedFile,
+                (path, info) => stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stored) && stored != StampOf(info));
             candidates = changes.Changed;
             deleted = changes.Deleted;
             nextMarker = changes.Marker;
