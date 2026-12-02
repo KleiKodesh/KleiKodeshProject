@@ -101,6 +101,7 @@ const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
 const pageScope = computed(() => ({
   'data-book-pages': '',
   'data-teamim': props.bookHasTeamim ? 'true' : 'false',
+  'data-two-columns': textLayout.value.twoColumns ? 'true' : 'false',
   'data-center-last': textLayout.value.centerLastLine ? 'true' : 'false',
   'data-opening-word': textLayout.value.openingWord ? 'true' : 'false',
   class: 'book-text',
@@ -403,6 +404,24 @@ defineExpose({
 }
 [data-book-pages][data-teamim='true'] .book-page-line {
   font-family: var(--teamim-text-font);
+}
+/* two columns end level at the foot of the page: no widow / orphan rule (it moves a paragraph's last or first line - often
+   the whole paragraph - on, and that column ends a line short); the measurer is inside the scroll box too, so it measures so */
+[data-book-pages][data-two-columns='true'] .paged-block,
+[data-book-pages][data-two-columns='true'] .paged-paragraph {
+  orphans: 1;
+  widows: 1;
+}
+/* ...and every line is one line tall: a larger letter (<big>) or a character from a fallback font (the maqaf) made its line a
+   fraction taller, and the column with more of them ended lower; inline text never grows the line (the opening word's box
+   is two lines exactly) */
+:is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
+  line-height: 0;
+}
+/* a heading inside the columns (one the TOC does not list) keeps the text's line pitch: its lines and gaps whole lines */
+:is([data-book-pages][data-two-columns='true'] .book-page-line .line) :is(h1, h2, h3, h4, h5, h6) {
+  line-height: inherit;
+  margin-block: 0;
 }
 /* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages][data-center-last='true'] .book-page-line {
