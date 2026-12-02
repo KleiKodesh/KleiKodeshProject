@@ -647,7 +647,7 @@ const SIDE_MODES: ReaderSideMode<FastDocViewSideMode>[] = [
   { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
 ]
 /** The Pages view adds its page thumbnails (the PDF reader's tab, preview only). */
-const THUMBNAILS_MODE: ReaderSideMode<FastDocViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'fastDocView.thumbnails' }
+const THUMBNAILS_MODE: ReaderSideMode<FastDocViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'components.sideBar.thumbnails' }
 const sideModes = computed(() => pagesView.value ? [SIDE_MODES[0]!, THUMBNAILS_MODE, SIDE_MODES[1]!] : SIDE_MODES)
 const sideMode = useLocalStorage<FastDocViewSideMode>('fastDocView.sidePanelMode', 'toc')
 /** The tab shown: the saved one (shared by every document), the TOC where the thumbnails tab is not offered (continuous view). */

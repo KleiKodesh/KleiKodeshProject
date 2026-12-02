@@ -13,6 +13,8 @@ import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
+import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
+import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import { useTabStore } from '@/stores/tabStore'
 import { peekBookViewState, type BookState } from '@/stores/tabStatePersistence'
 import type { PagedFit } from '@fast-doc-view-paged'
@@ -162,6 +164,11 @@ const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
   { id: 'notes', icon: IconComment16Regular, label: 'components.sideBar.notes' },
   { id: 'search', icon: IconSearch16Regular, label: 'components.sideBar.search', shortcut: 'Ctrl+Shift+K' },
 ]
+/** The Pages view adds the page thumbnails tab (the shared PagedThumbnails, as FastDocView's). */
+const THUMBNAILS_MODE: ReaderSideMode<BookViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'components.sideBar.thumbnails' }
+const sideModes = computed(() => (pagesView.value ? [...SIDE_MODES, THUMBNAILS_MODE] : SIDE_MODES))
+// back to lines on the thumbnails tab: the TOC instead (the tab is gone)
+watch(pagesView, (on) => { if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc' })
 /** The search tab is on screen: the text shows the search's marks as with the bar open. */
 const sideSearchShown = computed(() => sidePanelVisible.value && sideMode.value === 'search')
 /** The book text's search marks show: the bar open on the text, or the side bar's search tab. */
@@ -373,6 +380,8 @@ const toolbarProps = computed(() => ({
 const tabStore = useTabStore()
 // the desktop app and dev only for now: never in the Word add-in (a saved choice there is ignored)
 pagesView.value = !isVstoEnvironment && bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
+// the side bar's tab is one app-wide choice: a book shown as lines never opens on the thumbnails tab it lacks
+if (!pagesView.value && sideMode.value === 'thumbnails') sideMode.value = 'toc'
 /** Lines <-> pages: the new view opens at the line the old one showed at the top; the choice is kept with the tab. */
 async function togglePagesView() {
   if (bookId == null || (isVstoEnvironment && !pagesView.value)) return
@@ -850,7 +859,7 @@ function getSideEditionOutlineTarget(): string | undefined {
         <template v-if="sidePanelVisible && !sidePanelIsOverlay">
           <ReaderSideBar
             v-model:mode="sideMode"
-            :modes="SIDE_MODES"
+            :modes="sideModes"
             :toggle-button-el="sidePanelToggleButtonEl"
             :is-overlay="false"
             :style="sidePanelStyle"
@@ -884,6 +893,14 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @select="goToNote"
                 @edit="(note) => linesContentRef?.editNote(note)"
                 @delete="(note) => linesContentRef?.deleteNote(note)"
+              />
+              <PagedThumbnails
+                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
+                :page-count="pageInfo.total"
+                :laid-out-count="pageInfo.laidOut"
+                :page-number="pageInfo.page"
+                :source="pagesViewRef.thumbnailSource()!"
+                @select="pagesViewRef?.goToPage($event)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
@@ -1095,7 +1112,7 @@ function getSideEditionOutlineTarget(): string | undefined {
           <ReaderSideBar
             v-if="sidePanelVisible && sidePanelIsOverlay"
             v-model:mode="sideMode"
-            :modes="SIDE_MODES"
+            :modes="sideModes"
             :toggle-button-el="sidePanelToggleButtonEl"
             :is-overlay="true"
             @close="closeSidePanel"
@@ -1128,6 +1145,14 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @select="goToNote"
                 @edit="(note) => linesContentRef?.editNote(note)"
                 @delete="(note) => linesContentRef?.deleteNote(note)"
+              />
+              <PagedThumbnails
+                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
+                :page-count="pageInfo.total"
+                :laid-out-count="pageInfo.laidOut"
+                :page-number="pageInfo.page"
+                :source="pagesViewRef.thumbnailSource()!"
+                @select="pagesViewRef?.goToPage($event)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
