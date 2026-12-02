@@ -1,0 +1,140 @@
+name: FtsLib vs FtsLib.Tantivy parity
+
+# Core's full-text path (indexer, engine, searcher) on the real library, once on FtsLib (SQLite
+# FTS5) and once on FtsLib.Tantivy (FtsLib's API over SeforimLibrarySearchEngine), in parallel
+# on the same runner type. Each job builds its index and runs the same search set
+# (.github/parity/FtsLibTantivyParity); the compare job checks every search's hit count and hit
+# digest are identical and prints the build time, index size and search times side by side.
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: "Engine commit/branch to test instead of the submodule pin (built with cargo); empty = the pin"
+        default: ""
+  pull_request:
+    paths:
+      - "KitveiHakodesh/CSharpBackend/FtsLib-Csharp/**"
+      - "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"
+      - "KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/**"
+      - ".github/parity/FtsLibTantivyParity/**"
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fts5, tantivy]
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: SeforimLibrarySearchEngine at its pin (the app's engine; its DLL is fetched prebuilt)
+        if: matrix.variant == 'tantivy' && !inputs.engine_ref
+        run: git submodule update --init --depth 1 KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+      - name: SeforimLibrarySearchEngine at engine_ref
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
+        uses: actions/checkout@v4
+        with:
+          repository: KleiKodesh/SeforimLibrarySearchEngine
+          ref: ${{ inputs.engine_ref }}
+          path: KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Cache the engine build
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/target
+          key: ftslib-tantivy-cargo-${{ hashFiles('KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/Cargo.lock') }}
+      - name: Native engine (release, engine_ref only)
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
+        run: |
+          set -o pipefail
+          cd KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+          cargo build --release -p engine-ffi 2>&1 | tee "$GITHUB_WORKSPACE/cargo.log"
+          ls -l target/release/seforim_search_native.dll
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build the rig
+        run: |
+          set -o pipefail
+          extra=""
+          if [ "${{ matrix.variant }}" = tantivy ]; then
+            extra="-p:FtsLibProject=$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib.Tantivy/FtsLib.Tantivy.csproj"
+          fi
+          dotnet build -c Release .github/parity/FtsLibTantivyParity -o rig -v q $extra
+          if [ "${{ matrix.variant }}" = tantivy ]; then
+            # the engine package puts its DLL (prebuilt for the pin, or cargo's) next to the rig
+            ls -l rig/seforim_search_native.dll
+          fi
+      - name: Build the index and run the searches
+        run: |
+          set +e
+          rig/FtsLibTantivyParity.exe 'C:/dlwork/seforim.db' 'C:/dlwork/index' "out-${{ matrix.variant }}.txt" '${{ matrix.variant }}' 2>&1 | tee run.log
+          rc=${PIPESTATUS[0]}
+          echo "EXIT $rc"
+          echo; grep -E '^(BUILD|SIZE|WORDS)' "out-${{ matrix.variant }}.txt"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: "parity-${{ matrix.variant }}"
+          path: |
+            out-${{ matrix.variant }}.txt
+            out-${{ matrix.variant }}.txt.details
+            run.log
+            cargo.log
+
+  compare:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: res }
+      - name: Compare results and times
+        run: |
+          a=res/parity-fts5/out-fts5.txt; b=res/parity-tantivy/out-tantivy.txt
+          ls -l res/*/ || true
+          [ -f "$a" ] && [ -f "$b" ] || { echo "a variant produced no results (see its run.log)"; exit 1; }
+          fail=0
+          echo "== build and size"; grep -hE '^(BUILD|SIZE|WORDS)' "$a" "$b"
+          grep '^RESULT' "$a" | sort > ra.txt; grep '^RESULT' "$b" | sort > rb.txt
+          echo "== searches: $(wc -l < ra.txt) vs $(wc -l < rb.txt)"
+          if diff ra.txt rb.txt > rdiff.txt; then echo "RESULTS IDENTICAL"; else
+            fail=1
+            echo "RESULTS DIFFER: $(grep -c '^<' rdiff.txt) searches"; head -60 rdiff.txt
+            for key in $(grep '^<' rdiff.txt | awk '{print $3}' | head -5); do
+              echo "== first hits of $key (fts5 vs tantivy)"
+              diff <(awk -v k="## $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") \
+                   <(awk -v k="## $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | head -12
+            done
+          fi
+          echo "== marked words (an expansion's words) that differ"
+          grep '^TERMS' "$a" | sort > ta.txt; grep '^TERMS' "$b" | sort > tb.txt
+          for key in $(diff ta.txt tb.txt | grep '^<' | awk '{print $3}' | head -8); do
+            echo "-- $key: fts5 only (<) / tantivy only (>), first 15, hex"
+            diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") \
+                 <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -E '^[<>]' | head -15
+            echo "   counts: fts5 only $(diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -c '^<'), tantivy only $(diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -c '^>')"
+          done
+          echo "== times (ms): key | fts5 first | tantivy first | fts5 total | tantivy total"
+          join <(grep '^TIME' "$a" | awk '{print $2, $3, $4}' | sort) <(grep '^TIME' "$b" | awk '{print $2, $3, $4}' | sort) \
+            | awk '{printf "%-48s %9s %9s %9s %9s\n", $1, $2, $4, $3, $5; fa+=$2; fb+=$4; ta+=$3; tb+=$5}
+                   END {printf "SUM %-44s %9.0f %9.0f %9.0f %9.0f\n", "", fa, fb, ta, tb}'
+          exit $fail

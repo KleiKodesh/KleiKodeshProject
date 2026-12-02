@@ -62,7 +62,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\FtsLib-Csharp\FtsLib\FtsLib.csproj" />
+    <!-- Full-text search: FtsLib's API over the SeforimLibrarySearchEngine index (FtsLib.Tantivy links
+         FtsLib's own parser, tokenizer, snippet and scope code; only the SQLite FTS5 index is replaced). -->
+    <!-- CoreFtsLib: a CI rig timing FtsLib's own FTS5 build (fts-build-speed.yml) passes FtsLib.csproj. -->
+    <ProjectReference Include="$(CoreFtsLib)" Condition="'$(CoreFtsLib)' != ''" />
+    <ProjectReference Include="..\FtsLib-Csharp\FtsLib.Tantivy\FtsLib.Tantivy.csproj" Condition="'$(CoreFtsLib)' == ''" />
     <!-- Word -> PDF (COM) and the Office-free OOXML -> HTML fallback (WordDocuments/).
          net10.0 leg, IsAotCompatible. -->
     <ProjectReference Include="..\DocConvertLib\DocConvertLib.csproj" />

@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="KitveiHakodesh/CSharpBackend/ChromeTabs/FluentChromeTabs/FluentChromeTabs.csproj" />
   <Project Path="KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/FtsLib.csproj" Id="76f9daa9-374f-40f9-8511-3239fb6e846e" />
+  <Project Path="KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib.Tantivy/FtsLib.Tantivy.csproj" />
   <Project Path="KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp/KitveiHakodeshDesktopApp.csproj" Id="2b6e5acb-2062-4281-aacb-c46681fcfe42" />
   <Project Path="KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/KitveiHakodeshLib.csproj" Id="a1b2c3d4-e5f6-7890-abcd-ef1234567890" />
   <Project Path="KleiKodeshVsto/DocDesign/DocDesignTaskPane/DocDesignTaskPane.csproj" Id="74e59bc0-41e5-475a-85cb-eacdc2ef6415" />

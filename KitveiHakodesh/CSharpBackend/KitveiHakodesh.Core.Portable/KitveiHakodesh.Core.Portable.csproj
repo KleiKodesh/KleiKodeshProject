@@ -19,11 +19,14 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <CoreDir>$(MSBuildThisFileDirectory)..\KitveiHakodesh.Core\</CoreDir>
+    <!-- The FtsLib to build against: FtsLib (SQLite FTS5, default) or FtsLib.Tantivy (the same
+         API over SeforimLibrarySearchEngine), so parity tools can run Core on either. -->
+    <FtsLibProject Condition="'$(FtsLibProject)' == ''">..\FtsLib-Csharp\FtsLib\FtsLib.csproj</FtsLibProject>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="$(CoreDir)SeforimDbFullTextSearch\**\*.cs" LinkBase="SeforimDbFullTextSearch" />
-    <Compile Include="$(CoreDir)SeforimDb\**\*.cs" LinkBase="SeforimDb" Exclude="$(CoreDir)SeforimDb\SeforimDbIndexRefreshWatcher.cs" />
+    <Compile Include="$(CoreDir)SeforimDb\**\*.cs" LinkBase="SeforimDb" Exclude="$(CoreDir)SeforimDb\SeforimDbIndexRefreshWatcher.cs;$(CoreDir)SeforimDb\SeforimDbLibraryAnnotationMigration.cs;$(CoreDir)SeforimDb\SeforimDbLibraryUpdateApply.cs;$(CoreDir)SeforimDb\SeforimDbLibraryUpdateCheck.cs;$(CoreDir)SeforimDb\SeforimDbAdditionalLibraryAdmin.cs;$(CoreDir)SeforimDb\SeforimDbLibraryAutoUpdate.cs" />
     <Compile Include="$(CoreDir)SeforimDbCatalog\**\*.cs" LinkBase="SeforimDbCatalog" />
     <Compile Include="$(CoreDir)Settings\**\*.cs" LinkBase="Settings" Exclude="$(CoreDir)Settings\SeforimDbLibrarySwitcher.cs" />
     <Compile Include="$(CoreDir)SeforimLibraryDownload\SeforimLibraryDownloadLocations.cs" LinkBase="SeforimLibraryDownload" />
@@ -31,7 +34,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\FtsLib-Csharp\FtsLib\FtsLib.csproj" />
+    <ProjectReference Include="$(FtsLibProject)" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
