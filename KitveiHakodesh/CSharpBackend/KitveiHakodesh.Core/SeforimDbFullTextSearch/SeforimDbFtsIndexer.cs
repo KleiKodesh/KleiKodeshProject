@@ -77,7 +77,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // (presentation forms count, bidi / CGJ / inline tags skipped); footnote-marker always splits (issue #37).
         // fts15 (2026-11-30): each line also carries its book's scope keys (the book and every
         // category above it, IFtsScopedCorpus), so the search filter runs inside FTS5.
-        public const string IndexFormatVersion = "fts15";
+        // fts16 (2026-12-02): the index is SeforimLibrarySearchEngine's (FtsLib.Tantivy: FtsLib's API
+        // over the tantivy engine) instead of SQLite FTS5; an fts15 folder is reset and rebuilt.
+        public const string IndexFormatVersion = "fts16";
 
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";

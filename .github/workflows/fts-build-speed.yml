@@ -1,6 +1,7 @@
 name: FTS build speed
 
-# Times the full-text (FTS5) index build (.github/parity/FtsBuildSpeed), everything in ONE job on
+# Times the full-text (FTS5) index build (.github/parity/FtsBuildSpeed) - FtsLib's own FTS5 engine, so Core
+# is built against FtsLib.csproj (CoreFtsLib), not FtsLib.Tantivy - everything in ONE job on
 # one machine so the numbers compare. Results in the log + artifact.
 #   variants : the rig's own copy of the build with each speed-up idea on/off.
 #   real     : the app's REAL build code at base_ref vs compare_ref, run base/new/new/base, with
@@ -57,6 +58,7 @@ jobs:
           set -o pipefail
           dotnet run -c Release --project .github/parity/FtsBuildSpeed \
             -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core" \
+            -p:CoreFtsLib="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/FtsLib.csproj" \
             -- 'C:/dlwork/seforim.db' 'C:/dlwork/speed' '${{ inputs.lines }}' | tee fts-build-speed.txt
       - name: Real build code, base vs compare
         if: inputs.mode == 'real'
@@ -65,7 +67,8 @@ jobs:
           for side in base new; do
             cp -r .github/parity/FtsBuildSpeed "rig-$side"
             dotnet build -c Release "rig-$side" -o "out-$side" -v q \
-              -p:CoreDir="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+              -p:CoreDir="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core" \
+              -p:CoreFtsLib="$GITHUB_WORKSPACE/$side/KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/FtsLib.csproj"
           done
           run() { "out-$1/FtsBuildSpeed.exe" real 'C:/dlwork/seforim.db' "C:/dlwork/real-$1" '${{ inputs.lines }}' "$2" "$1-$3"; }
           if [ '${{ inputs.lines }}' = 0 ]; then { run base 1 a; run new 0 a; } | tee fts-build-speed.txt
