@@ -156,11 +156,18 @@ export function appendFolderSearchChunk(tabId: string, chunk: FolderSearchChunk)
   meta.rev++
   const id = meta.id
   const snapshot: FolderSearchCacheMeta = { ...meta, search: { ...meta.search }, superseded: { paths: [...meta.superseded.paths], from: [...meta.superseded.from] } }
+  const key = metaKey(hashOf(meta.key))
+  latestMeta.set(key, snapshot)
   enqueue(async () => {
     await idbSet(chunkKey(id, index), chunk)
-    await idbSet(metaKey(hashOf(meta.key)), snapshot)
+    // the meta after the last chunk queued so far: chunks appended in a burst write it once (each write names every chunk before it)
+    if (latestMeta.get(key) !== snapshot) return
+    latestMeta.delete(key)
+    await idbSet(key, snapshot)
   })
 }
+/** Per stored search: the newest meta snapshot waiting to be written behind its chunks. */
+const latestMeta = new Map<string, FolderSearchCacheMeta>()
 
 /** What the page knows beyond the chunks (how far the listing was read, which files were read again): written with the next meta. */
 export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'filesFailed' | 'focused' | 'marker' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {

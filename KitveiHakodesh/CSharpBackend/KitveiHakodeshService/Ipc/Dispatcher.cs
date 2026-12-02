@@ -1610,7 +1610,7 @@ public sealed class Dispatcher(
                 case "userSpaceFolderIndexSnippets":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSnippetsRequest>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, CancellationToken.None)));
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, ct)));
                 }
 
                 case "userSpaceFolderIndexStatus":

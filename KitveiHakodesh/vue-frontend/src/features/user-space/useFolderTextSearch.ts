@@ -24,6 +24,9 @@ import type { FolderSearchChunk } from './folderSearchResults'
  */
 const POLL_MS = 150
 
+/** An indexed search's stream gives the page a turn (drawing, the rows' snippets) at most this often while its frames pour in. */
+const YIELD_MS = 50
+
 /** What the service searches for: the query with the options panel's choices written onto its words (applyWordOptions), and the
  *  distance / order a multi-word query is matched under. The shown query stays as typed. */
 export interface FolderWordSearch {
@@ -651,14 +654,23 @@ export function useFolderTextSearch(tabId: string) {
       }
       const snippets = { source: { searchId: 0, options, folders: [...indexed] } as FolderSnippetSource, next: 0 }
       let sentRevision = results.supersedeRevision
+      let lastYield = performance.now()
       for await (const frame of folderIndexSearchStream(options, indexed, abort.signal)) {
         if (mine !== runToken) return
         if (frame.searchId) snippets.source.searchId = frame.searchId
         for (const folder of frame.notIndexedFolders ?? []) if (!toScan.includes(folder)) toScan.push(folder)
         if (frame.notices?.length) notices.value = [...notices.value, ...frame.notices]
         if (frame.unreadableHits) unreadableHits.value += frame.unreadableHits
+        const first = !frame.done && results.totalHits === 0
         if (frame.chunks?.length) sentRevision = deliver(frame.chunks, sentRevision, snippets)
         if (frame.done) { finished = true; break }
+        // a large search sends many frames back to back: after the first rows, and then every YIELD_MS, the page draws and takes
+        // the rows' snippets in between (not after every frame: each draw costs, and the frames would wait behind them)
+        if (first || performance.now() - lastYield > YIELD_MS) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          lastYield = performance.now()
+          if (mine !== runToken) return
+        }
       }
     } catch (e) {
       if (!abort.signal.aborted) {

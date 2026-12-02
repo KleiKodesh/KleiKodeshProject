@@ -28,6 +28,8 @@ export interface FolderSearchWireChunk {
   /** Indexed folder search only: per hit the engine line id as two 32-bit halves (ids pass a JS number's exact range). */
   lineIdHighs?: number[]
   lineIdLows?: number[]
+  /** Every hit is pending: only paths, pathOfHit, relevances and the line ids are sent (the rest is filled here). */
+  allPending?: boolean
 }
 
 /** Where the snippets of an indexed search's pending hits are asked for (Core UserSpaceFolderIndexSnippetsRequest). */
@@ -83,6 +85,24 @@ export const FLAG_PENDING = 8
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
+  if (wire.allPending) {
+    // an indexed search's lean chunk: no text yet, every hit pending (its block, note and text come with its snippet)
+    const count = wire.count
+    return {
+      count,
+      paths: wire.paths,
+      pathOfHit: Int32Array.from(wire.pathOfHit),
+      blocks: new Int32Array(count).fill(-1),
+      flags: new Uint8Array(count).fill(FLAG_PENDING),
+      textEnds: new Int32Array(count),
+      markEnds: new Int32Array(count),
+      marks: new Int32Array(0),
+      text: new Uint8Array(0),
+      relevances: Float32Array.from(wire.relevances ?? []),
+      lineIdHighs: Int32Array.from(wire.lineIdHighs ?? []),
+      lineIdLows: Int32Array.from(wire.lineIdLows ?? []),
+    }
+  }
   return {
     count: wire.count,
     paths: wire.paths,
@@ -459,6 +479,8 @@ export class FolderSearchResults {
       // every chunk of the search shares the source: the id the service now knows (a restored search) serves the next rows
       source.searchId = answer.searchId
       const got = chunkFromWire(answer.chunk)
+      // no answer for them (the service could not read them now): they stay pending and are asked again when shown
+      if (got.count < rows.length) return
       const text = utf8.decode(got.text)
       for (let k = 0; k < rows.length; k++) {
         if (k >= got.count) {
