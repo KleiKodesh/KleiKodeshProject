@@ -24,10 +24,10 @@ export async function runBookOpenChecks({ page, check, waitFor, bookIds, pairs =
       const painted = { base: [], defer: [] }
       for (let i = 0; i < pairs * 2; i++) {
         const arm = i % 2 === 0 ? 'base' : 'defer'
-        const tabId = await page.evaluate((a, b) => {
+        const tabId = await page.evaluate(({ a, b }) => {
           window.__khDeferOpenCalls = a === 'defer'
           return window.__khTest.tabStore.openTab({ route: '/book-view', title: 'book', bookId: b }).id
-        }, arm, bookId)
+        }, { a: arm, b: bookId })
         await waitFor('first text painted', () => page.evaluate(() => window.__khTest.bookViewPerf.entries().some((e) => e.label === 'view:firstTextPainted')), 60_000, 20)
         await waitFor('book tab active', async () => (await activeTab(page))?.id === tabId, 20_000)
         await new Promise((r) => setTimeout(r, 2500)) // the trailing requests land
