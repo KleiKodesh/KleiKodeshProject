@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CI-only rig (.github/workflows/library-update-check.yml): installs the newest version of the community
+       library over the previous one through the app's own update path (check, signed manifest, download,
+       verify, swap), then compares the two files' ids. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>LibraryUpdateCheck</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>
