@@ -11,7 +11,7 @@
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
-import { fetchHbPdfUrl } from '@/webview-host/bridge'
+import { fetchHbPdfUrl, openLocalFile } from '@/webview-host/bridge'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useHebrewBooksHistoryStore } from '@/stores/hebrewBooksHistoryStore'
@@ -21,7 +21,8 @@ import type { PdfBookControls } from '@/features/pdf-reader/pdfBookControls'
 import { logged } from '@/utils/errorLog'
 
 const props = defineProps<{
-  edition: HebrewBooksEdition
+  /** A HebrewBooks scan, or a PDF on this computer when filePath is set. */
+  edition: HebrewBooksEdition & { filePath?: string }
   /** Read when the edition loads: the book view breadcrumb the viewer jumps to. */
   getOutlineTarget: () => string | undefined
   /** In place of the book: the PDF toolbar carries the way back and the commentary toggles. */
@@ -43,11 +44,18 @@ const isLoading = computed(() => !pdfUrl.value && !errorMessage.value)
 // Bumped per load so a slow fetch for an edition the user already switched away from is dropped.
 let loadGeneration = 0
 
-async function loadEdition(edition: HebrewBooksEdition) {
+async function loadEdition(edition: HebrewBooksEdition & { filePath?: string }) {
   const generation = ++loadGeneration
   pdfUrl.value = null
   errorMessage.value = null
   const target = props.getOutlineTarget() ?? null
+  if (edition.filePath) {
+    const local = await openLocalFile(edition.filePath)
+    if (generation !== loadGeneration) return
+    if (local?.url) { outlineTarget.value = target; pdfUrl.value = local.url }
+    else errorMessage.value = t('bookView.hebrewBooks.sideLoadFailed')
+    return
+  }
   historyStore.trackAccess(editionAsHebrewBook(edition)).catch(logged('BookViewHebrewBooksSideEdition: editionAsHebrewBook'))
   const result = await fetchHbPdfUrl(
     String(edition.id),

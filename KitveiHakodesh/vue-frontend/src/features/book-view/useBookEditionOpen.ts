@@ -20,6 +20,16 @@ export function userItemAsEdition(item: UserEdition): HebrewBooksEdition {
   } as HebrewBooksEdition
 }
 
+/** A local-file item's id among the side column's editions: negative, so it never meets a HebrewBooks id. */
+export function localItemEditionId(userItemId: number): number {
+  return -userItemId
+}
+
+/** A local-file user item as an edition for the side column (filePath marks it as a local PDF). */
+export function localItemAsEdition(item: UserEdition): HebrewBooksEdition & { filePath: string } {
+  return { ...userItemAsEdition(item), id: localItemEditionId(item.id), isOnDisk: true, filePath: item.filePath! }
+}
+
 /**
  * Opening a scanned edition from the book view, at the section the reader is in now (read at
  * call time). A HebrewBooks edition follows the side-panel toggle; a PDF on this computer
@@ -37,7 +47,12 @@ export function useBookEditionOpen() {
     else openEdition(edition, 'newTab', paneNavigation.activeTab.tocPath)
   }
 
-  function openLocalPdf(filePath: string, title: string) {
+  /** A PDF on this computer. One of the reader's own items (userItemId) follows the side-panel toggle too. */
+  function openLocalPdf(filePath: string, title: string, userItemId?: number) {
+    if (userItemId != null && opensSideBySide.value) {
+      sideEditionStore.pickEdition(paneNavigation.activeTab.id, paneNavigation.activeTab.bookId, localItemEditionId(userItemId))
+      return
+    }
     const tabId = paneNavigation.openTab({
       route: '/pdf-view',
       title,

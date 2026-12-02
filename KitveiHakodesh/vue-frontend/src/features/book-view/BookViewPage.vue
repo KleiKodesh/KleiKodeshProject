@@ -39,7 +39,7 @@ import DetachedWindow from '@/components/DetachedWindow.vue'
 import BookViewHebrewBooksSideEdition from './BookViewHebrewBooksSideEdition.vue'
 import type { PdfBookControls } from '@/features/pdf-reader/pdfBookControls'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
-import { userItemAsEdition } from './useBookEditionOpen'
+import { userItemAsEdition, localItemAsEdition } from './useBookEditionOpen'
 import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -695,6 +695,7 @@ const userEditionsStore = useUserEditionsStore()
 if (bookId) void userEditionsStore.load(bookId)
 const sideCandidateEditions = computed(() => [
   ...userEditionsStore.editionsOf(bookId ?? 0).filter((e) => e.kind === 'hb' && e.hbId).map(userItemAsEdition),
+  ...userEditionsStore.editionsOf(bookId ?? 0).filter((e) => e.kind === 'file' && e.filePath && e.fileExists).map(localItemAsEdition),
   ...hebrewBooksEditions.value,
 ])
 

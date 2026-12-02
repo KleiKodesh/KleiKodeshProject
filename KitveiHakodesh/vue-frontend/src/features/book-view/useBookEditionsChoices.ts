@@ -71,14 +71,14 @@ export function useBookEditionsChoices(
     editionOpen.openHebrewBooksEdition(edition)
   }
 
-  function openLocalPdf(filePath: string, title: string) {
+  function openLocalPdf(filePath: string, title: string, userItemId?: number) {
     onPicked()
-    editionOpen.openLocalPdf(filePath, title)
+    editionOpen.openLocalPdf(filePath, title, userItemId)
   }
 
   function openUserItem(item: UserEdition) {
     if (unavailableReason(item)) return
-    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title)
+    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title, item.id)
     else if (item.kind === 'hb' && item.hbId) openHebrewBooksEdition(userItemAsEdition(item))
   }
 
@@ -102,8 +102,8 @@ export function useBookEditionsChoices(
     const picked = await pickLocalFilePath({ pdfOnly: true })
     if (!picked) return
     const title = stripExtension(picked.fileName)
-    await userEditionsStore.addFile(bookId.value, picked.filePath, title)
-    openLocalPdf(picked.filePath, title)
+    const row = await userEditionsStore.addFile(bookId.value, picked.filePath, title)
+    openLocalPdf(picked.filePath, title, row?.id)
   }
 
   return {

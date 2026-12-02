@@ -66,7 +66,6 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
 
     <div class="hb-body">
       <template v-if="userEditions.length">
-        <div class="hb-group">{{ $t('bookView.hebrewBooks.userItems') }}</div>
         <div v-for="item in userEditions" :key="item.id" class="hb-card-wrap">
           <button
             class="hb-card"
