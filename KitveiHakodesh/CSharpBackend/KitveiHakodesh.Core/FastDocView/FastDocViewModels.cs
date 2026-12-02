@@ -279,6 +279,8 @@ public sealed class FastDocViewPageSection
     public bool HasEvenAndOddHeaders { get; set; }
     /// <summary>Even pages swap the left and right margins (.docx settings w:mirrorMargins).</summary>
     public bool HasMirrorMargins { get; set; }
+    /// <summary>Where the section's text sits between the margins (.docx w:vAlign): Top, Center, Bottom, Justified.</summary>
+    public string VerticalAlignment { get; set; } = "Top";
     /// <summary>Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew.</summary>
     public FastDocViewPageFootnotes? PageFootnotes { get; set; }
 }

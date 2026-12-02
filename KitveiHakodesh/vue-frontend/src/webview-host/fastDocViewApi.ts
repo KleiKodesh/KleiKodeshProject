@@ -219,6 +219,8 @@ export interface FastDocViewPageSection {
   hasEvenAndOddHeaders: boolean
   /** Even pages swap the left and right margins (.docx settings w:mirrorMargins). */
   hasMirrorMargins?: boolean
+  /** Where the section's text sits between the margins (.docx w:vAlign): 'Top', 'Center', 'Bottom', 'Justified'. */
+  verticalAlignment?: string
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
 }

@@ -230,6 +230,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                     },
                     HasEvenAndOddHeaders = evenAndOdd,
                     HasMirrorMargins = mirrorMargins,
+                    VerticalAlignment = s.VerticalAlignment.ToString(),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes
                                     && notes.FootnoteRuleAt(s.FirstBlockIndex) is { Restart: WordDocumentNoteRestart.EachPage } rule
                         ? new FastDocViewPageFootnotes { Format = rule.Format, Start = rule.Start } : null,
