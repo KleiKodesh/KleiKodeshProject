@@ -38,7 +38,7 @@ jobs:
       - name: Benchmark
         shell: powershell
         run: |
-          Add-Type -ReferencedAssemblies Microsoft.CSharp, System.Core -TypeDefinition @'
+          Add-Type -ReferencedAssemblies Microsoft.CSharp, System.Core, System.Xml, System.Xml.Linq -TypeDefinition @'
           using System;
           using System.Collections;
           using System.Diagnostics;
