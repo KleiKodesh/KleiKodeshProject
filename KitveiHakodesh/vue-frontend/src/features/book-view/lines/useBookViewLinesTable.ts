@@ -7,6 +7,7 @@ import { applyWordLinkTreatments, type WordLinkTreatmentsFor } from './useWordLi
 import { LinesTable } from './linesTable'
 import type { LineItem } from './linesTable'
 import { logged } from '@/utils/errorLog'
+import { bookViewPerf } from '@/utils/bookViewPerf'
 
 export { LinesTable }
 export type { LineItem }
@@ -130,9 +131,10 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
    *  notes and highlights - one call, all landed. */
   async function fetchWindow(id: number, start: number, end: number, version: number | null) {
     const treatmentsFor = options.wordLinkTreatments
+    bookViewPerf.mark(`lines:fetch@${start}`)
     const [window] = await Promise.all([
       getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor),
-      treatmentsFor?.(id),
+      treatmentsFor && bookViewPerf.timed('lines:wordLinkTreatments', treatmentsFor(id)),
     ])
     const lineIds = window.rows.map((row) => row.id).filter((lineId) => lineId > 0)
     const user = { notes: window.userNotes, highlights: window.userHighlights }
@@ -176,6 +178,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
           console.error(`[book-view] book ${id}: lines ${start}-${end} came back with empty text (${rows.length} rows) - the seforim database may be damaged`)
         }
         linesWritten()
+        bookViewPerf.mark(`lines:rowsWritten@${start}`)
         evictFarText()
       })
       .catch((error) => {
@@ -353,6 +356,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   }
 
   async function load(id: number) {
+    bookViewPerf.mark('lines:loadStart')
     currentBookId = id
     lines.value = new LinesTable()
     inFlight = []
@@ -379,6 +383,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
 
     // No text here: the view asks for the window it opens on (ensureLines / prefetch).
     const book = await metadataPromise
+    bookViewPerf.mark('lines:metadataDone')
     if (currentBookId !== id) return
 
     const totalLines = book?.totalLines ?? 0

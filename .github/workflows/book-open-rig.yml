@@ -1,0 +1,89 @@
+# The real desktop app opening real books (KitveiHakodesh/vue-frontend/e2e-hosted/book-open-scenario.mjs):
+# prints the book view's timing marks (src/utils/bookViewPerf.ts) per open - small, median and large books,
+# three opens each. The library (Otzaria seforim.db) is downloaded to where the service looks for it.
+# Read the PERF lines of the "Run the rig" step.
+name: Book open rig
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [book-open-rig, 'claude/dreamy-hawking-2mgulb']
+
+permissions:
+  contents: read
+
+jobs:
+  rig:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: hb-mirror.json
+        shell: pwsh
+        env:
+          HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
+        run: ./Build/seal-hb-mirror.ps1
+
+      - name: NuGet restore
+        shell: pwsh
+        run: |
+          foreach ($config in git ls-files '*packages.config') {
+            nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+            if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+          }
+
+      - name: Download Otzaria seforim.db to the place the service probes (%APPDATA%\otzaria\books)
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          dest="$APPDATA/otzaria/books"; mkdir -p "$dest"
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o "$dest/seforim.db"
+          echo "Otzaria release: $tag"; ls -l "$dest/seforim.db"
+
+      - name: Pick books by size (small, median, large, largest)
+        id: books
+        shell: bash
+        run: |
+          ids=$(python -c "
+          import sqlite3, os
+          c = sqlite3.connect(os.path.join(os.environ['APPDATA'], 'otzaria', 'books', 'seforim.db'))
+          rows = c.execute('SELECT id, title, totalLines FROM book WHERE totalLines > 0 ORDER BY totalLines').fetchall()
+          pick = [rows[min(len(rows)-1, int(p*len(rows)))] for p in (0.10, 0.50, 0.90, 1.0)]
+          import sys
+          for r in pick: print(r[0], r[2], file=sys.stderr)
+          print(','.join(str(r[0]) for r in pick))
+          ")
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+          echo "books: $ids"
+
+      - name: npm ci
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Frontend build
+        working-directory: KitveiHakodesh/vue-frontend
+        run: npx vite build
+
+      - name: Run the rig
+        working-directory: KitveiHakodesh/vue-frontend
+        run: node e2e-hosted/run-hosted-rig.mjs --aot --book-open --books ${{ steps.books.outputs.ids }} --keep
+
+      - name: Rig logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem $env:TEMP -Directory -Filter 'kh-hosted-rig-*' | ForEach-Object {
+            Get-ChildItem $_.FullName -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "===== $($_.FullName)"; Get-Content $_.FullName -Tail 100
+            }
+          }

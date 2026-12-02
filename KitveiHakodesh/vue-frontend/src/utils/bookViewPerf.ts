@@ -109,4 +109,16 @@ function report(): void {
   console.groupEnd()
 }
 
-export const bookViewPerf = { mark, measure, reset, report, get enabled() { return ENABLED } }
+/** Awaits `work` and records how long it took as `label` (a failure is recorded too, then rethrown). */
+async function timed<T>(label: string, work: Promise<T>): Promise<T> {
+  if (!ENABLED) return work
+  const start = relativeNow()
+  try { return await work } finally { measure(label, start) }
+}
+
+/** A copy of the entries recorded since the last reset (the hosted rig reads them). */
+function entries(): PerfEntry[] {
+  return _entries.map((e) => ({ ...e }))
+}
+
+export const bookViewPerf = { mark, measure, timed, reset, report, entries, get enabled() { return ENABLED } }

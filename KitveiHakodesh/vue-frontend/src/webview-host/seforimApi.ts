@@ -10,6 +10,7 @@
 
 import { ref } from 'vue'
 import { serviceCall } from './serviceClient'
+import { bookViewPerf } from '@/utils/bookViewPerf'
 import type {
   BookInfo, BookMetadataRow, TocEntry, AltTocStructure,
   LineRow, BookVersionRow, HebrewBooksEdition, HebrewBooksEditionsResult, UserEdition, BookLineRange, WordLinkAnchor, WordLinkTargetRow, LineNote,
@@ -18,8 +19,11 @@ import type {
 
 /** Runs a named seforim operation on the service. One call per capability, no branch. */
 function seforimOp<T>(op: string, args: object = {}): Promise<T> {
-  return serviceCall<T>(op, args)
+  // The book open's calls are timed as seen from the page (relay + service + decode): see bookViewPerf.
+  return BOOK_OPEN_OPS.has(op) ? bookViewPerf.timed(`rpc:${op}`, serviceCall<T>(op, args)) : serviceCall<T>(op, args)
 }
+
+const BOOK_OPEN_OPS = new Set(['getBookById', 'getBookLineWindow', 'getLineCharCounts', 'getBookVersions', 'getAllTocEntries'])
 
 // ── Catalog ─────────────────────────────────────────────────────────────────
 

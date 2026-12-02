@@ -10,6 +10,7 @@ import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { openLocalFile as serveLocalFile } from '@/webview-host/bridge'
 import { serviceCall } from '@/webview-host/serviceClient'
+import { bookViewPerf } from '@/utils/bookViewPerf'
 import { useUpdateNavState } from '@/composables/useUpdateNavState'
 
 export function installDevTestHook() {
@@ -47,5 +48,6 @@ export function installDevTestHook() {
     fakeUpdate,
     tabStore,
     bookViewStore,
+    bookViewPerf,  // the book open's timing marks, read by the hosted rig
   }
 }

@@ -6,7 +6,7 @@ name: Book open bench
 on:
   workflow_dispatch:
   push:
-    branches: [book-open-bench, 'claude/dreamy-hawking-2mgulb']
+    branches: [book-open-bench]
 
 permissions:
   contents: read

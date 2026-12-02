@@ -27,6 +27,7 @@ import { chromium } from 'playwright'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
+import { runBookOpenChecks } from './book-open-scenario.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -46,7 +47,10 @@ const keep = flag('--keep')
 // The JIT build passes things AOT cannot do (e.g. reflection-made MessagePack formatters).
 const aot = flag('--aot')
 // --api: launch with a PDF and run api-scenario.mjs (PDF opening, dictionary, daily learning, line reads)
-const api = flag('--api')
+// --book-open --books 1,2,3: open those books and print the book view's timing marks (book-open-scenario.mjs); needs the library
+const bookOpen = flag('--book-open')
+const bookIds = (option('--books', '') || '').split(',').map((s) => Number(s.trim())).filter((n) => n > 0)
+const api = flag('--api') || bookOpen
 // --pdf-only (with --api): only the PDF opening checks - for a machine without the library (GitHub Actions)
 const pdfOnly = flag('--pdf-only')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -423,7 +427,8 @@ async function main() {
       for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
     log(`attached to ${page.url()}`)
-    if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
+    if (bookOpen) await runBookOpenChecks({ page, check, waitFor, bookIds })
+    else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
   } finally {
     await browser.close().catch(() => {})

@@ -59,6 +59,7 @@ import { createWordLinkTreatments } from './lines/useWordLinkAnchors'
 import { injectBookWordLinkTargets } from './lines/bookWordLinkTargets'
 import type { LineNote, TocEntry, WordLinkAnchor } from '@/webview-host/queries.types'
 import { logged } from '@/utils/errorLog'
+import { bookViewPerf } from '@/utils/bookViewPerf'
 export type { SearchMode } from './bookViewTypes'
 
 // Component instance types — used only for ref typing
@@ -148,6 +149,9 @@ export function useBookView(
     })
 
   // ── Data loading ─────────────────────────────────────────────────────────
+
+  bookViewPerf.reset()
+  bookViewPerf.mark('view:setup')
 
   const {
     getActiveTocEntry, getActiveAltTocEntry, getTocPath, getAltTocPaths,
@@ -734,7 +738,7 @@ export function useBookView(
   // view is still waiting for, so the opening render has its text.
   watch(
     () => idbResolved.value,
-    (resolved) => { if (resolved) prefetch(initialLineIndex.value ?? initialScrollTop.value ?? 0) },
+    (resolved) => { if (resolved) { bookViewPerf.mark('view:positionResolved'); prefetch(initialLineIndex.value ?? initialScrollTop.value ?? 0) } },
     { immediate: true },
   )
 
@@ -746,6 +750,7 @@ export function useBookView(
   let unmounted = false
 
   onMounted(async () => {
+    bookViewPerf.mark('view:mounted')
     groups.value = []
     await restoreSession()
     if (unmounted) return // tab closed while restore awaited IndexedDB

@@ -23,6 +23,7 @@ import { useScopedKeys } from '@/composables/useTextSelectionKeys'
 import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
 import { useScopedCopy, triggerCopy } from '@/composables/useLineCopy'
 import { useZoomHandler } from '@/composables/useZoom'
+import { bookViewPerf } from '@/utils/bookViewPerf'
 import {
   useBookViewLineRenderer,
   setCurrentMark,
@@ -217,7 +218,24 @@ const scroller = (): WindowedScrollerApi | null => windowedScroller.value
 // The native scroll container inside it: focus, keys and every pointer listener
 // below go on this element. Filled once the child has mounted.
 const scrollerEl = ref<HTMLElement | null>(null)
-onMounted(() => { scrollerEl.value = windowedScroller.value?.scrollerElement ?? null })
+onMounted(() => {
+  scrollerEl.value = windowedScroller.value?.scrollerElement ?? null
+  // Perf: when the first line text reaches the DOM, and when the next frame has drawn it.
+  const el = scrollerEl.value
+  if (!el || !bookViewPerf.enabled) return
+  const hasText = () => [...el.querySelectorAll('.line')].some((n) => (n.textContent ?? '').trim().length > 0)
+  const noteFirstText = () => {
+    bookViewPerf.mark('view:firstTextInDom')
+    hostWindow.requestAnimationFrame(() => bookViewPerf.mark('view:firstTextPainted'))
+  }
+  if (hasText()) { noteFirstText(); return }
+  const observer = new MutationObserver(() => {
+    if (!hasText()) return
+    observer.disconnect()
+    noteFirstText()
+  })
+  observer.observe(el, { childList: true, subtree: true, characterData: true })
+})
 const scrollbarElement = computed(() => windowedScroller.value?.scrollbarElement ?? null)
 // The TOC's section starts by level, coarse first: the scrollbar gives each a
 // minimum span of track, taking as many levels as fit.
