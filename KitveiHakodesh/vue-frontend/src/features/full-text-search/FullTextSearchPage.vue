@@ -121,6 +121,7 @@ const {
   filteredResults,
   filteredVersion,
   filteredCount,
+  filteredBookCount,
   filteredGeneration,
   resultCounts,
   categoryTotals,
@@ -533,15 +534,18 @@ onBeforeUnmount(() => {
       />
     </template>
     <template #results>
-      <SearchStageRow>
-        <template v-if="isSearching">
+      <!-- Results count at the search bar's side, books count at the filter toggle's side. -->
+      <SearchStageRow split>
+        <span v-if="isSearching">
           {{ stageLabel }}
           <span v-if="filteredCount" class="search-stage-count">{{ filteredCount.toLocaleString() }}</span>
-        </template>
+        </span>
         <span v-else-if="resultCount" dir="auto">
           <span class="search-stage-count">{{ filteredCount.toLocaleString() }}<template v-if="filteredCount < resultCount"> / {{ resultCount.toLocaleString() }}</template></span>
           {{ $t('fullTextSearch.results') }}
         </span>
+        <span v-else />
+        <span v-if="filteredBookCount">{{ $t('fullTextSearch.booksCount', { n: filteredBookCount.toLocaleString() }) }}</span>
       </SearchStageRow>
       <!-- Rows the search could not decode were skipped (issue #13): say so, the results may be incomplete. -->
       <SearchBanner

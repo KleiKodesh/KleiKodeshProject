@@ -36,6 +36,7 @@
   "tabTitle": "Search",
   "tabTitleQuery": "Search: {q}",
   "results": "results",
+  "booksCount": "{n} books",
   "overlay": {
     "finishing": "Finishing index build…",
     "pleaseWait": "Please wait while the index is being built",
