@@ -1,7 +1,7 @@
 # The real desktop app opening real books (KitveiHakodesh/vue-frontend/e2e-hosted/book-open-scenario.mjs):
 # prints the book view's timing marks (src/utils/bookViewPerf.ts) per open - small, median and large books,
 # three opens each. The library (Otzaria seforim.db) is downloaded to where the service looks for it.
-# Read the PERF lines of the "Run the rig" step.
+# Read the RESULT lines of the "Run the rig" step (PERF = marks of the first round, ARM = every open).
 name: Book open rig
 
 on:
