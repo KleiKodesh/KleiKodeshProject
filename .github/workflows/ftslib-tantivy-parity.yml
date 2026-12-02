@@ -7,13 +7,17 @@ name: FtsLib vs FtsLib.Tantivy parity
 # digest are identical and prints the build time, index size and search times side by side.
 
 on:
-  push:
-    branches: [ftslib-tantivy-parity]
   workflow_dispatch:
     inputs:
       engine_ref:
-        description: "SeforimLibrarySearchEngine commit/branch for FtsLib.Tantivy"
-        default: "filter-profile"
+        description: "Engine commit/branch to test instead of the submodule pin (built with cargo); empty = the pin"
+        default: ""
+  pull_request:
+    paths:
+      - "KitveiHakodesh/CSharpBackend/FtsLib-Csharp/**"
+      - "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"
+      - "KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDbFullTextSearch/**"
+      - ".github/parity/FtsLibTantivyParity/**"
 
 permissions:
   contents: read
@@ -29,26 +33,29 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-      - name: SeforimLibrarySearchEngine (the submodule's folder)
-        if: matrix.variant == 'tantivy'
+      - name: SeforimLibrarySearchEngine at its pin (the app's engine; its DLL is fetched prebuilt)
+        if: matrix.variant == 'tantivy' && !inputs.engine_ref
+        run: git submodule update --init --depth 1 KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+      - name: SeforimLibrarySearchEngine at engine_ref
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
         uses: actions/checkout@v4
         with:
           repository: KleiKodesh/SeforimLibrarySearchEngine
-          ref: ${{ inputs.engine_ref || 'filter-profile' }}
+          ref: ${{ inputs.engine_ref }}
           path: KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
           submodules: recursive
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - name: Cache the engine build
-        if: matrix.variant == 'tantivy'
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/target
           key: ftslib-tantivy-cargo-${{ hashFiles('KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/Cargo.lock') }}
-      - name: Native engine (release)
-        if: matrix.variant == 'tantivy'
+      - name: Native engine (release, engine_ref only)
+        if: matrix.variant == 'tantivy' && inputs.engine_ref
         run: |
           set -o pipefail
           cd KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
@@ -72,7 +79,8 @@ jobs:
           fi
           dotnet build -c Release .github/parity/FtsLibTantivyParity -o rig -v q $extra
           if [ "${{ matrix.variant }}" = tantivy ]; then
-            cp KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/target/release/seforim_search_native.dll rig/
+            # the engine package puts its DLL (prebuilt for the pin, or cargo's) next to the rig
+            ls -l rig/seforim_search_native.dll
           fi
       - name: Build the index and run the searches
         run: |
