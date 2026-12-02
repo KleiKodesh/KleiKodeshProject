@@ -8,12 +8,32 @@ permissions:
 jobs:
   merge-submodule-pins:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
       - id: meta
         uses: dependabot/fetch-metadata@v2
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
+      - uses: actions/checkout@v4
+        if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
+        with: { ref: "${{ github.event.pull_request.head.sha }}" }
+      # The folder search engine and the PDF text library ship a native DLL that the build downloads from
+      # their release native-<pinned commit>; wait (up to 90 min) until that release exists, so master never
+      # pins a commit whose DLL is not built yet.
+      - name: Wait for the native release of a moved engine / PDF text pin
+        if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          check() { local path=$1 repo=$2 asset=$3
+            sha=$(git ls-tree HEAD "$path" | awk '{print $3}'); [ -n "$sha" ] || return 0
+            for i in $(seq 1 90); do
+              if gh release view "native-$sha" -R "$repo" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "$asset"; then echo "$repo native-$sha ready"; return 0; fi
+              sleep 60
+            done
+            echo "::error::no $asset in $repo release native-$sha after 90 min"; return 1; }
+          check KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine KleiKodesh/SeforimLibrarySearchEngine seforim_search_native.dll
+          check KitveiHakodesh/CSharpBackend/PdfTextQuickJs KleiKodesh/PdfTextQuickJs pdftext.dll
       - name: Merge submodule pin update
         if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
         run: gh pr merge --merge --delete-branch "$PR_URL"
