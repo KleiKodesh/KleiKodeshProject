@@ -306,11 +306,15 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         return Path.Combine(IndexCacheDirectory, $"{pathHash}.{versionHash}.{safeKey}.pages");
     }
 
-    /// <summary>One header / footer story rendered on its own (a small part of the file, never the body).</summary>
+    /// <summary>Story id -1: the document's own footnote separator (<see cref="IWordDocumentWithNoteSeparator"/>; "" when none).</summary>
+    public const int FootnoteSeparatorStory = -1;
+
+    /// <summary>One header / footer story rendered on its own (a small part of the file, never the body); <see cref="FootnoteSeparatorStory"/> the footnote separator.</summary>
     public FastDocViewHeaderFooterResult HeaderFooter(string documentId, int story) =>
         Use(documentId, document => new FastDocViewHeaderFooterResult
         {
-            Html = document is IWordDocumentWithHeadersFooters headers && story > 0 && headers.RenderHeaderFooter(story) is { } rendered ? rendered.Html : "",
+            Html = story == FootnoteSeparatorStory ? (document as IWordDocumentWithNoteSeparator)?.RenderFootnoteSeparator() ?? ""
+                 : document is IWordDocumentWithHeadersFooters headers && story > 0 && headers.RenderHeaderFooter(story) is { } rendered ? rendered.Html : "",
         });
 
     /// <summary>One byte per known note (body order): 0 footnote, 1 endnote. Index-time data - the paged view places endnotes.</summary>
