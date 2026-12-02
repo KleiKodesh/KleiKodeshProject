@@ -188,5 +188,7 @@ export interface SideEditionPersistState {
   editionId: number | null
   /** The edition column's width as a fraction of the row; null = the default split. */
   fraction: number | null
+  /** The edition (not commentary) fills its side column; absent in older saves = shown when picked. */
+  shown?: boolean
 }
 

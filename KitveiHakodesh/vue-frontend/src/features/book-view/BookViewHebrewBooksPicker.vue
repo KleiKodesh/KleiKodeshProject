@@ -10,7 +10,6 @@
 import type { Component } from 'vue'
 import {
   IconOpen16Regular,
-  IconBookOpen16Regular,
   IconPanelRight16Regular,
   IconPanelLeft16Regular,
   IconAdd16Regular,
@@ -41,7 +40,6 @@ const {
 const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] = [
   { value: 'tab', icon: IconOpen16Regular, labelKey: 'bookView.hebrewBooks.openInTab' },
   { value: 'right', icon: IconPanelRight16Regular, labelKey: 'bookView.hebrewBooks.openInRight' },
-  { value: 'replace', icon: IconBookOpen16Regular, labelKey: 'bookView.hebrewBooks.openInPlace' },
   { value: 'left', icon: IconPanelLeft16Regular, labelKey: 'bookView.hebrewBooks.openInLeft' },
 ]
 </script>

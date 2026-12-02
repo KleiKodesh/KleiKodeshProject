@@ -267,9 +267,12 @@ export function useBookView(
     ]),
   ) as Record<CommentarySlot, CommentaryPanel>
 
-  /** True when any panel is open — gates line selection and the backfill hold. */
+  /** The side column showing a scanned edition right now (set by BookViewPage): open, but not commentary. */
+  const editionShownSlot = ref<CommentarySlot | null>(null)
+
+  /** True when any panel shows commentary — gates line selection and the backfill hold. */
   const anyCommentaryVisible = computed(() =>
-    COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value),
+    COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value && slot !== editionShownSlot.value),
   )
 
   /** The open panels in display order, for the search bar's mode menu. */
@@ -843,6 +846,7 @@ export function useBookView(
     // the two commentary panels
     panels,
     anyCommentaryVisible,
+    editionShownSlot,
     openCommentarySlots,
     commentaryPersistState,
     tocPersistState,

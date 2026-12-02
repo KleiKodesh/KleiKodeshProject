@@ -8,7 +8,6 @@ export type HbEditionTarget = 'tab' | HbEditionSide
 export const HB_EDITION_TARGETS: readonly { value: HbEditionTarget; labelKey: string }[] = [
   { value: 'tab', labelKey: 'bookView.hebrewBooks.openInTab' },
   { value: 'right', labelKey: 'bookView.hebrewBooks.openInRight' },
-  { value: 'replace', labelKey: 'bookView.hebrewBooks.openInPlace' },
   { value: 'left', labelKey: 'bookView.hebrewBooks.openInLeft' },
 ]
 
@@ -34,7 +33,7 @@ export function useHebrewBooksSideEditionMode() {
 
   /** The physical side the edition shows in: 'left' or 'right'. */
   const side = computed({
-    get: () => settingsStore.hbEditionSide,
+    get: () => (settingsStore.hbEditionSide === 'replace' ? 'right' : settingsStore.hbEditionSide),
     set: (value: HbEditionSide) => { settingsStore.hbEditionSide = value },
   })
   /** The one pick over the toggle and the side: 'tab' = the toggle off, else the toggle on and that side. */
@@ -46,8 +45,8 @@ export function useHebrewBooksSideEditionMode() {
       isToggleOn.value = true
     },
   })
-  /** The edition takes the place of the book's text instead of a side column. */
-  const replacesBook = computed(() => opensSideBySide.value && side.value === 'replace')
+  /** The edition takes the place of the book's text: no longer offered (the option was removed). */
+  const replacesBook = computed(() => false)
   /** The book view's commentary slot that side is: 'side' hugs the right edge. (Unused while replacesBook.) */
   const slot = computed<CommentarySlot>(() => (side.value === 'right' ? 'side' : 'side-left'))
 

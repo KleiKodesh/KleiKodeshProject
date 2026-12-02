@@ -121,7 +121,7 @@ const {
   activeTocEntryId, activeAltTocEntryId,
   tocVisible,
   sidePanelVisible, sidePanelToggleButtonEl,
-  panels, anyCommentaryVisible, openCommentarySlots, commentaryPersistState, tocPersistState,
+  panels, anyCommentaryVisible, editionShownSlot, openCommentarySlots, commentaryPersistState, tocPersistState,
   tabId, bookId, lines, linesRevision, lineDecorations, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc,
   bookHasTeamim,
   bookIsCommentary,
@@ -708,7 +708,11 @@ type SideSlot = 'side' | 'side-left'
 function isSideSlotOpen(slot: CommentarySlot): boolean {
   return slot === 'side' ? sideCommentaryOpen.value : slot === 'side-left' ? sideLeftCommentaryOpen.value : false
 }
-const sideEditionShown = computed(() => !editionReplacesBook.value && isSideSlotOpen(editionSlot.value) && sideEdition.value != null)
+// The edition shows in its column only after a pick; closing that column dismisses it, so the
+// panel button's next click brings the commentary back (a toggle never reopens the edition).
+const sideEditionActive = ref(false)
+watch(() => panels[editionSlot.value].visible.value, (visible) => { if (!visible) sideEditionActive.value = false })
+const sideEditionShown = computed(() => sideEditionActive.value && !editionReplacesBook.value && isSideSlotOpen(editionSlot.value) && sideEdition.value != null)
 // "In place of the book": the edition covers the text area (the text view stays mounted underneath, so
 // its position is kept) until the reader goes back. Opened by a pick, never by the setting alone.
 const editionInPlace = computed(() => editionReplacesBook.value && sideEditionStore.isInPlaceOpen(tabId) && sideEdition.value != null)
@@ -730,6 +734,8 @@ onBeforeUnmount(() => sideEditionStore.setInPlaceOpen(tabId, false))
 function isSideEditionIn(slot: CommentarySlot): boolean {
   return sideEditionShown.value && editionSlot.value === slot
 }
+// The edition's column is not commentary: it must not make the lines selectable.
+watch(() => (sideEditionShown.value ? editionSlot.value : null), (slot) => { editionShownSlot.value = slot }, { immediate: true })
 
 // A scanned page needs room to be readable, so the edition gets its own width - half
 // and half with the text by default - instead of the commentary column's saved one.
@@ -761,16 +767,18 @@ watch(restoredSideEdition, (saved) => {
   if (!saved) return
   if (saved.editionId != null) sideEditionStore.restorePickedEdition(tabId, bookId, saved.editionId)
   sideEditionFraction.value = saved.fraction
+  sideEditionActive.value = saved.shown ?? saved.editionId != null
 }, { immediate: true })
 
 /** The pick and the edition column's width, for persistence alongside the position. */
 function sideEditionPersistState(): SideEditionPersistState {
-  return { editionId: sideEditionStore.getPickedEditionId(tabId, bookId), fraction: sideEditionFraction.value }
+  return { editionId: sideEditionStore.getPickedEditionId(tabId, bookId), fraction: sideEditionFraction.value, shown: sideEditionShown.value }
 }
 
 watch(() => sideEditionStore.pickSignal, (signal) => {
   if (editionReplacesBook.value) { sideEditionStore.setInPlaceOpen(tabId, true); return }
   if (!isWideScreen.value) return
+  sideEditionActive.value = true
   // The edition takes that side column, so a commentary detached from it comes back first.
   panels[editionSlot.value].detachment.attach()
   panels[editionSlot.value].visible.value = true
