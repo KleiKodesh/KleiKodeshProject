@@ -106,10 +106,18 @@ jobs:
             echo "RESULTS DIFFER: $(grep -c '^<' rdiff.txt) searches"; head -60 rdiff.txt
             for key in $(grep '^<' rdiff.txt | awk '{print $3}' | head -5); do
               echo "== first hits of $key (fts5 vs tantivy)"
-              diff <(awk -v k="## $key" '$0==k{f=1;next} /^## /{f=0} f' "$a.details") \
-                   <(awk -v k="## $key" '$0==k{f=1;next} /^## /{f=0} f' "$b.details") | head -12
+              diff <(awk -v k="## $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") \
+                   <(awk -v k="## $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | head -12
             done
           fi
+          echo "== marked words (an expansion's words) that differ"
+          grep '^TERMS' "$a" | sort > ta.txt; grep '^TERMS' "$b" | sort > tb.txt
+          for key in $(diff ta.txt tb.txt | grep '^<' | awk '{print $3}' | head -8); do
+            echo "-- $key: fts5 only (<) / tantivy only (>), first 15, hex"
+            diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") \
+                 <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -E '^[<>]' | head -15
+            echo "   counts: fts5 only $(diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -c '^<'), tantivy only $(diff <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$a.details") <(awk -v k="### terms $key" '$0==k{f=1;next} /^##/{f=0} f' "$b.details") | grep -c '^>')"
+          done
           echo "== times (ms): key | fts5 first | tantivy first | fts5 total | tantivy total"
           join <(grep '^TIME' "$a" | awk '{print $2, $3, $4}' | sort) <(grep '^TIME' "$b" | awk '{print $2, $3, $4}' | sort) \
             | awk '{printf "%-48s %9s %9s %9s %9s\n", $1, $2, $4, $3, $5; fa+=$2; fb+=$4; ta+=$3; tb+=$5}

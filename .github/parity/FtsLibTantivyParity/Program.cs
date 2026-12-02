@@ -151,6 +151,15 @@ void Report(string key, Func<(List<FtsHit>, List<string>, double, double)> run)
     string d1 = Digest(h1, t1, out _), d2 = Digest(h2, t2, out string firstHit);
     Out($"RESULT {key} {h2.Count} {d2}{(d1 == d2 ? "" : " UNSTABLE")}");
     Out($"TIME {key} {first:F1} {total:F1}");
+    // the distinct words the snippets marked (an expansion's words, as hex), sorted
+    var marked = new SortedSet<string>(StringComparer.Ordinal);
+    foreach (var h in h2)
+        for (int i = 2; i < h.SnippetMarks.Length; i += 3)
+            if (h.SnippetMarks[i] >= 0 && h.SnippetMarks[i] < t2.Count) marked.Add(Hex(t2[h.SnippetMarks[i]]));
+    using (var sha = SHA256.Create())
+        Out($"TERMS {key} {marked.Count} {Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", marked)))).Substring(0, 16)}");
+    details.Append("### terms ").Append(key).Append('\n');
+    foreach (var t in marked) details.Append(t).Append('\n');
     // the first 30 hits in full, so a difference can be located
     details.Append("## ").Append(key).Append('\n');
     foreach (var line in DigestLines(h2, t2).Take(30)) details.Append(line).Append('\n');

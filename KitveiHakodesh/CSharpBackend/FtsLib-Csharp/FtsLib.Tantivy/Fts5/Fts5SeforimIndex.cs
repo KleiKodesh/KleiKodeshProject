@@ -171,7 +171,9 @@ namespace FtsLib.Fts5
             if (books != null) request.Books = books;
             if (afterPosition > 0) request.AfterPosition = afterPosition - 1;
             if (noHits) request.PositionRanges = new List<(long First, long Last)>();
-            var session = Engine().Search(request, ct);
+            // a search streams its hits in index order as the engine reads them (FtsLib's
+            // FTS5 stream): the first batch does not wait for the last hit
+            var session = noHits ? Engine().Search(request, ct) : Engine().SearchStreaming(request, ct);
             bool keep = false;
             try
             {
@@ -392,12 +394,13 @@ namespace FtsLib.Fts5
                 var batch = new List<long>(batchSize);
                 var positions = new List<long>(batchSize);
                 int taken = 0;
-                long total = session.HitCount;
-                const int Page = 4096;
-                for (long offset = 0; offset < total; offset += Page)
+                int page = 256;   // grows as the stream goes: small first, so the first batch comes at once
+                for (long offset = 0; ; offset += page, page = Math.Min(page * 2, 65536))
                 {
                     ct.ThrowIfCancellationRequested();
-                    foreach (var hit in session.GetHits(offset, Page))
+                    if (offset + page > session.HitCount) session.Pull(offset + page);
+                    if (offset >= session.HitCount) break;
+                    foreach (var hit in session.GetHits(offset, page))
                     {
                         long position = hit.Position + 1;
                         if (plan.Filter != null && !plan.Filter.Contains(hit.LineId)) continue;
@@ -451,12 +454,10 @@ namespace FtsLib.Fts5
             var plan = Plan(query, filterIds, ct, null, null, 0, noHits: false);
             if (plan == null) yield break;
             using var session = plan.Session;
-            long total = session.HitCount;
-            for (long offset = 0; offset < total; offset += 4096)
+            foreach (var hit in session.AllHits())
             {
                 ct.ThrowIfCancellationRequested();
-                foreach (var hit in session.GetHits(offset, 4096))
-                    if (plan.Filter == null || plan.Filter.Contains(hit.LineId)) yield return hit.LineId;
+                if (plan.Filter == null || plan.Filter.Contains(hit.LineId)) yield return hit.LineId;
             }
         }
 
