@@ -211,7 +211,7 @@ const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
-  if (key === 'page-box' || key === 'pages-fit' || key === 'pages-paper') return props.pagesView
+  if (key === 'page-box' || key === 'pages-fit') return props.pagesView
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
   if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
@@ -380,7 +380,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
         <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
       </span>
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
+      <span v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
         <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
       </span>
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->

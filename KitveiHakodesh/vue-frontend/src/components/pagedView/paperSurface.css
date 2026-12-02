@@ -1,0 +1,7 @@
+/* paperSurface.ts: a view that is not pages, on the chosen paper */
+.paper-surface {
+  background: var(--paper-background) !important;
+  color: var(--paper-color) !important;
+  --bg-primary: var(--paper-background);
+  --text-primary: var(--paper-color);
+}

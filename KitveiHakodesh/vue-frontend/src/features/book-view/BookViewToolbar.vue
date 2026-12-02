@@ -33,6 +33,7 @@ import BookViewHebrewBooksEditionsDropdown from './BookViewHebrewBooksEditionsDr
 import BookViewBookDetailsDialog from './BookViewBookDetailsDialog.vue'
 import BookViewWordLinkMarkersDropdown from './BookViewWordLinkMarkersDropdown.vue'
 import BookViewCleanTextCombo from './BookViewCleanTextCombo.vue'
+import BookViewDisplaySettingsDropdown from './BookViewDisplaySettingsDropdown.vue'
 import BookViewExportToWordGlyph from '@/components/WordDocumentGlyph.vue'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
@@ -166,6 +167,7 @@ const versionsRef = ref<InstanceType<typeof BookViewVersionsDropdown> | null>(nu
 const hebrewBooksEditionsRef = ref<InstanceType<typeof BookViewHebrewBooksEditionsDropdown> | null>(null)
 const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdown> | null>(null)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
+const displaySettingsRef = ref<InstanceType<typeof BookViewDisplaySettingsDropdown> | null>(null)
 
 /** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
  *  opens the new-bookmark dropdown under this button (BookViewPage.createBookmark). */
@@ -304,7 +306,8 @@ function isPresent(key: ToolbarOverflowKey): boolean {
     case 'read-aloud': return readAloudSupported
     // the Pages view: the desktop app and dev only, not the Word add-in for now
     case 'pages-view': return !isVstoEnvironment
-    case 'pages-fit': case 'pages-paper': case 'page-box': return !isVstoEnvironment && !!props.pagesView
+    case 'pages-paper': return true
+    case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
@@ -374,6 +377,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'clean-text':
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
+        break
+      case 'display-settings':
+        if (displaySettingsRef.value) items.push(displaySettingsRef.value.moreMenuRow(hide))
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })
@@ -509,6 +515,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconTimeline20Regular v-else />
     </button>
     <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+    <BookViewDisplaySettingsDropdown ref="displaySettingsRef" v-bind="collapseAttrs('display-settings')" class="dropdown-host" />
     <button
       v-bind="collapseAttrs('lines-layout')"
       :class="{ active: flowText }"
@@ -531,7 +538,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-fit')" class="dropdown-host">
       <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
     </span>
-    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
+    <span v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
       <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
     </span>
     </div>

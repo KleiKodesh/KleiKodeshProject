@@ -23,7 +23,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
-import { ZOOM_CONFIG } from '@/composables/useZoom'
+import { ZOOM_CONFIG, useZoomHandler } from '@/composables/useZoom'
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
@@ -94,7 +94,11 @@ const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
 /** The book's zoom (shared with the lines view); a fit sets its own, kept here only (the lines keep their size). */
 const bookZoom = computed(() => bookViewStore.getLinesZoom(tabId, bookId))
 const fitZoom = ref<number | null>(null)
-const zoom = computed(() => (props.fit && fitZoom.value != null ? fitZoom.value : bookZoom.value))
+const zoom = computed({
+  get: () => (props.fit && fitZoom.value != null ? fitZoom.value : bookZoom.value),
+  // Ctrl+wheel, a trackpad pinch, Ctrl +/-: the book's zoom (a fit then turns off - BookViewPage's watch).
+  set: (value: number) => bookViewStore.setLinesZoom(tabId, bookId, value),
+})
 watch(() => props.fit, (fit) => { if (!fit) fitZoom.value = null })
 
 // ── What is drawn on the lines: kept for the lines of the latest windows only (a bounded cache, oldest dropped) ──
@@ -242,6 +246,9 @@ onBeforeUnmount(() => {
   unregisterHostFlush()
   if (tabStore.isOpenTab(tabId)) void savePos()
 })
+
+// Ctrl+wheel and a trackpad pinch (Ctrl +/- is the book view's own shortcut). The lines view's lowest zoom: the zoom is shared.
+useZoomHandler({ zoom, target: pagesElement, keyboard: false })
 
 const bookmarkPoint = usePagesBookmarkPoint({
   container: () => pagesElement.value,

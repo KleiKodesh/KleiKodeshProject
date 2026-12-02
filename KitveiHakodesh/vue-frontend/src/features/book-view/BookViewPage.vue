@@ -1001,6 +1001,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                   />
                   <BookViewLinesContent
                     v-else-if="idbResolved"
+                    :paper="pagesSettings.paper"
                     :key="sideColumnsKey"
                     ref="linesContentRef"
                     v-model:note-tool-armed="noteToolArmed"

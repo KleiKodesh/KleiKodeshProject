@@ -14,6 +14,8 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useScopedKeys } from '@/composables/useTextSelectionKeys'
 import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
+import { paperSurface } from '@/components/pagedView/paperSurface'
+import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 import { useZoomHandler, zoomIn, zoomOut, PAGES_ZOOM_MIN, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -118,6 +120,8 @@ function setPagesFit(fit: PagedFit) {
   pagesFit.value = fit
   void patchTabState({ fastDocViewPagesFit: fit })
 }
+/** The paper on the flowing view too (the Pages view's pages take it themselves). */
+const flowPaper = computed(() => paperSurface(pagesPaper.value, fastDocViewPaperColors))
 function setPagesPaper(paper: string) {
   pagesPaper.value = paper
   void patchTabState({ fastDocViewPagesPaper: paper })
@@ -1459,7 +1463,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               <WindowedScroller
                 :ref="onScrollerMounted"
                 class="fast-doc-view-scroller"
-                :style="scrollerEndsStyle"
+                :class="flowPaper.class"
+                :style="[scrollerEndsStyle, flowPaper.style]"
                 :count="fastDocument.blockCount.value"
                 :initial-index="initialIndex"
                 :initial-offset-px="initialOffsetPx"

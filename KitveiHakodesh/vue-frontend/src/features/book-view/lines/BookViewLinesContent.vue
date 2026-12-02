@@ -15,6 +15,7 @@ import { lineIsWhollyBold } from './lineIsWhollyBold'
 import { altTocBreakSources, isAltTocLabelVisible, type AltTocLineLabels } from '../toc/altTocTextLabels'
 import type { BookViewLinesScrollProps } from './useBookViewLinesScroll'
 import BookViewTextOverlays from './BookViewTextOverlays.vue'
+import { paperSurface } from '@/components/pagedView/paperSurface'
 import './bookTextDecorations.css'
 import { useBookViewTextInteractions } from './useBookViewTextInteractions'
 import { hasActiveTextSelection } from '@/composables/useContextMenuLongPress'
@@ -109,6 +110,8 @@ const props = defineProps<
     lineCharacterCounts?: ArrayLike<number> | null
     /** Pop this note of the opening line open on arrival (a search hit on a footnote, issue #13). */
     openNoteIndex?: number
+    /** The paper (PaperDropdown): the text's background and colour; 'theme' keeps the view's own. */
+    paper?: string
   }
 >()
 
@@ -128,6 +131,7 @@ const zoom = computed({
   set: (value: number) => bookViewStore.setLinesZoom(tabId, bookId, value),
 })
 
+const paperLook = computed(() => paperSurface(props.paper))
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 const fontPx = computed(() => (zoom.value / 100) * (settingsStore.fontSize / 100) * 15)
 const linesLayout = computed(() => settingsStore.linesLayout)
@@ -432,7 +436,7 @@ defineExpose({ editNote, deleteNote: interactions.deleteNoteFromList, pasteAllIn
 </script>
 
 <template>
-  <div dir="rtl" class="lines-content book-text" :class="{ 'note-tool-armed': noteToolArmed }">
+  <div dir="rtl" class="lines-content book-text" :class="[{ 'note-tool-armed': noteToolArmed }, paperLook.class]" :style="paperLook.style">
     <BookViewTextOverlays
       :interactions="interactions"
       :container="scrollerEl"

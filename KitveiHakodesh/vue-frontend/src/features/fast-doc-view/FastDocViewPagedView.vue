@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // The FastDocView page's Pages view: the shared Pages view (components/pagedView/PagedViewHost.vue) over the same windowed
 // service calls as the continuous view. This file adds what Word / LibreOffice files bring: the service as the paginator's
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
@@ -56,17 +57,7 @@ const emit = defineEmits<{
 
 const documentId = props.summary.documentId
 
-/** The document's own colours on a custom paper colour (its --fdv-* variables). */
-function customPaperExtras(background: string, text: string): Record<string, string> {
-  return {
-    '--fdv-text': text,
-    '--fdv-muted': `color-mix(in srgb, ${text} 65%, ${background})`,
-    '--fdv-muted-strong': `color-mix(in srgb, ${text} 80%, ${background})`,
-    '--fdv-rule': `color-mix(in srgb, ${text} 25%, ${background})`,
-    '--fdv-frame-border': `color-mix(in srgb, ${text} 25%, ${background})`,
-    '--fdv-table-border': `color-mix(in srgb, ${text} 45%, ${background})`,
-  }
-}
+const customPaperExtras = fastDocViewPaperColors
 
 /** Blocks / notes per service call: the service answers at most 100 (FastDocViewOpenDocuments.MaxBlocksPerRequest). */
 const MAX_PER_CALL = 100
