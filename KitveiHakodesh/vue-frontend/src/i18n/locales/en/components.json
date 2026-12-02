@@ -84,8 +84,8 @@
     "fitText": "Fit the text width",
     "spreadPairFirst": "Two pages, even",
     "spreadSingleFirst": "Two pages, odd",
-    "scrollHorizontalRtl": "One row, from the right",
-    "scrollHorizontalLtr": "One row, from the left",
+    "scrollHorizontalRtl": "In a row, right to left",
+    "scrollHorizontalLtr": "In a row, left to right",
     "viewMenu": "Page view",
     "pagesView": "Page view\nShow the document as pages, with headers, footers and footnotes"
   }

@@ -84,8 +84,8 @@
     "fitText": "התאם לרוחב הטקסט",
     "spreadPairFirst": "שני עמודים זוגי",
     "spreadSingleFirst": "שני עמודים אי זוגי",
-    "scrollHorizontalRtl": "שורה אחת, מימין",
-    "scrollHorizontalLtr": "שורה אחת, משמאל",
+    "scrollHorizontalRtl": "בשורה מימין לשמאל",
+    "scrollHorizontalLtr": "בשורה משמאל לימין",
     "viewMenu": "תצוגת עמודים",
     "pagesView": "תצוגת עמודים\nהצג את המסמך כעמודים, עם כותרות עליונות ותחתונות והערות שוליים"
   }
