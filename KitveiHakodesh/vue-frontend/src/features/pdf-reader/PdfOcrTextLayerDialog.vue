@@ -42,7 +42,7 @@ const close = () => emit('close')
     <label class="opt-check">
       <input v-model="whole" type="radio" :value="false" :disabled="running" />
       <span>{{ $t('pdfViewer.ocr.layer.pages') }}</span>
-      <input v-model="pages" class="range-input" type="text" dir="ltr" :placeholder="$t('pdfViewer.ocr.layer.pagesHint')" :disabled="whole || running" />
+      <input v-model="pages" class="range-input" type="text" :placeholder="$t('pdfViewer.ocr.layer.pagesHint')" :disabled="whole || running" />
     </label>
     <label class="opt-check">
       <input v-model="overwrite" type="checkbox" :disabled="running" />

@@ -13,6 +13,16 @@ const LANG_FILES: Record<OcrScript, string> = {
   english: 'eng',
 }
 
+/**
+ * Progress of the recognition running in any worker (0..1), for whoever listens (the text layer's
+ * progress line): Tesseract reports "recognizing text" with a progress while it reads a page.
+ */
+const progressListeners = new Set<(progress: number) => void>()
+export function onOcrProgress(listener: (progress: number) => void): () => void {
+  progressListeners.add(listener)
+  return () => progressListeners.delete(listener)
+}
+
 /** A worker nobody used for this long is terminated (its WASM heap and model are freed). */
 const IDLE_TERMINATE_MS = 3 * 60_000
 
@@ -51,6 +61,9 @@ export function ocrWorker(script: OcrScript): Promise<Worker> {
         gzip: false,
         workerPath: '/tesseract/worker.min.js',
         corePath: '/tesseract/tesseract-core.wasm.js',
+        logger: (message) => {
+          if (message.status === 'recognizing text') for (const listener of progressListeners) listener(message.progress)
+        },
       })
     })()
     workers.set(script, w)
