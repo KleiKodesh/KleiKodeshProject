@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 
-// Plain installer palette. Accent = Kitvei Hakodesh blue.
+// Plain installer palette. Accent = the app's default purple (themes.json default-light/dark).
 export global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     // Starts light (set in AppWindow init); the corner button flips it.
@@ -12,6 +12,6 @@ export global Theme {
     out property <color> border: Theme.dark ? #3a3a3a : #e0e0e0;
     out property <color> text: Theme.dark ? #f3f3f3 : #1b1b1b;
     out property <color> muted: Theme.dark ? #a0a0a0 : #616161;
-    out property <color> accent: Theme.dark ? #60cdff : #0078d4;
+    out property <color> accent: Theme.dark ? #a57bff : #7333ff;
     out property <color> danger: Theme.dark ? #ff99a4 : #c42b1c;
 }

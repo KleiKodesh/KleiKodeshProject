@@ -13,7 +13,7 @@ never as code or UI to port.
      It can be installed with the add-in, or alone.
   3. **Hebrew Typing Tutor**: offline local copy with its own shortcut.
 - The same exe handles install, modify (add or remove a product), repair, update and uninstall.
-- Looks like Kitvei Hakodesh: same palette tokens (`--accent-color` #0078d4 / #60cdff dark,
+- Looks like Kitvei Hakodesh: same palette tokens (`--accent-color` #7333ff / #a57bff dark,
   `--bg-primary`, `--bg-secondary`), light and dark following Windows, RTL Hebrew first, English as the second locale.
 
 ## Why this removes NSIS
