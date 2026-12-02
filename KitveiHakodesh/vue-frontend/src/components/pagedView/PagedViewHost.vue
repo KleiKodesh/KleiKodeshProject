@@ -341,7 +341,35 @@ defineExpose({
   /** The scrolling element (Ctrl+wheel zoom listens on it). */
   hostElement: () => host.value,
   state: () => view?.state(),
+  /**
+   * Brings a point of the shown pages (its screen rectangle, e.g. a bookmarked word) to the top of the view: scrolled
+   * there along the strip, or, one page at a time, the page turned to it. `gap`: the space kept above it (CSS px).
+   */
+  revealRect: (rect: DOMRect, gap = 12) => {
+    const scroller = host.value
+    if (!scroller) return
+    // the jump would put its block's start back at the top on its next pass
+    view?.releaseJumpAnchor()
+    const box = scroller.getBoundingClientRect()
+    const mode = props.scrollMode ?? 'vertical'
+    if (mode === 'vertical' || mode === 'wrapped') scroller.scrollTop += rect.top - box.top - gap
+    else if (mode === 'horizontal-rtl' || mode === 'horizontal-ltr') {
+      const page = pageAt(rect)
+      if (page) scroller.scrollLeft += page.getBoundingClientRect().left - box.left
+    } else if (rect.bottom <= box.top || rect.top >= box.bottom || rect.right <= box.left || rect.left >= box.right) {
+      view?.turnPage(rect.top >= box.bottom || (mode === 'page' && rect.left >= box.right) ? 1 : -1)
+    }
+  },
 })
+
+/** The drawn page holding a screen point. */
+function pageAt(rect: DOMRect): HTMLElement | null {
+  for (const page of host.value?.querySelectorAll<HTMLElement>('.paged-page') ?? []) {
+    const box = page.getBoundingClientRect()
+    if (rect.left >= box.left && rect.left <= box.right && rect.top >= box.top && rect.top <= box.bottom) return page
+  }
+  return null
+}
 </script>
 
 <template>

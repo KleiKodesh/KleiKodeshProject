@@ -8,7 +8,7 @@
 // (getBookLineWindow). In-book search marks are added at draw time (markForDisplay), so they never move a page start.
 // Reading on the pages is the lines view's own (useBookViewTextInteractions + BookViewTextOverlays): select, copy,
 // highlights, notes, tooltips, the context menu, export. Each page line is a `[data-index]` row holding a `.line`, as they expect.
-// The page index is saved per book (bookPageLayoutStore). Not here yet: the exact letter of a bookmark on the pages.
+// The page index is saved per book (bookPageLayoutStore); bookmarks and notes land on their exact word (usePagesBookmarkPoint).
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
@@ -34,6 +34,7 @@ import type { BookProtection, TocEntry } from '@/webview-host/queries.types'
 import { useBookViewTextInteractions } from '../lines/useBookViewTextInteractions'
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
+import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
 import type { Note } from '../lines/useBookViewNotes'
@@ -242,6 +243,12 @@ onBeforeUnmount(() => {
   if (tabStore.isOpenTab(tabId)) void savePos()
 })
 
+const bookmarkPoint = usePagesBookmarkPoint({
+  container: () => pagesElement.value,
+  jumpToLine: (lineIndex) => host.value?.jumpToBlock(lineIndex),
+  revealRect: (rect) => host.value?.revealRect(rect),
+})
+
 function lineIndexOfId(lineId: number, lineIndex?: number): number | undefined {
   return lineIndex ?? props.lines.indexOfId(lineId)
 }
@@ -257,15 +264,15 @@ defineExpose({
     if (index != null) void host.value?.jumpToBlock(index)
   },
   /** A bookmark or a note from the side bar: its line at the top (the exact letter is not marked on the pages yet). */
-  scrollToBookmarkPoint: async (lineId: number, lineIndex: number, _letterOffset?: number, _selectionLetterCount?: number) => {
-    await host.value?.jumpToBlock(lineIndexOfId(lineId) ?? lineIndex)
-  },
-  scrollToNoteRange: async (lineId: number, _startOffset?: number, _endOffset?: number) => {
+  /** A bookmark or a note from the side bar: its exact word at the top, a bookmarked selection selected again. */
+  scrollToBookmarkPoint: (lineId: number, lineIndex: number, letterOffset = 0, selectionLetterCount = 0) =>
+    bookmarkPoint.scrollToBookmarkPoint(lineIndexOfId(lineId) ?? lineIndex, letterOffset, selectionLetterCount),
+  scrollToNoteRange: async (lineId: number, startOffset = 0, endOffset = 0) => {
     const index = lineIndexOfId(lineId)
-    if (index != null) await host.value?.jumpToBlock(index)
+    if (index != null) await bookmarkPoint.scrollToNoteRange(index, startOffset, endOffset)
   },
-  /** No selection point on the pages yet: a new bookmark takes the top line. */
-  readBookmarkPoint: () => null,
+  /** Where a new bookmark points: the selection, else the first word at the top of the view. */
+  readBookmarkPoint: bookmarkPoint.readBookmarkPoint,
   readCurrentPosition: () => ({ lineIndex: topLine, fullLineIndex: topLine }),
   captureScrollPos: () => ({ scrollIndex: topLine, scrollOffset: 0 }),
   focusScroller: () => host.value?.hostElement()?.focus({ preventScroll: true }),
@@ -282,7 +289,7 @@ defineExpose({
   onLinesTextEvicted: (_lineIds: number[]) => {},
   editNote: async (note: Note) => {
     const index = lineIndexOfId(note.lineId)
-    if (index != null) await host.value?.jumpToBlock(index)
+    if (index != null) await bookmarkPoint.scrollToNoteRange(index, note.startOffset, note.endOffset)
     interactions.openNoteEditor(note)
   },
   deleteNote: interactions.deleteNoteFromList,

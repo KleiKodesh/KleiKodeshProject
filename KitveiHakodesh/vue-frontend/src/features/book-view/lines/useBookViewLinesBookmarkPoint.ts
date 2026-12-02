@@ -29,7 +29,7 @@ export type { BookViewLinesBookmarkPoint }
  * point or a selection begins), 'end' = just after the last counted one (where a
  * selection ends). Clamped to the row's end.
  */
-function positionAtLetterCount(
+export function positionAtLetterCount(
   row: HTMLElement, letterCount: number, edge: 'start' | 'end',
 ): { node: Text; offset: number } | null {
   const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT)
@@ -51,7 +51,7 @@ function positionAtLetterCount(
 const MARK = /[֑-ׇ]/
 
 /** The DOM position after `offset` characters that are not nikud / teamim; clamped to the end. */
-function positionAtStrippedOffset(line: HTMLElement, offset: number): { node: Text; offset: number } | null {
+export function positionAtStrippedOffset(line: HTMLElement, offset: number): { node: Text; offset: number } | null {
   const walker = line.ownerDocument.createTreeWalker(line, NodeFilter.SHOW_TEXT)
   let remaining = offset
   let last: Text | null = null
@@ -68,7 +68,7 @@ function positionAtStrippedOffset(line: HTMLElement, offset: number): { node: Te
 }
 
 /** `doc`: the document the point is in (the row's - the window it is drawn in). */
-function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+export function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
   const withPosition = doc as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
   }
