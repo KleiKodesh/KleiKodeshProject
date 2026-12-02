@@ -3,6 +3,7 @@ import AppShell from '@/layout/AppShell.vue'
 import GlobalContextMenu from '@/components/GlobalContextMenu.vue'
 import ToastBanner from '@/components/ToastBanner.vue'
 import SiteFrameLayer from '@/features/websites/SiteFrameLayer.vue'
+import HtmlFrameLayer from '@/features/html-view/HtmlFrameLayer.vue'
 import WidgetWindowLayer from '@/features/widgets/WidgetWindowLayer.vue'
 import AppWindowLayer from '@/layout/appWindows/AppWindowLayer.vue'
 import WindowOverlays from '@/layout/appWindows/WindowOverlays.vue'
@@ -62,6 +63,7 @@ useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
     </div>
     <!-- Website iframes: after the panes (their CSS anchors must come first), never moved. -->
     <SiteFrameLayer />
+    <HtmlFrameLayer />
     <!-- Date bar, clock, close prompt, wizard, banner, library offer: drawn here only when this window is
          visible; the desktop app's page host is hidden, its visible windows draw them (AppWindowShell). -->
     <WindowOverlays v-if="!isPageHost" />
