@@ -8,7 +8,7 @@ import { computed, ref } from 'vue'
 import DialogShell from '@/components/DialogShell.vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { PdfOcrTextLayer } from './usePdfOcrTextLayer'
+import type { OcrQuality, PdfOcrTextLayer } from './usePdfOcrTextLayer'
 
 const props = defineProps<{ layer: PdfOcrTextLayer }>()
 const emit = defineEmits<{ close: [] }>()
@@ -17,6 +17,8 @@ const whole = ref(true)
 const pages = ref('')
 /** Off: pages that already have readable text are skipped. */
 const overwrite = ref(false)
+/** Fast (200 DPI) or accurate (300 DPI, about twice as slow). */
+const quality = ref<OcrQuality>('fast')
 const running = computed(() => props.layer.running.value)
 
 function start() {
@@ -26,7 +28,7 @@ function start() {
     return
   }
   // Runs in the background (PdfOcrTextLayerStatus shows it): the dialog is only for the choice.
-  void props.layer.start(whole.value ? '' : pages.value, !overwrite.value)
+  void props.layer.start(whole.value ? '' : pages.value, !overwrite.value, quality.value)
   emit('close')
 }
 const close = () => emit('close')
@@ -47,6 +49,13 @@ const close = () => emit('close')
     <label class="opt-check">
       <input v-model="overwrite" type="checkbox" :disabled="running" />
       <span>{{ $t('pdfViewer.ocr.layer.overwrite') }}</span>
+    </label>
+    <label class="opt-check">
+      <span>{{ $t('pdfViewer.ocr.layer.quality') }}</span>
+      <select v-model="quality" class="range-input" :disabled="running">
+        <option value="fast">{{ $t('pdfViewer.ocr.layer.qualityFast') }}</option>
+        <option value="accurate">{{ $t('pdfViewer.ocr.layer.qualityAccurate') }}</option>
+      </select>
     </label>
     <div class="opt-actions">
       <button class="opt-ok" :disabled="running" @click="start">{{ $t('pdfViewer.ocr.layer.start') }}</button>
