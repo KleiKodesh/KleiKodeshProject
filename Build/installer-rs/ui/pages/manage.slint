@@ -9,7 +9,8 @@ export component ManagePage inherits VerticalLayout {
     // Products or install options differ from what is installed.
     property <bool> can-change: Installer.has-changes
         || Installer.desktop-shortcut != Installer.installed-desktop-shortcut
-        || Installer.file-associations != Installer.installed-file-associations;
+        || Installer.file-associations != Installer.installed-file-associations
+        || Installer.pdf-preview != Installer.installed-pdf-preview;
     VerticalLayout {
         vertical-stretch: 1;
         padding-left: 24px;

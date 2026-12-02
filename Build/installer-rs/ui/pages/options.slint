@@ -30,6 +30,12 @@ export component OptionsPage inherits VerticalLayout {
             toggled => { Installer.file-associations = !Installer.file-associations; }
         }
         if Installer.kitvei-selected: CheckRow {
+            text: Lang.t("הצג תצוגה מקדימה ותמונה ממוזערת של קבצי PDF בסייר הקבצים", "Show PDF thumbnails and a preview pane in File Explorer");
+            detail: Lang.t("העמוד הראשון מוצג כתמונה של הקובץ, ובחלונית התצוגה המקדימה כל העמודים הראשונים. פועל כאשר כתבי הקודש היא תוכנת ברירת המחדל לקבצי PDF (הגדרות ווינדוס, אפליקציות ברירת מחדל).", "The first page shows as the file's picture, and the preview pane shows the first pages. Works while Kitvei Hakodesh is your default PDF program (Windows Settings, Default apps).");
+            checked: Installer.pdf-preview;
+            toggled => { Installer.pdf-preview = !Installer.pdf-preview; }
+        }
+        if Installer.kitvei-selected: CheckRow {
             text: Lang.t("התקן גם את לוח השנה כתוכנה נפרדת", "Also install the calendar as its own app");
             detail: Lang.t("לוח שנה עם זמני היום ולימוד יומי בחלון משלו, בלי לפתוח את כתבי הקודש. לחיצה על לימוד פותחת אותו בכתבי הקודש.", "The calendar with zmanim and daily learning in its own window, without opening Kitvei Hakodesh. A click on a learning opens it in Kitvei Hakodesh.");
             checked: Installer.calendar-selected;
@@ -54,13 +60,16 @@ export component OptionsPage inherits VerticalLayout {
     // The values as they were when this page opened; Cancel puts them back.
     property <bool> opened-desktop-shortcut;
     property <bool> opened-file-associations;
+    property <bool> opened-pdf-preview;
     init => {
         root.opened-desktop-shortcut = Installer.desktop-shortcut;
         root.opened-file-associations = Installer.file-associations;
+        root.opened-pdf-preview = Installer.pdf-preview;
     }
     function discard() {
         Installer.desktop-shortcut = root.opened-desktop-shortcut;
         Installer.file-associations = root.opened-file-associations;
+        Installer.pdf-preview = root.opened-pdf-preview;
         Installer.page = Installer.options-back;
     }
 }

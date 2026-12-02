@@ -40,8 +40,12 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'sync-commentaries',
   'related-books',
   'clean-text',
+  'pages-paper',
+  'pages-fit',
   'lines-layout',
+  'pages-view',
   'zoom',
+  'page-box',
   'side-commentaries',
   'bottom-commentary',
   'note-add',
@@ -68,9 +72,14 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
   { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
   { key: 'lines-layout', group: 'view', zone: 'start' },
+  { key: 'pages-view', group: 'view', zone: 'start' },
+  { key: 'pages-fit', group: 'view', zone: 'start' },
+  { key: 'pages-paper', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
+  // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
+  { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },

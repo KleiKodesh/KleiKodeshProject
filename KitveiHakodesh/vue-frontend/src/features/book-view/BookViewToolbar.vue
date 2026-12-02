@@ -51,6 +51,13 @@ import type { BookVersionRow, HebrewBooksEdition } from '@/webview-host/queries.
 import { useI18n } from 'vue-i18n'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
+import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
+import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
+import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
+import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
+import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
+import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
+import { isVstoEnvironment } from '@/webview-host/bridge'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -89,8 +96,17 @@ const props = defineProps<{
   readAloudOpen?: boolean
   /** The "add note" tool is armed: selecting text within one line drops a note there. */
   noteToolArmed?: boolean
+  /** The book is shown as pages (the Pages view) in the lines view's place. */
+  pagesView?: boolean
+  /** The Pages view's fit (null = the reader's own zoom), paper, arrangement, and its page box. */
+  pagesFit?: PagedFit | null
+  pagesPaper?: string
+  pagesScroll?: PagedScrollMode
+  pagesSpread?: PagedSpreadMode
+  pageNumber?: number
+  pageCount?: number
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -114,6 +130,25 @@ const SYNC_COMMENTARIES_LABEL = t('bookView.toolbar.syncCommentaries')
 const flowText = computed(() => settingsStore.linesLayout === 'flow')
 /** Says what a click does, so it names the other state. */
 const flowTextLabel = computed(() => t(flowText.value ? 'bookView.toolbar.flowTextOff' : 'bookView.toolbar.flowTextOn'))
+// The Pages view's choices - lines or pages (and how the pages are arranged), fit, paper - shared with FastDocView
+// (components/pagedView). The book's own view is its lines.
+const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow } = usePagedViewChoices({
+  pagesView: () => !!props.pagesView,
+  fit: () => props.pagesFit,
+  scroll: () => props.pagesScroll,
+  spread: () => props.pagesSpread,
+  togglePagesView: () => emit('togglePagesView'),
+  setFit: fit => emit('setPagesFit', fit),
+  setScroll: mode => emit('setPagesScroll', mode),
+  setSpread: mode => emit('setPagesSpread', mode),
+  flowChoice: () => ({ label: t('bookView.toolbar.viewLines'), icon: IconTextAlignRight20Regular }),
+})
+const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
+const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+function openViewMenu(event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3)
+}
 function toggleFlowText() {
   settingsStore.linesLayout = flowText.value ? 'rows' : 'flow'
 }
@@ -267,6 +302,9 @@ function isPresent(key: ToolbarOverflowKey): boolean {
     // Reported by the control itself: it renders out of a list it fetches.
     case 'word-link-markers': return wordLinkMarkersPresent.value
     case 'read-aloud': return readAloudSupported
+    // the Pages view: the desktop app and dev only, not the Word add-in for now
+    case 'pages-view': return !isVstoEnvironment
+    case 'pages-fit': case 'pages-paper': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
@@ -339,6 +377,17 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })
+        break
+      case 'pages-view':
+        items.push(viewMoreMenuRow(hide))
+        break
+      case 'pages-fit':
+        items.push(fitMoreMenuRow(hide))
+        break
+      case 'pages-paper':
+        items.push(paperMoreMenuRow(hide))
+        break
+      case 'page-box':
         break
       case 'side-commentaries':
         items.push({ type: 'checkbox', icon: props.sideCommentaryVisible ? IconLayoutColumnTwoFocusRight20Filled : IconLayoutColumnTwo20Regular, label: sideCommentaryTitle.value, checked: !!props.sideCommentaryVisible, onChange: () => { hide(); emit('toggleSideCommentary') } })
@@ -469,6 +518,22 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconTextAlignJustify20Regular v-if="flowText" />
       <IconTextAlignRight20Regular v-else />
     </button>
+    <button
+      v-if="!isVstoEnvironment"
+      v-bind="collapseAttrs('pages-view')"
+      :title="`${$t('components.pagedView.viewMenu')}: ${viewOption.label}`"
+      @mousedown.prevent
+      @click="openViewMenu"
+    >
+      <component :is="viewOption.icon" />
+    </button>
+    <ContextMenu v-if="!isVstoEnvironment" ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
+    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-fit')" class="dropdown-host">
+      <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+    </span>
+    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
+      <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+    </span>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>
     <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
@@ -494,6 +559,15 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconChevronLeft20Regular class="dir-icon" />
     </button>
+    <!-- the Pages view's page box (as the PDF toolbar's "27 / 112") -->
+    <ToolbarPageBox
+      v-if="!isVstoEnvironment && pagesView"
+      v-bind="collapseAttrs('page-box')"
+      :page="pageNumber ?? 1"
+      :count="pageCount ?? 1"
+      :label="$t('pdfReader.pageNumber')"
+      @go="emit('goToPage', $event)"
+    />
     <button
       v-bind="collapseAttrs('section-jump')"
       :disabled="!hasToc"

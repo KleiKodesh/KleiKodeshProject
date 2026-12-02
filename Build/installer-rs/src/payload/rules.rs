@@ -48,10 +48,13 @@ pub fn keep_existing(relative: &Path) -> bool {
 const KITVEI_FOLDERS: &[&str] = &[r"KitveiHakodeshService\", r"KitveiHakodesh\"];
 const KITVEI_ROOT_FILE_PREFIX: &str = "כתבי הקודש.";
 
+/// Explorer's PDF thumbnail / preview DLL (and its renamed old copy while Explorer holds it).
+const PDF_SHELL_FILE_PREFIX: &str = "KitveiPdfShell.dll";
+
 pub fn is_kitvei_file(relative: &Path) -> bool {
     let path = normalize(relative);
     KITVEI_FOLDERS.iter().any(|dir| starts_with_ignore_case(&path, dir))
-        || (!path.contains('\\') && path.starts_with(KITVEI_ROOT_FILE_PREFIX))
+        || (!path.contains('\\') && (path.starts_with(KITVEI_ROOT_FILE_PREFIX) || path.starts_with(PDF_SHELL_FILE_PREFIX)))
 }
 
 /// Deletes Kitvei Hakodesh's files and its indexes (the user chose to, when unticking it).
@@ -69,7 +72,10 @@ pub fn delete_kitvei_files(install_dir: &Path) {
             for item in inner.flatten().filter(|i| !i.file_name().to_string_lossy().eq_ignore_ascii_case("updates")) {
                 remove(&item.path());
             }
-        } else if name.eq_ignore_ascii_case("KitveiHakodesh") || name.starts_with(KITVEI_ROOT_FILE_PREFIX) {
+        } else if name.eq_ignore_ascii_case("KitveiHakodesh")
+            || name.starts_with(KITVEI_ROOT_FILE_PREFIX)
+            || name.starts_with(PDF_SHELL_FILE_PREFIX)
+        {
             remove(&path);
         }
     }

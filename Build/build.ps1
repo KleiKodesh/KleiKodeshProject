@@ -176,6 +176,16 @@ try {
         }
     }
 
+    # Explorer's PDF thumbnail / preview DLL (optional in the installer). It rides in the
+    # core files; a build that lacks it fails here, not on a user's machine.
+    Step "PDF shell DLL (Rust)"
+    Push-Location (Join-Path $BuildDir "pdf-shell")
+    try {
+        cargo build --release
+        Assert-Success "cargo build (pdf-shell)"
+    } finally { Pop-Location }
+    Copy-Item (Join-Path $BuildDir "pdf-shell\target\release\KitveiPdfShell.dll") $CoreOutput -Force
+
     Step "Setup exe (Rust)"
     Push-Location $InstallerDir
     try {

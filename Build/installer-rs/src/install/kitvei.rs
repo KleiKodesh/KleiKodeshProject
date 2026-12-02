@@ -4,6 +4,7 @@
 //! "Open with" uses only `Applications\<exe>` + SupportedTypes. A ProgId with an open
 //! command made Windows pick the app as the DEFAULT for .docx on some machines.
 
+use crate::install::pdf_shell;
 use crate::layout::{Layout, KITVEI_EXE};
 use crate::system::{self, registry::Hkcu, shortcut};
 
@@ -30,14 +31,14 @@ pub fn is_registered(layout: &Layout) -> bool {
 }
 
 pub fn has_open_with(layout: &Layout) -> bool {
-    Hkcu::new(layout).exists(OPEN_WITH)
+    Hkcu::new(layout).exists(&format!(r"{OPEN_WITH}\SupportedTypes"))
 }
 
 pub fn has_desktop_shortcut(layout: &Layout) -> bool {
     layout.has_shortcut(&SHORTCUT_NAMES, true)
 }
 
-pub fn register(layout: &Layout, desktop_shortcut: bool, open_with: bool, english: bool) -> std::io::Result<()> {
+pub fn register(layout: &Layout, desktop_shortcut: bool, open_with: bool, pdf_preview: bool, english: bool) -> std::io::Result<()> {
     let exe = layout.file(KITVEI_EXE);
     let link = shortcut::Shortcut {
         target: &exe,
@@ -62,15 +63,24 @@ pub fn register(layout: &Layout, desktop_shortcut: bool, open_with: bool, englis
     }
 
     remove_legacy_prog_id(&reg);
-    if open_with {
+    // The key also carries the PDF thumbnail / preview handlers, so it stays when only
+    // those are wanted; without "Open with" it just has no SupportedTypes.
+    if open_with || pdf_preview {
         reg.set_str(OPEN_WITH, "FriendlyAppName", SHORTCUT.get(english))?;
         reg.delete_tree(&format!(r"{OPEN_WITH}\SupportedTypes"));
-        for ext in OPEN_WITH_TYPES {
-            reg.set_str(&format!(r"{OPEN_WITH}\SupportedTypes"), ext, "")?;
+        if open_with {
+            for ext in OPEN_WITH_TYPES {
+                reg.set_str(&format!(r"{OPEN_WITH}\SupportedTypes"), ext, "")?;
+            }
         }
         reg.set_str(&format!(r"{OPEN_WITH}\shell\open\command"), "", &command)?;
     } else {
         reg.delete_tree(OPEN_WITH);
+    }
+    if pdf_preview {
+        pdf_shell::register(layout, OPEN_WITH)?;
+    } else {
+        pdf_shell::unregister(layout, OPEN_WITH);
     }
     system::notify_associations_changed();
     Ok(())
@@ -80,6 +90,7 @@ pub fn unregister(layout: &Layout) {
     layout.remove_shortcuts(&SHORTCUT_NAMES);
     let reg = Hkcu::new(layout);
     reg.delete_tree(URL_SCHEME);
+    pdf_shell::unregister(layout, OPEN_WITH);
     reg.delete_tree(OPEN_WITH);
     reg.delete_tree(NOTIFICATION_APP_ID);
     remove_legacy_prog_id(&reg);
