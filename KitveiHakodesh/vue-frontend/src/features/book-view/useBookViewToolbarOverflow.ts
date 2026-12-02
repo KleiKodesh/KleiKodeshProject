@@ -41,6 +41,7 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'related-books',
   'clean-text',
   'display-settings',
+  'pages-text-layout',
   'pages-paper',
   'pages-fit',
   'lines-layout',
@@ -77,6 +78,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'pages-view', group: 'view', zone: 'start' },
   { key: 'pages-fit', group: 'view', zone: 'start' },
   { key: 'pages-paper', group: 'view', zone: 'start' },
+  { key: 'pages-text-layout', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },

@@ -12,6 +12,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { getBookLineWindow } from '@/webview-host/seforimApi'
 import type { LineNote, WordLinkAnchor } from '@/webview-host/queries.types'
 import type { UserHighlightRow, UserNoteRow } from '@/webview-host/userSettingsDb'
@@ -35,6 +36,7 @@ import { useBookViewTextInteractions } from '../lines/useBookViewTextInteraction
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
 import { standsAsBlock } from '../lines/lineStandsAsBlock'
+import { bookPageSections, wrapOpeningWord } from './pagesTextLayout'
 import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
@@ -70,6 +72,8 @@ const props = defineProps<{
   searchHighlightTerms?: string[]
   getActiveTocEntry?: (lineIndex: number) => TocEntry | null
   getTocPath?: (entry: TocEntry) => string
+  /** The headings (the TOC's lines, in order), null until the TOC is in: two columns can set them across both. */
+  headingLines?: readonly number[] | null
 }>()
 
 const emit = defineEmits<{
@@ -83,6 +87,7 @@ const emit = defineEmits<{
 }>()
 
 const settingsStore = useSettingsStore()
+const hostWindow = useHostWindow()
 const bookViewStore = useBookViewStore()
 const tabStore = useTabStore()
 const paneNavigation = usePaneNavigation()
@@ -96,6 +101,8 @@ const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
 const pageScope = computed(() => ({
   'data-book-pages': '',
   'data-teamim': props.bookHasTeamim ? 'true' : 'false',
+  'data-center-last': textLayout.value.centerLastLine ? 'true' : 'false',
+  'data-opening-word': textLayout.value.openingWord ? 'true' : 'false',
   class: 'book-text',
   style: `font-size: ${fontPx.value}px`,
 }))
@@ -190,9 +197,19 @@ const MAX_PER_CALL = 2000
 /** Paragraph view (the lines layout setting): lines run on in paragraphs, on the pages too. */
 const isParagraphView = computed(() => settingsStore.linesLayout === 'flow')
 
+/** The headings: a page never ends with one - it moves to the next page with the text under it (the engine's keep-with-next). */
+const headingSet = computed(() => new Set(props.headingLines ?? []))
+/** How the pages set the text (the page layout dropdown). */
+const textLayout = computed(() => settingsStore.pagesTextLayout)
+
 async function renderLines(first: number, count: number) {
   const blocks: { index: number; html: string }[] = []
-  for (let at = first; at < first + count; at += MAX_PER_CALL) {
+  const hostDocument = pagesElement.value?.ownerDocument ?? hostWindow.document
+  // the opening word marks a paragraph's first line: in paragraph view the line before tells (a line that runs on after a
+  // line that runs on continues its paragraph), so the first request starts a line early
+  const needsLineBefore = textLayout.value.openingWord && isParagraphView.value && first > 0
+  let previousRunsOn = false
+  for (let at = needsLineBefore ? first - 1 : first; at < first + count; at += MAX_PER_CALL) {
     const [window] = await Promise.all([
       getBookLineWindow(bookId, Math.min(MAX_PER_CALL, first + count - at), at, props.activeVersionId ?? 0, true),
       treatments(bookId),
@@ -201,14 +218,22 @@ async function renderLines(first: number, count: number) {
     await applyWordLinkTreatments(window.anchors, treatments)
     keepWindow(window, window.notes)
     for (const row of window.rows) {
-      const content = lineContent(row.content, row.lineIndex, row.id)
+      // a heading (a TOC line) stands as a block even without heading markup: kept with the next line, never an opening word
+      const isBlock = standsAsBlock(row.content) || headingSet.value.has(row.lineIndex)
+      const runsOn = isParagraphView.value && !isBlock
+      const startsParagraph = !isBlock && !(runsOn && previousRunsOn)
+      previousRunsOn = runsOn
+      if (row.lineIndex < first) continue                                    // the line before, read for the paragraph only
+      let content = lineContent(row.content, row.lineIndex, row.id)
+      if (textLayout.value.openingWord && startsParagraph) content = wrapOpeningWord(content, hostDocument)
       // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
       // space after it parts it from the next line, outside the line's own text
+      const keepNext = headingSet.value.has(row.lineIndex) ? ' data-keep-next' : ''
       blocks.push({
         index: row.lineIndex,
-        html: isParagraphView.value && !standsAsBlock(row.content)
+        html: runsOn
           ? `<span class="book-page-line" data-index="${row.lineIndex}" data-paged-inline="reading-column-line book-page-line"><span class="line">${content}</span> </span>`
-          : `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"><div class="line">${content}</div></div>`,
+          : `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"${keepNext}><div class="line">${content}</div></div>`,
       })
     }
     // the pages keep the HTML they measured: the renderer's own cache would only grow with every page read
@@ -225,7 +250,7 @@ async function openSource(): Promise<PagedDocumentSource> {
     scan: async () => props.lines.length,
     stylesheet: '',
     isRightToLeft: true,
-    sections: [],
+    sections: bookPageSections(textLayout.value, props.headingLines ?? null),
     anchors: [],
     weights: counts ? Int32Array.from(counts) : new Int32Array(0),
     renderBlocks: renderLines,
@@ -234,7 +259,15 @@ async function openSource(): Promise<PagedDocumentSource> {
 }
 
 /** Anything that changes the text or where lines break lays the book out again (a new view). */
-const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}`)
+const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
+/** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
+const textLayoutKey = computed(() => {
+  const layout = textLayout.value
+  const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
+  return `${columns}${layout.openingWord ? 'w' : ''}h${props.headingLines?.length ?? 0}`
+})
+/** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
+const isReadyToLayOut = computed(() => props.headingLines != null)
 /** The page index saved per layout key: a reopened book shows its page count and jumps at once. */
 // The line count too: a library update that changes the book drops its old index.
 const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))
@@ -334,6 +367,7 @@ defineExpose({
     :note-tool-armed="noteToolArmed"
   />
   <PagedViewHost
+    v-if="isReadyToLayOut"
     :key="`${layoutKey}#${annotationsRevision}`"
     ref="host"
     class="book-view-pages"
@@ -369,6 +403,21 @@ defineExpose({
 }
 [data-book-pages][data-teamim='true'] .book-page-line {
   font-family: var(--teamim-text-font);
+}
+/* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
+[data-book-pages][data-center-last='true'] .book-page-line {
+  text-align-last: center;
+}
+/* the opening word: bold and larger, in a box two lines tall - the line under it starts after an empty notch as wide as the
+   word and the space after it (the space itself is dropped at the line start) */
+[data-book-pages][data-opening-word='true'] .book-opening-word {
+  float: inline-start;
+  height: 2lh;
+  margin-inline-end: 0.3em;
+}
+[data-book-pages][data-opening-word='true'] .book-opening-word > span {
+  font-weight: bold;
+  font-size: 1.3em;
 }
 </style>
 

@@ -57,6 +57,8 @@ import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
+import BookPagesTextLayoutDropdown from './pages/BookPagesTextLayoutDropdown.vue'
+import { usePagesTextLayoutChoices } from './pages/usePagesTextLayoutChoices'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
@@ -146,6 +148,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setSpread: mode => emit('setPagesSpread', mode),
   flowChoice: () => ({ label: t('bookView.toolbar.viewLines'), icon: IconPagedViewContinuous }),
 })
+const { moreMenuRow: textLayoutMoreMenuRow } = usePagesTextLayoutChoices()
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
@@ -309,7 +312,7 @@ function isPresent(key: ToolbarOverflowKey): boolean {
     // the Pages view: the desktop app and dev only, not the Word add-in for now
     case 'pages-view': return !isVstoEnvironment
     case 'pages-paper': return true
-    case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
+    case 'pages-fit': case 'page-box': case 'pages-text-layout': return !isVstoEnvironment && !!props.pagesView
     case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
@@ -394,6 +397,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
+        break
+      case 'pages-text-layout':
+        items.push(textLayoutMoreMenuRow.value)
         break
       case 'page-box':
         break
@@ -542,6 +548,9 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     </span>
     <span v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
       <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+    </span>
+    <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-text-layout')" class="dropdown-host">
+      <BookPagesTextLayoutDropdown />
     </span>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>

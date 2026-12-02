@@ -24,6 +24,7 @@ const KEYS = {
   SETTINGS_FIXED_LINE_HEIGHT: 'text.fixedLineHeight',
   SETTINGS_LINES_CONTENT_MAX_WIDTH: 'text.maxWidth',
   SETTINGS_LINES_LAYOUT: 'text.linesLayout',
+  SETTINGS_PAGES_TEXT_LAYOUT: 'text.pagesTextLayout',
   SETTINGS_CLEAN_TEXT_OPTIONS: 'text.cleanText.options.v3', // v3: no global on/off - options alone decide (0 = off)
   SETTINGS_HIDDEN_WORD_LINK_MARKERS: 'text.hiddenWordLinkMarkers',
 
@@ -94,6 +95,7 @@ const KEYS = {
   // its refs holding stale values. The key strings are the ones it used, so an existing
   // preference carries over.
   SETTINGS_TOOLBAR: 'bookView.toolbarVisible',
+  SETTINGS_READING_RAIL: 'readingRail.visible',
   SETTINGS_TOOLBAR_POSITION: 'bookView.toolbarPosition',
   SETTINGS_PDF_TOOLBAR_POSITION: 'pdfReader.toolbarPosition',
   SETTINGS_AUTO_SELECT_TOP_LINE: 'bookView.autoSelectTopLine',
@@ -148,6 +150,18 @@ export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
  * paragraph between headings (WindowedScroller's flow mode).
  */
 export type LinesLayout = 'rows' | 'flow'
+
+/** How the book's Pages view sets its text (the page layout dropdown). */
+export interface PagesTextLayout {
+  /** The text in two columns. */
+  twoColumns: boolean
+  /** With two columns: the headings (the TOC's lines) run across both columns, one column of their own. */
+  headingsSpan: boolean
+  /** Each paragraph's last line centred. */
+  centerLastLine: boolean
+  /** Each paragraph's first word bold and larger, with an empty notch of its width in the line under it. */
+  openingWord: boolean
+}
 /** Which edge of the book view the toolbar docks to. */
 export type ToolbarPosition = 'top' | 'bottom' | 'left' | 'right'
 /** Where a page shows its number in the PDF and Pages views. */
@@ -260,12 +274,14 @@ const DEFAULTS = {
   // window, where full-bleed text would otherwise run too far for the eye to track back.
   linesContentMaxWidth: 900,
   linesLayout: 'rows' as LinesLayout,
+  pagesTextLayout: { twoColumns: false, headingsSpan: true, centerLastLine: false, openingWord: false } as PagesTextLayout,
   titleBarHiddenButtons: ['theme-toggle'] as string[],
   // Scrollbars completely hidden except while scrolling. The DOM effect (root
   // class + per-element scroll activity tracking) is owned by
   // useUiChromeVisibility, not this store.
   scrollbarsHidden: false,
   toolbarVisible: true,
+  readingRailVisible: true,
   toolbarPosition: 'top' as ToolbarPosition,
   /** The PDF viewer's own toolbar edge (separate from the book view's). */
   pdfToolbarPosition: 'top' as ToolbarPosition,
@@ -413,11 +429,15 @@ export const useSettingsStore = defineStore('settings', () => {
   const hebrewBooksLocalFolder = ref(DEFAULTS.hebrewBooksLocalFolder)
   const linesContentMaxWidth = ref(DEFAULTS.linesContentMaxWidth)
   const linesLayout = ref<LinesLayout>(DEFAULTS.linesLayout)
+  /** How the book's Pages view sets its text (the toolbar's page layout dropdown); always replaced whole, never mutated. */
+  const pagesTextLayout = ref<PagesTextLayout>({ ...DEFAULTS.pagesTextLayout })
   const titleBarHiddenButtons = ref<string[]>(DEFAULTS.titleBarHiddenButtons)
   const scrollbarsHidden = ref(DEFAULTS.scrollbarsHidden)
   // Book-view chrome preferences. bookViewStore reads these; the session state
   // (toolbar visible per pane, focused pane) stays there because it is session state.
   const toolbarVisible = ref(DEFAULTS.toolbarVisible)
+  /** The narrow icon rail beside the reading toolbars' top bar (book view, FastDocView, PDF view share it). */
+  const readingRailVisible = ref(DEFAULTS.readingRailVisible)
   const toolbarPosition = ref<ToolbarPosition>(DEFAULTS.toolbarPosition)
   const pdfToolbarPosition = ref<ToolbarPosition>(DEFAULTS.pdfToolbarPosition)
   const autoSelectTopLine = ref(DEFAULTS.autoSelectTopLine)
@@ -657,9 +677,12 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     loadSetting(KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, linesContentMaxWidth)
     loadSetting(KEYS.SETTINGS_LINES_LAYOUT, linesLayout)
+    loadSetting(KEYS.SETTINGS_PAGES_TEXT_LAYOUT, pagesTextLayout)
+    pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout, ...pagesTextLayout.value }
     loadSetting(KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS, titleBarHiddenButtons)
     loadSetting(KEYS.SETTINGS_SCROLLBARS_HIDDEN, scrollbarsHidden)
     loadSetting(KEYS.SETTINGS_TOOLBAR, toolbarVisible)
+    loadSetting(KEYS.SETTINGS_READING_RAIL, readingRailVisible)
     loadSetting(KEYS.SETTINGS_TOOLBAR_POSITION, toolbarPosition)
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
     // No stored value means "follow the commentary default" rather than the bare
@@ -749,9 +772,11 @@ export const useSettingsStore = defineStore('settings', () => {
   })
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
+  persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
   persistSetting(titleBarHiddenButtons, KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS)
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
   persistSetting(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
+  persistSetting(readingRailVisible, KEYS.SETTINGS_READING_RAIL)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
   persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
@@ -942,9 +967,11 @@ export const useSettingsStore = defineStore('settings', () => {
     hebrewBooksLocalFolder.value = DEFAULTS.hebrewBooksLocalFolder
     linesContentMaxWidth.value = DEFAULTS.linesContentMaxWidth
     linesLayout.value = DEFAULTS.linesLayout
+    pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout }
     titleBarHiddenButtons.value = DEFAULTS.titleBarHiddenButtons
     scrollbarsHidden.value = DEFAULTS.scrollbarsHidden
     toolbarVisible.value = DEFAULTS.toolbarVisible
+    readingRailVisible.value = DEFAULTS.readingRailVisible
     toolbarPosition.value = DEFAULTS.toolbarPosition
     pdfToolbarPosition.value = DEFAULTS.pdfToolbarPosition
     // Mirrors the load-time rule (no stored value => follow defaultAutoSyncCommentary)
@@ -985,7 +1012,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, resumeLastRead,
     showClock,
     dateBarPinned,
-    toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
+    toolbarVisible, readingRailVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
@@ -997,6 +1024,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hebrewBooksLocalFolder,
     linesContentMaxWidth,
     linesLayout,
+    pagesTextLayout,
     titleBarHiddenButtons,
     scrollbarsHidden,
     navSidebarVisible,

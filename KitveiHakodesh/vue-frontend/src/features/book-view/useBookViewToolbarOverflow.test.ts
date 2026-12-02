@@ -40,6 +40,7 @@ describe('collapse order', () => {
       'related-books',
       'clean-text',
       'display-settings',
+      'pages-text-layout',
       'pages-paper',
       'pages-fit',
       'lines-layout',

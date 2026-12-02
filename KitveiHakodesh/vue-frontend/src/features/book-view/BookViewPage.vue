@@ -124,7 +124,7 @@ const {
   versions, activeVersionId, selectVersion, versionPersistState,
   hebrewBooksEditions, hebrewBooksTalmudPdfPath,
   filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
-  tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState,
+  tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
   getHighlightsForLine, applyHighlight, clearHighlight,
   getNotesForLine, createNote, updateNote, deleteNote,
@@ -167,6 +167,14 @@ const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
 ]
 /** The Pages view adds the page thumbnails tab (the shared PagedThumbnails, as FastDocView's). */
 const THUMBNAILS_MODE: ReaderSideMode<BookViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'components.sideBar.thumbnails' }
+/** The Pages view's headings (the TOC's lines, in order), null until the TOC is in (none when it failed): kept with the text after them; two columns can set them across both. */
+const pagesHeadingLines = computed<readonly number[] | null>(() => {
+  if (tocError.value) return []
+  if (!tocLoaded.value) return null
+  const lines = new Set<number>()
+  for (const entry of tocEntries.value) if (entry.lineIndex != null) lines.add(entry.lineIndex)
+  return [...lines].sort((a, b) => a - b)
+})
 const sideModes = computed(() => (pagesView.value ? [...SIDE_MODES, THUMBNAILS_MODE] : SIDE_MODES))
 // back to lines on the thumbnails tab: the TOC instead (the tab is gone)
 watch(pagesView, (on) => { if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc' })
@@ -1038,6 +1046,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :search-highlight-terms="searchHighlightTerms"
                     :get-active-toc-entry="getActiveTocEntry"
                     :get-toc-path="getTocPath"
+                    :heading-lines="pagesHeadingLines"
                     @create-bookmark="createBookmark"
                     @ctrl-f="openContentSearch"
                   />

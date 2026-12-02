@@ -219,6 +219,15 @@
       "headings": "Headings"
     }
   },
+  "pagesTextLayout": {
+    "title": "Page layout",
+    "twoColumns": "Two columns",
+    "headingsSpan": "Headings across both columns",
+    "headingsSpanTitle": "Headings stand in one column of their own; the text under them in two columns",
+    "centerLastLine": "Centre each paragraph's last line",
+    "openingWord": "Opening word",
+    "openingWordTitle": "Each paragraph's first word bold and larger, with an empty notch of its width in the line under it"
+  },
   "toolbar": {
     "addNote": "Add note",
     "addNoteTitle": "Add note (click a line to place it on the sentence there; Esc cancels)",
