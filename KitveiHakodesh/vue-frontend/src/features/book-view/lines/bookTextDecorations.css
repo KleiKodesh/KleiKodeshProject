@@ -1,0 +1,108 @@
+/* The book's text decorations, whatever draws it (the lines view, the Pages view): the user's highlights and note
+   markers, inline-note and word-link markers, the add-note tool. Both roots carry the `book-text` class. */
+.book-text .line mark.user-highlight {
+  border-radius: 2px;
+}
+.book-text .line .user-note-marker {
+  font-size: 0.72em;
+  /* Zero width: the icon floats in the gap above the line, the text never moves. */
+  position: relative;
+  display: inline-block;
+  width: 0;
+  vertical-align: baseline;
+  line-height: 1;
+  color: var(--accent-color);
+  cursor: pointer;
+  font-style: normal;
+  font-weight: normal;
+  letter-spacing: 0;
+  transition: color 100ms;
+}
+/* The mark is drawn by CSS so the marker holds no text — see applyUserNoteMarkers. */
+.book-text .line .user-note-marker::before {
+  /* A speech bubble (Fluent Comment20Regular), in the marker's colour. */
+  content: '';
+  display: block;
+  position: absolute;
+  bottom: 0.8em;
+  /* The marker is a zero-width point between two letters (right after the note's last one).
+     The bubble's tail tip is at x=6.2 of the icon's 20 units (0.31 of its 0.85em width =
+     0.263em from its left edge), so this puts the tip exactly on that point. Physical left:
+     the icon is not mirrored in RTL. */
+  /* Nudged right of the calculated -0.263em to sit on the gap by eye (2026-11-26). */
+  left: -0.2em;
+  pointer-events: auto;
+  width: 0.85em;
+  height: 0.85em;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10.48 13.842h4.92c.896 0 1.6-.713 1.6-1.566v-6.71C17 4.713 16.296 4 15.4 4H4.6C3.704 4 3 4.713 3 5.566v6.71c0 .853.704 1.566 1.6 1.566h1.6V17h.003l.002-.001zM6.8 17.803a1.01 1.01 0 0 1-1.4-.199a.98.98 0 0 1-.199-.59v-2.172h-.6c-1.436 0-2.6-1.149-2.6-2.566v-6.71C2 4.149 3.164 3 4.6 3h10.8C16.836 3 18 4.149 18 5.566v6.71c0 1.418-1.164 2.566-2.6 2.566h-4.59z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10.48 13.842h4.92c.896 0 1.6-.713 1.6-1.566v-6.71C17 4.713 16.296 4 15.4 4H4.6C3.704 4 3 4.713 3 5.566v6.71c0 .853.704 1.566 1.6 1.566h1.6V17h.003l.002-.001zM6.8 17.803a1.01 1.01 0 0 1-1.4-.199a.98.98 0 0 1-.199-.59v-2.172h-.6c-1.436 0-2.6-1.149-2.6-2.566v-6.71C2 4.149 3.164 3 4.6 3h10.8C16.836 3 18 4.149 18 5.566v6.71c0 1.418-1.164 2.566-2.6 2.566h-4.59z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.book-text .line .user-note-marker:hover {
+  color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
+}
+/* Inline notes (lineNotes.ts): the text's own footnote markers preview their note on hover;
+   notes without a marker get one empty end-of-line marker, its glyph drawn here. */
+.book-text .line sup.footnote-marker,
+.book-text .line .line-note-marker {
+  color: var(--accent-color);
+  cursor: pointer;
+}
+.book-text .line .line-note-marker {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 1;
+  font-style: normal;
+}
+.book-text .line .line-note-marker::before {
+  content: '*';
+}
+.book-text .line sup.footnote-marker:hover,
+.book-text .line .line-note-marker:hover {
+  color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
+}
+.book-text .line .word-link {
+  color: var(--accent-color);
+  cursor: pointer;
+  text-decoration: underline dotted transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 100ms;
+}
+.book-text .line .word-link:hover {
+  text-decoration-color: currentColor;
+}
+/* Muted by opacity so the marks don't compete with the text; hover restores the
+   affordance. All markers share the same color (--text-secondary fallback). */
+.book-text .line .word-link-marker {
+  font-size: 0.6em;
+  line-height: 1;
+  color: var(--wl-marker-color, var(--text-secondary));
+  opacity: 0.65;
+  cursor: pointer;
+  font-style: normal;
+  font-weight: var(--wl-marker-weight, normal);
+  text-decoration: var(--wl-marker-decoration, none);
+  text-underline-offset: 2px;
+  letter-spacing: 0;
+  transition: color 100ms;
+}
+/* Label rendered via CSS so the marker contributes zero text characters —
+   annotation offsets and selection extraction must not drift. */
+.book-text .line .word-link-marker::before {
+  content: var(--wl-marker-open, '') attr(data-wl-label) var(--wl-marker-close, '');
+}
+.book-text .line .word-link-marker:hover {
+  color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
+  opacity: 1;
+}
+/* The add-note tool's selection, started: only its own line can be selected. */
+.book-text .note-select-locked .line:not(.note-select-line),
+.book-text .note-select-locked .line:not(.note-select-line) * {
+  user-select: none;
+}
+/* The "add note" tool armed: select text to make a note - the text cursor in the accent colour
+   (--note-select-cursor, themes.ts) over the lines. */
+.book-text.note-tool-armed .line,
+.book-text.note-tool-armed .line * {
+  cursor: var(--note-select-cursor, text) !important;
+}

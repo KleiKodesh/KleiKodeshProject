@@ -1,3 +1,4 @@
+import { oneCopyPerLine, rangeInOneCopy } from './splitLineCopies'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 /**
  * Manages all user annotation state for the book view: highlights, notes,
@@ -92,10 +93,11 @@ export function useBookViewAnnotations(
   function extractSelectionOnLine(): MultiLineSelection | null {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null
-    const range = selection.getRangeAt(0)
+    // A line cut by a page edge (Pages view) is drawn twice: its two copies read as one (splitLineCopies).
+    const range = rangeInOneCopy(selection.getRangeAt(0))
     if (!scrollerEl.value) return null
     const lineElements = Array.from(scrollerEl.value.querySelectorAll('.line'))
-    const intersected = lineElements.filter((element) => range.intersectsNode(element))
+    const intersected = oneCopyPerLine(lineElements.filter((element) => range.intersectsNode(element)), range)
     if (intersected.length === 0) return null
 
     const selectionLines: SelectionOnLine[] = []
@@ -199,7 +201,7 @@ export function useBookViewAnnotations(
     // after its round-trip to the settings database, so the re-render that destroys
     // the selection's text nodes happens long after this function's own microtasks.
     // Restoring on a bare nextTick would run against the pre-render DOM and be lost.
-    void Promise.all(
+    return Promise.all(
       selection.lines.map((line) =>
         applyHighlight(line.lineId, line.startOffset, line.endOffset, colorArgb),
       ),
@@ -209,7 +211,7 @@ export function useBookViewAnnotations(
   function onClearHighlight() {
     const selection = extractSelectionOnLine()
     if (!selection) return
-    void Promise.all(
+    return Promise.all(
       selection.lines.map((line) =>
         clearHighlight(line.lineId, line.startOffset, line.endOffset),
       ),
@@ -228,7 +230,7 @@ export function useBookViewAnnotations(
     // The toolbar's tool: the selection was only the note's range - cleared now (read above), and
     // not put back after the save, so the selection menu does not come up over the editor.
     if (fromNoteTool) hostWindow.getSelection()?.removeAllRanges()
-    void createNote(firstLine.lineId, firstLine.startOffset, firstLine.endOffset, quote).then(
+    return createNote(firstLine.lineId, firstLine.startOffset, firstLine.endOffset, quote).then(
       (note) => {
         nextTick(() => {
           if (!fromNoteTool) restoreSelectionFromPinnedRows()
@@ -242,6 +244,7 @@ export function useBookViewAnnotations(
           }
           openWhenDrawn()
         })
+        return note
       },
     )
   }

@@ -6,7 +6,9 @@
 // Each line is drawn by the lines view's own renderer (useBookViewLineRenderer: word-link markers, inline notes, clean
 // text, censor, the user's highlights and note markers), fetched a window at a time with its decorations
 // (getBookLineWindow). In-book search marks are added at draw time (markForDisplay), so they never move a page start.
-// Not here yet: clicking / selecting into notes, tooltips, the context menu, and a saved page index per book.
+// Reading on the pages is the lines view's own (useBookViewTextInteractions + BookViewTextOverlays): select, copy,
+// highlights, notes, tooltips, the context menu, export. Each page line is a `[data-index]` row holding a `.line`, as they expect.
+// Not here yet: a saved page index per book, the exact letter of a bookmark on the pages.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
@@ -26,8 +28,14 @@ import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMar
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
 import { injectBookWordLinkTargets } from '../lines/bookWordLinkTargets'
-import type { LinesTable } from '../lines/linesTable'
+import type { LineItem, LinesTable } from '../lines/linesTable'
+import type { LineDecorations } from '../lines/useBookViewLinesTable'
+import type { BookProtection, TocEntry } from '@/webview-host/queries.types'
+import { useBookViewTextInteractions } from '../lines/useBookViewTextInteractions'
+import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
+import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
+import type { Note } from '../lines/useBookViewNotes'
 
 const props = defineProps<{
   /** The book's lines (ids and count): a line id found by a jump is turned into its index here. */
@@ -50,6 +58,15 @@ const props = defineProps<{
   paper?: string
   scrollMode?: PagedScrollMode
   spread?: PagedSpreadMode
+  /** The lines table's text source (a selection's lines, copies and exports read through them). */
+  ensureLines: (start: number, end: number) => Promise<void>
+  readLines: (start: number, end: number) => Promise<LineItem[]>
+  bookProtection?: BookProtection | null
+  noteToolArmed?: boolean
+  searchHighlightLineIndex?: number
+  searchHighlightTerms?: string[]
+  getActiveTocEntry?: (lineIndex: number) => TocEntry | null
+  getTocPath?: (entry: TocEntry) => string
 }>()
 
 const emit = defineEmits<{
@@ -57,6 +74,9 @@ const emit = defineEmits<{
   scrolled: [firstVisible: number, firstFull: number, isUserScroll: boolean]
   /** The page at the top and the page count (the toolbar's page box). */
   pageInfo: [info: { page: number; total: number; laidOut: number }]
+  'ctrl-f': []
+  createBookmark: []
+  'update:noteToolArmed': [armed: boolean]
 }>()
 
 const settingsStore = useSettingsStore()
@@ -75,28 +95,79 @@ const fitZoom = ref<number | null>(null)
 const zoom = computed(() => (props.fit && fitZoom.value != null ? fitZoom.value : bookZoom.value))
 watch(() => props.fit, (fit) => { if (!fit) fitZoom.value = null })
 
-// ── One window of lines with what is drawn on them, held only while that window is rendered ──
+// ── What is drawn on the lines: kept for the lines of the latest windows only (a bounded cache, oldest dropped) ──
 const treatments = createWordLinkTreatments(injectBookWordLinkTargets())
-let anchorsByLine = new Map<number, WordLinkAnchor[]>()
-let notesByLine = new Map<number, LineNote[]>()
-let userNotesByLine = new Map<number, UserNoteRow[]>()
-let userHighlightsByLine = new Map<number, UserHighlightRow[]>()
-function byLine<T extends { lineId: number }>(rows: readonly T[]): Map<number, T[]> {
-  const map = new Map<number, T[]>()
-  for (const row of rows) {
-    const list = map.get(row.lineId)
-    if (list) list.push(row)
-    else map.set(row.lineId, [row])
+/** Lines whose decorations are kept: a few windows' worth, never the whole book. */
+const KEPT_LINES = 6000
+interface PageLineDecorations { anchors: WordLinkAnchor[]; notes: LineNote[]; userNotes: UserNoteRow[]; userHighlights: UserHighlightRow[] }
+const decorationsByLine = new Map<number, PageLineDecorations>()
+function keepWindow(window: Awaited<ReturnType<typeof getBookLineWindow>>, notes: readonly LineNote[]) {
+  const fresh = new Map<number, PageLineDecorations>()
+  for (const row of window.rows) fresh.set(row.id, { anchors: [], notes: [], userNotes: [], userHighlights: [] })
+  for (const a of window.anchors) fresh.get(a.lineId)?.anchors.push(a)
+  for (const n of notes) fresh.get(n.lineId)?.notes.push(n)
+  for (const n of window.userNotes) fresh.get(n.lineId)?.userNotes.push(n)
+  for (const h of window.userHighlights) fresh.get(h.lineId)?.userHighlights.push(h)
+  for (const [id, entry] of fresh) {
+    decorationsByLine.delete(id)
+    decorationsByLine.set(id, entry)
   }
-  return map
+  const dropped: number[] = []
+  for (const id of decorationsByLine.keys()) {
+    if (decorationsByLine.size - dropped.length <= KEPT_LINES) break
+    dropped.push(id)
+  }
+  for (const id of dropped) decorationsByLine.delete(id)
+  if (dropped.length) interactions.forgetLines(dropped)
 }
+const lineDecorations: LineDecorations = {
+  anchorsFor: (lineId) => decorationsByLine.get(lineId)?.anchors ?? [],
+  notesFor: (lineId) => decorationsByLine.get(lineId)?.notes ?? [],
+  hasUserAnnotations: (lineId) => decorationsByLine.has(lineId),
+  userNotesFor: (lineId) => decorationsByLine.get(lineId)?.userNotes ?? [],
+  userHighlightsFor: (lineId) => decorationsByLine.get(lineId)?.userHighlights ?? [],
+  userNoteById: (noteId) => {
+    for (const entry of decorationsByLine.values()) for (const note of entry.userNotes) if (note.id === noteId) return note
+    return undefined
+  },
+}
+
+// ── Reading on the pages: the lines view's own select / copy / highlight / note / tooltip / menu wiring ──
+const pagesElement = ref<HTMLElement | null>(null)
+/** Bumped by a highlight or note edit: the pages are drawn again from fresh HTML, the layout kept (same document key). */
+const annotationsRevision = ref(0)
+const bookTitle = paneNavigation.activeTab.title
+const interactions = useBookViewTextInteractions({
+  bookId,
+  bookTitle,
+  container: pagesElement,
+  lines: () => props.lines,
+  lineDecorations,
+  ensureLines: (start, end) => props.ensureLines(start, end),
+  readLines: (start, end) => props.readLines(start, end),
+  renderedLineContent: (raw, lineIndex, lineId) => lineContent(raw, lineIndex, lineId),
+  selectionKey: () => `${props.activeVersionId ?? 0}:${props.lines.length}`,
+  activeVersionId: () => props.activeVersionId,
+  cleanTextFlags: () => cleanTextFlags.value,
+  isCommentary: () => !!props.bookIsCommentary,
+  protection: () => props.bookProtection ?? null,
+  noteToolArmed: () => !!props.noteToolArmed,
+  setNoteToolArmed: (armed) => emit('update:noteToolArmed', armed),
+  searchHighlightLineIndex: () => props.searchHighlightLineIndex,
+  searchHighlightTerms: () => props.searchHighlightTerms,
+  getActiveTocEntry: props.getActiveTocEntry,
+  getTocPath: props.getTocPath,
+  onCtrlF: () => emit('ctrl-f'),
+  onCreateBookmark: () => emit('createBookmark'),
+  onAnnotationsChanged: () => { annotationsRevision.value++ },
+})
 
 const { lineContent, forgetLines } = useBookViewLineRenderer(settingsStore, cleanTextFlags, () => ({
   activeVersionId: props.activeVersionId,
-  getHighlightsForLine: (lineId) => userHighlightsByLine.get(lineId) ?? [],
-  getNotesForLine: (lineId) => userNotesByLine.get(lineId) ?? [],
-  getWordLinkAnchorsForLine: (lineId) => anchorsByLine.get(lineId) ?? [],
-  getLineNotesForLine: (lineId) => notesByLine.get(lineId) ?? [],
+  getHighlightsForLine: interactions.getHighlightsForLine,
+  getNotesForLine: interactions.getNotesForLine,
+  getWordLinkAnchorsForLine: interactions.getWordLinkAnchorsForLine,
+  getLineNotesForLine: interactions.getLineNotesForLine,
 }))
 
 /** Lines per request (the lines view's own largest window). */
@@ -111,17 +182,13 @@ async function renderLines(first: number, count: number) {
     ])
     if (window.notes instanceof Error) throw window.notes
     await applyWordLinkTreatments(window.anchors, treatments)
-    anchorsByLine = byLine(window.anchors)
-    notesByLine = byLine(window.notes)
-    userNotesByLine = byLine(window.userNotes)
-    userHighlightsByLine = byLine(window.userHighlights)
+    keepWindow(window, window.notes)
     for (const row of window.rows) {
-      blocks.push({ index: row.lineIndex, html: `<div class="reading-column-line book-page-line">${lineContent(row.content, row.lineIndex, row.id)}</div>` })
+      blocks.push({ index: row.lineIndex, html: `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"><div class="line">${lineContent(row.content, row.lineIndex, row.id)}</div></div>` })
     }
     // the pages keep the HTML they measured: the renderer's own cache would only grow with every page read
     forgetLines(window.rows.map(row => row.id))
   }
-  anchorsByLine = new Map(); notesByLine = new Map(); userNotesByLine = new Map(); userHighlightsByLine = new Map()
   return blocks
 }
 
@@ -200,15 +267,37 @@ defineExpose({
   focusScroller: () => host.value?.hostElement()?.focus({ preventScroll: true }),
   scrollerElement: () => host.value?.hostElement() ?? null,
   /** The pages fetch their own windows: no lines-table text needs to stay for them. */
-  retainedLineRanges: (): ReadonlyArray<readonly [number, number]> => [],
+  /** The selection's lines keep their text (copy and annotations read it); the pages fetch their own windows. */
+  retainedLineRanges: (): ReadonlyArray<readonly [number, number]> => {
+    const ranges: (readonly [number, number])[] = []
+    for (const index of interactions.pinnedRowIndexes.value) ranges.push([index, index + 1])
+    const selection = interactions.selectedRowIndexRange()
+    if (selection) ranges.push([selection.firstRowIndex, selection.lastRowIndex + 1])
+    return ranges
+  },
   onLinesTextEvicted: (_lineIds: number[]) => {},
+  editNote: async (note: Note) => {
+    const index = lineIndexOfId(note.lineId)
+    if (index != null) await host.value?.jumpToBlock(index)
+    interactions.openNoteEditor(note)
+  },
+  deleteNote: interactions.deleteNoteFromList,
+  pasteAllIntoWord: interactions.pasteAllIntoWord,
   scrollerApi: () => null,
 })
 </script>
 
 <template>
+  <div class="book-view-pages-root book-text" :class="{ 'note-tool-armed': noteToolArmed }">
+  <BookViewTextOverlays
+    :interactions="interactions"
+    :container="pagesElement"
+    :book-id="bookId"
+    :book-title="bookTitle"
+    :note-tool-armed="noteToolArmed"
+  />
   <PagedViewHost
-    :key="layoutKey"
+    :key="`${layoutKey}#${annotationsRevision}`"
     ref="host"
     class="book-view-pages"
     :data-teamim="bookHasTeamim ? 'true' : 'false'"
@@ -227,10 +316,18 @@ defineExpose({
     @top-block="onTopBlock"
     @page-info="emit('pageInfo', $event)"
     @zoom-change="(percent: number) => (fitZoom = percent)"
+    @vue:mounted="pagesElement = host?.hostElement() ?? null"
+    @click="interactions.onMarkerClick"
+    @contextmenu="interactions.contextMenuRef.value?.show($event)"
   />
+  </div>
 </template>
 
 <style scoped>
+.book-view-pages-root {
+  height: 100%;
+  position: relative;
+}
 /* the page's own width is the column: no reading-column padding or max width inside a page */
 .book-view-pages :deep(.book-page-line) {
   padding-inline: 0;
@@ -238,8 +335,5 @@ defineExpose({
 }
 .book-view-pages[data-teamim='true'] :deep(.book-page-line) {
   font-family: var(--teamim-text-font);
-}
-.book-view-pages :deep(mark.user-highlight) {
-  border-radius: 2px;
 }
 </style>

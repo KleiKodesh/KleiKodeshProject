@@ -287,6 +287,5 @@
   "exportFailed": "הייצוא ל-Word נכשל",
   "exportFailedTitle": "הייצוא ל-Word נכשל",
   "exportFailedDesc": "Word לא קיבל את הספר. לשמור אותו במקום זה כקובץ HTML? אפשר לפתוח את הקובץ ב-Word.",
-  "exportSaveAsHtml": "שמירה כקובץ HTML",
-  "exportNeedsLinesView": "ייצוא ל-Word עובד כרגע מתצוגת השורות - חזרו לתצוגת שורות כדי לייצא"
+  "exportSaveAsHtml": "שמירה כקובץ HTML"
 }

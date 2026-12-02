@@ -555,7 +555,6 @@ async function onExportToWord() {
   // A cancelled export may still be finishing (a paste Word already began): one at a time.
   if (exportingToWord.value || exportInFlight) return
   // the export is built by the lines view (its copy path): not from the pages yet
-  if (pagesView.value) { showToast(t('bookView.exportNeedsLinesView'), { variant: 'info' }); return }
   exportingToWord.value = true
   exportInFlight = true
   const generation = ++exportGeneration
@@ -563,7 +562,7 @@ async function onExportToWord() {
     // One id for the whole export: the paste, or its fallback to a file for a large book.
     // Not crypto.randomUUID: it exists only in a secure context, which the host page may not be.
     exportRequestId = newExportRequestId()
-    const result = await linesContentRef.value?.pasteAllIntoWord(exportRequestId, () => generation !== exportGeneration)
+    const result = await textView()?.pasteAllIntoWord(exportRequestId, () => generation !== exportGeneration)
     if (result?.failedHtml) exportFailedHtml.value = result.failedHtml
   } catch {
     showToast(t('bookView.exportFailed'), { variant: 'error' })
@@ -891,8 +890,8 @@ function getSideEditionOutlineTarget(): string | undefined {
                 v-else-if="mode === 'notes' && bookId != null"
                 :book-id="bookId"
                 @select="goToNote"
-                @edit="(note) => linesContentRef?.editNote(note)"
-                @delete="(note) => linesContentRef?.deleteNote(note)"
+                @edit="(note) => textView()?.editNote(note)"
+                @delete="(note) => textView()?.deleteNote(note)"
               />
               <PagedThumbnails
                 v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
@@ -989,6 +988,16 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :spread="pagesSettings.spread"
                     @scrolled="onLinesScrolled"
                     @page-info="pageInfo = $event"
+                    v-model:note-tool-armed="noteToolArmed"
+                    :ensure-lines="ensureLines"
+                    :read-lines="readLines"
+                    :book-protection="bookProtection"
+                    :search-highlight-line-index="searchHighlightLineIndex"
+                    :search-highlight-terms="searchHighlightTerms"
+                    :get-active-toc-entry="getActiveTocEntry"
+                    :get-toc-path="getTocPath"
+                    @create-bookmark="createBookmark"
+                    @ctrl-f="openContentSearch"
                   />
                   <BookViewLinesContent
                     v-else-if="idbResolved"
@@ -1143,8 +1152,8 @@ function getSideEditionOutlineTarget(): string | undefined {
                 v-else-if="mode === 'notes' && bookId != null"
                 :book-id="bookId"
                 @select="goToNote"
-                @edit="(note) => linesContentRef?.editNote(note)"
-                @delete="(note) => linesContentRef?.deleteNote(note)"
+                @edit="(note) => textView()?.editNote(note)"
+                @delete="(note) => textView()?.deleteNote(note)"
               />
               <PagedThumbnails
                 v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"

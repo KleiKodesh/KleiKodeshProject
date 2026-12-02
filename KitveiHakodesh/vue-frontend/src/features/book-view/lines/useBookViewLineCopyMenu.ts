@@ -35,6 +35,7 @@ import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
 import { awaitWithinActivationWindow } from '@/utils/clipboard'
 import { logged } from '@/utils/errorLog'
+import { rangeInOneCopy, rowOf } from './splitLineCopies'
 
 type TabStore = ReturnType<typeof useTabStore>
 
@@ -196,6 +197,26 @@ function resolveFirstLineIndex(
   return null
 }
 
+/**
+ * The cloned selection's lines with a line drawn twice (cut by a page edge) kept once: the first copy (the selection's
+ * start line keeps its partial part, a line in the middle is whole either way), but for the LAST line the last copy
+ * (the selection's end, partial).
+ */
+function oneCopyPerClonedLine(elements: Element[]): Element[] {
+  const indexOf = (element: Element) => rowOf(element)?.dataset.index
+  const lastIndex = elements.length ? indexOf(elements[elements.length - 1]!) : undefined
+  const kept = new Map<string, Element>()
+  const out: Element[] = []
+  for (const element of elements) {
+    const index = indexOf(element)
+    if (index == null) { out.push(element); continue }
+    const earlier = kept.get(index)
+    if (!earlier) { kept.set(index, element); out.push(element); continue }
+    if (index === lastIndex) { out[out.indexOf(earlier)] = element; kept.set(index, element) }
+  }
+  return out
+}
+
 function extractSelection(
   scrollerEl: HTMLElement | null,
   lines: LinesTable,
@@ -221,12 +242,13 @@ function extractSelection(
 
   const sel = (scrollerEl?.ownerDocument ?? document).getSelection()
   if (!sel || sel.rangeCount === 0) return null
-  const range = sel.getRangeAt(0)
+  // A line cut by a page edge (Pages view) is drawn twice: its two copies read as one (splitLineCopies).
+  const range = rangeInOneCopy(sel.getRangeAt(0))
   const fragment = range.cloneContents()
   const tmp = document.createElement('div')
   tmp.appendChild(fragment)
 
-  let joined = Array.from(tmp.querySelectorAll('.line'))
+  let joined = oneCopyPerClonedLine(Array.from(tmp.querySelectorAll('.line')))
     .map((el) => el.innerHTML)
     .join(' ')
   if (!joined) joined = tmp.innerHTML
