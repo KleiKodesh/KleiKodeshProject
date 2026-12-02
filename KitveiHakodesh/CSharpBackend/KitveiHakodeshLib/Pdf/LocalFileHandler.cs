@@ -1289,7 +1289,17 @@ namespace KitveiHakodeshLib.LocalFile
         public override long Length => _length;
         public override long Position { get => _length - _remaining; set => throw new NotSupportedException(); }
         public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        // WebView2's IStream wrapper asks for the position with Seek(0, Current) (and the size with Seek(0, End));
+        // answer those instead of throwing (a first-chance exception for the debugger on every response).
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            long position = _length - _remaining;
+            // Only "stay where you are" and "tell me the size" are answerable on a forward-only stream.
+            if (origin == SeekOrigin.Begin && offset == position) return position;
+            if (origin == SeekOrigin.Current && offset == 0) return position;
+            if (origin == SeekOrigin.End && offset == 0) return _length;
+            throw new NotSupportedException();
+        }
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         protected override void Dispose(bool disposing) { if (disposing) CloseFile(); base.Dispose(disposing); }
