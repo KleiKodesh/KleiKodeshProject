@@ -1,0 +1,36 @@
+name: seforim.db mirror
+
+# Copies the latest Otzaria/SeforimLibrary seforim.db (schema 7, its .zst parts as published)
+# to the prerelease "seforim-db-mirror" of this repository, for tools and sessions that can
+# read this repository's releases but not Otzaria's. Replaces the previous copy.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the parts
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          echo "Otzaria release: $tag"
+          mkdir parts
+          gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets[]|select(.name|startswith("seforim-schema7.db.zst.part"))|.name+" "+.browser_download_url' |
+            while read -r name url; do curl -sSL --retry 5 -o "parts/$name" "$url"; done
+          echo "$tag" > parts/SOURCE_RELEASE.txt
+          ls -l parts
+      - name: Publish to the mirror release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          gh release delete seforim-db-mirror --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create seforim-db-mirror parts/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "seforim.db mirror (Otzaria $(cat parts/SOURCE_RELEASE.txt))" \
+            --notes "Copy of Otzaria/SeforimLibrary seforim-schema7.db.zst parts for internal tools. Not an app release." \
+            --target "$GITHUB_SHA"
