@@ -54,6 +54,7 @@ import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
+import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
@@ -142,7 +143,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setFit: fit => emit('setPagesFit', fit),
   setScroll: mode => emit('setPagesScroll', mode),
   setSpread: mode => emit('setPagesSpread', mode),
-  flowChoice: () => ({ label: t('bookView.toolbar.viewLines'), icon: IconTextAlignRight20Regular }),
+  flowChoice: () => ({ label: t('bookView.toolbar.viewLines'), icon: IconPagedViewContinuous }),
 })
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
@@ -379,7 +380,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
         break
       case 'display-settings':
-        if (displaySettingsRef.value) items.push(displaySettingsRef.value.moreMenuRow(hide))
+        if (displaySettingsRef.value) items.push(...displaySettingsRef.value.moreMenuRows())
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })

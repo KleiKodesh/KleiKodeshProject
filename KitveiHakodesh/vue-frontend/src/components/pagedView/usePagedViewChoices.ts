@@ -13,7 +13,7 @@ import IconPdfScrollVertical from '@/features/pdf-reader/icons/IconPdfScrollVert
 import IconPdfScrollWrapped from '@/features/pdf-reader/icons/IconPdfScrollWrapped.vue'
 import IconPdfSpreadOdd from '@/features/pdf-reader/icons/IconPdfSpreadOdd.vue'
 import IconPdfSpreadEven from '@/features/pdf-reader/icons/IconPdfSpreadEven.vue'
-import IconFastDocViewPages from '@/features/fast-doc-view/IconFastDocViewPages.vue'
+import IconPagedViewPages from './IconPagedViewPages.vue'
 
 /** The reader's own (not paged) view, pages, a two-page spread, pages per row, or one row sideways. */
 export type PagedViewChoice = 'flow' | 'paged' | 'pair-first' | 'single-first' | 'wrapped' | 'horizontal-rtl' | 'horizontal-ltr'
@@ -48,7 +48,7 @@ export function usePagedViewChoices(state: PagedViewChoicesState) {
     const flow = state.flowChoice()
     return [
       { value: 'flow', label: flow.label, icon: flow.icon },
-      { value: 'paged', label: t('components.pagedView.pagesView').split('\n')[0]!, icon: IconFastDocViewPages },
+      { value: 'paged', label: t('components.pagedView.pagesView').split('\n')[0]!, icon: IconPagedViewPages },
       { value: 'pair-first', label: t('components.pagedView.spreadPairFirst'), icon: IconPdfSpreadOdd },
       { value: 'single-first', label: t('components.pagedView.spreadSingleFirst'), icon: IconPdfSpreadEven },
       { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },

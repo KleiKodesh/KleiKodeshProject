@@ -26,7 +26,7 @@ import {
 import { revealFileInFolder } from '@/webview-host/bridge'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
-import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
+import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
@@ -128,7 +128,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setFit: fit => emit('setPagesFit', fit),
   setScroll: mode => emit('setPagesScroll', mode),
   setSpread: mode => emit('setPagesSpread', mode),
-  flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: IconFastDocViewContinuous }),
+  flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: IconPagedViewContinuous }),
 })
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)

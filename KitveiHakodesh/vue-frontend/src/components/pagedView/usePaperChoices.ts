@@ -7,14 +7,14 @@ import { useI18n } from 'vue-i18n'
 import { IconColor20Regular } from '@iconify-prerendered/vue-fluent'
 import type { IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
 import PaperColorPickerRow from '@/components/PaperColorPickerRow.vue'
-import IconFastDocViewPaper from '@/features/fast-doc-view/IconFastDocViewPaper.vue'
+import IconPagedViewPaper from './IconPagedViewPaper.vue'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { choiceItems } from '@/composables/useToolbarMoreMenu'
 import { isPaperColor } from '@/utils/paperColor'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
-const PaperThemeIcon = () => h(IconFastDocViewPaper)
-const PaperWhiteIcon = () => h(IconFastDocViewPaper, { white: true })
+const PaperThemeIcon = () => h(IconPagedViewPaper)
+const PaperWhiteIcon = () => h(IconPagedViewPaper, { white: true })
 /** The colour the custom row offers when no custom paper is in use: a warm page colour. */
 const DEFAULT_CUSTOM_PAPER = '#f4ecd8'
 
