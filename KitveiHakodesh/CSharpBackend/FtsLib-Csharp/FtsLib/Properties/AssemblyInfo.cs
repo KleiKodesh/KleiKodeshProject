@@ -15,8 +15,3 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
 
-// Grant the test/benchmark project access to internal types so it can run
-// low-level benchmarks and validation without going through the public API.
-[assembly: InternalsVisibleTo("FtsLibTest")]
-// CI rig that times the FTS5 index build (.github/parity/FtsBuildSpeed).
-[assembly: InternalsVisibleTo("FtsBuildSpeed")]

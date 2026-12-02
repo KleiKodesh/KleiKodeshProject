@@ -307,8 +307,6 @@
                      Exclude="$(KhsCSharpBackend)\KitveiHakodesh.Core\bin\**;$(KhsCSharpBackend)\KitveiHakodesh.Core\obj\**" />
     <KhsPublishInput Include="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\**\*.cs;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\**\*.csproj"
                      Exclude="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\bin\**;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib\obj\**" />
-    <KhsPublishInput Include="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib.Tantivy\**\*.cs;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib.Tantivy\**\*.csproj"
-                     Exclude="$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib.Tantivy\bin\**;$(KhsCSharpBackend)\FtsLib-Csharp\FtsLib.Tantivy\obj\**" />
     <!-- The folder indexes' engine and PDF text wrappers (submodules); a new pin also brings another native DLL. -->
     <KhsPublishInput Include="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\**\*.cs;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\**\*.csproj;$(KhsCSharpBackend)\PdfTextQuickJs\csharp\PdfTextQuickJs\**\*.cs;$(KhsCSharpBackend)\PdfTextQuickJs\csharp\PdfTextQuickJs\**\*.csproj"
                      Exclude="$(KhsCSharpBackend)\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\bin\**;$(KhsCSharpBackend)\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\obj\**;$(KhsCSharpBackend)\PdfTextQuickJs\csharp\PdfTextQuickJs\bin\**;$(KhsCSharpBackend)\PdfTextQuickJs\csharp\PdfTextQuickJs\obj\**" />

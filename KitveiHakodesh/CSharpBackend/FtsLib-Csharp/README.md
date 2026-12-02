@@ -18,7 +18,7 @@ Both repos share the same local files. There is no automatic sync between them.
 
 A full-text search library for a Hebrew/Aramaic seforim database (~5.4M lines, SQLite). Answers one question: **which lines contain all the search terms?**
 
-Built on SQLite FTS5 (`FtsLib/Fts5/`): a line table indexed by FTS5, plus a term dictionary with an FM-index and trigram sidecar for wildcard and fuzzy expansion. The older custom segment engine (`SeforimIndex`) was removed; see git history.
+The index is SeforimLibrarySearchEngine (tantivy, the `SeforimLibrarySearchEngine` submodule), behind `FtsLib/Fts5/Fts5SeforimIndex.cs`: the engine finds candidate lines and each group's matched terms; parsing, the phrase check, scopes and snippets are FtsLib's own code. It replaced the SQLite FTS5 index on 2026-12-02 (identical results on the full library); the FTS5 code, FtsLibTest and the parity rigs were then removed, see git history.
 
 ---
 
@@ -148,4 +148,4 @@ Total lines in the DB. Useful for progress percentage during build.
 dotnet build FtsLib.slnx -c Release
 ```
 
-Both projects are SDK-style. `FtsLib` builds net48 and net10.0; `FtsLibTest` is a net10.0 console app.
+`FtsLib` builds net48 and net10.0.

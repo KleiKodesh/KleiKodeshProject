@@ -40,7 +40,6 @@ $projects = @(
     
     # KitveiHakodesh backend
     "KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLib/FtsLib.csproj",
-    "KitveiHakodesh/CSharpBackend/FtsLib-Csharp/FtsLibTest/FtsLibTest.csproj",
     "KitveiHakodesh/CSharpBackend/KitveiHakodeshLib/KitveiHakodeshLib.csproj",
     "KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp/KitveiHakodeshDesktopApp.csproj",
     

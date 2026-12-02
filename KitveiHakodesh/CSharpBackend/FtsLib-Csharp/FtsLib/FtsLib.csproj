@@ -19,7 +19,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>FtsLib</RootNamespace>
     <AssemblyName>FtsLib</AssemblyName>
-    <!-- Keep the hand-written Properties\AssemblyInfo.cs (holds InternalsVisibleTo("FtsLibTest")). -->
+    <!-- Keep the hand-written Properties\AssemblyInfo.cs. -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
     <!-- CA1416: Microsoft.VisualBasic.Interaction.GetSetting is Windows-only; fine (runs on Windows). -->
@@ -37,6 +37,9 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <!-- Lifts the native SQLite past 2.1.11 (GHSA-2m69-gcr7-jv3q) that Microsoft.Data.Sqlite 10.0.9 pulls in. -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <!-- The full-text index: Fts5\Fts5SeforimIndex.cs over SeforimLibrarySearchEngine (tantivy),
+         which replaced FtsLib's SQLite FTS5 index on 2026-12-02. -->
+    <ProjectReference Include="..\..\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
   </ItemGroup>
 
   <!-- ZstdSharp.Port and the net48 Microsoft.VisualBasic reference used to live here for the

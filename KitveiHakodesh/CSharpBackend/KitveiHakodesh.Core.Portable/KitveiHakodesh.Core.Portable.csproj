@@ -19,9 +19,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <CoreDir>$(MSBuildThisFileDirectory)..\KitveiHakodesh.Core\</CoreDir>
-    <!-- The FtsLib to build against: FtsLib (SQLite FTS5, default) or FtsLib.Tantivy (the same
-         API over SeforimLibrarySearchEngine), so parity tools can run Core on either. -->
-    <FtsLibProject Condition="'$(FtsLibProject)' == ''">..\FtsLib-Csharp\FtsLib\FtsLib.csproj</FtsLibProject>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,7 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="$(FtsLibProject)" />
+    <ProjectReference Include="..\FtsLib-Csharp\FtsLib\FtsLib.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />

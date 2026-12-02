@@ -1,13 +1,12 @@
 # FtsLib/
 
-Full-text search over Hebrew/Aramaic seforim, on SQLite FTS5.
+Full-text search over Hebrew/Aramaic seforim, over the SeforimLibrarySearchEngine (tantivy) index.
 
 ## Structure
 
 ```
 FtsLib/
-├── Fts5/            ← The engine: Fts5SeforimIndex (public entry), Fts5Index (build),
-│                      Fts5SearchEngine (search), term dictionaries + FM-index sidecar
+├── Fts5/            ← Fts5SeforimIndex (public entry) over SeforimLibrarySearchEngine
 ├── Indexing/        ← FtsLog, IndexWriteLock, BackgroundPriorityScope, SegmentHandle
 │                      (read handle over a term dictionary: terms.db + terms.dat)
 ├── Search/          ← QueryParser, expanders (wildcard, fuzzy, grammar, ketiv),

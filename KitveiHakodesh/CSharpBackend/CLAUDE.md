@@ -29,17 +29,11 @@ Binds Claude sessions, not the user's own builds (leave the build files as they 
 - Core, FtsLib and DocConvertLib set `IsAotCompatible` (net10.0 leg) so hazards show as build warnings — keep it on, don't NoWarn IL2xxx/IL3xxx.
 - Repro a host-only bug in dev: `KHS_EXE=<AOT-published exe>` (publish outside `%TEMP%`).
 
-## Full-text search = FtsLib.Tantivy (2026-12-02)
+## Full-text search = FtsLib over SeforimLibrarySearchEngine (2026-12-02)
 
-- Core references `FtsLib-Csharp/FtsLib.Tantivy`, not `FtsLib`: FtsLib's OWN sources (parser,
-  tokenizer, snippets, scopes) linked unchanged, its SQLite FTS5 index (`FtsLib/Fts5/`) replaced by
-  `FtsLib.Tantivy/Fts5/Fts5SeforimIndex.cs` over the SeforimLibrarySearchEngine submodule. A change
-  in `FtsLib/Fts5/` no longer reaches the app; it still reaches `FtsLibTest`, `Core.Portable`'s
-  default build and the FtsBuildSpeed rig (`CoreFtsLib`). A change anywhere else in `FtsLib/`
-  reaches both.
-- Same results as FtsLib is the rule: `ftslib-tantivy-parity.yml` (manual run, and on pull
-  requests touching FtsLib, Core's full-text code or the engine pin) runs Core's real path on the
-  real library on both indexes (FTS5 and tantivy) and fails on any difference. It tests the pinned
-  engine (prebuilt DLL); `engine_ref` tests another engine commit, built with cargo.
+- FtsLib's index is `FtsLib/Fts5/Fts5SeforimIndex.cs` over the SeforimLibrarySearchEngine
+  submodule (tantivy); parser, tokenizer, snippets and scopes are FtsLib's own code. The SQLite
+  FTS5 index, FtsLibTest and the FTS5-vs-tantivy parity / build-speed rigs were deleted after
+  full-library parity (116 searches identical); they are in git history before this change.
 - The engine DLL comes from the engine repo's `native-<sha>` release, built only for its `master`
   commits: pin only an engine `master` commit, or Core's build fails (no prebuilt DLL).
