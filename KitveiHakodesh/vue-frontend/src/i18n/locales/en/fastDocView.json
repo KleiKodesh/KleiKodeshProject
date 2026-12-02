@@ -37,7 +37,6 @@
   "notesPlaceLeft": "Notes on the left",
   "thumbnails": "Page thumbnails",
   "copyFailed": "Could not copy the selected text.",
-  "thumbnailPage": "Page {n}",
   "pagesView": "Page view\nShow the document as pages, with headers, footers and footnotes",
   "fitText": "Fit the text width",
   "paper": "Paper",
@@ -50,7 +49,6 @@
   "scrollHorizontalRtl": "Pages in a row, sideways, from the right",
   "scrollHorizontalLtr": "Pages in a row, sideways, from the left",
   "viewContinuous": "Continuous (no pages)",
-  "pagesLoading": "Laying out the pages",
   "ignoreMargins": "Ignore document margins\nUse the regular reading-column width",
   "readError": "Part of the document could not be read",
   "openFailure": {

@@ -50,7 +50,7 @@ import WordLinkTooltip from '@/features/book-view/lines/WordLinkTooltip.vue'
 import { useLinkPreviewTooltip } from '@/features/book-view/lines/useWordLinkTooltip'
 import FastDocViewNotesPane, { fastDocViewNoteKey } from './FastDocViewNotesPane.vue'
 import FastDocViewPagedView from './FastDocViewPagedView.vue'
-import FastDocViewThumbnails from './FastDocViewThumbnails.vue'
+import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
@@ -1321,12 +1321,12 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <template #default="{ mode }">
           <FastDocViewToc v-if="mode === 'toc'" ref="tocRef" :saved-state="tocState" :outline="outline" :active-node-id="activeOutlineNodeId" :is-right-to-left="isRightToLeft" @select="onOutlineSelect" />
           <!-- the Pages view's page thumbnails (each drawing carries the document stylesheet's scope attribute itself) -->
-          <FastDocViewThumbnails
+          <PagedThumbnails
             v-else-if="mode === 'thumbnails' && pagesView && pagedView?.thumbnailSource()"
             :page-count="pagedPageCount"
             :laid-out-count="pagedLaidOut"
             :page-number="pagedPage"
-            :source="pagedView.thumbnailSource()"
+            :source="pagedView.thumbnailSource()!"
             @select="pagedView?.goToPage($event)"
           />
           <SideBarSearchResults
