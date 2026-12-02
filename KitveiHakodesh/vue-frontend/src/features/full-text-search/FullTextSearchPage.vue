@@ -162,6 +162,8 @@ const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null
 // copy would only arrive after mount. There is deliberately no IndexedDB fallback.
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
 const startFresh = tabStore.consumeFreshSearch(tabId)
+// A returning tab shows its saved query in the box from the first frame (the results follow in onMounted).
+if (!startFresh) searchQuery.value = paneNavigation.tabs.find((t) => t.id === tabId)?.searchQuery ?? ''
 const _scrollMirror = startFresh ? null : lsGet<{ i: number; o: number }>(scrollMirrorKey)
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
@@ -422,6 +424,8 @@ async function restoreFromTab(heldBefore?: HeldSearch) {
 
 onMounted(async () => {
   if (startFresh) {
+    // The bar is moved into the options card by a Teleport one render after mount; focus before that is lost with the move.
+    await nextTick()
     searchBarRef.value?.focus({ silent: true })
     return
   }

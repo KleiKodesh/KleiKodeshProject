@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import {
   IconSearch20Regular,
@@ -169,6 +169,8 @@ function handleClear() {
   localQuery.value = ''
   emit('clear')
   recents.inputEl.value?.focus()
+  // The page may switch to its options card and move the bar (Teleport) in the next render, which drops the focus: put it back after.
+  void nextTick(() => recents.focus({ silent: true }))
 }
 
 // The native search field's clear button empties the text and fires `search`; clear the
