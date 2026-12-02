@@ -19,8 +19,19 @@ import type {
 
 /** Runs a named seforim operation on the service. One call per capability, no branch. */
 function seforimOp<T>(op: string, args: object = {}): Promise<T> {
+  if (DEFER_UNTIL_PAINTED.has(op) && (window as unknown as { __khDeferOpenCalls?: boolean }).__khDeferOpenCalls)
+    return afterFirstPaint().then(() => seforimOp<T>(op, args))
   // The book open's calls are timed as seen from the page (relay + service + decode): see bookViewPerf.
   return BOOK_OPEN_OPS.has(op) ? bookViewPerf.timed(`rpc:${op}`, serviceCall<T>(op, args)) : serviceCall<T>(op, args)
+}
+
+// EXPERIMENT (hosted rig only, set by __khDeferOpenCalls): hold the open's side calls until the first text is painted.
+const DEFER_UNTIL_PAINTED = new Set(['getAllTocEntries', 'getLineCharCounts', 'getBookVersions'])
+async function afterFirstPaint(): Promise<void> {
+  const end = performance.now() + 3000
+  while (performance.now() < end && !bookViewPerf.entries().some((e) => e.label === 'view:firstTextPainted'))
+    await new Promise((r) => setTimeout(r, 5))
+  ;(window as unknown as { __khDeferOpenCalls?: boolean }).__khDeferOpenCalls = false // only the first release; reset by the rig per open
 }
 
 const BOOK_OPEN_OPS = new Set(['getBookById', 'getBookLineWindow', 'getLineCharCounts', 'getBookVersions', 'getAllTocEntries'])
