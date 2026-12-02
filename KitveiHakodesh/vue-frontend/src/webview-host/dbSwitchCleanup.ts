@@ -51,6 +51,8 @@ const STALE_DATABASES = [
   'app-lastread',
   'app-tabs',
   'app-search-cache',
+  // The Pages view's saved page index, keyed by book id.
+  'app-page-layouts',
 ] as const
 
 /**

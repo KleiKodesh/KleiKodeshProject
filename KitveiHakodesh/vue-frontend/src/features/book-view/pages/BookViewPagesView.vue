@@ -8,7 +8,7 @@
 // (getBookLineWindow). In-book search marks are added at draw time (markForDisplay), so they never move a page start.
 // Reading on the pages is the lines view's own (useBookViewTextInteractions + BookViewTextOverlays): select, copy,
 // highlights, notes, tooltips, the context menu, export. Each page line is a `[data-index]` row holding a `.line`, as they expect.
-// Not here yet: a saved page index per book, the exact letter of a bookmark on the pages.
+// The page index is saved per book (bookPageLayoutStore). Not here yet: the exact letter of a bookmark on the pages.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
@@ -33,6 +33,7 @@ import type { LineDecorations } from '../lines/useBookViewLinesTable'
 import type { BookProtection, TocEntry } from '@/webview-host/queries.types'
 import { useBookViewTextInteractions } from '../lines/useBookViewTextInteractions'
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
+import { bookPageLayoutStore } from './bookPageLayoutStore'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
 import type { Note } from '../lines/useBookViewNotes'
@@ -210,6 +211,9 @@ async function openSource(): Promise<PagedDocumentSource> {
 
 /** Anything that changes the text or where lines break lays the book out again (a new view). */
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}`)
+/** The page index saved per layout key: a reopened book shows its page count and jumps at once. */
+// The line count too: a library update that changes the book drops its old index.
+const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))
 
 const highlight = computed(() => props.searchQuery?.trim() ? { query: props.searchQuery, words: null } : null)
 const currentMatch = computed(() => props.currentMatchLineIndex != null && highlight.value
@@ -304,6 +308,7 @@ defineExpose({
     :style="{ fontSize: `${fontPx}px` }"
     :document-key="layoutKey"
     :open-source="openSource"
+    :layout-store="layoutStore"
     :zoom="zoom"
     :fit="fit"
     :paper="paper"

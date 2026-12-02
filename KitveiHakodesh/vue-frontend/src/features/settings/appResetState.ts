@@ -97,6 +97,7 @@ const DRIVER_OWNED_DATABASES = [
   'app-dict-cache',
   'app-frequent-folders',
   'app-user-space',
+  'app-page-layouts',
   // Legacy: the home page cards' own list, before it merged into app-recent-tabs.
   'app-recently-opened',
 ]
