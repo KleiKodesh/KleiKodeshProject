@@ -21,7 +21,7 @@
   "scrollVertical": "Pages in vertical scrolling",
   "scrollPage": "No page scrolling",
   "scrollHorizontal": "Pages in horizontal scrolling",
-  "scrollWrapped": "Page grid",
+  "scrollWrapped": "As many pages as fit",
   "spreadNone": "Normal (one page)",
   "spreadOdd": "Two pages - odd pages first",
   "spreadEven": "Two pages - even pages first",
