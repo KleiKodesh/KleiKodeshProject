@@ -84,6 +84,7 @@
     <Compile Include="Helpers\FileLogger.cs" />
     <Compile Include="Helpers\Vsto.cs" />
     <Compile Include="Helpers\WordService.cs" />
+    <Compile Include="..\..\Helpers\ChunkedStyleWalk.cs"><Link>Helpers\ChunkedStyleWalk.cs</Link></Compile>
     <Compile Include="Helpers\WdActionManager.cs" />
     <!-- Search -->
     <Compile Include="Search\IWordService.cs" />

@@ -124,30 +124,38 @@ namespace DocDesignTaskPane.Paragraphs
             if (_loadInProgress) return;
             _loadInProgress = true;
 
+            var names = new List<string>();
+            var doc = Vsto.ActiveDocument;
+            if (doc == null)
+            {
+                try { ApplyNames(names); }
+                finally { _loadInProgress = false; }
+                return;
+            }
+
             try
             {
-                // COM must be accessed on the STA/UI thread — no Task.Run.
-                var names = new List<string>();
-                var doc = Vsto.ActiveDocument;
-                if (doc != null)
-                {
-                    try
-                    {
-                        _lastSeenStylesCount = doc.Styles.Count;
-                        _lastSeenDocName = doc.Name;
-                    }
-                    catch { }
-                    foreach (Style s in doc.Styles)
-                    {
-                        try
-                        {
-                            if (s.Type == WdStyleType.wdStyleTypeCharacter && !s.BuiltIn)
-                                names.Add(s.NameLocal);
-                        }
-                        catch { }
-                    }
-                }
+                _lastSeenStylesCount = doc.Styles.Count;
+                _lastSeenDocName = doc.Name;
+            }
+            catch { }
 
+            // The walk runs in short slices (Word stays responsive); the flag stays set until it ends.
+            KleiKodesh.Helpers.ChunkedStyleWalk.Run(doc,
+                s => { if (s.Type == WdStyleType.wdStyleTypeCharacter && !s.BuiltIn) names.Add(s.NameLocal); },
+                completed =>
+                {
+                    try { if (completed) ApplyNames(names); }
+                    finally { _loadInProgress = false; }
+
+                    // The document may have changed while the walk ran; a refresh asked for then was dropped by the flag.
+                    if (StylesLookChanged()) RefreshStyles();
+                });
+        }
+
+        void ApplyNames(List<string> names)
+        {
+            {
                 // Diff — only rebuild if the list actually changed
                 bool changed = names.Count != Styles.Count
                             || !names.SequenceEqual(Styles);
@@ -161,10 +169,6 @@ namespace DocDesignTaskPane.Paragraphs
                     if (!string.IsNullOrEmpty(current))
                         SelectedStyle = current;
                 }
-            }
-            finally
-            {
-                _loadInProgress = false;
             }
         }
 

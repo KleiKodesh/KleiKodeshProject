@@ -84,6 +84,7 @@
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />
     <Compile Include="Helpers\Vsto.cs" />
+    <Compile Include="..\..\Helpers\ChunkedStyleWalk.cs"><Link>Helpers\ChunkedStyleWalk.cs</Link></Compile>
     <!-- Paragraphs -->
     <Compile Include="Paragraphs\CenterLastLine.cs" />
     <Compile Include="Paragraphs\FirstWordHanging.cs" />
