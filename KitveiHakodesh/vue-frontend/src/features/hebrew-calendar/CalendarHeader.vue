@@ -9,12 +9,13 @@ import {
   IconPanelLeft20Filled,
   IconCalendarAgenda20Regular,
   IconCalendarMonth20Regular,
-  IconBook20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ThemeToggle from '@/theme/ThemeToggle.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useDropdownViewportFit } from '@/composables/useDropdownViewportFit'
 import { HEB_MONTHS, GREG_MONTHS, hebYearGem } from './useMonthlyView'
+
+const kitveiIconUrl = new URL('../../assets/icons/KitveiHakodesh.svg', import.meta.url).href
 
 const props = defineProps<{
   viewMode: 'weekly' | 'monthly'
@@ -175,7 +176,7 @@ function selectGregYear(y: number) {
         @click="emit('toggle-side-panel')"
       ><IconPanelLeft20Filled v-if="sidePanel" /><IconPanelLeft20Regular v-else /></button>
       <ThemeToggle v-if="themeToggle" class="nav-btn" />
-      <button v-if="openApp" class="nav-btn" :title="$t('hebrewCalendar.nav.openApp')" @click="emit('open-app')"><IconBook20Regular /></button>
+      <button v-if="openApp" class="nav-btn" :title="$t('hebrewCalendar.nav.openApp')" @click="emit('open-app')"><img class="app-icon" :src="kitveiIconUrl" alt="" /></button>
       <div class="sep" />
       <button
         class="nav-btn"
@@ -276,6 +277,10 @@ function selectGregYear(y: number) {
   height: 22px;
   border-radius: 3px;
   color: var(--text-secondary);
+}
+.app-icon {
+  width: 18px;
+  height: 18px;
 }
 .nav-btn.active {
   color: var(--accent-color, #0078d4);
