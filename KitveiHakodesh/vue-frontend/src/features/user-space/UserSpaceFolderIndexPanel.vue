@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconDelete20Regular, IconFolderAdd20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete20Regular, IconFolder20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
-import FullTextSearchIndexingOverlay from '@/features/full-text-search/FullTextSearchIndexingOverlay.vue'
-import type { IndexingState } from '@/features/full-text-search/useFullTextSearchIndexingStatus'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
 import { useFolderIndexes } from './useFolderIndexes'
@@ -64,18 +62,10 @@ async function confirmRemove() {
 }
 
 /** The library index's progress bar, fed by a folder's build: files checked of the files to check (sliding while it lists them). */
-function barState(s: FolderIndexState): IndexingState {
-  const listing = s.filesToCheck < 0
-  const percentage = listing || s.filesToCheck === 0 ? 0 : Math.min(100, (s.filesChecked / s.filesToCheck) * 100)
-  return {
-    isReady: s.lastPassUtcMs > 0, isIndexing: true, percentage, processedChunks: s.filesChecked, totalChunks: Math.max(0, s.filesToCheck),
-    dbNotFound: false, buildFailed: false, isMerging: listing || s.phase !== 'building', mergePassesDone: 0, mergePassesExpected: 0, bookOrder: 'catalogOrder',
-  }
+function progressPercent(s: FolderIndexState): number {
+  return s.filesToCheck > 0 ? Math.min(100, (s.filesChecked / s.filesToCheck) * 100) : 0
 }
 
-function lastPass(s: FolderIndexState): string {
-  return s.lastPassUtcMs > 0 ? new Date(s.lastPassUtcMs).toLocaleString() : ''
-}
 </script>
 
 <template>
@@ -90,7 +80,7 @@ function lastPass(s: FolderIndexState): string {
           class="fi-chip"
           :title="root"
           @click="addFolder(root)"
-        >{{ root }}</button>
+        ><IconFolder20Regular class="fi-icon" /><span class="fi-chip-text" :title="root"><bdi dir="ltr">{{ root }}</bdi></span></button>
         <button type="button" class="fi-chip fi-browse" @click="browse">
           <IconFolderAdd20Regular />
           {{ $t('userSpace.folderIndex.browse') }}
@@ -102,25 +92,26 @@ function lastPass(s: FolderIndexState): string {
 
     <p v-if="!indexes.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
 
+    <div v-if="indexes.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
     <ul class="fi-list">
       <li v-for="s in indexes" :key="s.folder" class="fi-item">
         <div class="fi-head">
-          <span class="fi-folder" :title="s.folder">{{ s.folder }}</span>
-          <span class="fi-phase">{{ $t(`userSpace.folderIndex.phase.${s.phase}`) }}</span>
+          <IconFolderSearch20Regular class="fi-icon" />
+          <span class="fi-folder" :title="s.folder"><bdi dir="ltr">{{ s.folder }}</bdi></span>
+        </div>
+        <div class="fi-sub">
+          <span class="fi-status">
+            <template v-if="building(s)">{{ s.filesToCheck < 0 ? $t('userSpace.folderIndex.listing') : `${s.filesChecked} / ${s.filesToCheck}` }}</template>
+            <template v-else>{{ $t('userSpace.folderIndex.filesCount', { n: s.filesIndexed }) }}</template>
+            <template v-if="s.pdfsWaitingForText"> · {{ $t('userSpace.folderIndex.pdfsWaiting', { n: s.pdfsWaitingForText }) }}</template>
+            <span v-if="s.filesFailed + s.pdfsFailed" class="fi-failed"> · {{ $t('userSpace.folderIndex.failed', { n: s.filesFailed + s.pdfsFailed }) }}</span>
+          </span>
           <button type="button" class="bar-btn" :title="$t('userSpace.folderIndex.remove')" @click="removing = s.folder">
             <IconDelete20Regular />
           </button>
         </div>
-        <FullTextSearchIndexingOverlay v-if="building(s)" :state="barState(s)">
-          <template #message>{{ s.filesToCheck < 0 ? $t('userSpace.folderIndex.listing') : $t('userSpace.folderIndex.building') }}</template>
-          <template #count>{{ s.filesToCheck < 0 ? s.filesChecked : `${s.filesChecked} / ${s.filesToCheck}` }}</template>
-        </FullTextSearchIndexingOverlay>
-        <div class="fi-counts">
-          <span>{{ $t('userSpace.folderIndex.counts', { files: s.filesIndexed, documents: s.documents }) }}</span>
-          <span v-if="s.filesFailed" class="fi-failed">{{ $t('userSpace.folderIndex.failed', { n: s.filesFailed }) }}</span>
-          <span v-if="s.pdfsWaitingForText">{{ $t('userSpace.folderIndex.pdfsWaiting', { n: s.pdfsWaitingForText }) }}</span>
-          <span v-if="s.pdfsFailed" class="fi-failed">{{ $t('userSpace.folderIndex.pdfsFailed', { n: s.pdfsFailed }) }}</span>
-          <span v-if="lastPass(s)">{{ $t('userSpace.folderIndex.lastPass', { time: lastPass(s) }) }}</span>
+        <div v-if="building(s)" class="fi-progress" :class="{ indeterminate: s.filesToCheck <= 0 }">
+          <div class="fi-progress-fill" :style="{ width: `${progressPercent(s)}%` }" />
         </div>
         <MessageBanner v-if="s.error" :message="$t('userSpace.folderIndex.error')" :details="s.error" severity="error" :dismissible="false" />
         <MessageBanner v-if="s.pdfFailures" :message="$t('userSpace.folderIndex.pdfsFailedDetails', { n: s.pdfsFailed })" :details="s.pdfFailures" severity="warning" :dismissible="false" />
@@ -140,14 +131,16 @@ function lastPass(s: FolderIndexState): string {
 
 <style scoped>
 .folder-index-panel {
+  width: 100%;
+  box-sizing: border-box;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 4px 0;
 }
 .fi-add-title {
   font-size: 12px;
@@ -157,33 +150,44 @@ function lastPass(s: FolderIndexState): string {
 }
 .fi-add-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
 }
 .fi-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 4px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: ltr;
 }
 .fi-chip:hover {
   background: var(--hover-bg);
 }
-.fi-browse {
-  direction: inherit;
+.fi-chip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* RTL box: a long path is cut at its start ("…/Parent/Folder"), so the folder's own name stays visible;
+     the <bdi dir="ltr"> keeps the path itself reading left to right. */
+  direction: rtl;
+  text-align: start;
+  white-space: nowrap;
 }
-.fi-browse svg {
-  width: 16px;
-  height: 16px;
+.fi-browse svg,
+.fi-icon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
 }
 .fi-empty {
   color: var(--text-secondary);
@@ -195,20 +199,19 @@ function lastPass(s: FolderIndexState): string {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 .fi-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  padding: 10px 8px;
+  border-top: 1px solid var(--border-color);
 }
 .fi-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 24px;
 }
 .fi-folder {
   flex: 1;
@@ -216,21 +219,43 @@ function lastPass(s: FolderIndexState): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  direction: ltr;
-  text-align: end;
+  direction: rtl;
+  text-align: start;
   font-size: 13px;
   color: var(--text-primary);
 }
-.fi-phase {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.fi-counts {
+.fi-sub {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  align-items: center;
+  gap: 8px;
+  /* Under the path, starting where the path starts (after the icon). */
+  padding-inline-start: 26px;
+}
+.fi-status {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-secondary);
+  white-space: nowrap;
+}
+.fi-progress {
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-secondary) 20%, transparent);
+  overflow: hidden;
+}
+.fi-progress-fill {
+  height: 100%;
+  background: var(--accent-color);
+  transition: width 0.3s ease;
+}
+.fi-progress.indeterminate .fi-progress-fill {
+  width: 30% !important;
+  animation: fi-slide 1.2s ease-in-out infinite;
+}
+@keyframes fi-slide {
+  from { margin-inline-start: -30%; }
+  to { margin-inline-start: 100%; }
 }
 .fi-failed {
   color: var(--status-danger);
