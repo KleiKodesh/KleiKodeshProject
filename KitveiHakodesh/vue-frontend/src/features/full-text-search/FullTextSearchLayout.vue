@@ -59,6 +59,7 @@ useHostBoundingUpdates(resultsAreaRef, updateResultsArea)
 // Inside the clean-page card the filter dropdown starts under the bar wherever the card
 // puts it, so its height is what is left from there to the bottom of the results area.
 const cardBarSlotRef = ref<HTMLElement | null>(null)
+const dockBarSlotRef = ref<HTMLElement | null>(null)
 const { bottom: cardBarSlotBottom, update: updateCardBarSlot } = useElementBounding(cardBarSlotRef)
 useHostBoundingUpdates(cardBarSlotRef, updateCardBarSlot)
 const CARD_BAR_SLOT_PADDING = 4
@@ -128,8 +129,10 @@ const dockFilterStyle = computed(() => {
            instance (no remount), so typing, focus and refs survive the hop back to the top.
            The filter dropdown hangs from the bar, so it moves with it. -->
       <div class="dock-bar-row">
-        <div class="dock-bar-slot" :class="{ 'filter-anchored': !!dockFilterStyle }" :style="dockFilterStyle">
-          <Teleport defer :to="`#${cardBarSlotId}`" :disabled="!showOptionsCard">
+        <div ref="dockBarSlotRef" class="dock-bar-slot" :class="{ 'filter-anchored': !!dockFilterStyle }" :style="dockFilterStyle">
+          <!-- The target is the element itself, not an "#id" selector: a selector is looked up in the
+               global document, but the app draws this page in other windows' documents. -->
+          <Teleport :to="cardBarSlotRef ?? dockBarSlotRef ?? 'body'" :disabled="!showOptionsCard || !cardBarSlotRef">
             <slot name="bar" />
             <slot v-if="isFilterOpen" name="filter" />
           </Teleport>
