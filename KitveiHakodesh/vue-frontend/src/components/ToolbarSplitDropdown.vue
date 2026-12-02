@@ -21,10 +21,13 @@ const props = defineProps<{
   single?: boolean
   /** A wider, taller panel for form content (sliders, pickers) instead of option rows. */
   wide?: boolean
+  /** The bar it sits on, when not the reader's rail side (a top bar opens it downward). */
+  position?: 'top' | 'bottom' | 'left' | 'right'
 }>()
 const emit = defineEmits<{ toggle: [] }>()
 
-const { toolbarPosition } = storeToRefs(useBookViewStore())
+const { toolbarPosition: storedPosition } = storeToRefs(useBookViewStore())
+const toolbarPosition = computed(() => props.position ?? storedPosition.value)
 
 const isOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)

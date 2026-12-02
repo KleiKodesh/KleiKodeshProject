@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
   IconZoomIn20Regular,
   IconChevronLeft20Regular,
@@ -16,6 +15,7 @@ import {
   IconDocumentMargins20Regular,
   IconDocumentMargins20Filled,
   IconMoreHorizontal24Regular,
+  IconLayoutColumnOneThirdLeft20Regular,
   IconInfo20Regular,
   IconDismiss20Regular,
   IconCheckmark20Regular,
@@ -34,11 +34,11 @@ import WordDocumentGlyph from '@/components/WordDocumentGlyph.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import ConversionActionButton, { type ConversionActionState } from '@/components/ConversionActionButton.vue'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { useToolbarDrag } from '@/composables/useToolbarDrag'
+import { useSettingsStore } from '@/stores/settingsStore'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -53,6 +53,8 @@ import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
 const props = defineProps<{
+  /** Which of the two bars: the top bar (navigation) or the rail (an icon-only column of the rest). */
+  bar: 'top' | 'rail'
   /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
   filePath?: string | null
   tocVisible: boolean
@@ -145,9 +147,11 @@ const zoomRepeat = usePressRepeat()
 // Dragged by its background to any edge of the page, as the book view's toolbar (the shared
 // useToolbarDrag and the same app-wide toolbar position setting).
 const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
+const { toolbarPosition: railSide } = storeToRefs(bookViewStore)
+const { readingRailVisible } = storeToRefs(useSettingsStore())
 const toolbarEl = ref<HTMLElement | null>(null)
-const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.fast-doc-view')
+/** The top bar on top; the rail on the reader's chosen side (left, else right). */
+const toolbarPosition = computed<'top' | 'left' | 'right'>(() => (props.bar === 'top' ? 'top' : railSide.value === 'left' ? 'left' : 'right'))
 
 const notesPlaceMenu = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 const NOTES_PLACES = [
@@ -167,8 +171,6 @@ function shownNotesPlace() {
 function onToggleToc(event: MouseEvent) {
   emit('toggleToc', event.currentTarget as HTMLElement)
 }
-// The window this is drawn in: its menus and dialogs open there (hostWindow.ts).
-const hostWindow = useHostWindow()
 const { t } = useI18n()
 
 // -- Groups, zones and the "more" menu (shared useGroupedToolbar, as the book view and PDF) --
@@ -176,7 +178,7 @@ const { t } = useI18n()
 // search and zoom in the centre; notes pane, read aloud and other ways to open at the end (left).
 type FastDocToolbarKey =
   | 'toc' | 'line-step' | 'section-jump' | 'search' | 'zoom' | 'clean-text' | 'ignore-margins' | 'pages-view' | 'page-box' | 'pages-fit' | 'pages-paper'
-  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud'
+  | 'notes' | 'notes-sync' | 'open-as-pdf' | 'open-in-default-app' | 'read-aloud' | 'rail-toggle'
 const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // START (as the PDF's): the side panel, then the layout (pages view and its fit / scroll / spread
   // dropdowns in the PDF toolbar's order), then how the text looks.
@@ -199,29 +201,36 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'notes', group: 'tools', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'tools', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
+  { key: 'rail-toggle', group: 'rail', zone: 'end' },
   { key: 'open-as-pdf', group: 'open', zone: 'end' },
   { key: 'open-in-default-app', group: 'open', zone: 'end' },
 ]
 /** First key = first to collapse into "more": other ways to open first, reading navigation last. */
 const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
   'open-in-default-app', 'open-as-pdf', 'ignore-margins', 'pages-paper', 'pages-fit', 'pages-view', 'notes-sync', 'clean-text',
-  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc',
+  'zoom', 'notes', 'page-box', 'read-aloud', 'search', 'section-jump', 'line-step', 'toc', 'rail-toggle',
 ]
+/** What the top bar carries - navigation, search, zoom, the side panel, the notes pane and the rail's switch; the rest is on the rail. */
+const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'rail-toggle'])
+const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key) === (props.bar === 'top')
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
 function isPresent(key: FastDocToolbarKey): boolean {
+  if (!onThisBar(key)) return false
   if (key === 'page-box' || key === 'pages-fit') return props.pagesView
   if (key === 'notes' || key === 'notes-sync') return !props.pagesView
   if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
-const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
+const isVerticalToolbar = computed(() => props.bar === 'rail')
 const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useGroupedToolbar(
   toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
 )
 /** What a control on the toolbar wears so it can collapse into "more". */
 function collapseAttrs(key: FastDocToolbarKey) {
+  // a control of the other bar is not drawn here at all
+  if (!onThisBar(key)) return { class: { collapsible: true, collapsed: true, 'other-bar': true }, inert: true }
   const visible = toolbarButtonVisible(key)
   return { class: { collapsible: true, collapsed: !visible }, inert: !visible }
 }
@@ -229,7 +238,16 @@ const overflowButtonEl = ref<HTMLElement | null>(null)
 const readAloudTitle = computed(() => `${t('bookView.toolbar.readAloud')}\n${t('bookView.toolbar.readAloudHint')}`)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
 /** Ctrl+D: opens the clean-text options dropdown. */
-defineExpose({ openCleanText: () => cleanTextRef.value?.open() })
+defineExpose({
+  openCleanText: async () => {
+    // The combo lives on the rail: a hidden rail is shown first, or the dropdown would open unseen.
+    if (!readingRailVisible.value) {
+      readingRailVisible.value = true
+      await nextTick()
+    }
+    cleanTextRef.value?.open()
+  },
+})
 const more = useToolbarMoreMenu(toolbarPosition)
 function openMore() {
   more.openFrom(overflowButtonEl.value)
@@ -266,6 +284,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   for (const key of overflowedInToolbarOrder.value) {
     if (items.length && overflowGroupStarts.value.has(key)) items.push({ type: 'separator' })
     switch (key) {
+      case 'rail-toggle':
+        items.push({ type: 'checkbox', icon: IconLayoutColumnOneThirdLeft20Regular, label: t('bookView.toolbar.rail'), checked: readingRailVisible.value, onChange: () => { more.hide(); readingRailVisible.value = !readingRailVisible.value } })
+        break
       case 'toc':
         // The pane's toggle anchor is the "more" button (the TOC button is collapsed).
         items.push({ type: 'checkbox', icon: IconReaderSideBar, label: t('fastDocView.toc'), checked: props.tocVisible, onChange: () => { hide(); if (overflowButtonEl.value) emit('toggleToc', overflowButtonEl.value) } })
@@ -347,16 +368,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     ref="toolbarEl"
     class="fast-doc-view-toolbar reading-toolbar has-zones"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, 'has-overflow': hasToolbarOverflow }]"
-    :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined"
+    :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasToolbarOverflow }]"
   >
-    <Teleport :to="hostWindow.document.body">
-      <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
-    </Teleport>
     <!-- Three zones (RTL), placed as the PDF toolbar's: the side panel, layout and text look at the start
          (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
          ways to open at the end (left). -->
-    <div class="tb-zone tb-zone-start" data-toolbar-background>
+    <div class="tb-zone tb-zone-start">
       <button
         v-bind="collapseAttrs('toc')"
         :class="{ active: tocVisible }"
@@ -398,7 +415,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconDocumentMargins20Regular v-else />
       </button>
     </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
+    <div class="tb-zone tb-zone-center">
       <!-- As the PDF toolbar: first, previous, the page box, next, last. In the continuous view they are first section, previous
            line, next line, last section; in the Pages view they are first page, previous page, the page box, next page, last page. -->
       <button
@@ -474,12 +491,17 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconZoomIn20Regular />
       </button>
     </div>
-    <div class="tb-zone tb-zone-end" data-toolbar-background>
+    <div class="tb-zone tb-zone-end">
+      <!-- The rail's switch: shown or hidden for every reading view alike. -->
+      <button v-bind="collapseAttrs('rail-toggle')" :class="{ active: readingRailVisible }" :title="$t('bookView.toolbar.rail')" @click="readingRailVisible = !readingRailVisible">
+        <IconLayoutColumnOneThirdLeft20Regular />
+      </button>
       <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
            closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
       <ToolbarSplitDropdown
         v-if="!pagesView"
         ref="notesPlaceMenu"
+        :position="toolbarPosition"
         v-bind="collapseAttrs('notes')"
         class="dropdown-host fast-doc-view-notes-place"
         :active="notesVisible"
@@ -560,6 +582,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     <!-- "more": out of the flex flow, pinned to the toolbar's far end; shown once something collapsed
          (this toolbar has no row that lives only in "more"). -->
     <button
+      v-if="hasToolbarOverflow"
       ref="overflowButtonEl"
       class="overflow-btn"
       :title="$t('bookView.toolbar.more')"
@@ -574,6 +597,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 </template>
 
 <style scoped>
+.fast-doc-view-toolbar {
+  cursor: default;
+}
+.other-bar {
+  display: none !important;
+}
 /* The shell, orientations, edge line and drag preview: assets/styles/readingToolbar.css. */
 button {
   display: flex;

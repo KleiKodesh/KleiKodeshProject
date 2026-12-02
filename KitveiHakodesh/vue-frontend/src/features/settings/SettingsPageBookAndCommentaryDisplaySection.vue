@@ -80,8 +80,6 @@ const linesContentMaxWidthSlider = computed({
       <ToggleGroup
         v-model="toolbarPosition"
         :options="[
-          { label: $t('settings.book.top'), value: 'top' },
-          { label: $t('settings.book.bottom'), value: 'bottom' },
           { label: $t('settings.book.left'), value: 'left' },
           { label: $t('settings.book.right'), value: 'right' },
         ]"

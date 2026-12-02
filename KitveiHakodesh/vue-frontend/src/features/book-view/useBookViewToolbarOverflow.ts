@@ -18,8 +18,6 @@ export const CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOL
  * to go. No control is pinned: a pane narrow enough loses all of them into the flyout, the
  * most essential last.
  *
- * Book info is not here: it always lives in the flyout (BookViewToolbar), never on the bar.
- *
  * Worst-first: reference panels about the book (scanned editions, versions, marker
  * filter), then one-off actions and settings (export, sync, related books, clean text,
  * zoom), then the panel toggles, and last what reading itself runs on - bookmarks, search,
@@ -35,6 +33,7 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'hebrewbooks-editions',
   'versions',
   'word-link-markers',
+  'book-info',
   'export-to-word',
   'read-aloud',
   'sync-commentaries',
@@ -56,6 +55,8 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'section-jump',
   'line-step',
   'toc',
+  // the top bar's switch for the rail: the last to leave the bar
+  'rail-toggle',
 ] as const
 
 export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
@@ -87,6 +88,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'search', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  { key: 'rail-toggle', group: 'rail', zone: 'end' },
   // END: the reader's own marks, reading aloud, the book's other editions and references, export.
   { key: 'bookmark-add', group: 'annotate', zone: 'end' },
   { key: 'note-add', group: 'annotate', zone: 'end' },
@@ -96,7 +98,21 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'hebrewbooks-editions', group: 'book', zone: 'end' },
   { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'export-to-word', group: 'tools', zone: 'end' },
+  { key: 'book-info', group: 'tools', zone: 'end' },
 ]
+
+/**
+ * What the top bar carries - navigation, search, zoom, the side panel, the commentary panel toggles and the rail's switch. Every other
+ * control lives on the rail (an icon-only column), so a control is on exactly one of the two bars.
+ */
+export const TOP_BAR_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>([
+  'toc', 'side-commentaries', 'bottom-commentary', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'rail-toggle',
+])
+
+/** Whether a control sits on the given bar. */
+export function barHasKey(bar: 'top' | 'rail', key: ToolbarOverflowKey): boolean {
+  return TOP_BAR_KEYS.has(key) === (bar === 'top')
+}
 
 /**
  * How much toolbar room a key is worth, in button-widths. The pairs - zoom out/in, the two

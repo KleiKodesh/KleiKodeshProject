@@ -26,6 +26,7 @@ import {
   IconDismiss20Regular,
   IconBookmarkAdd20Regular,
   IconCommentAdd20Regular,
+  IconLayoutColumnOneThirdLeft20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
@@ -41,8 +42,7 @@ import { usePressRepeat } from '@/composables/usePressRepeat'
 import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
-import { useBookViewToolbarOverflow, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
-import { useToolbarDrag } from '@/composables/useToolbarDrag'
+import { useBookViewToolbarOverflow, barHasKey, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
@@ -69,6 +69,8 @@ const hostWindow = useHostWindow()
 const { t } = useI18n()
 
 const props = defineProps<{
+  /** Which of the two bars this is: the top bar (navigation) or the rail (an icon-only column of the rest). */
+  bar: 'top' | 'rail'
   searchVisible: boolean
   tocVisible: boolean
   hasToc: boolean
@@ -115,7 +117,11 @@ const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; togg
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
-const { zoom, commentaryZoom, toolbarPosition, autoSelectTopLine } = storeToRefs(bookViewStore)
+const { zoom, commentaryZoom, toolbarPosition: railSide, autoSelectTopLine } = storeToRefs(bookViewStore)
+const { readingRailVisible } = storeToRefs(settingsStore)
+/** Where this bar sits: the top bar on top, the rail on the reader's chosen side. */
+const toolbarPosition = computed<'top' | 'left' | 'right'>(() => (props.bar === 'top' ? 'top' : railSide.value === 'left' ? 'left' : 'right'))
+const RAIL_LABEL = t('bookView.toolbar.rail')
 
 /** The export control's name - its tooltip on the toolbar, its text in the flyout. */
 const EXPORT_TO_WORD_LABEL = t('bookView.toolbar.exportToWord')
@@ -283,10 +289,7 @@ useEventListener(hostWindow, 'resize', () => {
   isWindowResizing.value = true
   void endWindowResize()
 })
-const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.book-view')
-const isVerticalToolbar = computed(
-  () => toolbarPosition.value === 'left' || toolbarPosition.value === 'right',
-)
+const isVerticalToolbar = computed(() => props.bar === 'rail')
 
 const hasVersions = computed(() => props.versions.length > 0)
 // Always present: even with no catalog suggestions the reader can add their own scans.
@@ -303,6 +306,7 @@ const wordLinkMarkersPresent = ref(false)
  * that is and leaves it overflowing the pane.
  */
 function isPresent(key: ToolbarOverflowKey): boolean {
+  if (!barHasKey(props.bar, key)) return false
   switch (key) {
     case 'hebrewbooks-editions': return hasHebrewBooksEditions.value
     case 'versions': return hasVersions.value
@@ -329,6 +333,8 @@ const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolb
 
 /** What a control on the toolbar wears so it can collapse into the flyout. */
 function collapseAttrs(key: ToolbarOverflowKey) {
+  // a control of the other bar is not drawn here at all
+  if (!barHasKey(props.bar, key)) return { class: { collapsible: true, collapsed: true, 'other-bar': true }, inert: true }
   const visible = toolbarButtonVisible(key)
   return { class: { collapsible: true, collapsed: !visible }, inert: !visible }
 }
@@ -428,6 +434,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'read-aloud':
         items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: readAloudLabel.value, title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
+      case 'book-info':
+        items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })
+        break
+      case 'rail-toggle':
+        items.push({ type: 'checkbox', icon: IconLayoutColumnOneThirdLeft20Regular, label: RAIL_LABEL, checked: readingRailVisible.value, onChange: () => { hide(); readingRailVisible.value = !readingRailVisible.value } })
+        break
       case 'export-to-word':
         // A publisher-restricted book keeps the row: a click shows the reason (BookViewPage.onExportToWord).
         items.push(props.exportingToWord
@@ -436,14 +448,16 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
     }
   }
-  // Always here, never on the bar: what the library records about the book.
-  if (items.length) items.push({ type: 'separator' })
-  items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })
   return items
 })
 
 /** Ctrl+D: opens the clean-text options dropdown. */
-function openCleanText() {
+async function openCleanText() {
+  // The combo lives on the rail: a hidden rail is shown first, or the dropdown would open unseen.
+  if (!readingRailVisible.value) {
+    readingRailVisible.value = true
+    await nextTick()
+  }
   cleanTextRef.value?.open()
 }
 
@@ -451,13 +465,10 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
 </script>
 
 <template>
-  <div ref="toolbarEl" class="book-view-toolbar reading-toolbar has-zones" dir="rtl" :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, 'has-overflow': hasToolbarOverflow, 'window-resizing': isWindowResizing }]" :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined">
-    <Teleport :to="hostWindow.document.body">
-      <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
-    </Teleport>
+  <div ref="toolbarEl" class="book-view-toolbar reading-toolbar has-zones" dir="rtl" :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasToolbarOverflow, 'window-resizing': isWindowResizing }]">
     <!-- Three zones (RTL), as the PDF toolbar: the side panel, the panels around the text and how it looks at the start
          (right); navigation, search and zoom in the centre; marks, reading aloud, the book's editions and export at the end (left). -->
-    <div class="tb-zone tb-zone-start" data-toolbar-background>
+    <div class="tb-zone tb-zone-start">
     <button
       ref="tocBtnRef"
       v-bind="collapseAttrs('toc')"
@@ -553,7 +564,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <BookPagesTextLayoutDropdown />
     </span>
     </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
+    <div class="tb-zone tb-zone-center">
     <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
     <button
       v-bind="collapseAttrs('section-jump')"
@@ -627,7 +638,16 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconZoomIn20Regular />
     </button>
     </div>
-    <div class="tb-zone tb-zone-end" data-toolbar-background>
+    <div class="tb-zone tb-zone-end">
+    <!-- The rail's switch: shown or hidden for every reading view alike. -->
+    <button
+      v-bind="collapseAttrs('rail-toggle')"
+      :class="{ active: readingRailVisible }"
+      :title="RAIL_LABEL"
+      @click="readingRailVisible = !readingRailVisible"
+    >
+      <IconLayoutColumnOneThirdLeft20Regular />
+    </button>
     <!-- Add a bookmark: at the selection, else at the first word of the text now visible at the
          top of the view - the same as Ctrl+Shift+D. -->
     <button
@@ -715,6 +735,15 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <BookViewExportToWordGlyph />
     </ConversionActionButton>
+    <!-- What the library records about the book: on the rail, into the flyout only when the rail runs short. -->
+    <button
+      v-bind="collapseAttrs('book-info')"
+      :title="t('bookView.bookInfo.title')"
+      :disabled="bookId == null"
+      @click="bookDetailsOpen = true"
+    >
+      <IconInfo20Regular />
+    </button>
     </div>
     <!--
       Stands in for whatever the pane was too narrow to hold. It holds ONE place, at the
@@ -727,6 +756,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       always enabled: book info lives only in its flyout.
     -->
     <button
+      v-if="hasToolbarOverflow"
       ref="overflowButtonEl"
       class="overflow-btn"
       :class="{ 'has-collapsed': hasToolbarOverflow }"
@@ -797,6 +827,17 @@ button:disabled {
    the way of clicks, and this covers a browser that has the property but not the attribute. */
 .collapsible.collapsed {
   pointer-events: none;
+}
+/* the bars are not draggable any more */
+.book-view-toolbar {
+  cursor: default;
+}
+/* the other bar's control: not drawn */
+.other-bar {
+  display: none !important;
+}
+.bar-top .active {
+  color: var(--accent-color);
 }
 
 

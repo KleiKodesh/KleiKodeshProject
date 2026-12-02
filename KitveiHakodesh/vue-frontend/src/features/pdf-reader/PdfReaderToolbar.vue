@@ -19,6 +19,7 @@ import {
   IconEdit20Filled,
   IconScanText20Regular,
   IconMoreHorizontal24Regular,
+  IconLayoutColumnOneThirdLeft20Regular,
   IconGrid20Regular,
   IconPrint20Regular,
   IconDismiss20Regular,
@@ -35,9 +36,7 @@ import {
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { PdfBookControls, PdfBookPanelSlot } from './pdfBookControls'
 import { revealFileInFolder } from '@/webview-host/bridge'
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePressRepeat } from '@/composables/usePressRepeat'
-import { useToolbarDrag } from '@/composables/useToolbarDrag'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import IconPdfScrollVertical from './icons/IconPdfScrollVertical.vue'
@@ -67,6 +66,8 @@ import { PDF_KEYS as K, withKey } from './usePdfReaderShortcuts'
 import { MAX_SCALE, MIN_SCALE, ScrollMode, SpreadMode, type ScalePreset } from './usePdfScroller'
 
 const props = defineProps<{
+  /** Which of the two bars: the top bar (navigation) or the rail (an icon-only column of the rest). */
+  bar: 'top' | 'rail'
   pageNumber: number
   pageCount: number
   /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
@@ -130,16 +131,16 @@ const emit = defineEmits<{
   saveAs: []
 }>()
 
-const hostWindow = useHostWindow()
 const { t } = useI18n()
 const zoomRepeat = usePressRepeat()
 
 // The book view's toolbar shell and position (shared useToolbarDrag + app-wide toolbar position).
 // The PDF viewer's own toolbar position (not the book view's): settingsStore.pdfToolbarPosition.
 const settings = useSettingsStore()
-const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor } = storeToRefs(settings)
+const { pdfToolbarPosition: railSide, pdfPageFilters, pdfPaperColor, readingRailVisible } = storeToRefs(settings)
 const toolbarEl = ref<HTMLElement | null>(null)
-const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
+/** The top bar on top; the rail on the reader's chosen side (left, else right). */
+const toolbarPosition = computed<'top' | 'left' | 'right'>(() => (props.bar === 'top' ? 'top' : railSide.value === 'left' ? 'left' : 'right'))
 
 const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
 // Dropdowns: the button shows the chosen item's icon, its name in the tooltip.
@@ -186,9 +187,9 @@ const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => paperValue.value
 // -- Overflow: a narrow toolbar collapses controls into the "more" menu (the book view's
 // shared fit arithmetic, useToolbarOverflow). First key = first to go; reading essentials last.
 const OVERFLOW_ORDER = [
-  'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
+  'properties', 'file-location', 'save-as', 'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
   'bookmark', 'note', 'edit', 'ocr', 'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
-  'book-panels', 'book-back',
+  'book-panels', 'book-back', 'rail-toggle',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 /** The controls in the order the toolbar shows them, with their group, zone and width. */
@@ -205,19 +206,26 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'pages', group: 'pages', zone: 'center', width: () => boxWidth('pages') },
   { key: 'search', group: 'panels', zone: 'center' },
   { key: 'hand', group: 'tools', zone: 'center' },
+  { key: 'book-back', group: 'tools', zone: 'center' },
   { key: 'zoom', group: 'zoom', zone: 'center', width: () => boxWidth('zoom') },
   { key: 'bookmark', group: 'tools', zone: 'end' },
   { key: 'note', group: 'tools', zone: 'end' },
   { key: 'edit', group: 'tools', zone: 'end' },
   { key: 'ocr', group: 'tools', zone: 'end' },
-  { key: 'book-back', group: 'tools', zone: 'end' },
   { key: 'organize', group: 'document', zone: 'end' },
+  { key: 'rail-toggle', group: 'rail', zone: 'end' },
   { key: 'save', group: 'document', zone: 'end' },
+  { key: 'save-as', group: 'document', zone: 'end' },
   { key: 'print', group: 'document', zone: 'end' },
+  { key: 'file-location', group: 'document', zone: 'end' },
+  { key: 'properties', group: 'document', zone: 'end' },
 ]
 // The page box ("1 / 364") and zoom box are measured, not guessed: a guess too wide collapses
 // controls while there is still room. The last width is kept while a box sits in the menu.
-const isVertical = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
+const isVertical = computed(() => props.bar === 'rail')
+/** What the top bar carries; every other control is on the rail. */
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'book-panels', 'book-back', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'rail-toggle'])
+const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k) === (props.bar === 'top')
 const pageBoxEl = ref<HTMLElement | null>(null)
 const pageInputEl = ref<HTMLInputElement | null>(null)
 function focusPageInput(e: MouseEvent) {
@@ -251,14 +259,16 @@ function boxWidth(key: 'pages' | 'zoom'): number {
   if (pageBoxW.value > 0) lastPageBoxW = pageBoxW.value
   return 2 + lastPageBoxW / TOOLBAR_BUTTON_SIZE
 }
-const { hasToolbarOverflow, overflowedInToolbarOrder, overflowGroupStarts, toolbarButtonVisible: shown } = useGroupedToolbar(
+const { hasToolbarOverflow, overflowedInToolbarOrder, overflowGroupStarts, toolbarButtonVisible: groupedShown } = useGroupedToolbar(
   toolbarEl,
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
   // Save only while there is something to save: no room is kept for a button not drawn.
-  (k) => k === 'save' ? !!props.canSave : k === 'book-back' ? !!props.bookControls : k === 'book-panels' ? !!props.bookControls?.panels.length : true,
+  (k) => !onThisBar(k) ? false : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : k === 'book-back' ? !!props.bookControls : k === 'book-panels' ? !!props.bookControls?.panels.length : true,
   isVertical,
 )
+/** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
+const shown = (k: OverflowKey) => onThisBar(k) && groupedShown(k)
 // "Navigation: table of contents, bookmarks, comments, thumbnails, search results" - what the side panel holds.
 const sidePanelTitle = computed(() =>
   `${t('pdfReader.sidePanel')}: ${['outline', 'bookmarks', 'comments', 'thumbnails', 'search'].map((m) => t(`pdfReader.panel.${m}`)).join(', ')}`)
@@ -294,6 +304,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     } else if (key === 'print') items.push(props.printing
       ? { icon: IconDismiss20Regular, label: t('pdfReader.cancelPrint'), action: () => emit('cancelPrint') }
       : { icon: IconPrint20Regular, label: t('pdfReader.print'), shortcut: K.print, action: () => emit('print') })
+    else if (key === 'save-as') items.push({ icon: IconSaveEdit20Regular, label: t('pdfReader.saveDoc.saveAs'), shortcut: K.saveAs, action: () => emit('saveAs') })
+    else if (key === 'file-location') { const path = props.filePath; if (path) items.push({ icon: IconFolderOpen20Regular, label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } }) }
+    else if (key === 'properties') items.push({ icon: IconPdfDocumentProperties, label: t('pdfReader.properties'), shortcut: K.properties, action: () => emit('properties') })
+    else if (key === 'rail-toggle') items.push({ type: 'checkbox', icon: IconLayoutColumnOneThirdLeft20Regular, label: t('bookView.toolbar.rail'), checked: readingRailVisible.value, onChange: () => { readingRailVisible.value = !readingRailVisible.value; moreMenu.value?.hide() } })
     else if (key === 'bookmark') items.push({ icon: IconBookmarkAdd20Regular, label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), shortcut: K.addBookmark, action: () => emit('addBookmark') })
     else if (key === 'organize') items.push({ type: 'checkbox', label: withKey(t('pdfOrganizer.toggle'), K.organizer), icon: IconGrid20Regular, checked: !!props.organizerOpen, onChange: () => { emit('toggleOrganizer'); moreMenu.value?.hide() } })
     else if (key === 'presentation') items.push({ icon: IconPdfPresentation, label: t('pdfReader.presentation'), shortcut: K.presentation, action: () => emit('presentation') })
@@ -322,12 +336,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconChevronLeft20Regular, label: t('pdfReader.nextPage'), shortcut: K.nextPage, action: () => emit('goToPage', props.pageNumber + 1) })
     }
   }
-  // Always in "more" (rare file actions): save as and document properties.
-  if (items.length) items.push({ type: 'separator' })
-  items.push({ icon: IconSaveEdit20Regular, label: t('pdfReader.saveDoc.saveAs'), shortcut: K.saveAs, action: () => emit('saveAs') })
-  const path = props.filePath
-  if (path) items.push({ icon: IconFolderOpen20Regular, label: t('components.openFileLocation'), action: () => { void revealFileInFolder(path) } })
-  items.push({ icon: IconPdfDocumentProperties, label: t('pdfReader.properties'), shortcut: K.properties, action: () => emit('properties') })
+  // Always in the rail's "more" (rare file actions): save as and document properties.
   return items
 })
 
@@ -364,17 +373,13 @@ function discardZoom(event: KeyboardEvent) {
     ref="toolbarEl"
     class="pdf-reader-toolbar reading-toolbar has-zones"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging, 'has-overflow': hasToolbarOverflow }]"
-    :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined"
+    :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasToolbarOverflow }]"
   >
-    <Teleport :to="hostWindow.document.body">
-      <div v-if="isDragging" class="toolbar-drop-preview" :style="dropPreviewStyle" />
-    </Teleport>
 
 
     <!-- Three zones (RTL): view tools at the start (right), navigation / zoom / search in the centre,
          editing and file tools at the end (left). -->
-    <div class="tb-zone tb-zone-start" data-toolbar-background>
+    <div class="tb-zone tb-zone-start">
     <template v-if="shown('toc')">
     <button
       :class="{ active: tocVisible }"
@@ -424,7 +429,7 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     </div>
-    <div class="tb-zone tb-zone-center" data-toolbar-background>
+    <div class="tb-zone tb-zone-center">
     <template v-if="shown('first-last')">
     <button :disabled="pageNumber <= 1" :title="withKey($t('pdfReader.firstPage'), K.firstPage)" @click="emit('jumpToPage', 1)">
       <IconPdfFirstPage />
@@ -476,6 +481,10 @@ function discardZoom(event: KeyboardEvent) {
       <IconPdfHandTool v-else />
     </button>
     </template>
+    <!-- Edition in place of a book: the way back to its text, right next to the hand tool. -->
+    <template v-if="bookControls && shown('book-back')">
+    <button :title="bookControls.backLabel" @click="bookControls.back()"><IconLibraryGradient /></button>
+    </template>
     <template v-if="shown('zoom')">
     <button
       :disabled="scale <= MIN_SCALE"
@@ -510,7 +519,11 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     </div>
-    <div class="tb-zone tb-zone-end" data-toolbar-background>
+    <div class="tb-zone tb-zone-end">
+    <!-- The rail's switch: shown or hidden for every reading view alike. -->
+    <button v-if="shown('rail-toggle')" :class="{ active: readingRailVisible }" :title="$t('bookView.toolbar.rail')" @click="readingRailVisible = !readingRailVisible">
+      <IconLayoutColumnOneThirdLeft20Regular />
+    </button>
     <template v-if="shown('bookmark')">
     <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
       <IconBookmarkAdd20Regular />
@@ -532,10 +545,6 @@ function discardZoom(event: KeyboardEvent) {
       <IconScanText20Regular />
     </button>
     </template>
-    <!-- Edition in place of a book: the way back to its text, where the editions button sits on the book toolbar. -->
-    <template v-if="bookControls && shown('book-back')">
-    <button :title="bookControls.backLabel" @click="bookControls.back()"><IconLibraryGradient /></button>
-    </template>
     <template v-if="shown('organize')">
     <button :aria-pressed="!!organizerOpen" :title="withKey($t('pdfOrganizer.toggle'), K.organizer)" @click="emit('toggleOrganizer')">
       <IconGrid20Regular />
@@ -551,6 +560,11 @@ function discardZoom(event: KeyboardEvent) {
       <span v-if="dirty" class="dirty-dot" aria-hidden="true" />
     </button>
     </template>
+    <template v-if="shown('save-as')">
+    <button :title="withKey($t('pdfReader.saveDoc.saveAs'), K.saveAs)" @click="emit('saveAs')">
+      <IconSaveEdit20Regular />
+    </button>
+    </template>
     <template v-if="shown('print')">
     <ConversionActionButton
       :state="printing ? 'busy' : 'idle'"
@@ -562,10 +576,21 @@ function discardZoom(event: KeyboardEvent) {
       <IconPrint20Regular />
     </ConversionActionButton>
     </template>
+    <template v-if="filePath && shown('file-location')">
+    <button :title="$t('components.openFileLocation')" @click="revealFileInFolder(filePath)">
+      <IconFolderOpen20Regular />
+    </button>
+    </template>
+    <template v-if="shown('properties')">
+    <button :title="withKey($t('pdfReader.properties'), K.properties)" @click="emit('properties')">
+      <IconPdfDocumentProperties />
+    </button>
+    </template>
     </div>
 
     <!-- The book view's "more" button: one fixed place at the far end; always there (save as, properties live in it). -->
     <button
+      v-if="hasToolbarOverflow"
       ref="moreButton"
       class="overflow-btn"
       :class="{ 'has-collapsed': hasToolbarOverflow }"
@@ -580,6 +605,9 @@ function discardZoom(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+.pdf-reader-toolbar {
+  cursor: default;
+}
 /* The shell, orientations, edge line and drag preview: assets/styles/readingToolbar.css. */
 /* the "more" menu's colour input: present (so it can open its picker) but out of sight */
 button {

@@ -250,6 +250,7 @@
     "exportToWord": "ייצא ל-Word",
     "readAloud": "הקרא בקול",
     "readAloudHint": "כשיש טקסט מסומן: קורא את הטקסט המסומן.\nכשאין טקסט מסומן: קורא מתחילת השורה העליונה שבמסך.",
+    "rail": "כלים צדדיים",
     "more": "פריטים נוספים",
     "navigateToNextSection": "קטע הבא (Ctrl+חץ שמאלי)",
     "navigateToPreviousSection": "קטע הקודם (Ctrl+חץ ימני)",

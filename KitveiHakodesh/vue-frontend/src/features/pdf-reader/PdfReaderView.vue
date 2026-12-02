@@ -193,7 +193,10 @@ watch(editing.mode, (mode) => {
 // The book view's toolbar setting: position, and shown / hidden (Ctrl+B, the title bar's toolbar button).
 // Toolbar shown/hidden follows the reading toolbars' toggle (Ctrl+B, F9); its EDGE is the PDF viewer's own.
 const { toolbarVisible } = storeToRefs(useBookViewStore())
-const { pdfToolbarPosition: toolbarPosition } = storeToRefs(useSettingsStore())
+const { pdfToolbarPosition, readingRailVisible } = storeToRefs(useSettingsStore())
+/** The rail's physical side (left, else right); the top bar is always on top. */
+const toolbarPosition = computed(() => (pdfToolbarPosition.value === 'left' ? 'left' : 'right'))
+const BARS = ['top', 'rail'] as const
 
 // Table of contents: the PDF's outline in the book view's TOC side panel (inline with a sash
 // on a wide page, overlay on a narrow one - shared useSidePanelLayout + SidePanel).
@@ -810,8 +813,14 @@ function showSideMode(mode: PdfSideMode) {
 
 <template>
   <div ref="root" class="pdf-reader" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
+    <!-- Two bars from one set of props: the top bar (navigation) and the rail (an icon-only column of the rest). -->
+    <template v-if="toolbarVisible">
     <PdfReaderToolbar
-      v-if="toolbarVisible"
+      v-for="bar in BARS"
+      :key="bar"
+      :bar="bar"
+      v-show="bar === 'top' || readingRailVisible"
+      :style="{ gridArea: bar }"
       :book-controls="bookControls"
       :file-path="filePath ?? null"
       :page-number="pdf.pageNumber.value"
@@ -860,6 +869,7 @@ function showSideMode(mode: PdfSideMode) {
       @save="saving.save"
       @save-as="saving.saveAs"
     />
+    </template>
     <div
       ref="sidePanelResizeArea"
       class="pdf-reader-row"
@@ -1027,20 +1037,33 @@ function showSideMode(mode: PdfSideMode) {
 
 <style scoped>
 .pdf-reader {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  /* the top bar over the full width; the rail beside the page on its physical side */
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'top top' 'row rail';
   width: 100%;
   height: 100%;
   min-height: 0;
   box-sizing: border-box;
 }
-.pdf-reader.toolbar-at-bottom { flex-direction: column-reverse; }
-.pdf-reader.toolbar-at-right { flex-direction: row; }
-.pdf-reader.toolbar-at-left { flex-direction: row-reverse; }
+.pdf-reader.toolbar-at-left {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'top top' 'rail row';
+}
+/* in a right-to-left page the first column is the physical right */
+.pdf-reader.toolbar-at-right:dir(rtl) {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'top top' 'rail row';
+}
+.pdf-reader.toolbar-at-left:dir(rtl) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'top top' 'row rail';
+}
 .pdf-reader-row {
+  grid-area: row;
   position: relative;
   display: flex;
-  flex: 1;
   min-width: 0;
   min-height: 0;
 }

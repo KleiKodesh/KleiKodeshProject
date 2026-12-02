@@ -41,13 +41,19 @@
   justify-content: center;
   /* Both sides, so the buttons stay centred on the toolbar itself and do not drift right as
      the reserved edge is taken out of one side only. */
-  padding-inline: var(--toolbar-reserved-edge);
+  /* The more button's room is reserved only once something has collapsed (.has-overflow below). */
+  padding-inline: var(--toolbar-edge-inset);
 }
 /* Something has collapsed: the row is full, so it runs to the start edge and only the more
    button's end stays reserved (useToolbarOverflow charges exactly this). */
 .reading-toolbar.has-overflow.toolbar-top,
 .reading-toolbar.has-overflow.toolbar-bottom {
   padding-inline-start: var(--toolbar-edge-inset);
+  padding-inline-end: var(--toolbar-reserved-edge);
+}
+.reading-toolbar.has-overflow.toolbar-left,
+.reading-toolbar.has-overflow.toolbar-right {
+  padding-block-end: var(--toolbar-reserved-edge);
 }
 .reading-toolbar.toolbar-left,
 .reading-toolbar.toolbar-right {
@@ -58,7 +64,7 @@
   padding: var(--toolbar-vertical-padding);
   /* The column's own end, where the anchored button sits. Only that end needs reserving -
      a vertical toolbar starts its buttons at the top rather than centring them. */
-  padding-block-end: var(--toolbar-reserved-edge);
+  padding-block-end: var(--toolbar-edge-inset);
 }
 
 /* ── Borders ──
@@ -122,4 +128,13 @@
 }
 .reading-toolbar .tb-zone-center {
   flex: 0 0 auto;
+}
+
+/* The rail is one region: its three zones run on after each other from the top, none pushed to
+   the far end (the zones exist for the top bar, where they place the groups across its width). */
+.reading-toolbar.toolbar-left .tb-zone,
+.reading-toolbar.toolbar-right .tb-zone {
+  flex: 0 0 auto;
+  min-height: 0;
+  justify-content: flex-start;
 }

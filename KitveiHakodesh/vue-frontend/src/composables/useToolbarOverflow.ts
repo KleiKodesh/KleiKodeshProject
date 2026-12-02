@@ -38,8 +38,8 @@ const TOOLBAR_RESERVED_EDGE = TOOLBAR_BUTTON_SIZE + 2 * TOOLBAR_EDGE_INSET
  * runs right up to it. Charging both ends left a whole button-width standing empty.
  * A vertical toolbar: 2px at the top, and the reserved edge at the bottom.
  */
-const TOOLBAR_HORIZONTAL_CHROME = TOOLBAR_EDGE_INSET + TOOLBAR_RESERVED_EDGE
-const TOOLBAR_VERTICAL_CHROME = 2 + TOOLBAR_RESERVED_EDGE
+const TOOLBAR_HORIZONTAL_CHROME = 2 * TOOLBAR_EDGE_INSET
+const TOOLBAR_VERTICAL_CHROME = 2 + TOOLBAR_EDGE_INSET
 
 /**
  * Which controls have to collapse, worst-first, for a toolbar of `availableLengthPx` to fit.
@@ -172,13 +172,18 @@ export function useToolbarOverflow<Key extends string>(
 
   /** The controls that had to collapse, worst-first - see keysToCollapse. */
   const overflowedKeys = computed<Key[]>(() => {
-    lastCollapsed = keysToCollapse(
-      availableLength.value,
-      0,
-      presentKeys.value,
-      widthOf,
-      lastCollapsed,
-    )
+    // The more button takes its room only once something has collapsed: first ask whether
+    // everything fits without it; if not, the button is there and its room comes off the length.
+    const everything = keysToCollapse(availableLength.value, 0, presentKeys.value, widthOf, lastCollapsed)
+    lastCollapsed = everything.length === 0
+      ? []
+      : keysToCollapse(
+          Math.max(1, availableLength.value - TOOLBAR_RESERVED_EDGE + TOOLBAR_EDGE_INSET),
+          0,
+          presentKeys.value,
+          widthOf,
+          lastCollapsed,
+        )
     return lastCollapsed
   })
 

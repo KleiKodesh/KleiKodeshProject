@@ -715,6 +715,8 @@ function onSideSearchSelect(index: number) {
 // toolbar setting the book view uses).
 const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
+const readingRailVisible = computed(() => settingsStore.readingRailVisible)
+const BARS = ['top', 'rail'] as const
 /** Which edge the toolbar is docked to: the book view's app-wide setting (dragging either toolbar moves both). */
 const toolbarPosition = computed(() => bookViewStore.toolbarPosition)
 useFastDocViewCommands({
@@ -1251,9 +1253,15 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <!-- The toolbar docks to the edge the reader dragged it to (the book view's toolbar position
          setting): one toolbar element, placed by the frame's orientation class. -->
     <div class="fast-doc-view-frame" :class="`toolbar-at-${toolbarPosition}`">
+    <!-- Two bars from one set of props: the top bar (navigation) and the rail (an icon-only column of the rest). -->
+    <template v-if="toolbarVisible">
     <FastDocViewToolbar
-      v-if="toolbarVisible"
-      ref="toolbarRef"
+      v-for="bar in BARS"
+      :key="bar"
+      :bar="bar"
+      :ref="(el) => { if (bar === 'rail') toolbarRef = el as InstanceType<typeof FastDocViewToolbar> | null }"
+      v-show="bar === 'top' || readingRailVisible"
+      :style="{ gridArea: bar }"
       class="fast-doc-view-frame-toolbar"
       :file-path="filePath"
       :toc-visible="tocVisible"
@@ -1304,6 +1312,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
+    </template>
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div
       ref="sidePanelResizeArea"
@@ -1542,23 +1551,29 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 }
 /* The frame places the toolbar at its edge (physical sides, whatever the page direction). */
 .fast-doc-view-frame {
-  display: flex;
-  flex-direction: column;
+  /* the top bar over the full width; the rail beside the page on its physical side */
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'top top' 'body rail';
   flex: 1;
   min-height: 0;
 }
-.fast-doc-view-frame.toolbar-at-bottom .fast-doc-view-frame-toolbar {
-  order: 1;
+.fast-doc-view-frame.toolbar-at-left {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'top top' 'rail body';
 }
-.fast-doc-view-frame.toolbar-at-left,
-.fast-doc-view-frame.toolbar-at-right {
-  flex-direction: row;
+/* in a right-to-left page the first column is the physical right */
+.fast-doc-view-frame.toolbar-at-right:dir(rtl) {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'top top' 'rail body';
 }
-.fast-doc-view-frame.toolbar-at-right:dir(ltr) .fast-doc-view-frame-toolbar,
-.fast-doc-view-frame.toolbar-at-left:dir(rtl) .fast-doc-view-frame-toolbar {
-  order: 1;
+.fast-doc-view-frame.toolbar-at-left:dir(rtl) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'top top' 'body rail';
 }
 .fast-doc-view-body {
+  grid-area: body;
   position: relative;
   display: flex;
   flex: 1;

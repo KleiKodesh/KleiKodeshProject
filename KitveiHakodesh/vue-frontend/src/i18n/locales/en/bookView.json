@@ -250,6 +250,7 @@
     "exportToWord": "Export to Word",
     "readAloud": "Read aloud",
     "readAloudHint": "With text selected: reads the selected text.\nWith nothing selected: reads from the start of the top line in view.",
+    "rail": "Side tools",
     "more": "More items",
     "navigateToNextSection": "Next section (Ctrl+Left)",
     "navigateToPreviousSection": "Previous section (Ctrl+Right)",

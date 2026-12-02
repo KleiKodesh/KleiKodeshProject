@@ -34,6 +34,7 @@ describe('collapse order', () => {
       'hebrewbooks-editions',
       'versions',
       'word-link-markers',
+      'book-info',
       'export-to-word',
       'read-aloud',
       'sync-commentaries',
@@ -55,6 +56,7 @@ describe('collapse order', () => {
       'section-jump',
       'line-step',
       'toc',
+      'rail-toggle',
     ])
   })
 })
