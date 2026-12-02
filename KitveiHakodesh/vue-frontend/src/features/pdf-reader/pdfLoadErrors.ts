@@ -39,6 +39,8 @@ async function probeFile(url: string): Promise<void> {
  */
 export function reportPdfLoadFailure(url: string | null, err: unknown, failure: PdfLoadFailure) {
   if (failure.kind === 'password') return
-  console.error('[pdf-load] PDF failed to load', { url, kind: failure.kind, status: failure.status }, err)
+  const e = err as { name?: string; message?: string; details?: unknown; stack?: string } | null
+  console.error(`[pdf-load] PDF failed to load: ${e?.name ?? typeof err}: ${e?.message ?? String(err)}`,
+    { url, kind: failure.kind, status: failure.status, details: e?.details }, '\n' + (e?.stack ?? ''), err)
   if (url) void probeFile(url)
 }
