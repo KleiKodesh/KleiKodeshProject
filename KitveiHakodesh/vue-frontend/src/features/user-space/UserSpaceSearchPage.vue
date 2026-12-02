@@ -107,7 +107,9 @@ const searched = ref(false)
 const isFilterOpen = ref(false)
 const isOptionsOpen = ref(false)
 const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
-const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value)
+/** A tab that comes back (tab switch, reload) is reading its saved search: the options card must not flash before the results return. */
+const restoring = ref(false)
+const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value && !restoring.value)
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const filterPanelRef = ref<HTMLElement | null>(null)
@@ -231,12 +233,13 @@ async function openHitTab(path: string, blockIndex: number, isNote: boolean, isP
     return
   }
   const route = '/fast-doc-view' as const
-  const targetTabId = paneNavigation.openTab({ route, title }).id
-  // The page reads its start block from the tab's view state when it mounts.
+  // The tab opens complete (file included): one history frame, so Back from the document returns to the results.
+  // A tab opened bare and patched after recorded a blank document frame first, which Back landed on (failed load).
+  const targetTabId = paneNavigation.openTab({ route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false }).id
+  // The page reads its start block from the tab's view state when it mounts: the cache is written synchronously, before the first render.
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
   await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) })
-  tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
 }
 
 // ── Filter: every book and file in UserSpace, checked by default ─────────────
@@ -591,8 +594,17 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
 
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
 const startFresh = tabStore.consumeFreshSearch(tabId)
+restoring.value = !startFresh && !tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank
 
 async function restoreResults() {
+  try {
+    await restoreSavedResults()
+  } finally {
+    restoring.value = false
+  }
+}
+
+async function restoreSavedResults() {
   if (startFresh || tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank) return
   const saved = await tabStore.getTabViewState(tabId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
@@ -619,9 +631,14 @@ watch(() => scopeKey(currentScope()), (key) => {
 })
 
 onMounted(async () => {
-  await load()
-  checkAll()
-  searchBarRef.value?.focus({ silent: true })
+  try {
+    await load()
+    checkAll()
+    searchBarRef.value?.focus({ silent: true })
+  } catch (error) {
+    restoring.value = false   // the options card must show even when the load failed
+    throw error
+  }
   await restoreResults()
 })
 </script>

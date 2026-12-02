@@ -145,6 +145,13 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
     // HTML path awaits openLocalFile, during which the active tab may change,
     // so we must never rely on "the active tab" after the await — always target
     // the captured id. .txt has no async step but takes the same path for parity.
+    // A FastDocView file opens a COMPLETE new tab (one history frame; a bare tab patched after
+    // left a blank document frame that Back landed on).
+    if (route === '/fast-doc-view' && openInNewTab) {
+      paneNavigation.openTab({ route, title: displayTitle, localFileName: item.fileName, localFilePath: item.fullPath, localFileVirtualUrl: undefined, isOtzariaAddin: false })
+      return
+    }
+
     const targetTabId = openInNewTab
       ? paneNavigation.openTab({ route, title: displayTitle }).id
       : paneNavigation.openTargetTabId
