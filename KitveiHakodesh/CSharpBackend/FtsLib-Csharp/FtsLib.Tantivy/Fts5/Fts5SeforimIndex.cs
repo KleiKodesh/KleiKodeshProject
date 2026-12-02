@@ -709,6 +709,27 @@ namespace FtsLib.Fts5
             if (Directory.Exists(building)) Directory.Delete(building, recursive: true);
         }
 
+        /// <summary>A new empty engine index in the folder. The engine's Create empties the folder
+        /// it is given, which would take the host's files with it (Core's stamps, FtsLib's held
+        /// write lock): the index is created in an empty subfolder and its files moved up.</summary>
+        void CreateEngineIndex()
+        {
+            string fresh = Path.Combine(_indexPath, "creating.tmp");
+            if (Directory.Exists(fresh)) Directory.Delete(fresh, recursive: true);
+            Directory.CreateDirectory(fresh);
+            using (SeforimIndex.Create(fresh, new IndexOptions { Positions = false })) { }
+            if (Directory.GetDirectories(fresh).Length > 0)
+                throw new InvalidOperationException("the engine created a subfolder: moving its files up would lose it");
+            // meta.json last: the folder is an index or not one at every point of the move
+            foreach (string f in Directory.GetFiles(fresh).OrderBy(f => Path.GetFileName(f) == IndexFileName))
+            {
+                string target = Path.Combine(_indexPath, Path.GetFileName(f));
+                if (File.Exists(target)) File.Delete(target);
+                File.Move(f, target);
+            }
+            Directory.Delete(fresh, recursive: true);
+        }
+
         /// <summary>The engine's own files only (its meta files, lock files, segment files named
         /// by a 32-hex segment id, the block runs): the host's files in the folder (Core's stamps,
         /// FtsLib's write lock) stay.</summary>
@@ -737,7 +758,7 @@ namespace FtsLib.Fts5
                 CloseEngine();
                 lock (_lock) _blockKeys = null;
                 DeleteEngineFiles();
-                using (SeforimIndex.Create(_indexPath, new IndexOptions { Positions = false })) { }
+                CreateEngineIndex();
                 using var c = _openCorpus();
                 state = new BuildState { TotalLines = c.CountDocuments() };
             }
