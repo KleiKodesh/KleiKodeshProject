@@ -16,3 +16,9 @@
 [submodule "KitveiHakodesh/vue-frontend/pdf.js"]
 	path = KitveiHakodesh/vue-frontend/pdf.js
 	url = https://github.com/KleiKodesh/pdf.js.git
+[submodule "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"]
+	path = KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
+	url = https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
+[submodule "KitveiHakodesh/CSharpBackend/PdfTextQuickJs"]
+	path = KitveiHakodesh/CSharpBackend/PdfTextQuickJs
+	url = https://github.com/KleiKodesh/PdfTextQuickJs.git

@@ -98,6 +98,9 @@ export interface Tab {
   // (features/pdf-reader) to open on the tab's first load and clear. Deliberately NOT a position field: the
   // download flow that follows changes the tab's identity, which would wipe it. Not persisted.
   pdfInitialOutlineTarget?: string
+  // 1-based page a /pdf-view tab opens at (an indexed folder search's PDF hit). One-shot like
+  // pdfInitialOutlineTarget: the PDF reader takes it on the first load and clears it. Not persisted.
+  pdfInitialPage?: number
   // Kiwix ZIM state — removed; feature deferred to a later stage
   // Book reader state
   bookId?: number
@@ -256,6 +259,7 @@ const TRANSIENT_FIELDS = [
   'localFileLoadingType',
   'localFileDownloadProgress',
   'pdfInitialOutlineTarget',
+  'pdfInitialPage',
 ] as const satisfies readonly (keyof Tab)[]
 
 /**

@@ -76,6 +76,8 @@ const props = defineProps<{
   filePath?: string | null
   /** Opens at the outline entry matching this breadcrumb path (a section, "A · B"), when given. */
   outlineTarget?: string | null
+  /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
+  initialPage?: number | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
 }>()
@@ -326,9 +328,17 @@ if (props.outlineTarget) {
     })
   }, { once: true })
 }
+// One-shot jump to `initialPage`, as the outline target: it wins over the saved place.
+if (props.initialPage) {
+  const page = props.initialPage
+  pdf.eventBus.on('documentinit', () => {
+    pdf.goToPage(page)
+    pdf.jumpHistory.reset()
+  }, { once: true })
+}
 onMounted(() => {
   hostDiagLog('open', `reader view mounted: ${props.url.slice(0, 100)}`)
-  void pdf.open(props.url, undefined, !!props.outlineTarget)
+  void pdf.open(props.url, undefined, !!props.outlineTarget || !!props.initialPage)
 })
 // A Save As re-points the tab at the new file (new url) while this view already shows its bytes.
 let adoptedUrl: string | null = null

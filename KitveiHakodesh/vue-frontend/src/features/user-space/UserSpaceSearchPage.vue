@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
@@ -30,12 +31,17 @@ import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
+import { useLocalFileStore } from '@/stores/localFileStore'
+import UserSpaceFolderIndexPanel from './UserSpaceFolderIndexPanel.vue'
+import { useFolderIndexes } from './useFolderIndexes'
 
 /**
  * Full-text search over UserSpace: the library search's page (same frame, bar, options and
  * filter panel), with UserSpace's roots in the filter instead of the catalog.
  *
- * IN DEVELOPMENT (dev builds only): there is no UserSpace index yet, so a search only says so.
+ * Two tabs: the search, and "quick search / index management" (UserSpaceFolderIndexPanel): folders with a full-text index.
+ * A search of folders an index covers goes through the index (useFolderTextSearch); the indexes' status is
+ * held while this page lives (useFolderIndexes). PDF texts are extracted by the service itself.
  */
 
 const paneNavigation = usePaneNavigation()
@@ -48,8 +54,22 @@ const pickedNode = shallowRef<CategoryNode | null>(null)
 const filterRoots = computed(() => (pickedNode.value ? [pickedNode.value, ...ROOT.value.children] : ROOT.value.children))
 const folderSearch = useFolderTextSearch(tabId)
 const tabStore = useTabStore()
+const localFileStore = useLocalFileStore()
+const { t } = useI18n()
+// Held while the page lives: the indexes' status.
+useFolderIndexes()
+/** The page's tab: the search, or the folder indexes. */
+const pageTab = ref<'search' | 'indexes'>('search')
+/** The UserSpace computer roots (offered as one-click index adds). */
+const computerRoots = computed(() => ROOT.value.children.map((n) => pathOf(n)).filter((p): p is string => !!p))
+/** The indexed search's banner: the engine's notices and the hits whose text could not be read back. */
+const indexNotice = computed(() => {
+  const lines = [...folderSearch.notices.value]
+  if (folderSearch.unreadableHits.value) lines.push(t('userSpace.folderIndex.unreadableHits', { n: folderSearch.unreadableHits.value }))
+  return lines.join(' · ')
+})
 
-// Only the option state is used - nothing is searched until the index exists.
+// Only the option state is used: the folder search (useFolderTextSearch) runs the searches.
 const { maxWordDistance, requireOrdered, allWords, setAllWords, perWord, isOptionsActive } = useFullTextSearch()
 
 const searchQuery = ref('')
@@ -64,7 +84,22 @@ function onResultsKeydown(event: KeyboardEvent): boolean {
 }
 useSearchResultsKeyboard(isSearchActive, onResultsKeydown)
 watch(searchQuery, () => resultsListRef.value?.clearHighlight())
+// The results' order: as they arrive ('catalogOrder', the bar's "no sort" value) or best match first ('relevance', the indexed
+// search's engine score; hits of not-indexed folders after). Saved with the tab like the scroll place.
 const sortOrder = ref<FullTextSearchSortOrder>('catalogOrder')
+const sortOptions = [
+  { value: 'catalogOrder' as const, label: t('userSpace.folderSearchSortArrival') },
+  { value: 'relevance' as const, label: t('userSpace.folderSearchSortBestMatch') },
+]
+/** The order was set from the tab's saved state: nothing to save, and the saved scroll place still holds. */
+let sortFromSavedState = false
+watch(sortOrder, async (order) => {
+  folderSearch.setOrder(order === 'relevance' ? 'relevance' : 'arrival')
+  if (sortFromSavedState) { sortFromSavedState = false; return }
+  forgetScroll()   // the rows are in another order: the saved place no longer points at the same hit
+  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
+  tabStore.setTabViewState(tabId, { ...existing, searchSortOrder: order })
+})
 const searched = ref(false)
 const isFilterOpen = ref(false)
 const isOptionsOpen = ref(false)
@@ -172,11 +207,16 @@ function fileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
 
-/** Opens the file in FastDocView at the hit paragraph, in a new tab so the results stay. */
-async function openHit(path: string, blockIndex: number, isNote = false) {
+/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in a new tab so the results stay. */
+async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false) {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
+  if (isPdfPage) {
+    const pdfTabId = paneNavigation.openTab({ route: '/pdf-view', title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex }).id
+    await localFileStore.restoreTab(pdfTabId)
+    return
+  }
   const route = '/fast-doc-view' as const
   const targetTabId = paneNavigation.openTab({ route, title }).id
   // The page reads its start block from the tab's view state when it mounts.
@@ -539,6 +579,11 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
 async function restoreResults() {
   const saved = await tabStore.getTabViewState(tabId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
+  if (saved?.searchSortOrder === 'relevance') {
+    sortFromSavedState = true
+    sortOrder.value = 'relevance'
+    folderSearch.setOrder('relevance')   // before the results come back, so the saved scroll place points at the same rows
+  }
   if (mirror) restoredScroll.value = mirror
   else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
   const search = await folderSearch.restore()
@@ -565,7 +610,18 @@ onMounted(async () => {
 </script>
 
 <template>
+  <div class="us-search-page">
+  <div class="us-page-tabs" role="tablist">
+    <button type="button" role="tab" class="us-page-tab" :class="{ selected: pageTab === 'search' }" :aria-selected="pageTab === 'search'" @click="pageTab = 'search'">
+      {{ $t('userSpace.folderIndex.tabSearch') }}
+    </button>
+    <button type="button" role="tab" class="us-page-tab" :class="{ selected: pageTab === 'indexes' }" :aria-selected="pageTab === 'indexes'" @click="pageTab = 'indexes'">
+      {{ $t('userSpace.folderIndex.tabIndexes') }}
+    </button>
+  </div>
+  <UserSpaceFolderIndexPanel v-if="pageTab === 'indexes'" :computer-roots="computerRoots" />
   <FullTextSearchLayout
+    v-show="pageTab === 'search'"
     ref="layoutRef"
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
@@ -585,7 +641,9 @@ onMounted(async () => {
         v-model:search-query="searchQuery"
         v-model:sort-order="sortOrder"
         :is-searching="folderSearch.running.value"
-        :result-count="0"
+        :result-count="shownHitCount"
+        :sort-options="sortOptions"
+        sort-while-searching
         :total-result-count="0"
         show-folder-search
         history-key="user-space-search"
@@ -618,6 +676,7 @@ onMounted(async () => {
         />
         <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
         <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
+        <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
         <SearchStageRow v-if="searched">
           <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
           <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
@@ -668,9 +727,39 @@ onMounted(async () => {
       />
     </template>
   </FullTextSearchLayout>
+  </div>
 </template>
 
 <style scoped>
+.us-search-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The reader side bar's tab row (ReaderSideModes), with text labels. */
+.us-page-tabs {
+  display: flex;
+  justify-content: flex-start;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+.us-page-tab {
+  height: var(--toolbar-button-size, 28px);
+  padding: 0 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.us-page-tab:hover {
+  color: var(--text-primary);
+}
+.us-page-tab.selected {
+  color: var(--accent-color);
+  background: var(--hover-bg);
+}
 .folder-search {
   flex: 1;
   min-height: 0;

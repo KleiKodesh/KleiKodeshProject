@@ -1,12 +1,13 @@
-import { onScopeDispose, ref, shallowRef } from 'vue'
+import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import {
-  folderChangeMarker, folderChangeScan, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
-  type FolderChangeMarker, type FolderTextSearchScope,
+  folderChangeMarker, folderChangeScan, folderIndexSearchStream, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
+  type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope,
 } from '@/webview-host/bridge'
+import { splitByIndex } from './useFolderIndexes'
 import { logError, logged } from '@/utils/errorLog'
 import { scopeCoveredBy, scopeMatcher } from './folderSearchScope'
 import { isStricterQuery } from './folderQueryNarrowing'
-import { FolderSearchResults, chunkFromWire } from './folderSearchResults'
+import { FolderSearchResults, chunkFromWire, type FolderSearchOrder } from './folderSearchResults'
 import {
   activeFolderRun, claimFolderRun, releaseFolderRun, type ActiveFolderRun, type FolderRunListener,
 } from './folderSearchRuns'
@@ -58,6 +59,11 @@ interface RunOptions {
  * ONE search runs at a time for the whole app (folderSearchRuns.ts): the same search asked for in another tab attaches to the running one
  * (the hits found so far, then every new one); a different one waits for the user's answer (`conflict`: stop the running search or keep it).
  * Only the tab that runs a search writes its stored entry.
+ *
+ * INDEXED FOLDERS (useFolderIndexes): a new search's folders that a built index covers are searched through the indexes
+ * (`folderIndexSearchStream`, at once) instead of being read file by file; the rest - and any folder the service says no index
+ * covers - are read by the folder search after it, their hits added to the same results. Such a search is never continued from
+ * a stored one (the index answers at once); a widened filter searches afresh the same way.
  */
 export function useFolderTextSearch(tabId: string) {
   const results = new FolderSearchResults()
@@ -75,6 +81,11 @@ export function useFolderTextSearch(tabId: string) {
   const interrupted = ref(false)
   /** Results restored from the cache (the page shows them whole until the filter is touched). */
   const restored = ref(false)
+  /** The indexed search's notices (the engine's words about the query) and hits whose text could not be read back. */
+  const notices = ref<string[]>([])
+  const unreadableHits = ref(0)
+  /** The running indexed search's stream; aborted to stop it. */
+  let indexAbort: AbortController | null = null
 
   /** Another search is running and this tab asked for a different one: the page asks the user (see `admit`, `answerConflict`). */
   const conflict = ref<{ running: string } | null>(null)
@@ -112,6 +123,8 @@ export function useFolderTextSearch(tabId: string) {
     error.value = null
     interrupted.value = false
     restored.value = false
+    notices.value = []
+    unreadableHits.value = 0
     lastComplete = true
     entryFailed = false
     marker = null
@@ -271,6 +284,19 @@ export function useFolderTextSearch(tabId: string) {
     const mine = runToken
     const described = description(folders, skipped)
     const key = keyOf(text, options)
+    // Folders an index covers: searched through the indexes, the rest by the folder search after them (see the top).
+    const split = await splitByIndex(folders)
+    if (mine !== runToken) return
+    if (split.indexed.length) {
+      needsRestart = false
+      await asRunningSearch(async () => {
+        marker = await folderChangeMarker(folders).catch((e) => { logged('folder search: change marker')(e); return null })
+        if (mine !== runToken) return
+        await beginFolderSearchCache(tabId, described, marker)
+        await runIndexed(split.indexed, split.notIndexed, skipped, mine)
+      })
+      return
+    }
     // The same search again: what is stored of it is the start, not a new search. (Not when another tab runs it: this tab attaches.)
     const running = activeFolderRun()
     let stored = running?.key === key ? null : await loadFolderSearchCacheFor(tabId, key)
@@ -315,6 +341,11 @@ export function useFolderTextSearch(tabId: string) {
     if (!query.value) return
     const options = wordSearch ?? undefined
     if (!(await admit(query.value, options))) return
+    // an indexed folder in the scope: the index answers the whole scope at once - a fresh search
+    if ((await splitByIndex(folders)).indexed.length) {
+      await start(query.value, folders, skipped, options)
+      return
+    }
     runToken++
     detach()
     await endOwnRun()
@@ -529,24 +560,7 @@ export function useFolderTextSearch(tabId: string) {
         const progress = await folderTextSearchPoll(id, nextFile)
         if (mine !== runToken) return false
         nextFile = progress.nextFile
-        if (progress.chunks.length) {
-          const batch: FolderSearchChunk[] = []
-          for (const wire of progress.chunks) {
-            const chunk = chunkFromWire(wire)
-            batch.push(chunk)
-            results.append(chunk)
-            appendFolderSearchChunk(tabId, chunk)
-          }
-          results.flush()
-          version.value++
-          // tabs attached to this search get the same hits (the chunks themselves, not copies)
-          if (myRun?.listeners.size) {
-            const revision = results.supersedeRevision
-            const superseded = revision !== sentRevision ? results.supersededState() : null
-            sentRevision = revision
-            for (const listener of myRun.listeners) listener.batch(batch, superseded)
-          }
-        }
+        if (progress.chunks.length) sentRevision = deliver(progress.chunks, sentRevision)
         filesSearched.value = progress.filesSearched
         filesTotal.value = progress.filesTotal
         filesFailed.value = progress.filesFailed
@@ -586,6 +600,75 @@ export function useFolderTextSearch(tabId: string) {
     return finished
   }
 
+  /**
+   * Adds a batch of streamed chunks to the results and the stored entry, and hands them to the tabs attached to this search (the
+   * chunks themselves, not copies). Returns the supersede revision the listeners now know.
+   */
+  function deliver(wires: FolderTextSearchChunk[], sentRevision: number): number {
+    const batch: FolderSearchChunk[] = []
+    for (const wire of wires) {
+      const chunk = chunkFromWire(wire)
+      batch.push(chunk)
+      results.append(chunk)
+      appendFolderSearchChunk(tabId, chunk)
+    }
+    results.flush()
+    version.value++
+    if (!myRun?.listeners.size) return sentRevision
+    const revision = results.supersedeRevision
+    const superseded = revision !== sentRevision ? results.supersededState() : null
+    for (const listener of myRun.listeners) listener.batch(batch, superseded)
+    return revision
+  }
+
+  /**
+   * The indexed half of a search: the folders `indexed` covers through the indexes, then the folders without an index (`notIndexed`,
+   * and those the service names) by the folder search, into the same results. The stored entry is complete once both are.
+   */
+  async function runIndexed(indexed: string[], notIndexed: string[], skipped: string[], mine: number) {
+    running.value = true
+    lastComplete = false
+    error.value = null
+    const abort = new AbortController()
+    indexAbort = abort
+    const toScan = [...notIndexed]
+    let finished = false
+    try {
+      const options = { query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false }
+      let sentRevision = results.supersedeRevision
+      for await (const frame of folderIndexSearchStream(options, indexed, abort.signal)) {
+        if (mine !== runToken) return
+        for (const folder of frame.notIndexedFolders ?? []) if (!toScan.includes(folder)) toScan.push(folder)
+        if (frame.notices?.length) notices.value = [...notices.value, ...frame.notices]
+        if (frame.unreadableHits) unreadableHits.value += frame.unreadableHits
+        if (frame.chunks?.length) sentRevision = deliver(frame.chunks, sentRevision)
+        if (frame.done) { finished = true; break }
+      }
+    } catch (e) {
+      if (!abort.signal.aborted) {
+        logError('folder search: indexed search', e)
+        if (mine === runToken) error.value = e instanceof Error ? e.message : String(e)
+      }
+    } finally {
+      if (indexAbort === abort) indexAbort = null
+      if (!finished && mine === runToken) running.value = false
+    }
+    if (!finished || mine !== runToken) return
+    const scanKeys = new Set(toScan.map((f) => f.toLowerCase()))
+    const indexedScope = indexed.filter((f) => !scanKeys.has(f.toLowerCase()))
+    if (indexedScope.length) searched.push({ folders: indexedScope, skipped: [...skipped] })
+    if (toScan.length) {
+      // the folder search marks the entry complete (with every scope read) when it reads its folders to the end
+      try { await run(toScan, skipped, {}, true) } finally { if (mine === runToken) running.value = false }
+      return
+    }
+    lastComplete = true
+    interrupted.value = false
+    saveFolderSearchFiles(tabId, results.allPaths())
+    updateFolderSearchState(tabId, { complete: true, searched: copyScopes(), superseded: results.supersededState() })
+    running.value = false
+  }
+
   /** Tells the tabs attached to this search which files' hits were replaced at the end of its run. */
   function broadcastSuperseded() {
     if (!myRun) return
@@ -615,6 +698,8 @@ export function useFolderTextSearch(tabId: string) {
   /** Stops what this tab itself runs (and nothing it is only attached to). */
   async function stopOwn() {
     running.value = false
+    indexAbort?.abort()
+    indexAbort = null
     const id = searchId
     searchId = null
     if (id) await folderTextSearchCancel(id).catch(logged('folder search: cancel'))
@@ -658,10 +743,25 @@ export function useFolderTextSearch(tabId: string) {
     version.value++
   }
 
+  /** The rows' order (the sort menu). The list is rebuilt in it at once. */
+  function setOrder(order: FolderSearchOrder) {
+    if (order === results.rowOrder) return
+    results.setOrder(order)
+    generation.value++
+    version.value++
+  }
+  // Best match while results stream: the rows sorted when the order was picked stay put and new hits are added below them (no
+  // reshuffle under the reader); when the stream ends everything is sorted into place once.
+  watch(running, (now) => {
+    if (now || !results.applyOrder()) return
+    generation.value++
+    version.value++
+  })
+
   onScopeDispose(() => { detach(); void stopOwn() })
 
   return {
-    results: resultsRef, version, generation, running, filesSearched, filesTotal, filesFailed, error, query, interrupted, restored,
-    searchedWith, start, extend, covers, cancel, clear, restore, setScope, conflict, admit, answerConflict,
+    results: resultsRef, version, generation, running, filesSearched, filesTotal, filesFailed, error, query, interrupted, restored, notices, unreadableHits,
+    searchedWith, start, extend, covers, cancel, clear, restore, setScope, setOrder, conflict, admit, answerConflict,
   }
 }

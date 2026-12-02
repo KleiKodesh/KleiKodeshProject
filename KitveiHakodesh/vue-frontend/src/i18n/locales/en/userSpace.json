@@ -27,6 +27,8 @@
   "rootPills": "Filter by folder",
   "wholeCatalog": "Book catalog",
   "searchNotIndexed": "Searching the content of personal files is not available yet.",
+  "folderSearchSortArrival": "Arrival order",
+  "folderSearchSortBestMatch": "Best match",
   "folderSearchFilter": "Filter files",
   "folderSearchHint": "Enter searches the files in the checked folders; the folder button lets you choose any folder.",
   "folderSearchProgress": "Searched {searched} of {total} files",
@@ -40,5 +42,38 @@
   "folderSearchBusyKeep": "Keep it running",
   "folderSearchNone": "No matches found.",
   "folderSearchFootnote": "Footnote {label}:",
-  "folderSearchEndnote": "Endnote {label}:"
+  "folderSearchEndnote": "Endnote {label}:",
+  "folderSearchPdfPage": "Page {page}:",
+  "folderIndex": {
+    "tabSearch": "Search",
+    "tabIndexes": "Quick search \\ Index management",
+    "add": "Add a folder to the index",
+    "browse": "Pick a folder on the computer",
+    "empty": "No indexed folders yet. An indexed folder is searched at once, without reading its files.",
+    "alreadyIndexed": "This folder is already inside an indexed folder: {folder}",
+    "addFailed": "Could not add {folder} to the index",
+    "remove": "Remove the folder's index",
+    "removeConfirm": "Remove the index of \"{folder}\"?",
+    "removeConfirmDesc": "Only the index is deleted, not the files. Searching the folder goes back to reading its files.",
+    "removeFailed": "Could not remove the index of {folder}",
+    "deleteLeft": "The index was removed, but some of its files stayed in {directory}",
+    "phase": {
+      "opening": "Opening",
+      "queued": "Waiting",
+      "building": "Building",
+      "ready": "Ready",
+      "failed": "Failed"
+    },
+    "listing": "Listing the folder's files…",
+    "building": "Building the index…",
+    "counts": "{files} files indexed · {documents} documents",
+    "failed": "{n} files could not be opened",
+    "pdfsWaiting": "{n} PDF files waiting for their text",
+    "pdfsFailed": "{n} PDF files could not be read",
+    "pdfsFailedDetails": "{n} PDF files could not be read (corrupt or encrypted); each is read again when it changes",
+    "lastPass": "Updated: {time}",
+    "error": "Building the index failed",
+    "sidecarProblem": "A problem with the folder's helper files",
+    "unreadableHits": "{n} results not shown: the file changed or cannot be reached"
+  }
 }

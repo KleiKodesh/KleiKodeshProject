@@ -92,6 +92,7 @@ internal static partial class Program
                 (message, exception) => logger.LogError(exception, "{Message}", message));
         });
         builder.Services.AddSingleton(_ => new global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconCache());
+        builder.Services.AddSingleton<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes>();
         builder.Services.AddSingleton<KitveiHakodeshService.Pdf.WordConversionService>();
         builder.Services.AddSingleton<OwnerRegistry>();
         builder.Services.AddSingleton<Dispatcher>();
@@ -107,6 +108,8 @@ internal static partial class Program
         builder.Services.AddHostedService<OwnerWatcher>();
         builder.Services.AddHostedService<FtsIndexingStarter>();
         builder.Services.AddHostedService<CatalogTocIndexingStarter>();
+        // The user's folder indexes: opened at start and brought up to date with their folders (changed files only).
+        builder.Services.AddHostedService<KitveiHakodeshService.LocalFiles.UserSpaceFolderIndexStarter>();
         // The local file index too: built at start (after a short delay), not on the first search.
         builder.Services.AddHostedService<KitveiHakodeshService.LocalFiles.LocalFileIndexingStarter>();
         // Singleton too, so the diagnostics endpoint can trigger a trim on the same instance.

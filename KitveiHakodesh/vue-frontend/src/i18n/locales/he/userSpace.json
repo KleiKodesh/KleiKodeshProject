@@ -27,6 +27,8 @@
   "rootPills": "סינון לפי תיקייה",
   "wholeCatalog": "קטלוג הספרים",
   "searchNotIndexed": "חיפוש תוכן בקבצים אישיים עדיין לא זמין.",
+  "folderSearchSortArrival": "סדר ההגעה",
+  "folderSearchSortBestMatch": "ההתאמה הטובה ביותר",
   "folderSearchFilter": "סינון קבצים",
   "folderSearchHint": "Enter מחפש בקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
   "folderSearchProgress": "נבדקו {searched} מתוך {total} קבצים",
@@ -40,5 +42,38 @@
   "folderSearchBusyKeep": "השאר אותו רץ",
   "folderSearchNone": "לא נמצאו תוצאות.",
   "folderSearchFootnote": "הערת שוליים {label}:",
-  "folderSearchEndnote": "הערת סיום {label}:"
+  "folderSearchEndnote": "הערת סיום {label}:",
+  "folderSearchPdfPage": "עמוד {page}:",
+  "folderIndex": {
+    "tabSearch": "חיפוש",
+    "tabIndexes": "חיפוש מהיר \\ ניהול אינדקסים",
+    "add": "הוספת תיקייה לאינדקס",
+    "browse": "בחירת תיקייה מהמחשב",
+    "empty": "אין עדיין תיקיות עם אינדקס. תיקייה עם אינדקס נמצאת בחיפוש מיד, בלי לעבור על הקבצים.",
+    "alreadyIndexed": "התיקייה כבר בתוך תיקייה עם אינדקס: {folder}",
+    "addFailed": "לא ניתן להוסיף את התיקייה {folder} לאינדקס",
+    "remove": "הסרת האינדקס של התיקייה",
+    "removeConfirm": "להסיר את האינדקס של \"{folder}\"?",
+    "removeConfirmDesc": "רק האינדקס יימחק. הקבצים עצמם לא יימחקו. החיפוש בתיקייה יחזור לעבור על הקבצים.",
+    "removeFailed": "לא ניתן להסיר את האינדקס של {folder}",
+    "deleteLeft": "האינדקס הוסר, אבל חלק מקבציו נשארו בתיקייה {directory}",
+    "phase": {
+      "opening": "נפתח",
+      "queued": "ממתין",
+      "building": "בבנייה",
+      "ready": "מוכן",
+      "failed": "נכשל"
+    },
+    "listing": "אוסף את הקבצים בתיקייה…",
+    "building": "בונה את האינדקס…",
+    "counts": "{files} קבצים באינדקס · {documents} מסמכים",
+    "failed": "{n} קבצים לא נפתחו",
+    "pdfsWaiting": "{n} קובצי PDF ממתינים לקריאת הטקסט",
+    "pdfsFailed": "{n} קובצי PDF לא נקראו",
+    "pdfsFailedDetails": "{n} קובצי PDF לא נקראו (פגומים או מוצפנים); כל אחד ייקרא שוב כשישתנה",
+    "lastPass": "עודכן: {time}",
+    "error": "בניית האינדקס נכשלה",
+    "sidecarProblem": "בעיה בקובצי העזר של התיקייה",
+    "unreadableHits": "{n} תוצאות לא הוצגו כי הקובץ השתנה או אינו נגיש"
+  }
 }

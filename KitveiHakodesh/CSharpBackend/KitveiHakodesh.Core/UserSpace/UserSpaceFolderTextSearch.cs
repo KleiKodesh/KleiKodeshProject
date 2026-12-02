@@ -32,6 +32,16 @@ public sealed class UserSpaceFolderTextSearchPreview
     public bool IsEndnote { get; set; }
     /// <summary>The note's mark as the document shows it ("3", "*"); "" for body text.</summary>
     public string NoteLabel { get; set; } = "";
+    // Set by the indexed folder search only (UserSpaceFolderIndexSearch); the no-index search leaves the defaults.
+    /// <summary>The note's index among the document's notes (body order); -1 for body text.</summary>
+    public int NoteIndex { get; set; } = -1;
+    /// <summary>A PDF page hit: <see cref="BlockIndex"/> is the page number (1-based).</summary>
+    public bool IsPdfPage { get; set; }
+    /// <summary>The engine's snippet score (raw span of the tightest window, smaller = closer).</summary>
+    public int Score { get; set; }
+    public int WordDistance { get; set; }
+    /// <summary>Indexed search only: the engine's BM25 score of the hit over every folder searched together (bigger = better match); null otherwise.</summary>
+    public float? Relevance { get; set; }
 }
 
 /// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up
@@ -258,9 +268,11 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
     /// <summary>Every searchable file under the folders (an entry may also be one file), once, as Explorer shows them: in each
     /// folder its subfolders (each walked whole) before its own files; Office lock files ("~$") and
     /// anything under a skipped folder or equal to a skipped file left out.</summary>
+    /// <param name="isListedFile">Which files are listed (by path); null = every file FastDocView reads (<see cref="FastDocViewFileTypes"/>).</param>
     internal static IEnumerable<string> ListFiles(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped, CancellationToken token,
-        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null)
+        IReadOnlyList<UserSpaceFolderTextSearchScope>? searched = null, Func<string, bool>? isListedFile = null)
     {
+        isListedFile ??= FastDocViewFileTypes.IsSupported;
         var skippedFull = skipped.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
         var searchedFull = (searched ?? Array.Empty<UserSpaceFolderTextSearchScope>())
             .Select(s => (Folders: FullPaths(s.Folders), Skipped: FullPaths(s.Skipped))).ToList();
@@ -274,14 +286,14 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
             if (File.Exists(folder))
             {
                 string file = Path.GetFullPath(folder);
-                if (FastDocViewFileTypes.IsSupported(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
+                if (isListedFile(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal) && !skippedFull.Any(s => IsSameOrUnder(file, s)) && !SearchedBefore(file) && seen.Add(file)) yield return file;
                 continue;
             }
             if (!Directory.Exists(folder)) continue;
             foreach (string path in FilesSubfoldersFirst(folder, skippedFull, token))
             {
                 token.ThrowIfCancellationRequested();
-                if (!FastDocViewFileTypes.IsSupported(path) || Path.GetFileName(path).StartsWith("~$", StringComparison.Ordinal)) continue;
+                if (!isListedFile(path) || Path.GetFileName(path).StartsWith("~$", StringComparison.Ordinal)) continue;
                 if (skippedFull.Any(s => IsSameOrUnder(path, s)) || SearchedBefore(path) || !seen.Add(path)) continue;
                 yield return path;
             }

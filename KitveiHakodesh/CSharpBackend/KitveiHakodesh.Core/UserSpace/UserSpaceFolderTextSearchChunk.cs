@@ -35,26 +35,42 @@ public sealed class UserSpaceFolderTextSearchChunk
     /// <summary>The regions' UTF-8, concatenated.</summary>
     public byte[] Text { get; set; } = [];
 
+    // Columns only the INDEXED folder search fills (UserSpaceFolderIndexSearch); empty in the no-index folder search's chunks.
+    /// <summary>Per hit: the note's index among the document's notes (body order, the notes pane's rows); -1 for body text and PDF pages.</summary>
+    public int[] NoteIndexes { get; set; } = [];
+    /// <summary>Per hit: the snippet's score as the engine located it (raw span of the tightest window, smaller = closer; the same
+    /// number over every folder searched together).</summary>
+    public int[] Scores { get; set; } = [];
+    /// <summary>Per hit: words between the matched words in the tightest window.</summary>
+    public int[] WordDistances { get; set; } = [];
+    /// <summary>Per hit: the engine's BM25 relevance over the union of the folders' indexes (bigger = better match; NaN = none);
+    /// the page's "best match" order. Empty in the no-index folder search's chunks.</summary>
+    public float[] Relevances { get; set; } = [];
+
     public const byte FlagNote = 1;
     public const byte FlagEndnote = 2;
+    /// <summary>A PDF hit: <see cref="Blocks"/> holds the page number (1-based) instead of a block.</summary>
+    public const byte FlagPdfPage = 4;
     public const char LabelSeparator = (char)1;
 
-    /// <summary>The hits packed into chunks of at most <see cref="MaxHits"/>, in order.</summary>
-    public static List<UserSpaceFolderTextSearchChunk> PackAll(IReadOnlyList<(string Path, UserSpaceFolderTextSearchPreview Hit)> hits)
+    /// <summary>The hits packed into chunks of at most <see cref="MaxHits"/>, in order. <paramref name="withIndexColumns"/>: fill
+    /// <see cref="NoteIndexes"/>, <see cref="Scores"/>, <see cref="WordDistances"/> and <see cref="Relevances"/> (the indexed search).</summary>
+    public static List<UserSpaceFolderTextSearchChunk> PackAll(IReadOnlyList<(string Path, UserSpaceFolderTextSearchPreview Hit)> hits, bool withIndexColumns = false)
     {
         var chunks = new List<UserSpaceFolderTextSearchChunk>((hits.Count + MaxHits - 1) / MaxHits);
         for (int from = 0; from < hits.Count; from += MaxHits)
-            chunks.Add(Pack(hits, from, Math.Min(MaxHits, hits.Count - from)));
+            chunks.Add(Pack(hits, from, Math.Min(MaxHits, hits.Count - from), withIndexColumns));
         return chunks;
     }
 
-    private static UserSpaceFolderTextSearchChunk Pack(IReadOnlyList<(string Path, UserSpaceFolderTextSearchPreview Hit)> hits, int from, int count)
+    private static UserSpaceFolderTextSearchChunk Pack(IReadOnlyList<(string Path, UserSpaceFolderTextSearchPreview Hit)> hits, int from, int count, bool withIndexColumns)
     {
         var chunk = new UserSpaceFolderTextSearchChunk
         {
             Count = count,
             PathOfHit = new int[count], Blocks = new int[count], Flags = new byte[count], TextEnds = new int[count], MarkEnds = new int[count],
         };
+        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; }
         var paths = new List<string>();
         var pathIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var text = new StringBuilder();
@@ -65,7 +81,8 @@ public sealed class UserSpaceFolderTextSearchChunk
             if (!pathIndex.TryGetValue(path, out int at)) { at = paths.Count; pathIndex[path] = at; paths.Add(path); }
             chunk.PathOfHit[i] = at;
             chunk.Blocks[i] = hit.BlockIndex;
-            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0));
+            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0));
+            if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; }
             text.Append(hit.NoteLabel).Append(LabelSeparator).Append(hit.Text);
             chunk.TextEnds[i] = text.Length;
             marks.AddRange(hit.Marks);
