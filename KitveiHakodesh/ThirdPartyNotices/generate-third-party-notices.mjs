@@ -287,22 +287,23 @@ function nugetPackages() {
 
 // ---- Cargo (the setup exe) ----------------------------------------------------------------
 
-function cargoPackages() {
-  const manifest = path.join(root, 'Build/installer-rs/Cargo.toml')
+function cargoPackages(manifestRel = 'Build/installer-rs/Cargo.toml', label = 'Setup program', onlyMember = null) {
+  const manifest = path.join(root, manifestRel)
   if (!fs.existsSync(manifest)) return []
   let meta
   try {
     meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', 'x86_64-pc-windows-msvc', '--manifest-path', manifest],
       { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }))
   } catch (e) {
-    warnings.push('Setup program: cargo metadata failed; its crates are not listed')
+    warnings.push(`${label}: cargo metadata failed; its crates are not listed`)
     return []
   }
   const byId = new Map(meta.packages.map((p) => [p.id, p]))
   const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]))
   // Only what is linked into the exe: normal dependencies, not build scripts or tests.
   const seen = new Set()
-  const stack = [...meta.workspace_members]
+  const roots = onlyMember ? meta.workspace_members.filter((id) => byId.get(id)?.name === onlyMember) : meta.workspace_members
+  const stack = [...roots]
   while (stack.length) {
     const id = stack.pop()
     if (seen.has(id)) continue
@@ -359,6 +360,9 @@ sections.push({ title: 'npm packages (the app interface)', entries: npm })
 sections.push({ title: 'NuGet packages (the service, the app window and the Word add-in)', entries: nugetPackages() })
 const cargo = cargoPackages()
 if (cargo.length) sections.push({ title: 'Rust crates (the setup program)', entries: cargo })
+// The search engine of the user-space folder indexes (submodule; its native library is built from engine-ffi).
+const engineCargo = cargoPackages('KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/Cargo.toml', 'Folder search engine', 'engine-ffi')
+if (engineCargo.length) sections.push({ title: 'Rust crates (the folder search engine, seforim_search_native.dll)', entries: engineCargo })
 
 const rule = '='.repeat(78)
 let doc = `THIRD-PARTY NOTICES - Kitvei Hakodesh / Klei Kodesh
