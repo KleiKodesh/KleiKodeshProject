@@ -1,6 +1,6 @@
 {
   "bar": {
-    "sortCatalogOrder": "Original order",
+    "sortCatalogOrder": "Catalog order",
     "sortRelevance": "Relevance",
     "sortBookName": "Book name",
     "sortAuthorName": "Author name",
