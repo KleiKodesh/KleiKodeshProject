@@ -26,6 +26,12 @@ export function isNavPageRoute(route: string): boolean {
   return (Object.values(NAV_SIDE_PANEL_ROUTES) as string[]).includes(route)
 }
 
+let panelTabSerial = 0
+/** A new stand-in tab number for every page the panel shows, across panel closes and reopens: a reused id would restore the old saved search. */
+export function nextPanelTabSerial(): number {
+  return ++panelTabSerial
+}
+
 /** Provided (true) by AppNavSidePanel to the page it draws. */
 export const IN_NAV_SIDE_PANEL_KEY: InjectionKey<boolean> = Symbol('inNavSidePanel')
 

@@ -1176,6 +1176,10 @@ export const useTabStore = defineStore('tabs', () => {
     if (!location) return undefined
     const patch = tabPatchForLocation(location)
     applyLocationPosition(patch, location)
+    // The caller applies this patch at once: a recent search page comes back with its last
+    // search, like Back (applyTabPatch must not treat the route change as a fresh visit).
+    restoringLocation = true
+    queueMicrotask(() => { restoringLocation = false })
     return patch
   }
 
@@ -1329,6 +1333,13 @@ export const useTabStore = defineStore('tabs', () => {
     captureCurrentPosition(tabId)
   }
 
+  /** Tabs that just entered a search page by a fresh navigation: the page starts blank (consumed once, at its setup). */
+  const freshSearchTabs = new Set<string>()
+  let restoringLocation = false
+  function consumeFreshSearch(tabId: string): boolean {
+    return freshSearchTabs.delete(tabId)
+  }
+
   function applyTabPatch(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
@@ -1344,6 +1355,15 @@ export const useTabStore = defineStore('tabs', () => {
     // Fields the patch DOES set survive: they are written by the Object.assign below.
     if (changesIdentity(tab, patch)) {
       for (const field of POSITION_FIELDS) delete tab[field]
+    }
+
+    // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
+    // blank; Back/Forward and tab switches never come through here, so they restore the last search.
+    if (!restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
+        && (patch.route === '/search' || patch.route === '/user-space-search')) {
+      freshSearchTabs.add(tab.id)
+      // The old query would keep the page out of its blank (options card) state.
+      delete tab.searchQuery
     }
 
     // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;
@@ -1538,6 +1558,7 @@ export const useTabStore = defineStore('tabs', () => {
     updateTabWithoutHistory,
     openNewHomeTab,
     navigateToDestination,
+    consumeFreshSearch,
     getLastReadPos,
     setLastReadPos,
     getTabViewState,

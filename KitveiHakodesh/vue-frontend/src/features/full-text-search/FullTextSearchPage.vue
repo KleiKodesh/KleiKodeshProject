@@ -159,7 +159,9 @@ const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null
 // afterwards), so it has to be known here, at setup, before the list exists. That is
 // what the localStorage mirror is for: it is read synchronously, where the IndexedDB
 // copy would only arrive after mount. There is deliberately no IndexedDB fallback.
-const _scrollMirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
+// A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
+const startFresh = tabStore.consumeFreshSearch(tabId)
+const _scrollMirror = startFresh ? null : lsGet<{ i: number; o: number }>(scrollMirrorKey)
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
 const isOptionsOpen = ref(false)
@@ -363,6 +365,8 @@ function onNavigateToBook(bookId: number) {
 // purpose, and recapturing the live position here would write the OUTGOING search's index
 // straight back into both the mirror and IDB.
 async function saveFilterState(keepScrollCleared = false) {
+  // A blank page that never searched must not overwrite the last search Back would return to.
+  if (startFresh && !held.value) return
   const captured = keepScrollCleared ? null : resultsListRef.value?.captureScrollPos()
   if (captured) {
     lastScrollIndex = captured.scrollIndex
@@ -416,6 +420,10 @@ async function restoreFromTab(heldBefore?: HeldSearch) {
 }
 
 onMounted(async () => {
+  if (startFresh) {
+    searchBarRef.value?.focus({ silent: true })
+    return
+  }
   const saved = await tabStore.getTabViewState(tabId)
 
   // A tab saved with the old book-id list restores as "all" (no migration of persisted data).

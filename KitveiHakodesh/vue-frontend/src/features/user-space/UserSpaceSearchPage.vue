@@ -588,7 +588,11 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
   tabStore.setTabViewState(tabId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
 }
 
+// A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
+const startFresh = tabStore.consumeFreshSearch(tabId)
+
 async function restoreResults() {
+  if (startFresh) return
   const saved = await tabStore.getTabViewState(tabId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
   if (saved?.searchSortOrder === 'relevance') {
