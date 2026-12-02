@@ -8,6 +8,7 @@ import { PRIMARY_SOURCE, assemblePdf, openPdfSource, type OrganizerPage, type Or
 import { baseName, pdfBlob, saveBlobAs, saveImagesAs } from '@/features/pdf-organizer/organizerFiles'
 import { pageImage } from '@/features/pdf-organizer/pageImages'
 import type { PdfScroller } from './usePdfScroller'
+import { addOcrTextLayer, type OcrPageText } from './pdfOcrTextLayer'
 import type { PdfSave } from './usePdfSave'
 
 /**
@@ -270,6 +271,15 @@ export function usePdfPageEdits(
     await saving.showEditedPages(after, true, keep)
   }
 
+  /** The recognised words of pages as a text layer (invisible text on the pages; see pdfOcrTextLayer). */
+  async function addTextLayer(results: OcrPageText[]) {
+    if (!results.length) return
+    const doc = currentDocument()
+    const keep = pdf.viewState()
+    const bytes = await build(doc, pagesOf(Array.from({ length: pageCount.value }, (_, i) => i)))
+    await saving.showEditedPages(await addOcrTextLayer(bytes, results), true, keep)
+  }
+
   /** Crop pages: `boxes` = the visible area per page (0-based index, PDF user space); other pages stay as they are. */
   async function cropPages(boxes: Map<number, [number, number, number, number]>) {
     if (!boxes.size) return
@@ -339,6 +349,7 @@ export function usePdfPageEdits(
     undo: () => run(undo),
     exportSelected: () => run(exportSelected),
     addImages: (files: File[]) => run(() => addImagePages(files)),
+    textLayer: (results: OcrPageText[]) => run(() => addTextLayer(results)),
     rotate: (delta: 90 | -90) => run(() => rotatePages(delta)),
     crop: (boxes: Map<number, [number, number, number, number]>) => run(() => cropPages(boxes)),
   }

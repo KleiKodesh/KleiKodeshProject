@@ -23,7 +23,7 @@ const cleanText = (text: string) =>
  * A text layer that is there but unreadable (boxes, replacement/control/private-use glyphs,
  * Latin-1 mojibake of old Hebrew fonts): such a selection goes to OCR, as if forced.
  */
-function isGibberish(text: string) {
+export function isGibberish(text: string) {
   const chars = Array.from(text.replace(/\s+/g, ''))
   if (chars.length === 0) return true
   let bad = 0
@@ -82,6 +82,8 @@ export function usePdfReaderOcr(
 ) {
   const hostWindow = useHostWindow()
   const store = usePdfOcrStore()
+  /** The OCR bar is open (its toolbar button); `isActive` is the area selection inside it. */
+  const isBarOpen = ref(false)
   const isActive = ref(false)
   const isProcessing = ref(false)
   const processingProgress = ref(0)
@@ -351,11 +353,15 @@ export function usePdfReaderOcr(
   // ── Esc: closes the result first (unless still recognising), then OCR mode ──
   useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return
+    // The font picker's dropdown (in <body>) takes this Esc: it closes the dropdown, not the window.
+    if (hostWindow.document.querySelector('.select-dropdown')) return
     if (result.value) {
       if (isProcessing.value) return
       dismissResult()
     } else if (isActive.value) {
       deactivate()
+    } else if (isBarOpen.value) {
+      closeBar()
     } else {
       return
     }
@@ -363,14 +369,25 @@ export function usePdfReaderOcr(
     event.stopPropagation()
   }, { capture: true })
 
+  /** Area selection on: the OCR window closes (it would be in the way) and stays closed. */
   function activate() {
+    isBarOpen.value = false
     isActive.value = true
   }
   function deactivate() {
     removeSelection()
     isActive.value = false
   }
+  /** The toolbar's OCR button: opens / closes the OCR bar. It does not start the area selection (the bar's button does). */
   function toggle() {
+    isBarOpen.value || isActive.value ? closeBar() : (isBarOpen.value = true)
+  }
+  function closeBar() {
+    deactivate()
+    isBarOpen.value = false
+  }
+  /** The bar's "select area" button. */
+  function toggleSelecting() {
     isActive.value ? deactivate() : activate()
   }
   function dismissResult() {
@@ -400,5 +417,5 @@ export function usePdfReaderOcr(
     leavePool()
   })
 
-  return { isActive, isDrawing, isProcessing, processingProgress, result, toggle, activate, deactivate, dismissResult, startNew, rerunWithForce }
+  return { isBarOpen, isActive, isDrawing, closeBar, toggleSelecting, isProcessing, processingProgress, result, toggle, activate, deactivate, dismissResult, startNew, rerunWithForce }
 }

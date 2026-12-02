@@ -21,6 +21,8 @@ import PdfEditToolbar from './PdfEditToolbar.vue'
 import { usePdfHighlightDelete } from './usePdfHighlightDelete'
 import { usePdfEraser } from './usePdfEraser'
 import { usePdfRegionTools } from './usePdfRegionTools'
+import { usePdfOcrTextLayer } from './usePdfOcrTextLayer'
+import PdfOcrTextLayerStatus from './PdfOcrTextLayerStatus.vue'
 import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
@@ -463,6 +465,8 @@ const pageEdits = usePdfPageEdits(pdf, saving, {
   url: () => props.url ?? null,
 })
 
+// The OCR bar's "add text layer": OCR of the document or a page range into invisible text.
+const ocrTextLayer = usePdfOcrTextLayer(pdf, pageEdits)
 // The editing bar's crop and blur-overlay tools (drag a rectangle on a page).
 const regionTools = usePdfRegionTools(pdf, editing, pageEdits)
 
@@ -760,7 +764,7 @@ usePdfReaderShortcuts(root, container, pdf, {
     else editing.setMode({ highlight: AnnotationEditorType.HIGHLIGHT, text: AnnotationEditorType.FREETEXT, draw: AnnotationEditorType.INK, signature: AnnotationEditorType.SIGNATURE }[tool])
   },
   toggleOcr: () => ocr.toggle(),
-  ocrActive: () => ocr.isActive.value,
+  ocrActive: () => ocr.isBarOpen.value || ocr.isActive.value,
   cycleOcrScript: () => pdfOcrStore.setScript(cycle<OcrScript>(['hebrew', 'rashi', 'mixed', 'english'], pdfOcrStore.script)),
   toggleOcrForce: () => pdfOcrStore.toggleSkipExistingText(),
   searchVisible: () => searchVisible.value,
@@ -805,7 +809,7 @@ function showSideMode(mode: PdfSideMode) {
       :hand-tool="handTool.enabled.value"
       :edit-visible="editBarVisible"
       :note-active="notes.noteMode.value"
-      :ocr-active="ocr.isActive.value"
+      :ocr-active="ocr.isBarOpen.value || ocr.isActive.value"
       :scroll-mode="pdf.scrollMode.value"
       :horizontal-direction="pdf.horizontalDirection.value"
       :spread-mode="pdf.spreadMode.value"
@@ -929,13 +933,15 @@ function showSideMode(mode: PdfSideMode) {
       <div
         ref="container"
         class="pdf-reader-scroller"
-        :class="{ 'hand-tool': handTool.enabled.value, grabbing: handTool.dragging.value, 'ocr-mode': ocr.isActive.value, 'ocr-drawing': ocr.isDrawing.value }"
+        :class="{ 'hand-tool': handTool.enabled.value, grabbing: handTool.dragging.value, 'ocr-mode': ocr.isActive.value, 'ocr-drawing': ocr.isDrawing.value, 'ocr-text-only': (ocr.isBarOpen.value || ocr.isActive.value) && pdfOcrStore.textOnly, 'ocr-text-font': (ocr.isBarOpen.value || ocr.isActive.value) && pdfOcrStore.textOnly && !!pdfOcrStore.textFont }"
+        :style="pdfOcrStore.textFont ? { '--ocr-text-font': pdfOcrStore.textFont } : undefined"
         tabindex="-1"
       >
         <div class="pdfViewer" />
       </div>
       <ContextMenu ref="bookmarkMenu" :items="bookmarkMenuItems" />
-      <PdfReaderOcrBar :ocr="ocr" />
+      <PdfReaderOcrBar :ocr="ocr" :text-layer="ocrTextLayer" />
+      <PdfOcrTextLayerStatus :layer="ocrTextLayer" />
       <div v-if="pdf.loadFailure.value" class="pdf-reader-error" role="alert">
         <div class="pdf-reader-error-box">
           <p class="pdf-reader-error-text">{{ loadFailureText }}</p>
@@ -1060,6 +1066,17 @@ function showSideMode(mode: PdfSideMode) {
 .pdf-reader-scroller.ocr-mode :deep(*) {
   cursor: crosshair;
   user-select: none;
+}
+/* "Text layer only" (the OCR window): the page images are hidden and the text layer, normally clear
+   over them, is drawn in colour (in the chosen font, if one is set). */
+.pdf-reader-scroller.ocr-text-only :deep(.canvasWrapper canvas) {
+  visibility: hidden;
+}
+.pdf-reader-scroller.ocr-text-only :deep(.textLayer :is(span, br)) {
+  color: #1f4fd8 !important;
+}
+.pdf-reader-scroller.ocr-text-font :deep(.textLayer span) {
+  font-family: var(--ocr-text-font), sans-serif !important;
 }
 .pdf-reader-scroller.ocr-drawing,
 .pdf-reader-scroller.ocr-drawing :deep(*) {

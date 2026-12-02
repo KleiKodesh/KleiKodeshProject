@@ -63,6 +63,19 @@ async function copyText() {
   }
 }
 
+const SCRIPTS = computed<{ value: OcrScript; label: string }[]>(() => [
+  { value: 'hebrew', label: t('pdfViewer.ocr.scriptHebrew') },
+  { value: 'rashi', label: t('pdfViewer.ocr.scriptRashi') },
+  { value: 'mixed', label: t('pdfViewer.ocr.scriptMixed') },
+  { value: 'english', label: 'English' },
+])
+/** Another script: the same area is recognised again in it (a text layer's own text has no script). */
+function pickScript(value: OcrScript) {
+  if (value === props.script) return
+  emit('update:script', value)
+  emit('rerun', true)
+}
+
 function onOverlayClick(event: MouseEvent) {
   if (event.target === event.currentTarget) emit('dismiss')
 }
@@ -77,6 +90,7 @@ function onKeydown(event: KeyboardEvent) {
     <div class="popup" dir="rtl">
       <div class="popup-header">
         <div class="header-left">
+          <IconScanText20Regular class="win-icon" />
           <span class="result-badge" :class="{ 'is-ocr': props.result.isOcr }">
             {{ resultLabel }}
           </span>
@@ -84,6 +98,20 @@ function onKeydown(event: KeyboardEvent) {
             <IconHourglassOneQuarter20Regular class="spinner" />
             <span class="processing-text">{{ $t('pdfViewer.ocr.processing') }}</span>
           </div>
+        </div>
+        <!-- The language (script) the area was / is read in: another one reads the same area again. -->
+        <div class="segmented" role="radiogroup">
+          <button
+            v-for="s in SCRIPTS"
+            :key="s.value"
+            role="radio"
+            :aria-checked="props.script === s.value"
+            :class="{ active: props.script === s.value }"
+            :disabled="props.isProcessing"
+            @click="pickScript(s.value)"
+          >
+            {{ s.label }}
+          </button>
         </div>
         <button class="close-btn" @click="emit('dismiss')" :title="$t('pdfViewer.closeEsc')" :disabled="props.isProcessing">
           <IconDismiss20Regular />
@@ -148,89 +176,106 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* The OCR window's look (PdfReaderOcrBar.vue): small title strip, compact body, flat small buttons. */
 .popup-overlay {
   position: fixed;
   inset: 0;
-  background: var(--backdrop-dialog);
+  background: rgba(0, 0, 0, 0.25);
   z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(2px);
-  animation: fadeIn 150ms ease-out;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 .popup {
-  background: var(--bg-secondary);
+  background: var(--bg-toolbar);
+  color: var(--text-primary);
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  width: min(600px, 92vw);
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);
+  width: min(420px, 92vw);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: slideUp 200ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .popup-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 6px;
+  height: 26px;
+  padding: 0 2px 0 8px;
   border-bottom: 1px solid var(--border-color);
-  background: var(--bg-primary);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 
 .header-left {
   flex: 1;
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.win-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--accent-color);
 }
 
 .result-badge {
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
-  color: var(--accent-color);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--text-primary);
 }
 
-.result-badge.is-ocr {
-  background: color-mix(in srgb, var(--status-warning) 15%, transparent);
-  color: var(--status-warning);
+.segmented {
+  display: flex;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.segmented button {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-inline-start: 1px solid var(--border-color);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.segmented button:first-child {
+  border-inline-start: none;
+}
+.segmented button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.segmented button.active {
+  color: var(--accent-color);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+.segmented button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .close-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border-radius: 4px;
   color: var(--text-secondary);
   background: none;
   border: none;
   cursor: pointer;
-  transition: all 100ms ease;
 }
 
 .close-btn:hover {
@@ -239,14 +284,14 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .close-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
 .popup-content {
   flex: 1;
   min-height: 0;
-  padding: 12px;
+  padding: 8px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -255,26 +300,24 @@ function onKeydown(event: KeyboardEvent) {
 .popup-textarea {
   flex: 1;
   width: 100%;
-  padding: 10px;
+  padding: 7px 8px;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: 13px;
   font-family: inherit;
   resize: none;
   direction: rtl;
   text-align: start;
   box-sizing: border-box;
   outline: none;
-  transition: border-color 100ms ease;
-  min-height: 180px;
+  min-height: 120px;
   overflow: auto;
 }
 
 .popup-textarea:focus {
   border-color: var(--accent-color);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 20%, transparent);
 }
 
 .popup-textarea::placeholder {
@@ -284,44 +327,44 @@ function onKeydown(event: KeyboardEvent) {
 
 .popup-footer {
   display: flex;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-color);
-  background: var(--bg-primary);
+  gap: 5px;
+  padding: 0 8px 8px;
   justify-content: flex-end;
 }
 
 .action-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 16px;
-  font-size: 13px;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
   font-weight: 500;
-  border-radius: 4px;
+  border-radius: 5px;
   border: none;
   cursor: pointer;
-  transition: all 100ms ease;
+  white-space: nowrap;
 }
 
 .cancel-btn {
   border: 1px solid var(--border-color);
-  background: var(--control-bg);
+  background: none;
   color: var(--text-primary);
 }
 
 .cancel-btn:hover {
-  background: var(--control-bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 .copy-btn {
   background: var(--accent-color);
   color: #fff;
-  border: none;
+  border: 1px solid var(--accent-color);
 }
 
 .copy-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-color) 82%, #000);
+  background: color-mix(in srgb, var(--accent-color) 88%, #000);
 }
 
 .copy-btn:disabled {
@@ -331,15 +374,8 @@ function onKeydown(event: KeyboardEvent) {
 
 .copy-btn.copied {
   background: var(--status-success);
-  border: none;
+  border-color: var(--status-success);
   color: #fff;
-  animation: pulse 300ms ease-out;
-}
-
-@keyframes pulse {
-  0% { transform: scale(1); }
-  50% { transform: scale(1.05); }
-  100% { transform: scale(1); }
 }
 
 .footer-spacer {
@@ -349,7 +385,7 @@ function onKeydown(event: KeyboardEvent) {
 .force-btn.active {
   border-color: var(--accent-color);
   color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, var(--control-bg));
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
 .action-btn .icon,
@@ -362,18 +398,15 @@ function onKeydown(event: KeyboardEvent) {
 .processing-indicator {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--status-warning) 15%, transparent);
-  color: var(--status-warning);
-  font-size: 12px;
+  gap: 4px;
+  font-size: 11px;
   font-weight: 500;
+  color: var(--status-warning);
 }
 
 .spinner {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   animation: spin 1s linear infinite;
 }
 
@@ -382,20 +415,16 @@ function onKeydown(event: KeyboardEvent) {
   to { transform: rotate(360deg); }
 }
 
-.processing-text {
-  letter-spacing: 0.5px;
-}
-
 .progress-container {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .progress-bar {
   flex: 1;
-  height: 4px;
+  height: 3px;
   background: color-mix(in srgb, var(--border-color) 50%, transparent);
   border-radius: 2px;
   overflow: hidden;
@@ -403,10 +432,9 @@ function onKeydown(event: KeyboardEvent) {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent-color), var(--status-success));
+  background: var(--accent-color);
   transition: width 150ms ease;
   border-radius: 2px;
-  box-shadow: 0 0 8px rgba(0, 120, 212, 0.4);
 }
 
 .progress-text {

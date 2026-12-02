@@ -1,4 +1,4 @@
-import { onMounted, ref, type Ref } from 'vue'
+import { nextTick, onMounted, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
@@ -26,10 +26,13 @@ export function useFloatingBar(
       y: Math.min(Math.max(0, pos.value.y), hostWindow.innerHeight - el.offsetHeight),
     }
   }
-  onMounted(() => {
+  /** Placed once, when the bar first exists (a bar shown by a v-if is placed when it first appears). */
+  let placed = false
+  function place() {
     const button = startUnder?.()
     const el = bar.value
     if (button && el && button.width > 0) {
+      placed = true
       const rtl = hostWindow.getComputedStyle(el).direction === 'rtl'
       // Under the button; a toolbar at the window's bottom: above it.
       const under = button.bottom + 4
@@ -41,13 +44,19 @@ export function useFloatingBar(
     }
     const r = (anchor.value?.parentElement ?? anchor.value)?.getBoundingClientRect()
     if (r) pos.value = { x: r.left + offset.x, y: r.top + offset.y }
+    if (el) placed = true
+  }
+  onMounted(place)
+  watch(bar, (el) => {
+    if (el && !placed) void nextTick(place)
   })
   useEventListener(hostWindow, 'resize', clamp)
 
   let drag: { dx: number; dy: number } | null = null
   function onPointerDown(ev: PointerEvent) {
     const t = ev.target as HTMLElement
-    if (ev.button !== 0 || (t.closest('button, input, label, select') && !t.closest('.grip'))) return
+    // ([tabindex]: a custom control such as the font picker's box - pointer capture would steal its click)
+    if (ev.button !== 0 || (t.closest('button, input, label, select, [tabindex]') && !t.closest('.grip'))) return
     ev.preventDefault()
     drag = { dx: ev.clientX - pos.value.x, dy: ev.clientY - pos.value.y }
     bar.value?.setPointerCapture(ev.pointerId)

@@ -515,7 +515,7 @@ function discardZoom(event: KeyboardEvent) {
     </button>
     </template>
     <template v-if="shown('ocr')">
-    <button :class="{ active: ocrActive }" :aria-pressed="ocrActive" :title="withKey($t('pdfReader.ocr'), K.ocr)" @click="emit('toggleOcr')">
+    <button data-pdf-ocr-button :class="{ active: ocrActive }" :aria-pressed="ocrActive" :title="withKey($t('pdfReader.ocr'), K.ocr)" @click="emit('toggleOcr')">
       <IconScanText20Regular />
     </button>
     </template>
