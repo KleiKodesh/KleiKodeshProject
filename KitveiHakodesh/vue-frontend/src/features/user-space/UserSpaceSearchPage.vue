@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { watchDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -28,6 +30,7 @@ import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folde
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
@@ -45,6 +48,8 @@ import { useFolderIndexes } from './useFolderIndexes'
  */
 
 const paneNavigation = usePaneNavigation()
+const hostWindow = useHostWindow()
+const inSidePanel = useIsInNavSidePanel()
 const tabId = paneNavigation.activeTabId
 const settings = useSettingsStore()
 const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
@@ -102,7 +107,9 @@ const searched = ref(false)
 const isFilterOpen = ref(false)
 const isOptionsOpen = ref(false)
 const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
-const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value)
+/** A tab that comes back (tab switch, reload) is reading its saved search: the options card must not flash before the results return. */
+const restoring = ref(false)
+const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value && !restoring.value)
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const filterPanelRef = ref<HTMLElement | null>(null)
@@ -172,6 +179,7 @@ async function startSearch(term: string) {
   // One search runs at a time: another tab's different one is stopped or kept by the user's answer, before this page changes anything.
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
+  tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
   forgetScroll()
   uncheckedResultFolders.value = new Set()
   const { folders, skipped } = currentScope()
@@ -207,6 +215,15 @@ function fileName(path: string): string {
 
 /** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in a new tab so the results stay. */
 async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false) {
+  try {
+    await openHitTab(path, blockIndex, isNote, isPdfPage)
+  } finally {
+    // In the side panel the reader keeps working in the results: the opened page took the focus, so it goes back to the search field.
+    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+  }
+}
+
+async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean) {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
@@ -216,12 +233,13 @@ async function openHit(path: string, blockIndex: number, isNote = false, isPdfPa
     return
   }
   const route = '/fast-doc-view' as const
-  const targetTabId = paneNavigation.openTab({ route, title }).id
-  // The page reads its start block from the tab's view state when it mounts.
+  // The tab opens complete (file included): one history frame, so Back from the document returns to the results.
+  // A tab opened bare and patched after recorded a blank document frame first, which Back landed on (failed load).
+  const targetTabId = paneNavigation.openTab({ route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false }).id
+  // The page reads its start block from the tab's view state when it mounts: the cache is written synchronously, before the first render.
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
-  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote } } : {}) })
-  tabStore.updateTab(targetTabId, { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false })
+  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) })
 }
 
 // ── Filter: every book and file in UserSpace, checked by default ─────────────
@@ -574,7 +592,20 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
   tabStore.setTabViewState(tabId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
 }
 
+// A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
+const startFresh = tabStore.consumeFreshSearch(tabId)
+restoring.value = !startFresh && !tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank
+
 async function restoreResults() {
+  try {
+    await restoreSavedResults()
+  } finally {
+    restoring.value = false
+  }
+}
+
+async function restoreSavedResults() {
+  if (startFresh || tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank) return
   const saved = await tabStore.getTabViewState(tabId)
   const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
   if (saved?.searchSortOrder === 'relevance') {
@@ -600,9 +631,14 @@ watch(() => scopeKey(currentScope()), (key) => {
 })
 
 onMounted(async () => {
-  await load()
-  checkAll()
-  searchBarRef.value?.focus({ silent: true })
+  try {
+    await load()
+    checkAll()
+    searchBarRef.value?.focus({ silent: true })
+  } catch (error) {
+    restoring.value = false   // the options card must show even when the load failed
+    throw error
+  }
   await restoreResults()
 })
 </script>
@@ -669,14 +705,13 @@ onMounted(async () => {
         <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
         <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
         <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
-        <SearchStageRow v-if="searched">
-          <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
-          <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
-          <span v-if="shownResultPaths.size">{{ $t('userSpace.folderSearchSummary', { hits: shownHitCount, files: shownResultPaths.size }) }}</span>
-          <span v-if="folderSearch.interrupted.value && !folderSearch.running.value">{{ $t('userSpace.folderSearchInterrupted') }}</span>
-          <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
-          <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
+        <SearchStageRow v-if="searched" split>
+          <span>{{ shownHitCount ? $t('userSpace.folderSearchFound', { n: shownHitCount.toLocaleString() }) : '' }}</span>
+          <span v-if="folderSearch.filesSearched.value">{{ $t('userSpace.folderSearchFilesSearched', { n: folderSearch.filesSearched.value.toLocaleString() }) }}</span>
         </SearchStageRow>
+        <div v-if="searched && folderSearch.running.value && !resultsMode" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
+          <LoadingAnimation />
+        </div>
         <FolderTextSearchResultsList
           ref="resultsListRef"
           :zoom="zoom"

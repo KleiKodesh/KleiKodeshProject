@@ -1,7 +1,12 @@
+<script setup lang="ts">
+/** split: two spans, the first at the search bar's side, the second at the filter toggle's side. */
+defineProps<{ split?: boolean }>()
+</script>
+
 <template>
   <!-- The status line above a search's results - the library's and the folder search's alike.
        Always reserved (fixed height) so the results never jump when the text hides. -->
-  <div class="search-stage-row" aria-live="polite"><slot /></div>
+  <div class="search-stage-row" :class="{ 'search-stage-row--split': split }" aria-live="polite"><slot /></div>
 </template>
 
 <style scoped>
@@ -19,6 +24,10 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.search-stage-row--split {
+  display: flex;
+  justify-content: space-between;
 }
 .search-stage-row :slotted(.search-stage-count) {
   unicode-bidi: isolate;

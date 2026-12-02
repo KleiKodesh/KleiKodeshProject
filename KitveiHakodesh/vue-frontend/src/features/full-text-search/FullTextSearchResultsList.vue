@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import { sourceBookOf } from './noteIds'
+import { bookCategoryPath } from '@/stores/bookSummaries'
 import { ref, shallowRef, computed, watch, onBeforeUnmount, onScopeDispose } from 'vue'
 import { IconSearchSparkle24Regular, IconEye24Regular, IconDismiss24Regular, IconArrowReset24Regular } from '@iconify-prerendered/vue-fluent'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -463,6 +464,7 @@ defineExpose({
             :title="bookTitleOf(shownResults[index]!)"
             :path="tocPathOf(shownResults[index]!) ?? ''"
             :tooltip="resultTitle(shownResults[index]!)"
+            :subtitle="bookCategoryPath(sourceBookOf(shownResults[index]!.bookId)).join(' › ')"
             :focused="focused"
             @open="openResult(index, wantsNewTab($event))"
           >

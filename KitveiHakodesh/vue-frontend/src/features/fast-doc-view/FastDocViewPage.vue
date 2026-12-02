@@ -324,7 +324,10 @@ const notesSearchSlot = computed<CommentarySlot>(() =>
   effectiveNotesPlace.value === 'right' ? 'side' : effectiveNotesPlace.value === 'left' ? 'side-left' : 'bottom')
 const isNotesSearch = computed(() => slotForSearchMode(searchMode.value) != null)
 const activeSearch = computed(() => (isNotesSearch.value ? notesSearch : search))
+/** The search bar was filled by a hit opened from the side panel: it shows without taking the focus (the panel keeps it). */
+const searchKeepsFocus = ref(false)
 function openSearch() {
+  searchKeepsFocus.value = false
   searchVisible.value = true
 }
 function closeSearch() {
@@ -524,6 +527,7 @@ onMounted(async () => {
   const pendingSearch = fileState?.fastDocViewPendingSearch
   if (pendingSearch?.query) {
     void patchTabState({ fastDocViewPendingSearch: undefined })
+    searchKeepsFocus.value = !!pendingSearch.keepFocus
     openedSearch.value = { ...pendingSearch, query: pendingSearch.query.trim() }
     if (pendingSearch.inNotes) {
       // a footnote / endnote hit: the notes pane opens and its own search holds the query
@@ -1348,6 +1352,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <!-- the book view's floating search bar (same component, same behaviour) -->
         <ReadingSearchBar
           :visible="searchVisible"
+          :keep-focus="searchKeepsFocus"
           toolbar-position="top"
           :match-count="activeSearch.query.value.trim() && !activeSearch.isSearching.value && activeSearch.matchCount.value === 0 ? 0 : activeSearch.matchCount.value || -1"
           :current-match="activeSearch.currentMatch.value"

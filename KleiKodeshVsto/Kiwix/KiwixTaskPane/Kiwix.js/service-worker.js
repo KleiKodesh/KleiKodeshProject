@@ -655,7 +655,8 @@ function fetchUrlFromZIM (urlObjectOrString, range, event/*, expectedHeaders*/) 
         getRequestingFrameType.then(function (requestingFrameType) {
             self.clients.matchAll().then(function (clientList) {
                 clientList.forEach(function (client) {
-                    if (client.frameType !== 'top-level') return;
+                    // Also the app page when it is framed (Kitvei Hakodesh Websites page): frameType is 'nested' then. Article frames are not the app.
+                    if (client.frameType !== 'top-level' && !(client.frameType === 'nested' && /\/index\.html(\?.*)?$/.test(client.url))) return;
                     // Let's instantiate a new messageChannel, to allow app.js to give us the content
                     var messageChannel = new MessageChannel();
                     messageChannel.port1.onmessage = messageListener;

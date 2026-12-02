@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 /**
  * ONE search result row - the library search's and the folder search's alike: a header line
  * (title › path, optional action buttons at the far end) over a body (a clamped snippet by default).
  * The lists differ only in where their data comes from and in the buttons they add; the look lives here.
  * Clicking the header opens the result.
  */
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
+  /** A gray line under the title whatever `path` is (the book's category path); '' = none. */
+  subtitle?: string
   title: string
   /** The path after the title (the TOC path, the file's folder); '' = none. */
   path?: string
@@ -17,14 +20,16 @@ withDefaults(defineProps<{
   pathAsSubtitle?: boolean
   /** The keyboard highlight (useInputListNavigation). */
   focused?: boolean
-}>(), { path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, focused: false })
+}>(), { subtitle: '', path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, focused: false })
 
 const emit = defineEmits<{ open: [event: MouseEvent] }>()
+/** The gray line under the title: the path itself when drawn as a subtitle, else the given subtitle. */
+const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.subtitle))
 </script>
 
 <template>
-  <div class="result-item" data-nav-item :class="{ 'is-focused': focused, 'result-card': path && pathAsSubtitle }">
-    <div class="result-header" :class="{ 'has-subtitle': path && pathAsSubtitle }" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
+  <div class="result-item" data-nav-item :class="{ 'is-focused': focused, 'result-card': subtitleText }">
+    <div class="result-header" :class="{ 'has-subtitle': subtitleText }" :title="tooltip" @click="emit('open', $event)" @auxclick.middle="emit('open', $event)">
       <span class="book-title">{{ title }}</span>
       <template v-if="path && !pathAsSubtitle">
         <span class="sep">›</span>
@@ -32,7 +37,7 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
       </template>
       <slot name="actions" />
     </div>
-    <div v-if="path && pathAsSubtitle" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathIsFilePath }">{{ path }}</span></div>
+    <div v-if="subtitleText" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathIsFilePath && pathAsSubtitle }">{{ subtitleText }}</span></div>
     <slot />
   </div>
 </template>
@@ -83,7 +88,8 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   margin-bottom: 0;
   line-height: 1.2;
 }
-.result-header:hover {
+/* Not while the pointer is on one of the header's own buttons (preview, info): they are separate targets. */
+.result-header:hover:not(:has(button:hover)) {
   color: color-mix(in srgb, var(--accent-color) 60%, white);
   cursor: pointer;
 }
@@ -114,8 +120,12 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
 }
 .result-subtitle {
   color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
-  font-size: 0.6em;
+  font-size: 0.7em;
   line-height: 1.2;
+  /* A hairline between the title and the subtitle (library: the category path, folder search: the folder). */
+  border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+  margin-top: 3px;
+  padding-top: 3px;
   margin-bottom: 6px;
   white-space: nowrap;
   overflow: hidden;

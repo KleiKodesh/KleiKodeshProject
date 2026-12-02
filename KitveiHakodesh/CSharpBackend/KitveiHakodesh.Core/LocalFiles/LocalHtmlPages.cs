@@ -156,6 +156,35 @@ public static class LocalHtmlPages
         return s;
     }
 
+    /// <summary>
+    /// Can a folder be shown by a plain folder mapping (the browser decides the charset itself)? Yes when the opened
+    /// file's head is UTF-8 (BOM, or valid UTF-8 - a sequence cut at the end of the head is fine) or declares its
+    /// charset. An old page in a legacy code page (windows-1255) with no declaration needs the host's charset
+    /// detection, so that folder stays on the service-worker route.
+    /// </summary>
+    public static bool CanServeNatively(byte[] head, bool truncated)
+    {
+        if (head.Length >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) return true;
+        if (head.Length >= 2 && ((head[0] == 0xFF && head[1] == 0xFE) || (head[0] == 0xFE && head[1] == 0xFF))) return true;
+        bool ascii = true;
+        foreach (byte b in head) if (b >= 0x80) { ascii = false; break; }
+        if (ascii) return true; // nothing the charset could change
+        string latin = Encoding.ASCII.GetString(head); // non-ASCII bytes become ?, "charset=" is ASCII
+        if (System.Text.RegularExpressions.Regex.IsMatch(latin, @"charset\s*=", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return true;
+        // Valid UTF-8, allowing an incomplete sequence at the very end (the head is cut).
+        int i = 0, n = head.Length;
+        while (i < n)
+        {
+            byte b = head[i];
+            int len = b < 0x80 ? 1 : b >= 0xC2 && b <= 0xDF ? 2 : b >= 0xE0 && b <= 0xEF ? 3 : b >= 0xF0 && b <= 0xF4 ? 4 : 0;
+            if (len == 0) return false;
+            if (i + len > n) return truncated; // a sequence cut by the end of a head, not by the end of the file
+            for (int k = 1; k < len; k++) if ((head[i + k] & 0xC0) != 0x80) return false;
+            i += len;
+        }
+        return true;
+    }
+
     public static bool IsHtml(string path)
     {
         string ext = Path.GetExtension(path);

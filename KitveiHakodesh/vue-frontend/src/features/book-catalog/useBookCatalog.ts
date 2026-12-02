@@ -76,9 +76,11 @@ export function useBookCatalog() {
 
   /** Loads the top level; the page calls it on mount and from the retry button. */
   async function load() {
-    loading.value = true
     error.value = null
+    // The top level is one thin read, normally too quick to see: the spinner only appears if it drags on.
+    const spinnerTimer = setTimeout(() => (loading.value = true), 250)
     await loadFolder(rootNode)
+    clearTimeout(spinnerTimer)
     loading.value = false
   }
 

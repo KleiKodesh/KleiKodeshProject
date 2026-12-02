@@ -18,6 +18,7 @@ import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
 import FullTextSearchBar from './FullTextSearchBar.vue'
 import FullTextSearchResultsList from './FullTextSearchResultsList.vue'
 import SearchStageRow from './SearchStageRow.vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSearchResultsKeyboard } from './useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from './useOptionsPanelBinding'
 import SearchBanner from './SearchBanner.vue'
@@ -120,6 +121,7 @@ const {
   filteredResults,
   filteredVersion,
   filteredCount,
+  filteredBookCount,
   filteredGeneration,
   resultCounts,
   categoryTotals,
@@ -158,7 +160,9 @@ const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null
 // afterwards), so it has to be known here, at setup, before the list exists. That is
 // what the localStorage mirror is for: it is read synchronously, where the IndexedDB
 // copy would only arrive after mount. There is deliberately no IndexedDB fallback.
-const _scrollMirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
+// A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
+const startFresh = tabStore.consumeFreshSearch(tabId)
+const _scrollMirror = startFresh ? null : lsGet<{ i: number; o: number }>(scrollMirrorKey)
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
 const isOptionsOpen = ref(false)
@@ -362,6 +366,8 @@ function onNavigateToBook(bookId: number) {
 // purpose, and recapturing the live position here would write the OUTGOING search's index
 // straight back into both the mirror and IDB.
 async function saveFilterState(keepScrollCleared = false) {
+  // A blank page that never searched must not overwrite the last search Back would return to.
+  if (startFresh && !held.value) return
   const captured = keepScrollCleared ? null : resultsListRef.value?.captureScrollPos()
   if (captured) {
     lastScrollIndex = captured.scrollIndex
@@ -415,6 +421,10 @@ async function restoreFromTab(heldBefore?: HeldSearch) {
 }
 
 onMounted(async () => {
+  if (startFresh) {
+    searchBarRef.value?.focus({ silent: true })
+    return
+  }
   const saved = await tabStore.getTabViewState(tabId)
 
   // A tab saved with the old book-id list restores as "all" (no migration of persisted data).
@@ -524,15 +534,18 @@ onBeforeUnmount(() => {
       />
     </template>
     <template #results>
-      <SearchStageRow>
-        <template v-if="isSearching">
+      <!-- Results count at the search bar's side, books count at the filter toggle's side. -->
+      <SearchStageRow split>
+        <span v-if="isSearching">
           {{ stageLabel }}
           <span v-if="filteredCount" class="search-stage-count">{{ filteredCount.toLocaleString() }}</span>
-        </template>
+        </span>
         <span v-else-if="resultCount" dir="auto">
           <span class="search-stage-count">{{ filteredCount.toLocaleString() }}<template v-if="filteredCount < resultCount"> / {{ resultCount.toLocaleString() }}</template></span>
           {{ $t('fullTextSearch.results') }}
         </span>
+        <span v-else />
+        <span v-if="filteredBookCount">{{ $t('fullTextSearch.booksCount', { n: filteredBookCount.toLocaleString() }) }}</span>
       </SearchStageRow>
       <!-- Rows the search could not decode were skipped (issue #13): say so, the results may be incomplete. -->
       <SearchBanner
@@ -541,6 +554,9 @@ onBeforeUnmount(() => {
         :message="$t('fullTextSearch.error.unreadableRows', { count: unreadableRowCount.toLocaleString() })"
         @dismiss="unreadableRowCount = 0"
       />
+      <div v-if="isSearching && !filteredCount" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
+        <LoadingAnimation />
+      </div>
       <FullTextSearchResultsList
         ref="resultsListRef"
         :results="filteredResults"

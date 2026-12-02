@@ -20,6 +20,8 @@ async function refreshStatus(): Promise<void> {
     indexes.value = (await folderIndexStatus()).indexes
   } catch (e) {
     logError('folder indexes: status', e)
+    // not known yet (e.g. the service was still starting): the next search asks again instead of searching without the indexes
+    statusLoaded = null
   }
 }
 

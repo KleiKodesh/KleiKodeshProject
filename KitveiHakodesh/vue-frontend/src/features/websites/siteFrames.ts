@@ -90,7 +90,8 @@ export function releaseSiteFrame(tabId: string, owner: symbol): void {
   frame.owner = null
   frame.shown = false
   frame.hiddenAt = Date.now()
-  if (frame.live) void decideOnLeave(frame)
+  // Automatic unloading is off (user 2026-12-02): a kept site stays until its tab closes. The leave prompt
+  // (decideOnLeave) and the low-memory unloader (unloadOneForLowMemory) are kept below, unused, to restore from git.
 }
 
 export function navigateSiteFrame(frame: SiteFrame, url: string): void {
@@ -160,6 +161,4 @@ export async function unloadOneForLowMemory(): Promise<string | null> {
   return victim.tabId
 }
 
-onWebviewEvent((msg) => {
-  if (msg.event === 'lowMemory') void unloadOneForLowMemory()
-})
+// Off (see releaseSiteFrame): onWebviewEvent((msg) => { if (msg.event === 'lowMemory') void unloadOneForLowMemory() })

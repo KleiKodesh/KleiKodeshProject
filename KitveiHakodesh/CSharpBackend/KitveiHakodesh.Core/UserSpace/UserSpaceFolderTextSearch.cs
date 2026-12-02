@@ -42,6 +42,9 @@ public sealed class UserSpaceFolderTextSearchPreview
     public int WordDistance { get; set; }
     /// <summary>Indexed search only: the engine's BM25 score of the hit over every folder searched together (bigger = better match); null otherwise.</summary>
     public float? Relevance { get; set; }
+    /// <summary>Indexed search: the engine line id, and whether the hit goes out without its text (asked for when shown).</summary>
+    [IgnoreMember] public long LineId { get; set; }
+    [IgnoreMember] public bool IsPending { get; set; }
 }
 
 /// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up
@@ -203,6 +206,9 @@ public sealed class UserSpaceFolderTextSearch : IDisposable
                         bool failed = false;
                         try { found = SearchFile(path, query, options, language, token); }
                         catch (OperationCanceledException) { return; }
+                        // A file (or a Torat Emet combined view whose source books are not beside it) that is not there to read is
+                        // skipped, not a failure: one short line to the page console, no stack, not counted among the failed files.
+                        catch (FileNotFoundException missing) { HandledErrorLog.Report($"Folder search: skipped {path} (not there to read)", new Exception(missing.Message)); }
                         // A file that cannot be read never stops the search; the page counts it and prints the full error.
                         catch (Exception exception) { failed = true; HandledErrorLog.Report($"Folder search: could not read {path}", exception); }
                         lock (run)

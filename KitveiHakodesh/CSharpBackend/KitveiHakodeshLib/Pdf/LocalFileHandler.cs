@@ -53,6 +53,9 @@ namespace KitveiHakodeshLib.LocalFile
         private readonly HashSet<CoreWebView2> _servedCores = new HashSet<CoreWebView2>();
 
         private struct FolderMapping { public int Slot; public int RefCount; }
+        // Folders shown by a plain folder mapping of their slot's host (no service worker): slot -> folder. The rest are
+        // served by the host handler through the pages' service worker (RegisterServedFolder decides per folder).
+        private readonly Dictionary<int, string> _nativeFolderBySlot = new Dictionary<int, string>();
 
         public LocalFileHandler(WebBridge bridge, WebView2 webView)
         {
@@ -618,7 +621,7 @@ namespace KitveiHakodeshLib.LocalFile
                     {
                         _servedHosts.Remove(key);
                         _servedFolderBySlot.Remove(s.Slot);
-                        EndHtmlLease(s.Slot);
+                        ReleaseHtmlSlot(s.Slot);
                     }
                     else _servedHosts[key] = s;
                 }
@@ -653,6 +656,7 @@ namespace KitveiHakodeshLib.LocalFile
             _extraCores.Add(core);
             _files.Attach(core);
             AttachServedFolders(core);
+            foreach (var native in _nativeFolderBySlot) MapNativeSlot(core, native.Key, native.Value);
         }
 
         /// <summary>The extra app window closed.</summary>
@@ -673,7 +677,7 @@ namespace KitveiHakodeshLib.LocalFile
             // Shutdown: the handler keeps this instance rooted on the long-lived CoreWebView2.
             foreach (var core in new List<CoreWebView2>(_servedCores)) DetachServedFolders(core);
             _openedFiles.Clear();
-            foreach (var m in _servedHosts.Values) EndHtmlLease(m.Slot);
+            foreach (var m in _servedHosts.Values) ReleaseHtmlSlot(m.Slot);
             _servedHosts.Clear();
             _servedFolderBySlot.Clear();
         }
@@ -735,6 +739,13 @@ namespace KitveiHakodeshLib.LocalFile
                 if (slot < 0) throw new HtmlPageOriginsFullException();
                 m = new FolderMapping { Slot = slot, RefCount = 0 };
                 _servedFolderBySlot[slot] = key;
+                if (CanMapNatively(Path.GetDirectoryName(filePath)))
+                {
+                    string folder = Path.GetDirectoryName(Path.GetFullPath(filePath));
+                    _nativeFolderBySlot[slot] = folder;
+                    foreach (var core in AllCores()) MapNativeSlot(core, slot, folder);
+                    PdfOpenLog.Log("html", "folder " + key + " served by a plain folder mapping");
+                }
                 PdfOpenLog.Log("html", "folder " + key + " -> " + LocalHtmlPages.PagesOrigin(slot));
                 // Keep one cleared origin ready for the next new folder.
                 if (HtmlHosts.Value.FreeCount() == 0) _ = PrepareFreeHtmlHostAsync();
@@ -744,6 +755,64 @@ namespace KitveiHakodeshLib.LocalFile
 
             // Escaped: a name with '#', '?' or '%' would otherwise cut the address (the handler decodes it back).
             return LocalHtmlPages.PagesOrigin(m.Slot) + "/" + Uri.EscapeDataString(Path.GetFileName(filePath));
+        }
+
+        /// <summary>The page's address of a hosted origin is served by a plain folder mapping (no service worker, no anchor).</summary>
+        public bool IsNativeOrigin(string origin)
+        {
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out Uri uri)) return false;
+            int slot = LocalHtmlPages.SlotOf(uri.Host, LocalHtmlPages.PagesHostPrefix, AppViewer.HtmlPageHostCount);
+            return slot >= 0 && _nativeFolderBySlot.ContainsKey(slot);
+        }
+
+        public void HandleHtmlPageMode(JsonElement root, string id)
+        {
+            _bridge.Reply(id, new { native = IsNativeOrigin(root.GetProperty("origin").GetString()) });
+        }
+
+        // Plain mapping: only a folder whose HTML files (its top level, the first 300) the browser can all decode by itself
+        // (see LocalHtmlPages.CanServeNatively). Every file is checked now because a later tab on the folder shares the
+        // origin and cannot switch route.
+        private static bool CanMapNatively(string folder)
+        {
+            try
+            {
+                int checkedFiles = 0;
+                foreach (string path in Directory.EnumerateFiles(folder))
+                {
+                    if (!LocalHtmlPages.IsHtml(path)) continue;
+                    if (++checkedFiles > 300) break;
+                    using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        const int HeadSize = 64 * 1024;
+                        byte[] head = new byte[(int)Math.Min(file.Length, HeadSize)];
+                        int read = 0, n;
+                        while (read < head.Length && (n = file.Read(head, read, head.Length - read)) > 0) read += n;
+                        if (read < head.Length) Array.Resize(ref head, read);
+                        if (!LocalHtmlPages.CanServeNatively(head, file.Length > HeadSize)) return false;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                PdfOpenLog.LogException("html", "native check " + folder, ex);
+                return false;
+            }
+        }
+
+        private static void MapNativeSlot(CoreWebView2 core, int slot, string folder)
+        {
+            try { core.SetVirtualHostNameToFolderMapping(LocalHtmlPages.PagesHost(slot), folder, CoreWebView2HostResourceAccessKind.DenyCors); }
+            catch (Exception ex) { PdfOpenLog.LogException("html", "map slot " + slot, ex); }
+        }
+
+        /// <summary>A folder's origin is given back: its mapping goes back to the app's khs-pages folder (the clearing check page), then the lease ends.</summary>
+        private void ReleaseHtmlSlot(int slot)
+        {
+            if (_nativeFolderBySlot.Remove(slot))
+                foreach (var core in AllCores()) MapNativeSlot(core, slot, AppViewer.PagesAppFolder);
+            EndHtmlLease(slot);
         }
 
         private static void EndHtmlLease(int slot)
@@ -760,7 +829,7 @@ namespace KitveiHakodeshLib.LocalFile
         {
             if (_servedHosts.Count == 0) return;
             PdfOpenLog.Log("html", "page reload: " + _servedHosts.Count + " HTML folder registrations dropped");
-            foreach (var m in _servedHosts.Values) EndHtmlLease(m.Slot);
+            foreach (var m in _servedHosts.Values) ReleaseHtmlSlot(m.Slot);
             _servedHosts.Clear();
             _servedFolderBySlot.Clear();
         }
@@ -1289,7 +1358,17 @@ namespace KitveiHakodeshLib.LocalFile
         public override long Length => _length;
         public override long Position { get => _length - _remaining; set => throw new NotSupportedException(); }
         public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        // WebView2's IStream wrapper asks for the position with Seek(0, Current) (and the size with Seek(0, End));
+        // answer those instead of throwing (a first-chance exception for the debugger on every response).
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            long position = _length - _remaining;
+            // Only "stay where you are" and "tell me the size" are answerable on a forward-only stream.
+            if (origin == SeekOrigin.Begin && offset == position) return position;
+            if (origin == SeekOrigin.Current && offset == 0) return position;
+            if (origin == SeekOrigin.End && offset == 0) return _length;
+            throw new NotSupportedException();
+        }
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         protected override void Dispose(bool disposing) { if (disposing) CloseFile(); base.Dispose(disposing); }

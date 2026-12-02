@@ -20,6 +20,8 @@ const { t } = useI18n()
 
 const props = defineProps<{
   visible: boolean
+  /** True: showing (or a mode change) leaves the focus where it is, e.g. in the side panel that opened the page. */
+  keepFocus?: boolean
   toolbarPosition: 'top' | 'bottom' | 'right' | 'left'
   matchCount: number
   currentMatch: number
@@ -100,12 +102,12 @@ watch(() => props.query, (q) => {
 watch(() => props.mode, (m) => { if (searchMode.value !== m) searchMode.value = m })
 watch(inputValue, (v) => emit('queryChange', v))
 // A mode switch retargets WHERE we search, not WHAT — keep the caret, don't select.
-watch(searchMode, (m) => { emit('modeChange', m); nextTick(() => focusInput({ selectAll: false })) })
+watch(searchMode, (m) => { emit('modeChange', m); if (!props.keepFocus) nextTick(() => focusInput({ selectAll: false })) })
 // Reopen: select the retained query so the next keystroke replaces it. The nextTick
 // matters: an open can change query and visible in the same tick, and select() needs the
 // new value already written to inputValue by the props.query watch above — deferring past
 // the flush guarantees that whatever order the watchers run in.
-watch(() => props.visible, (v) => { if (v) nextTick(focusInput) })
+watch(() => props.visible, (v) => { if (v && !props.keepFocus) nextTick(focusInput) })
 // Fall back to content search when the panel being searched closes. Keyed by slot
 // so closing one panel never disturbs a search running in the other.
 watch(() => props.openCommentarySlots, (slots) => {

@@ -18,7 +18,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { Tab } from '@/stores/tabStore'
 import { APP_PAGES } from './appPages'
-import { IN_NAV_SIDE_PANEL_KEY, useNavSidePanel } from './useNavSidePanel'
+import { IN_NAV_SIDE_PANEL_KEY, nextPanelTabSerial, useNavSidePanel } from './useNavSidePanel'
 import { provideCompactPage } from '@/composables/usePageDensity'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 
@@ -30,9 +30,8 @@ const pane = useAppShellPane()
 // ── The stand-in tab ──────────────────────────────────────────────────────────
 // A fresh one for every page the panel switches to, so one page's saved state (a search
 // query, a catalog folder) never leaks into the next.
-let tabSerial = 0
 function newPanelTab(): Tab {
-  return { id: `nav-side-panel:${++tabSerial}`, title: '', route: panel.route.value }
+  return { id: `nav-side-panel:${nextPanelTabSerial()}`, title: '', route: panel.route.value }
 }
 const panelTab = reactive<Tab>(newPanelTab())
 watch(panel.route, () => {
@@ -159,6 +158,8 @@ function onSashDoubleClick() {
   /* Level with the rail's first button beside it (32px, 2px from the top, AppNavSidebar):
      the 28px search pill sits centred on it. */
   --page-bar-padding: 4px 6px 6px;
+  /* The filter button's margin that centres it on the pill under this padding (default bar: 6px). */
+  --page-filter-btn-margin-top: -2px;
 }
 .nav-side-panel.dragging {
   user-select: none;

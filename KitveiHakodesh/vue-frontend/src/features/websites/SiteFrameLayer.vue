@@ -154,6 +154,7 @@ onWebviewEvent((msg) => {
 .site-frame {
   position: fixed;
   box-sizing: border-box;
+  border: 0; /* no default iframe frame */
   background: #fff;
   /* Above the page it covers, below menus, dialogs and the toast. */
   z-index: 1;

@@ -6,7 +6,7 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// <see cref="WriteGate"/> (the engine allows one writer per index); <see cref="State"/> is its own lock.</summary>
 internal sealed class UserSpaceFolderIndexEntry
 {
-    public UserSpaceFolderIndexEntry(string folder, string directory, SeforimUserIndex engine, UserSpaceFolderIndexMeta meta)
+    public UserSpaceFolderIndexEntry(string folder, string directory, UserSpaceIndex engine, UserSpaceFolderIndexMeta meta)
     {
         Folder = folder;
         Directory = directory;
@@ -18,7 +18,7 @@ internal sealed class UserSpaceFolderIndexEntry
     /// <summary>Real casing, Windows form.</summary>
     public string Folder { get; }
     public string Directory { get; }
-    public SeforimUserIndex Engine { get; }
+    public UserSpaceIndex Engine { get; }
     public UserSpaceFolderIndexMeta Meta { get; }
     public UserSpaceFolderIndexState State { get; }
     public SemaphoreSlim WriteGate { get; } = new(1, 1);

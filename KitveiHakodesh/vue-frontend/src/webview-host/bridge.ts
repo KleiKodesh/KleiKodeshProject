@@ -510,6 +510,16 @@ export function disposeLocalFileHost(filePath: string): void {
 }
 
 /**
+ * True when the host serves this page origin (http://kitvei-pages-<n>) by a plain folder mapping: no service worker
+ * to wait for, so no anchor (htmlPageAnchors.ts). False for the service-worker route, or without a host.
+ */
+export async function htmlPageIsNative(origin: string): Promise<boolean> {
+  if (!hasHostBridge) return false
+  const reply = (await action('htmlPageMode', { origin })) as { native?: boolean } | null
+  return !!reply?.native
+}
+
+/**
  * Toggle the host user control visibility — pops the viewer out into a floating window
  * or returns it to the VSTO task pane / host form.
  */
@@ -851,6 +861,19 @@ export type FolderIndexSearchFrame = {
   notIndexedFolders: string[]
   notices: string[]
   unreadableHits: number
+  /** First frame: the search's id, for its hits' snippets (`folderIndexSnippets`). */
+  searchId?: number
+}
+
+/**
+ * The snippets of an indexed search's hits the page shows (sent pending: path and relevance only), by their place in the search's
+ * order and their line ids. A stale `searchId` (a restored tab) makes the service search `options` over `folders` again; the answer
+ * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text).
+ */
+export async function folderIndexSnippets(request: {
+  searchId: number; options: FolderIndexSearchOptions; folders: string[]; hitIndexes: number[]; lineIdHighs: number[]; lineIdLows: number[]
+}): Promise<{ searchId: number; chunk: FolderTextSearchChunk }> {
+  return serviceCall('userSpaceFolderIndexSnippets', request)
 }
 
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */

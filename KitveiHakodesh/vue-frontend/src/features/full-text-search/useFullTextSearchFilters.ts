@@ -59,6 +59,9 @@ export function useFullTextSearchFilters(
    *  count and the list react to (the array's identity only changes on a rebuild). */
   const filteredVersion = ref(0)
   const filteredCount = computed(() => { filteredVersion.value; return filteredResults.value.length })
+  /** The books the shown (filtered) results come from, kept with the fold - not only while the filter panel is open. */
+  const filteredBookIds = new Set<number>()
+  const filteredBookCount = computed(() => { filteredVersion.value; return filteredBookIds.size })
   /**
    * Bumped every time filteredResults is REBUILT rather than appended to — i.e.
    * whenever a given row index comes to address a different result.
@@ -278,9 +281,15 @@ export function useFullTextSearchFilters(
 
     if (mode === 'append') {
       const list = filteredResults.value
-      for (let i = from; i < raw.length; i++) if (keep(raw[i]!)) list.push(raw[i]!)
+      for (let i = from; i < raw.length; i++) {
+        if (!keep(raw[i]!)) continue
+        list.push(raw[i]!)
+        filteredBookIds.add(sourceBookOf(raw[i]!.bookId))
+      }
     } else {
       filteredResults.value = isEffectivelyAll ? raw.slice() : raw.filter(keep)
+      filteredBookIds.clear()
+      for (const r of filteredResults.value) filteredBookIds.add(sourceBookOf(r.bookId))
       // A rebuild, not an append: every row index may now address a different result.
       filteredGeneration.value++
       needsRebuild = false
@@ -466,6 +475,7 @@ export function useFullTextSearchFilters(
     filteredResults,
     filteredVersion,
     filteredCount,
+    filteredBookCount,
     filteredGeneration,
     resultCounts,
     categoryTotals,

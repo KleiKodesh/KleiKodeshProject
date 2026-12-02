@@ -148,6 +148,15 @@ export interface Tab {
   // Computer folder the UserSpace page (route '/user-space') opens at, stamped by a home
   // folder card. One-shot: UserSpacePage consumes and clears it. Transient.
   userSpaceFolderPath?: string
+  // The folder the catalog page (route '/books') was left in, saved when the page unmounts so a tab
+  // switch, Back/Forward or a session reload returns to it. Persisted. A fresh navigation to the page
+  // (nav button, home tile) clears it (applyTabPatch), and a new tab never has it.
+  catalogBrowseCategoryId?: number
+  // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
+  // (useUserSpace.pathKeys).
+  userSpaceBrowsePath?: string[]
+  // The User Space search page was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
+  userSpaceSearchBlank?: boolean
   // Query for the local-file-search page (route '/file-search'), saved so the input
   // survives navigating away and back. Kept separate from searchQuery, which the FTS
   // page owns — sharing that field leaked an FTS query into the file-search input.
@@ -289,6 +298,9 @@ const WATCHED_FIELDS = [
   'booksSearchQuery',
   'hebrewBooksSearchQuery',
   'fileSearchQuery',
+  'catalogBrowseCategoryId',
+  'userSpaceBrowsePath',
+  'userSpaceSearchBlank',
   'tocPath',
 ] as const satisfies readonly (keyof Tab)[]
 
@@ -797,6 +809,7 @@ export const useTabStore = defineStore('tabs', () => {
       isFileRoute &&
       (tab.localFilePath !== patch.localFilePath || tab.localFileHbBookId !== patch.localFileHbBookId)
     if (fileChanged) patch.localFileVirtualUrl = undefined
+    delete tab.userSpaceSearchBlank   // Back/Forward shows that frame's own search
     Object.assign(tab, patch)
     if (fileChanged) {
       void useLocalFileStore().restoreTab(tab.id, true)
@@ -1167,6 +1180,10 @@ export const useTabStore = defineStore('tabs', () => {
     if (!location) return undefined
     const patch = tabPatchForLocation(location)
     applyLocationPosition(patch, location)
+    // The caller applies this patch at once: a recent search page comes back with its last
+    // search, like Back (applyTabPatch must not treat the route change as a fresh visit).
+    restoringLocation = true
+    queueMicrotask(() => { restoringLocation = false })
     return patch
   }
 
@@ -1320,6 +1337,13 @@ export const useTabStore = defineStore('tabs', () => {
     captureCurrentPosition(tabId)
   }
 
+  /** Tabs that just entered a search page by a fresh navigation: the page starts blank (consumed once, at its setup). */
+  const freshSearchTabs = new Set<string>()
+  let restoringLocation = false
+  function consumeFreshSearch(tabId: string): boolean {
+    return freshSearchTabs.delete(tabId)
+  }
+
   function applyTabPatch(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
@@ -1335,6 +1359,25 @@ export const useTabStore = defineStore('tabs', () => {
     // Fields the patch DOES set survive: they are written by the Object.assign below.
     if (changesIdentity(tab, patch)) {
       for (const field of POSITION_FIELDS) delete tab[field]
+    }
+
+    // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
+    // blank; Back/Forward and tab switches never come through here, so they restore the last search.
+    if (!restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
+        && (patch.route === '/search' || patch.route === '/user-space-search')) {
+      freshSearchTabs.add(tab.id)
+      // The old query would keep the page out of its blank (options card) state.
+      delete tab.searchQuery
+      if (patch.route === '/user-space-search') tab.userSpaceSearchBlank = true
+    } else if (restoringLocation && patch.route === '/user-space-search') {
+      delete tab.userSpaceSearchBlank
+    }
+
+    // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;
+    // Back/Forward and tab switches never come through here, so they keep the saved folder.
+    if (patch.route !== undefined && patch.route !== tab.route) {
+      if (patch.route === '/books') delete tab.catalogBrowseCategoryId
+      if (patch.route === '/user-space') delete tab.userSpaceBrowsePath
     }
 
     Object.assign(tab, patch)
@@ -1522,6 +1565,7 @@ export const useTabStore = defineStore('tabs', () => {
     updateTabWithoutHistory,
     openNewHomeTab,
     navigateToDestination,
+    consumeFreshSearch,
     getLastReadPos,
     setLastReadPos,
     getTabViewState,

@@ -61,7 +61,7 @@ namespace KitveiHakodeshLib
                 _webSites.UseIosUserAgent = true;
                 _ = _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(SiteFrameIosScript);
             }
-            WatchLowMemory();
+            // WatchLowMemory(); // off: sites are no longer unloaded on low memory (restore from git history)
             WatchMinimized();
         }
 

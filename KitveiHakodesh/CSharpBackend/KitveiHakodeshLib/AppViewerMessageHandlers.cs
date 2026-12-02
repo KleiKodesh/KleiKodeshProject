@@ -143,6 +143,7 @@ namespace KitveiHakodeshLib
                         case "cancelPrintPdfFile": _localFile.HandleCancelPrintPdfFile(id); break;
                         case "readTxtFileContent":await _localFile.HandleReadTxtFileContent(root, id); break;
                         case "disposeLocalFileHost": _localFile.HandleDisposeLocalFileHost(root, id); break;
+                        case "htmlPageMode": _localFile.HandleHtmlPageMode(root, id); break;
                         case "appReady": HandleAppReady(id); break;
                         // The restored view has fetched and painted: the snapshot splash can go.
                         case "contentReady": _HideSplash(); OnContentReady(); break;

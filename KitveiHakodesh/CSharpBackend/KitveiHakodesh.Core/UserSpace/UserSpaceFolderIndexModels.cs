@@ -96,4 +96,32 @@ public sealed class UserSpaceFolderIndexSearchFrame
     public List<string> Notices { get; set; } = new();
     /// <summary>Hits dropped because their file could not be read for the snippet (each reported to the console in full).</summary>
     public int UnreadableHits { get; set; }
+    /// <summary>The search's id (first frame): the snippets of its other hits are asked for with it (<see cref="UserSpaceFolderIndexSnippetsRequest"/>).</summary>
+    public long SearchId { get; set; }
+}
+
+/// <summary>Snippets for hits of an indexed folder search the page shows (its rows on screen): by the search's id while it is the
+/// live one, else (a restored tab) the same options and folders searched again for the snippets only.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexSnippetsRequest
+{
+    public long SearchId { get; set; }
+    public UserSpaceFolderIndexSearchOptions Options { get; set; } = new();
+    public List<string> Folders { get; set; } = new();
+    /// <summary>Per hit: its place in the search's hit order (the frames' order).</summary>
+    public long[] HitIndexes { get; set; } = [];
+    /// <summary>Per hit: its engine line id, as the chunk's two halves (<see cref="UserSpaceFolderTextSearchChunk.LineIdHighs"/>).</summary>
+    public int[] LineIdHighs { get; set; } = [];
+    public int[] LineIdLows { get; set; } = [];
+    public long LineId(int i) => ((long)LineIdHighs[i] << 32) | (uint)LineIdLows[i];
+}
+
+/// <summary>The snippets asked for, packed as a search frame packs its hits (same order as asked; a hit whose text cannot be read now
+/// keeps <see cref="UserSpaceFolderTextSearchChunk.FlagPending"/> off and an empty text).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexSnippetsResult
+{
+    /// <summary>The live search the snippets came from (a new one when the asked id was gone): ask with it next time.</summary>
+    public long SearchId { get; set; }
+    public UserSpaceFolderTextSearchChunk Chunk { get; set; } = new();
 }

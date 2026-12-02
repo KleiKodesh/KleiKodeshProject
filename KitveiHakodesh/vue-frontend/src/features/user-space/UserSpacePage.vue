@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import FilterPills from '@/components/FilterPills.vue'
 import { IconFolderAdd20Regular, IconLibrary20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
@@ -32,7 +32,7 @@ const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
 const userSpaceStore = useUserSpaceStore()
 const { loaded: rootsLoaded, roots } = storeToRefs(userSpaceStore)
-const { ROOT, openFolderPath, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
+const { ROOT, openFolderPath, pathKeys, restorePathKeys, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
   useUserSpace()
 
 const { userSpaceView: view } = storeToRefs(useSettingsStore())
@@ -105,6 +105,25 @@ watch(
   },
   { immediate: true },
 )
+
+// The folder the page was left in (tab switch, Back/Forward, session reload) comes back; a fresh
+// navigation or a new tab has none saved (tabStore.applyTabPatch). A home folder card's stamp wins.
+const tabId = paneNavigation.activeTabId
+const savedPath = paneNavigation.activeTab.userSpaceBrowsePath
+const restoringFolder = !!savedPath?.length && paneNavigation.activeTab.userSpaceFolderPath === undefined
+if (restoringFolder) {
+  openingFolder.value = true
+  void restorePathKeys(savedPath!).then((whole) => {
+    openingFolder.value = false
+    editingSearch.value = false
+    if (!whole && path.value.length === 1) openSearch()
+    else focusSearchInput()
+  })
+}
+onBeforeUnmount(() => {
+  const keys = pathKeys()
+  tabStore.updateTab(tabId, { userSpaceBrowsePath: keys.length ? keys : undefined })
+})
 
 onMounted(() => {
   void userSpaceStore.claimDefaultFolders().then((rejected) => {

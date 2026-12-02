@@ -36,6 +36,7 @@
   "tabTitle": "חיפוש",
   "tabTitleQuery": "חיפוש: {q}",
   "results": "תוצאות",
+  "booksCount": "{n} ספרים",
   "overlay": {
     "finishing": "מסיים בניית האינדקס…",
     "pleaseWait": "אנא המתן בעת בניית האינדקס",

@@ -156,6 +156,9 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>Every page origin mapped on <paramref name="core"/> (the main view and each app window's view).</summary>
+        /// <summary>The app's own pages folder every page origin is mapped to until a folder takes the origin.</summary>
+        internal static string PagesAppFolder => Path.Combine(AppDir, "khs-pages");
+
         private void MapPagesOrigins(CoreWebView2 core)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();

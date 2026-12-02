@@ -46,12 +46,54 @@ public sealed class UserSpaceFolderTextSearchChunk
     /// <summary>Per hit: the engine's BM25 relevance over the union of the folders' indexes (bigger = better match; NaN = none);
     /// the page's "best match" order. Empty in the no-index folder search's chunks.</summary>
     public float[] Relevances { get; set; } = [];
+    /// <summary>Per hit: the engine line id as two 32-bit halves (ids pass 2^53, a JS number's exact range): (high &lt;&lt; 32) | (uint)low.
+    /// Indexed search; a pending hit's snippet is asked for with it.</summary>
+    public int[] LineIdHighs { get; set; } = [];
+    /// <summary>Every hit of the chunk is pending (<see cref="PackPending"/>): only <see cref="Paths"/>, <see cref="PathOfHit"/>,
+    /// <see cref="Relevances"/> and the line ids are sent; the page fills the other columns itself (flags = pending, blocks = -1).</summary>
+    public bool AllPending { get; set; }
+    public int[] LineIdLows { get; set; } = [];
 
     public const byte FlagNote = 1;
     public const byte FlagEndnote = 2;
     /// <summary>A PDF hit: <see cref="Blocks"/> holds the page number (1-based) instead of a block.</summary>
     public const byte FlagPdfPage = 4;
+    /// <summary>An indexed-search hit sent without its text, place or note (path and relevance only): the page asks for them
+    /// when the row comes into view (<see cref="UserSpaceFolderIndexSnippetsRequest"/>).</summary>
+    public const byte FlagPending = 8;
     public const char LabelSeparator = (char)1;
+
+    /// <summary>Most pending hits in one chunk: they carry no text, so a large chunk costs a window nothing to decode.</summary>
+    public const int MaxPendingHits = 4096;
+
+    /// <summary>Pending hits (an indexed search's, sent without their text) packed lean, <see cref="MaxPendingHits"/> per chunk.</summary>
+    public static List<UserSpaceFolderTextSearchChunk> PackPending(IReadOnlyList<(string Path, float Relevance, long LineId)> hits)
+    {
+        var chunks = new List<UserSpaceFolderTextSearchChunk>((hits.Count + MaxPendingHits - 1) / MaxPendingHits);
+        for (int from = 0; from < hits.Count; from += MaxPendingHits)
+        {
+            int count = Math.Min(MaxPendingHits, hits.Count - from);
+            var chunk = new UserSpaceFolderTextSearchChunk
+            {
+                Count = count, AllPending = true,
+                PathOfHit = new int[count], Relevances = new float[count], LineIdHighs = new int[count], LineIdLows = new int[count],
+            };
+            var paths = new List<string>();
+            var pathIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < count; i++)
+            {
+                (string path, float relevance, long lineId) = hits[from + i];
+                if (!pathIndex.TryGetValue(path, out int at)) { at = paths.Count; pathIndex[path] = at; paths.Add(path); }
+                chunk.PathOfHit[i] = at;
+                chunk.Relevances[i] = relevance;
+                chunk.LineIdHighs[i] = (int)(lineId >> 32);
+                chunk.LineIdLows[i] = (int)lineId;
+            }
+            chunk.Paths = paths.ToArray();
+            chunks.Add(chunk);
+        }
+        return chunks;
+    }
 
     /// <summary>The hits packed into chunks of at most <see cref="MaxHits"/>, in order. <paramref name="withIndexColumns"/>: fill
     /// <see cref="NoteIndexes"/>, <see cref="Scores"/>, <see cref="WordDistances"/> and <see cref="Relevances"/> (the indexed search).</summary>
@@ -70,7 +112,7 @@ public sealed class UserSpaceFolderTextSearchChunk
             Count = count,
             PathOfHit = new int[count], Blocks = new int[count], Flags = new byte[count], TextEnds = new int[count], MarkEnds = new int[count],
         };
-        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; }
+        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; chunk.LineIdHighs = new int[count]; chunk.LineIdLows = new int[count]; }
         var paths = new List<string>();
         var pathIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var text = new StringBuilder();
@@ -81,8 +123,8 @@ public sealed class UserSpaceFolderTextSearchChunk
             if (!pathIndex.TryGetValue(path, out int at)) { at = paths.Count; pathIndex[path] = at; paths.Add(path); }
             chunk.PathOfHit[i] = at;
             chunk.Blocks[i] = hit.BlockIndex;
-            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0));
-            if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; }
+            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0) | (hit.IsPending ? FlagPending : 0));
+            if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; chunk.LineIdHighs[i] = (int)(hit.LineId >> 32); chunk.LineIdLows[i] = (int)hit.LineId; }
             text.Append(hit.NoteLabel).Append(LabelSeparator).Append(hit.Text);
             chunk.TextEnds[i] = text.Length;
             marks.AddRange(hit.Marks);

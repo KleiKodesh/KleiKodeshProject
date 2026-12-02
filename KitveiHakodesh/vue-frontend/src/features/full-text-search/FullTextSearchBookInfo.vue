@@ -177,9 +177,10 @@ const message = computed(() => {
   padding: 2px;
   border-radius: 4px;
   opacity: 0.55;
-  transition: color 120ms, opacity 120ms;
+  transition: color 120ms, opacity 120ms, background 120ms;
 }
 .book-info-btn:hover {
+  background: var(--hover-bg);
   color: var(--accent-color);
   opacity: 1;
 }

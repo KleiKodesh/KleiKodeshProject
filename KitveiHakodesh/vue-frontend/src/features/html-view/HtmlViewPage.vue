@@ -4,12 +4,10 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useLocalFileStore } from '@/stores/localFileStore'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { getTheme, isDarkTheme } from '@/theme/themes'
-import type { ThemePreset } from '@/theme/themeTypes'
+import { isDarkTheme } from '@/theme/themes'
 import { TAB_SWIPE_EVENT, createWheelSwipeHandler, type TabSwipeGestureEventDetail } from '@/composables/useTabSwipeNavigation'
 import { useSwipe } from '@vueuse/core'
 import { shallowRef } from 'vue'
@@ -18,9 +16,10 @@ import { useIframeScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { HTML_PAGE_SANDBOX, hostedPageOrigin } from './htmlPageAddress'
 import { acquirePageAnchor, releasePageAnchor } from './htmlPageAnchors'
+import { claimHtmlFrame, htmlFrameAnchorName, htmlFrames, onHtmlFrameLoad, releaseHtmlFrame, setHtmlFrameOrigin } from './htmlFrames'
+import { htmlPageIsNative } from '@/webview-host/bridge'
 
 const localFileStore = useLocalFileStore()
-const settingsStore = useSettingsStore()
 const tabStore = useTabStore()
 const paneNavigation = usePaneNavigation()
 // The window this page is in: a widget's page is in a window of its own, and its
@@ -29,9 +28,14 @@ const hostWindow = useHostWindow()
 
 const src = computed(() => paneNavigation.activeTab.localFileVirtualUrl ?? null)
 
-const htmlMaskEnabled = computed(() => settingsStore.htmlPageFilters)
+const tabId = paneNavigation.activeTabId
+const owner = Symbol('html-view-page')
 
-const iframeRef = ref<HTMLIFrameElement | null>(null)
+// The page's iframe does NOT live here: it lives in HtmlFrameLayer for as long as the tab, so switching tabs keeps
+// it alive (htmlFrames.ts). This page is the placeholder the layer positions it over, and claims the tab's frame
+// while shown. iframeRef follows the layer's element.
+const iframeRef = shallowRef<HTMLIFrameElement | null>(null)
+watch(() => htmlFrames.get(tabId)?.el ?? null, (el) => { iframeRef.value = el }, { immediate: true, flush: 'sync' })
 const loaded = ref(false)
 const error = ref<string | null>(null)
 const loading = ref(false)
@@ -39,41 +43,45 @@ const loading = ref(false)
 // What the frame shows. Desktop app: the page on its folder's own origin (http://kitvei-pages-<n>/<name>, see
 // htmlPageAddress.ts), cross-origin to the app and to every other folder, sandboxed (HTML_PAGE_SANDBOX): it cannot
 // reach this page's DOM, the app's storage, files or host bridge; its storage is the browser's own, per folder.
-// The frame is made only once the origin's anchor says its service worker serves it (htmlPageAnchors.ts).
+// A folder on the service-worker route waits for its origin's anchor (htmlPageAnchors.ts); a mapped one does not.
 // Dev server: the same-origin /khs-file proxy, as is.
-const pageOrigin = computed(() => hostedPageOrigin(src.value))
-const frameSrc = ref<string | null>(null)
-const frameSandbox = computed(() => (pageOrigin.value ? HTML_PAGE_SANDBOX : undefined))
-let heldOrigin: string | null = null
+const frameSrc = computed(() => htmlFrames.get(tabId)?.src ?? null)
 
-function releaseHeldOrigin() {
-  if (heldOrigin) releasePageAnchor(heldOrigin)
-  heldOrigin = null
-}
+let unmounted = false
+/** The page moved on while an await was pending: another address, the tab switched away or closed. */
+const stale = (url: string) => unmounted || src.value !== url || !tabStore.tabs.some((tab) => tab.id === tabId)
 
 async function showFrame(url: string | null) {
+  if (!url) return
   const origin = hostedPageOrigin(url)
-  if (!origin) { releaseHeldOrigin(); frameSrc.value = url; return }
-  frameSrc.value = null
-  const previous = heldOrigin
-  heldOrigin = origin
+  const sandbox = origin ? HTML_PAGE_SANDBOX : undefined
+  const existing = htmlFrames.get(tabId)
+  // Back on a tab whose page is alive: show it again, no new frame, no new anchor.
+  if (existing && existing.src === url) { claimHtmlFrame(tabId, owner, url, sandbox); return }
+  if (!origin) { claimHtmlFrame(tabId, owner, url, sandbox); setHtmlFrameOrigin(tabId, null); return }
+  // A folder the host serves by a plain mapping needs no worker, so no anchor (its page may register its own worker).
+  if (await htmlPageIsNative(origin).catch(() => false)) {
+    if (stale(url)) return
+    claimHtmlFrame(tabId, owner, url, sandbox)
+    setHtmlFrameOrigin(tabId, null)
+    return
+  }
   try {
     await acquirePageAnchor(origin)
   } catch (failure) {
     // A failed anchor is gone already (htmlPageAnchors.ts): nothing is held.
-    if (heldOrigin === origin) heldOrigin = null
-    if (src.value !== url) return
+    if (stale(url)) return
     loading.value = false
     error.value = t('htmlView.notLoaded') + ' (' + (failure instanceof Error ? failure.message : String(failure)) + ')'
     return
-  } finally {
-    if (previous) releasePageAnchor(previous)
   }
-  if (src.value === url) frameSrc.value = url
+  if (stale(url)) { releasePageAnchor(origin); return }
+  const frame = claimHtmlFrame(tabId, owner, url, sandbox)
+  // The frame already holds this origin (another page of the same folder): give the extra hold back.
+  if (frame.heldOrigin === origin) releasePageAnchor(origin)
+  else setHtmlFrameOrigin(tabId, origin)
 }
 watch(src, showFrame, { immediate: true })
-
-const tabId = paneNavigation.activeTabId
 let scrollSaveTimer: number | null = null
 
 // When isOtzariaAddin is set on the tab, activate the bridge after iframe load.
@@ -102,7 +110,7 @@ watch(src, (url) => {
   loading.value = !!url
 })
 
-function onIframeLoad() {
+function onIframeLoad(remount = false) {
   loaded.value = true
   loading.value = false
   error.value = null
@@ -114,8 +122,9 @@ function onIframeLoad() {
   if (sameOrigin) attachIframeWheelRelay()
   sendThemeToIframe()
   iframeScrollbars.apply()
-  restoreScrollPosition()
-  if (isOtzariaAddin.value) bridge.onIframeLoaded()
+  // Back on a live tab (remount): the page kept its own scroll and its addin bridge is already set up.
+  if (!remount) restoreScrollPosition()
+  if (isOtzariaAddin.value && !remount) bridge.onIframeLoaded()
 
   // Use the HTML page's <title> as the tab title — this is meaningful for multi-file
   // HTML pages (exported documents) where the entry point is always index.html and the
@@ -153,7 +162,7 @@ async function retry() {
   loading.value = true
   await localFileStore.restoreTab(tabId)
   // The same address again (an origin whose anchor failed): try it once more.
-  if (!frameSrc.value) await showFrame(src.value)
+  if (frameSrc.value !== src.value) await showFrame(src.value)
 }
 
 // ── Scroll persistence via postMessage ────────────────────────────────────────
@@ -259,15 +268,20 @@ function detachIframeWheelRelay() {
 onMounted(() => {
   hostWindow.addEventListener('message', onWindowMessage)
   startThemeObserver()
-  if (src.value) loading.value = true
+  onHtmlFrameLoad(tabId, () => onIframeLoad())
+  // Back on a tab whose page is already loaded: it does not load again, so do what a load does.
+  if (htmlFrames.get(tabId)?.loaded) onIframeLoad(true)
+  else if (src.value) loading.value = true
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   hostWindow.removeEventListener('message', onWindowMessage)
   iframeContentWindow.value = null
   detachIframeWheelRelay()
   themeObserver?.disconnect()
-  releaseHeldOrigin()
+  onHtmlFrameLoad(tabId, null)
+  releaseHtmlFrame(tabId, owner)
   if (scrollSaveTimer !== null) {
     clearTimeout(scrollSaveTimer)
     scrollSaveTimer = null
@@ -310,34 +324,16 @@ function startThemeObserver() {
     attributeFilter: ['data-theme-preset', 'style'],
   })
 }
-
-const htmlFilter = computed(() => {
-  if (!htmlMaskEnabled.value) return 'none'
-  const preset = document.documentElement.getAttribute('data-theme-preset') as ThemePreset | null
-  const theme = preset ? getTheme(preset) : null
-  if (!theme) return 'invert(0.85) hue-rotate(180deg) sepia(0.2)'
-  return 'invert(0.85) hue-rotate(180deg) sepia(0.2) brightness(0.95) contrast(0.95)'
-})
 </script>
 
 <template>
-  <div class="html-view-page" :style="{ filter: htmlFilter }">
+  <div class="html-view-page">
     <div v-if="!src" class="html-state-message">
       <span>{{ $t('htmlView.noFileOpen') }}</span>
     </div>
     <div v-else style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;">
-      <!-- sandbox and name before src, and a new frame per address: both must be in place before the first navigation
-           (the host keeps a "khs-page" frame on its own origin: AppViewerPopup.WatchLocalHtmlPageFrame). -->
-      <iframe
-        v-if="frameSrc"
-        :key="frameSrc"
-        ref="iframeRef"
-        :sandbox="frameSandbox"
-        :name="frameSandbox ? 'khs-page' : undefined"
-        :src="frameSrc"
-        class="html-frame"
-        @load="onIframeLoad"
-      />
+      <!-- The page's iframe is drawn over this by HtmlFrameLayer (CSS anchor). -->
+      <div class="html-frame-anchor" :style="`anchor-name: ${htmlFrameAnchorName(tabId)}`" />
       <div v-if="loading" class="html-overlay">
         <span>{{ $t('htmlView.loading') }}</span>
       </div>
@@ -355,11 +351,9 @@ const htmlFilter = computed(() => {
   display: flex;
   flex-direction: column;
 }
-.html-frame {
+.html-frame-anchor {
   flex: 1;
   width: 100%;
-  height: 100%;
-  border: 0;
 }
 .html-state-message {
   flex: 1;
