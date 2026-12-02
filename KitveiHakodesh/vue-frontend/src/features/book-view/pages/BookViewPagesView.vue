@@ -7,8 +7,8 @@
 // text, censor, the user's highlights and note markers), fetched a window at a time with its decorations
 // (getBookLineWindow). In-book search marks are added at draw time (markForDisplay), so they never move a page start.
 // Not here yet: clicking / selecting into notes, tooltips, the context menu, and a saved page index per book.
-import { computed, onBeforeUnmount, ref } from 'vue'
-import type { PagedDocumentSource } from '@fast-doc-view-paged'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
 import { getBookLineWindow } from '@/webview-host/seforimApi'
 import type { LineNote, WordLinkAnchor } from '@/webview-host/queries.types'
@@ -45,11 +45,18 @@ const props = defineProps<{
   currentMatchLineIndex?: number
   currentMatchOccurrence?: number
   readAloudWord?: ReadAloudWordMark | null
+  /** The zoom follows the window (null = the book's own zoom), the paper, and how the pages are arranged. */
+  fit?: PagedFit | null
+  paper?: string
+  scrollMode?: PagedScrollMode
+  spread?: PagedSpreadMode
 }>()
 
 const emit = defineEmits<{
   /** The top line changed (the lines view's `scrolled`: the TOC, the commentary and the breadcrumb follow it). */
   scrolled: [firstVisible: number, firstFull: number, isUserScroll: boolean]
+  /** The page at the top and the page count (the toolbar's page box). */
+  pageInfo: [info: { page: number; total: number; laidOut: number }]
 }>()
 
 const settingsStore = useSettingsStore()
@@ -62,10 +69,11 @@ const bookId = paneNavigation.activeTab.bookId!
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 /** The text's size at 100 %: the lines view's font size; the zoom scales the pages, nothing is laid out again. */
 const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
-const zoom = computed({
-  get: () => bookViewStore.getLinesZoom(tabId, bookId),
-  set: (value: number) => bookViewStore.setLinesZoom(tabId, bookId, value),
-})
+/** The book's zoom (shared with the lines view); a fit sets its own, kept here only (the lines keep their size). */
+const bookZoom = computed(() => bookViewStore.getLinesZoom(tabId, bookId))
+const fitZoom = ref<number | null>(null)
+const zoom = computed(() => (props.fit && fitZoom.value != null ? fitZoom.value : bookZoom.value))
+watch(() => props.fit, (fit) => { if (!fit) fitZoom.value = null })
 
 // ── One window of lines with what is drawn on them, held only while that window is rendered ──
 const treatments = createWordLinkTreatments(injectBookWordLinkTargets())
@@ -154,8 +162,8 @@ function onTopBlock(line: number) {
 function savePos(): Promise<void> | undefined {
   const saved = peekBookViewState(tabId, bookId)
   const position = { scrollIndex: topLine, scrollOffset: 0 }
-  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: zoom.value, pagesView: true })
-  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: zoom.value })
+  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, pagesView: true })
+  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value })
 }
 const unregisterHostFlush = registerPositionCapture(() => savePos(), tabId)
 onBeforeUnmount(() => {
@@ -168,6 +176,9 @@ function lineIndexOfId(lineId: number, lineIndex?: number): number | undefined {
 }
 
 defineExpose({
+  /** The page box and the thumbnails. */
+  goToPage: (page: number) => host.value?.goToPage(page),
+  thumbnailSource: () => host.value?.thumbnailSource(),
   /** The lines view's navigation calls, answered by the pages: the TOC, search, links, bookmarks and notes use them. */
   scrollToLine: (lineIndex: number, _options?: ScrollToLineOptions) => host.value?.jumpToBlock(lineIndex),
   scrollToLineId: (lineId: number, lineIndex?: number, _options?: ScrollToLineOptions) => {
@@ -205,12 +216,17 @@ defineExpose({
     :document-key="layoutKey"
     :open-source="openSource"
     :zoom="zoom"
+    :fit="fit"
+    :paper="paper"
+    :scroll-mode="scrollMode"
+    :spread="spread"
     :initial-block="topLine"
     :highlight="highlight"
     :current-match="currentMatch"
     :read-aloud-word="readAloudWord"
     @top-block="onTopBlock"
-    @zoom-change="(percent: number) => (zoom = Math.round(percent))"
+    @page-info="emit('pageInfo', $event)"
+    @zoom-change="(percent: number) => (fitZoom = percent)"
   />
 </template>
 

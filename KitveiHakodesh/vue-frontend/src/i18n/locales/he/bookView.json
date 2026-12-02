@@ -252,8 +252,7 @@
     "zoomInTitle": "הגדל (Ctrl+)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",
     "zoomOutTitle": "הקטן (Ctrl-)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",
     "cancelExportToWord": "ביטול השליחה ל-Word",
-    "pagesViewOn": "הצגה כעמודים",
-    "pagesViewOff": "הצגה כשורות"
+    "viewLines": "שורות"
   },
   "versions": {
     "active": "נוסח: {name}",

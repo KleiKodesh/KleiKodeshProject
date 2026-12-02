@@ -14,7 +14,8 @@ import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
 import { useTabStore } from '@/stores/tabStore'
-import { peekBookViewState } from '@/stores/tabStatePersistence'
+import { peekBookViewState, type BookState } from '@/stores/tabStatePersistence'
+import type { PagedFit } from '@fast-doc-view-paged'
 import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
@@ -39,7 +40,7 @@ import { userItemAsEdition } from './useBookEditionOpen'
 import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { cancelWordExport } from '@/webview-host/bridge'
+import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
 import { getLinesPaged } from '@/webview-host/seforimApi'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { slotForSearchMode, isSideCommentarySlot, SIDE_COMMENTARY_SLOTS, COMMENTARY_SLOTS } from './bookViewTypes'
@@ -360,14 +361,21 @@ const toolbarProps = computed(() => ({
   canUseSidePanel: isWideScreen.value,
   readAloudOpen: readAloudOpen.value,
   pagesView: pagesView.value,
+  pagesFit: pagesFit.value,
+  pagesPaper: pagesSettings.value.paper,
+  pagesScroll: pagesSettings.value.scroll,
+  pagesSpread: pagesSettings.value.spread,
+  pageNumber: pageInfo.value.page,
+  pageCount: pageInfo.value.total,
 }))
 
 // ── Pages view: the book as pages in the lines view's slot (the commentary panels stay as they are) ──
 const tabStore = useTabStore()
-pagesView.value = bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
+// the desktop app and dev only for now: never in the Word add-in (a saved choice there is ignored)
+pagesView.value = !isVstoEnvironment && bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
 /** Lines <-> pages: the new view opens at the line the old one showed at the top; the choice is kept with the tab. */
 async function togglePagesView() {
-  if (bookId == null) return
+  if (bookId == null || (isVstoEnvironment && !pagesView.value)) return
   const pos = textView()?.captureScrollPos?.()
   if (pos) {
     initialLineIndex.value = undefined
@@ -380,6 +388,23 @@ async function togglePagesView() {
   const saved = peekBookViewState(tabId, bookId)
   if (saved) void tabStore.setBookViewState(tabId, bookId, { ...saved, pagesView: pagesView.value || undefined })
 }
+
+type PagesSettings = NonNullable<BookState['pages']>
+/** The Pages view's fit, paper and arrangement (per book in the tab: BookState.pages). */
+const pagesSettings = ref<PagesSettings>((bookId != null ? peekBookViewState(tabId, bookId)?.pages : undefined) ?? {})
+const pagesFit = computed<PagedFit | null>(() => (pagesSettings.value.fit && pagesSettings.value.fit !== 'manual' ? pagesSettings.value.fit : null))
+function setPagesSetting(change: Partial<PagesSettings>) {
+  pagesSettings.value = { ...pagesSettings.value, ...change }
+  if (bookId == null) return
+  const saved = peekBookViewState(tabId, bookId)
+  void tabStore.setBookViewState(tabId, bookId, { scrollIndex: currentScrollLineIndex.value, scrollOffset: 0, ...saved, pages: pagesSettings.value })
+}
+// a zoom by hand (toolbar, Ctrl+wheel) ends a fit, as in FastDocView: the fit would keep the pages at its own zoom
+watch(() => (bookId != null ? bookViewStore.getLinesZoom(tabId, bookId) : 0), () => {
+  if (pagesView.value && pagesFit.value) setPagesSetting({ fit: 'manual' })
+})
+/** The page at the top and the page count (the toolbar's page box). */
+const pageInfo = ref({ page: 1, total: 1, laidOut: 0 })
 
 // The search bar shows one query at a time: the content query, or the query of
 // whichever commentary panel it is currently aimed at.
@@ -764,6 +789,11 @@ function getSideEditionOutlineTarget(): string | undefined {
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @toggle-pages-view="togglePagesView"
+      @set-pages-fit="setPagesSetting({ fit: $event })"
+      @set-pages-paper="setPagesSetting({ paper: $event })"
+      @set-pages-scroll="setPagesSetting({ scroll: $event })"
+      @set-pages-spread="setPagesSetting({ spread: $event })"
+      @go-to-page="pagesViewRef?.goToPage($event)"
       @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"
@@ -790,6 +820,11 @@ function getSideEditionOutlineTarget(): string | undefined {
         :note-tool-armed="noteToolArmed"
         @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @toggle-pages-view="togglePagesView"
+      @set-pages-fit="setPagesSetting({ fit: $event })"
+      @set-pages-paper="setPagesSetting({ paper: $event })"
+      @set-pages-scroll="setPagesSetting({ scroll: $event })"
+      @set-pages-spread="setPagesSetting({ spread: $event })"
+      @go-to-page="pagesViewRef?.goToPage($event)"
         @go-to-previous-line="stepLine(-1)"
         @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
         @navigate-to-next-section="navigateToAdjacentTocSection('next')"
@@ -931,7 +966,12 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
                     :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
                     :read-aloud-word="readAloudWord"
+                    :fit="pagesFit"
+                    :paper="pagesSettings.paper"
+                    :scroll-mode="pagesSettings.scroll"
+                    :spread="pagesSettings.spread"
                     @scrolled="onLinesScrolled"
+                    @page-info="pageInfo = $event"
                   />
                   <BookViewLinesContent
                     v-else-if="idbResolved"
@@ -1151,6 +1191,11 @@ function getSideEditionOutlineTarget(): string | undefined {
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @toggle-pages-view="togglePagesView"
+      @set-pages-fit="setPagesSetting({ fit: $event })"
+      @set-pages-paper="setPagesSetting({ paper: $event })"
+      @set-pages-scroll="setPagesSetting({ scroll: $event })"
+      @set-pages-spread="setPagesSetting({ spread: $event })"
+      @go-to-page="pagesViewRef?.goToPage($event)"
       @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"

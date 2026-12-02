@@ -21,24 +21,11 @@ import {
   IconCheckmark20Regular,
   IconReadAloud20Regular,
   IconReadAloud20Filled,
-  IconAutoFitWidth20Regular,
-  IconScaleFit20Regular,
-  IconPageFit20Regular,
-  IconTextColumnOne20Regular,
-  IconColor20Regular,
   IconFolderOpen20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
-import PdfIconDropdown, { type IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
+import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
-import IconPdfScrollVertical from '@/features/pdf-reader/icons/IconPdfScrollVertical.vue'
-import IconPdfScrollWrapped from '@/features/pdf-reader/icons/IconPdfScrollWrapped.vue'
-import IconPdfScrollPage from '@/features/pdf-reader/icons/IconPdfScrollPage.vue'
-import IconPdfSpreadNone from '@/features/pdf-reader/icons/IconPdfSpreadNone.vue'
-import IconPdfSpreadOdd from '@/features/pdf-reader/icons/IconPdfSpreadOdd.vue'
-import IconPdfSpreadEven from '@/features/pdf-reader/icons/IconPdfSpreadEven.vue'
-import IconFastDocViewPages from './IconFastDocViewPages.vue'
-import IconFastDocViewPaper from './IconFastDocViewPaper.vue'
 import IconFastDocViewContinuous from './IconFastDocViewContinuous.vue'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
@@ -47,20 +34,21 @@ import WordDocumentGlyph from '@/components/WordDocumentGlyph.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import ConversionActionButton, { type ConversionActionState } from '@/components/ConversionActionButton.vue'
-import { computed, h, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useToolbarDrag } from '@/composables/useToolbarDrag'
 import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.vue'
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
-import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
-import PaperColorPickerRow from '@/components/PaperColorPickerRow.vue'
-import { isPaperColor } from '@/utils/paperColor'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
 import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
+import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
+import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
+import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
@@ -130,74 +118,19 @@ const emit = defineEmits<{
   navigateToNextSection: []
 }>()
 
-const fitOptions = computed<IconDropdownOption<PagedFit>[]>(() => [
-  { value: 'width', label: t('pdfReader.fitWidth'), icon: IconAutoFitWidth20Regular },
-  { value: 'auto', label: t('pdfReader.fitAuto'), icon: IconScaleFit20Regular },
-  { value: 'page', label: t('pdfReader.fitPage'), icon: IconPageFit20Regular },
-  { value: 'text', label: t('fastDocView.fitText'), icon: IconTextColumnOne20Regular },
-])
-const scrollOptions = computed<IconDropdownOption<PagedScrollMode>[]>(() => [
-  { value: 'vertical', label: t('pdfReader.scrollVertical'), icon: IconPdfScrollVertical },
-  { value: 'wrapped', label: t('pdfReader.scrollWrapped'), icon: IconPdfScrollWrapped },
-  { value: 'page', label: t('pdfReader.scrollPage'), icon: IconPdfScrollPage },
-])
-const spreadOptions = computed<IconDropdownOption<PagedSpreadMode>[]>(() => [
-  { value: 'none', label: t('pdfReader.spreadNone'), icon: IconPdfSpreadNone },
-  { value: 'pair-first', label: t('fastDocView.spreadPairFirst'), icon: IconPdfSpreadOdd },
-  { value: 'single-first', label: t('fastDocView.spreadSingleFirst'), icon: IconPdfSpreadEven },
-])
-const PaperThemeIcon = () => h(IconFastDocViewPaper)
-const PaperWhiteIcon = () => h(IconFastDocViewPaper, { white: true })
-const paperOptions = computed<IconDropdownOption<string>[]>(() => [
-  { value: 'theme', label: t('fastDocView.paperTheme'), icon: PaperThemeIcon },
-  { value: 'white', label: t('fastDocView.paperWhite'), icon: PaperWhiteIcon },
-])
-/** The custom paper colour row (a colour swatch) at the foot of the paper dropdown; the colour changes live. */
-const DEFAULT_CUSTOM_PAPER = '#f4ecd8'
-const customPaperColor = computed(() => (isPaperColor(props.pagesPaper) ? props.pagesPaper : DEFAULT_CUSTOM_PAPER))
-const paperExtraItems = computed<ContextMenuItem[]>(() => [{
-  type: 'component',
-  component: PaperColorPickerRow,
-  props: { color: customPaperColor.value, label: t('fastDocView.paperCustom'), active: isPaperColor(props.pagesPaper), onPick: (color: string) => emit('setPagesPaper', color) },
-}])
-// A colour input out of sight, for the "more" menu's row (a submenu cannot hold the swatch row itself).
-const paperColorInput = ref<HTMLInputElement | null>(null)
-/** One simple view dropdown: not pages, pages, starting with a pair, starting with a single page, and the layouts. */
-type ViewChoice = 'paged' | 'continuous' | 'pair-first' | 'single-first' | 'wrapped' | 'horizontal-rtl' | 'horizontal-ltr'
-const viewOptions = computed<IconDropdownOption<ViewChoice>[]>(() => [
-  { value: 'continuous', label: t('fastDocView.viewContinuous'), icon: IconFastDocViewContinuous },
-  { value: 'paged', label: t('fastDocView.pagesView').split('\n')[0]!, icon: IconFastDocViewPages },
-  ...spreadOptions.value.filter(o => o.value !== 'none').map(o => ({ ...o, value: o.value as ViewChoice })),
-  // as many pages per row as fit
-  ...scrollOptions.value.filter(o => o.value === 'wrapped').map(o => ({ ...o, value: 'wrapped' as ViewChoice })),
-  // one row of pages scrolled sideways, from the right / from the left
-  { value: 'horizontal-rtl', label: t('fastDocView.scrollHorizontalRtl'), icon: SidewaysRtlIcon },
-  { value: 'horizontal-ltr', label: t('fastDocView.scrollHorizontalLtr'), icon: SidewaysLtrIcon },
-])
-const viewValue = computed<ViewChoice>(() => {
-  if (!props.pagesView) return 'continuous'
-  if (props.pagesScroll === 'wrapped' || props.pagesScroll === 'horizontal-rtl' || props.pagesScroll === 'horizontal-ltr') return props.pagesScroll
-  const spread = props.pagesSpread ?? 'none'
-  return spread === 'none' ? 'paged' : spread
+// The Pages view's fit and view choices (shared with the book view: components/pagedView/usePagedViewChoices).
+const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow } = usePagedViewChoices({
+  pagesView: () => props.pagesView,
+  fit: () => props.pagesFit,
+  scroll: () => props.pagesScroll,
+  spread: () => props.pagesSpread,
+  togglePagesView: () => emit('togglePagesView'),
+  setFit: fit => emit('setPagesFit', fit),
+  setScroll: mode => emit('setPagesScroll', mode),
+  setSpread: mode => emit('setPagesSpread', mode),
+  flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: IconFastDocViewContinuous }),
 })
-function pickView(choice: ViewChoice) {
-  if (choice === 'continuous') {
-    if (props.pagesView) emit('togglePagesView')
-    return
-  }
-  if (choice === 'wrapped' || choice === 'horizontal-rtl' || choice === 'horizontal-ltr') emit('setPagesScroll', choice)
-  else {
-    if (props.pagesScroll && props.pagesScroll !== 'vertical') emit('setPagesScroll', 'vertical')
-    emit('setPagesSpread', choice === 'paged' ? 'none' : choice)
-  }
-  if (!props.pagesView) emit('togglePagesView')
-}
-/** The view menu: the four views. */
-function viewMenuItems(hide: () => void): ContextMenuLeafItem[] {
-  return viewOptions.value.map((o): ContextMenuLeafItem => ({ type: 'checkbox', icon: o.icon, label: o.label, checked: o.value === viewValue.value, onChange: () => { pickView(o.value); hide() } }))
-}
-const SidewaysRtlIcon = () => h(IconPdfScrollVertical, { style: { transform: 'rotate(90deg)' } })
-const SidewaysLtrIcon = () => h(IconPdfScrollVertical, { style: { transform: 'rotate(-90deg)' } })
+const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -376,20 +309,13 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
         break
       case 'pages-view':
-        items.push({ type: 'submenu', icon: (viewOptions.value.find(o => o.value === viewValue.value) ?? viewOptions.value[0])?.icon, label: t('fastDocView.viewMenu'), items: viewMenuItems(hide) })
+        items.push(viewMoreMenuRow(hide))
         break
       case 'pages-fit':
-        items.push({ type: 'submenu', icon: (fitOptions.value.find(o => o.value === props.pagesFit) ?? fitOptions.value[0])?.icon, label: t('pdfReader.menuFit'), items: choiceItems(fitOptions.value, props.pagesFit ?? null, fit => emit('setPagesFit', fit), hide) })
+        items.push(fitMoreMenuRow(hide))
         break
       case 'pages-paper':
-        items.push({
-          type: 'submenu', icon: IconColor20Regular, label: t('fastDocView.paper'),
-          items: [
-            ...choiceItems(paperOptions.value, props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper), hide),
-            { type: 'separator' },
-            { type: 'checkbox', icon: IconColor20Regular, label: t('fastDocView.paperCustom'), checked: isPaperColor(props.pagesPaper), onChange: () => { hide(); paperColorInput.value?.click() } },
-          ],
-        })
+        items.push(paperMoreMenuRow(hide))
         break
       case 'ignore-margins':
         items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })
@@ -443,11 +369,11 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <!-- How the document shows: one continuous column, or pages (scrolled vertical / wrapped / page by page). -->
       <button
         v-bind="collapseAttrs('pages-view')"
-        :title="`${$t('fastDocView.viewMenu')}: ${viewOptions.find(o => o.value === viewValue)?.label ?? ''}`"
+        :title="`${$t('components.pagedView.viewMenu')}: ${viewOption.label}`"
         @mousedown.prevent
         @click="openViewMenu"
       >
-        <component :is="viewOptions.find(o => o.value === viewValue)?.icon" />
+        <component :is="viewOption.icon" />
       </button>
       <ContextMenu ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
       <!-- the Pages view's fit, scroll and paper (menus as the PDF toolbar's fit menu) -->
@@ -455,9 +381,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
       </span>
       <span v-if="pagesView" v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('fastDocView.paper')" :button-icon="IconColor20Regular" :options="paperOptions" :extra-items="paperExtraItems" :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+        <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
       </span>
-      <input ref="paperColorInput" class="paper-color-hidden" type="color" tabindex="-1" aria-hidden="true" :value="customPaperColor" @input="emit('setPagesPaper', ($event.target as HTMLInputElement).value)" />
       <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
@@ -694,7 +619,6 @@ button:disabled {
 }
 .fdv-dropdown-host { display: flex; position: relative; }
 /* the "more" menu's colour input: present (so it can open its picker) but out of sight */
-.paper-color-hidden { position: absolute; inset: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .collapsible.fdv-dropdown-host:not(.collapsed) {
   overflow: visible;
 }

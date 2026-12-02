@@ -21,6 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { watch, onBeforeUnmount } from 'vue'
 import type { Ref } from 'vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
+import { peekBookViewState } from '@/stores/tabStatePersistence'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { SCROLL_LANDING_GAP_PX, SEARCH_BAR_INSET_PX } from './useBookViewLinesNavigation'
 import { placeCaretAtViewportStart } from './lineCaret'
@@ -267,6 +268,8 @@ export function useBookViewLinesScroll(
       toc,
       versionTitle,
       sideEdition,
+      // the Pages view's own choices (fit, paper, arrangement) stay while the lines view is shown
+      pages: peekBookViewState(tabId, bookId)?.pages,
     })
     return tabStore.setLastReadPos(bookId, {
       ...position,

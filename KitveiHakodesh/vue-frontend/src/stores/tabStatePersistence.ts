@@ -78,6 +78,13 @@ export interface BookState {
   sideEdition?: import('@/features/book-view/bookViewTypes').SideEditionPersistState
   /** The book is shown as pages (the Pages view) in the lines view's place; absent = lines. */
   pagesView?: boolean
+  /** The Pages view's fit ('manual' = the reader's own zoom), paper and arrangement; kept while the lines view is shown. */
+  pages?: {
+    fit?: 'width' | 'page' | 'text' | 'actual' | 'auto' | 'manual'
+    paper?: string
+    scroll?: 'vertical' | 'wrapped' | 'page' | 'horizontal-rtl' | 'horizontal-ltr'
+    spread?: 'none' | 'pair-first' | 'single-first'
+  }
 }
 
 /**

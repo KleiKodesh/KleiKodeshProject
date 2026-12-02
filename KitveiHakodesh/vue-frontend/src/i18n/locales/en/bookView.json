@@ -252,8 +252,7 @@
     "zoomInTitle": "Zoom in (Ctrl+)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",
     "zoomOutTitle": "Zoom out (Ctrl-)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",
     "cancelExportToWord": "Cancel sending to Word",
-    "pagesViewOn": "Show as pages",
-    "pagesViewOff": "Show as lines"
+    "viewLines": "Lines"
   },
   "versions": {
     "active": "Version: {name}",

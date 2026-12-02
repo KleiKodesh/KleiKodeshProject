@@ -75,6 +75,17 @@
   },
   "pagedView": {
     "thumbnailPage": "Page {n}",
-    "pagesLoading": "Laying out the pages"
+    "pagesLoading": "Laying out the pages",
+    "paper": "Paper",
+    "paperTheme": "Themed paper (the colours of the app theme)",
+    "paperWhite": "White paper",
+    "paperCustom": "Custom paper color…",
+    "fitText": "Fit the text width",
+    "spreadPairFirst": "Two pages - starts with a pair (pages 1-2 together)",
+    "spreadSingleFirst": "Two pages - starts with a single page (page 1 alone, like a book)",
+    "scrollHorizontalRtl": "Pages in a row, sideways, from the right",
+    "scrollHorizontalLtr": "Pages in a row, sideways, from the left",
+    "viewMenu": "Page view",
+    "pagesView": "Page view\nShow the document as pages, with headers, footers and footnotes"
   }
 }
