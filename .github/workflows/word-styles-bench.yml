@@ -63,7 +63,7 @@ jobs:
                   int count = doc.Styles.Count;
                   sb.AppendLine("Styles.Count = " + count);
 
-                  for (int pass = 1; pass <= 3; pass++)
+                  for (int pass = 1; pass <= 1; pass++)
                   {
                       sb.AppendLine("--- pass " + pass);
                       Stopwatch sw; int n, inuse;
@@ -103,6 +103,35 @@ jobs:
                       string xml = doc.Range(0, 0).WordOpenXML;
                       sb.AppendLine(string.Format("F Range(0,0).WordOpenXML only         {0,8:F0} ms  chars={1}", Ms(sw), xml.Length));
                   }
+
+                  // Parity: is the OOXML style list the same set as Style.InUse? And the candidate route:
+                  // OOXML names -> doc.Styles[name].InUse for only those (objects created for ~60, not 413).
+                  var inUseNames = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                  foreach (dynamic s in doc.Styles) { if (s.InUse) inUseNames.Add((string)s.NameLocal); }
+                  string x = doc.Range(0, 0).WordOpenXML;
+                  var xdoc = System.Xml.Linq.XDocument.Parse(x);
+                  System.Xml.Linq.XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+                  var ooxmlNames = new System.Collections.Generic.List<string>();
+                  foreach (var st in xdoc.Descendants(W + "style"))
+                  {
+                      var nm = st.Element(W + "name");
+                      if (nm != null) ooxmlNames.Add((string)nm.Attribute(W + "val"));
+                  }
+                  sb.AppendLine("--- parity (InUse count=" + inUseNames.Count + ", OOXML styles=" + ooxmlNames.Count + ")");
+                  var sw2 = Stopwatch.StartNew();
+                  var viaCandidates = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                  int lookupFail = 0;
+                  foreach (var nm in ooxmlNames)
+                  {
+                      try { dynamic st = doc.Styles[nm]; if (st.InUse) viaCandidates.Add((string)st.NameLocal); }
+                      catch { lookupFail++; }
+                  }
+                  sb.AppendLine(string.Format("G OOXML names -> Styles[name].InUse   {0,8:F0} ms  inuse={1} lookupFail={2}", Ms(sw2), viaCandidates.Count, lookupFail));
+                  foreach (var n in inUseNames) if (!viaCandidates.Contains(n)) sb.AppendLine("  MISSED by candidate route (InUse but not found): " + n);
+                  foreach (var n in viaCandidates) if (!inUseNames.Contains(n)) sb.AppendLine("  EXTRA by candidate route: " + n);
+                  int notInXml = 0;
+                  foreach (var n in inUseNames) { bool found = false; foreach (var o in ooxmlNames) if (string.Equals(o, n, StringComparison.OrdinalIgnoreCase)) { found = true; break; } if (!found) notInXml++; }
+                  sb.AppendLine("  InUse names that differ from every OOXML name (localization/alias): " + notInXml);
                   return sb.ToString();
               }
           }
@@ -114,5 +143,6 @@ jobs:
           $doc = $word.Documents.Add()
           # Add a few custom styles so the document is not the bare template
           1..40 | ForEach-Object { [void]$doc.Styles.Add("BenchStyle$_", 1) }
+          $doc.Content.Text = "a`rb`rc`rd`re"; $doc.Paragraphs(1).Style = 'Heading 1'; $doc.Paragraphs(2).Style = 'Heading 2'; $doc.Paragraphs(3).Style = 'List Bullet'; $doc.Paragraphs(4).Style = 'Title'; $doc.Paragraphs(5).Style = 'BenchStyle7'
           [StyleBench]::Run($doc)
-          $doc.Close(0); $word.Quit(0)
+          $doc.Close(0); $word.Quit(0); exit 0
