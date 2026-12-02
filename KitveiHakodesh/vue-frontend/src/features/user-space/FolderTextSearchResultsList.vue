@@ -34,7 +34,7 @@ const props = defineProps<{
   initialOffsetPx?: number
 }>()
 const emit = defineEmits<{
-  open: [path: string, blockIndex: number, isNote: boolean]
+  open: [path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean]
   saveScroll: [pos: { scrollIndex: number; scrollOffset: number }]
 }>()
 
@@ -88,7 +88,7 @@ async function ensureRows(start: number, end: number): Promise<void> {
 function openRow(index: number) {
   if (index >= rowCount.value) return
   shell.value?.setActive(index)
-  emit('open', props.results.pathOf(index), props.results.blockOf(index), props.results.isNote(index))
+  emit('open', props.results.pathOf(index), props.results.blockOf(index), props.results.isNote(index), props.results.isPdfPage(index))
 }
 /** The scrollbar tooltip's label for a row. */
 function labelAt(index: number): { bookTitle: string; path: string } {
@@ -217,6 +217,7 @@ function markedHtml(row: number): string {
           <span v-if="results.isNote(index)" class="note-label">{{
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
+          <span v-else-if="results.isPdfPage(index)" class="note-label">{{ $t('userSpace.folderSearchPdfPage', { page: results.blockOf(index) }) }}</span>
           <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
         </SearchResultRow>
       </template>

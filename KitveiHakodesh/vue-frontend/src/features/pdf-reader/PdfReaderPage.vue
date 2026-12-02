@@ -48,6 +48,20 @@ watch(
   { immediate: true },
 )
 
+// One-shot page jump (tab.pdfInitialPage, set when an indexed folder search's PDF hit is opened): taken off the tab
+// as the outline target is, so a reload opens at the saved reading place.
+const initialPage = ref<number | null>(null)
+watch(
+  () => [paneNavigation.activeTab.id, url.value, paneNavigation.activeTab.pdfInitialPage] as const,
+  ([tabId, fileUrl, page], previous) => {
+    if (previous && (previous[0] !== tabId || previous[1] !== fileUrl)) initialPage.value = null
+    if (!fileUrl || !page) return
+    initialPage.value = page
+    tabStore.updateTabWithoutHistory(tabId, { pdfInitialPage: undefined })
+  },
+  { immediate: true },
+)
+
 // Before the file is served (a HebrewBooks download, a Word conversion), the pane shows the
 // viewer's own loading bar: filled by the download's percentage when the service reports one
 // ("6.2 / 13.2 MB · 47%"), sliding otherwise. The viewer's bar takes over once the file loads.
@@ -108,6 +122,7 @@ useIntervalFn(() => {
     :file-name="paneNavigation.activeTab.localFileName ?? null"
     :file-path="paneNavigation.activeTab.localFilePath ?? null"
     :outline-target="outlineTarget"
+    :initial-page="initialPage"
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />

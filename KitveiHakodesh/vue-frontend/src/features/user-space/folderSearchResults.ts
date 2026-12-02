@@ -17,6 +17,14 @@ export interface FolderSearchWireChunk {
   markEnds: number[]
   marks: number[]
   text: Uint8Array
+  /** Indexed folder search only (empty otherwise): per hit the note's index (-1 = body / PDF page), the engine's snippet score
+   *  (smaller = closer) and word distance. Flag bit 2 = a PDF page (`blocks` holds the 1-based page number). */
+  noteIndexes?: number[]
+  scores?: number[]
+  wordDistances?: number[]
+  /** Indexed folder search only: per hit the engine's BM25 relevance over every index searched together (bigger = better;
+   *  NaN = none). Float32 on the wire. */
+  relevances?: number[] | Float32Array
 }
 
 /** A chunk as the page stores it: typed arrays (IndexedDB copies them as raw bytes). Same shape as Core UserSpaceFolderTextSearchChunk. */
@@ -28,7 +36,7 @@ export interface FolderSearchChunk {
   pathOfHit: Int32Array
   /** Per hit: the block the document opens at (a note's: the block that refers to it). */
   blocks: Int32Array
-  /** Per hit: bit 0 = footnote / endnote, bit 1 = endnote. */
+  /** Per hit: bit 0 = footnote / endnote, bit 1 = endnote, bit 2 = a PDF page (indexed search; `blocks` holds the 1-based page). */
   flags: Uint8Array
   /** Per hit: where its region ends in the decoded text (UTF-16 units); a region is the note label, U+0001, then the text. */
   textEnds: Int32Array
@@ -37,10 +45,17 @@ export interface FolderSearchChunk {
   marks: Int32Array
   /** The regions, UTF-8, concatenated. */
   text: Uint8Array
+  /** Per hit: the engine's relevance (indexed search; bigger = better, NaN = none). Absent / empty in the no-index search's
+   *  chunks and in caches stored before it existed. */
+  relevances?: Float32Array
 }
+
+/** The rows' order: as the hits arrived (the default), or best match first (by `relevances`; hits without one after, as they arrived). */
+export type FolderSearchOrder = 'arrival' | 'relevance'
 
 export const FLAG_NOTE = 1
 export const FLAG_ENDNOTE = 2
+export const FLAG_PDF_PAGE = 4
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
@@ -55,6 +70,7 @@ export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
     marks: Int32Array.from(wire.marks),
     // a copy: the decoder hands out a view into the whole reply, which the cache (structured clone) and memory would keep alive
     text: wire.text.slice(),
+    ...(wire.relevances?.length ? { relevances: Float32Array.from(wire.relevances) } : {}),
   }
 }
 
@@ -90,6 +106,10 @@ export class FolderSearchResults {
 
   /** Every file with live hits, and the hits of each. */
   private hitsOfFile = new Map<string, number>()
+  /** 'relevance': `rowMap` is sorted best match first when rebuilt (`applyOrder`); hits arriving after it are appended below. */
+  private order: FolderSearchOrder = 'arrival'
+  /** Rows were appended since the last sort (a stream adds below the sorted rows; `applyOrder` sorts them in). */
+  private unsorted = false
   private shownFilePaths = new Set<string>()
   private shownHits = 0
 
@@ -112,7 +132,8 @@ export class FolderSearchResults {
     this.supersededFrom.clear()
     this.freshPaths = null
     this.dirty = false
-    this.rowMap = this.inScope ? [] : null
+    this.rowMap = this.inScope || this.order === 'relevance' ? [] : null
+    this.unsorted = false
     this.hitsOfFile.clear()
     this.shownFilePaths.clear()
     this.shownHits = 0
@@ -140,8 +161,25 @@ export class FolderSearchResults {
         this.rowMap?.push(first + k)
         this.shownFilePaths.add(path)
         this.shownHits++
+        if (this.order === 'relevance') this.unsorted = true
       }
     }
+  }
+
+  get rowOrder(): FolderSearchOrder { return this.order }
+
+  /** Picks the rows' order; the rows are rebuilt in it now. */
+  setOrder(order: FolderSearchOrder) {
+    if (order === this.order) return
+    this.order = order
+    this.rebuildRows()
+  }
+
+  /** Sorts the rows appended since the last sort into place (best-match order; the stream ended). False when nothing moved. */
+  applyOrder(): boolean {
+    if (this.order !== 'relevance' || (!this.unsorted && !this.dirty)) return false
+    this.rebuildRows()
+    return true
   }
 
   /** Starts a pass over files read again: the first chunk that brings a file replaces the hits held of it. */
@@ -201,7 +239,11 @@ export class FolderSearchResults {
     this.hitsOfFile.clear()
     this.shownFilePaths.clear()
     this.shownHits = 0
-    this.rowMap = this.inScope || this.supersededFrom.size > 0 ? [] : null
+    const sorted = this.order === 'relevance'
+    this.unsorted = false
+    this.rowMap = this.inScope || this.supersededFrom.size > 0 || sorted ? [] : null
+    /** Per row pushed (sorted order only): its relevance, NaN = none. */
+    const relevance: number[] = []
     for (let c = 0; c < this.chunks.length; c++) {
       const chunk = this.chunks[c]!
       const first = this.starts[c]!
@@ -211,10 +253,12 @@ export class FolderSearchResults {
         this.hitsOfFile.set(path, (this.hitsOfFile.get(path) ?? 0) + 1)
         if (!this.visible(path)) continue
         this.rowMap?.push(first + k)
+        if (sorted) relevance.push(chunk.relevances?.length ? chunk.relevances[k]! : NaN)
         this.shownFilePaths.add(path)
         this.shownHits++
       }
     }
+    if (sorted && this.rowMap) this.rowMap = sortByRelevance(this.rowMap, relevance)
   }
 
   private isLive(path: string, chunk: number): boolean {
@@ -262,6 +306,11 @@ export class FolderSearchResults {
     const { chunk, hit } = this.locate(this.globalRow(row))
     return (this.chunks[chunk]!.flags[hit]! & FLAG_NOTE) !== 0
   }
+  /** A PDF page hit of the indexed search: `blockOf` is the 1-based page. */
+  isPdfPage(row: number): boolean {
+    const { chunk, hit } = this.locate(this.globalRow(row))
+    return (this.chunks[chunk]!.flags[hit]! & FLAG_PDF_PAGE) !== 0
+  }
   isEndnote(row: number): boolean {
     const { chunk, hit } = this.locate(this.globalRow(row))
     return (this.chunks[chunk]!.flags[hit]! & FLAG_ENDNOTE) !== 0
@@ -306,12 +355,30 @@ export class FolderSearchResults {
    */
   prepare(start: number, end: number, ahead = 0, direction: 1 | -1 = 1) {
     if (this.chunks.length === 0 || end <= start) return
+    end = Math.min(end, this.rowCount)
+    if (end <= start) return
+    if (this.order === 'relevance') {
+      // sorted rows come from any chunks: decode just those of the window's rows (no read-ahead - the next rows' chunks are unknown)
+      for (let row = start; row < end; row++) this.decode(this.locate(this.globalRow(row)).chunk)
+      return
+    }
     const first = this.locate(this.globalRow(start)).chunk
-    const last = this.locate(this.globalRow(Math.min(end, this.rowCount) - 1)).chunk
+    const last = this.locate(this.globalRow(end - 1)).chunk
     for (let c = first; c <= last; c++) this.decode(c)
     for (let i = 1; i <= ahead; i++) {
       const next = direction > 0 ? last + i : first - i
       if (next >= 0 && next < this.chunks.length) this.decode(next)
     }
   }
+}
+
+/** The rows best match first (highest relevance); rows without one (NaN) after, in their order. Sorts an index array only. */
+function sortByRelevance(rows: number[], relevance: number[]): number[] {
+  const order = new Int32Array(rows.length)
+  for (let i = 0; i < order.length; i++) order[i] = i
+  const key = Float32Array.from(relevance, (r) => (Number.isNaN(r) ? -Infinity : r))
+  order.sort((a, b) => (key[b]! - key[a]!) || (a - b))
+  const sorted = new Array<number>(rows.length)
+  for (let i = 0; i < order.length; i++) sorted[i] = rows[order[i]!]!
+  return sorted
 }

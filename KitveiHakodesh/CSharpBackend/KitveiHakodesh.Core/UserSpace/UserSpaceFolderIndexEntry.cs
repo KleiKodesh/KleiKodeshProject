@@ -1,0 +1,44 @@
+using SeforimSearch.Engine;
+
+namespace KitveiHakodesh.Core.UserSpace;
+
+/// <summary>One open folder index: its folder, directory, engine index, meta file and live state. Writes go through
+/// <see cref="WriteGate"/> (the engine allows one writer per index); <see cref="State"/> is its own lock.</summary>
+internal sealed class UserSpaceFolderIndexEntry
+{
+    public UserSpaceFolderIndexEntry(string folder, string directory, SeforimUserIndex engine, UserSpaceFolderIndexMeta meta)
+    {
+        Folder = folder;
+        Directory = directory;
+        Engine = engine;
+        Meta = meta;
+        State = new UserSpaceFolderIndexState { Folder = folder, LastPassUtcMs = meta.LastPassUtcMs, PdfsWaitingForText = meta.PdfsWaitingForText.Count };
+    }
+
+    /// <summary>Real casing, Windows form.</summary>
+    public string Folder { get; }
+    public string Directory { get; }
+    public SeforimUserIndex Engine { get; }
+    public UserSpaceFolderIndexMeta Meta { get; }
+    public UserSpaceFolderIndexState State { get; }
+    public SemaphoreSlim WriteGate { get; } = new(1, 1);
+    /// <summary>Cancels this index's running or queued pass (removing the folder, service shutdown).</summary>
+    public CancellationTokenSource Cancellation { get; } = new();
+    /// <summary>Set once the folder is being removed: no pass or put starts on it any more.</summary>
+    public volatile bool IsRemoved;
+    /// <summary>1 = the next pass lists the whole folder (an indexed folder inside it was removed: its files move in). Set by
+    /// the remove, taken (Interlocked) by the pass under the write gate, so a pass already running never overwrites it.</summary>
+    public int RelistRequested;
+
+    public UserSpaceFolderIndexState Snapshot()
+    {
+        lock (State)
+            return new UserSpaceFolderIndexState
+            {
+                Folder = State.Folder, Phase = State.Phase, FilesChecked = State.FilesChecked, FilesToCheck = State.FilesToCheck,
+                FilesIndexed = State.FilesIndexed, FilesFailed = State.FilesFailed, Documents = State.Documents,
+                PdfsWaitingForText = State.PdfsWaitingForText, PdfsFailed = State.PdfsFailed, PdfFailures = State.PdfFailures, LastPassUtcMs = State.LastPassUtcMs, Error = State.Error,
+                FmSidecarProblem = State.FmSidecarProblem,
+            };
+    }
+}

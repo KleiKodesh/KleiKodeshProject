@@ -59,16 +59,21 @@ public static class UserSpaceFolderChangeScan
     }
 
     /// <param name="knownPaths">The files the stored results have hits in: the ones that no longer exist are reported deleted.</param>
+    /// <param name="isScannedFile">Which files count (by path); null = every file FastDocView reads (<see cref="FastDocViewFileTypes"/>).</param>
+    /// <param name="differsFromStored">Without the journal (listed by file times): also a changed file, a known one whose size or write time differs
+    /// from what the caller stored. A file copied over another keeps its source's old write time and creation time, so the times alone miss it.</param>
     public static UserSpaceFolderChanges Scan(IReadOnlyList<string> folders, IReadOnlyCollection<string> skipped,
-        UserSpaceFolderChangeMarker marker, IReadOnlyCollection<string> knownPaths, CancellationToken token = default)
+        UserSpaceFolderChangeMarker marker, IReadOnlyCollection<string> knownPaths, CancellationToken token = default,
+        Func<string, bool>? isScannedFile = null, Func<string, FileInfo, bool>? differsFromStored = null)
     {
+        isScannedFile ??= FastDocViewFileTypes.IsSupported;
         var next = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fullFolders = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)).Select(f => Path.GetFullPath(f).TrimEnd('\\', '/')).ToList();
         var fullSkipped = skipped.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
         bool InScope(string path) => fullFolders.Any(f => UserSpaceFolderTextSearch.IsSameOrUnder(path, f)) && !fullSkipped.Any(s => UserSpaceFolderTextSearch.IsSameOrUnder(path, s));
-        bool Searchable(string name) => FastDocViewFileTypes.IsSupported(name) && !name.StartsWith("~$", StringComparison.Ordinal);
+        bool Searchable(string name) => isScannedFile(name) && !name.StartsWith("~$", StringComparison.Ordinal);
 
         var timeScanDrives = new List<char>();
         bool usedJournal = false;
@@ -95,10 +100,10 @@ public static class UserSpaceFolderChangeScan
             long since = DateTimeOffset.FromUnixTimeMilliseconds(marker.UtcMs).UtcDateTime.Ticks - SlackTicks;
             // folders without a drive letter (network shares) have no journal here: they are always listed
             var scoped = folders.Where(f => DriveOf(f) == '\0' || timeScanDrives.Contains(DriveOf(f))).ToList();
-            foreach (string path in UserSpaceFolderTextSearch.ListFiles(scoped, skipped, token))
+            foreach (string path in UserSpaceFolderTextSearch.ListFiles(scoped, skipped, token, isListedFile: isScannedFile))
             {
                 var info = new FileInfo(path);
-                if (Math.Max(info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) >= since) changed.Add(path);
+                if (Math.Max(info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) >= since || differsFromStored?.Invoke(path, info) == true) changed.Add(path);
             }
         }
 

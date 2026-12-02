@@ -463,6 +463,81 @@ namespace KitveiHakodesh.Core.UserAnnotations
     }
 
     /// <summary>
+    /// The user's rows on the books of one extra library follow its lines to their new ids, in ONE transaction that
+    /// stays open until <see cref="Commit"/> (the library file is swapped meanwhile: both or neither). Disposed
+    /// without a commit it rolls back. Rows come back as plain numbers; the rules are in the caller.
+    /// </summary>
+    internal sealed class UserAnnotationLineMigration : IDisposable
+    {
+        private readonly SqliteConnection _connection;
+        private readonly SqliteTransaction _transaction;
+        private bool _done;
+
+        public UserAnnotationLineMigration(string databasePath)
+        {
+            _connection = SqliteConnectionFactory.OpenUserData(databasePath);
+            _transaction = _connection.BeginTransaction();
+        }
+
+        /// <summary>The distinct line ids the user has highlights, notes and bookmarks on, on books in [lo, hi].</summary>
+        public List<long> LineIdsInBookRange(long lo, long hi)
+        {
+            var ids = new List<long>();
+            using var command = _connection.CreateCommand();
+            command.Transaction = _transaction;
+            command.CommandText = S.LineIdsInBookRange;
+            command.Parameters.AddWithValue("@lo", lo);
+            command.Parameters.AddWithValue("@hi", hi);
+            using var r = command.ExecuteReader();
+            while (r.Read()) ids.Add(r.GetInt64(0));
+            return ids;
+        }
+
+        /// <summary>Changes each old line id to its new one on the rows of books in [lo, hi].</summary>
+        public void Remap(long lo, long hi, IReadOnlyDictionary<long, long> oldToNew)
+        {
+            Exec(S.DropLineMap);
+            Exec(S.CreateLineMap);
+            foreach (var (oldId, newId) in oldToNew)
+            {
+                using var insert = _connection.CreateCommand();
+                insert.Transaction = _transaction;
+                insert.CommandText = S.InsertLineMap;
+                insert.Parameters.AddWithValue("@o", oldId);
+                insert.Parameters.AddWithValue("@n", newId);
+                insert.ExecuteNonQuery();
+            }
+            foreach (string sql in S.RemapLines)
+            {
+                using var update = _connection.CreateCommand();
+                update.Transaction = _transaction;
+                update.CommandText = sql;
+                update.Parameters.AddWithValue("@lo", lo);
+                update.Parameters.AddWithValue("@hi", hi);
+                update.ExecuteNonQuery();
+            }
+            Exec(S.DropLineMap);
+        }
+
+        private void Exec(string sql)
+        {
+            using var command = _connection.CreateCommand();
+            command.Transaction = _transaction;
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        public void Commit() { _transaction.Commit(); _done = true; }
+
+        public void Dispose()
+        {
+            if (!_done) { try { _transaction.Rollback(); } catch (SqliteException) { } }
+            _transaction.Dispose();
+            _connection.Dispose();
+        }
+    }
+
+    /// <summary>
     /// SQL calls of a carry-over (see <see cref="UserAnnotationDbCarryOver"/>, which holds the
     /// merge rules): the new library's user database open, the previous one attached as
     /// <c>src</c>, ONE transaction. Rows come back as plain values; nothing is decided here.

@@ -1,0 +1,99 @@
+using MessagePack;
+
+namespace KitveiHakodesh.Core.UserSpace;
+
+/// <summary>Where one folder index stands. Wire type (the property names are payload keys).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexState
+{
+    /// <summary>The indexed folder (real casing).</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>"opening", "queued", "building" (a pass over the folder runs), "ready" or "failed" (<see cref="Error"/> says why).</summary>
+    public string Phase { get; set; } = "opening";
+    /// <summary>Files of the running pass checked so far.</summary>
+    public int FilesChecked { get; set; }
+    /// <summary>Files the running pass checks; -1 while the folder is still being listed.</summary>
+    public int FilesToCheck { get; set; } = -1;
+    /// <summary>Files the running pass (re)indexed or removed: the ones that were new or changed.</summary>
+    public int FilesIndexed { get; set; }
+    /// <summary>Files the running pass could not read (each is reported to the page console in full).</summary>
+    public int FilesFailed { get; set; }
+    /// <summary>Documents in the index (as of the last commit).</summary>
+    public int Documents { get; set; }
+    /// <summary>PDFs found new or changed whose page texts are not in the index yet (extracted in the background,
+    /// <see cref="UserSpaceFolderIndexPdfText"/>).</summary>
+    public int PdfsWaitingForText { get; set; }
+    /// <summary>PDFs pdf.js could not read since the service started (corrupt, encrypted; each reported to the page console in
+    /// full); indexed without text until the file changes.</summary>
+    public int PdfsFailed { get; set; }
+    /// <summary>The latest of those failures in full (path, then the error), newest first, capped; "" when none.</summary>
+    public string PdfFailures { get; set; } = "";
+    /// <summary>Unix milliseconds of the last complete pass; 0 = the first build has not finished.</summary>
+    public long LastPassUtcMs { get; set; }
+    /// <summary>Full error text of the last failure (open, pass); "" when none.</summary>
+    public string Error { get; set; } = "";
+    /// <summary>Why leading-* / fuzzy words walk the dictionary instead of the FM sidecar (slower, same hits); "" when it is fine.</summary>
+    public string FmSidecarProblem { get; set; } = "";
+}
+
+/// <summary>Every folder index, one snapshot (the status stream sends one per change).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexStatus
+{
+    public List<UserSpaceFolderIndexState> Indexes { get; set; } = new();
+}
+
+/// <summary>What adding a folder did.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexAddResult
+{
+    /// <summary>The folder as the indexes spell it (real casing).</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>The indexed folder whose index holds it: the folder itself, or the indexed folder it is inside (no second index).</summary>
+    public string IndexFolder { get; set; } = "";
+    /// <summary>True when a new index was created (its build is queued).</summary>
+    public bool Created { get; set; }
+}
+
+/// <summary>What removing a folder's index did.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexRemoveResult
+{
+    /// <summary>False when the folder had no index of its own.</summary>
+    public bool Removed { get; set; }
+    /// <summary>Full error text when the index directory could not be deleted completely (files left behind); "" when it was.</summary>
+    public string DeleteError { get; set; } = "";
+    /// <summary>The index directory (to name it when <see cref="DeleteError"/> is set).</summary>
+    public string Directory { get; set; } = "";
+}
+
+/// <summary>The search options of the indexed folder search: the library full-text search's own (query language included).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexSearchOptions
+{
+    /// <summary>FtsLib's query language (words AND-ed, a | b, wildcards, word~N fuzzy, %word grammar...).</summary>
+    public string Query { get; set; } = "";
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
+    /// <summary>Words of context per side in a snippet (null = 8).</summary>
+    public int? ContextWords { get; set; }
+}
+
+/// <summary>One frame of the indexed folder search stream: the hits located since the last frame, packed as the no-index folder
+/// search packs them (<see cref="UserSpaceFolderTextSearchChunk"/>, with its index columns filled), in arrival order.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexSearchFrame
+{
+    public List<UserSpaceFolderTextSearchChunk> Chunks { get; set; } = new();
+    /// <summary>Hits delivered so far, this frame's included.</summary>
+    public long HitsDelivered { get; set; }
+    /// <summary>Hits the engine has decided so far (final once <see cref="Done"/>).</summary>
+    public long HitCount { get; set; }
+    public bool Done { get; set; }
+    /// <summary>Requested folders that no index covers (first frame only): add them to index them.</summary>
+    public List<string> NotIndexedFolders { get; set; } = new();
+    /// <summary>The engine's notices about the search (first frame only), e.g. a capped expansion.</summary>
+    public List<string> Notices { get; set; } = new();
+    /// <summary>Hits dropped because their file could not be read for the snippet (each reported to the console in full).</summary>
+    public int UnreadableHits { get; set; }
+}

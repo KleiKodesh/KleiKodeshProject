@@ -8,7 +8,7 @@
 
 import { hasHostBridge, emitWebviewEvent } from './seforimDb'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
-import { serviceCall, serviceCallVoid } from './serviceClient'
+import { serviceCall, serviceCallVoid, serviceStream } from './serviceClient'
 import { ServiceUnavailableError, isPersistentReason } from './serviceAvailability'
 import { showToast } from '@/composables/useToast'
 import { hostDiagLog } from './hostDiagLog'
@@ -811,6 +811,70 @@ export async function folderTextSearchPoll(searchId: string, fromFile: number): 
 
 export async function folderTextSearchCancel(searchId: string): Promise<void> {
   await serviceCall('userSpaceFolderTextSearchCancel', { searchId })
+}
+
+// ── Indexed folder search (Core UserSpaceFolderIndexes): one engine index per added folder, searched together ──
+
+/** Where one folder index stands (Core UserSpaceFolderIndexState). */
+export type FolderIndexState = {
+  folder: string
+  phase: 'opening' | 'queued' | 'building' | 'ready' | 'failed'
+  filesChecked: number
+  /** -1 while the folder is still being listed. */
+  filesToCheck: number
+  filesIndexed: number
+  filesFailed: number
+  documents: number
+  /** PDFs whose page texts the service has not extracted yet (pdf.js in the background). */
+  pdfsWaitingForText: number
+  /** PDFs pdf.js could not read since the service started; indexed without text until the file changes. */
+  pdfsFailed: number
+  /** The latest PDF failures in full (path, then the error), newest first; "" when none. */
+  pdfFailures: string
+  /** Unix ms of the last complete pass; 0 = the first build has not finished. */
+  lastPassUtcMs: number
+  error: string
+  fmSidecarProblem: string
+}
+export type FolderIndexStatus = { indexes: FolderIndexState[] }
+
+/** The library full-text search's options (Core UserSpaceFolderIndexSearchOptions). */
+export type FolderIndexSearchOptions = { query: string; maxWordDistance?: number; requireOrdered?: boolean; contextWords?: number }
+
+/** One frame of `userSpaceFolderIndexSearchStream`: hits packed as the folder search packs them, with noteIndexes / scores / wordDistances filled. */
+export type FolderIndexSearchFrame = {
+  chunks: FolderTextSearchChunk[]
+  hitsDelivered: number
+  hitCount: number
+  done: boolean
+  /** First frame only: requested folders no index covers. */
+  notIndexedFolders: string[]
+  notices: string[]
+  unreadableHits: number
+}
+
+/** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */
+export async function folderIndexAdd(folder: string): Promise<{ folder: string; indexFolder: string; created: boolean }> {
+  return serviceCall('userSpaceFolderIndexAdd', { folder })
+}
+
+/** Removes a folder's index and deletes its directory; `deleteError` names files left behind ("" when none). */
+export async function folderIndexRemove(folder: string): Promise<{ removed: boolean; deleteError: string; directory: string }> {
+  return serviceCall('userSpaceFolderIndexRemove', { folder })
+}
+
+export async function folderIndexStatus(): Promise<FolderIndexStatus> {
+  return serviceCall<FolderIndexStatus>('userSpaceFolderIndexStatus', {})
+}
+
+/** Status snapshots while any index is queued or building; ends on its own. Abort `signal` to stop listening. */
+export function folderIndexStatusStream(signal?: AbortSignal): AsyncGenerator<FolderIndexStatus, void, void> {
+  return serviceStream<FolderIndexStatus>('userSpaceFolderIndexStatusStream', {}, signal)
+}
+
+/** Searches the indexes holding `folders` as ONE search (global counts), hits in arrival order until a frame with done. Abort `signal` to cancel. */
+export function folderIndexSearchStream(options: FolderIndexSearchOptions, folders: string[], signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
+  return serviceStream<FolderIndexSearchFrame>('userSpaceFolderIndexSearchStream', { options, folders }, signal)
 }
 
 /** Why a computer folder cannot be a UserSpace root yet ("" when it can). */

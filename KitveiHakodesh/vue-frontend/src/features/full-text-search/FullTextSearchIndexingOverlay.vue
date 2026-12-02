@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import type { IndexingState } from './useFullTextSearchIndexingStatus'
 defineProps<{ state: IndexingState }>()
+// Slots `message` and `count` replace the library index's wording (the user-space folder indexes' progress reuses the bar).
 </script>
 
 <template>
   <div class="indexing-banner">
     <div class="banner-top">
       <span class="status-message">
+        <slot name="message">
         <template v-if="state.isMerging">{{ $t('fullTextSearch.overlay.finishing') }}</template>
         <template v-else-if="state.percentage >= 100">{{ $t('fullTextSearch.overlay.finishing') }}</template>
         <template v-else-if="!state.isReady">{{ $t('fullTextSearch.overlay.pleaseWait') }}</template>
         <template v-else>{{ $t('fullTextSearch.overlay.partial') }}</template>
+        </slot>
       </span>
       <span class="percentage">
+        <slot name="count">
         <template v-if="state.isMerging">
           <template v-if="state.mergePassesDone > 0 && state.mergePassesExpected > 0">{{ state.mergePassesDone }}/{{ state.mergePassesExpected }}</template>
         </template>
@@ -20,6 +24,7 @@ defineProps<{ state: IndexingState }>()
           {{ Math.round(state.percentage) }}%
           <template v-if="state.processedChunks > 0"> · {{ state.processedChunks.toLocaleString('he-IL') }}</template>
         </template>
+        </slot>
       </span>
     </div>
     <div class="progress-track">

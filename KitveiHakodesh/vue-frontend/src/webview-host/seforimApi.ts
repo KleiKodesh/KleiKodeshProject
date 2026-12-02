@@ -629,6 +629,10 @@ export interface AdditionalLibraryUpdateStatus {
   error: string
   /** Why the patch could not be used and the full download was taken instead; empty otherwise. */
   patchFallbackReason: string
+  /** When the update gave the library's lines new ids: the lines whose highlights, notes and bookmarks followed
+   *  them, and the lines of a book no longer in the library whose rows were left as they were. */
+  movedLines: number
+  unmatchedLines: number
 }
 
 /** Starts installing the newer version in the background (the service downloads, verifies, replaces). */

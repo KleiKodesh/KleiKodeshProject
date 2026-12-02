@@ -156,6 +156,8 @@
     "phaseVerifying": "verifying",
     "phaseReplacing": "replacing the file",
     "updated": "Updated to version {version}. Reopen the catalog to see the new books.",
+    "rowsMoved": "Your highlights, notes and bookmarks on {count} lines followed them to the new version.",
+    "rowsLeft": "Those on {count} lines of a book that is no longer in the library were left as they were.",
     "updateFailed": "The update failed: {error}",
     "autoUpdate": "Update automatically",
     "autoUpdateHint": "Checks the update address this library file provides, once a day while the app runs, and installs a newer version by itself. It might not work: the address can change or stop answering, and the download is large.",

@@ -101,6 +101,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM line l{ContentJoin(schema, "l")}
             WHERE l.id IN ({idList})";
 
+        /// <summary>The book and position of lines by id: (id, bookId, lineIndex). No text is read.</summary>
+        public static string GetLineAnchorsByIdList(string idList) =>
+            $"SELECT id, bookId, lineIndex FROM line WHERE id IN ({idList})";
+
+        /// <summary>The id of the line at each (bookId, lineIndex): (id, bookId, lineIndex). No text is read.</summary>
+        public static string GetLineIdsByBookIndexPairs(string pairList) => $@"
+            WITH wanted(b, i) AS (VALUES {pairList})
+            SELECT l.id, l.bookId, l.lineIndex FROM wanted w JOIN line l ON l.bookId = w.b AND l.lineIndex = w.i";
+
         /// <summary>Lines by (bookId, lineIndex) pairs, any books: (id, bookId, lineIndex, content).
         /// Each pair is one seek on idx_line_book_index.</summary>
         public static string GetLinesByBookIndexPairs(SeforimDbSchema schema, string pairList) => $@"

@@ -52,6 +52,10 @@ const props = withDefaults(defineProps<{
   showFolderSearch?: boolean
   /** Storage name of the recent-searches list (חיפושים אחרונים); pages that must not share the library search's list pass their own. */
   historyKey?: string
+  /** The sort menu's choices; absent = the library's (book orders and relevance). */
+  sortOptions?: { value: FullTextSearchSortOrder; label: string }[]
+  /** Show the sort menu while results still stream in (the page keeps the order stable itself). */
+  sortWhileSearching?: boolean
 }>(), { indexSortOrder: 'catalogOrder', historyKey: 'fts-search' })
 const emit = defineEmits<{
   search: [string]
@@ -77,13 +81,14 @@ const localQuery = recents.query
 localQuery.value = props.searchQuery
 
 // ── Sort dropdown ─────────────────────────────────────────────────────────────
-const SORT_OPTIONS: { value: FullTextSearchSortOrder; label: string }[] = [
+const LIBRARY_SORT_OPTIONS: { value: FullTextSearchSortOrder; label: string }[] = [
   { value: 'catalogOrder', label: t('fullTextSearch.bar.sortCatalogOrder') },
   { value: 'relevance', label: t('fullTextSearch.bar.sortRelevance') },
   { value: 'bookName', label: t('fullTextSearch.bar.sortBookName') },
   { value: 'authorName', label: t('fullTextSearch.bar.sortAuthorName') },
   { value: 'chronological', label: t('fullTextSearch.bar.sortChronological') },
 ]
+const SORT_OPTIONS = computed(() => props.sortOptions ?? LIBRARY_SORT_OPTIONS)
 const isSortDropdownOpen = ref(false)
 const sortToggleButtonRef = ref<HTMLElement | null>(null)
 const sortControlRef = ref<HTMLElement | null>(null)
@@ -128,7 +133,7 @@ function confirmSetDefaultSortOrder() {
   confirmDefaultOrder.value = null
   if (order) emit('setDefaultSortOrder', order)
 }
-const sortLabel = (order: FullTextSearchSortOrder) => SORT_OPTIONS.find((o) => o.value === order)!.label
+const sortLabel = (order: FullTextSearchSortOrder) => (SORT_OPTIONS.value.find((o) => o.value === order) ?? SORT_OPTIONS.value[0]!).label
 
 watch(
   () => props.searchQuery,
@@ -261,7 +266,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
     <template #right>
       <!-- Sort dropdown — shown only after results finish streaming in (hidden while
            searching / when there are no results), so it never reorders a partial set. -->
-      <div v-if="!isSearching && resultCount > 0" ref="sortControlRef" class="sort-control">
+      <div v-if="(sortWhileSearching || !isSearching) && resultCount > 0" ref="sortControlRef" class="sort-control">
         <button
           ref="sortToggleButtonRef"
           class="bar-btn"

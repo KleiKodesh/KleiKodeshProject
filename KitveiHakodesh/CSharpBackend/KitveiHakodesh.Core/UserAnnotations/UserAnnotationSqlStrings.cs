@@ -191,6 +191,26 @@ namespace KitveiHakodesh.Core.UserAnnotations
             "DELETE FROM user_editions",
         };
 
+        // ── an updated library: its lines got new ids, the user's rows follow them (UserAnnotationLineMigration) ──
+
+        internal const string LineIdsInBookRange = @"
+            SELECT lineId FROM user_highlights WHERE bookId BETWEEN @lo AND @hi
+            UNION SELECT lineId FROM user_notes WHERE bookId BETWEEN @lo AND @hi
+            UNION SELECT lineId FROM user_bookmarks WHERE owner GLOB '[0-9]*' AND CAST(owner AS INTEGER) BETWEEN @lo AND @hi";
+
+        internal const string CreateLineMap = "CREATE TEMP TABLE library_line_map (oldId INTEGER PRIMARY KEY, newId INTEGER NOT NULL)";
+        internal const string InsertLineMap = "INSERT OR REPLACE INTO library_line_map (oldId, newId) VALUES (@o, @n)";
+        internal const string DropLineMap = "DROP TABLE IF EXISTS temp.library_line_map";
+
+        // One statement per table reads every row's OLD line id before any is changed, so a new id that equals
+        // another row's old id is never mapped twice.
+        internal static readonly string[] RemapLines =
+        {
+            "UPDATE user_highlights SET lineId = (SELECT newId FROM library_line_map WHERE oldId = user_highlights.lineId) WHERE bookId BETWEEN @lo AND @hi AND lineId IN (SELECT oldId FROM library_line_map)",
+            "UPDATE user_notes SET lineId = (SELECT newId FROM library_line_map WHERE oldId = user_notes.lineId) WHERE bookId BETWEEN @lo AND @hi AND lineId IN (SELECT oldId FROM library_line_map)",
+            "UPDATE user_bookmarks SET lineId = (SELECT newId FROM library_line_map WHERE oldId = user_bookmarks.lineId) WHERE owner GLOB '[0-9]*' AND CAST(owner AS INTEGER) BETWEEN @lo AND @hi AND lineId IN (SELECT oldId FROM library_line_map)",
+        };
+
         // ── carry-over: merging a previous library's file (attached as src) into this one ──
 
         internal const string AttachSource = "ATTACH DATABASE @path AS src";

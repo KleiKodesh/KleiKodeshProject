@@ -34,6 +34,7 @@ public sealed class Dispatcher(
     HttpHostState httpState,
     LocalFileGrants localFileGrants,
     global::KitveiHakodesh.Core.FastDocView.FastDocViewOpenDocuments fastDocViewDocuments,
+    global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes userSpaceFolderIndexes,
     global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconCache websiteIcons,
     KitveiHakodeshService.Pdf.WordConversionService wordConversion,
     KitveiHakodeshService.Http.OwnerRegistry owners,
@@ -1590,6 +1591,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.LocalFiles.ToratEmet.LocalPathDisplay.Resolve(a.Paths ?? [], a.IsFolder ?? [])));
                 }
 
+                // ── Indexed full-text search of computer folders (Core UserSpaceFolderIndexes): one index per added folder ──
+                // Adds a folder: a new index built in the background, or the indexed folder that already holds it.
+                case "userSpaceFolderIndexAdd":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.AddFolderAsync(a.Folder ?? "")));
+                }
+
+                // Removes a folder's index: its build is cancelled and its whole directory deleted (the result names a failed delete).
+                case "userSpaceFolderIndexRemove":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
+                }
+
+                case "userSpaceFolderIndexStatus":
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
+
                 case "checkUserSpaceFolder":
                 {
                     var a = MsgPack.De<StringArg>(req.Args);
@@ -1674,6 +1693,24 @@ public sealed class Dispatcher(
                 IdleMemoryTrimmer.Touch();
                 await fts.StreamIndexingProgress(
                     s => writeFrame(RpcResponse.Ok(MsgPack.Ser(s))), ct);
+                return true;
+            }
+
+            // Indexed folder search: frames of located hits in arrival order until one with Done (Core UserSpaceFolderIndexes).
+            case "userSpaceFolderIndexSearchStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
+                await userSpaceFolderIndexes.SearchAsync(a.Options ?? new(), a.Folders ?? new(),
+                    frame => writeFrame(RpcResponse.Ok(MsgPack.Ser(frame))), ct);
+                return true;
+            }
+
+            // Folder index builds: a snapshot per change, ends when no index is queued or building.
+            case "userSpaceFolderIndexStatusStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                await userSpaceFolderIndexes.StreamStatusAsync(s => writeFrame(RpcResponse.Ok(MsgPack.Ser(s))), ct);
                 return true;
             }
 

@@ -575,6 +575,21 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c>: a computer folder.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFolderArgs
+{
+    public string? Folder { get; set; }
+}
+
+/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexSearchArgs
+{
+    public global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearchOptions? Options { get; set; }
+    public List<string>? Folders { get; set; }
+}
+
 /// <summary>One UserSpace root: a catalog category id OR an absolute folder path.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceRootArg

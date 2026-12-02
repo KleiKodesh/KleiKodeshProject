@@ -204,6 +204,51 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// Like <see cref="ForEachLineInIndexRange"/> for a sparse set of line indexes — read in
         /// batches of at most 900 (SQLite's bound-parameter limit), each in reading order.
         /// </summary>
+        /// <summary>Where each of these lines sits in its book: (line id, book id, line index), for the ids that exist.
+        /// Ids and books are this file's own. No text is read.</summary>
+        internal List<(long LineId, int BookId, int LineIndex)> ReadLineAnchors(IReadOnlyList<long> lineIds)
+        {
+            const int Batch = 900;
+            var anchors = new List<(long, int, int)>(lineIds.Count);
+            using var conn = Open();
+            for (int at = 0; at < lineIds.Count; at += Batch)
+            {
+                int n = Math.Min(Batch, lineIds.Count - at);
+                var names = new string[n];
+                for (int i = 0; i < n; i++) names[i] = "@i" + i;
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetLineAnchorsByIdList(string.Join(",", names));
+                for (int i = 0; i < n; i++) cmd.Parameters.AddWithValue(names[i], lineIds[at + i]);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) anchors.Add((r.GetInt64(0), r.GetInt32(1), r.GetInt32(2)));
+            }
+            return anchors;
+        }
+
+        /// <summary>The id of the line at each (book id, line index), for the positions that exist in this file.</summary>
+        internal Dictionary<(int BookId, int LineIndex), long> ReadLineIdsAtAnchors(IReadOnlyList<(int BookId, int LineIndex)> positions)
+        {
+            const int BatchPairs = 450;
+            var ids = new Dictionary<(int, int), long>(positions.Count);
+            using var conn = Open();
+            for (int at = 0; at < positions.Count; at += BatchPairs)
+            {
+                int n = Math.Min(BatchPairs, positions.Count - at);
+                var pairs = new string[n];
+                for (int i = 0; i < n; i++) pairs[i] = $"(@b{i},@i{i})";
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetLineIdsByBookIndexPairs(string.Join(",", pairs));
+                for (int i = 0; i < n; i++)
+                {
+                    cmd.Parameters.AddWithValue("@b" + i, positions[at + i].BookId);
+                    cmd.Parameters.AddWithValue("@i" + i, positions[at + i].LineIndex);
+                }
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) ids[(r.GetInt32(1), r.GetInt32(2))] = r.GetInt64(0);
+            }
+            return ids;
+        }
+
         /// <summary>
         /// Lines by id, whatever book each is in - (id, bookId, lineIndex, content) - on ONE
         /// connection, batched under SQLite's variable limit. The merged text only. Rows come in
