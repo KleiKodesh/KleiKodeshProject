@@ -16,6 +16,8 @@ const props = defineProps<{
   query: string
   /** Rendered inline as a centered card on the empty search page, not as a popup. */
   asCard?: boolean
+  /** A page's own third tab beside options and syntax (its content is the "extra" slot), e.g. the user-space index management. */
+  extraTabLabel?: string
 }>()
 
 const emit = defineEmits<{
@@ -27,7 +29,7 @@ const emit = defineEmits<{
   close: []
 }>()
 
-type ActiveTab = 'options' | 'syntax'
+type ActiveTab = 'options' | 'syntax' | 'extra'
 const activeTab = ref<ActiveTab>('options')
 
 // Each option row: [all words | per word], at most one on.
@@ -115,6 +117,14 @@ function onContextWordsInput(event: Event) {
           @click="activeTab = 'syntax'"
         >
           {{ $t('fullTextSearch.options.syntax') }}
+        </button>
+        <button
+          v-if="props.extraTabLabel"
+          class="tab-btn"
+          :class="{ active: activeTab === 'extra' }"
+          @click="activeTab = 'extra'"
+        >
+          {{ props.extraTabLabel }}
         </button>
       </div>
       <button v-if="!asCard" class="close-btn" :title="$t('fullTextSearch.close')" @click="emit('close')">
@@ -244,6 +254,9 @@ function onContextWordsInput(event: Event) {
           <div class="usage"><span class="example">שלום=</span> <span class="example">שלום+=</span></div>
         </div>
       </div>
+    </div>
+    <div v-else-if="activeTab === 'extra'" class="extra-tab">
+      <slot name="extra" />
     </div>
   </div>
 </template>
@@ -472,7 +485,8 @@ function onContextWordsInput(event: Event) {
 .syntax-row {
   padding: 6px 8px;
 }
-.syntax-help {
+.syntax-help,
+.extra-tab {
   padding: 8px 12px 10px;
   overflow-y: auto;
   flex: 1;

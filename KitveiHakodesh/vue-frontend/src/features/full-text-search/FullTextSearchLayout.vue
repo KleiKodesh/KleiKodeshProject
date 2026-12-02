@@ -34,6 +34,8 @@ const props = defineProps<{
   dockFilterButton?: boolean
   /** The dock button's own highlight (the bar's toggle also lit for a checked count); defaults to the card's. */
   dockFilterActive?: boolean
+  /** A third tab in the options panel (its content: slot "options-extra"). */
+  optionsExtraTabLabel?: string
 }>()
 
 const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
@@ -147,8 +149,11 @@ const dockFilterStyle = computed(() => {
         ref="optionsPanel"
         v-bind="optionsBinding.props"
         v-on="optionsBinding.on"
+        :extra-tab-label="optionsExtraTabLabel"
         @close="emit('closeOptions')"
-      />
+      >
+        <template v-if="$slots['options-extra']" #extra><slot name="options-extra" /></template>
+      </FullTextSearchOptionsPanel>
     </div>
 
     <div ref="resultsAreaRef" class="results-area">
@@ -172,7 +177,9 @@ const dockFilterStyle = computed(() => {
             @toggle="emit('toggleFilter')"
           />
         </div>
-        <FullTextSearchOptionsPanel as-card v-bind="optionsBinding.props" v-on="optionsBinding.on" />
+        <FullTextSearchOptionsPanel as-card v-bind="optionsBinding.props" v-on="optionsBinding.on" :extra-tab-label="optionsExtraTabLabel">
+          <template v-if="$slots['options-extra']" #extra><slot name="options-extra" /></template>
+        </FullTextSearchOptionsPanel>
       </PageCard>
       <div v-if="!showOptionsCard" class="results-list-wrap">
         <slot name="results" />

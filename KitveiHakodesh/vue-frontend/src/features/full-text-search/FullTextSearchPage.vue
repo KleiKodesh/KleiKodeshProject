@@ -184,7 +184,7 @@ const showOptionsCard = computed(
 // In the card the filter toggle is the card's own dropdown button, not the bar's.
 const cardFilterBtnRef = computed(() => layoutRef.value?.cardFilterEl ?? null)
 const panelToggles = computed(() => ({
-  filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : searchBarRef.value?.filterBtnRef ?? null,
+  filterBtnRef: showOptionsCard.value ? cardFilterBtnRef.value : layoutRef.value?.dockFilterEl ?? null,
   optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
 }))
 useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
@@ -492,6 +492,7 @@ onBeforeUnmount(() => {
     :options-binding="optionsPanel"
     :card-filter-label="$t('fullTextSearch.bar.filterBooks')"
     :card-filter-active="filterActive || atFilters.length > 0"
+    dock-filter-button
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="String(tabId)"
@@ -509,7 +510,7 @@ onBeforeUnmount(() => {
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
         :show-options-toggle="!showOptionsCard"
-        :show-filter-toggle="!showOptionsCard"
+        :show-filter-toggle="false"
         :results-keydown="onResultsKeydown"
         v-model:sort-order="sortOrder"
         :index-sort-order="indexBookOrder"

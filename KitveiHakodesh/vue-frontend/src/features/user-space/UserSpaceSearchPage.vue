@@ -39,7 +39,7 @@ import { useFolderIndexes } from './useFolderIndexes'
  * Full-text search over UserSpace: the library search's page (same frame, bar, options and
  * filter panel), with UserSpace's roots in the filter instead of the catalog.
  *
- * Two tabs: the search, and "quick search / index management" (UserSpaceFolderIndexPanel): folders with a full-text index.
+ * The options panel's third tab "index management" (UserSpaceFolderIndexPanel): folders with a full-text index.
  * A search of folders an index covers goes through the index (useFolderTextSearch); the indexes' status is
  * held while this page lives (useFolderIndexes). PDF texts are extracted by the service itself.
  */
@@ -58,8 +58,6 @@ const localFileStore = useLocalFileStore()
 const { t } = useI18n()
 // Held while the page lives: the indexes' status.
 useFolderIndexes()
-/** The page's tab: the search, or the folder indexes. */
-const pageTab = ref<'search' | 'indexes'>('search')
 /** The UserSpace computer roots (offered as one-click index adds). */
 const computerRoots = computed(() => ROOT.value.children.map((n) => pathOf(n)).filter((p): p is string => !!p))
 /** The indexed search's banner: the engine's notices and the hits whose text could not be read back. */
@@ -611,17 +609,7 @@ onMounted(async () => {
 
 <template>
   <div class="us-search-page">
-  <div class="us-page-tabs" role="tablist">
-    <button type="button" role="tab" class="us-page-tab" :class="{ selected: pageTab === 'search' }" :aria-selected="pageTab === 'search'" @click="pageTab = 'search'">
-      {{ $t('userSpace.folderIndex.tabSearch') }}
-    </button>
-    <button type="button" role="tab" class="us-page-tab" :class="{ selected: pageTab === 'indexes' }" :aria-selected="pageTab === 'indexes'" @click="pageTab = 'indexes'">
-      {{ $t('userSpace.folderIndex.tabIndexes') }}
-    </button>
-  </div>
-  <UserSpaceFolderIndexPanel v-if="pageTab === 'indexes'" :computer-roots="computerRoots" />
   <FullTextSearchLayout
-    v-show="pageTab === 'search'"
     ref="layoutRef"
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
@@ -634,7 +622,11 @@ onMounted(async () => {
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="`us-${tabId}`"
+    :options-extra-tab-label="$t('userSpace.folderIndex.tabIndexes')"
   >
+    <template #options-extra>
+      <UserSpaceFolderIndexPanel :computer-roots="computerRoots" />
+    </template>
     <template #bar>
       <FullTextSearchBar
         ref="searchBarRef"
@@ -733,32 +725,10 @@ onMounted(async () => {
 <style scoped>
 .us-search-page {
   flex: 1;
+  height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-/* The reader side bar's tab row (ReaderSideModes), with text labels. */
-.us-page-tabs {
-  display: flex;
-  justify-content: flex-start;
-  gap: 2px;
-  flex-shrink: 0;
-  padding: 4px;
-  border-bottom: 1px solid var(--border-color);
-}
-.us-page-tab {
-  height: var(--toolbar-button-size, 28px);
-  padding: 0 10px;
-  border-radius: 4px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-.us-page-tab:hover {
-  color: var(--text-primary);
-}
-.us-page-tab.selected {
-  color: var(--accent-color);
-  background: var(--hover-bg);
 }
 .folder-search {
   flex: 1;

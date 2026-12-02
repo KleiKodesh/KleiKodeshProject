@@ -122,14 +122,13 @@ const emit = defineEmits<{ open: [event: MouseEvent] }>()
   text-overflow: ellipsis;
   user-select: text;
 }
-.result-subtitle {
-  /* Too long: the START is cut (ellipsis on the left), the end of the path stays visible. */
-  direction: rtl;
-  text-align: left;
-}
 .subtitle-text {
-  direction: ltr;
-  unicode-bidi: isolate;
+  /* Takes its direction from its own text: a Hebrew path reads right to left, flush right; a Latin one stays left to right. */
+  display: block;
+  unicode-bidi: plaintext;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .toc-text.file-path {
   direction: ltr;
