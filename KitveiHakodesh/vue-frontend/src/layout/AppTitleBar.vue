@@ -545,9 +545,6 @@ ${updateItem.text}` : t('layout.menu')"
   border: 1px solid var(--border-color);
   border-radius: 6px;
 }
-.bar-title:hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
 /* Pinned to the box's own edge rather than left in the flow, because .bar-title
    CENTERS its content ? in the flow the chevron would drift with the title's
    width and sit wherever the text happened to end. Absolute keeps it on the box's
