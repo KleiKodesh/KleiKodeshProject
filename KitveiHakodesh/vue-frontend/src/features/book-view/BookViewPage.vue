@@ -711,7 +711,6 @@ const inPlaceBookControls = computed<PdfBookControls>(() => ({
     : [],
   togglePanel: toggleCommentaryPanel,
 }))
-watch(editionReplacesBook, (on) => { if (!on) sideEditionStore.setInPlaceOpen(tabId, false) })
 onBeforeUnmount(() => sideEditionStore.setInPlaceOpen(tabId, false))
 /** Whether this side column shows the edition (not commentary) right now. */
 function isSideEditionIn(slot: CommentarySlot): boolean {
@@ -762,16 +761,29 @@ watch(() => sideEditionStore.pickSignal, (signal) => {
   panels[editionSlot.value].detachment.attach()
   panels[editionSlot.value].visible.value = true
 })
-// Switching sides while an edition is on screen moves it: the new side opens, and the side
-// it leaves closes (it was open only to show the edition).
-// (null while the edition replaces the book: no column to move)
-watch(() => (editionReplacesBook.value ? null : editionSlot.value), (newSlot, oldSlot) => {
-  if (!newSlot || !oldSlot) return
-  // Only a column open in place can be showing the edition; a commentary in its own window is not one.
-  if (!isWideScreen.value || !isOpenInPlace(oldSlot) || !sideEdition.value) return
-  panels[oldSlot].visible.value = false
-  panels[newSlot].detachment.attach()
-  panels[newSlot].visible.value = true
+// Switching the place while an edition is on screen moves it: the new place opens, and the side
+// column it leaves closes (it was open only to show the edition). The places are the two side
+// columns and 'replace' (the book's own place).
+watch(() => (editionReplacesBook.value ? 'replace' as const : editionSlot.value), (now, before) => {
+  // Leaving the book's place: the flag is read and cleared here, in one step (a separate watcher cleared it first).
+  const wasInPlace = before === 'replace' && now !== 'replace' && sideEditionStore.isInPlaceOpen(tabId)
+  if (wasInPlace) sideEditionStore.setInPlaceOpen(tabId, false)
+  if (!sideEdition.value) return
+  if (now === 'replace') {
+    // From a side column: only a column open in place can be showing the edition (a commentary in its own window is not one).
+    if (before !== 'replace' && isWideScreen.value && isOpenInPlace(before)) {
+      panels[before].visible.value = false
+      sideEditionStore.setInPlaceOpen(tabId, true)
+    }
+    return
+  }
+  if (before === 'replace') {
+    // From the book's place: the edition on screen there moves to the column.
+    if (!wasInPlace) return
+  } else if (!isWideScreen.value || !isOpenInPlace(before)) return
+  panels[now].detachment.attach()
+  panels[now].visible.value = true
+  if (before !== 'replace') panels[before].visible.value = false
 })
 onBeforeUnmount(() => {
   sideEditionStore.setShownEditionId(null)

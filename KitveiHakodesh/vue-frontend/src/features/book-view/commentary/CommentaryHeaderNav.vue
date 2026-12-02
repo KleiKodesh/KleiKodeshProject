@@ -17,6 +17,8 @@ import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useSettingsStore } from '@/stores/settingsStore'
 import type { PinnedCommentaryGroup } from '../bookViewTypes'
 import { useI18n } from 'vue-i18n'
 
@@ -55,6 +57,17 @@ defineExpose({ filterBtnRef })
 // button always stay. Widths are a button (24) plus the row's gap (2), a separator-and-gap for the pairs.
 const navEl = ref<HTMLElement | null>(null)
 const navWidth = useHostElementSize(navEl).width
+const hostWindow = useHostWindow()
+const settings = useSettingsStore()
+/** The room inside the row's padding - read from the element, so it is right from the first frame. */
+const contentWidth = computed(() => {
+  void navWidth.value
+  void settings.linesContentMaxWidth // the column width the row's side padding follows
+  const el = navEl.value
+  if (!el) return 0
+  const style = hostWindow.getComputedStyle(el)
+  return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+})
 type OverflowKey = 'detach' | 'follow' | 'open-book' | 'sections' | 'groups'
 const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'open-book', 'sections', 'groups']
 const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
@@ -64,13 +77,13 @@ const MORE_WIDTH = 26 // the more button: only counted once something has to col
 const collapsedKeys = computed<Set<OverflowKey>>(() => {
   const collapsed = new Set<OverflowKey>()
   const present = COLLAPSE_ORDER.filter((key) => key !== 'follow' || props.detached)
-  if (!navWidth.value) return collapsed
+  if (!contentWidth.value) return collapsed
   let used = FIXED_WIDTH + MIN_SEARCH + present.reduce((sum, key) => sum + ITEM_WIDTH[key], 0)
   // Nothing collapses (and no more button shows) until the row really does not fit.
-  if (used <= navWidth.value) return collapsed
+  if (used <= contentWidth.value) return collapsed
   used += MORE_WIDTH
   for (const key of present) {
-    if (used <= navWidth.value) break
+    if (used <= contentWidth.value) break
     collapsed.add(key)
     used -= ITEM_WIDTH[key]
   }
