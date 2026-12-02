@@ -1,0 +1,49 @@
+name: Fetch tikkun PDF (research)
+
+# One-off research helper: downloads the public-domain 245-column tikkun korim scan
+# (Wikimedia Commons "Tikkun-Koreim-HB50656.pdf", from HebrewBooks item 50656) and keeps it
+# as a workflow artifact for 7 days. The sandbox the research runs in is rate-limited by
+# both hosts, so the runner fetches it. Delete this file when the column starts are extracted.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/cool-shannon-nrlsdn]
+    paths: [.github/workflows/fetch-tikkun-pdf.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download
+        run: |
+          set -euo pipefail
+          UA='KleiKodeshProject-research/1.0 (https://github.com/KleiKodesh/KleiKodeshProject)'
+          url='https://upload.wikimedia.org/wikipedia/commons/8/88/Tikkun-Koreim-HB50656.pdf'
+          for i in 1 2 3 4; do
+            code=$(curl -sS -L -A "$UA" -o tikkun.pdf -w '%{http_code}' "$url" || true)
+            echo "attempt $i: HTTP $code"
+            [ "$code" = 200 ] && break
+            sleep $((i * 20))
+          done
+          [ "$code" = 200 ]
+      - name: Check it is the expected PDF
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y poppler-utils >/dev/null
+          file tikkun.pdf
+          sha256sum tikkun.pdf
+          ls -l tikkun.pdf
+          pdfinfo tikkun.pdf | tee info.txt
+          grep -q '^Pages: *377' info.txt
+          pdffonts tikkun.pdf | head -5
+          # does it carry a text layer? (page 20 as a sample)
+          pdftotext -f 20 -l 20 tikkun.pdf - | head -15 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tikkun-koreim-HB50656
+          path: tikkun.pdf
+          retention-days: 7
