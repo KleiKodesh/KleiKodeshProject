@@ -277,6 +277,8 @@ public sealed class FastDocViewPageSection
     public string? PageNumberFormat { get; set; }
     public FastDocViewHeaderFooterIds Headers { get; set; } = new();
     public bool HasEvenAndOddHeaders { get; set; }
+    /// <summary>Even pages swap the left and right margins (.docx settings w:mirrorMargins).</summary>
+    public bool HasMirrorMargins { get; set; }
     /// <summary>Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew.</summary>
     public FastDocViewPageFootnotes? PageFootnotes { get; set; }
 }

@@ -171,8 +171,9 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
       const image = k < 1
         ? await createImageBitmap(full, { resizeWidth: Math.round(full.width * k), resizeHeight: Math.round(full.height * k), resizeQuality: 'high' })
         : full
+      const blankSize = { width: full.width, height: full.height }
       if (image !== full) full.close()
-      added.push({ key: nextKey++, source: PRIMARY_SOURCE, pageIndex: -1, rotation: 0, blankSize: { width: image.width, height: image.height }, image })
+      added.push({ key: nextKey++, source: PRIMARY_SOURCE, pageIndex: -1, rotation: 0, blankSize, image })
     }
     if (!added.length) return
     const at = insertionIndex()

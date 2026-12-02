@@ -50,6 +50,7 @@ export function useHomeNavCards(navigate: (label: string) => unknown) {
       navDestination('folder', 'פתח קובץ'),
       navDestination('fileSearch', 'חיפוש קבצים'),
       navDestination('userSpace', 'אזור אישי'),
+      navDestination('userSpaceSearch', 'חיפוש תוכן בקבצים אישיים'),
       navDestination('globe', 'אתרים ותוספים'),
       navDestination('settings', 'הגדרות'),
     ]

@@ -3,12 +3,12 @@
  * The Pages view's page thumbnails (side bar tab), the PDF reader's twin (PdfReaderThumbnails.vue) for preview only: no
  * selection, no editing, no reordering. One WindowedScroller row per page, so only the rows near the view are in the DOM;
  * the row count and the pages come from the paginator's page index. A row draws its page with the paginator's own page
- * drawing, scaled down (FastDocViewThumbImage.vue); a page not laid out yet keeps the loading look until the layout reaches
+ * drawing, scaled down (PagedThumbImage.vue); a page not laid out yet keeps the loading look until the layout reaches
  * it. The current page is marked and kept in view; click or Enter goes there, Up / Down / Home / End move.
  */
 import { ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
-import FastDocViewThumbImage, { type FastDocViewThumbnailSource } from './FastDocViewThumbImage.vue'
+import PagedThumbImage, { type PagedThumbnailSource } from './PagedThumbImage.vue'
 
 const props = defineProps<{
   /** Pages in the document (estimated until the whole document is laid out). */
@@ -17,7 +17,7 @@ const props = defineProps<{
   laidOutCount: number
   /** The page at the top of the Pages view (1-based). */
   pageNumber: number
-  source: FastDocViewThumbnailSource
+  source: PagedThumbnailSource
 }>()
 const emit = defineEmits<{ select: [pageNumber: number] }>()
 
@@ -69,13 +69,13 @@ function onOpened() {
             type="button"
             class="thumb"
             :class="{ current: index + 1 === pageNumber, pending: index + 1 > laidOutCount }"
-            :title="$t('fastDocView.thumbnailPage', { n: source.label(index + 1) ?? index + 1 })"
+            :title="$t('components.pagedView.thumbnailPage', { n: source.label(index + 1) ?? index + 1 })"
             :disabled="index + 1 > laidOutCount"
             tabindex="-1"
             @click="go(index + 1)"
           >
             <span class="thumb-frame" :style="{ width: `${THUMB_WIDTH}px`, aspectRatio: String(source.aspect(index + 1)) }">
-              <FastDocViewThumbImage v-if="index + 1 <= laidOutCount" :page="index + 1" :css-width="THUMB_WIDTH" :source="source" :laid-out-count="laidOutCount" />
+              <PagedThumbImage v-if="index + 1 <= laidOutCount" :page="index + 1" :css-width="THUMB_WIDTH" :source="source" :laid-out-count="laidOutCount" />
               <span v-else class="thumb-pending" />
             </span>
             <span class="thumb-label">{{ index + 1 <= laidOutCount ? (source.label(index + 1) ?? index + 1) : '…' }}</span>

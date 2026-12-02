@@ -72,5 +72,9 @@
     "collapse": "Show less",
     "notes": "Notes",
     "noNotes": "No notes in this book yet"
+  },
+  "pagedView": {
+    "thumbnailPage": "Page {n}",
+    "pagesLoading": "Laying out the pages"
   }
 }

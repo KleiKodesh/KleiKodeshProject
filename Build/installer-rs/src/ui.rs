@@ -16,7 +16,7 @@ use crate::install::{self, apps::RunningApp, Action, Options, Request};
 use crate::layout::{Layout, KITVEI_EXE};
 use crate::payload::Payload;
 use crate::products::{Product, ALL};
-use crate::system::{launch, registry};
+use crate::system::{launch, registry, taskbar};
 use crate::{AppWindow, Choice, Installer, Lang, Page};
 
 const MACROS_TITLE: Text = Text::new("התקן פקודות מאקרו (VBA)", "Install VBA macros");
@@ -332,6 +332,9 @@ fn start_engine(
     st.set_step_text(SharedString::new());
     st.set_progress_title(progress_title(action, st.get_updating()).get(english).into());
     st.set_page(Page::Progress);
+    if let Some(h) = native_handle(ui) {
+        taskbar::indeterminate(h);
+    }
 
     let reporter = UiReporter { ui: ui.as_weak(), english, answer: answer.clone() };
     let (layout, payload) = (ctx.layout.clone(), ctx.payload.clone());
@@ -406,6 +409,10 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
             },
         ),
     };
+    if let Some(h) = native_handle(ui) {
+        taskbar::finish(h, result.is_err());
+        taskbar::flash_until_seen(h);
+    }
     st.set_failed(result.is_err());
     st.set_done_title(title.get(english).into());
     st.set_done_text(text.get(english).into());
@@ -426,7 +433,12 @@ impl install::Reporter for UiReporter {
     }
 
     fn progress(&self, fraction: f32) {
-        let _ = self.ui.upgrade_in_event_loop(move |ui| ui.global::<Installer>().set_progress(fraction));
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            ui.global::<Installer>().set_progress(fraction);
+            if let Some(h) = native_handle(&ui) {
+                taskbar::progress(h, fraction);
+            }
+        });
     }
 
     fn confirm_close(&self, apps: &[RunningApp]) -> bool {
@@ -504,4 +516,15 @@ fn launch_edge_app(page: &std::path::Path) {
 fn set_title_bar_dark(ui: &AppWindow, dark: bool) {
     use slint::winit_030::{winit::window::Theme, WinitWindowAccessor};
     ui.window().with_winit_window(|w| w.set_theme(Some(if dark { Theme::Dark } else { Theme::Light })));
+}
+
+/// The native window handle for taskbar calls; `None` if the backend cannot give one.
+fn native_handle(ui: &AppWindow) -> Option<isize> {
+    use slint::winit_030::{winit::raw_window_handle::{HasWindowHandle, RawWindowHandle}, WinitWindowAccessor};
+    ui.window()
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        })
+        .flatten()
 }

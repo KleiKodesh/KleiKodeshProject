@@ -217,6 +217,8 @@ export interface FastDocViewPageSection {
   pageNumberFormat?: string | null
   headers: { headerDefault: number; headerFirst: number; headerEven: number; footerDefault: number; footerFirst: number; footerEven: number }
   hasEvenAndOddHeaders: boolean
+  /** Even pages swap the left and right margins (.docx settings w:mirrorMargins). */
+  hasMirrorMargins?: boolean
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
 }

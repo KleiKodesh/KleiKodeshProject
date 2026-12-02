@@ -72,5 +72,9 @@
     "collapse": "הצגה מקוצרת",
     "notes": "הערות",
     "noNotes": "אין עדיין הערות בספר זה"
+  },
+  "pagedView": {
+    "thumbnailPage": "עמוד {n}",
+    "pagesLoading": "מסדר את העמודים"
   }
 }

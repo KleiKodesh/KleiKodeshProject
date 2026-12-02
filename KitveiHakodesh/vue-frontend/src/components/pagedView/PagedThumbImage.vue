@@ -1,6 +1,6 @@
 <script lang="ts">
-/** What a thumbnail asks the Pages view for (FastDocViewPagedView's exposed calls). */
-export interface FastDocViewThumbnailSource {
+/** What a thumbnail asks the Pages view for (PagedViewHost's exposed calls). */
+export interface PagedThumbnailSource {
   /** Draws page `page` (1-based) `width` px wide into `container` (the paginator's own drawing, scaled); false when not laid out. */
   draw(page: number, container: HTMLElement, width: number): Promise<boolean>
   /** Width / height of the page. */
@@ -9,8 +9,8 @@ export interface FastDocViewThumbnailSource {
   label(page: number): string | null
   /** Drawn thumbnails kept for reuse: a bounded cache shared by the panel's rows (see THUMBNAIL_CACHE_SIZE). */
   cache: Map<number, HTMLElement>
-  /** The document stylesheet's scope (data-fast-doc-view-root): set on the drawing only, never on the panel's own controls. */
-  scopeId: string
+  /** Attributes set on the drawing only (a document stylesheet's scope), never on the panel's own controls. */
+  drawingAttributes?: Record<string, string>
 }
 
 /** Drawn thumbnails kept (least recently used out): enough for a few screens of the panel scrolled back and forth. */
@@ -55,7 +55,7 @@ const hostWindow = useHostWindow()
 const props = defineProps<{
   page: number
   cssWidth: number
-  source: FastDocViewThumbnailSource
+  source: PagedThumbnailSource
   /** Pages laid out so far: a page that could not be drawn yet is tried again when it grows. */
   laidOutCount: number
 }>()
@@ -102,7 +102,7 @@ async function drawNow(target: HTMLElement, mine: number) {
     drawState = drawn ? 'done' : 'notLaidOut'
   } catch (error) {
     if (mine === generation) drawState = 'notLaidOut'
-    console.error('FastDocViewThumbImage: page thumbnail could not be drawn', { page: props.page, error })
+    console.error('PagedThumbImage: page thumbnail could not be drawn', { page: props.page, error })
   }
 }
 
@@ -115,7 +115,7 @@ onBeforeUnmount(() => { generation++ })
 
 <template>
   <span class="thumb-pic">
-    <span ref="host" class="thumb-drawing" :data-fast-doc-view-root="source.scopeId" />
+    <span ref="host" class="thumb-drawing" v-bind="source.drawingAttributes ?? {}" />
     <span v-if="pending" class="thumb-pending" />
   </span>
 </template>

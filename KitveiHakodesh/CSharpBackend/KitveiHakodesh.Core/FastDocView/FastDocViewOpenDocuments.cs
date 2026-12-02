@@ -212,6 +212,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         Use(documentId, document =>
         {
             bool evenAndOdd = (document as IWordDocumentWithHeadersFooters)?.HasEvenAndOddHeaders ?? false;
+            bool mirrorMargins = (document as IWordDocumentWithPageSides)?.HasMirrorMargins ?? false;
             var sections = new List<FastDocViewPageSection>(document.Sections.Count);
             foreach (WordDocumentSection s in document.Sections)
                 sections.Add(new FastDocViewPageSection
@@ -228,6 +229,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                         FooterDefault = s.Headers.FooterDefault, FooterFirst = s.Headers.FooterFirst, FooterEven = s.Headers.FooterEven,
                     },
                     HasEvenAndOddHeaders = evenAndOdd,
+                    HasMirrorMargins = mirrorMargins,
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes
                                     && notes.FootnoteRuleAt(s.FirstBlockIndex) is { Restart: WordDocumentNoteRestart.EachPage } rule
                         ? new FastDocViewPageFootnotes { Format = rule.Format, Start = rule.Start } : null,

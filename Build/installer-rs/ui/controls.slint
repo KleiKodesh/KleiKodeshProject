@@ -1,0 +1,112 @@
+import { Theme } from "theme.slint";
+
+// Own button and checkbox. The Fluent std-widgets take their accent from the Windows
+// accent colour (blue here) and cannot be overridden, so the installer draws these in
+// the Kitvei Hakodesh purple (Theme.accent).
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    min-width: 70px;
+    height: 32px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.primary ? transparent : Theme.border;
+    background: root.primary
+        ? (ta.pressed ? Theme.accent.darker(25%) : ta.has-hover ? Theme.accent.darker(12%) : Theme.accent)
+        : (ta.pressed ? Theme.border : ta.has-hover ? Theme.header : Theme.bg);
+    opacity: root.enabled ? 1 : 0.45;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.text;
+            color: root.primary ? (Theme.dark ? #000000 : #ffffff) : Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    // Keyboard focus ring.
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n" || e.text == "\r") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    accessible-role: checkbox;
+    accessible-checked: root.checked;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.toggled(); } }
+    width: 22px;
+    height: 22px;
+    opacity: root.enabled ? 1 : 0.45;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: root.checked ? 0px : 1px;
+        border-color: ta.has-hover ? Theme.accent : Theme.muted;
+        background: root.checked ? (ta.has-hover ? Theme.accent.darker(10%) : Theme.accent) : transparent;
+        if root.checked: Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 12;
+            viewbox-height: 12;
+            commands: "M 2 6.5 L 5 9.5 L 10 3";
+            stroke: Theme.dark ? #000000 : #ffffff;
+            stroke-width: 1.8px;
+            fill: transparent;
+        }
+    }
+    Rectangle {
+        border-radius: 4px;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.toggled();
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " ") {
+                    root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
