@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      FtsLib over the SeforimLibrarySearchEngine (tantivy) engine: a drop-in for FtsLib.csproj.
+      FtsLib's OWN sources (query parser, tokenizer, snippet locator, phrase check, scopes,
+      corpus interfaces) are linked from ..\FtsLib unchanged; only the SQLite FTS5 index
+      (FtsLib\Fts5) is replaced, by Fts5\Fts5SeforimIndex.cs here over the engine. Same
+      namespaces, types and members: Core switches by referencing this project instead.
+    -->
+    <TargetFrameworks>net48;net10.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>FtsLib</RootNamespace>
+    <AssemblyName>FtsLib</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible Condition="'$(TargetFramework)'=='net10.0'">true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\FtsLib\**\*.cs" Exclude="..\FtsLib\Fts5\**;..\FtsLib\obj\**;..\FtsLib\bin\**">
+      <Link>FtsLib\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Compile>
+    <Compile Include="..\..\KitveiHakodesh.Core\Common\AppRootFolder.cs" Link="Common\AppRootFolder.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <ProjectReference Include="..\..\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\SearchExpansion\expansion-routed.db">
+      <Link>SearchExpansion\expansion-routed.db</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>
