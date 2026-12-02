@@ -17,6 +17,8 @@ export interface Website {
   domains: string[]
   /** The site's icon when it is not at /favicon.ico. */
   icon?: string
+  /** The icon is drawn as a circle. */
+  roundIcon?: boolean
 }
 
 const websites = shallowRef<Website[]>([])
@@ -100,6 +102,11 @@ export function faviconUrl(url: string): string {
   } catch {
     return ''
   }
+}
+
+/** Whether the site's icon is drawn round. */
+export function isRoundIcon(url: string): boolean {
+  return websiteForUrl(url)?.roundIcon === true
 }
 
 /** Websites whose name (Hebrew or English) or address contains the typed text - the address-bar rows. */

@@ -2,7 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { documentIcon } from '@/utils/documentIcons'
 import UnreachableBadge from '@/layout/UnreachableBadge.vue'
-import { faviconUrl, loadWebsites } from './websitesList'
+import { faviconUrl, isRoundIcon, loadWebsites } from './websitesList'
 import { cachedWebsiteIconSource } from './cachedWebsiteIcon'
 import { useWebsiteUnreachable } from './websiteReachability'
 
@@ -43,6 +43,7 @@ onMounted(() => void loadWebsites())
       :width="size ?? 24"
       :height="size ?? 24"
       class="website-favicon"
+      :class="{ round: isRoundIcon(url) }"
       alt=""
       referrerpolicy="no-referrer"
       @error="failed = true"
@@ -62,5 +63,10 @@ onMounted(() => void loadWebsites())
 .website-favicon {
   object-fit: contain;
   flex-shrink: 0;
+}
+
+.website-favicon.round {
+  border-radius: 50%;
+  object-fit: cover;
 }
 </style>

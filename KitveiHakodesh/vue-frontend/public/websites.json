@@ -12,7 +12,7 @@
     { "id": "alhatorah", "name": "על התורה", "nameEn": "AlHaTorah", "url": "https://library.alhatorah.org/", "domains": ["alhatorah.org"] },
     { "id": "otzar-tablet", "name": "אוצר החכמה", "nameEn": "Otzar HaHochma", "url": "https://tablet.otzar.org/", "domains": ["otzar.org"] },
     { "id": "tashma", "name": "תא שמע", "url": "https://tashma.co.il/", "domains": ["tashma.co.il"], "icon": "https://tashma.co.il/img/newtashma.svg" },
-    { "id": "hameshiv", "name": "המשיב", "url": "https://hameshiv.com/", "domains": ["hameshiv.com"], "icon": "https://hameshiv.com/static/favicon-48.png" },
+    { "id": "hameshiv", "name": "המשיב", "url": "https://hameshiv.com/", "domains": ["hameshiv.com"], "icon": "websites-icons/hameshiv.png", "roundIcon": true },
     { "id": "responsa", "name": "פרויקט השו\"ת", "nameEn": "Bar-Ilan Responsa Project", "url": "https://www.responsa.co.il/", "domains": ["responsa.co.il"], "icon": "https://www.responsa.co.il/NetisUtils/images/HomePage/logo.gif" },
     { "id": "hebrewbooks", "name": "היברו-בוקס", "nameEn": "HebrewBooks", "url": "https://hebrewbooks.org/", "domains": ["hebrewbooks.org"] },
     { "id": "hebrewbooks-beta", "name": "היברו-בוקס בטא", "nameEn": "HebrewBooks Beta", "url": "https://beta.hebrewbooks.org/", "domains": ["beta.hebrewbooks.org"] },
@@ -22,7 +22,7 @@
     { "id": "shitufta", "name": "שיתופתא", "url": "https://shitufta.org.il/", "domains": ["shitufta.org.il"], "icon": "https://shitufta.org.il/logo.svg" },
     { "id": "mgketer", "name": "מקראות גדולות הכתר", "nameEn": "Mikraot Gedolot HaKeter", "url": "https://www.mgketer.org/", "domains": ["mgketer.org"] },
     { "id": "daf-yomi", "name": "פורטל הדף היומי", "nameEn": "Daf Yomi Portal", "url": "https://daf-yomi.com/dafYomi.aspx", "domains": ["daf-yomi.com"], "icon": "websites-icons/daf-yomi.png" },
-    { "id": "themercava", "name": "המרכבה", "nameEn": "Mercava", "url": "https://www.themercava.com/app/", "domains": ["themercava.com"] },
+    { "id": "themercava", "name": "המרכבה", "nameEn": "Mercava", "url": "https://www.themercava.com/app/", "domains": ["themercava.com"], "icon": "websites-icons/themercava.png", "roundIcon": true },
     { "id": "jewishbooks", "name": "ויקי ספרי קודש", "url": "https://wiki.jewishbooks.org.il/", "domains": ["wiki.jewishbooks.org.il"], "icon": "https://wiki.jewishbooks.org.il/mediawiki/Fi/favicon.ico" },
     { "id": "toratemet", "name": "תורת אמת", "nameEn": "Torat Emet", "url": "https://www.toratemetfreeware.com/", "domains": ["toratemetfreeware.com"] }
   ]
