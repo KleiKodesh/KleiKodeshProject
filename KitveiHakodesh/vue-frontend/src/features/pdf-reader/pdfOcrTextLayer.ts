@@ -1,4 +1,5 @@
 import { getDocument } from 'pdfjs-dist'
+import { deflate, inflate, readStreamObject, stripInvisibleText } from './pdfInvisibleText'
 import { appendObjects, lastTrailer, latin1, readObjectValue, valueEnd } from '@/features/pdf-organizer/pdfRotationUpdate'
 
 /**
@@ -31,12 +32,6 @@ const FONT_NAME = 'KKOcr'
 
 const num = (v: number) => String(Math.round(v * 1e6) / 1e6)
 
-async function pipeBytes(data: Uint8Array, transform: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(transform)
-  return new Uint8Array(await new Response(stream).arrayBuffer())
-}
-const inflate = (data: Uint8Array) => pipeBytes(data, new DecompressionStream('deflate'))
-const deflate = (data: Uint8Array) => pipeBytes(data, new CompressionStream('deflate'))
 
 /** An object of Tesseract's PDF: its dictionary text and, when it has one, its stream bytes. */
 interface TessObject {
@@ -101,10 +96,12 @@ const refParts = (v: string) => {
 }
 
 /**
- * `bytes` with the Tesseract text of `pages` added as invisible text. Throws for an encrypted file
- * (its strings and streams would have to be encrypted too).
+ * `bytes` with the Tesseract text of `pages` added as invisible text. With `replaceOld`, the page's
+ * existing INVISIBLE text (an earlier OCR layer; see pdfInvisibleText) is taken out first, so the layer
+ * is replaced and not doubled. Throws for an encrypted file (its strings and streams would have to be
+ * encrypted too).
  */
-export async function addOcrTextLayer(bytes: Uint8Array, pages: OcrPageText[]): Promise<Uint8Array> {
+export async function addOcrTextLayer(bytes: Uint8Array, pages: OcrPageText[], options: { replaceOld?: boolean } = {}): Promise<Uint8Array> {
   if (!pages.length) return bytes
   const text = latin1(bytes)
   const trailer = lastTrailer(text)
@@ -183,6 +180,8 @@ export async function addOcrTextLayer(bytes: Uint8Array, pages: OcrPageText[]): 
     return resources.slice(0, key.start) + `/Font ${merged}` + resources.slice(key.end)
   }
 
+  /** Content streams already rewritten (a stream can be shared by pages). */
+  const rewritten = new Set<string>()
   for (const p of pages) {
     const ref = refs.get(p.pageIndex)
     if (!ref) continue
@@ -217,6 +216,26 @@ export async function addOcrTextLayer(bytes: Uint8Array, pages: OcrPageText[]): 
         const target = await objectText(refParts(contentsKey.value))
         own = target?.trim().startsWith('[') ? target.trim().slice(1, -1) : contentsKey.value
       } else own = contentsKey.value.trim().replace(/^\[|\]$/g, '')
+    }
+    if (options.replaceOld) {
+      for (const m of own.matchAll(/(\d+)\s+(\d+)\s+R/g)) {
+        const key = `${m[1]} ${m[2]}`
+        if (rewritten.has(key)) continue
+        rewritten.add(key)
+        try {
+          const object = readStreamObject(bytes, text, Number(m[1]), Number(m[2]))
+          if (!object) continue
+          const filter = /\/Filter\s*(?:\[\s*)?\/(\w+)/.exec(object.dict)?.[1]
+          if ((filter && filter !== 'FlateDecode') || /\/DecodeParms/.test(object.dict)) continue
+          const stripped = stripInvisibleText(latin1(filter ? await inflate(object.data) : object.data))
+          if (stripped === null) continue
+          const repacked = latin1(await deflate(Uint8Array.from(stripped, (c) => c.charCodeAt(0))))
+          parts.push({ num: Number(m[1]), gen: Number(m[2]), body: stream(`<</Length ${repacked.length} /Filter /FlateDecode>>`, repacked) })
+        } catch (err) {
+          // A stream that can not be read or unpacked is left as it is (its old text, if any, stays): the rest goes on.
+          console.warn('[PdfReaderOcr] content stream left as it is', key, err)
+        }
+      }
     }
     const resources = await withFont(await resourcesOf(dict))
 

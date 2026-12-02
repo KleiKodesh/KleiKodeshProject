@@ -272,12 +272,12 @@ export function usePdfPageEdits(
   }
 
   /** The recognised words of pages as a text layer (invisible text on the pages; see pdfOcrTextLayer). */
-  async function addTextLayer(results: OcrPageText[]) {
+  async function addTextLayer(results: OcrPageText[], replaceOld = false) {
     if (!results.length) return
     const doc = currentDocument()
     const keep = pdf.viewState()
     const bytes = await build(doc, pagesOf(Array.from({ length: pageCount.value }, (_, i) => i)))
-    await saving.showEditedPages(await addOcrTextLayer(bytes, results), true, keep)
+    await saving.showEditedPages(await addOcrTextLayer(bytes, results, { replaceOld }), true, keep)
   }
 
   /** Crop pages: `boxes` = the visible area per page (0-based index, PDF user space); other pages stay as they are. */
@@ -349,7 +349,7 @@ export function usePdfPageEdits(
     undo: () => run(undo),
     exportSelected: () => run(exportSelected),
     addImages: (files: File[]) => run(() => addImagePages(files)),
-    textLayer: (results: OcrPageText[]) => run(() => addTextLayer(results)),
+    textLayer: (results: OcrPageText[], replaceOld = false) => run(() => addTextLayer(results, replaceOld)),
     rotate: (delta: 90 | -90) => run(() => rotatePages(delta)),
     crop: (boxes: Map<number, [number, number, number, number]>) => run(() => cropPages(boxes)),
   }

@@ -171,7 +171,8 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits) {
         showToast(t('pdfViewer.ocr.layer.changed'), { variant: 'error' })
         return
       }
-      await edits.textLayer(results)
+      // "Overwrite" on (not only-missing): the old invisible text of these pages goes, the new takes its place.
+      await edits.textLayer(results, !onlyMissing)
       showToast(t('pdfViewer.ocr.layer.done', { count: results.length }))
     } catch (err) {
       console.error('[PdfReaderOcr] text layer failed', err)
