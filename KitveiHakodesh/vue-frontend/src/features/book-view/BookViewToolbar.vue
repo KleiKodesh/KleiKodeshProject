@@ -149,7 +149,7 @@ const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3)
+  void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 function toggleFlowText() {
   settingsStore.linesLayout = flowText.value ? 'rows' : 'flow'
@@ -380,7 +380,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
         break
       case 'display-settings':
-        if (displaySettingsRef.value) items.push(...displaySettingsRef.value.moreMenuRows())
+        if (displaySettingsRef.value) items.push(displaySettingsRef.value.moreMenuRow())
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })

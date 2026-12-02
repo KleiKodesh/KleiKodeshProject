@@ -37,7 +37,7 @@ const items = computed<ContextMenuItem[]>(() =>
 const changed = computed(() => !options.value.highlightAll || options.value.caseSensitive || options.value.entireWord || options.value.matchDiacritics)
 function open() {
   const r = button.value?.getBoundingClientRect()
-  if (r) void menu.value?.showAtPosition(r.left, r.bottom)
+  if (r) void menu.value?.showAtPosition(r.left, r.bottom, r.right)
 }
 </script>
 

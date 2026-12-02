@@ -254,7 +254,7 @@ const moreMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openMore() {
   const r = moreButton.value?.getBoundingClientRect()
   // A hair below the toolbar (3px), as all the PDF toolbar's dropdowns.
-  if (r) void moreMenu.value?.showAtPosition(r.left, r.bottom + 3)
+  if (r) void moreMenu.value?.showAtPosition(r.left, r.bottom + 3, r.right)
 }
 function radio<V>(options: IconDropdownOption<V>[], value: V | null, pick: (v: V) => void): ContextMenuLeafItem[] {
   return choiceItems(options, value, pick, () => moreMenu.value?.hide())

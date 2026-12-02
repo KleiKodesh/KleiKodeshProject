@@ -39,6 +39,7 @@ describe('collapse order', () => {
       'sync-commentaries',
       'related-books',
       'clean-text',
+      'display-settings',
       'pages-paper',
       'pages-fit',
       'lines-layout',

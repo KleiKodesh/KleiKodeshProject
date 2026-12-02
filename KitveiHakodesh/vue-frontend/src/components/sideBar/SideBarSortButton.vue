@@ -23,7 +23,7 @@ const items = computed<ContextMenuItem[]>(() => props.options.map((option) => ({
 function open(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   // A hair below the button (3px), as the toolbars' dropdowns.
-  void menu.value?.showAtPosition(rect.left, rect.bottom + 3)
+  void menu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 </script>
 

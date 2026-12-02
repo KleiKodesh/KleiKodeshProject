@@ -56,7 +56,7 @@ const menuItems = computed<ContextMenuItem[]>(() =>
 
 function openMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  void menuRef.value?.showAtPosition(rect.left, rect.bottom)
+  void menuRef.value?.showAtPosition(rect.left, rect.bottom, rect.right)
 }
 </script>
 

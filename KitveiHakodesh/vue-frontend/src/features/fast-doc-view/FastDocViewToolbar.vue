@@ -134,7 +134,7 @@ const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3)
+  void viewMenu.value?.showAtPosition(rect.left, rect.bottom + 3, rect.right)
 }
 const lowestZoom = computed(() => props.zoomMin ?? ZOOM_CONFIG.MIN)
 const atFirstPage = computed(() => (props.pageNumber ?? 1) <= 1)

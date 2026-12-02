@@ -76,6 +76,8 @@ export interface ContextMenuSubmenuItem {
   /** The submenu is opening: fetch its list here (its items may be rebuilt as the list arrives). */
   onOpen?: () => void
   items: ContextMenuLeafItem[]
+  /** Drill-in menus only: a component shown under the back row in place of `items` (a form, e.g. display settings). */
+  component?: import('vue').Component
 }
 
 export type ContextMenuItem =
@@ -181,11 +183,19 @@ const drilledItem = computed(() =>
 // Where the menu was asked to open: re-placed from here when its size changes on drilling.
 let anchorX = 0
 let anchorY = 0
+let anchorRightEdge: number | undefined
+/** The menu's left edge: in a right-to-left layout with a button anchor, its right edge sits on the button's. */
+function leftEdgeFor(width: number): number {
+  const rtl = anchorRightEdge !== undefined && menuRef.value != null && hostWindow.getComputedStyle(menuRef.value).direction === 'rtl'
+  // clamped, so a button at the window edge does not make placeAlong flip the menu a whole width away
+  return rtl ? Math.max(VIEWPORT_MARGIN, Math.min(anchorRightEdge! - width, hostWindow.innerWidth - VIEWPORT_MARGIN - width)) : anchorX
+}
 async function refit(): Promise<void> {
   await nextTick()
   if (!menuRef.value) return
   const rect = menuRef.value.getBoundingClientRect()
-  x.value = placeAlong(anchorX, anchorX, rect.width, hostWindow.innerWidth)
+  const left = leftEdgeFor(rect.width)
+  x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
   y.value = placeAlong(anchorY, anchorY, rect.height, hostWindow.innerHeight)
 }
 function drillInto(index: number): void {
@@ -232,7 +242,8 @@ useDropdownClose(menuRef, () => {
   visible.value = false
   // No viewport fit: showAtPosition places the menu itself (4px margin, CSS max-height). The fit
   // uses an 8px margin, so a menu flipped up to end at its button got capped a few px short and scrolled.
-}, { ignore: [submenuElement], fitToViewport: false })
+// '.select-dropdown': the font picker of a drilled-in form teleports its list to the body.
+}, { ignore: [submenuElement, '.select-dropdown'], fitToViewport: false })
 
 async function show(event: MouseEvent) {
   event.preventDefault()
@@ -240,12 +251,18 @@ async function show(event: MouseEvent) {
   await showAtPosition(event.clientX, event.clientY)
 }
 
-async function showAtPosition(clientX: number, clientY: number) {
+/**
+ * `anchorRight`: the right edge of the button the menu hangs from. In a right-to-left layout the
+ * menu then lines its RIGHT edge up with the button's (clientX is the button's left edge, the
+ * left-to-right alignment); without it, or in left-to-right, clientX is the menu's left edge.
+ */
+async function showAtPosition(clientX: number, clientY: number, anchorRight?: number) {
   saveSelection()
   closeSubmenu()
   drilledIndex.value = null
   anchorX = clientX
   anchorY = clientY
+  anchorRightEdge = anchorRight
   x.value = clientX
   y.value = clientY
   visible.value = true
@@ -255,7 +272,8 @@ async function showAtPosition(clientX: number, clientY: number) {
     // side lacks room, and only when neither fits clamp into the viewport (the menu
     // scrolls only when it is taller than the whole window).
     const rect = menuRef.value.getBoundingClientRect()
-    x.value = placeAlong(clientX, clientX, rect.width, hostWindow.innerWidth)
+    const left = leftEdgeFor(rect.width)
+    x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
     y.value = placeAlong(clientY, clientY, rect.height, hostWindow.innerHeight)
   }
 }
@@ -284,7 +302,7 @@ defineExpose({ show, showAtPosition, hide })
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <div v-if="visible" ref="menuRef" class="context-menu" :class="{ 'drill-in': drillIn }" :style="menuStyle" @click.stop @mousedown.prevent @scroll="closeSubmenu">
+    <div v-if="visible" ref="menuRef" class="context-menu" :class="{ 'drill-in': drillIn, 'drilled-form': !!drilledItem?.component }" :style="menuStyle" @click.stop @mousedown.prevent @scroll="closeSubmenu">
       <!-- Drilled into a submenu: a back row naming it, then its items in place of the list. -->
       <template v-if="drilledItem">
         <!-- Sticky: the way back stays in view however far the list scrolls. -->
@@ -295,7 +313,8 @@ defineExpose({ show, showAtPosition, hide })
           </div>
           <div class="context-menu-separator" />
         </div>
-        <template v-for="(child, childIndex) in drilledItem.items" :key="childIndex">
+        <component :is="drilledItem.component" v-if="drilledItem.component" @close="hide" />
+        <template v-for="(child, childIndex) in drilledItem.items" v-else :key="childIndex">
           <div v-if="child.type === 'separator'" class="context-menu-separator" />
           <div v-else-if="child.type === 'heading'" class="context-menu-heading">{{ (child as ContextMenuHeadingItem).label }}</div>
           <div
@@ -561,6 +580,10 @@ defineExpose({ show, showAtPosition, hide })
 /* A toolbar's "more" menu (drillIn), list and drilled submenu alike: at most two thirds of the window. */
 .context-menu.drill-in {
   max-height: calc(100vh * 2 / 3);
+}
+/* A drilled-in form (display settings) takes the page's height: cut off only if it truly does not fit. */
+.context-menu.drill-in.drilled-form {
+  max-height: calc(100vh - 8px);
 }
 .context-menu-submenu-parent {
   position: relative;

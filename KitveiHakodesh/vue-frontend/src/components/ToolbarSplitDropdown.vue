@@ -19,6 +19,8 @@ const props = defineProps<{
   disabled?: boolean
   /** One plain button that opens the dropdown: no chevron half, no separators. */
   single?: boolean
+  /** A wider, taller panel for form content (sliders, pickers) instead of option rows. */
+  wide?: boolean
 }>()
 const emit = defineEmits<{ toggle: [] }>()
 
@@ -31,6 +33,8 @@ const mainButtonRef = ref<HTMLElement | null>(null)
 
 const { justClosed } = useDropdownClose(dropdownRef, () => (isOpen.value = false), {
   toggleButton: computed(() => (props.single ? mainButtonRef.value : toggleButtonRef.value)),
+  // a form's font picker teleports its list to the body
+  ignore: ['.select-dropdown'],
 })
 useDropdownViewportFit(dropdownRef)
 
@@ -64,7 +68,7 @@ defineExpose({ close, toggleOpen })
       <IconChevronDown12Regular />
     </button>
 
-    <div v-if="isOpen" ref="dropdownRef" class="split-dropdown-panel" title="" :class="`dropdown-${toolbarPosition}`">
+    <div v-if="isOpen" ref="dropdownRef" class="split-dropdown-panel" title="" :class="[`dropdown-${toolbarPosition}`, { wide }]">
       <slot />
     </div>
   </div>
@@ -145,6 +149,13 @@ button:disabled {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
   z-index: 100;
   padding: 2px 0;
+}
+
+.split-dropdown-panel.wide {
+  /* the same width range as the option dropdowns (180-300px); only taller */
+  max-width: 90vw;
+  /* as tall as the content needs, but never out of the page */
+  max-height: calc(100vh - 90px);
 }
 
 .dropdown-top {
