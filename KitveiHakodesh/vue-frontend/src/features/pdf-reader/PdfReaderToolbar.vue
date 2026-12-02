@@ -197,6 +197,8 @@ type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'book-panels', group: 'panels', zone: 'start', width: 3 },
+  { key: 'bookmark', group: 'panels', zone: 'start' },
+  { key: 'note', group: 'panels', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
   { key: 'paper', group: 'layout', zone: 'start' },
   { key: 'page-numbers', group: 'layout', zone: 'start' },
@@ -209,9 +211,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'book-back', group: 'tools', zone: 'center' },
   { key: 'zoom', group: 'zoom', zone: 'center', width: () => boxWidth('zoom') },
   { key: 'preset', group: 'zoom', zone: 'center' },
-  { key: 'bookmark', group: 'annotate', zone: 'end' },
-  { key: 'note', group: 'annotate', zone: 'end' },
-  { key: 'edit', group: 'tools', zone: 'end' },
+      { key: 'edit', group: 'tools', zone: 'end' },
   { key: 'ocr', group: 'tools', zone: 'end' },
   { key: 'organize', group: 'document', zone: 'end' },
   { key: 'rail-toggle', group: 'rail', zone: 'end' },
@@ -409,6 +409,16 @@ function discardZoom(event: KeyboardEvent) {
       <component :is="panelIcon(panel.slot, panel.visible)" />
     </button>
     </template>
+    <template v-if="shown('bookmark')">
+    <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
+      <IconBookmarkAdd20Regular />
+    </button>
+    </template>
+    <template v-if="shown('note')">
+    <button :class="{ active: noteActive }" :aria-pressed="noteActive" :title="withKey($t('pdfReader.notes.tool'), K.editTool.note)" @click="emit('addNote')">
+      <IconComment20Regular />
+    </button>
+    </template>
     <template v-if="shown('scroll')">
     <PdfIconDropdown :menu-title="withKey($t('components.pagedView.viewMenu'), K.scrollCycle)" :options="displayOptions" :value="displayValue" @select="pickDisplay" />
     </template>
@@ -530,16 +540,6 @@ function discardZoom(event: KeyboardEvent) {
     <button v-if="shown('rail-toggle')" :class="{ active: readingRailVisible }" :title="$t('bookView.toolbar.rail')" @click="readingRailVisible = !readingRailVisible">
       <IconLayoutColumnOneThirdLeft20Regular />
     </button>
-    <template v-if="shown('bookmark')">
-    <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
-      <IconBookmarkAdd20Regular />
-    </button>
-    </template>
-    <template v-if="shown('note')">
-    <button :class="{ active: noteActive }" :aria-pressed="noteActive" :title="withKey($t('pdfReader.notes.tool'), K.editTool.note)" @click="emit('addNote')">
-      <IconComment20Regular />
-    </button>
-    </template>
     <template v-if="shown('edit')">
     <button data-pdf-edit-button :class="{ active: editVisible }" :aria-pressed="editVisible" :title="withKey($t('pdfReader.toggleEdit'), K.edit)" @click="emit('toggleEdit')">
       <IconEdit20Filled v-if="editVisible" />
