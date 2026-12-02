@@ -715,8 +715,8 @@ function onSideSearchSelect(index: number) {
 // toolbar setting the book view uses).
 const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
-const readingRailVisible = computed(() => settingsStore.readingRailVisible)
-const BARS = ['top', 'rail'] as const
+// One bar: the rail's controls are static rows of the top bar's "more" menu (FastDocViewToolbar).
+const BARS = ['top'] as const
 /** Which edge the toolbar is docked to: the book view's app-wide setting (dragging either toolbar moves both). */
 const toolbarPosition = computed(() => bookViewStore.toolbarPosition)
 useFastDocViewCommands({
@@ -1259,8 +1259,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       v-for="bar in BARS"
       :key="bar"
       :bar="bar"
-      :ref="(el) => { if (bar === 'rail') toolbarRef = el as InstanceType<typeof FastDocViewToolbar> | null }"
-      v-show="bar === 'top' || readingRailVisible"
+      :ref="(el) => { toolbarRef = el as InstanceType<typeof FastDocViewToolbar> | null }"
       :style="{ gridArea: bar }"
       class="fast-doc-view-frame-toolbar"
       :file-path="filePath"

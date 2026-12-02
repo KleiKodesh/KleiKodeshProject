@@ -11,7 +11,7 @@
   "zoomOut": "הקטן (Ctrl-)\nטקסט: {text}% {'|'} הערות: {notes}%\nאיפוס: Ctrl+0",
   "footnote": "הערת שוליים",
   "endnote": "הערת סוף",
-  "openAsPdf": "פתח כ-PDF (דרך Word)",
+  "openAsPdf": "המר ל-PDF",
   "openAsPdfFailed": "הפתיחה כ-PDF נכשלה",
   "indexBuildFailed": "רק חלק מהמסמך נטען. פתחו את הקובץ מחדש.",
   "cancelOpenAsPdf": "ביטול ההמרה ל-PDF",
@@ -37,7 +37,7 @@
   "notesPlaceLeft": "הערות משמאל",
   "copyFailed": "לא ניתן היה להעתיק את הטקסט שנבחר.",
   "viewContinuous": "רציף (בלי עמודים)",
-  "ignoreMargins": "התעלם משולי המסמך\nרוחב עמודת קריאה רגיל",
+  "ignoreMargins": "שולי מסמך מנורמלים",
   "readError": "חלק מהמסמך לא ניתן לקריאה",
   "openFailure": {
     "encrypted": "הקובץ מוגן בסיסמה. הסירו את הסיסמה ב-Word ופתחו שוב.",
