@@ -510,6 +510,16 @@ export function disposeLocalFileHost(filePath: string): void {
 }
 
 /**
+ * True when the host serves this page origin (http://kitvei-pages-<n>) by a plain folder mapping: no service worker
+ * to wait for, so no anchor (htmlPageAnchors.ts). False for the service-worker route, or without a host.
+ */
+export async function htmlPageIsNative(origin: string): Promise<boolean> {
+  if (!hasHostBridge) return false
+  const reply = (await action('htmlPageMode', { origin })) as { native?: boolean } | null
+  return !!reply?.native
+}
+
+/**
  * Toggle the host user control visibility — pops the viewer out into a floating window
  * or returns it to the VSTO task pane / host form.
  */

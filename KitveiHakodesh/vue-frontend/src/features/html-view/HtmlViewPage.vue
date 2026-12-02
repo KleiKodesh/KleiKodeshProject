@@ -18,6 +18,7 @@ import { useIframeScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { HTML_PAGE_SANDBOX, hostedPageOrigin } from './htmlPageAddress'
 import { acquirePageAnchor, releasePageAnchor } from './htmlPageAnchors'
+import { htmlPageIsNative } from '@/webview-host/bridge'
 
 const localFileStore = useLocalFileStore()
 const settingsStore = useSettingsStore()
@@ -55,6 +56,12 @@ async function showFrame(url: string | null) {
   const origin = hostedPageOrigin(url)
   if (!origin) { releaseHeldOrigin(); frameSrc.value = url; return }
   frameSrc.value = null
+  // A folder the host serves by a plain mapping needs no worker, so no anchor (its page may register its own worker).
+  if (await htmlPageIsNative(origin).catch(() => false)) {
+    releaseHeldOrigin()
+    if (src.value === url) frameSrc.value = url
+    return
+  }
   const previous = heldOrigin
   heldOrigin = origin
   try {
