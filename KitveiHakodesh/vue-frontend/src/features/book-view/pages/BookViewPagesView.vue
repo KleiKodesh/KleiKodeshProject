@@ -358,6 +358,14 @@ defineExpose({
 .book-view-pages-root {
   height: 100%;
   position: relative;
+  /* a column: the Pages view takes the height left, so IT scrolls (a plain block let it grow to all pages' height) */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.book-view-pages-root > .book-view-pages {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* the page's own width is the column: no reading-column padding or max width inside a page */
 .book-view-pages :deep(.book-page-line) {
