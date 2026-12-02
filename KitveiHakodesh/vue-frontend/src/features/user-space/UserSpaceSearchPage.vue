@@ -733,6 +733,7 @@ onMounted(async () => {
 <style scoped>
 .us-search-page {
   flex: 1;
+  height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;

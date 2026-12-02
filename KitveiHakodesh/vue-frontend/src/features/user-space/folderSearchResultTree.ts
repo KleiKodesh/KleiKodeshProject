@@ -67,8 +67,13 @@ export function buildFolderSearchResultTree(paths: readonly string[], display: D
   const searched = rootPaths.map((r) => r.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase())
   const anchoredRoots = [...new Set(searched)]
     .filter((r) => !searched.some((o) => o !== r && r.startsWith(`${o}\\`)))
-    .map((r) => childByKey.get(r))
-    .filter((n): n is CategoryNode & { folderPath: string } => !!n)
+    // A searched folder without a result stays in the tree too (empty): the filter always lists the User Space folders.
+    .map((r) => {
+      const found = childByKey.get(r)
+      if (found) return found
+      const original = rootPaths.map((p) => p.replace(/\//g, '\\').replace(/\\+$/, '')).find((p) => p.toLowerCase() === r) ?? r
+      return makeNode(splitPath(original).pop() ?? original, original)
+    })
   // Only when they hold every result (a result outside them would vanish from the tree).
   const covered = paths.every((p) => anchoredRoots.some((n) => p.replace(/\//g, '\\').toLowerCase().startsWith(`${n.folderPath.toLowerCase()}\\`)))
   if (anchoredRoots.length && covered) roots = anchoredRoots
