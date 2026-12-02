@@ -5,11 +5,11 @@ using SeforimSearch.Engine;
 namespace KitveiHakodesh.Core.UserSpace;
 
 /// <summary>
-/// One search over several folder indexes as ONE engine search (a <see cref="SeforimUserIndexSet"/>: the union of their segments,
+/// One search over several folder indexes as ONE engine search (a <see cref="UserSpaceIndexSet"/>: the union of their segments,
 /// so every count, cap and BM25 statistic is global), filtered to the requested folders by path prefix. Hits stream in the
 /// engine's order as they are decided; each page of hits gets its snippets located and goes out packed as the no-index folder
 /// search packs its hits (<see cref="UserSpaceFolderTextSearchChunk"/>), so the page reuses its results list.
-/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="SeforimUserIndexSet.LineTexts"/>); a FastDocView
+/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="UserSpaceIndexSet.LineTexts"/>); a FastDocView
 /// file's blocks and notes are not, so they are read back by locator through FastDocView's random-access index (the sidecar kept in
 /// the folder index's directory) with the very text path they were indexed with (<see cref="UserSpaceFolderIndexFastDocViewText"/>),
 /// and handed to the engine with the hit's line id (<see cref="SearchSession.LocateLines"/>), as a library host does.</para>
@@ -32,7 +32,7 @@ internal static class UserSpaceFolderIndexSearch
         private static long _nextId;
         public long Id { get; } = Interlocked.Increment(ref _nextId);
         public object Lock { get; } = new();
-        public required SeforimUserIndexSet Set { get; init; }
+        public required UserSpaceIndexSet Set { get; init; }
         public required SearchSession Session { get; init; }
         public required OpenDocuments Documents { get; init; }
         /// <summary>Each document's path by its book id, over every index of the set (read once).</summary>
@@ -47,7 +47,7 @@ internal static class UserSpaceFolderIndexSearch
 
         /// <summary>A search over the shared <paramref name="set"/> (every open index, <paramref name="entries"/>), filtered to
         /// <paramref name="pathPrefixes"/>.</summary>
-        public static Live Open(SeforimUserIndexSet set, IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
+        public static Live Open(UserSpaceIndexSet set, IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
             UserSpaceFolderIndexSearchOptions request, CancellationToken token)
         {
             var options = new SearchOptions(request.Query ?? "")

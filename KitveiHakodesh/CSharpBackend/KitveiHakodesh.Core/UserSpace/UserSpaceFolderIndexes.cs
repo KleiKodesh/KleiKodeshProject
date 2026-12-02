@@ -35,7 +35,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     /// two sets over different indexes would replace each other's. A search reads only its folders through the path filter.
     /// Rebuilt under the write side when the indexes change (<see cref="_setEntries"/> = the indexes it was built over).
     /// </summary>
-    private SeforimUserIndexSet? _set;
+    private UserSpaceIndexSet? _set;
     private List<UserSpaceFolderIndexEntry> _setEntries = new();
     private readonly object _setLock = new();
     /// <summary>The latest searches, kept for the snippets of the rows their pages show (one per tab, a few at most); each closed when
@@ -94,7 +94,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 }
                 try
                 {
-                    SeforimUserIndex engine = SeforimUserIndex.Open(UserSpaceFolderIndexPaths.EngineDirectory(directory));
+                    NativeAbi.UseMessagePack();   // the engine answers in MessagePack (once per process)
+                    UserSpaceIndex engine = UserSpaceIndex.Open(UserSpaceFolderIndexPaths.EngineDirectory(directory));
                     var entry = new UserSpaceFolderIndexEntry(meta.Folder, directory, engine, meta);
                     lock (entry.State) entry.State.Documents = engine.Index.Documents().Count;
                     lock (_gate) _entries.Add(entry);
@@ -135,7 +136,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
             string directory = UserSpaceFolderIndexPaths.DirectoryOf(real);
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);   // a leftover no meta file claims
-            SeforimUserIndex engine = SeforimUserIndex.Create(UserSpaceFolderIndexPaths.EngineDirectory(directory));
+            NativeAbi.UseMessagePack();
+            UserSpaceIndex engine = UserSpaceIndex.Create(UserSpaceFolderIndexPaths.EngineDirectory(directory));
             var meta = new UserSpaceFolderIndexMeta { Folder = real };
             try { meta.Write(directory); }
             catch
@@ -184,8 +186,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             {
                 CloseLives();
                 DetachSet();
-                foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
-                entry.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
+                foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
+                entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
                 entry.Engine.Dispose();
             }
             string error = DeleteDirectoryReporting(entry.Directory);
@@ -301,7 +303,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         QueueUpdatesForSearch(involved);   // never waited for: the search reads the indexes as they are
         // the shutdown stops it too: Dispose waits for the gate's write side
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-        (IDisposable reading, SeforimUserIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
         {
             if (involved.All(e => e.IsRemoved))
@@ -326,7 +328,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         await Opened().ConfigureAwait(false);
         if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length) throw new ArgumentException("HitIndexes and the line id halves differ in length.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-        (IDisposable reading, SeforimUserIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
         {
             long[] lineIds = Enumerable.Range(0, request.HitIndexes.Length).Select(request.LineId).ToArray();
@@ -360,7 +362,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     /// side (<see cref="RemoveFolderAsync"/>); otherwise the new set holds every index of the old (same lead, more peers), so the kept
     /// searches go on reading through it.
     /// </summary>
-    private async Task<(IDisposable Reading, SeforimUserIndexSet Set, List<UserSpaceFolderIndexEntry> All)> ReadSetAsync(CancellationToken token)
+    private async Task<(IDisposable Reading, UserSpaceIndexSet Set, List<UserSpaceFolderIndexEntry> All)> ReadSetAsync(CancellationToken token)
     {
         IDisposable reading = await _searchGate.ReadAsync(token).ConfigureAwait(false);
         try
@@ -374,7 +376,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                     // the lead stays the first index and the order is kept: the old set's indexes are a prefix of the new one's
                     bool grows = _set is not null && _setEntries.Count <= all.Count && _setEntries.SequenceEqual(all.Take(_setEntries.Count));
                     if (_set is not null && !grows) CloseLives();   // not reached outside a removal (which detached already); safe anyway
-                    _set = new SeforimUserIndexSet(all.Select(e => e.Engine).ToList());
+                    _set = new UserSpaceIndexSet(all.Select(e => e.Engine).ToList());
                     _setEntries = all;
                 }
                 return (reading, _set, all);
@@ -395,7 +397,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     private void DetachSetLocked()
     {
-        if (_set is not null) foreach (UserSpaceFolderIndexEntry entry in _setEntries) if (!entry.IsRemoved) entry.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
+        if (_set is not null) foreach (UserSpaceFolderIndexEntry entry in _setEntries) if (!entry.IsRemoved) entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
         _set = null;
         _setEntries = new();
     }
@@ -531,7 +533,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         _searchGate.WriteAsync(CancellationToken.None).GetAwaiter().GetResult();   // held to the end: nothing reads after the shutdown
         CloseLives();
         DetachSet();
-        foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
+        foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Dispose();
     }
 }
