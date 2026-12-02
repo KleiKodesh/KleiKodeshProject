@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * The clean-text dropdown button in the BookView toolbar (Ctrl+D opens it): five checkboxes,
+ * The clean-text dropdown button in the BookView toolbar (Ctrl+D opens it): five toggle switches,
  * each cleaning on its own - nikkud, teamim, remove all punctuation, remove only modern
- * punctuation (with the dibbur hamatchil dash), quotes. No checkbox = nothing cleaned.
+ * punctuation (with the dibbur hamatchil dash), quotes. No switch on = nothing cleaned.
  * The two punctuation options exclude each other; "all" already removes quotes.
  * The choice is per book (useBookCleanTextOptions), saved with the book's position.
  */
@@ -27,11 +27,11 @@ const cleanTextFlags = cleanTextOptions
  */
 function moreMenuRow() {
   const items: ContextMenuLeafItem[] = [
-    { type: 'checkbox', label: t('bookView.toolbar.cleanNikkud'), checked: (cleanTextOptions.value & CLEAN_TEXT.NIKKUD) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.NIKKUD) },
-    { type: 'checkbox', label: t('bookView.toolbar.cleanTeamim'), checked: (cleanTextOptions.value & CLEAN_TEXT.TEAMIM) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.TEAMIM) },
-    { type: 'checkbox', label: t('bookView.toolbar.cleanAllPunctuation'), checked: removeAll.value, onChange: toggleAll },
-    { type: 'checkbox', label: t('bookView.toolbar.cleanModernPunctuation'), checked: removeModern.value, onChange: toggleModern },
-    { type: 'checkbox', label: t('bookView.toolbar.cleanQuotes'), checked: removeAll.value || removeQuotes.value, disabled: removeAll.value, onChange: toggleQuotes },
+    { type: 'checkbox', label: t('bookView.toolbar.cleanMenuNikkud'), checked: (cleanTextOptions.value & CLEAN_TEXT.NIKKUD) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.NIKKUD) },
+    { type: 'checkbox', label: t('bookView.toolbar.cleanMenuTeamim'), checked: (cleanTextOptions.value & CLEAN_TEXT.TEAMIM) !== 0, onChange: () => toggleFlag(CLEAN_TEXT.TEAMIM) },
+    { type: 'checkbox', label: t('bookView.toolbar.cleanMenuAllPunctuation'), checked: removeAll.value, onChange: toggleAll },
+    { type: 'checkbox', label: t('bookView.toolbar.cleanMenuModernPunctuation'), checked: removeModern.value, onChange: toggleModern },
+    { type: 'checkbox', label: t('bookView.toolbar.cleanMenuQuotes'), checked: removeAll.value || removeQuotes.value, disabled: removeAll.value, onChange: toggleQuotes },
   ]
   return submenuRow(t('bookView.toolbar.cleanText'), cleanTextFlags.value !== 0 ? IconEraser20Filled : IconEraser20Regular, items)
 }
@@ -43,7 +43,7 @@ defineExpose({ moreMenuRow, open })
 </script>
 
 <template>
-  <ToolbarSplitDropdown
+  <ToolbarSplitDropdown position="top"
     ref="dropdownRef"
     class="clean-text-combo"
     single
@@ -58,24 +58,57 @@ defineExpose({ moreMenuRow, open })
     </template>
     <template #label>{{ $t('bookView.toolbar.cleanText') }}</template>
     <label class="option-row">
-      <input type="checkbox" :checked="(cleanTextOptions & CLEAN_TEXT.NIKKUD) !== 0" @change="toggleFlag(CLEAN_TEXT.NIKKUD)" />
-      <span>{{ $t('bookView.toolbar.cleanNikkud') }}</span>
+      <input type="checkbox" role="switch" class="switch" :checked="(cleanTextOptions & CLEAN_TEXT.NIKKUD) !== 0" @change="toggleFlag(CLEAN_TEXT.NIKKUD)" />
+      <span class="option-label">{{ $t('bookView.toolbar.cleanNikkud') }}</span>
     </label>
     <label class="option-row">
-      <input type="checkbox" :checked="(cleanTextOptions & CLEAN_TEXT.TEAMIM) !== 0" @change="toggleFlag(CLEAN_TEXT.TEAMIM)" />
-      <span>{{ $t('bookView.toolbar.cleanTeamim') }}</span>
+      <input type="checkbox" role="switch" class="switch" :checked="(cleanTextOptions & CLEAN_TEXT.TEAMIM) !== 0" @change="toggleFlag(CLEAN_TEXT.TEAMIM)" />
+      <span class="option-label">{{ $t('bookView.toolbar.cleanTeamim') }}</span>
     </label>
     <label class="option-row">
-      <input type="checkbox" :checked="removeAll" @change="toggleAll" />
-      <span>{{ $t('bookView.toolbar.cleanAllPunctuation') }}</span>
+      <input type="checkbox" role="switch" class="switch" :checked="removeAll" @change="toggleAll" />
+      <span class="option-label">{{ $t('bookView.toolbar.cleanAllPunctuation') }}</span>
     </label>
     <label class="option-row">
-      <input type="checkbox" :checked="removeModern" @change="toggleModern" />
-      <span>{{ $t('bookView.toolbar.cleanModernPunctuation') }}</span>
+      <input type="checkbox" role="switch" class="switch" :checked="removeModern" @change="toggleModern" />
+      <span class="option-label">{{ $t('bookView.toolbar.cleanModernPunctuation') }}</span>
     </label>
     <label class="option-row">
-      <input type="checkbox" :checked="removeAll || removeQuotes" :disabled="removeAll" @change="toggleQuotes" />
-      <span>{{ $t('bookView.toolbar.cleanQuotes') }}</span>
+      <input type="checkbox" role="switch" class="switch" :checked="removeAll || removeQuotes" :disabled="removeAll" @change="toggleQuotes" />
+      <span class="option-label">{{ $t('bookView.toolbar.cleanQuotes') }}</span>
     </label>
   </ToolbarSplitDropdown>
 </template>
+
+<style scoped>
+.option-label { flex: 1; }
+.switch {
+  appearance: none;
+  flex: none;
+  order: 1;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  margin: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  transition: background 0.15s;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  inset-inline-start: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: inset-inline-start 0.15s;
+}
+/* main.css has a global `input:focus { background: none !important }` - it blanked the track of the clicked switch. */
+.switch:focus { background: color-mix(in srgb, var(--text-primary) 30%, transparent) !important; }
+.switch:checked,
+.switch:checked:focus { background: var(--accent-color) !important; }
+.switch:checked::after { inset-inline-start: 14px; }
+.switch:disabled { opacity: 0.5; cursor: default; }
+</style>
