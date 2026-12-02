@@ -34,6 +34,7 @@ import type { BookProtection, TocEntry } from '@/webview-host/queries.types'
 import { useBookViewTextInteractions } from '../lines/useBookViewTextInteractions'
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
+import { standsAsBlock } from '../lines/lineStandsAsBlock'
 import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
@@ -179,6 +180,9 @@ const { lineContent, forgetLines } = useBookViewLineRenderer(settingsStore, clea
 /** Lines per request (the lines view's own largest window). */
 const MAX_PER_CALL = 2000
 
+/** Paragraph view (the lines layout setting): lines run on in paragraphs, on the pages too. */
+const isParagraphView = computed(() => settingsStore.linesLayout === 'flow')
+
 async function renderLines(first: number, count: number) {
   const blocks: { index: number; html: string }[] = []
   for (let at = first; at < first + count; at += MAX_PER_CALL) {
@@ -190,7 +194,15 @@ async function renderLines(first: number, count: number) {
     await applyWordLinkTreatments(window.anchors, treatments)
     keepWindow(window, window.notes)
     for (const row of window.rows) {
-      blocks.push({ index: row.lineIndex, html: `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"><div class="line">${lineContent(row.content, row.lineIndex, row.id)}</div></div>` })
+      const content = lineContent(row.content, row.lineIndex, row.id)
+      // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
+      // space after it parts it from the next line, outside the line's own text
+      blocks.push({
+        index: row.lineIndex,
+        html: isParagraphView.value && !standsAsBlock(row.content)
+          ? `<span class="book-page-line" data-index="${row.lineIndex}" data-paged-inline="reading-column-line book-page-line"><span class="line">${content}</span> </span>`
+          : `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"><div class="line">${content}</div></div>`,
+      })
     }
     // the pages keep the HTML they measured: the renderer's own cache would only grow with every page read
     forgetLines(window.rows.map(row => row.id))
@@ -215,7 +227,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 }
 
 /** Anything that changes the text or where lines break lays the book out again (a new view). */
-const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}`)
+const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}`)
 /** The page index saved per layout key: a reopened book shows its page count and jumps at once. */
 // The line count too: a library update that changes the book drops its old index.
 const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))

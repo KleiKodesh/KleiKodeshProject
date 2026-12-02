@@ -11,7 +11,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import type { LineItem, LinesTable } from './linesTable'
 import type { TocEntry } from '@/webview-host/queries.types'
-import { lineIsWhollyBold } from './lineIsWhollyBold'
+import { standsAsBlock } from './lineStandsAsBlock'
 import { altTocBreakSources, isAltTocLabelVisible, type AltTocLineLabels } from '../toc/altTocTextLabels'
 import type { BookViewLinesScrollProps } from './useBookViewLinesScroll'
 import BookViewTextOverlays from './BookViewTextOverlays.vue'
@@ -137,23 +137,13 @@ const fontPx = computed(() => (zoom.value / 100) * (settingsStore.fontSize / 100
 const linesLayout = computed(() => settingsStore.linesLayout)
 
 /**
- * Block-level markup a line may carry. Such a line cannot run on inside a
- * paragraph — an empty line is a paragraph break, a centred or tabular line a block
- * of its own — so flow mode gives it a row to itself (measured 2026-11-03: under
- * 0.3% of lines; headings are the TOC's and already blocks).
- */
-const BLOCK_MARKUP =
-  /<(?:h[1-6]|p|div|center|table|ol|ul|li|dl|dt|dd|blockquote|details|summary|img|hr|pre|section|article|figure|header|footer|nav|aside|form|fieldset|address)\b|display\s*:\s*(?:block|flex|grid|table)/i
-
-/**
  * Flow mode: whether a mounted line stands as a block or flows on with its
  * neighbours. Reads the lines revision, so a text swap re-groups the rows.
  */
 function rowKind(index: number): WindowedScrollerRowKind {
   void props.linesRevision
   const content = props.lines.contentAt(index)
-  if (content == null || content.trim() === '' || BLOCK_MARKUP.test(content) || lineIsWhollyBold(content)) return 'block'
-  return 'inline'
+  return content == null || standsAsBlock(content) ? 'block' : 'inline'
 }
 
 /**

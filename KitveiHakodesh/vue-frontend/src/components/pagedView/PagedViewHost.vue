@@ -395,6 +395,9 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   overflow: auto;
   /* the view keeps its own reading position: no browser scroll anchoring while pages are added below */
   overflow-anchor: none;
+  /* the scrollbar's room kept from the start: it appears once the laid-out pages outgrow the window, and the pages (and a fit
+     zoom) would shift sideways each time it comes or goes while the layout runs */
+  scrollbar-gutter: stable;
   background: var(--bg-secondary);
   /* the paper follows the theme */
   --paged-page-background: var(--bg-primary);

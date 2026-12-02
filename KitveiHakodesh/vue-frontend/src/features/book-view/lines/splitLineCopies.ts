@@ -10,17 +10,24 @@ export function rowOf(node: Node | null): HTMLElement | null {
   return element?.closest<HTMLElement>('[data-index]') ?? null
 }
 
-/** The same DOM position in `toRoot` as `node`/`offset` is in `fromRoot` (two copies of the same markup). */
+/**
+ * The same text position in `toRoot` as `node`/`offset` is in `fromRoot` (two copies of one line), by text offset - a copy at a
+ * page's top can have its text split where the page starts (the paging engine hides the part before it), so DOM paths differ.
+ */
 function twinPoint(node: Node, offset: number, fromRoot: Node, toRoot: Node): { node: Node; offset: number } | null {
-  const path: number[] = []
-  for (let at: Node | null = node; at && at !== fromRoot; at = at.parentNode) {
-    const parent: Node | null = at.parentNode
-    if (!parent) return null
-    path.unshift(Array.prototype.indexOf.call(parent.childNodes, at))
+  const doc = fromRoot.ownerDocument!
+  const before = doc.createRange()
+  before.setStart(fromRoot, 0)
+  before.setEnd(node, offset)
+  let remaining = before.toString().length
+  const walker = doc.createTreeWalker(toRoot, NodeFilter.SHOW_TEXT)
+  let last: Text | null = null
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    if (remaining <= text.data.length) return { node: text, offset: remaining }
+    remaining -= text.data.length
+    last = text
   }
-  let twin: Node | undefined = toRoot
-  for (const index of path) twin = twin?.childNodes[index]
-  return twin ? { node: twin, offset } : null
+  return last ? { node: last, offset: last.data.length } : null
 }
 
 /**
