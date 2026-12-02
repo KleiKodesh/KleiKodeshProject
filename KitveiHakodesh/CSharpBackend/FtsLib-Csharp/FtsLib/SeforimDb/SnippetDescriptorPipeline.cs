@@ -87,7 +87,7 @@ namespace FtsLib.SeforimDb
         /// The hot path: locates from a query-level <see cref="PreparedQueryGroups"/>
         /// prepared once per query — per-line cost is independent of how many terms the
         /// query expanded to. Used by
-        /// <see cref="FtsLib.Fts5.Fts5SeforimIndex.LocateSnippetWindow(SearchResult, bool, int)"/>.
+        /// <see cref="FtsLib.Index.FtsSeforimIndex.LocateSnippetWindow(SearchResult, bool, int)"/>.
         /// </summary>
         internal static SnippetDescriptor Locate(
             string              content,

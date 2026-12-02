@@ -11,7 +11,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-namespace FtsLib.Fts5
+namespace FtsLib.Index
 {
     /// <summary>
     /// FtsLib's public entry point over the SeforimLibrarySearchEngine (tantivy) index instead of
@@ -25,7 +25,7 @@ namespace FtsLib.Fts5
     /// resolved to blocks through the corpus's BlockScopeKeys, the keys FtsLib writes into
     /// its index, so it selects exactly the lines FtsLib's scope tokens select.
     /// </summary>
-    public sealed class Fts5SeforimIndex
+    public sealed class FtsSeforimIndex
     {
         /// <summary>The file whose presence means a searchable index (the engine's meta file).</summary>
         public const string IndexFileName = "meta.json";
@@ -44,7 +44,7 @@ namespace FtsLib.Fts5
         string _engineMeta;   // meta.json stamp the open engine was read at
         Dictionary<long, string[]> _blockKeys;   // scope keys per block, read once
 
-        public Fts5SeforimIndex(string indexPath, Func<IFtsCorpus> openCorpus)
+        public FtsSeforimIndex(string indexPath, Func<IFtsCorpus> openCorpus)
         {
             _indexPath = indexPath ?? throw new ArgumentNullException(nameof(indexPath));
             _openCorpus = openCorpus ?? throw new ArgumentNullException(nameof(openCorpus));
@@ -484,7 +484,7 @@ namespace FtsLib.Fts5
             try
             {
                 int batchIndex = 0;
-                int batchSize = Math.Max(1, batchSizeAt?.Invoke(batchIndex) ?? Fts5DefaultBatch);
+                int batchSize = Math.Max(1, batchSizeAt?.Invoke(batchIndex) ?? DefaultContentBatch);
                 var batch = new List<long>(batchSize);
                 var positions = new List<long>(batchSize);
                 int taken = 0;
@@ -509,7 +509,7 @@ namespace FtsLib.Fts5
                         batch.Clear();
                         positions.Clear();
                         if (capReached) yield break;
-                        batchSize = Math.Max(1, batchSizeAt?.Invoke(++batchIndex) ?? Fts5DefaultBatch);
+                        batchSize = Math.Max(1, batchSizeAt?.Invoke(++batchIndex) ?? DefaultContentBatch);
                     }
                 }
                 if (batch.Count > 0)
@@ -522,8 +522,8 @@ namespace FtsLib.Fts5
             finally { corpus?.Dispose(); }
         }
 
-        /// <summary>FtsLib's default content batch (Fts5SearchEngine.DefaultContentBatchSize).</summary>
-        const int Fts5DefaultBatch = 256;
+        /// <summary>FtsLib's default content batch (the FTS5 engine's DefaultContentBatchSize).</summary>
+        const int DefaultContentBatch = 256;
 
         /// <summary>The given lines checked against the query as a search checks its matches, no
         /// index walk over lines: their text is fetched and phrases are checked; the caller's
@@ -769,7 +769,7 @@ namespace FtsLib.Fts5
                 catch (CorpusChangedException ex)
                 {
                     // Resuming would index some lines twice and skip others. Start over.
-                    FtsLog.Write("Fts5SeforimIndex", "rebuilding from scratch: " + ex.Message);
+                    FtsLog.Write("FtsSeforimIndex", "rebuilding from scratch: " + ex.Message);
                     BuildLines(null, limit, onProgress, onFlush, ct);
                 }
                 ct.ThrowIfCancellationRequested();

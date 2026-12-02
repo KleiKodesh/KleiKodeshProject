@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using FtsLib;
 using FtsLib.SeforimDb;
 using FtsLib.Snippets;
-using FtsLib.Fts5;
+using FtsLib.Index;
 
 namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 {
@@ -71,7 +71,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// Words of context a snippet shows per side when the caller does not say. The engine's
         /// default, surfaced here so a host can offer it without referencing the engine.
         /// </summary>
-        public const int DefaultContextWords = Fts5SeforimIndex.DefaultContextWords;
+        public const int DefaultContextWords = FtsSeforimIndex.DefaultContextWords;
 
         /// <summary>
         /// How many leading hits of a search get their snippet texts sent along
@@ -278,7 +278,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// snippet texts attached (<see cref="SeedSnippetTexts"/>).
         /// </summary>
         private static SeforimDbFtsHitBatch BuildBatch(
-            Fts5SeforimIndex index,
+            FtsSeforimIndex index,
             Func<ISeforimDbFtsSearchCorpus> corpus,
             IReadOnlyList<SearchResult> results,
             bool requireOrdered,
@@ -368,7 +368,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// it with its neighbour lines as plain context.
         /// </summary>
         private static bool TryBuildHit(
-            Fts5SeforimIndex index,
+            FtsSeforimIndex index,
             SearchResult hit,
             bool requireOrdered,
             int contextWords,

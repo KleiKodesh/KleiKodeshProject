@@ -1,6 +1,6 @@
 using System;
 using FtsLib.SeforimDb;
-using FtsLib.Fts5;
+using FtsLib.Index;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.Settings;
 
@@ -34,7 +34,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly string _bookOrder;
         private readonly IReadOnlyList<SeforimDbAdditionalLibrary> _libraries;
 
-        private Fts5SeforimIndex? _index;
+        private FtsSeforimIndex? _index;
         private bool _disposed;
 
         /// <param name="indexPath">The index directory.</param>
@@ -72,7 +72,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// A host that could reach the engine would be back to passing it around, which is the
         /// coupling this type exists to remove.
         /// </summary>
-        internal Fts5SeforimIndex Index
+        internal FtsSeforimIndex Index
         {
             get
             {
@@ -83,7 +83,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // factory (not an instance) is what IFtsCorpus requires: a search returns a
                     // LAZY sequence that must outlive this call, and concurrent searches cannot
                     // share one connection — so the engine opens one per operation and disposes it.
-                    return _index ?? (_index = new Fts5SeforimIndex(
+                    return _index ?? (_index = new FtsSeforimIndex(
                         _indexPath,
                         () => OpenCorpus()));
                 }
@@ -284,7 +284,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// only wants to decide whether to show a progress bar.
         /// </summary>
         public static bool IsBuildInProgress(string indexPath) =>
-            Fts5SeforimIndex.IsBuildInProgress(indexPath);
+            FtsSeforimIndex.IsBuildInProgress(indexPath);
 
         /// <summary>
         /// Drops the open engine so the next caller opens a fresh one.

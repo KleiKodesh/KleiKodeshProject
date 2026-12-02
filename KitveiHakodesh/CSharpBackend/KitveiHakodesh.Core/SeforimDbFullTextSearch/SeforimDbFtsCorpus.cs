@@ -13,7 +13,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// and the engine's own built-in reader is never used.
     ///
     /// The engine is constructed as
-    /// <c>Fts5SeforimIndex(indexPath, () => new SeforimDbFtsCorpus(dbPath))</c> and opens no
+    /// <c>FtsSeforimIndex(indexPath, () => new SeforimDbFtsCorpus(dbPath))</c> and opens no
     /// content database of its own.
     ///
     /// ONE CONNECTION PER INSTANCE, ONE INSTANCE PER OPERATION — that is the seam's contract
