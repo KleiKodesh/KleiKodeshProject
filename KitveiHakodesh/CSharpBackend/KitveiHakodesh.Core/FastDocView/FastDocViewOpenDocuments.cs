@@ -213,6 +213,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         {
             bool evenAndOdd = (document as IWordDocumentWithHeadersFooters)?.HasEvenAndOddHeaders ?? false;
             bool mirrorMargins = (document as IWordDocumentWithPageSides)?.HasMirrorMargins ?? false;
+            bool largerParagraphSpacing = (document as IWordDocumentWithParagraphSpacing)?.UsesLargerParagraphSpacing ?? false;
             var sections = new List<FastDocViewPageSection>(document.Sections.Count);
             foreach (WordDocumentSection s in document.Sections)
                 sections.Add(new FastDocViewPageSection
@@ -230,6 +231,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                     },
                     HasEvenAndOddHeaders = evenAndOdd,
                     HasMirrorMargins = mirrorMargins,
+                    UsesLargerParagraphSpacing = largerParagraphSpacing,
                     VerticalAlignment = s.VerticalAlignment.ToString(),
                     PageBorders = PageBordersOf(s.PageBorders),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes

@@ -219,6 +219,8 @@ export interface FastDocViewPageSection {
   hasEvenAndOddHeaders: boolean
   /** Even pages swap the left and right margins (.docx settings w:mirrorMargins). */
   hasMirrorMargins?: boolean
+  /** Two paragraphs the larger of space after / before apart (FastDocView IWordDocumentWithParagraphSpacing). */
+  usesLargerParagraphSpacing?: boolean
   /** Where the section's text sits between the margins (.docx w:vAlign): 'Top', 'Center', 'Bottom', 'Justified'. */
   verticalAlignment?: string
   /** The page border (.docx w:pgBorders); null = none. */
