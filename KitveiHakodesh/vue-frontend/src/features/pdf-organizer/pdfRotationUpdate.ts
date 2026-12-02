@@ -121,21 +121,31 @@ export async function setPageRotations(
   bytes: Uint8Array,
   turns: Map<number, number>,
   boxes: Map<number, PageBox | ((view: PageBox) => PageBox)> = new Map(),
+  pictures: Map<number, { width: number; height: number }> = new Map(),
 ): Promise<Uint8Array> {
   // Page objects and their current (inherited) rotation, from PDF.js.
   const doc = await getDocument({ data: bytes.slice() }).promise
-  const targets: { num: number; gen: number; rotate: number; box?: PageBox }[] = []
+  const targets: { num: number; gen: number; rotate: number; box?: PageBox; picture?: { width: number; height: number; scale: number; left: number; bottom: number } }[] = []
   try {
-    for (const index of new Set([...turns.keys(), ...boxes.keys()])) {
+    for (const index of new Set([...turns.keys(), ...boxes.keys(), ...pictures.keys()])) {
       const page = await doc.getPage(index + 1)
       const ref = page.ref
       if (!ref) throw new Error(`page ${index + 1} has no object`)
       const box = boxes.get(index)
+      const size = pictures.get(index)
+      let picture: (typeof targets)[number]['picture']
+      if (size) {
+        // The picture sits (as drawn by the page editor) in `drawn`; the page becomes the picture's own size.
+        const drawn = (typeof box === 'function' ? box(page.view as PageBox) : box) as PageBox
+        const scale = size.width / (drawn[2] - drawn[0])
+        picture = { ...size, scale, left: drawn[0], bottom: drawn[1] }
+      }
       targets.push({
+        picture,
         num: ref.num,
         gen: ref.gen,
         rotate: (((page.rotate + (turns.get(index) ?? 0)) % 360) + 360) % 360,
-        box: typeof box === 'function' ? box(page.view as PageBox) : box,
+        box: picture ? [0, 0, picture.width, picture.height] : typeof box === 'function' ? box(page.view as PageBox) : box,
       })
     }
   } finally {
@@ -145,6 +155,12 @@ export async function setPageRotations(
   const text = latin1(bytes)
   let streamObjects: Map<number, string> | null = null
   const parts: { num: number; gen: number; body: string }[] = []
+  let nextNum = lastTrailer(text).size
+  const stream = (content: string) => {
+    const num = nextNum++
+    parts.push({ num, gen: 0, body: `<</Length ${content.length}>>\nstream\n${content}\nendstream` })
+    return `${num} 0 R`
+  }
   for (const t of targets) {
     let dict: string | null = null
     const plain = [...text.matchAll(new RegExp(`(?:^|[\\s>])${t.num}\\s+${t.gen}\\s+obj\\b`, 'g'))].pop()
@@ -158,7 +174,20 @@ export async function setPageRotations(
     const crop = t.box ? ` /CropBox [${t.box.map((v) => v.toFixed(3)).join(' ')}]` : ''
     let rest = dict.slice(2).replace(/\/Rotate\s+-?\d+(?:\.\d+)?/g, '')
     if (t.box) rest = rest.replace(/\/CropBox\s*(?:\[[^\]]*\]|\d+\s+\d+\s+R)/g, '')
-    const body = `<</Rotate ${t.rotate}${crop}` + rest
+    let media = ''
+    if (t.picture) {
+      // Scale the page content so the picture fills a page of exactly its own width and height.
+      const { scale, left, bottom, width, height } = t.picture
+      const contents = /\/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)/.exec(rest)
+      if (!contents) throw new Error(`picture page ${t.num} has no content`)
+      const n = (v: number) => v.toFixed(4)
+      const before = stream(`q ${n(scale)} 0 0 ${n(scale)} ${n(-left * scale)} ${n(-bottom * scale)} cm`)
+      const after = stream('Q')
+      const inner = contents[1]!.replace(/^\[|\]$/g, '')
+      rest = rest.replace(contents[0], `/Contents [${before} ${inner} ${after}]`).replace(/\/MediaBox\s*\[[^\]]*\]/g, '')
+      media = ` /MediaBox [0 0 ${n(width)} ${n(height)}]`
+    }
+    const body = `<</Rotate ${t.rotate}${crop}${media}` + rest
     parts.push({ num: t.num, gen: t.gen, body })
   }
 
