@@ -193,10 +193,10 @@ watch(editing.mode, (mode) => {
 // The book view's toolbar setting: position, and shown / hidden (Ctrl+B, the title bar's toolbar button).
 // Toolbar shown/hidden follows the reading toolbars' toggle (Ctrl+B, F9); its EDGE is the PDF viewer's own.
 const { toolbarVisible } = storeToRefs(useBookViewStore())
-const { pdfToolbarPosition, readingRailVisible } = storeToRefs(useSettingsStore())
+const { pdfToolbarPosition } = storeToRefs(useSettingsStore())
 /** The rail's physical side (left, else right); the top bar is always on top. */
 const toolbarPosition = computed(() => (pdfToolbarPosition.value === 'left' ? 'left' : 'right'))
-const BARS = ['top', 'rail'] as const
+const BARS = ['top'] as const
 
 // Table of contents: the PDF's outline in the book view's TOC side panel (inline with a sash
 // on a wide page, overlay on a narrow one - shared useSidePanelLayout + SidePanel).
@@ -819,7 +819,6 @@ function showSideMode(mode: PdfSideMode) {
       v-for="bar in BARS"
       :key="bar"
       :bar="bar"
-      v-show="bar === 'top' || readingRailVisible"
       :style="{ gridArea: bar }"
       :book-controls="bookControls"
       :file-path="filePath ?? null"

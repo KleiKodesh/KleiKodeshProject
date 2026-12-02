@@ -57,7 +57,7 @@ import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { choiceItems } from '@/composables/useToolbarMoreMenu'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
-import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
+import { groupStartsOf, useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 import { usePageNumberPlace } from '@/composables/usePageNumberPlace'
 import PdfIconDropdown, { type IconDropdownOption } from './PdfIconDropdown.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
@@ -188,7 +188,8 @@ const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => paperValue.value
 // shared fit arithmetic, useToolbarOverflow). First key = first to go; reading essentials last.
 const OVERFLOW_ORDER = [
   'properties', 'file-location', 'save-as', 'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
-  'bookmark', 'note', 'edit', 'ocr', 'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
+  'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
+  'bookmark', 'note', 'edit', 'ocr',
   'book-panels', 'book-back', 'rail-toggle',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
@@ -196,7 +197,6 @@ type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'book-panels', group: 'panels', zone: 'start', width: 3 },
-  { key: 'preset', group: 'layout', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
   { key: 'paper', group: 'layout', zone: 'start' },
   { key: 'page-numbers', group: 'layout', zone: 'start' },
@@ -208,8 +208,9 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'hand', group: 'tools', zone: 'center' },
   { key: 'book-back', group: 'tools', zone: 'center' },
   { key: 'zoom', group: 'zoom', zone: 'center', width: () => boxWidth('zoom') },
-  { key: 'bookmark', group: 'tools', zone: 'end' },
-  { key: 'note', group: 'tools', zone: 'end' },
+  { key: 'preset', group: 'zoom', zone: 'center' },
+  { key: 'bookmark', group: 'annotate', zone: 'end' },
+  { key: 'note', group: 'annotate', zone: 'end' },
   { key: 'edit', group: 'tools', zone: 'end' },
   { key: 'ocr', group: 'tools', zone: 'end' },
   { key: 'organize', group: 'document', zone: 'end' },
@@ -223,9 +224,11 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
 // The page box ("1 / 364") and zoom box are measured, not guessed: a guess too wide collapses
 // controls while there is still room. The last width is kept while a box sits in the menu.
 const isVertical = computed(() => props.bar === 'rail')
-/** What the top bar carries; every other control is on the rail. */
-const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'book-panels', 'book-back', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'rail-toggle'])
-const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k) === (props.bar === 'top')
+/** What the top bar draws (and collapses into "more" when narrow). */
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'book-panels', 'book-back', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
+/** The former rail's controls: always in the "more" menu, never drawn on the bar (the rail's own switch is gone). */
+const MORE_ONLY_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(TOOLBAR_ITEMS.map((it) => it.key).filter((k) => !TOP_BAR_KEYS.has(k) && k !== 'rail-toggle'))
+const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k) && props.bar === 'top'
 const pageBoxEl = ref<HTMLElement | null>(null)
 const pageInputEl = ref<HTMLInputElement | null>(null)
 function focusPageInput(e: MouseEvent) {
@@ -259,7 +262,7 @@ function boxWidth(key: 'pages' | 'zoom'): number {
   if (pageBoxW.value > 0) lastPageBoxW = pageBoxW.value
   return 2 + lastPageBoxW / TOOLBAR_BUTTON_SIZE
 }
-const { hasToolbarOverflow, overflowedInToolbarOrder, overflowGroupStarts, toolbarButtonVisible: groupedShown } = useGroupedToolbar(
+const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: groupedShown } = useGroupedToolbar(
   toolbarEl,
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
@@ -292,9 +295,12 @@ function panelIcon(slot: PdfBookPanelSlot, visible: boolean) {
 const moreItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = []
   // in the toolbar's own order (the collapse order only decides WHAT goes)
-  for (const key of overflowedInToolbarOrder.value) {
+  // the collapsed bar controls plus the always-there former rail ones
+  const keys = [...new Set([...overflowedInToolbarOrder.value, ...MORE_ONLY_KEYS])].sort((a, b) => TOOLBAR_ITEMS.findIndex((it) => it.key === a) - TOOLBAR_ITEMS.findIndex((it) => it.key === b))
+  const groupStarts = groupStartsOf(keys, (k) => TOOLBAR_ITEMS.find((it) => it.key === k)?.group ?? '')
+  for (const key of keys) {
     // a separator between the toolbar's groups (document, layout, tools, zoom, pages, panels)
-    if (items.length && overflowGroupStarts.value.has(key)) items.push({ type: 'separator' })
+    if (items.length && groupStarts.has(key)) items.push({ type: 'separator' })
     if (key === 'book-back') {
       if (props.bookControls) items.push({ icon: IconLibraryGradient, label: props.bookControls.backLabel, action: () => props.bookControls!.back() })
     } else if (key === 'book-panels') {
@@ -373,7 +379,7 @@ function discardZoom(event: KeyboardEvent) {
     ref="toolbarEl"
     class="pdf-reader-toolbar reading-toolbar has-zones"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, { 'has-overflow': hasToolbarOverflow }]"
+    :class="['toolbar-top', `bar-${bar}`, 'has-overflow']"
   >
 
 
@@ -402,9 +408,6 @@ function discardZoom(event: KeyboardEvent) {
     >
       <component :is="panelIcon(panel.slot, panel.visible)" />
     </button>
-    </template>
-    <template v-if="shown('preset')">
-    <PdfIconDropdown :menu-title="withKey($t('pdfReader.menuFit'), K.fitCycle)" :options="presetOptions" :value="preset" @select="emit('setPreset', $event)" />
     </template>
     <template v-if="shown('scroll')">
     <PdfIconDropdown :menu-title="withKey($t('components.pagedView.viewMenu'), K.scrollCycle)" :options="displayOptions" :value="displayValue" @select="pickDisplay" />
@@ -518,6 +521,9 @@ function discardZoom(event: KeyboardEvent) {
       <IconZoomIn20Regular />
     </button>
     </template>
+    <template v-if="shown('preset')">
+    <PdfIconDropdown :menu-title="withKey($t('pdfReader.menuFit'), K.fitCycle)" :options="presetOptions" :value="preset" @select="emit('setPreset', $event)" />
+    </template>
     </div>
     <div class="tb-zone tb-zone-end">
     <!-- The rail's switch: shown or hidden for every reading view alike. -->
@@ -590,7 +596,6 @@ function discardZoom(event: KeyboardEvent) {
 
     <!-- The book view's "more" button: one fixed place at the far end; always there (save as, properties live in it). -->
     <button
-      v-if="hasToolbarOverflow"
       ref="moreButton"
       class="overflow-btn"
       :class="{ 'has-collapsed': hasToolbarOverflow }"
