@@ -256,10 +256,24 @@ namespace FtsLib.Fts5
                     foreach (var variant in KetivExpander.Expand(alt.Pattern)) Add(variant);
                 foreach (var d in DivineNames.Alternatives(alt.Pattern)) Add(d);
             }
+            // FtsLib's dictionary is quote-free: a quoted index term (geresh / gershayim inside)
+            // is the same term as its quote-free form, which is what FtsLib's snippet code matches
             if (anyExpansion)
-                foreach (var term in engineTerms) Add(term);
+                foreach (var term in engineTerms) Add(QuoteFree(term));
             if (list.Count == 0 && anyRealConstraint) hardMiss = true;
             return list;
+        }
+
+        /// <summary>A term without its quotes (FtsLib's HebrewChars.IsQuote: geresh and
+        /// gershayim in every form): FtsLib's dictionary form.</summary>
+        static string QuoteFree(string term)
+        {
+            bool any = false;
+            foreach (char c in term) if (FtsLib.Tokenization.HebrewChars.IsQuote(c)) { any = true; break; }
+            if (!any) return term;
+            var sb = new StringBuilder(term.Length);
+            foreach (char c in term) if (!FtsLib.Tokenization.HebrewChars.IsQuote(c)) sb.Append(c);
+            return sb.ToString();
         }
 
         /// <summary>FtsLib's wildcard budget rejection (no real constraint): an FM-shaped
@@ -284,6 +298,10 @@ namespace FtsLib.Fts5
             {
                 IgnoreQuotes = true,
                 KtivRules = KtivRules.FtsLib,
+                // FtsLib's expansion cap (its static setting; the default is 2000 like the engine's).
+                // FtsLib's fuzzy cap is a separate static (FuzzyExpander), equal by default; the engine
+                // has one cap for every kind, so a host setting the two apart is not followed.
+                MaxExpandedTerms = HebrewWildcardExpander.MaxExpandedTerms,
             };
             if (query.IndexOf('^') >= 0)
             {
