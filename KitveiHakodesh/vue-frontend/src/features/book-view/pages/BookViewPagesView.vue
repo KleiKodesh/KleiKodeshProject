@@ -92,6 +92,13 @@ const bookId = paneNavigation.activeTab.bookId!
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 /** The text's size at 100 %: the lines view's font size; the zoom scales the pages, nothing is laid out again. */
 const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
+/** On the Pages view and on each thumbnail drawing (a thumbnail is drawn in the side panel): the page text's size, font and rules. */
+const pageScope = computed(() => ({
+  'data-book-pages': '',
+  'data-teamim': props.bookHasTeamim ? 'true' : 'false',
+  class: 'book-text',
+  style: `font-size: ${fontPx.value}px`,
+}))
 /** The book's zoom (shared with the lines view); a fit sets its own, kept here only (the lines keep their size). */
 const bookZoom = computed(() => bookViewStore.getLinesZoom(tabId, bookId))
 const fitZoom = ref<number | null>(null)
@@ -330,8 +337,7 @@ defineExpose({
     :key="`${layoutKey}#${annotationsRevision}`"
     ref="host"
     class="book-view-pages"
-    :data-teamim="bookHasTeamim ? 'true' : 'false'"
-    :style="{ fontSize: `${fontPx}px` }"
+    :scope-attributes="pageScope"
     :document-key="layoutKey"
     :open-source="openSource"
     :layout-store="layoutStore"
@@ -354,6 +360,18 @@ defineExpose({
   </div>
 </template>
 
+<style>
+/* on the Pages view AND on each thumbnail drawing (scope-attributes): a thumbnail sits in the side panel, outside this view */
+[data-book-pages] .book-page-line {
+  /* the page's own width is the column: no reading-column padding or max width inside a page */
+  padding-inline: 0;
+  max-width: none;
+}
+[data-book-pages][data-teamim='true'] .book-page-line {
+  font-family: var(--teamim-text-font);
+}
+</style>
+
 <style scoped>
 .book-view-pages-root {
   height: 100%;
@@ -366,13 +384,5 @@ defineExpose({
 .book-view-pages-root > .book-view-pages {
   flex: 1 1 auto;
   min-height: 0;
-}
-/* the page's own width is the column: no reading-column padding or max width inside a page */
-.book-view-pages :deep(.book-page-line) {
-  padding-inline: 0;
-  max-width: none;
-}
-.book-view-pages[data-teamim='true'] :deep(.book-page-line) {
-  font-family: var(--teamim-text-font);
 }
 </style>
