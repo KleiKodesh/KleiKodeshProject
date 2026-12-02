@@ -281,6 +281,8 @@ public sealed class FastDocViewPageSection
     public bool HasMirrorMargins { get; set; }
     /// <summary>Where the section's text sits between the margins (.docx w:vAlign): Top, Center, Bottom, Justified.</summary>
     public string VerticalAlignment { get; set; } = "Top";
+    /// <summary>The page border (.docx w:pgBorders); null = none.</summary>
+    public FastDocViewPageBorders? PageBorders { get; set; }
     /// <summary>Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew.</summary>
     public FastDocViewPageFootnotes? PageFootnotes { get; set; }
 }
@@ -344,4 +346,24 @@ public sealed class FastDocViewPagedLayoutResult
 {
     /// <summary>The saved layout; empty when none is saved for this file as it is now.</summary>
     public byte[] Data { get; set; } = [];
+}
+
+/// <summary>One side of a page border: line style (ST_Border), width in eighths of a point, colour (RRGGBB, null = auto), distance in points.</summary>
+public sealed class FastDocViewPageBorderSide
+{
+    public string Style { get; set; } = "single";
+    public int WidthEighths { get; set; }
+    public string? Color { get; set; }
+    public int SpacePoints { get; set; }
+}
+
+/// <summary>A section's page border, from the page edge or the text, on all / the first / all but the first of its pages.</summary>
+public sealed class FastDocViewPageBorders
+{
+    public FastDocViewPageBorderSide? Top { get; set; }
+    public FastDocViewPageBorderSide? Left { get; set; }
+    public FastDocViewPageBorderSide? Bottom { get; set; }
+    public FastDocViewPageBorderSide? Right { get; set; }
+    public bool IsFromPageEdge { get; set; }
+    public string Display { get; set; } = "AllPages";
 }

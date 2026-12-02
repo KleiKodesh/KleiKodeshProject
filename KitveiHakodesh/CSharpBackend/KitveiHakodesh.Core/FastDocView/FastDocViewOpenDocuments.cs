@@ -231,12 +231,23 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                     HasEvenAndOddHeaders = evenAndOdd,
                     HasMirrorMargins = mirrorMargins,
                     VerticalAlignment = s.VerticalAlignment.ToString(),
+                    PageBorders = PageBordersOf(s.PageBorders),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes
                                     && notes.FootnoteRuleAt(s.FirstBlockIndex) is { Restart: WordDocumentNoteRestart.EachPage } rule
                         ? new FastDocViewPageFootnotes { Format = rule.Format, Start = rule.Start } : null,
                 });
             return sections;
         });
+
+    private static FastDocViewPageBorders? PageBordersOf(WordDocumentPageBorders borders)
+    {
+        static FastDocViewPageBorderSide? Side(WordDocumentPageBorderSide side)
+            => side.IsShown ? new FastDocViewPageBorderSide { Style = side.Style!, WidthEighths = side.WidthEighths, Color = side.Color, SpacePoints = side.SpacePoints } : null;
+        return borders.IsShown
+            ? new FastDocViewPageBorders { Top = Side(borders.Top), Left = Side(borders.Left), Bottom = Side(borders.Bottom), Right = Side(borders.Right),
+                                           IsFromPageEdge = borders.IsFromPageEdge, Display = borders.Display.ToString() }
+            : null;
+    }
 
     /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
     public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
