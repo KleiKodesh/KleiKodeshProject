@@ -1,0 +1,41 @@
+name: Book open bench
+
+# Times the Core calls the book view makes when a book opens (metadata, char counts, versions, first
+# line window with decorations) on the real seforim.db, for small/median/large books. Read the TIME lines.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [book-open-bench, 'claude/dreamy-hawking-2mgulb']
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build and run
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/BookOpenBench -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          ./rig/BookOpenBench.exe /c/dlwork/seforim.db | tee bench.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: book-open-bench, path: bench.txt }
