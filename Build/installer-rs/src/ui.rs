@@ -174,6 +174,8 @@ pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
     st.set_file_associations(current.open_with);
     st.set_installed_desktop_shortcut(current.desktop_shortcut);
     st.set_installed_file_associations(current.open_with);
+    st.set_pdf_preview(current.pdf_preview);
+    st.set_installed_pdf_preview(current.pdf_preview);
 
     let addin = AddinOptions::new(AddinSettings::load(&ctx.layout));
     addin.show_saved(english);
@@ -320,7 +322,12 @@ fn start_engine(
     let request = Request {
         action,
         products: wanted,
-        options: Options { desktop_shortcut: st.get_desktop_shortcut(), open_with: st.get_file_associations(), english },
+        options: Options {
+            desktop_shortcut: st.get_desktop_shortcut(),
+            open_with: st.get_file_associations(),
+            pdf_preview: st.get_pdf_preview(),
+            english,
+        },
         clean: action == Action::Apply && st.get_clean_install(),
         addin_settings: Some(addin_settings),
         delete_kitvei_files: st.get_delete_kitvei_files(),
@@ -367,6 +374,7 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
         st.set_calendar_installed(request.products.contains(&Product::CalendarApp));
         st.set_installed_desktop_shortcut(request.options.desktop_shortcut);
         st.set_installed_file_associations(request.options.open_with);
+        st.set_installed_pdf_preview(request.options.pdf_preview);
         st.set_has_changes(false);
     }
     st.set_back_to_manage(from_manage && request.action != Action::Uninstall);

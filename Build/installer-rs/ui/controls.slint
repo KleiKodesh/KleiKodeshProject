@@ -47,7 +47,7 @@ export component Button inherits Rectangle {
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(e) => {
-            if (e.text == " " || e.text == "\n" || e.text == "\r") {
+            if (e.text == " " || e.text == "\n" || e.text == "\u{d}") {
                 root.clicked();
                 return accept;
             }

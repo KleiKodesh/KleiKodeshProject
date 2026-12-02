@@ -1,6 +1,7 @@
 //! Thin wrappers over Windows: registry, shortcuts, processes, launching, downloads.
 //! No product knowledge lives here.
 
+pub mod cleanup;
 pub mod download;
 pub mod launch;
 pub mod processes;

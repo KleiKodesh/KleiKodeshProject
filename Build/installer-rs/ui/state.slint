@@ -48,9 +48,11 @@ export global Installer {
     in property <bool> has-changes;
     in-out property <bool> desktop-shortcut: false;
     in-out property <bool> file-associations: true;
+    in-out property <bool> pdf-preview: false;
     // The options as installed now; on Modify a difference enables "Change".
     in property <bool> installed-desktop-shortcut;
     in property <bool> installed-file-associations;
+    in property <bool> installed-pdf-preview;
     // Where the install options screen returns to (welcome on install, manage on Modify).
     in-out property <Page> options-back: Page.welcome;
     // Remove the previous install first (offered when already installed).

@@ -9,6 +9,7 @@ pub mod apps;
 pub mod calendar;
 pub mod edge_app;
 pub mod kitvei;
+pub mod pdf_shell;
 pub mod prereqs;
 pub mod service;
 pub mod state;
@@ -35,6 +36,8 @@ pub enum Action {
 pub struct Options {
     pub desktop_shortcut: bool,
     pub open_with: bool,
+    /// Explorer's PDF thumbnail and preview pane (while Kitvei Hakodesh is the default PDF program).
+    pub pdf_preview: bool,
     pub english: bool,
 }
 
@@ -43,9 +46,14 @@ impl Options {
     /// update keeps the user's choices.
     pub fn current(layout: &Layout, english: bool) -> Self {
         if state::installed(layout).is_empty() {
-            return Self { desktop_shortcut: false, open_with: true, english };
+            return Self { desktop_shortcut: false, open_with: true, pdf_preview: false, english };
         }
-        Self { desktop_shortcut: kitvei::has_desktop_shortcut(layout), open_with: kitvei::has_open_with(layout), english }
+        Self {
+            desktop_shortcut: kitvei::has_desktop_shortcut(layout),
+            open_with: kitvei::has_open_with(layout),
+            pdf_preview: pdf_shell::is_registered(layout),
+            english,
+        }
     }
 }
 
@@ -120,6 +128,8 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         }
         remove_previous_install(layout, reporter)?;
     }
+    // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
+    crate::system::cleanup::cancel(layout);
     let before = state::installed(layout);
     let core = wanted.iter().any(|p| p.needs_core_files());
     let core_before = before.iter().any(|p| p.needs_core_files());
@@ -168,6 +178,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         reporter.step(Text::new("מסיר את כתבי הקודש", "Removing Kitvei Hakodesh"));
         service::remove(layout);
         if request.delete_kitvei_files {
+            pdf_shell::move_aside(layout); // Explorer may hold the PDF DLL; gone at next sign-in then
             payload::delete_kitvei_files(&layout.install_dir);
         }
     }
@@ -291,6 +302,8 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
         }
         return Ok(());
     };
+    // Explorer may still hold the PDF shell DLL: it is renamed so the new one can be written.
+    pdf_shell::move_aside(layout);
     payload
         .extract(&layout.install_dir, selection, |f| reporter.progress(0.1 + f * 0.6))
         .map_err(|e| Failure::new(Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."), e.to_string()))?;
@@ -308,7 +321,7 @@ fn register_products(layout: &Layout, wanted: &HashSet<Product>, options: &Optio
         addin::unregister(layout);
     }
     if wanted.contains(&Product::KitveiApp) {
-        kitvei::register(layout, options.desktop_shortcut, options.open_with, options.english).map_err(failed)?;
+        kitvei::register(layout, options.desktop_shortcut, options.open_with, options.pdf_preview, options.english).map_err(failed)?;
     } else {
         kitvei::unregister(layout);
     }
@@ -362,6 +375,12 @@ fn delete_install_folder(layout: &Layout) {
         let _ = crate::system::launch::detached_cmd(&format!("ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{dir}\""));
     } else {
         let _ = std::fs::remove_dir_all(&layout.install_dir);
+    }
+    // Explorer's helpers may still hold the PDF shell DLL: the folder goes at the next sign-in.
+    // (Removed by an install first, so it can never delete a newer one.)
+    // Only when that DLL was installed: otherwise nothing can hold the folder and no entry is left behind.
+    if pdf_shell::was_installed(layout) {
+        crate::system::cleanup::delete_folder_at_sign_in(layout, &layout.install_dir);
     }
 }
 

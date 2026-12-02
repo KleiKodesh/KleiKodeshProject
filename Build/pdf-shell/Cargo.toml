@@ -1,0 +1,39 @@
+[package]
+name = "kitvei-pdf-shell"
+version = "0.1.0"
+edition = "2021"
+
+# Explorer's PDF thumbnail and preview pane for Kitvei Hakodesh. Loaded by Windows
+# (dllhost.exe / prevhost.exe) only while Kitvei Hakodesh is the default PDF program.
+[lib]
+name = "KitveiPdfShell"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-core = "0.58"
+windows = { version = "0.58", features = [
+    "implement",
+    "Data_Pdf",
+    "Foundation",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "UI",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_WinRT",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+# panic stays "unwind": a bad PDF must fail one thumbnail, not the host process.
