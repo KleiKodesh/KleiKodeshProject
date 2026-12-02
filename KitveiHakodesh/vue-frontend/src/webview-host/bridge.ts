@@ -851,6 +851,19 @@ export type FolderIndexSearchFrame = {
   notIndexedFolders: string[]
   notices: string[]
   unreadableHits: number
+  /** First frame: the search's id, for its hits' snippets (`folderIndexSnippets`). */
+  searchId?: number
+}
+
+/**
+ * The snippets of an indexed search's hits the page shows (sent pending: path and relevance only), by their place in the search's
+ * order and their line ids. A stale `searchId` (a restored tab) makes the service search `options` over `folders` again; the answer
+ * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text).
+ */
+export async function folderIndexSnippets(request: {
+  searchId: number; options: FolderIndexSearchOptions; folders: string[]; hitIndexes: number[]; lineIdHighs: number[]; lineIdLows: number[]
+}): Promise<{ searchId: number; chunk: FolderTextSearchChunk }> {
+  return serviceCall('userSpaceFolderIndexSnippets', request)
 }
 
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */

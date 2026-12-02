@@ -48,6 +48,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>After the first batches the size doubles per batch up to this.</summary>
         public const int GrownBatchSize = 2048;
 
+        /// <summary>A batch goes out once its first hit waited this long, full or not: a query whose hits are sparse shows the
+        /// first ones while the index walk goes on (the walk runs on its own thread, feeding the batches through a channel).</summary>
+        public const int FlushAfterMs = 150;
+
         /// <summary>Hard ceiling on any batch the plan can ask for — what the content fetch
         /// and the snippet arrays are sized against.</summary>
         public const int MaxBatchSize = 4096;
@@ -143,21 +147,72 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             // Undecodable rows are skipped as empty and counted, never abort the search (issue
             // #13). The scope is entered around each pull only, never across a yield.
             unreadable ??= new SeforimDbFtsUnreadableRows();
-            IEnumerator<SearchResult>? hits = null;
+            // The index walk runs on its own thread and hands each hit over a channel, so a batch can go out on time
+            // (FlushAfterMs) while the walk is still looking for the next hit. The walk's stage reports ride the same
+            // channel and are raised here, on the enumerating thread, in order - as before.
+            var channel = System.Threading.Channels.Channel.CreateBounded<(SearchResult? Hit, string? Stage)>(
+                new System.Threading.Channels.BoundedChannelOptions(MaxBatchSize) { SingleReader = true, SingleWriter = true });
+            using var walkStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task walk = Task.Run(() =>
+            {
+                IEnumerator<SearchResult>? hits = null;
+                try
+                {
+                    void Put((SearchResult?, string?) item) => channel.Writer.WriteAsync(item, walkStop.Token).AsTask().GetAwaiter().GetResult();
+                    Action<string>? walkStage = stage == null ? null : s => Put((null, s));
+                    using (unreadable.Enter())
+                        hits = index.Search(query, cap: 0, ct: walkStop.Token,
+                                            onStage: walkStage, batchSizeAt: BatchSizeAt, withPlacement: false,
+                                            afterPosition: afterPosition, scope: scope, skipPositions: skipPositions).GetEnumerator();
+                    while (true)
+                    {
+                        bool more;
+                        using (unreadable.Enter()) more = hits.MoveNext();
+                        if (!more) break;
+                        Put((hits.Current, null));
+                    }
+                    channel.Writer.TryComplete();
+                }
+                catch (Exception exception)
+                {
+                    channel.Writer.TryComplete(exception);
+                }
+                finally
+                {
+                    hits?.Dispose();
+                }
+            });
+            var batchAge = new System.Diagnostics.Stopwatch();
             try
             {
-                using (unreadable.Enter())
-                    hits = index.Search(query, cap: 0, ct: cancellationToken,
-                                        onStage: stage, batchSizeAt: BatchSizeAt, withPlacement: false,
-                                        afterPosition: afterPosition, scope: scope, skipPositions: skipPositions).GetEnumerator();
+                var reader = channel.Reader;
                 while (true)
                 {
-                    bool more;
-                    using (unreadable.Enter()) more = hits.MoveNext();
-                    if (!more) break;
+                    bool flush = false;
+                    if (reader.TryRead(out (SearchResult? Hit, string? Stage) item))
+                    {
+                        if (item.Stage != null) { stage?.Invoke(item.Stage); continue; }
+                        if (batch.Count == 0) batchAge.Restart();
+                        batch.Add(item.Hit!);
+                        flush = batch.Count >= BatchSizeAt(batchIndex);
+                    }
+                    else
+                    {
+                        // nothing ready: wait for the next hit, but no longer than the waiting batch may wait
+                        int wait = batch.Count == 0 ? Timeout.Infinite : (int)Math.Max(0, FlushAfterMs - batchAge.ElapsedMilliseconds);
+                        Task<bool> ready = reader.WaitToReadAsync(cancellationToken).AsTask();
+                        // WaitAny: a cancel throws OperationCanceledException and a failed walk does not throw here;
+                        // GetResult then raises the walk's own exception unwrapped
+                        if (wait != 0 && Task.WaitAny(new Task[] { ready }, wait, cancellationToken) == 0)
+                        {
+                            if (!ready.GetAwaiter().GetResult()) break;   // the walk ended
+                            continue;
+                        }
+                        flush = batch.Count > 0;     // the batch waited long enough
+                        if (!flush) continue;
+                    }
                     cancellationToken.ThrowIfCancellationRequested();
-                    batch.Add(hits.Current);
-                    if (batch.Count < BatchSizeAt(batchIndex)) continue;
+                    if (!flush) continue;
 
                     SeforimDbFtsHitBatch built;
                     using (unreadable.Enter())
@@ -169,6 +224,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     if (built.Hits.Count > 0 || built.UnreadableLineIds.Count > 0) yield return built;
                     stage?.Invoke("fetch");   // engine only reports its first fetch
                 }
+                // the walk's error, if it failed (rethrown as it was)
+                walk.GetAwaiter().GetResult();
 
                 {
                     SeforimDbFtsHitBatch built;
@@ -182,7 +239,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             }
             finally
             {
-                hits?.Dispose();
+                // a consumer that stops early (cancelled, client gone) stops the walk and waits for it to let go of the index
+                walkStop.Cancel();
+                try { walk.Wait(); } catch (AggregateException) { /* its error was raised above, or it was stopped here */ }
                 corpus?.Dispose();
             }
         }

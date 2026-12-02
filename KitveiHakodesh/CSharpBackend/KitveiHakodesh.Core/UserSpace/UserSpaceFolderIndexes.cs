@@ -30,6 +30,9 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private readonly SemaphoreSlim _membershipGate = new(1, 1);
     /// <summary>One search at a time: a search attaches its set's indexes to its lead index, which a second set would replace.</summary>
     private readonly SemaphoreSlim _searchGate = new(1, 1);
+    /// <summary>The last search, kept for the snippets of the rows the page shows (closed under the search gate by the next search,
+    /// a removal and the shutdown).</summary>
+    private UserSpaceFolderIndexSearch.Live? _live;
     private readonly BlockingCollection<UserSpaceFolderIndexEntry> _passQueue = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly List<System.Threading.Channels.Channel<bool>> _statusSubscribers = new();
@@ -171,6 +174,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             await _searchGate.WaitAsync().ConfigureAwait(false);      // no search reads it now
             try
             {
+                CloseLive();
                 foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
                 entry.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
                 entry.Engine.Dispose();
@@ -279,20 +283,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
-        var prefixes = new List<string>();
-        var involved = new List<UserSpaceFolderIndexEntry>();
-        var notIndexed = new List<string>();
-        List<UserSpaceFolderIndexEntry> all = Entries();
-        foreach (string folder in folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)))
-        {
-            string real = UserSpaceFolderIndexPaths.RealCasing(folder);
-            // the index holding the folder, and indexed folders inside it (their files are in their own indexes)
-            List<UserSpaceFolderIndexEntry> holding = all.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(real, e.Folder)
-                                                                 || UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, real)).ToList();
-            if (holding.Count == 0) { notIndexed.Add(real); continue; }
-            prefixes.Add(UserSpaceFolderIndexPaths.EngineForm(real));
-            foreach (UserSpaceFolderIndexEntry entry in holding) if (!involved.Contains(entry)) involved.Add(entry);
-        }
+        (List<UserSpaceFolderIndexEntry> involved, List<string> prefixes, List<string> notIndexed) = Involved(folders);
         if (involved.Count == 0)
         {
             await emit(new UserSpaceFolderIndexSearchFrame { Done = true, NotIndexedFolders = notIndexed }).ConfigureAwait(false);
@@ -311,9 +302,79 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             }
             // the shutdown stops it too: Dispose waits for the search gate
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-            await Task.Run(() => UserSpaceFolderIndexSearch.RunAsync(open, prefixes, options, notIndexed, emit, linked.Token), linked.Token).ConfigureAwait(false);
+            CloseLive();
+            UserSpaceFolderIndexSearch.Live live = await Task.Run(() => UserSpaceFolderIndexSearch.Live.Open(open, prefixes, options, CancellationToken.None), linked.Token).ConfigureAwait(false);
+            _live = live;
+            await Task.Run(() => UserSpaceFolderIndexSearch.RunAsync(live, notIndexed, emit, linked.Token), linked.Token).ConfigureAwait(false);
         }
         finally { _searchGate.Release(); }
+    }
+
+    /// <summary>
+    /// The snippets of hits the page shows (its rows on screen), from the live search when <paramref name="request"/> names it; else
+    /// (a restored tab, or a search since) the request's options and folders open a new live search for them (its id is returned).
+    /// A hit whose text cannot be read now comes back with an empty text.
+    /// </summary>
+    public async Task<UserSpaceFolderIndexSnippetsResult> SnippetsAsync(UserSpaceFolderIndexSnippetsRequest request, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length) throw new ArgumentException("HitIndexes and the line id halves differ in length.");
+        UserSpaceFolderIndexSearch.Live? live = Volatile.Read(ref _live);
+        if (live is null || live.Id != request.SearchId)
+        {
+            await _searchGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                live = _live;
+                if (live is null || live.Id != request.SearchId)
+                {
+                    (List<UserSpaceFolderIndexEntry> involved, List<string> prefixes, _) = Involved(request.Folders);
+                    List<UserSpaceFolderIndexEntry> open = involved.Where(e => !e.IsRemoved).ToList();
+                    if (open.Count == 0) return new UserSpaceFolderIndexSnippetsResult();
+                    CloseLive();
+                    live = await Task.Run(() => UserSpaceFolderIndexSearch.Live.Open(open, prefixes, request.Options, CancellationToken.None), token).ConfigureAwait(false);
+                    _live = live;
+                }
+            }
+            finally { _searchGate.Release(); }
+        }
+        UserSpaceFolderIndexSearch.Live chosen = live;
+        return await Task.Run(() =>
+        {
+            lock (chosen.Lock)
+            {
+                if (chosen.Disposed) return new UserSpaceFolderIndexSnippetsResult();
+                return new UserSpaceFolderIndexSnippetsResult { SearchId = chosen.Id, Chunk = UserSpaceFolderIndexSearch.Snippets(chosen, request.HitIndexes, Enumerable.Range(0, request.HitIndexes.Length).Select(request.LineId).ToArray()) };
+            }
+        }, token).ConfigureAwait(false);
+    }
+
+    /// <summary>The indexes holding <paramref name="folders"/> (and indexed folders inside them), the path prefixes to filter by, and
+    /// the folders no index covers.</summary>
+    private (List<UserSpaceFolderIndexEntry> Involved, List<string> Prefixes, List<string> NotIndexed) Involved(IReadOnlyList<string> folders)
+    {
+        var prefixes = new List<string>();
+        var involved = new List<UserSpaceFolderIndexEntry>();
+        var notIndexed = new List<string>();
+        List<UserSpaceFolderIndexEntry> all = Entries();
+        foreach (string folder in folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)))
+        {
+            string real = UserSpaceFolderIndexPaths.RealCasing(folder);
+            // the index holding the folder, and indexed folders inside it (their files are in their own indexes)
+            List<UserSpaceFolderIndexEntry> holding = all.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(real, e.Folder)
+                                                                 || UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, real)).ToList();
+            if (holding.Count == 0) { notIndexed.Add(real); continue; }
+            prefixes.Add(UserSpaceFolderIndexPaths.EngineForm(real));
+            foreach (UserSpaceFolderIndexEntry entry in holding) if (!involved.Contains(entry)) involved.Add(entry);
+        }
+        return (involved, prefixes, notIndexed);
+    }
+
+    /// <summary>Closes the live search. Under the search gate.</summary>
+    private void CloseLive()
+    {
+        _live?.Dispose();
+        _live = null;
     }
 
     /// <summary>Each index whose first build finished takes in its changed files in the background queue (below normal, reported in
@@ -396,6 +457,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             entry.WriteGate.Wait();
         }
         _searchGate.Wait();
+        CloseLive();
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Index.AttachUserIndexes(Array.Empty<SeforimUserIndex>());
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Dispose();
     }

@@ -1,13 +1,14 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import {
-  folderChangeMarker, folderChangeScan, folderIndexSearchStream, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
+  folderChangeMarker, folderChangeScan, folderIndexSearchStream, folderIndexSnippets, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
   type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope,
 } from '@/webview-host/bridge'
 import { splitByIndex } from './useFolderIndexes'
 import { logError, logged } from '@/utils/errorLog'
 import { scopeCoveredBy, scopeMatcher } from './folderSearchScope'
 import { isStricterQuery } from './folderQueryNarrowing'
-import { FolderSearchResults, chunkFromWire, type FolderSearchOrder } from './folderSearchResults'
+import { FolderSearchResults, chunkFromWire, type FolderSearchOrder, type FolderSnippetSource } from './folderSearchResults'
+import { useSettingsStore } from '@/stores/settingsStore'
 import {
   activeFolderRun, claimFolderRun, releaseFolderRun, type ActiveFolderRun, type FolderRunListener,
 } from './folderSearchRuns'
@@ -67,6 +68,10 @@ interface RunOptions {
  */
 export function useFolderTextSearch(tabId: string) {
   const results = new FolderSearchResults()
+  // an indexed search sends its hits without their text; the rows on screen ask for their snippets (Core SnippetsAsync)
+  results.snippetLoader = (source, hitIndexes, lineIdHighs, lineIdLows) =>
+    folderIndexSnippets({ searchId: source.searchId, options: source.options, folders: source.folders, hitIndexes, lineIdHighs, lineIdLows })
+  const settings = useSettingsStore()
   /** Bumped when `results` grows or its scope changes; `generation` when it is rebuilt (new search, clear, restore). */
   const version = ref(0)
   const generation = ref(0)
@@ -604,10 +609,16 @@ export function useFolderTextSearch(tabId: string) {
    * Adds a batch of streamed chunks to the results and the stored entry, and hands them to the tabs attached to this search (the
    * chunks themselves, not copies). Returns the supersede revision the listeners now know.
    */
-  function deliver(wires: FolderTextSearchChunk[], sentRevision: number): number {
+  function deliver(wires: FolderTextSearchChunk[], sentRevision: number, indexed?: { source: FolderSnippetSource; next: number }): number {
     const batch: FolderSearchChunk[] = []
     for (const wire of wires) {
       const chunk = chunkFromWire(wire)
+      if (indexed) {
+        // the search its pending hits ask their snippets from, and where the chunk starts in that search's hit order
+        chunk.snippetSource = indexed.source
+        chunk.hitBase = indexed.next
+        indexed.next += chunk.count
+      }
       batch.push(chunk)
       results.append(chunk)
       appendFolderSearchChunk(tabId, chunk)
@@ -634,14 +645,19 @@ export function useFolderTextSearch(tabId: string) {
     const toScan = [...notIndexed]
     let finished = false
     try {
-      const options = { query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false }
+      const options = {
+        query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false,
+        contextWords: settings.searchContextMarginWords,
+      }
+      const snippets = { source: { searchId: 0, options, folders: [...indexed] } as FolderSnippetSource, next: 0 }
       let sentRevision = results.supersedeRevision
       for await (const frame of folderIndexSearchStream(options, indexed, abort.signal)) {
         if (mine !== runToken) return
+        if (frame.searchId) snippets.source.searchId = frame.searchId
         for (const folder of frame.notIndexedFolders ?? []) if (!toScan.includes(folder)) toScan.push(folder)
         if (frame.notices?.length) notices.value = [...notices.value, ...frame.notices]
         if (frame.unreadableHits) unreadableHits.value += frame.unreadableHits
-        if (frame.chunks?.length) sentRevision = deliver(frame.chunks, sentRevision)
+        if (frame.chunks?.length) sentRevision = deliver(frame.chunks, sentRevision, snippets)
         if (frame.done) { finished = true; break }
       }
     } catch (e) {

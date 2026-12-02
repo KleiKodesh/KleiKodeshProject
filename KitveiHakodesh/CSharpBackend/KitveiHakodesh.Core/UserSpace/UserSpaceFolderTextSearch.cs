@@ -42,6 +42,9 @@ public sealed class UserSpaceFolderTextSearchPreview
     public int WordDistance { get; set; }
     /// <summary>Indexed search only: the engine's BM25 score of the hit over every folder searched together (bigger = better match); null otherwise.</summary>
     public float? Relevance { get; set; }
+    /// <summary>Indexed search: the engine line id, and whether the hit goes out without its text (asked for when shown).</summary>
+    [IgnoreMember] public long LineId { get; set; }
+    [IgnoreMember] public bool IsPending { get; set; }
 }
 
 /// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up

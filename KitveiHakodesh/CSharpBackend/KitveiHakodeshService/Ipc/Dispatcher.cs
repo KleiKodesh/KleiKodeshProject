@@ -1606,6 +1606,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
                 }
 
+                // Snippets of indexed-search hits the page shows (its rows on screen), from the live search (Core UserSpaceFolderIndexes).
+                case "userSpaceFolderIndexSnippets":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSnippetsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, CancellationToken.None)));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 

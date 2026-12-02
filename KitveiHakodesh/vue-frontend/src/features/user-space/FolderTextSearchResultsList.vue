@@ -10,6 +10,7 @@ import SearchResultRow from '@/features/full-text-search/SearchResultRow.vue'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
+import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
 
 /**
@@ -40,11 +41,15 @@ const emit = defineEmits<{
 
 /** Chunks decoded ahead of the window, in the direction the reader scrolls (the next window then mounts at once). */
 const CHUNKS_AHEAD = 2
+/** Rows past the window whose snippets (an indexed search's pending hits) are asked for with it, in the scroll direction. */
+const SNIPPET_ROWS_AHEAD = 40
 
 const settingsStore = useSettingsStore()
 const shell = ref<InstanceType<typeof SearchResultsScroller> | null>(null)
 
 const rowCount = computed(() => { void props.version; return props.results.rowCount })
+/** Bumped when pending rows' snippets arrive: the rows on screen draw them. */
+const snippetsVersion = ref(0)
 
 /** Where the scroller is created: the saved row once, then the top. */
 const TOP = { index: 0, offsetPx: 0 }
@@ -80,14 +85,30 @@ let lastStart = 0
 async function ensureRows(start: number, end: number): Promise<void> {
   const last = Math.min(end, rowCount.value) - 1
   if (last < start) return
-  props.results.prepare(start, last + 1, CHUNKS_AHEAD, start >= lastStart ? 1 : -1)
+  const forward = start >= lastStart
+  props.results.prepare(start, last + 1, CHUNKS_AHEAD, forward ? 1 : -1)
   lastStart = start
   askNames(start, last)
+  // an indexed search's rows come without their text: the window's snippets first (the rows mount with them), then the next rows'
+  try {
+    if (await props.results.loadSnippets(start, last + 1)) snippetsVersion.value++
+  } catch (e) {
+    logError('folder search: snippets of the rows shown', e)
+  }
+  const ahead = forward ? [last + 1, last + 1 + SNIPPET_ROWS_AHEAD] : [Math.max(0, start - SNIPPET_ROWS_AHEAD), start]
+  void props.results.loadSnippets(ahead[0]!, ahead[1]!)
+    .then((got) => { if (got) snippetsVersion.value++ })
+    .catch((e) => logError('folder search: snippets of the next rows', e))
 }
 
-function openRow(index: number) {
+async function openRow(index: number) {
   if (index >= rowCount.value) return
   shell.value?.setActive(index)
+  // a pending row knows its place only once its snippet came
+  if (props.results.isPending(index)) {
+    try { await props.results.loadSnippets(index, index + 1) } catch (e) { logError('folder search: the opened row', e) }
+    if (props.results.isPending(index)) return
+  }
   emit('open', props.results.pathOf(index), props.results.blockOf(index), props.results.isNote(index), props.results.isPdfPage(index))
 }
 /** The scrollbar tooltip's label for a row. */
@@ -205,7 +226,7 @@ function markedHtml(row: number): string {
     >
       <template #row="{ index, focused }">
         <SearchResultRow
-          v-if="index < rowCount"
+          v-if="index < rowCount && snippetsVersion >= 0"
           :title="fileName(results.pathOf(index))"
           :path="folderText(results.pathOf(index))"
           :tooltip="tooltipOf(results.pathOf(index))"

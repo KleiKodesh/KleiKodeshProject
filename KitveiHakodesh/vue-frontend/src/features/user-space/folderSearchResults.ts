@@ -25,7 +25,23 @@ export interface FolderSearchWireChunk {
   /** Indexed folder search only: per hit the engine's BM25 relevance over every index searched together (bigger = better;
    *  NaN = none). Float32 on the wire. */
   relevances?: number[] | Float32Array
+  /** Indexed folder search only: per hit the engine line id as two 32-bit halves (ids pass a JS number's exact range). */
+  lineIdHighs?: number[]
+  lineIdLows?: number[]
 }
+
+/** Where the snippets of an indexed search's pending hits are asked for (Core UserSpaceFolderIndexSnippetsRequest). */
+export interface FolderSnippetSource {
+  /** The live search's id; a stale one (a restored tab) makes the service search again and answer with the new id. */
+  searchId: number
+  options: { query: string; maxWordDistance?: number; requireOrdered?: boolean; contextWords?: number }
+  folders: string[]
+}
+
+/** Asks the service for the snippets of hits (their place in their search's order and their line ids); the answer is one wire chunk
+ *  with the hits in the order asked, and the id the service now knows the search by. */
+export type FolderSnippetLoader = (source: FolderSnippetSource, hitIndexes: number[], lineIdHighs: number[], lineIdLows: number[])
+  => Promise<{ searchId: number; chunk: FolderSearchWireChunk }>
 
 /** A chunk as the page stores it: typed arrays (IndexedDB copies them as raw bytes). Same shape as Core UserSpaceFolderTextSearchChunk. */
 export interface FolderSearchChunk {
@@ -48,6 +64,12 @@ export interface FolderSearchChunk {
   /** Per hit: the engine's relevance (indexed search; bigger = better, NaN = none). Absent / empty in the no-index search's
    *  chunks and in caches stored before it existed. */
   relevances?: Float32Array
+  /** Indexed search: per hit its line id halves (its snippet is asked for with them while pending, `FLAG_PENDING`). */
+  lineIdHighs?: Int32Array
+  lineIdLows?: Int32Array
+  /** Indexed search: the search the chunk's hits came from, and the place of its first hit in that search's order. */
+  snippetSource?: FolderSnippetSource
+  hitBase?: number
 }
 
 /** The rows' order: as the hits arrived (the default), or best match first (by `relevances`; hits without one after, as they arrived). */
@@ -56,6 +78,8 @@ export type FolderSearchOrder = 'arrival' | 'relevance'
 export const FLAG_NOTE = 1
 export const FLAG_ENDNOTE = 2
 export const FLAG_PDF_PAGE = 4
+/** An indexed-search hit sent with its file and relevance only: its text, place and note come when its row is shown (`loadSnippets`). */
+export const FLAG_PENDING = 8
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
@@ -71,7 +95,17 @@ export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
     // a copy: the decoder hands out a view into the whole reply, which the cache (structured clone) and memory would keep alive
     text: wire.text.slice(),
     ...(wire.relevances?.length ? { relevances: Float32Array.from(wire.relevances) } : {}),
+    ...(wire.lineIdHighs?.length ? { lineIdHighs: Int32Array.from(wire.lineIdHighs), lineIdLows: Int32Array.from(wire.lineIdLows ?? []) } : {}),
   }
+}
+
+/** A pending hit's snippet once read: what its chunk would have held. */
+interface LoadedHit {
+  label: string
+  text: string
+  marks: Int32Array
+  block: number
+  flags: number
 }
 
 const utf8 = new TextDecoder()
@@ -112,6 +146,12 @@ export class FolderSearchResults {
   private unsorted = false
   private shownFilePaths = new Set<string>()
   private shownHits = 0
+  /** Pending hits whose snippets came, by global row. */
+  private loaded = new Map<number, LoadedHit>()
+  /** Pending hits asked for and not answered yet, by global row. */
+  private loading = new Map<number, Promise<void>>()
+  /** Reads pending hits' snippets (set by the page; none = pending rows stay without text). */
+  snippetLoader: FolderSnippetLoader | null = null
 
   /** Hits held, scope or not. */
   get totalHits(): number { return this.starts[this.starts.length - 1]! }
@@ -128,6 +168,10 @@ export class FolderSearchResults {
     this.chunks.length = 0
     this.starts = [0]
     this.decoded.clear()
+    this.loaded.clear()
+    this.loading.clear()
+    this.sources.clear()
+    this.snippetGeneration++
     this.scopeOfPath.clear()
     this.supersededFrom.clear()
     this.freshPaths = null
@@ -141,6 +185,7 @@ export class FolderSearchResults {
 
   /** A chunk of the stream (or of a restored cache) joins the hits. Call `flush()` after a batch of them. */
   append(chunk: FolderSearchChunk) {
+    if (chunk.snippetSource) chunk.snippetSource = this.sharedSource(chunk.snippetSource)
     const index = this.chunks.length
     // a file met for the first time in a pass: what the earlier chunks hold of it is replaced by what this pass finds
     if (this.freshPaths) {
@@ -299,35 +344,39 @@ export class FolderSearchResults {
     return c.paths[c.pathOfHit[hit]!]!
   }
   blockOf(row: number): number {
-    const { chunk, hit } = this.locate(this.globalRow(row))
-    return this.chunks[chunk]!.blocks[hit]!
+    const global = this.globalRow(row)
+    const { chunk, hit } = this.locate(global)
+    return this.loaded.get(global)?.block ?? this.chunks[chunk]!.blocks[hit]!
   }
-  isNote(row: number): boolean {
-    const { chunk, hit } = this.locate(this.globalRow(row))
-    return (this.chunks[chunk]!.flags[hit]! & FLAG_NOTE) !== 0
+  private flagsOf(global: number): number {
+    const { chunk, hit } = this.locate(global)
+    return this.loaded.get(global)?.flags ?? this.chunks[chunk]!.flags[hit]!
   }
+  isNote(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_NOTE) !== 0 }
   /** A PDF page hit of the indexed search: `blockOf` is the 1-based page. */
-  isPdfPage(row: number): boolean {
-    const { chunk, hit } = this.locate(this.globalRow(row))
-    return (this.chunks[chunk]!.flags[hit]! & FLAG_PDF_PAGE) !== 0
-  }
-  isEndnote(row: number): boolean {
-    const { chunk, hit } = this.locate(this.globalRow(row))
-    return (this.chunks[chunk]!.flags[hit]! & FLAG_ENDNOTE) !== 0
-  }
+  isPdfPage(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_PDF_PAGE) !== 0 }
+  isEndnote(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_ENDNOTE) !== 0 }
+  /** An indexed-search hit whose snippet has not come yet (`loadSnippets`). */
+  isPending(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_PENDING) !== 0 }
 
   /** The note's mark ("3", "*"), and the hit's text: decoded from its chunk when asked, kept while the chunk is among the latest few. */
   labelOf(row: number): string { return this.regionOf(row).label }
   textOf(row: number): string { return this.regionOf(row).text }
   /** The words a query language matched, as (start, length) pairs into `textOf(row)`; empty for a plain word. */
   marksOf(row: number): Int32Array {
-    const { chunk, hit } = this.locate(this.globalRow(row))
+    const global = this.globalRow(row)
+    const done = this.loaded.get(global)
+    if (done) return done.marks
+    const { chunk, hit } = this.locate(global)
     const c = this.chunks[chunk]!
     return c.marks.subarray(hit > 0 ? c.markEnds[hit - 1]! : 0, c.markEnds[hit]!)
   }
 
   private regionOf(row: number): { label: string; text: string } {
-    const { chunk, hit } = this.locate(this.globalRow(row))
+    const global = this.globalRow(row)
+    const done = this.loaded.get(global)
+    if (done) return done
+    const { chunk, hit } = this.locate(global)
     const c = this.chunks[chunk]!
     const all = this.decode(chunk)
     const region = all.slice(hit > 0 ? c.textEnds[hit - 1]! : 0, c.textEnds[hit]!)
@@ -347,6 +396,88 @@ export class FolderSearchResults {
     this.decoded.set(chunkIndex, text)
     while (this.decoded.size > DECODED_CHUNKS) this.decoded.delete(this.decoded.keys().next().value as number)
     return text
+  }
+
+  /**
+   * Reads the snippets of the pending rows among `[start, end)` (the rows on screen, and a few ahead), one request per search they
+   * came from; resolves when they are in. Rows already asked for are not asked again. False when nothing was missing.
+   */
+  async loadSnippets(start: number, end: number): Promise<boolean> {
+    const loader = this.snippetLoader
+    end = Math.min(end, this.rowCount)
+    if (!loader || end <= start) return false
+    const waits: Promise<void>[] = []
+    const asks = new Map<FolderSnippetSource, number[]>()
+    for (let row = start; row < end; row++) {
+      const global = this.globalRow(row)
+      if (this.loaded.has(global)) continue
+      const busy = this.loading.get(global)
+      if (busy) { waits.push(busy); continue }
+      const c = this.chunks[this.locate(global).chunk]!
+      if (!c.snippetSource || !(this.flagsOf(global) & FLAG_PENDING)) continue
+      let rows = asks.get(c.snippetSource)
+      if (!rows) asks.set(c.snippetSource, (rows = []))
+      rows.push(global)
+    }
+    for (const [source, rows] of asks) {
+      const job = this.ask(loader, source, rows)
+      for (const global of rows) this.loading.set(global, job)
+      waits.push(job)
+    }
+    if (!waits.length) return false
+    await Promise.all(waits)
+    return true
+  }
+
+  /** One source object per search (a restored cache holds a copy per chunk): a new id the service answers serves them all. */
+  private sources = new Map<string, FolderSnippetSource>()
+  /** Bumped by `clear`: an answer asked for before it belongs to rows that are gone. */
+  private snippetGeneration = 0
+  private sharedSource(source: FolderSnippetSource): FolderSnippetSource {
+    const key = JSON.stringify([source.options, source.folders])
+    const known = this.sources.get(key)
+    if (known) return known
+    this.sources.set(key, source)
+    return source
+  }
+
+  private async ask(loader: FolderSnippetLoader, source: FolderSnippetSource, rows: number[]): Promise<void> {
+    const hitIndexes: number[] = []
+    const highs: number[] = []
+    const lows: number[] = []
+    for (const global of rows) {
+      const { chunk, hit } = this.locate(global)
+      const c = this.chunks[chunk]!
+      hitIndexes.push((c.hitBase ?? 0) + hit)
+      highs.push(c.lineIdHighs?.[hit] ?? 0)
+      lows.push(c.lineIdLows?.[hit] ?? 0)
+    }
+    const generation = this.snippetGeneration
+    try {
+      const answer = await loader(source, hitIndexes, highs, lows)
+      if (generation !== this.snippetGeneration) return
+      // every chunk of the search shares the source: the id the service now knows (a restored search) serves the next rows
+      source.searchId = answer.searchId
+      const got = chunkFromWire(answer.chunk)
+      const text = utf8.decode(got.text)
+      for (let k = 0; k < rows.length; k++) {
+        if (k >= got.count) {
+          this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: -1, flags: 0 })
+          continue
+        }
+        const region = text.slice(k > 0 ? got.textEnds[k - 1]! : 0, got.textEnds[k]!)
+        const at = region.indexOf(LABEL_SEPARATOR)
+        this.loaded.set(rows[k]!, {
+          label: at < 0 ? '' : region.slice(0, at),
+          text: at < 0 ? region : region.slice(at + 1),
+          marks: got.marks.slice(k > 0 ? got.markEnds[k - 1]! : 0, got.markEnds[k]!),
+          block: got.blocks[k]!,
+          flags: got.flags[k]!,
+        })
+      }
+    } finally {
+      if (generation === this.snippetGeneration) for (const global of rows) this.loading.delete(global)
+    }
   }
 
   /**
