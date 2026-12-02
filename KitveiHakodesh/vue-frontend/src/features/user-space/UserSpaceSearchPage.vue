@@ -28,6 +28,7 @@ import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folde
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
@@ -669,14 +670,13 @@ onMounted(async () => {
         <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
         <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
         <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
-        <SearchStageRow v-if="searched">
-          <span v-if="folderSearch.running.value && folderSearch.filesTotal.value < 0">{{ $t('userSpace.folderSearchListing', { searched: folderSearch.filesSearched.value }) }}</span>
-          <span v-else-if="folderSearch.running.value">{{ $t('userSpace.folderSearchProgress', { searched: folderSearch.filesSearched.value, total: folderSearch.filesTotal.value }) }}</span>
-          <span v-if="shownResultPaths.size">{{ $t('userSpace.folderSearchSummary', { hits: shownHitCount, files: shownResultPaths.size }) }}</span>
-          <span v-if="folderSearch.interrupted.value && !folderSearch.running.value">{{ $t('userSpace.folderSearchInterrupted') }}</span>
-          <span v-else-if="!folderSearch.running.value && !folderSearch.error.value">{{ $t('userSpace.folderSearchNone') }}</span>
-          <span v-if="folderSearch.filesFailed.value" class="folder-search__failed">{{ $t('userSpace.folderSearchFailed', { n: folderSearch.filesFailed.value }) }}</span>
+        <SearchStageRow v-if="searched" split>
+          <span>{{ shownHitCount ? $t('userSpace.folderSearchFound', { n: shownHitCount.toLocaleString() }) : '' }}</span>
+          <span v-if="folderSearch.filesSearched.value">{{ $t('userSpace.folderSearchFilesSearched', { n: folderSearch.filesSearched.value.toLocaleString() }) }}</span>
         </SearchStageRow>
+        <div v-if="searched && folderSearch.running.value && !resultsMode" style="position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
+          <LoadingAnimation />
+        </div>
         <FolderTextSearchResultsList
           ref="resultsListRef"
           :zoom="zoom"
