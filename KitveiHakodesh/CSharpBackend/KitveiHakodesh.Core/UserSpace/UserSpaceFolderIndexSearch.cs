@@ -5,11 +5,11 @@ using SeforimSearch.Engine;
 namespace KitveiHakodesh.Core.UserSpace;
 
 /// <summary>
-/// One search over several folder indexes as ONE engine search (a <see cref="SeforimUserIndexSet"/>: the union of their segments,
+/// One search over several folder indexes as ONE engine search (a <see cref="UserSpaceIndexSet"/>: the union of their segments,
 /// so every count, cap and BM25 statistic is global), filtered to the requested folders by path prefix. Hits stream in the
 /// engine's order as they are decided; each page of hits gets its snippets located and goes out packed as the no-index folder
 /// search packs its hits (<see cref="UserSpaceFolderTextSearchChunk"/>), so the page reuses its results list.
-/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="SeforimUserIndexSet.LineTexts"/>); a FastDocView
+/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="UserSpaceIndexSet.LineTexts"/>); a FastDocView
 /// file's blocks and notes are not, so they are read back by locator through FastDocView's random-access index (the sidecar kept in
 /// the folder index's directory) with the very text path they were indexed with (<see cref="UserSpaceFolderIndexFastDocViewText"/>),
 /// and handed to the engine with the hit's line id (<see cref="SearchSession.LocateLines"/>), as a library host does.</para>
@@ -17,33 +17,97 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// </summary>
 internal static class UserSpaceFolderIndexSearch
 {
-    private const int HitsPerPage = 256;
-    private const int PullWaitMs = 250;
-    private const int OpenDocumentsKept = 16;
+    /// <summary>Hits per pull: small first, so the first rows go out at once; then large (a pending hit is a few numbers).</summary>
+    private const int FirstPage = 64;
+    private const int Page = 4096;
+    /// <summary>A pull waits at most this long (the session is locked meanwhile: a snippet request waits at most this).</summary>
+    private const int PullWaitMs = 30;
+    private const int OpenDocumentsKept = 64;
 
-    internal static async Task RunAsync(IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
-        UserSpaceFolderIndexSearchOptions request, List<string> notIndexedFolders,
-        Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
+    /// <summary>The search the page shows: kept after its stream ends, so the rows the page scrolls to get their snippets from it.
+    /// Every call on its session is under <see cref="Lock"/> (a session is not thread-safe); the files' texts are read outside it
+    /// (<see cref="OpenDocuments"/> locks per file), so one request's file reads never hold up another's.</summary>
+    internal sealed class Live : IDisposable
     {
-        var set = new SeforimUserIndexSet(entries.Select(e => e.Engine).ToList());
-        var options = new SearchOptions(request.Query ?? "")
+        private static long _nextId;
+        public long Id { get; } = Interlocked.Increment(ref _nextId);
+        public object Lock { get; } = new();
+        public required UserSpaceIndexSet Set { get; init; }
+        public required SearchSession Session { get; init; }
+        public required OpenDocuments Documents { get; init; }
+        /// <summary>Each document's path by its book id, over every index of the set (read once).</summary>
+        public required Dictionary<long, string> PathOfBook { get; init; }
+        /// <summary>Read under <see cref="Lock"/>.</summary>
+        public bool Disposed { get; private set; }
+
+        /// <summary>True while its stream runs (<see cref="RunAsync"/>; set by the caller before the search is kept): never closed
+        /// to make room then.</summary>
+        public bool IsStreaming { get => Volatile.Read(ref _streaming); set => Volatile.Write(ref _streaming, value); }
+        private bool _streaming;
+
+        /// <summary>A search over the shared <paramref name="set"/> (every open index, <paramref name="entries"/>), filtered to
+        /// <paramref name="pathPrefixes"/>.</summary>
+        public static Live Open(UserSpaceIndexSet set, IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
+            UserSpaceFolderIndexSearchOptions request, CancellationToken token)
         {
-            PathPrefixes = pathPrefixes,
-            MaxWordDistance = request.MaxWordDistance,
-            RequireOrdered = request.RequireOrdered,
-            ContextWords = request.ContextWords ?? 8,
-            WithScores = true,   // each hit's global BM25: the page's "best match" order
-        };
-        using var documents = new OpenDocuments(entries, token);
-        using SearchSession session = set.Index.SearchStreaming(options, token);
-        List<string> notices = session.GetInfo().Notices.ToList();
+            var options = new SearchOptions(request.Query ?? "")
+            {
+                PathPrefixes = pathPrefixes,
+                MaxWordDistance = request.MaxWordDistance,
+                RequireOrdered = request.RequireOrdered,
+                ContextWords = request.ContextWords ?? 8,
+                WithScores = true,   // each hit's global BM25: the page's "best match" order
+            };
+            var pathOfBook = new Dictionary<long, string>();
+            foreach (UserDocumentInfo document in set.Documents()) pathOfBook[document.BookId] = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
+            var documents = new OpenDocuments(entries);
+            SearchSession session;
+            try { session = set.Index.SearchStreaming(options, token); }
+            catch { documents.Dispose(); throw; }
+            return new Live { Set = set, Session = session, Documents = documents, PathOfBook = pathOfBook };
+        }
+
+        public void Dispose()
+        {
+            lock (Lock)
+            {
+                if (Disposed) return;
+                Disposed = true;
+                Session.Dispose();
+                Documents.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Streams the live search's hits: path and relevance per hit as soon as the engine decides it, pending (their snippets
+    /// are asked for when their rows are shown, <see cref="Snippets"/>).</summary>
+    internal static async Task RunAsync(Live live, List<string> notIndexedFolders, Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
+    {
+        live.IsStreaming = true;
+        try { await StreamAsync(live, notIndexedFolders, emit, token).ConfigureAwait(false); }
+        finally { live.IsStreaming = false; }
+    }
+
+    private static async Task StreamAsync(Live live, List<string> notIndexedFolders, Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
+    {
+        List<string> notices;
+        lock (live.Lock) notices = live.Session.GetInfo().Notices.ToList();
         bool firstFrame = true;
-        long offset = 0, delivered = 0;
+        long offset = 0;
+        int unreadable = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            bool complete = session.Pull(offset + HitsPerPage, PullWaitMs);
-            PlacedHit[] hits = session.GetHits(offset, HitsPerPage);
+            bool complete;
+            PlacedHit[] hits;
+            int page = offset == 0 ? FirstPage : Page;
+            lock (live.Lock)
+            {
+                // closed (a removal, the shutdown): the stream still ends with Done, so the page stops waiting
+                if (live.Disposed) break;
+                complete = live.Session.Pull(offset + page, PullWaitMs);
+                hits = live.Session.GetHits(offset, page);
+            }
             if (hits.Length == 0)
             {
                 if (complete) break;
@@ -51,44 +115,69 @@ internal static class UserSpaceFolderIndexSearch
             }
             long firstHitIndex = offset;
             offset += hits.Length;
-            (List<(string Path, UserSpaceFolderTextSearchPreview Hit)> located, int unreadable) = Locate(set, session, documents, hits, firstHitIndex);
-            delivered += located.Count;
+            var pending = new List<(string, float, long)>(hits.Length);
+            foreach (PlacedHit hit in hits) pending.Add(PendingHit(live, hit));
             var frame = new UserSpaceFolderIndexSearchFrame
             {
-                Chunks = UserSpaceFolderTextSearchChunk.PackAll(located, withIndexColumns: true),
-                HitsDelivered = delivered,
-                HitCount = session.HitCount,
+                Chunks = UserSpaceFolderTextSearchChunk.PackPending(pending),
+                HitsDelivered = offset,
+                HitCount = offset,
                 UnreadableHits = unreadable,
             };
-            if (firstFrame) { frame.NotIndexedFolders = notIndexedFolders; frame.Notices = notices; firstFrame = false; }
+            if (firstFrame) { frame.NotIndexedFolders = notIndexedFolders; frame.Notices = notices; frame.SearchId = live.Id; firstFrame = false; }
             await emit(frame).ConfigureAwait(false);
         }
-        var last = new UserSpaceFolderIndexSearchFrame { HitsDelivered = delivered, HitCount = session.HitCount, Done = true };
-        if (firstFrame) { last.NotIndexedFolders = notIndexedFolders; last.Notices = notices; }
+        var last = new UserSpaceFolderIndexSearchFrame { HitsDelivered = offset, HitCount = offset, UnreadableHits = unreadable, Done = true };
+        if (firstFrame) { last.NotIndexedFolders = notIndexedFolders; last.Notices = notices; last.SearchId = live.Id; }
         await emit(last).ConfigureAwait(false);
     }
 
-    /// <summary>The snippets of one page of hits; a hit whose text cannot be read now (file gone, changed since its last pass,
-    /// unreadable) is dropped and counted.</summary>
-    private static (List<(string, UserSpaceFolderTextSearchPreview)> Located, int Unreadable) Locate(SeforimUserIndexSet set, SearchSession session,
-        OpenDocuments documents, PlacedHit[] hits, long firstHitIndex)
+    private static (string, float, long) PendingHit(Live live, PlacedHit hit)
+    {
+        live.PathOfBook.TryGetValue(hit.BookId, out string? path);
+        return (path ?? "", hit.Score ?? float.NaN, hit.LineId);
+    }
+
+    /// <summary>The snippets of hits the page shows, by their place in the live search's order, packed in the order asked; null when
+    /// the search was closed meanwhile.</summary>
+    internal static UserSpaceFolderTextSearchChunk? Snippets(Live live, long[] hitIndexes, long[] lineIds)
+    {
+        var hits = new PlacedHit[hitIndexes.Length];
+        for (int i = 0; i < hits.Length; i++) hits[i] = new PlacedHit(0, lineIds[i], 0);
+        lock (live.Lock)
+        {
+            if (live.Disposed) return null;
+            // a search opened again for a restored tab has pulled nothing yet: its hits up to the ones asked come first
+            if (hitIndexes.Length > 0) live.Session.Pull(hitIndexes.Max() + 1);
+        }
+        if (Locate(live, hits, hitIndexes) is not { } located) return null;
+        return located.Count == 0 ? new UserSpaceFolderTextSearchChunk() : UserSpaceFolderTextSearchChunk.PackAll(located, withIndexColumns: true)[0];
+    }
+
+    /// <summary>The snippets of hits, one entry per hit in order. A hit whose text cannot be read now (file gone, changed since its last
+    /// pass, unreadable) keeps an empty text. The texts are read outside <see cref="Live.Lock"/>; only locating them takes it. Null
+    /// when the search was closed meanwhile.</summary>
+    private static List<(string, UserSpaceFolderTextSearchPreview)>? Locate(Live live, PlacedHit[] hits, long[] hitIndexes)
     {
         var ids = hits.Select(h => h.LineId).ToList();
-        IReadOnlyList<UserLineSource?> sources = set.LineSources(ids);
-        IReadOnlyList<string?> storedTexts = sources.Any(s => s is { Stored: true }) ? set.LineTexts(ids) : new string?[ids.Count];
+        IReadOnlyList<UserLineSource?> sources = live.Set.LineSources(ids);
+        IReadOnlyList<string?> storedTexts = sources.Any(s => s is { Stored: true }) ? live.Set.LineTexts(ids) : new string?[ids.Count];
         var lines = new List<HitLines>(hits.Length);
-        var places = new List<(string Path, UserSpaceFolderTextSearchPreview Hit, string Text)>(hits.Length);
-        int unreadable = 0;
+        var slots = new List<int>(hits.Length);
+        var result = new List<(string Path, UserSpaceFolderTextSearchPreview Hit)>(hits.Length);
+        var texts = new string?[hits.Length];
+        var labels = new string[hits.Length];
+        var reads = new List<(int Slot, string Path, int Block, int Note)>();
         for (int i = 0; i < hits.Length; i++)
         {
             UserLineSource? source = sources[i];
-            if (source is null) { unreadable++; continue; }
-            string path = UserSpaceFolderIndexPaths.WindowsForm(source.Path);
-            var hit = new UserSpaceFolderTextSearchPreview { Relevance = hits[i].Score };
-            string? text;
+            var hit = new UserSpaceFolderTextSearchPreview { Relevance = hits[i].Score, LineId = hits[i].LineId };
+            string path = source is null ? "" : UserSpaceFolderIndexPaths.WindowsForm(source.Path);
+            result.Add((path, hit));
+            if (source is null) continue;
             if (source.Stored)
             {
-                text = storedTexts[i];
+                texts[i] = storedTexts[i];
                 hit.IsPdfPage = true;
                 hit.BlockIndex = (int)source.Locator;
             }
@@ -97,20 +186,40 @@ internal static class UserSpaceFolderIndexSearch
                 (int block, int noteIndex, bool isEndnote) = UserSpaceFolderIndexLocator.Decode(source.Locator);
                 hit.BlockIndex = block;
                 hit.NoteIndex = noteIndex;
-                text = documents.ReadText(path, block, noteIndex, out string label);
-                if (noteIndex >= 0) { hit.IsNote = true; hit.IsEndnote = isEndnote; hit.NoteLabel = label; }
+                reads.Add((i, path, block, noteIndex));
+                if (noteIndex >= 0) { hit.IsNote = true; hit.IsEndnote = isEndnote; }
             }
-            if (string.IsNullOrEmpty(text)) { unreadable++; continue; }
-            lines.Add(new HitLines(firstHitIndex + i, new[] { (hits[i].LineId, text) }));
-            places.Add((path, hit, text));
         }
-        Snippet?[] snippets = session.LocateLines(lines);
-        var located = new List<(string, UserSpaceFolderTextSearchPreview)>(places.Count);
-        for (int i = 0; i < places.Count; i++)
+        // the texts read back, one task per file (opening a file is most of the cost; each file is read by one task only)
+        Parallel.ForEach(reads.GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase), file =>
+        {
+            foreach ((int slot, string path, int block, int note) in file)
+            {
+                texts[slot] = live.Documents.ReadText(path, block, note, out string label);
+                labels[slot] = label;
+            }
+        });
+        live.Documents.Trim();
+        for (int i = 0; i < hits.Length; i++)
+        {
+            if (result[i].Hit.IsNote) result[i].Hit.NoteLabel = labels[i] ?? "";
+            if (string.IsNullOrEmpty(texts[i])) continue;
+            lines.Add(new HitLines(hitIndexes[i], new[] { (hits[i].LineId, texts[i]!) }));
+            slots.Add(i);
+        }
+        Snippet?[] snippets;
+        lock (live.Lock)
+        {
+            if (live.Disposed) return null;
+            snippets = lines.Count > 0 ? live.Session.LocateLines(lines) : Array.Empty<Snippet?>();
+        }
+        for (int k = 0; k < slots.Count; k++)
         {
             // no snippet: the text read back no longer holds the hit (the file changed since its last pass) or does not pass the snippet rules
-            if (snippets[i] is not { } snippet) { unreadable++; continue; }
-            (string path, UserSpaceFolderTextSearchPreview hit, string text) = places[i];
+            if (snippets[k] is not { } snippet) continue;
+            int i = slots[k];
+            string text = texts[i]!;
+            UserSpaceFolderTextSearchPreview hit = result[i].Hit;
             string lead = snippet.LeadingEllipsis ? "… " : "";
             int start = Math.Clamp(snippet.Start, 0, text.Length);
             int end = Math.Clamp(snippet.End, start, text.Length);
@@ -127,24 +236,46 @@ internal static class UserSpaceFolderIndexSearch
             hit.Marks = marks.ToArray();
             hit.Score = snippet.Score;
             hit.WordDistance = snippet.WordDistance;
-            located.Add((path, hit));
         }
-        return (located, unreadable);
+        return result;
     }
 
     /// <summary>The FastDocView documents a search reads its snippet texts from, opened with the sidecar kept in their folder
-    /// index's directory; the last few stay open (hits of one file usually come together), all closed with the search.</summary>
-    private sealed class OpenDocuments(IReadOnlyList<UserSpaceFolderIndexEntry> entries, CancellationToken token) : IDisposable
+    /// index's directory; the last few stay open (rows near each other often share a file), all closed with the search.
+    /// <see cref="ReadText"/> may run on several threads at once for DIFFERENT files; <see cref="Trim"/> runs between batches.</summary>
+    internal sealed class OpenDocuments(IReadOnlyList<UserSpaceFolderIndexEntry> entries) : IDisposable
     {
         private readonly Dictionary<string, IWordWindowedDocument?> _open = new(StringComparer.OrdinalIgnoreCase);
         private readonly LinkedList<string> _order = new();
         /// <summary>Per folder index (by directory): the stamp each file was indexed at, read once per search when first needed.</summary>
         private readonly Dictionary<string, Dictionary<string, string>> _stamps = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _sync = new();
 
-        /// <summary>The block's or note's text as it was indexed; null when the file cannot be read (reported in full).</summary>
+        /// <summary>Per file: held while it is opened, read, closed (a FastDocView document is read by one thread at a time).</summary>
+        private readonly Dictionary<string, object> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
+        private bool _disposed;
+
+        private object FileLock(string path)
+        {
+            lock (_sync)
+            {
+                if (!_fileLocks.TryGetValue(path, out object? gate)) _fileLocks[path] = gate = new object();
+                return gate;
+            }
+        }
+
+        /// <summary>The block's or note's text as it was indexed; null when the file cannot be read (reported in full) or the search
+        /// was closed. Safe on several threads at once.</summary>
         public string? ReadText(string path, int block, int noteIndex, out string label)
         {
             label = "";
+            lock (FileLock(path)) return ReadTextLocked(path, block, noteIndex, out label);
+        }
+
+        private string? ReadTextLocked(string path, int block, int noteIndex, out string label)
+        {
+            label = "";
+            lock (_sync) if (_disposed) return null;
             IWordWindowedDocument? document = Get(path);
             if (document is null) return null;
             try
@@ -163,11 +294,14 @@ internal static class UserSpaceFolderIndexSearch
 
         private IWordWindowedDocument? Get(string path)
         {
-            if (_open.TryGetValue(path, out IWordWindowedDocument? known))
+            lock (_sync)
             {
-                _order.Remove(path);
-                _order.AddFirst(path);
-                return known;
+                if (_open.TryGetValue(path, out IWordWindowedDocument? known))
+                {
+                    _order.Remove(path);
+                    _order.AddFirst(path);
+                    return known;
+                }
             }
             IWordWindowedDocument? document = null;
             UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
@@ -177,43 +311,87 @@ internal static class UserSpaceFolderIndexSearch
                 try
                 {
                     document = UserSpaceFolderIndexFastDocViewText.OpenWithKeptIndex(path,
-                        UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(owner.Directory, path), token);
+                        UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(owner.Directory, path), CancellationToken.None);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     HandledErrorLog.Report($"Folder index search: could not open {path} for its snippets", exception);
                 }
             }
-            _open[path] = document;   // a failed open is remembered too: the file's other hits are not tried again
-            _order.AddFirst(path);
-            while (_order.Count > OpenDocumentsKept)
+            lock (_sync)
             {
-                string oldest = _order.Last!.Value;
-                _order.RemoveLast();
-                if (_open.Remove(oldest, out IWordWindowedDocument? closing)) closing?.Dispose();
+                if (_disposed)
+                {
+                    // closed while it opened: not kept (Dispose has passed this file already)
+                    document?.Dispose();
+                    return null;
+                }
+                _open[path] = document;   // a failed open is remembered too: the file's other hits are not tried again
+                _order.AddFirst(path);
             }
             return document;
+        }
+
+        /// <summary>Closes the least recently used documents past the few kept; one being read now is left for a later trim.</summary>
+        public void Trim()
+        {
+            List<string> oldest;
+            lock (_sync) oldest = _order.Skip(OpenDocumentsKept).ToList();
+            foreach (string path in oldest)
+            {
+                object gate = FileLock(path);
+                if (!Monitor.TryEnter(gate)) continue;
+                try
+                {
+                    IWordWindowedDocument? closing = null;
+                    lock (_sync)
+                    {
+                        if (_open.Remove(path, out closing)) _order.Remove(path);
+                    }
+                    closing?.Dispose();
+                }
+                finally { Monitor.Exit(gate); }
+            }
         }
 
         /// <summary>True when the file on disk is the one the index read (same stamp as its last pass).</summary>
         private bool IsAsIndexed(UserSpaceFolderIndexEntry owner, string path)
         {
-            if (!_stamps.TryGetValue(owner.Directory, out Dictionary<string, string>? stamps))
+            Dictionary<string, string>? stamps;
+            lock (_stamps)
             {
-                stamps = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (UserDocumentInfo document in owner.Engine.Index.Documents()) stamps[document.Path] = document.Stamp;
-                _stamps[owner.Directory] = stamps;
+                if (!_stamps.TryGetValue(owner.Directory, out stamps))
+                {
+                    stamps = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (UserDocumentInfo document in owner.Engine.Index.Documents()) stamps[document.Path] = document.Stamp;
+                    _stamps[owner.Directory] = stamps;
+                }
             }
             var file = new FileInfo(path);
             return file.Exists && stamps.TryGetValue(UserSpaceFolderIndexPaths.EngineForm(path), out string? stamp)
                 && stamp == UserSpaceFolderIndexPass.StampOf(file);
         }
 
+        /// <summary>Closes every document, each once its read in progress ends; later reads get null.</summary>
         public void Dispose()
         {
-            foreach (IWordWindowedDocument? document in _open.Values) document?.Dispose();
-            _open.Clear();
-            _order.Clear();
+            List<string> paths;
+            lock (_sync)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                paths = _open.Keys.ToList();
+            }
+            foreach (string path in paths)
+            {
+                lock (FileLock(path))
+                {
+                    IWordWindowedDocument? closing;
+                    lock (_sync) _open.Remove(path, out closing);
+                    closing?.Dispose();
+                }
+            }
+            lock (_sync) _order.Clear();
         }
     }
 }

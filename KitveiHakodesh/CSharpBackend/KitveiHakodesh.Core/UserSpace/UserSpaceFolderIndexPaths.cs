@@ -10,7 +10,7 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// (<see cref="AppFileLocator.DataRoot"/>\UserSpaceIndexes), one subfolder per indexed folder, named by a hash of the folder's
 /// path: the engine's index, the kept FastDocView sidecars of its files and a small meta file naming the folder.
 /// Paths are compared and stored in ONE form: the file system's real casing (<see cref="RealCasing"/>), then the engine's stored
-/// form (<see cref="SeforimUserIndex.NormalizePath"/>) - the engine's path filter is case-sensitive.
+/// form (<see cref="UserSpaceIndex.NormalizePath"/>) - the engine's path filter is case-sensitive.
 /// </summary>
 public static class UserSpaceFolderIndexPaths
 {
@@ -29,7 +29,7 @@ public static class UserSpaceFolderIndexPaths
         Path.Combine(indexDirectory, "FastDocViewSidecars", Hash(filePath));
 
     /// <summary>The path as the engine stores it (separators '/', case kept).</summary>
-    public static string EngineForm(string realCasingPath) => SeforimUserIndex.NormalizePath(realCasingPath);
+    public static string EngineForm(string realCasingPath) => UserSpaceIndex.NormalizePath(realCasingPath);
 
     /// <summary>The engine's stored form back to a Windows path.</summary>
     public static string WindowsForm(string enginePath) => enginePath.Replace('/', '\\');
