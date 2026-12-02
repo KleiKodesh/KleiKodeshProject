@@ -76,6 +76,8 @@ export interface BookState {
   versionTitle?: string | null
   /** The HebrewBooks edition shown beside the text, and its column width. */
   sideEdition?: import('@/features/book-view/bookViewTypes').SideEditionPersistState
+  /** The book is shown as pages (the Pages view) in the lines view's place; absent = lines. */
+  pagesView?: boolean
 }
 
 /**

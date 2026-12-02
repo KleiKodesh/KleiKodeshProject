@@ -12,6 +12,9 @@ import type { BookBookmark } from '@/stores/bookBookmarks'
 import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
+import BookViewPagesView from './pages/BookViewPagesView.vue'
+import { useTabStore } from '@/stores/tabStore'
+import { peekBookViewState } from '@/stores/tabStatePersistence'
 import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
 import SideBarSearchResults from '@/components/sideBar/SideBarSearchResults.vue'
@@ -55,6 +58,11 @@ const { t } = useI18n()
 provideBookWordLinkTargets()
 const toolbarRef = ref<InstanceType<typeof BookViewToolbar> | null>(null)
 const linesContentRef = ref<InstanceType<typeof BookViewLinesContent> | null>(null)
+const pagesViewRef = ref<InstanceType<typeof BookViewPagesView> | null>(null)
+/** The book shown as pages in the lines view's place (per book in the tab: BookState.pagesView). */
+const pagesView = ref(false)
+/** The view in the lines slot: the lines view, or the Pages view, which answers the same navigation calls. */
+const textView = () => (pagesView.value ? pagesViewRef.value : linesContentRef.value)
 const searchBarRef = ref<InstanceType<typeof BookViewSearchBar> | null>(null)
 const bottomHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
 const sideHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
@@ -135,7 +143,7 @@ const {
   bookTitle,
 } = useBookView(
   () => toolbarRef.value,
-  () => linesContentRef.value,
+  () => textView(),
   () => searchBarRef.value,
   {
     bottom: () => (detachedHostRefs.bottom ?? bottomHostRef.value)?.view ?? null,
@@ -235,7 +243,7 @@ function bookmarkLabelForLine(lineIndex: number): string {
 
 /** Lands the bookmark's exact point - and reselects its text when it was made from a selection. */
 function goToBookmark(bookmark: BookBookmark) {
-  void linesContentRef.value?.scrollToBookmarkPoint(
+  void textView()?.scrollToBookmarkPoint(
     bookmark.lineId, bookmark.lineIndex, bookmark.letterOffset ?? 0, bookmark.selectionLetterCount ?? 0)
 }
 
@@ -245,13 +253,13 @@ const noteToolArmed = ref(false)
 
 /** The side bar notes tab: lands the note's text and selects it. */
 function goToNote(note: UserNoteRow) {
-  void linesContentRef.value?.scrollToNoteRange(note.lineId, note.startOffset, note.endOffset)
+  void textView()?.scrollToNoteRange(note.lineId, note.startOffset, note.endOffset)
 }
 
 /** A new bookmark (createBookmark): the selection, or the top of the view. Null while the line
  *  there has no real id yet. */
 function sideBookmarkForNow(): BookBookmark | null {
-  const point = linesContentRef.value?.readBookmarkPoint() ?? null
+  const point = textView()?.readBookmarkPoint() ?? null
   const line = lines.value.at(point?.lineIndex ?? currentScrollLineIndex.value)
   if (line == null || line.id <= 0) return null
   return bookmarkFromPoint({ id: line.id, lineIndex: line.lineIndex }, point, bookmarkLabelForLine(line.lineIndex))
@@ -351,7 +359,27 @@ const toolbarProps = computed(() => ({
   sideLeftCommentaryVisible: sideLeftCommentaryOpen.value || isDetached('side-left'),
   canUseSidePanel: isWideScreen.value,
   readAloudOpen: readAloudOpen.value,
+  pagesView: pagesView.value,
 }))
+
+// ── Pages view: the book as pages in the lines view's slot (the commentary panels stay as they are) ──
+const tabStore = useTabStore()
+pagesView.value = bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
+/** Lines <-> pages: the new view opens at the line the old one showed at the top; the choice is kept with the tab. */
+async function togglePagesView() {
+  if (bookId == null) return
+  const pos = textView()?.captureScrollPos?.()
+  if (pos) {
+    initialLineIndex.value = undefined
+    initialScrollTop.value = pos.scrollIndex
+    initialScrollOffset.value = pos.scrollOffset
+  }
+  pagesView.value = !pagesView.value
+  // after the old view's own leaving save (it unmounts with this change)
+  await nextTick()
+  const saved = peekBookViewState(tabId, bookId)
+  if (saved) void tabStore.setBookViewState(tabId, bookId, { ...saved, pagesView: pagesView.value || undefined })
+}
 
 // The search bar shows one query at a time: the content query, or the query of
 // whichever commentary panel it is currently aimed at.
@@ -492,6 +520,8 @@ async function onExportToWord() {
   }
   // A cancelled export may still be finishing (a paste Word already began): one at a time.
   if (exportingToWord.value || exportInFlight) return
+  // the export is built by the lines view (its copy path): not from the pages yet
+  if (pagesView.value) { showToast(t('bookView.exportNeedsLinesView'), { variant: 'info' }); return }
   exportingToWord.value = true
   exportInFlight = true
   const generation = ++exportGeneration
@@ -551,7 +581,7 @@ watch(sideColumnsKey, () => {
   // the pane should be created with. The same holds while a pane exists but has no
   // rows yet (captureScrollPos is null).
   if (!idbResolved.value) return
-  const pos = linesContentRef.value?.captureScrollPos?.()
+  const pos = textView()?.captureScrollPos?.()
   if (!pos) return
   initialLineIndex.value = undefined
   initialScrollTop.value = pos.scrollIndex
@@ -733,6 +763,7 @@ function getSideEditionOutlineTarget(): string | undefined {
       @add-bookmark="createBookmark"
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
+      @toggle-pages-view="togglePagesView"
       @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"
@@ -758,6 +789,7 @@ function getSideEditionOutlineTarget(): string | undefined {
         @add-bookmark="createBookmark"
         :note-tool-armed="noteToolArmed"
         @toggle-note-tool="noteToolArmed = !noteToolArmed"
+      @toggle-pages-view="togglePagesView"
         @go-to-previous-line="stepLine(-1)"
         @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
         @navigate-to-next-section="navigateToAdjacentTocSection('next')"
@@ -884,8 +916,25 @@ function getSideEditionOutlineTarget(): string | undefined {
                   <!-- Created only once the saved position has been read: a windowed
                        scroller takes its start row as an argument of its creation,
                        it is never opened at the top and moved afterwards. -->
+                  <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
+                  <BookViewPagesView
+                    v-if="idbResolved && pagesView"
+                    ref="pagesViewRef"
+                    :lines="lines"
+                    :line-character-counts="lineCharacterCounts"
+                    :active-version-id="activeVersionId"
+                    :book-is-commentary="bookIsCommentary"
+                    :book-has-teamim="bookHasTeamim"
+                    :initial-line-index="initialLineIndex"
+                    :initial-scroll-index="initialScrollTop"
+                    :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
+                    :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
+                    :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
+                    :read-aloud-word="readAloudWord"
+                    @scrolled="onLinesScrolled"
+                  />
                   <BookViewLinesContent
-                    v-if="idbResolved"
+                    v-else-if="idbResolved"
                     :key="sideColumnsKey"
                     ref="linesContentRef"
                     v-model:note-tool-armed="noteToolArmed"
@@ -1101,6 +1150,7 @@ function getSideEditionOutlineTarget(): string | undefined {
       @add-bookmark="createBookmark"
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
+      @toggle-pages-view="togglePagesView"
       @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"

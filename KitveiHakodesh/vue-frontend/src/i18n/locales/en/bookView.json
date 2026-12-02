@@ -251,7 +251,9 @@
     "toc": "Table of contents (Ctrl+K)",
     "zoomInTitle": "Zoom in (Ctrl+)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",
     "zoomOutTitle": "Zoom out (Ctrl-)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",
-    "cancelExportToWord": "Cancel sending to Word"
+    "cancelExportToWord": "Cancel sending to Word",
+    "pagesViewOn": "Show as pages",
+    "pagesViewOff": "Show as lines"
   },
   "versions": {
     "active": "Version: {name}",
@@ -286,5 +288,6 @@
   "exportFailed": "Export to Word failed",
   "exportFailedTitle": "Export to Word failed",
   "exportFailedDesc": "Word could not receive the book. Save it as an HTML file instead? Word can open that file.",
-  "exportSaveAsHtml": "Save as HTML file"
+  "exportSaveAsHtml": "Save as HTML file",
+  "exportNeedsLinesView": "Export to Word works from the lines view for now - switch back to lines to export"
 }

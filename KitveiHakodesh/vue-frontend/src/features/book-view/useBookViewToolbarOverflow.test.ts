@@ -40,6 +40,7 @@ describe('collapse order', () => {
       'related-books',
       'clean-text',
       'lines-layout',
+      'pages-view',
       'zoom',
       'side-commentaries',
       'bottom-commentary',

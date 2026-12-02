@@ -251,7 +251,9 @@
     "toc": "תוכן עניינים (Ctrl+K)",
     "zoomInTitle": "הגדל (Ctrl+)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",
     "zoomOutTitle": "הקטן (Ctrl-)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",
-    "cancelExportToWord": "ביטול השליחה ל-Word"
+    "cancelExportToWord": "ביטול השליחה ל-Word",
+    "pagesViewOn": "הצגה כעמודים",
+    "pagesViewOff": "הצגה כשורות"
   },
   "versions": {
     "active": "נוסח: {name}",
@@ -286,5 +288,6 @@
   "exportFailed": "הייצוא ל-Word נכשל",
   "exportFailedTitle": "הייצוא ל-Word נכשל",
   "exportFailedDesc": "Word לא קיבל את הספר. לשמור אותו במקום זה כקובץ HTML? אפשר לפתוח את הקובץ ב-Word.",
-  "exportSaveAsHtml": "שמירה כקובץ HTML"
+  "exportSaveAsHtml": "שמירה כקובץ HTML",
+  "exportNeedsLinesView": "ייצוא ל-Word עובד כרגע מתצוגת השורות - חזרו לתצוגת שורות כדי לייצא"
 }

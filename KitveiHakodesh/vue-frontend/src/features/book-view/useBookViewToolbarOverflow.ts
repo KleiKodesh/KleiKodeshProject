@@ -41,6 +41,7 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'related-books',
   'clean-text',
   'lines-layout',
+  'pages-view',
   'zoom',
   'side-commentaries',
   'bottom-commentary',
@@ -68,6 +69,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
   { key: 'clean-text', group: 'view', zone: 'start', width: 1 },
   { key: 'lines-layout', group: 'view', zone: 'start' },
+  { key: 'pages-view', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },

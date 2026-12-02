@@ -51,6 +51,7 @@ import type { BookVersionRow, HebrewBooksEdition } from '@/webview-host/queries.
 import { useI18n } from 'vue-i18n'
 import IconPdfFirstPage from '@/features/pdf-reader/icons/IconPdfFirstPage.vue'
 import IconPdfLastPage from '@/features/pdf-reader/icons/IconPdfLastPage.vue'
+import IconFastDocViewPages from '@/features/fast-doc-view/IconFastDocViewPages.vue'
 // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
 const hostWindow = useHostWindow()
 
@@ -89,8 +90,10 @@ const props = defineProps<{
   readAloudOpen?: boolean
   /** The "add note" tool is armed: selecting text within one line drops a note there. */
   noteToolArmed?: boolean
+  /** The book is shown as pages (the Pages view) in the lines view's place. */
+  pagesView?: boolean
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: [] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: [] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -114,6 +117,8 @@ const SYNC_COMMENTARIES_LABEL = t('bookView.toolbar.syncCommentaries')
 const flowText = computed(() => settingsStore.linesLayout === 'flow')
 /** Says what a click does, so it names the other state. */
 const flowTextLabel = computed(() => t(flowText.value ? 'bookView.toolbar.flowTextOff' : 'bookView.toolbar.flowTextOn'))
+/** The book as pages instead of lines (per book in the tab); says what a click does. */
+const pagesViewLabel = computed(() => t(props.pagesView ? 'bookView.toolbar.pagesViewOff' : 'bookView.toolbar.pagesViewOn'))
 function toggleFlowText() {
   settingsStore.linesLayout = flowText.value ? 'rows' : 'flow'
 }
@@ -340,6 +345,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })
         break
+      case 'pages-view':
+        items.push({ type: 'checkbox', icon: IconFastDocViewPages, label: pagesViewLabel.value, checked: !!props.pagesView, onChange: () => { hide(); emit('togglePagesView') } })
+        break
       case 'side-commentaries':
         items.push({ type: 'checkbox', icon: props.sideCommentaryVisible ? IconLayoutColumnTwoFocusRight20Filled : IconLayoutColumnTwo20Regular, label: sideCommentaryTitle.value, checked: !!props.sideCommentaryVisible, onChange: () => { hide(); emit('toggleSideCommentary') } })
         items.push({ type: 'checkbox', icon: props.sideLeftCommentaryVisible ? IconLayoutColumnTwoFocusLeft20Filled : IconLayoutColumnTwo20Regular, label: sideLeftCommentaryTitle.value, checked: !!props.sideLeftCommentaryVisible, onChange: () => { hide(); emit('toggleSideLeftCommentary') } })
@@ -468,6 +476,14 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     >
       <IconTextAlignJustify20Regular v-if="flowText" />
       <IconTextAlignRight20Regular v-else />
+    </button>
+    <button
+      v-bind="collapseAttrs('pages-view')"
+      :class="{ active: pagesView }"
+      :title="pagesViewLabel"
+      @click="emit('togglePagesView')"
+    >
+      <IconFastDocViewPages />
     </button>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>
