@@ -24,7 +24,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
-import { ZOOM_CONFIG, useZoomHandler } from '@/composables/useZoom'
+import { ZOOM_CONFIG, PAGES_ZOOM_MIN, useZoomHandler } from '@/composables/useZoom'
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
@@ -305,8 +305,8 @@ onBeforeUnmount(() => {
   if (tabStore.isOpenTab(tabId)) void savePos()
 })
 
-// Ctrl+wheel and a trackpad pinch (Ctrl +/- is the book view's own shortcut). The lines view's lowest zoom: the zoom is shared.
-useZoomHandler({ zoom, target: pagesElement, keyboard: false })
+// Ctrl+wheel and a trackpad pinch (Ctrl +/- is the book view's own shortcut). Whole pages go lower than the text views.
+useZoomHandler({ zoom, target: pagesElement, keyboard: false, min: PAGES_ZOOM_MIN })
 
 const bookmarkPoint = usePagesBookmarkPoint({
   container: () => pagesElement.value,

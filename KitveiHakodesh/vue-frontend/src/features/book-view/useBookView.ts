@@ -23,6 +23,7 @@ import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnno
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { ZOOM_CONFIG } from '@/composables/useZoom'
 import type { TocBridge } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -98,6 +99,8 @@ export function useBookView(
   commentaryViewRefs: Record<CommentarySlot, () => CommentaryViewInstance | null>,
   /** Whichever TOC tree is rendered (docked or overlay), or null while closed. */
   tocTreeRef: () => TocTreeInstance | null = () => null,
+  /** The lowest zoom of the text view now shown (the Pages view goes lower than the lines view). */
+  linesMinZoom: () => number = () => ZOOM_CONFIG.MIN,
 ) {
   const hostWindow = useHostWindow()
   const bookViewStore = useBookViewStore()
@@ -520,6 +523,7 @@ export function useBookView(
     () => toolbarRef()?.createBookmark(),
     stepLine,
     selectLineAtCaret,
+    linesMinZoom,
   )
 
   // ── Commentary section navigation ─────────────────────────────────────────

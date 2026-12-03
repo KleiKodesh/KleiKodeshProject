@@ -6,6 +6,7 @@ import { watchDebounced } from '@vueuse/core'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookView } from './useBookView'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { showToast } from '@/composables/useToast'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import type { BookBookmark } from '@/stores/bookBookmarks'
@@ -164,6 +165,7 @@ const {
   },
   // Only one of the two ever renders (docked on a wide pane, overlay otherwise).
   () => tocTreeDockedRef.value ?? tocTreeOverlayRef.value ?? null,
+  () => (pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN),
 )
 
 // The side bar (the readers' shared one): the TOC, bookmarks and in-book search results tabs.

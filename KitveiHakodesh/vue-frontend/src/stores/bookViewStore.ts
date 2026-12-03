@@ -311,10 +311,11 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const slot of COMMENTARY_SLOTS)
       setCommentaryZoom(t.tabId, t.bookId, slot, zoomInUtil(getCommentaryZoom(t.tabId, t.bookId, slot)))
   }
-  function zoomOut(tabId?: string, bookId?: number) {
+  /** linesMin: the lowest zoom of the text (the Pages view goes lower than the lines view); commentary keeps the usual floor. */
+  function zoomOut(tabId?: string, bookId?: number, linesMin: number = ZOOM_CONFIG.MIN) {
     const t = zoomTarget(tabId, bookId)
     if (!t) return
-    setLinesZoom(t.tabId, t.bookId, zoomOutUtil(getLinesZoom(t.tabId, t.bookId)))
+    setLinesZoom(t.tabId, t.bookId, zoomOutUtil(getLinesZoom(t.tabId, t.bookId), linesMin))
     for (const slot of COMMENTARY_SLOTS)
       setCommentaryZoom(t.tabId, t.bookId, slot, zoomOutUtil(getCommentaryZoom(t.tabId, t.bookId, slot)))
   }

@@ -37,6 +37,8 @@ export function useBookViewKeyboardShortcuts(
   stepOrScrollLine: (delta: 1 | -1) => void,
   /** Enter: select the caret's line. True when it did (commentary open, caret in a line). */
   selectLineAtCaret: () => boolean,
+  /** The lowest zoom of the text view now shown (the Pages view goes lower than the lines view). */
+  linesMinZoom: () => number,
 ) {
   // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
   const hostWindow = useHostWindow()
@@ -130,7 +132,7 @@ export function useBookViewKeyboardShortcuts(
     // which is not always the book these shortcuts fire for.
     const tab = paneNavigation.activeTab
     if (isZoomIn) bookViewStore.zoomIn(tab.id, tab.bookId)
-    else if (isZoomOut) bookViewStore.zoomOut(tab.id, tab.bookId)
+    else if (isZoomOut) bookViewStore.zoomOut(tab.id, tab.bookId, linesMinZoom())
     else bookViewStore.resetZoom(tab.id, tab.bookId)
   })
 }
