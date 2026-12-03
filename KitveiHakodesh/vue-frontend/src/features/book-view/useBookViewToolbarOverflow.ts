@@ -35,6 +35,7 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'word-link-markers',
   'book-info',
   'export-to-word',
+  'print',
   'read-aloud',
   'sync-commentaries',
   'related-books',
@@ -73,10 +74,10 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
-  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
-  { key: 'pages-fit', group: 'view', zone: 'center' },
   { key: 'search', group: 'search', zone: 'center' },
   { key: 'related-books', group: 'book', zone: 'center' },
+  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  { key: 'pages-fit', group: 'view', zone: 'center' },
   { key: 'versions', group: 'book', zone: 'center' },
   { key: 'hebrewbooks-editions', group: 'book', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
@@ -90,11 +91,12 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'read-aloud', group: 'tools', zone: 'end' },
   { key: 'word-link-markers', group: 'book', zone: 'end' },
   { key: 'export-to-word', group: 'tools', zone: 'end' },
+  { key: 'print', group: 'tools', zone: 'end' },
   { key: 'book-info', group: 'tools', zone: 'end' },
 ]
 
 /** The controls that live only in the "more" menu; every other control is on the bar (and collapses into the menu when it is too narrow). */
-export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions', 'hebrewbooks-editions'])
+export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'print','book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions', 'hebrewbooks-editions'])
 
 /** Whether a control is drawn on the bar. */
 export function barHasKey(key: ToolbarOverflowKey): boolean {

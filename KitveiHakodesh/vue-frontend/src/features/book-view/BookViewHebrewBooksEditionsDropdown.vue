@@ -14,23 +14,18 @@
  * the "add from HebrewBooks" search window, which outlives the closed panel. It is collapsible: in
  * the toolbar's "more" menu it is a row whose list opens as a submenu (moreMenuRow).
  */
-import { ref, computed, inject } from 'vue'
-import { storeToRefs } from 'pinia'
+import { ref, computed, inject, defineComponent, h } from 'vue'
 import { IconDocumentPdf20Regular as IconHebrewBooks } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { useBookViewStore } from '@/stores/bookViewStore'
-import { HB_EDITION_TARGETS } from './useHebrewBooksSideEditionMode'
 import BookViewHebrewBooksPicker from './BookViewHebrewBooksPicker.vue'
 import BookViewHebrewBooksAddDialog from './BookViewHebrewBooksAddDialog.vue'
 import { userItemAsEdition } from './useBookEditionOpen'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
-import { submenuRow } from '@/composables/useToolbarMoreMenu'
-import type { ContextMenuLeafItem } from '@/components/ContextMenu.vue'
+import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
 import { useI18n } from 'vue-i18n'
-import { IconDelete16Regular } from '@iconify-prerendered/vue-fluent'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 
 const props = defineProps<{
@@ -41,8 +36,6 @@ const props = defineProps<{
 const emit = defineEmits<{ 'open-change': [isOpen: boolean] }>()
 
 const { t } = useI18n()
-const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
@@ -89,53 +82,24 @@ const choices = useBookEditionsChoices(() => props.editions, () => props.talmudP
  * options, the reader's own items (the bin at a row's end drops it), the tractate, the catalog
  * suggestions, and the two add options.
  */
-function moreMenuRow() {
-  const c = choices
-  const items: ContextMenuLeafItem[] = []
-  if (c.sideBySide.isSideBySideAvailable.value) {
-    items.push({ type: 'heading', label: t('bookView.hebrewBooks.openIn') })
-    for (const choice of HB_EDITION_TARGETS) {
-      items.push({ type: 'checkbox', label: t(choice.labelKey), checked: c.sideBySide.target.value === choice.value, onChange: () => { c.sideBySide.target.value = choice.value } })
-    }
-    items.push({ type: 'separator' })
-  }
-  if (c.userEditions.value.length) {
-    items.push({ type: 'heading', label: t('bookView.hebrewBooks.userItems') })
-    for (const item of c.userEditions.value) {
-      const reason = c.unavailableReason(item)
-      items.push({
-        label: reason ? `${item.title} (${reason})` : item.title,
-        title: reason || item.filePath || item.title,
-        disabled: !!reason,
-        action: () => c.openUserItem(item),
-        endAction: { icon: IconDelete16Regular, title: t('bookView.hebrewBooks.remove'), action: () => c.removeUserItem(item) },
-      })
-    }
-  }
-  if (props.talmudPdfPath) items.push({ label: t('bookView.hebrewBooks.otzariaTalmud'), title: props.talmudPdfPath, action: () => c.openTalmud() })
-  if (c.visibleEditions.value.length) {
-    if (c.userEditions.value.length || props.talmudPdfPath) items.push({ type: 'heading', label: t('bookView.hebrewBooks.suggestions') })
-    for (const edition of c.visibleEditions.value) {
-      const tags = [
-        edition.isBest ? t('bookView.hebrewBooks.recommended') : '',
-        edition.isCertain ? '' : t('bookView.hebrewBooks.possibleMatch'),
-      ].filter(Boolean)
-      items.push({
-        label: tags.length ? `${edition.title} (${tags.join(', ')})` : edition.title,
-        title: [edition.title, c.detailsFor(edition)].filter(Boolean).join('\n'),
-        action: () => c.openHebrewBooksEdition(edition),
-      })
-    }
-  }
-  items.push({ type: 'separator' })
-  items.push({ label: t('bookView.hebrewBooks.addFile'), action: () => void c.addPdfFromComputer() })
-  items.push({ label: t('bookView.hebrewBooks.addFromHebrewBooks'), action: openAddDialog })
-  return submenuRow(t('bookView.hebrewBooks.title'), IconHebrewBooks, items, { onOpen: c.loadUserEditions })
-  // (the row's icon is the colored HebrewBooks glyph, like everywhere else in the app)
+/** The menu's body: the dropdown's own picker (the icon switch and the list), drawn in place of rows. */
+const MenuBody = defineComponent({
+  emits: ['close'],
+  setup(_, { emit }) {
+    return () => h(BookViewHebrewBooksPicker, {
+      editions: props.editions,
+      talmudPdfPath: props.talmudPdfPath,
+      onPicked: () => emit('close'),
+      onAddHebrewBook: openAddDialog,
+    })
+  },
+})
+function moreMenuRow(): ContextMenuItem {
+  return { type: 'submenu', label: t('bookView.hebrewBooks.title'), icon: IconHebrewBooks, items: [], component: MenuBody }
 }
 defineExpose({ moreMenuRow })
 
-const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`)
+const dropdownPositionClass = computed(() => "dropdown-top")
 
 </script>
 

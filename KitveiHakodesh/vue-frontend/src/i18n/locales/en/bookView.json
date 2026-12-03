@@ -253,6 +253,7 @@
     "close_right_edition": "Close right scanned edition panel (Ctrl+Shift+J)",
     "dragHint": "Drag to move the toolbar",
     "exportToWord": "Export to Word",
+    "print": "Print",
     "readAloud": "Read aloud",
     "readAloudHint": "With text selected: reads the selected text.\nWith nothing selected: reads from the start of the top line in view.",
     "fontHeaders": "Headings font",

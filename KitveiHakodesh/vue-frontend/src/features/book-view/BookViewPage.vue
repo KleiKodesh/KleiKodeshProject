@@ -13,6 +13,7 @@ import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
+import { usePrintBook } from './pages/usePrintBook'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import { useTabStore } from '@/stores/tabStore'
@@ -412,6 +413,18 @@ async function togglePagesView() {
   const saved = peekBookViewState(tabId, bookId)
   if (saved) void tabStore.setBookViewState(tabId, bookId, { ...saved, pagesView: pagesView.value || undefined })
 }
+
+/** Print: a dedicated paginator prepares every page from either view; the reader's view is never switched. */
+const { printBook: onPrintPages } = usePrintBook({
+  tabId,
+  bookId: bookId!,
+  lines: () => lines.value,
+  lineCharacterCounts: () => lineCharacterCounts.value,
+  activeVersionId: () => activeVersionId.value,
+  bookIsCommentary: () => !!bookIsCommentary.value,
+  bookHasTeamim: () => !!bookHasTeamim.value,
+  headingLines: () => pagesHeadingLines.value,
+})
 
 type PagesSettings = NonNullable<BookState['pages']>
 /** The Pages view's fit, paper and arrangement (per book in the tab: BookState.pages). */
@@ -849,6 +862,7 @@ function getSideEditionOutlineTarget(): string | undefined {
       @toggle-search="toggleSearch"
       @toggle-toc="toggleTocPanel"
       @export-to-word="onExportToWord"
+      @print-pages="onPrintPages"
       @cancel-export-to-word="onCancelExportToWord"
       @go-to-next-line="stepLine(1)"
       @add-bookmark="createBookmark"
@@ -1247,6 +1261,7 @@ function getSideEditionOutlineTarget(): string | undefined {
         </div><!-- end .content-area -->
       </div><!-- end .main-area -->
     </div><!-- end .body-row -->
+    </div><!-- end .reading-frame -->
 
     <!-- Commentary panels the reader moved to their own window. -->
     <DetachedWindow
@@ -1261,7 +1276,6 @@ function getSideEditionOutlineTarget(): string | undefined {
         :ref="(host) => { detachedHostRefs[slot] = host as PanelHost | null }"
         :panel="panels[slot]"
         v-bind="commentarySharedProps"
-    </div><!-- end .reading-frame -->
         :search-active="false"
         @close="panels[slot].visible.value = false"
         @navigate-section="(direction, id) => onNavigateSection(slot, direction, id)"
@@ -1284,6 +1298,7 @@ function getSideEditionOutlineTarget(): string | undefined {
   flex-direction: row;
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 
 /* main-area: flex row containing inline side panel (when visible) + content-area.
@@ -1298,7 +1313,6 @@ function getSideEditionOutlineTarget(): string | undefined {
 
 .content-area {
   position: relative;
-  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;

@@ -179,7 +179,6 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // dropdowns in the PDF toolbar's order), then how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'pages-view', group: 'layout', zone: 'start' },
-  { key: 'pages-fit', group: 'layout', zone: 'start' },
   { key: 'pages-paper', group: 'layout', zone: 'start' },
   { key: 'ignore-margins', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
@@ -188,6 +187,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // the Pages view's page box (as the PDF toolbar's "27 / 112", about 78px)
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
+  { key: 'pages-fit', group: 'search', zone: 'center' },
   // two buttons plus the percentage box (about 46px, as the PDF toolbar's)
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   // END (as the PDF's tools, then its file actions): the notes pane, read aloud, other ways to open.
@@ -392,10 +392,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <component :is="viewOption.icon" />
       </button>
       <ContextMenu ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
-      <!-- the Pages view's fit, scroll and paper (menus as the PDF toolbar's fit menu) -->
-      <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
-        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
-      </span>
       <span v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
         <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
       </span>
@@ -463,6 +459,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <IconSearch20Regular />
       </button>
+      <!-- the Pages view's fit (menu as the PDF toolbar's fit menu): left of search, beside zoom -->
+      <span v-if="pagesView" v-bind="collapseAttrs('pages-fit')" class="fdv-dropdown-host">
+        <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
+      </span>
       <!-- hold to repeat, as in the book view (shared usePressRepeat) -->
       <button
         v-bind="collapseAttrs('zoom')"

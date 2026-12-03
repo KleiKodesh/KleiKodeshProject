@@ -615,13 +615,16 @@ ${updateItem.text}` : t('layout.menu')"
      curve on top would soften exactly the snap the bounce depends on. */
   animation: bar-title-expand-hint 2.4s linear infinite;
 }
-/* Hover already brightens the chevron, and a mark sliding around under the cursor
-   reads as a glitch. The reader is on the box at that point - the hint has served its
-   purpose, so it stops and hands the element back to the plain hover state. */
+/* The same hint animation runs for as long as the pointer is over the title bar. */
+.bar-title:hover .bar-title-expand,
 .bar-title:hover .bar-title-expand.is-hinting {
-  animation: none;
+  animation: bar-title-expand-hint 2.4s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
+  .bar-title:hover .bar-title-expand,
+  .bar-title:hover .bar-title-expand.is-hinting {
+    animation: none;
+  }
   .bar-title-expand.is-hinting {
     /* No travel at all for a reader who asked for no motion. Full opacity still
        singles the mark out, which is the point the movement was making. */

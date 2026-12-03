@@ -12,11 +12,9 @@
  * — one indexed query, off the render path, the same one an open would have run.
  */
 import { ref, computed, watch, onMounted, onScopeDispose } from 'vue'
-import { storeToRefs } from 'pinia'
 import { IconLink20Regular, IconLinkDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useBookViewStore } from '@/stores/bookViewStore'
 import { submenuRow } from '@/composables/useToolbarMoreMenu'
 import type { ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { useI18n } from 'vue-i18n'
@@ -30,8 +28,6 @@ const props = defineProps<{
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
 const wordLinkTargets = injectBookWordLinkTargets()
-const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
 
 // ── Open / close (BookViewRelatedBooksDropdown pattern) ─────────────────────
 
@@ -216,7 +212,7 @@ defineExpose({ moreMenuRow })
       <IconLink20Regular v-else />
     </button>
 
-    <div v-if="isOpen" ref="dropdownRef" class="wl-markers-dropdown" :class="`dropdown-${toolbarPosition}`">
+    <div v-if="isOpen" ref="dropdownRef" class="wl-markers-dropdown dropdown-top">
       <!-- Only reachable while a retry after a failed load is in flight — the button
            itself does not exist until the list has arrived and is non-empty. -->
       <div v-if="!loaded" class="state-message">{{ $t('bookView.loading') }}</div>

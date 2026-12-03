@@ -12,10 +12,8 @@
  * the toolbar decides — see `hasVersions` there.
  */
 import { ref, computed } from 'vue'
-import { storeToRefs } from 'pinia'
 import IconManuscript from '@/components/IconManuscript.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
-import { useBookViewStore } from '@/stores/bookViewStore'
 import { choiceItems, submenuRow, type MenuChoice } from '@/composables/useToolbarMoreMenu'
 import type { BookVersionRow } from '@/webview-host/queries.types'
 import { useI18n } from 'vue-i18n'
@@ -29,8 +27,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'open-change': [isOpen: boolean]; select: [versionId: number | null] }>()
 
-const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
@@ -52,7 +48,7 @@ function toggleOpen() {
   setOpen(!isOpen.value)
 }
 
-const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`)
+const dropdownPositionClass = computed(() => "dropdown-top")
 
 // ── Labels ────────────────────────────────────────────────────────────────────
 

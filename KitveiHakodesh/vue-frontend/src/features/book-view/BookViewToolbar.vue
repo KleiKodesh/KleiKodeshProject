@@ -6,6 +6,7 @@ import { storeToRefs } from 'pinia'
 import {
   IconSearch20Regular,
   IconInfo20Regular,
+  IconPrint20Regular,
   IconLayoutRowTwo20Regular,
   IconLayoutRowTwoFocusBottom20Filled,
   IconPanelRight20Regular,
@@ -40,9 +41,9 @@ import { usePressRepeat } from '@/composables/usePressRepeat'
 import ConversionActionButton from '@/components/ConversionActionButton.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
-import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useToolbarDrag } from '@/composables/useToolbarDrag'
 import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
+import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
@@ -110,7 +111,7 @@ const props = defineProps<{
   pageNumber?: number
   pageCount?: number
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; printPages: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -434,6 +435,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'read-aloud':
         items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: readAloudLabel.value, title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
+      case 'print':
+        items.push({ icon: IconPrint20Regular, label: t('bookView.toolbar.print'), action: () => emit('printPages') })
+        break
       case 'book-info':
         items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })
         break
@@ -569,6 +573,22 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconPdfLastPage />
     </button>
     <button
+      v-bind="collapseAttrs('search')"
+      :class="{ active: searchVisible }"
+      :title="$t('bookView.toolbar.search')"
+      @click="$emit('toggleSearch')"
+    >
+      <IconSearch20Regular />
+    </button>
+    <BookViewRelatedBooksDropdown
+      v-if="hasRelatedBooks"
+      ref="relatedBooksRef"
+      v-bind="collapseAttrs('related-books')"
+      class="dropdown-host"
+      :book-id="bookId"
+      :current-scroll-line-index="currentScrollLineIndex"
+    />
+    <button
       v-bind="collapseAttrs('zoom')"
       :title="zoomOutTitle"
       :disabled="zoom <= ZOOM_CONFIG.MIN && commentaryZoom <= ZOOM_CONFIG.MIN"
@@ -594,22 +614,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     <span v-if="!isVstoEnvironment && pagesView" v-bind="collapseAttrs('pages-fit')" class="dropdown-host">
       <PdfIconDropdown :menu-title="$t('pdfReader.menuFit')" :options="fitOptions" :value="pagesFit ?? null" @select="emit('setPagesFit', $event)" />
     </span>
-    <button
-      v-bind="collapseAttrs('search')"
-      :class="{ active: searchVisible }"
-      :title="$t('bookView.toolbar.search')"
-      @click="$emit('toggleSearch')"
-    >
-      <IconSearch20Regular />
-    </button>
-    <BookViewRelatedBooksDropdown
-      v-if="hasRelatedBooks"
-      ref="relatedBooksRef"
-      v-bind="collapseAttrs('related-books')"
-      class="dropdown-host"
-      :book-id="bookId"
-      :current-scroll-line-index="currentScrollLineIndex"
-    />
     <!--
       Only for the minority of books that carry alternate versions. Absent rather
       than disabled: a book with one text has no choice to offer.

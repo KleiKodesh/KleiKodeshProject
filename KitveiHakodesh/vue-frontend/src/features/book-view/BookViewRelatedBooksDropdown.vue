@@ -11,11 +11,9 @@
  * dropdown opens and dropped when it closes; a click is one call.
  */
 import { ref, computed, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import { IconLibrary16Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useBookViewStore } from '@/stores/bookViewStore'
 import { submenuRow } from '@/composables/useToolbarMoreMenu'
 import type { ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { getRelatedBooks, resolveRelatedTarget } from '@/webview-host/seforimApi'
@@ -34,8 +32,6 @@ const props = defineProps<{
 const emit = defineEmits<{ 'open-change': [isOpen: boolean] }>()
 
 const paneNavigation = usePaneNavigation()
-const bookViewStore = useBookViewStore()
-const { toolbarPosition } = storeToRefs(bookViewStore)
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
@@ -57,7 +53,7 @@ function toggleOpen() {
   setOpen(!isOpen.value)
 }
 
-const dropdownPositionClass = computed(() => `dropdown-${toolbarPosition.value}`)
+const dropdownPositionClass = computed(() => "dropdown-top")
 
 // ── The list: fetched while open, dropped on close ──────────────────────────────
 

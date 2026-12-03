@@ -152,6 +152,7 @@ async function onFolderSearch(q: string) {
 }
 function onClear() {
   searched.value = false
+  lsDelete(queryMirrorKey)
   forgetScroll()
   folderSearch.clear()
 }
@@ -179,6 +180,7 @@ async function startSearch(term: string) {
   // One search runs at a time: another tab's different one is stopped or kept by the user's answer, before this page changes anything.
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
+  lsSet(queryMirrorKey, term)
   tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
   forgetScroll()
   uncheckedResultFolders.value = new Set()
@@ -213,33 +215,45 @@ function fileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
 
-/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in a new tab so the results stay. */
-async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false) {
+/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in the results' own tab (Back returns to them); from the side panel in a new tab, so the results stay. */
+async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false, openInNewTab = false) {
   try {
-    await openHitTab(path, blockIndex, isNote, isPdfPage)
+    await openHitTab(path, blockIndex, isNote, isPdfPage, openInNewTab)
   } finally {
     // In the side panel the reader keeps working in the results: the opened page took the focus, so it goes back to the search field.
     if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
   }
 }
 
-async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean) {
+async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean, openInNewTab: boolean) {
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
   if (isPdfPage) {
-    const pdfTabId = paneNavigation.openTab({ route: '/pdf-view', title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex }).id
+    // The same rule as a document: the results' own tab (Back returns to them), a new tab for Ctrl / ⌘ or the side panel.
+    const pdf = { route: '/pdf-view' as const, title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex }
+    const pdfTabId = inSidePanel || openInNewTab
+      ? paneNavigation.openTab(pdf).id
+      : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
     await localFileStore.restoreTab(pdfTabId)
     return
   }
   const route = '/fast-doc-view' as const
-  // The tab opens complete (file included): one history frame, so Back from the document returns to the results.
-  // A tab opened bare and patched after recorded a blank document frame first, which Back landed on (failed load).
-  const targetTabId = paneNavigation.openTab({ route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false }).id
-  // The page reads its start block from the tab's view state when it mounts: the cache is written synchronously, before the first render.
+  const destination = { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false }
   // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
   const opened = folderSearch.searchedWith()
-  await tabStore.setTabViewState(targetTabId, { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) })
+  const hitState = { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) }
+  // The page reads its start block from the tab's view state when it mounts, so the state is written BEFORE the tab navigates.
+  if (inSidePanel || openInNewTab) {
+    // Ctrl / ⌘ held, or the results stay beside the document: a NEW tab, opened complete (one history frame - a bare tab patched afterwards left a blank first frame).
+    const targetTabId = paneNavigation.openTab(destination).id
+    await tabStore.setTabViewState(targetTabId, hitState)
+    return
+  }
+  // In the results' own tab: ONE navigation of that tab (like a book hit), so Back returns to the results.
+  const targetTabId = paneNavigation.openTargetTabId
+  await tabStore.setTabViewState(targetTabId, { ...((await tabStore.getTabViewState(targetTabId)) ?? {}), ...hitState })   // merged: the results' own saved scroll place survives for Back
+  tabStore.updateTab(targetTabId, { ...destination, navNonce: tabStore.nextNavNonce() })
 }
 
 // ── Filter: every book and file in UserSpace, checked by default ─────────────
@@ -575,6 +589,7 @@ watchDebounced(
 // switched back to, a reload or a restart shows the results at once, where the reader was. Until the filter is touched the results
 // stay inside the scope they were searched in.
 const scrollMirrorKey = `folder-search.scroll:${tabId}`
+const queryMirrorKey = `folder-search.query:${tabId}`   // the searched text, written synchronously so a returning page shows it at once
 const restoredScroll = ref<{ i: number; o: number } | null>(null)
 
 let restoredFilterKey = ''
@@ -595,6 +610,8 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
 const startFresh = tabStore.consumeFreshSearch(tabId)
 restoring.value = !startFresh && !tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank
+// The searched text is in the input from the first frame (the saved results come after, asynchronously).
+if (restoring.value) searchQuery.value = lsGet<string>(queryMirrorKey) ?? ''
 
 async function restoreResults() {
   try {
@@ -655,7 +672,7 @@ onMounted(async () => {
     :card-filter-label="$t('userSpace.folderSearchFilter')"
     :card-filter-active="atFilters.length > 0"
     dock-filter-button
-    :dock-filter-active="atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size) > 0"
+    :dock-filter-active="!restoring && (atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size) > 0)"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="`us-${tabId}`"
@@ -677,7 +694,7 @@ onMounted(async () => {
         show-folder-search
         history-key="user-space-search"
         :results-keydown="onResultsKeydown"
-        :filter-count="resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
+        :filter-count="restoring ? 0 : resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
         :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
