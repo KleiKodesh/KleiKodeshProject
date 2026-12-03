@@ -846,10 +846,12 @@ namespace FtsLib.Index
         /// <summary>Lines per commit: a committed batch is what a resumed build keeps.</summary>
         const int LinesPerCommit = 1_000_000;
         const int ProgressEvery = 1000;
-        /// <summary>Lines between refreshes (search before the commit): an early one so the
-        /// first lines are searchable at once, then every LinesPerRefresh.</summary>
+        /// <summary>Refreshes (search before the commit): one early in the build so the first
+        /// lines are searchable at once, then every LinesPerRefresh. A quarter of a commit, so
+        /// each batch is cut into four equal segments that the build's merge ladder (four
+        /// same-level neighbours) folds into one.</summary>
         const int FirstRefreshAt = 20_000;
-        const int LinesPerRefresh = 200_000;
+        const int LinesPerRefresh = LinesPerCommit / 4;
 
         void BuildLines(BuildState state, int limit, Action<long> onProgress, Action onFlush, CancellationToken ct)
         {
@@ -919,12 +921,21 @@ namespace FtsLib.Index
                     sinceCommit = 0;
                     onFlush?.Invoke();
                 }
-                else if (sinceCommit == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0)
+                else if (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0)
                 {
                     // Near-real-time: the lines added so far become searchable now,
                     // without a commit (a resumed build still keeps only committed batches).
-                    writer.Refresh();
-                    onFlush?.Invoke();
+                    // Optional: a failed refresh is logged and the build goes on; the commit
+                    // reports a real write error.
+                    try
+                    {
+                        writer.Refresh();
+                        onFlush?.Invoke();
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        Console.Error.WriteLine($"FtsSeforimIndex: refresh at {state.LinesDone:N0} lines failed, build goes on: {e}");
+                    }
                 }
             }
             if (resume && !sawFirst)
