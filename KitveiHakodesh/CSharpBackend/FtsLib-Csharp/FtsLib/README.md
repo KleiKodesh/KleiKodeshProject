@@ -6,7 +6,7 @@ Full-text search over Hebrew/Aramaic seforim, over the SeforimLibrarySearchEngin
 
 ```
 FtsLib/
-├── Fts5/            ← Fts5SeforimIndex (public entry) over SeforimLibrarySearchEngine
+├── Index/           ← FtsSeforimIndex (public entry) over SeforimLibrarySearchEngine
 ├── Indexing/        ← FtsLog, IndexWriteLock, BackgroundPriorityScope, SegmentHandle
 │                      (read handle over a term dictionary: terms.db + terms.dat)
 ├── Search/          ← QueryParser, expanders (wildcard, fuzzy, grammar, ketiv),

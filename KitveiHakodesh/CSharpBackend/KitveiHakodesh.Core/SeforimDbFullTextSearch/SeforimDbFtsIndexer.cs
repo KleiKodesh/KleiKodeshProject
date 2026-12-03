@@ -3,7 +3,7 @@ using System.IO;
 using System.Threading;
 using FtsLib.Indexing;
 using FtsLib.SeforimDb;
-using FtsLib.Fts5;
+using FtsLib.Index;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.Settings;
@@ -84,7 +84,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";
         private const string ResumeWatermarkFileName = "build.progress";
-        private const string SegmentFilePattern = Fts5SeforimIndex.IndexFileName;
+        private const string SegmentFilePattern = FtsSeforimIndex.IndexFileName;
         // The OLD engine's segment files (FtsLib's own engine, removed). Finding one means the
         // folder holds an index of the old engine, whatever its stamps say — see Prepare.
         private const string FtsLibSegmentFilePattern = "seg_*.dat";

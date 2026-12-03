@@ -18,14 +18,14 @@ Both repos share the same local files. There is no automatic sync between them.
 
 A full-text search library for a Hebrew/Aramaic seforim database (~5.4M lines, SQLite). Answers one question: **which lines contain all the search terms?**
 
-The index is SeforimLibrarySearchEngine (tantivy, the `SeforimLibrarySearchEngine` submodule), behind `FtsLib/Fts5/Fts5SeforimIndex.cs`: the engine finds candidate lines and each group's matched terms; parsing, the phrase check, scopes and snippets are FtsLib's own code. It replaced the SQLite FTS5 index on 2026-12-02 (identical results on the full library); the FTS5 code, FtsLibTest and the parity rigs were then removed, see git history.
+The index is SeforimLibrarySearchEngine (tantivy, the `SeforimLibrarySearchEngine` submodule), behind `FtsLib/Index/FtsSeforimIndex.cs`: the engine finds candidate lines and each group's matched terms; parsing, the phrase check, scopes and snippets are FtsLib's own code. It replaced the SQLite FTS5 index on 2026-12-02 (identical results on the full library); the FTS5 code, FtsLibTest and the parity rigs were then removed, see git history.
 
 ---
 
 ## Quick start
 
 ```csharp
-var index = new Fts5SeforimIndex(indexPath, () => new MyCorpus(dbPath)); // IFtsCorpus
+var index = new FtsSeforimIndex(indexPath, () => new MyCorpus(dbPath)); // IFtsCorpus
 
 // Build once
 index.BuildIndex(onProgress: n => Console.WriteLine($"{n} lines indexed"));
@@ -71,7 +71,7 @@ slot that counts in the word distance. The word rule is `Tokenization/WordRule.c
 
 ---
 
-## API — `Fts5SeforimIndex`
+## API — `FtsSeforimIndex`
 
 ### `BuildIndex`
 

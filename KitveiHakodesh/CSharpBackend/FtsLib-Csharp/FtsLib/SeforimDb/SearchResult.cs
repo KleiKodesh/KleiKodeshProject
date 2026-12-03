@@ -1,7 +1,7 @@
 namespace FtsLib.SeforimDb
 {
     /// <summary>
-    /// One row returned by <see cref="FtsLib.Fts5.Fts5SeforimIndex.Search"/>.
+    /// One row returned by <see cref="FtsLib.Index.FtsSeforimIndex.Search"/>.
     /// Immutable — all properties are set at construction time.
     /// </summary>
     public sealed class SearchResult
@@ -46,7 +46,7 @@ namespace FtsLib.SeforimDb
         public FtsDocumentPlacement Placement { get; }
 
         /// <summary>The line's position in the index (its result order, 1-based); 0 when the result
-        /// did not come off an index walk (<see cref="FtsLib.Fts5.Fts5SearchEngine.EvaluateLines"/>).
+        /// did not come off an index walk (FtsSeforimIndex.EvaluateLines).
         /// A caller holding results keys them by it: a later search skips held positions and
         /// merges its new results in index order.</summary>
         public long IndexPosition { get; internal set; }

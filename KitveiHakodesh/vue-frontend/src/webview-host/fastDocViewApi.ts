@@ -219,8 +219,16 @@ export interface FastDocViewPageSection {
   hasEvenAndOddHeaders: boolean
   /** Even pages swap the left and right margins (.docx settings w:mirrorMargins). */
   hasMirrorMargins?: boolean
+  /** Two paragraphs the larger of space after / before apart (FastDocView IWordDocumentWithParagraphSpacing). */
+  usesLargerParagraphSpacing?: boolean
   /** Where the section's text sits between the margins (.docx w:vAlign): 'Top', 'Center', 'Bottom', 'Justified'. */
   verticalAlignment?: string
+  /** The page border (.docx w:pgBorders); null = none. */
+  pageBorders?: {
+    top?: FastDocViewPageBorderSide | null; left?: FastDocViewPageBorderSide | null; bottom?: FastDocViewPageBorderSide | null; right?: FastDocViewPageBorderSide | null
+    isFromPageEdge: boolean
+    display?: string
+  } | null
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
 }
@@ -338,3 +346,6 @@ export const fastDocViewApi: FastDocViewApi = {
   noteKinds: async (documentId) =>
     (await serviceCall<Uint8Array>('fastDocViewNoteKinds', { documentId })) ?? new Uint8Array(0),
 }
+
+/** One side of a page border: line style, width in eighths of a point, colour (RRGGBB, null = auto), distance in points. */
+export interface FastDocViewPageBorderSide { style: string; widthEighths: number; color?: string | null; spacePoints: number }

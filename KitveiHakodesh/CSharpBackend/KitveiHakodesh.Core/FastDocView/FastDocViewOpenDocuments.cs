@@ -213,6 +213,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         {
             bool evenAndOdd = (document as IWordDocumentWithHeadersFooters)?.HasEvenAndOddHeaders ?? false;
             bool mirrorMargins = (document as IWordDocumentWithPageSides)?.HasMirrorMargins ?? false;
+            bool largerParagraphSpacing = (document as IWordDocumentWithParagraphSpacing)?.UsesLargerParagraphSpacing ?? false;
             var sections = new List<FastDocViewPageSection>(document.Sections.Count);
             foreach (WordDocumentSection s in document.Sections)
                 sections.Add(new FastDocViewPageSection
@@ -230,13 +231,25 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                     },
                     HasEvenAndOddHeaders = evenAndOdd,
                     HasMirrorMargins = mirrorMargins,
+                    UsesLargerParagraphSpacing = largerParagraphSpacing,
                     VerticalAlignment = s.VerticalAlignment.ToString(),
+                    PageBorders = PageBordersOf(s.PageBorders),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes
                                     && notes.FootnoteRuleAt(s.FirstBlockIndex) is { Restart: WordDocumentNoteRestart.EachPage } rule
                         ? new FastDocViewPageFootnotes { Format = rule.Format, Start = rule.Start } : null,
                 });
             return sections;
         });
+
+    private static FastDocViewPageBorders? PageBordersOf(WordDocumentPageBorders borders)
+    {
+        static FastDocViewPageBorderSide? Side(WordDocumentPageBorderSide side)
+            => side.IsShown ? new FastDocViewPageBorderSide { Style = side.Style!, WidthEighths = side.WidthEighths, Color = side.Color, SpacePoints = side.SpacePoints } : null;
+        return borders.IsShown
+            ? new FastDocViewPageBorders { Top = Side(borders.Top), Left = Side(borders.Left), Bottom = Side(borders.Bottom), Right = Side(borders.Right),
+                                           IsFromPageEdge = borders.IsFromPageEdge, Display = borders.Display.ToString() }
+            : null;
+    }
 
     /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
     public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
@@ -293,11 +306,15 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         return Path.Combine(IndexCacheDirectory, $"{pathHash}.{versionHash}.{safeKey}.pages");
     }
 
-    /// <summary>One header / footer story rendered on its own (a small part of the file, never the body).</summary>
+    /// <summary>Story id -1: the document's own footnote separator (<see cref="IWordDocumentWithNoteSeparator"/>; "" when none).</summary>
+    public const int FootnoteSeparatorStory = -1;
+
+    /// <summary>One header / footer story rendered on its own (a small part of the file, never the body); <see cref="FootnoteSeparatorStory"/> the footnote separator.</summary>
     public FastDocViewHeaderFooterResult HeaderFooter(string documentId, int story) =>
         Use(documentId, document => new FastDocViewHeaderFooterResult
         {
-            Html = document is IWordDocumentWithHeadersFooters headers && story > 0 && headers.RenderHeaderFooter(story) is { } rendered ? rendered.Html : "",
+            Html = story == FootnoteSeparatorStory ? (document as IWordDocumentWithNoteSeparator)?.RenderFootnoteSeparator() ?? ""
+                 : document is IWordDocumentWithHeadersFooters headers && story > 0 && headers.RenderHeaderFooter(story) is { } rendered ? rendered.Html : "",
         });
 
     /// <summary>One byte per known note (body order): 0 footnote, 1 endnote. Index-time data - the paged view places endnotes.</summary>

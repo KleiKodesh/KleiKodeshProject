@@ -31,7 +31,7 @@ Binds Claude sessions, not the user's own builds (leave the build files as they 
 
 ## Full-text search = FtsLib over SeforimLibrarySearchEngine (2026-12-02)
 
-- FtsLib's index is `FtsLib/Fts5/Fts5SeforimIndex.cs` over the SeforimLibrarySearchEngine
+- FtsLib's index is `FtsLib/Index/FtsSeforimIndex.cs` over the SeforimLibrarySearchEngine
   submodule (tantivy); parser, tokenizer, snippets and scopes are FtsLib's own code. The SQLite
   FTS5 index, FtsLibTest and the FTS5-vs-tantivy parity / build-speed rigs were deleted after
   full-library parity (116 searches identical); they are in git history before this change.

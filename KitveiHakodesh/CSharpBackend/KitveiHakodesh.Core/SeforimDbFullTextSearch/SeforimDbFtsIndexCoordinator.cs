@@ -302,7 +302,7 @@ public sealed class SeforimDbFtsIndexCoordinator
 
     private bool SegmentsExist()
     {
-        try { return Directory.Exists(_indexPath) && Directory.GetFiles(_indexPath, FtsLib.Fts5.Fts5SeforimIndex.IndexFileName).Length > 0; }
+        try { return Directory.Exists(_indexPath) && Directory.GetFiles(_indexPath, FtsLib.Index.FtsSeforimIndex.IndexFileName).Length > 0; }
         catch { return false; }
     }
 

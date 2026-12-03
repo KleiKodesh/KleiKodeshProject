@@ -129,6 +129,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
       })))
     },
     renderHeaderFooter: props.api.headerFooter ? async (story: number) => withPictures(await props.api.headerFooter!(documentId, story)) : undefined,
+    // story -1: the document's own footnote separator (FastDocViewOpenDocuments.FootnoteSeparatorStory); '' when it has none
+    renderFootnoteSeparator: props.api.headerFooter ? async () => (await props.api.headerFooter!(documentId, -1)) || null : undefined,
     findBookmark: (name: string) => props.api.bookmark(documentId, name),
     /** Index data that grows with the index: weights, sections, saved page breaks. */
     async refresh() {
