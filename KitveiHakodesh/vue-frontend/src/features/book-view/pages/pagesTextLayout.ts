@@ -72,14 +72,18 @@ interface PageDecisions {
   wordSpacingRows: Map<string, string>
   /** The lines of the paragraphs that may be cut with one line alone (level columns come first). */
   splittableRows: Set<string>
+  /** The decorator (see createBookPageDecorator) whose measuring made a row's word spacing / splittable decision. */
+  decidedBy: Map<string, number>
 }
+/** One number per decorator made: a layout measured again starts from clean decisions, not on top of the last time's. */
+let lastDecoratorId = 0
 /** The measuring passes' decisions of the layouts last shown (by layout key). */
 const decisionsByLayout = new Map<string, PageDecisions>()
 const KEPT_LAYOUTS = 12
 function decisionsOf(layoutKey: string): PageDecisions {
   let decisions = decisionsByLayout.get(layoutKey)
   decisionsByLayout.delete(layoutKey)                       // last used = last in the map
-  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map(), wordSpacingRows: new Map(), splittableRows: new Set() }
+  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map(), wordSpacingRows: new Map(), splittableRows: new Set(), decidedBy: new Map() }
   decisionsByLayout.set(layoutKey, decisions)
   for (const oldest of [...decisionsByLayout.keys()]) {
     if (decisionsByLayout.size <= KEPT_LAYOUTS) break
@@ -106,6 +110,25 @@ function isCutAtFlowStart(paragraph: HTMLElement): boolean {
   if (paragraph.querySelector('.paged-cut-hidden')) return true
   const block = paragraph.closest<HTMLElement>('.paged-block')
   return block != null && parseFloat(block.style.marginTop) < 0
+}
+
+/**
+ * A measuring flow of decorator `id`: what an EARLIER decorator decided for the paragraphs laid out whole in it is dropped -
+ * the layout is being made again (reopened without its snapshot), and deciding on top of the old decisions would cut the
+ * pages differently each time and open ever more paragraphs. This decorator's own decisions stay: its passes overlap by a page.
+ */
+function dropEarlierDecisions(root: HTMLElement, decisions: PageDecisions, id: number): void {
+  if (decisions.decidedBy.size === 0) return
+  for (const paragraph of root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)) {
+    if (isCutAtFlowStart(paragraph)) continue
+    for (const index of rowsOfParagraph(paragraph)) {
+      const by = decisions.decidedBy.get(index)
+      if (by === undefined || by === id) continue
+      decisions.decidedBy.delete(index)
+      decisions.wordSpacingRows.delete(index)
+      decisions.splittableRows.delete(index)
+    }
+  }
 }
 
 /** What the measuring passes decided for a paragraph is set wherever it is laid out again (a later pass, a drawn page). */
@@ -315,11 +338,13 @@ function gainLineBeforeUnevenEnd(root: HTMLElement, scale: number, wordSpacingRo
  *   (gainLineBeforeUnevenEnd).
  * The measuring flow is laid out when decorated, so it decides, by the line's `[data-index]`; a drawn page is decorated
  * before it is laid out, so it takes those decisions as they are. The decisions are kept per layout key for the session: the
- * pages of a layout reopened from this session's snapshot are drawn as they were measured.
+ * pages of a layout reopened from this session's snapshot are drawn as they were measured; measured again, it starts clean
+ * (dropEarlierDecisions).
  */
 export function createBookPageDecorator(layoutKey: string, openingWord: boolean, twoColumns: boolean): (root: HTMLElement) => void {
   const decisions = decisionsOf(layoutKey)
   const { singleLineRows, shortRows } = decisions
+  const id = ++lastDecoratorId
   const rowIndex = (element: HTMLElement) => (element.closest<HTMLElement>('[data-index]') ?? element.querySelector<HTMLElement>('[data-index]'))?.dataset.index
   /** Reads then writes (one layout pass): `test` on each element, the class set by it, the decision kept by row. */
   const decide = (elements: HTMLElement[], className: string, decisions: Map<string, boolean>, test: (element: HTMLElement) => boolean) => {
@@ -350,6 +375,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
+    if (twoColumns && isMeasuring) dropEarlierDecisions(root, decisions, id)
     if (twoColumns) applyParagraphDecisions(root, decisions)
     const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
@@ -372,6 +398,9 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     if (twoColumns && isMeasuring) {
       freeParagraphBesideShortColumn(root, scale, decisions.splittableRows)
       gainLineBeforeUnevenEnd(root, scale, decisions.wordSpacingRows)
+      for (const index of [...decisions.wordSpacingRows.keys(), ...decisions.splittableRows]) {
+        if (!decisions.decidedBy.has(index)) decisions.decidedBy.set(index, id)
+      }
     }
   }
 }
