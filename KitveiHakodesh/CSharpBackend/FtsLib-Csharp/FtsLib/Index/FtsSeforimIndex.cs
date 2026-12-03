@@ -846,10 +846,11 @@ namespace FtsLib.Index
         /// <summary>Lines per commit: a committed batch is what a resumed build keeps.</summary>
         const int LinesPerCommit = 1_000_000;
         const int ProgressEvery = 1000;
-        /// <summary>Refreshes (search before the commit): one early in the build so the first
+        /// <summary>Refreshes (search before the commit): one early in each run so the first
         /// lines are searchable at once, then every LinesPerRefresh. A quarter of a commit, so
-        /// each batch is cut into four equal segments that the build's merge ladder (four
-        /// same-level neighbours) folds into one.</summary>
+        /// a batch is cut into four equal segments that the build's merge ladder (four
+        /// same-level neighbours) folds into one. The early refresh leaves one small segment
+        /// (20k lines) that joins no ladder run; the final merge folds it in.</summary>
         const int FirstRefreshAt = 20_000;
         const int LinesPerRefresh = LinesPerCommit / 4;
 
@@ -897,6 +898,7 @@ namespace FtsLib.Index
             bool verifyFirst = resume, sawFirst = false;
             long session = 0;
             int sinceCommit = 0;
+            bool refreshFailed = false;
             foreach (var (id, text) in ordered.ReadDocumentsInResultOrder(skip, ct))
             {
                 ct.ThrowIfCancellationRequested();
@@ -921,21 +923,24 @@ namespace FtsLib.Index
                     sinceCommit = 0;
                     onFlush?.Invoke();
                 }
-                else if (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0)
+                else if (!refreshFailed && (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0))
                 {
                     // Near-real-time: the lines added so far become searchable now,
                     // without a commit (a resumed build still keeps only committed batches).
-                    // Optional: a failed refresh is logged and the build goes on; the commit
-                    // reports a real write error.
+                    // Optional: a failed refresh is logged, refreshing stops for this run and
+                    // the build goes on; the commit reports a real write error.
+                    bool refreshed = false;
                     try
                     {
                         writer.Refresh();
-                        onFlush?.Invoke();
+                        refreshed = true;
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
-                        Console.Error.WriteLine($"FtsSeforimIndex: refresh at {state.LinesDone:N0} lines failed, build goes on: {e}");
+                        refreshFailed = true;
+                        FtsLog.Write("FtsSeforimIndex", $"refresh at {state.LinesDone:N0} lines failed, build goes on without refreshing: {e}");
                     }
+                    if (refreshed) onFlush?.Invoke();
                 }
             }
             if (resume && !sawFirst)
