@@ -30,6 +30,8 @@ const props = defineProps<{
   layoutStore?: PagedLayoutStore
   /** The document type's own layout on every measured flow and every page shown (tab stops, equations and the like). */
   decorate?: (root: HTMLElement) => void
+  /** Balanced columns' last lines drawn level (the engine's levelColumnEnds). */
+  levelColumnEnds?: boolean
   /** The zoom (ZOOM_CONFIG percent); applied as a transform, nothing is laid out again. */
   zoom: number
   /** Where to start (the tab's reading position). */
@@ -165,7 +167,7 @@ onMounted(async () => {
     layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
       && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
     view = new PagedView(host.value, source, {
-      zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate,
+      zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate, levelColumnEnds: props.levelColumnEnds,
       fit: props.fit ?? null,
       scrollMode: props.scrollMode ?? 'vertical',
       spread: props.spread ?? 'none',

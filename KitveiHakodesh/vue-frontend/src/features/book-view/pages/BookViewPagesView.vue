@@ -36,7 +36,7 @@ import { useBookViewTextInteractions } from '../lines/useBookViewTextInteraction
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
 import { standsAsBlock } from '../lines/lineStandsAsBlock'
-import { bookPageSections, wrapOpeningWord } from './pagesTextLayout'
+import { bookPageSections, createBookPageDecorator, wrapOpeningWord } from './pagesTextLayout'
 import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
@@ -202,6 +202,8 @@ const isParagraphView = computed(() => settingsStore.linesLayout === 'flow')
 const headingSet = computed(() => new Set(props.headingLines ?? []))
 /** How the pages set the text (the page layout dropdown). */
 const textLayout = computed(() => settingsStore.pagesTextLayout)
+// one per layout: it keeps the measuring pass's decisions for the pages drawn after it
+const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, textLayout.value.twoColumns))
 
 async function renderLines(first: number, count: number) {
   const blocks: { index: number; html: string }[] = []
@@ -262,16 +264,20 @@ async function openSource(): Promise<PagedDocumentSource> {
 /** Anything that changes the text or where lines break lays the book out again (a new view). */
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
+/** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
+const PAGES_TEXT_RULES_VERSION = 2
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
-  return `${columns}${layout.openingWord ? 'w' : ''}h${props.headingLines?.length ?? 0}`
+  return `${columns}${layout.openingWord ? 'w' : ''}v${PAGES_TEXT_RULES_VERSION}h${props.headingLines?.length ?? 0}`
 })
 /** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
 const isReadyToLayOut = computed(() => props.headingLines != null)
 /** The page index saved per layout key: a reopened book shows its page count and jumps at once. */
 // The line count too: a library update that changes the book drops its old index.
-const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))
+// Not with two columns: the measuring pass opens paragraphs to level the columns (the page decorator) and the saved index
+// does not hold which, so the pages are laid out again.
+const layoutStore = computed(() => (textLayout.value.twoColumns ? undefined : bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`)))
 
 const highlight = computed(() => props.searchQuery?.trim() ? { query: props.searchQuery, words: null } : null)
 const currentMatch = computed(() => props.currentMatchLineIndex != null && highlight.value
@@ -373,6 +379,8 @@ defineExpose({
     ref="host"
     class="book-view-pages"
     :scope-attributes="pageScope"
+    :decorate="pageDecorator"
+    :level-column-ends="textLayout.twoColumns"
     :document-key="layoutKey"
     :open-source="openSource"
     :layout-store="layoutStore"
@@ -405,14 +413,7 @@ defineExpose({
 [data-book-pages][data-teamim='true'] .book-page-line {
   font-family: var(--teamim-text-font);
 }
-/* two columns end level at the foot of the page: no widow / orphan rule (it moves a paragraph's last or first line - often
-   the whole paragraph - on, and that column ends a line short); the measurer is inside the scroll box too, so it measures so */
-[data-book-pages][data-two-columns='true'] .paged-block,
-[data-book-pages][data-two-columns='true'] .paged-paragraph {
-  orphans: 1;
-  widows: 1;
-}
-/* ...and every line is one line tall: a larger letter (<big>) or a character from a fallback font (the maqaf) made its line a
+/* two columns end level: every line is one line tall: a larger letter (<big>) or a character from a fallback font (the maqaf) made its line a
    fraction taller, and the column with more of them ended lower; inline text never grows the line (the opening word's box
    is two lines exactly) */
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
@@ -422,6 +423,27 @@ defineExpose({
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :is(h1, h2, h3, h4, h5, h6) {
   line-height: inherit;
   margin-block: 0;
+}
+/* paragraphs stand apart: half a line after each (a line row, or a paragraph of lines in paragraph view) */
+[data-book-pages] :is(div.book-page-line, .paged-paragraph) {
+  margin-block-end: 0.5lh;
+}
+/* a heading (a TOC line) stands apart from the text: half a line above and below - one whole line in all, so the lines of
+   a column keep their pitch and two columns still end level */
+[data-book-pages] .book-page-line[data-keep-next] {
+  margin-block: 0.5lh;
+}
+/* a paragraph of up to three lines stays whole (the page decorator marks it): cut, its last line would stand alone at the
+   head of the next column or page */
+[data-book-pages] .is-short-paragraph {
+  break-inside: avoid;
+}
+/* ...unless the column before it would end a line short with no room to level it (the page decorator frees it): level
+   columns come before a line standing alone */
+[data-book-pages] .is-splittable {
+  break-inside: auto;
+  orphans: 1;
+  widows: 1;
 }
 /* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages][data-center-last='true'] .book-page-line {
@@ -433,6 +455,9 @@ defineExpose({
   float: inline-start;
   height: 2lh;
   margin-inline-end: 0.3em;
+}
+[data-book-pages][data-opening-word='true'] .book-opening-word.is-single-line {
+  height: auto;
 }
 [data-book-pages][data-opening-word='true'] .book-opening-word > span {
   font-weight: bold;
