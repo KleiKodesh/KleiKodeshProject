@@ -83,12 +83,11 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   const isReadyToLayOut = computed(() => input.headingLines() != null)
   /**
    * The page index saved per layout key: a reopened book shows its page count and jumps at once. The line count too: a library
-   * update that changes the book drops its old index. Not with two columns: the measuring pass opens paragraphs to level the
-   * columns (the page decorator) and the saved index does not hold which, so the pages are laid out again.
+   * update that changes the book drops its old index. Two columns too: the measuring pass only finds page starts.
    */
-  const layoutStore = computed(() => (textLayout.value.twoColumns ? undefined : bookPageLayoutStore(`${layoutKey.value}|${input.lines().length}`)))
+  const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${input.lines().length}`))
   // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
-  const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, textLayout.value.twoColumns))
+  const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord))
 
   async function renderLines(first: number, count: number) {
     const blocks: { index: number; html: string }[] = []

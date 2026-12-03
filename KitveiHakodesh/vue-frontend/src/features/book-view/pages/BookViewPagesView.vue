@@ -203,7 +203,7 @@ const headingSet = computed(() => new Set(props.headingLines ?? []))
 /** How the pages set the text (the page layout dropdown). */
 const textLayout = computed(() => settingsStore.pagesTextLayout)
 // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
-const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, textLayout.value.twoColumns))
+const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord))
 
 async function renderLines(first: number, count: number) {
   const blocks: { index: number; html: string }[] = []
@@ -265,7 +265,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 2
+const PAGES_TEXT_RULES_VERSION = 3
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
@@ -275,9 +275,8 @@ const textLayoutKey = computed(() => {
 const isReadyToLayOut = computed(() => props.headingLines != null)
 /** The page index saved per layout key: a reopened book shows its page count and jumps at once. */
 // The line count too: a library update that changes the book drops its old index.
-// Not with two columns: the measuring pass opens paragraphs to level the columns (the page decorator) and the saved index
-// does not hold which, so the pages are laid out again.
-const layoutStore = computed(() => (textLayout.value.twoColumns ? undefined : bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`)))
+// Two columns too: the measuring pass only finds page starts; levelling the column ends is done on each drawn page.
+const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))
 
 const highlight = computed(() => props.searchQuery?.trim() ? { query: props.searchQuery, words: null } : null)
 const currentMatch = computed(() => props.currentMatchLineIndex != null && highlight.value
@@ -437,13 +436,6 @@ defineExpose({
    head of the next column or page */
 [data-book-pages] .is-short-paragraph {
   break-inside: avoid;
-}
-/* ...unless the column before it would end a line short with no room to level it (the page decorator frees it): level
-   columns come before a line standing alone */
-[data-book-pages] .is-splittable {
-  break-inside: auto;
-  orphans: 1;
-  widows: 1;
 }
 /* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages][data-center-last='true'] .book-page-line {
