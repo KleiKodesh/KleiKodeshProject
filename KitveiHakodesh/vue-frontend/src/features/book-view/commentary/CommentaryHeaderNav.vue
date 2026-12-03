@@ -392,7 +392,7 @@ function handleKeydown(e: KeyboardEvent) {
 }
 .search-icon {
   position: absolute;
-  inset-inline-end: 2px;
+  inset-inline-end: 4px;
   width: 12px;
   height: 12px;
   color: var(--text-secondary);
@@ -401,17 +401,20 @@ function handleKeydown(e: KeyboardEvent) {
 .search-input {
   width: 100%;
   height: 20px;
-  padding-inline: 6px 0;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: transparent;
+  box-sizing: border-box;
+  padding-inline: 6px 18px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
   color: var(--text-primary);
+  font-family: inherit;
   font-size: 11px;
   outline: none;
   appearance: none;
   -webkit-appearance: none;
 }
 .search-input::placeholder {
+  color: var(--text-secondary);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

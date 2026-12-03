@@ -606,7 +606,10 @@ nextTick(() => {
   position: fixed;
   width: auto;
   z-index: 1000;
-  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--hover-bg) 55%, var(--bg-secondary));
+}
+.address-bar.is-expanded:focus-within {
+  background: color-mix(in srgb, var(--hover-bg) 55%, var(--bg-secondary));
 }
 /* Windows Explorer address-bar look: a flat, near-rectangular field that fills
    the title area and blends into the title-bar chrome (--bg-secondary) with a
@@ -621,17 +624,15 @@ nextTick(() => {
   min-width: 0;
   height: 24px;
   padding: 0 2px 0 6px;
-  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
-  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
+  border: 1px solid transparent;
   border-radius: 6px;
   cursor: text;
 }
-.address-bar:focus-within {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  /* Highlight the underline only, leaving the other three sides as the quiet
-     frame — a bottom-accent input, not a fully-outlined box. */
-  border-bottom-color: var(--accent-color);
-  box-shadow: inset 0 -1px 0 0 var(--accent-color);
+.address-bar:focus-within,
+.address-bar.is-merged {
+  background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
+  border-color: var(--border-color);
 }
 
 /* ── Merged with the dropdown (browser-omnibox seam) ──────────────────────────

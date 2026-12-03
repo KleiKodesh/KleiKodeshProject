@@ -541,8 +541,8 @@ ${updateItem.text}` : t('layout.menu')"
   /* Blend into the title bar (--bg-secondary) rather than stand out as a filled
      field — a subtle, uniform 1px frame is enough of an input hint. All four
      sides match at rest; the accent underline appears only on focus. */
-  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
-  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--hover-bg) 55%, transparent);
+  border: 1px solid transparent;
   border-radius: 6px;
 }
 /* Pinned to the box's own edge rather than left in the flow, because .bar-title
