@@ -11,7 +11,6 @@ import type { WindowedScrollerApi, WindowedScrollerScrollToOptions } from 'vue-w
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
-import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import FullTextSearchBookInfo from './FullTextSearchBookInfo.vue'
 import FullTextSearchResultPreview from './FullTextSearchResultPreview.vue'
 import SearchResultRow from './SearchResultRow.vue'
@@ -192,9 +191,6 @@ onScopeDispose(() => { if (lookaheadTimer) clearTimeout(lookaheadTimer) })
 
 // "הצג עוד" — per-result windowed live preview (replaces the clamped snippet).
 const { previewOf, togglePreview, loadAbove, loadBelow, reseedPreview, clearPreviews } = useFullTextSearchPreview()
-// In the rail's side panel the book itself opens beside the results, so an inline preview
-// only repeats it: no preview toggle there.
-const inSidePanel = useIsInNavSidePanel()
 watch(
   () => props.searchQuery,
   (query, previousQuery) => {
@@ -289,7 +285,7 @@ const activeIndex = computed(() => shell.value?.activeIndex ?? -1)
 
 /** A keydown aimed at the results, from the field or the page's window handler. True when consumed. */
 function onNavigationKeydown(event: KeyboardEvent): boolean {
-  if (!inSidePanel && wantsPreviewToggle(event, activeIndex.value >= 0)) {
+  if (wantsPreviewToggle(event, activeIndex.value >= 0)) {
     const result = shownResults.value[activeIndex.value]
     if (!result) return false
     event.preventDefault()
@@ -478,7 +474,6 @@ defineExpose({
                 <IconArrowReset24Regular />
               </button>
               <button
-                v-if="!inSidePanel"
                 class="preview-toggle-btn"
                 :title="previewOf(shownResults[index]!) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
                 @click.stop="togglePreview(shownResults[index]!)"
