@@ -845,6 +845,10 @@ namespace FtsLib.Index
         /// <summary>Lines per commit: a committed batch is what a resumed build keeps.</summary>
         const int LinesPerCommit = 1_000_000;
         const int ProgressEvery = 1000;
+        /// <summary>Lines between refreshes (search before the commit): an early one so the
+        /// first lines are searchable at once, then every LinesPerRefresh.</summary>
+        const int FirstRefreshAt = 20_000;
+        const int LinesPerRefresh = 200_000;
 
         void BuildLines(BuildState state, int limit, Action<long> onProgress, Action onFlush, CancellationToken ct)
         {
@@ -912,6 +916,13 @@ namespace FtsLib.Index
                 {
                     writer.Commit(state.Serialize());
                     sinceCommit = 0;
+                    onFlush?.Invoke();
+                }
+                else if (sinceCommit == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0)
+                {
+                    // Near-real-time: the lines added so far become searchable now,
+                    // without a commit (a resumed build still keeps only committed batches).
+                    writer.Refresh();
                     onFlush?.Invoke();
                 }
             }
