@@ -48,11 +48,11 @@ import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
+import { useToolbarDrag } from '@/composables/useToolbarDrag'
+import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
 import { useGroupedToolbar, type GroupedToolbarItem } from '@/composables/useGroupedToolbar'
 
 const props = defineProps<{
-  /** Which of the two bars: the top bar (navigation) or the rail (an icon-only column of the rest). */
-  bar: 'top' | 'rail'
   /** The file on disk, when there is one: "more" then offers to show it in the file manager. */
   filePath?: string | null
   tocVisible: boolean
@@ -145,10 +145,8 @@ const zoomRepeat = usePressRepeat()
 // Dragged by its background to any edge of the page, as the book view's toolbar (the shared
 // useToolbarDrag and the same app-wide toolbar position setting).
 const bookViewStore = useBookViewStore()
-const { toolbarPosition: railSide } = storeToRefs(bookViewStore)
+const { toolbarPosition } = storeToRefs(bookViewStore)
 const toolbarEl = ref<HTMLElement | null>(null)
-/** The top bar on top; the rail on the reader's chosen side (left, else right). */
-const toolbarPosition = computed<'top' | 'left' | 'right'>(() => (props.bar === 'top' ? 'top' : railSide.value === 'left' ? 'left' : 'right'))
 
 const notesPlaceMenu = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 const NOTES_PLACES = [
@@ -208,9 +206,9 @@ const TOOLBAR_OVERFLOW_ORDER: readonly FastDocToolbarKey[] = [
 ]
 /** What the bar carries - navigation, search, zoom, the side panel and the notes pane. */
 const TOP_BAR_KEYS: ReadonlySet<FastDocToolbarKey> = new Set<FastDocToolbarKey>(['toc', 'notes', 'notes-sync', 'section-jump', 'line-step', 'page-box', 'pages-fit', 'search', 'zoom', 'clean-text'])
-/** Never on the bar: always rows of "more", in this order (the old rail's controls). */
+/** Never on the bar: always rows of "more", in this order. */
 const STATIC_MORE_KEYS: readonly FastDocToolbarKey[] = ['pages-view', 'pages-paper', 'ignore-margins', 'read-aloud', 'open-as-pdf', 'open-in-default-app']
-const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key) === (props.bar === 'top')
+const onThisBar = (key: FastDocToolbarKey) => TOP_BAR_KEYS.has(key)
 /** Read aloud lives in its own panel (ReadAloudPanel, shared with the book view); this button opens and closes it. */
 const readAloudSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 /** Must match each control's v-if, or the fit counts room for a control that is not drawn. */
@@ -221,13 +219,14 @@ function isPresent(key: FastDocToolbarKey): boolean {
   if (key === 'read-aloud') return readAloudSupported
   return key === 'open-as-pdf' ? props.canOpenAsPdf : true
 }
-const isVerticalToolbar = computed(() => props.bar === 'rail')
+const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.fast-doc-view')
+const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 const { hasToolbarOverflow, overflowGroupStarts, overflowedInToolbarOrder, toolbarButtonVisible } = useGroupedToolbar(
   toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVerticalToolbar,
 )
 /** What a control on the toolbar wears so it can collapse into "more". */
 function collapseAttrs(key: FastDocToolbarKey) {
-  // a control of the other bar is not drawn here at all
+  // a menu-only control is not drawn on the bar at all
   if (!onThisBar(key)) return { class: { collapsible: true, collapsed: true, 'other-bar': true }, inert: true }
   const visible = toolbarButtonVisible(key)
   return { class: { collapsible: true, collapsed: !visible }, inert: !visible }
@@ -366,12 +365,14 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     ref="toolbarEl"
     class="fast-doc-view-toolbar reading-toolbar has-zones"
     dir="rtl"
-    :class="[`toolbar-${toolbarPosition}`, `bar-${bar}`, 'has-overflow']"
-  >
+    :class="[`toolbar-${toolbarPosition}`, { dragging: isDragging }, 'has-overflow']"
+    :title="isOverBackground ? $t('bookView.toolbar.dragHint') : undefined">
+    <ToolbarDropPreview :active="isDragging" :style-obj="dropPreviewStyle" />
+
     <!-- Three zones (RTL), placed as the PDF toolbar's: the side panel, layout and text look at the start
          (right); navigation, search and zoom in the centre; the notes pane, read aloud and the file's other
          ways to open at the end (left). -->
-    <div class="tb-zone tb-zone-start">
+    <div class="tb-zone tb-zone-start" data-toolbar-background>
       <button
         v-bind="collapseAttrs('toc')"
         :class="{ active: tocVisible }"
@@ -411,7 +412,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconDocumentMargins20Regular v-else />
       </button>
     </div>
-    <div class="tb-zone tb-zone-center">
+    <div class="tb-zone tb-zone-center" data-toolbar-background>
       <!-- As the PDF toolbar: first, previous, the page box, next, last. In the continuous view they are first section, previous
            line, next line, last section; in the Pages view they are first page, previous page, the page box, next page, last page. -->
       <button
@@ -487,7 +488,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         <IconZoomIn20Regular />
       </button>
     </div>
-    <div class="tb-zone tb-zone-end">
+    <div class="tb-zone tb-zone-end" data-toolbar-background>
       <!-- The notes split button (the clean-text combo's shared ToolbarSplitDropdown): the main half opens /
            closes the pane in the chosen place, the dropdown picks bottom / right / left (sides on a wide page only). -->
       <ToolbarSplitDropdown
@@ -590,9 +591,6 @@ const moreItems = computed<ContextMenuItem[]>(() => {
 </template>
 
 <style scoped>
-.fast-doc-view-toolbar {
-  cursor: default;
-}
 .other-bar {
   display: none !important;
 }

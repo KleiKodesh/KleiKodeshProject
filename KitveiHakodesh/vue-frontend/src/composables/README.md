@@ -14,7 +14,7 @@ That rule is enforced, not aspirational. A composable that becomes single-featur
 
 **useToolbarMoreMenu.ts** — a reading toolbar's "more" menu on the shared ContextMenu: open beside the toolbar, `choiceItems` (ticked choices that apply and close), `submenuRow` (a collapsed dropdown as a row with a submenu).
 
-**useToolbarDrag.ts** — drag a page toolbar by its empty background to any edge of its page (`pageSelector` names the page root); previews the edge and commits the `ToolbarPosition` on release.
+**useToolbarDrag.ts** — drag a page toolbar by its empty background to any edge of its page (`pageSelector` names the page root); previews the edge (`components/ToolbarDropPreview.vue`) and commits the `ToolbarPosition` on release. The page side is the shared `.reading-frame` grid in `assets/styles/readingToolbar.css`.
 
 **useAppNavigation.ts** — central navigation handler. Routes singletons via `navigateToSingleton`, handles the file picker, external links, and search navigation. Any code that needs to navigate between pages should use this, not call `tabStore` directly.
 

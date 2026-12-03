@@ -130,11 +130,47 @@
   flex: 0 0 auto;
 }
 
-/* The rail is one region: its three zones run on after each other from the top, none pushed to
+/* A vertical toolbar is one region: its three zones run on after each other from the top, none pushed to
    the far end (the zones exist for the top bar, where they place the groups across its width). */
 .reading-toolbar.toolbar-left .tb-zone,
 .reading-toolbar.toolbar-right .tb-zone {
   flex: 0 0 auto;
   min-height: 0;
   justify-content: flex-start;
+}
+
+/* ── The page frame the toolbar docks in (book view, FastDocView, PDF) ──
+   One grid for all three: the toolbar (.reading-toolbar) and the page body (.reading-frame-body)
+   swap areas by `toolbar-at-top|bottom|left|right` - physical sides, whatever the page direction. */
+.reading-frame {
+  display: grid;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.reading-frame > .reading-toolbar { grid-area: toolbar; }
+.reading-frame > .reading-frame-body { grid-area: body; }
+.reading-frame.toolbar-at-top {
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'toolbar' 'body';
+}
+.reading-frame.toolbar-at-bottom {
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'body' 'toolbar';
+}
+.reading-frame.toolbar-at-left,
+.reading-frame.toolbar-at-right:dir(rtl) {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'toolbar body';
+}
+.reading-frame.toolbar-at-right,
+.reading-frame.toolbar-at-left:dir(rtl) {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'body toolbar';
 }

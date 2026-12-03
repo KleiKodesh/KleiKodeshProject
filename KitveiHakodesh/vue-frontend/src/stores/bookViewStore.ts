@@ -75,8 +75,7 @@ export const useBookViewStore = defineStore('bookView', () => {
   // Writable pass-through so `v-model="toolbarPosition"` in the settings page keeps
   // working — the value itself is settingsStore's.
   const toolbarPosition = computed<ToolbarPosition>({
-    // Only the rail's side is a choice now (the top bar is always on top): left, else right.
-    get: () => (settings.toolbarPosition === 'left' ? 'left' : 'right'),
+    get: () => settings.toolbarPosition,
     set: (pos) => { settings.toolbarPosition = pos },
   })
   const toggleCommentaryPanelSignal = ref<{ count: number; slot: CommentarySlot }>({ count: 0, slot: 'bottom' })

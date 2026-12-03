@@ -60,12 +60,12 @@ const { t } = useI18n()
 
 // One word-link targets query per book for the whole view (toolbar dropdown + lines).
 provideBookWordLinkTargets()
-const topToolbarRef = ref<InstanceType<typeof BookViewToolbar> | null>(null)
-/** What the page's shortcuts reach: the side-panel button is on the top bar, bookmark and clean text on the rail. */
+const toolbarRefEl = ref<InstanceType<typeof BookViewToolbar> | null>(null)
+/** What the page's shortcuts reach: the side-panel button, bookmark and clean text of the toolbar. */
 const toolbarRef = {
-  get tocBtnRef() { return topToolbarRef.value?.tocBtnRef ?? null },
-  createBookmark: () => topToolbarRef.value?.createBookmark(),
-  openCleanText: () => topToolbarRef.value?.openCleanText(),
+  get tocBtnRef() { return toolbarRefEl.value?.tocBtnRef ?? null },
+  createBookmark: () => toolbarRefEl.value?.createBookmark(),
+  openCleanText: () => toolbarRefEl.value?.openCleanText(),
 }
 const linesContentRef = ref<InstanceType<typeof BookViewLinesContent> | null>(null)
 const pagesViewRef = ref<InstanceType<typeof BookViewPagesView> | null>(null)
@@ -837,11 +837,11 @@ function getSideEditionOutlineTarget(): string | undefined {
       @confirm="saveFailedExportAsHtml"
       @cancel="exportFailedHtml = null"
     />
-    <!-- Top bar: navigation, search, zoom. The rail (below) carries everything else. -->
+    <!-- The toolbar docks to the edge the reader dragged it to (reading-frame, readingToolbar.css). -->
+    <div class="reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <BookViewToolbar
       v-if="showBookToolbar"
-      ref="topToolbarRef"
-      bar="top"
+      ref="toolbarRefEl"
       v-bind="toolbarProps"
       @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
       @toggle-side-commentary="toggleCommentaryPanel('side')"
@@ -866,9 +866,9 @@ function getSideEditionOutlineTarget(): string | undefined {
       @select-version="selectVersion"
       @toggle-read-aloud="toggleReadAloud"
     />
-    <!-- Middle row: side toolbar + main area (RTL: first child = physical right) -->
+    <!-- The page body: main area (RTL: first child = physical right) -->
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
-    <div class="body-row" dir="rtl">
+    <div class="body-row reading-frame-body" dir="rtl">
 
       <!--
         main-area: flex row containing the inline side panel (when wide) + content-area.
@@ -1143,7 +1143,7 @@ function getSideEditionOutlineTarget(): string | undefined {
           <BookViewSearchBar
             ref="searchBarRef"
             :visible="searchVisible"
-            :toolbar-position="'top'"
+            :toolbar-position="toolbarPosition"
             :match-count="activeMatchCount"
             :current-match="activeMatchIdx"
             :commentary-visible="searchableCommentarySlots.length > 0"
@@ -1261,6 +1261,7 @@ function getSideEditionOutlineTarget(): string | undefined {
         :ref="(host) => { detachedHostRefs[slot] = host as PanelHost | null }"
         :panel="panels[slot]"
         v-bind="commentarySharedProps"
+    </div><!-- end .reading-frame -->
         :search-active="false"
         @close="panels[slot].visible.value = false"
         @navigate-section="(direction, id) => onNavigateSection(slot, direction, id)"
@@ -1297,6 +1298,7 @@ function getSideEditionOutlineTarget(): string | undefined {
 
 .content-area {
   position: relative;
+  min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;

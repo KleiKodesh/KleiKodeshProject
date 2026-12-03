@@ -21,7 +21,7 @@ const props = defineProps<{
   single?: boolean
   /** A wider, taller panel for form content (sliders, pickers) instead of option rows. */
   wide?: boolean
-  /** The bar it sits on, when not the reader's rail side (a top bar opens it downward). */
+  /** The bar it sits on, when not the stored book-view edge (a top bar opens it downward). */
   position?: 'top' | 'bottom' | 'left' | 'right'
 }>()
 const emit = defineEmits<{ toggle: [] }>()

@@ -715,8 +715,6 @@ function onSideSearchSelect(index: number) {
 // toolbar setting the book view uses).
 const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
-// One bar: the rail's controls are static rows of the top bar's "more" menu (FastDocViewToolbar).
-const BARS = ['top'] as const
 /** Which edge the toolbar is docked to: the book view's app-wide setting (dragging either toolbar moves both). */
 const toolbarPosition = computed(() => bookViewStore.toolbarPosition)
 useFastDocViewCommands({
@@ -1252,16 +1250,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   <div ref="pageElement" class="fast-doc-view">
     <!-- The toolbar docks to the edge the reader dragged it to (the book view's toolbar position
          setting): one toolbar element, placed by the frame's orientation class. -->
-    <div class="fast-doc-view-frame" :class="`toolbar-at-${toolbarPosition}`">
-    <!-- Two bars from one set of props: the top bar (navigation) and the rail (an icon-only column of the rest). -->
-    <template v-if="toolbarVisible">
+    <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <FastDocViewToolbar
-      v-for="bar in BARS"
-      :key="bar"
-      :bar="bar"
-      :ref="(el) => { toolbarRef = el as InstanceType<typeof FastDocViewToolbar> | null }"
-      :style="{ gridArea: bar }"
-      class="fast-doc-view-frame-toolbar"
+      v-if="toolbarVisible"
+      ref="toolbarRef"
       :file-path="filePath"
       :toc-visible="tocVisible"
       :notes-visible="notesVisible && hasNotes"
@@ -1311,11 +1303,10 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       @navigate-to-previous-section="navigateToAdjacentHeading('previous')"
       @navigate-to-next-section="navigateToAdjacentHeading('next')"
     />
-    </template>
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div
       ref="sidePanelResizeArea"
-      class="fast-doc-view-body"
+      class="fast-doc-view-body reading-frame-body"
       @pointermove="onSidePanelResizePointerMove"
       @pointerup="onSidePanelResizePointerUp"
     >
@@ -1365,7 +1356,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <ReadingSearchBar
           :visible="searchVisible"
           :keep-focus="searchKeepsFocus"
-          toolbar-position="top"
+          :toolbar-position="toolbarPosition"
           :match-count="activeSearch.query.value.trim() && !activeSearch.isSearching.value && activeSearch.matchCount.value === 0 ? 0 : activeSearch.matchCount.value || -1"
           :current-match="activeSearch.currentMatch.value"
           :commentary-visible="notesVisible && hasNotes"
@@ -1548,31 +1539,8 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   height: 100%;
   background: var(--bg-primary);
 }
-/* The frame places the toolbar at its edge (physical sides, whatever the page direction). */
-.fast-doc-view-frame {
-  /* the top bar over the full width; the rail beside the page on its physical side */
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'top top' 'body rail';
-  flex: 1;
-  min-height: 0;
-}
-.fast-doc-view-frame.toolbar-at-left {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: 'top top' 'rail body';
-}
-/* in a right-to-left page the first column is the physical right */
-.fast-doc-view-frame.toolbar-at-right:dir(rtl) {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: 'top top' 'rail body';
-}
-.fast-doc-view-frame.toolbar-at-left:dir(rtl) {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'top top' 'body rail';
-}
+/* The frame (reading-frame, readingToolbar.css) places the toolbar at its edge. */
 .fast-doc-view-body {
-  grid-area: body;
   position: relative;
   display: flex;
   flex: 1;

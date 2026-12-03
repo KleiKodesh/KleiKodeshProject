@@ -97,7 +97,6 @@ const KEYS = {
   // its refs holding stale values. The key strings are the ones it used, so an existing
   // preference carries over.
   SETTINGS_TOOLBAR: 'bookView.toolbarVisible',
-  SETTINGS_READING_RAIL: 'readingRail.visible',
   SETTINGS_TOOLBAR_POSITION: 'bookView.toolbarPosition',
   SETTINGS_PDF_TOOLBAR_POSITION: 'pdfReader.toolbarPosition',
   SETTINGS_AUTO_SELECT_TOP_LINE: 'bookView.autoSelectTopLine',
@@ -286,7 +285,6 @@ const DEFAULTS = {
   // useUiChromeVisibility, not this store.
   scrollbarsHidden: false,
   toolbarVisible: true,
-  readingRailVisible: true,
   toolbarPosition: 'top' as ToolbarPosition,
   /** The PDF viewer's own toolbar edge (separate from the book view's). */
   pdfToolbarPosition: 'top' as ToolbarPosition,
@@ -443,8 +441,7 @@ export const useSettingsStore = defineStore('settings', () => {
   // Book-view chrome preferences. bookViewStore reads these; the session state
   // (toolbar visible per pane, focused pane) stays there because it is session state.
   const toolbarVisible = ref(DEFAULTS.toolbarVisible)
-  /** The narrow icon rail beside the reading toolbars' top bar (book view, FastDocView, PDF view share it). */
-  const readingRailVisible = ref(DEFAULTS.readingRailVisible)
+  /** The edge the reading toolbar docks to: the book view's (FastDocView shares it) and the PDF viewer's own. */
   const toolbarPosition = ref<ToolbarPosition>(DEFAULTS.toolbarPosition)
   const pdfToolbarPosition = ref<ToolbarPosition>(DEFAULTS.pdfToolbarPosition)
   const autoSelectTopLine = ref(DEFAULTS.autoSelectTopLine)
@@ -693,7 +690,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS, titleBarHiddenButtons)
     loadSetting(KEYS.SETTINGS_SCROLLBARS_HIDDEN, scrollbarsHidden)
     loadSetting(KEYS.SETTINGS_TOOLBAR, toolbarVisible)
-    loadSetting(KEYS.SETTINGS_READING_RAIL, readingRailVisible)
     loadSetting(KEYS.SETTINGS_TOOLBAR_POSITION, toolbarPosition)
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
     // No stored value means "follow the commentary default" rather than the bare
@@ -789,7 +785,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(titleBarHiddenButtons, KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS)
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
   persistSetting(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
-  persistSetting(readingRailVisible, KEYS.SETTINGS_READING_RAIL)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
   persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
@@ -986,7 +981,6 @@ export const useSettingsStore = defineStore('settings', () => {
     titleBarHiddenButtons.value = DEFAULTS.titleBarHiddenButtons
     scrollbarsHidden.value = DEFAULTS.scrollbarsHidden
     toolbarVisible.value = DEFAULTS.toolbarVisible
-    readingRailVisible.value = DEFAULTS.readingRailVisible
     toolbarPosition.value = DEFAULTS.toolbarPosition
     pdfToolbarPosition.value = DEFAULTS.pdfToolbarPosition
     // Mirrors the load-time rule (no stored value => follow defaultAutoSyncCommentary)
@@ -1027,7 +1021,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, resumeLastRead,
     showClock,
     dateBarPinned,
-    toolbarVisible, readingRailVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
+    toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,

@@ -52,7 +52,6 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'section-jump',
   'line-step',
   'toc',
-  // the top bar's switch for the rail: the last to leave the bar
 ] as const
 
 export type ToolbarOverflowKey = (typeof TOOLBAR_OVERFLOW_ORDER)[number]
@@ -98,7 +97,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
 export const MENU_ONLY_KEYS: ReadonlySet<ToolbarOverflowKey> = new Set<ToolbarOverflowKey>(['export-to-word', 'book-info', 'read-aloud', 'pages-paper', 'pages-view', 'pages-text-layout', 'versions', 'hebrewbooks-editions'])
 
 /** Whether a control is drawn on the bar. */
-export function barHasKey(_bar: 'top' | 'rail', key: ToolbarOverflowKey): boolean {
+export function barHasKey(key: ToolbarOverflowKey): boolean {
   return !MENU_ONLY_KEYS.has(key)
 }
 
