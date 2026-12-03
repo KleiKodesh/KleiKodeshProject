@@ -61,6 +61,7 @@ import {
   pruneUncheckedCommentary,
 } from '@/features/book-view/commentary/uncheckedCommentaryBooks'
 import { t } from '@/i18n'
+import { isHostQuitting } from '@/webview-host/persistenceFlush'
 import { websiteForUrl, websitesRef } from '@/features/websites/websitesList'
 
 export type TabRoute =
@@ -483,6 +484,9 @@ export const useTabStore = defineStore('tabs', () => {
    */
   function closeWindow(windowKey: string) {
     if (!(windowKey in activeByWindow.value)) return
+    // The app is quitting (the host's final flush ran): the window closing is not the reader's
+    // close, and closing its tabs now would save an empty list over the session.
+    if (isHostQuitting()) return
     const closing = tabsIn(windowKey)
     if (guardPdfClose(closing, () => closeWindow(windowKey))) return
     // The main window: the host asks only while other windows of the page stay (extra app

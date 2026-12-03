@@ -89,6 +89,10 @@ export function installBrowserPersistenceFlush(): void {
   window.addEventListener('beforeunload', () => { void flushAllPersistence() })
 }
 
+let hostQuitting = false
+/** True once the host has asked for its final flush: what closes after that is a quit, not the reader's close. */
+export function isHostQuitting(): boolean { return hostQuitting }
+
 /** Runs both phases; resolves when every write they issued has settled. */
 export async function flushAllPersistence(): Promise<void> {
   const writes: Promise<unknown>[] = []
@@ -125,6 +129,9 @@ declare global {
 export function installHostPersistenceFlush(discardWindowData: () => Promise<void>): void {
   const ack = () => window.chrome?.webview?.postMessage({ id: '0', action: 'persistenceFlushed' })
   window.__khsFlushPersistence = () => {
+    // The host closes its windows right after this flush. The popups' pagehide that follows
+    // is the app quitting, not the reader closing a window: its tabs must stay saved.
+    hostQuitting = true
     void flushAllPersistence().finally(ack)
     return 'pending'
   }
