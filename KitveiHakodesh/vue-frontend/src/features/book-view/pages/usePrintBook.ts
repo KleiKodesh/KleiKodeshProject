@@ -36,7 +36,12 @@ export type PrintPaper = keyof typeof PRINT_PAPERS
 export const PRINT_MARGINS = { narrow: 720, normal: 1440, wide: 1800 } as const
 export type PrintMargin = keyof typeof PRINT_MARGINS
 
+/** Extra room on the binding edge (twips), mirrored on facing pages: the browser's print dialog has no binding option. */
+export const PRINT_BINDINGS = { none: 0, small: 360, medium: 720, large: 1080 } as const
+export type PrintBinding = keyof typeof PRINT_BINDINGS
+
 export interface PrintOptions {
+  binding: PrintBinding
   paper: PrintPaper
   margin: PrintMargin
   /** The text's size against the reader's own (percent). */
@@ -55,7 +60,7 @@ export function usePrintBook(input: PrintBookInput) {
 
   const stage = ref<PrintStage>('closed')
   const progress = ref<PrintProgress | null>(null)
-  const options = ref<PrintOptions>({ paper: 'a4', margin: 'normal', textSizePercent: 100, layout: { ...settingsStore.pagesTextLayout } })
+  const options = ref<PrintOptions>({ paper: 'a4', margin: 'normal', binding: 'none', textSizePercent: 100, layout: { ...settingsStore.pagesTextLayout } })
   /** Set only while a print runs: the pages are laid out with these instead of the Pages view's own choices. */
   const active = ref<PrintOptions | null>(null)
   let abort: AbortController | null = null
@@ -71,7 +76,7 @@ export function usePrintBook(input: PrintBookInput) {
     return {
       textLayout: chosen.layout,
       fontPx: (settingsStore.fontSize / 100) * 15 * chosen.textSizePercent / 100,
-      page: { ...paper, marginTwips: PRINT_MARGINS[chosen.margin] },
+      page: { ...paper, marginTwips: PRINT_MARGINS[chosen.margin], bindingTwips: PRINT_BINDINGS[chosen.binding] },
     }
   }
   const pages = useBookPagesSource({

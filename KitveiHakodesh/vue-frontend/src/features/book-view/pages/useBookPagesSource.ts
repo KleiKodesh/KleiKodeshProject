@@ -23,7 +23,7 @@ export type BookLineWindow = Awaited<ReturnType<typeof getBookLineWindow>>
 export interface BookPagesOverrides {
   textLayout?: PagesTextLayout
   fontPx?: number
-  page?: { widthTwips: number; heightTwips: number; marginTwips: number }
+  page?: { widthTwips: number; heightTwips: number; marginTwips: number; bindingTwips: number }
 }
 
 export interface BookPagesSourceInput {
@@ -76,7 +76,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
     const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
     return `${columns}${layout.openingWord ? 'w2' : ''}hmnos9${input.headingLines()?.length ?? 0}`
   })
-  const pageKey = () => { const page = input.overrides?.()?.page; return page ? `${page.widthTwips}x${page.heightTwips}m${page.marginTwips}` : '' }
+  const pageKey = () => { const page = input.overrides?.()?.page; return page ? `${page.widthTwips}x${page.heightTwips}m${page.marginTwips}b${page.bindingTwips}` : '' }
   /** Anything that changes the text or where lines break lays the book out again (a new view). */
   const layoutKey = computed(() => `${input.bookId}|${input.activeVersionId() ?? 0}|${input.cleanTextFlags()}|${settingsStore.censorCacheKey}|${fontPx.value}|${input.bookHasTeamim() ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}|${pageKey()}`)
   /** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
@@ -137,7 +137,9 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
       ...section,
       pageWidthTwips: page.widthTwips, pageHeightTwips: page.heightTwips,
       topMarginTwips: page.marginTwips, bottomMarginTwips: page.marginTwips,
-      columnLeftTwips: page.marginTwips, textWidthTwips: page.widthTwips - 2 * page.marginTwips,
+      columnLeftTwips: page.marginTwips, textWidthTwips: page.widthTwips - 2 * page.marginTwips - page.bindingTwips,
+      // the binding edge is on the right of an odd page (a right-bound book) and on the left of an even one
+      hasMirrorMargins: page.bindingTwips > 0,
     }))
   }
 

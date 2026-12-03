@@ -8,7 +8,7 @@ import { useI18n } from 'vue-i18n'
 import DialogShell from '@/components/DialogShell.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import type { PrintProgress } from '@/components/pagedView/printPagedDocument'
-import { PRINT_MARGINS, PRINT_PAPERS, type PrintOptions, type PrintPaper, type PrintMargin, type PrintStage } from './usePrintBook'
+import { PRINT_BINDINGS, PRINT_MARGINS, PRINT_PAPERS, type PrintOptions, type PrintPaper, type PrintMargin, type PrintBinding, type PrintStage } from './usePrintBook'
 
 const { t } = useI18n()
 
@@ -23,6 +23,7 @@ const percentLabel = computed(() => (Number.isNaN(percent.value) ? '' : `${Math.
 
 const paperNames: Record<PrintPaper, string> = { a4: 'A4', letter: 'Letter', a5: 'A5' }
 const marginKeys = Object.keys(PRINT_MARGINS) as PrintMargin[]
+const bindingKeys = Object.keys(PRINT_BINDINGS) as PrintBinding[]
 
 function setLayout(change: Partial<PrintOptions['layout']>) {
   options.value = { ...options.value, layout: { ...options.value.layout, ...change } }
@@ -49,6 +50,12 @@ function setLayout(change: Partial<PrintOptions['layout']>) {
         <span>{{ t('bookView.print.margins') }}</span>
         <select v-model="options.margin">
           <option v-for="margin in marginKeys" :key="margin" :value="margin">{{ t(`bookView.print.margin.${margin}`) }}</option>
+        </select>
+      </label>
+      <label class="print-row">
+        <span>{{ t('bookView.print.binding') }}</span>
+        <select v-model="options.binding">
+          <option v-for="binding in bindingKeys" :key="binding" :value="binding">{{ t(`bookView.print.bindingSize.${binding}`) }}</option>
         </select>
       </label>
       <label class="print-row">
