@@ -46,6 +46,8 @@ export component Button inherits Rectangle {
     }
     fs := FocusScope {
         enabled: root.enabled;
+        // Sits above the TouchArea: taking focus on a press would swallow the first click.
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n" || e.text == "\u{d}") {
                 root.clicked();
@@ -101,6 +103,8 @@ export component CheckBox inherits Rectangle {
     }
     fs := FocusScope {
         enabled: root.enabled;
+        // Sits above the TouchArea: taking focus on a press would swallow the first click.
+        focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " ") {
                     root.toggled();
