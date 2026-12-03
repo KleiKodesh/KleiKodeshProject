@@ -5,7 +5,8 @@
  * direction (VueUse useInfiniteScroll); the composable trims the opposite edge
  * past its cap, so only a bounded window is ever in memory.
  */
-import { ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { until } from '@vueuse/core'
 import { useHostInfiniteScroll } from '@/composables/useHostInfiniteScroll'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -15,6 +16,7 @@ import { useLineNotesTooltip } from '@/features/book-view/lines/useLineNotes'
 import BookViewAbbrevTooltip from '@/features/book-view/lines/BookViewAbbrevTooltip.vue'
 import { useBookViewAbbrevTooltip } from '@/features/book-view/lines/useBookViewAbbrevTooltip'
 import type { PreviewState } from './useFullTextSearchPreview'
+import { SEARCH_LANDING_CLASS } from '@/features/book-view/lines/useBookViewLineRenderer'
 import { teamimFontStyle } from '@/utils/teamimFont'
 
 const props = defineProps<{
@@ -25,11 +27,31 @@ const props = defineProps<{
   loadBelow: () => Promise<number>
   /** Reload the seed window around the matched line (it may have been trimmed out). */
   reseed: () => Promise<void>
-  /** The result card's snippet HTML — the preview centres on this exact text. */
-  snippetHtml: string
 }>()
 
 const boxEl = ref<HTMLElement | null>(null)
+
+// Paragraph mode (settings: lines layout 'flow'), as in the book view's lines view: the lines
+// between blocks run on as spans of one paragraph, the same standsAsBlock rule decides which
+// line is a block of its own. In 'rows' every line is its own block, as before.
+const settingsStore = useSettingsStore()
+type PreviewGroup =
+  | { key: number; kind: 'block'; line: PreviewState['lines'][number] }
+  | { key: number; kind: 'paragraph'; lines: PreviewState['lines'] }
+const groups = computed<PreviewGroup[]>(() => {
+  const flow = settingsStore.linesLayout === 'flow'
+  const out: PreviewGroup[] = []
+  for (const line of props.state.lines) {
+    if (!flow || line.block) {
+      out.push({ key: line.id, kind: 'block', line })
+      continue
+    }
+    const last = out[out.length - 1]
+    if (last?.kind === 'paragraph') last.lines.push(line)
+    else out.push({ key: line.id, kind: 'paragraph', lines: [line] })
+  }
+  return out
+})
 
 // Blocks the mount-time edge checks until the initial scroll position is applied —
 // otherwise the top loader fires at scrollTop 0 before the seed/restore lands.
@@ -58,10 +80,13 @@ async function loadAnchored(edge: 'top' | 'bottom') {
   if (!box) return
   const rows = box.querySelectorAll<HTMLElement>('.preview-line')
   const anchor = edge === 'top' ? rows[0] : rows[rows.length - 1]
+  const anchorId = anchor?.dataset.lineId
   const prevOffset = anchor?.offsetTop ?? 0
   if (!(await (edge === 'top' ? props.loadAbove() : props.loadBelow()))) return
   await nextTick()
-  if (anchor?.isConnected) box.scrollTop += anchor.offsetTop - prevOffset
+  // Found again by line id: a paragraph that gained lines may have been re-created, so the old element can be gone.
+  const moved = anchorId ? box.querySelector<HTMLElement>(`[data-line-id="${anchorId}"]`) : null
+  if (moved) box.scrollTop += moved.offsetTop - prevOffset
 }
 
 // Position once lines exist: restore the saved scroll (reopen, or remount after
@@ -78,8 +103,8 @@ watch(
     if (props.state.scrollTop > 0) {
       box.scrollTop = props.state.scrollTop
     } else {
-      const matched = box.querySelector<HTMLElement>('[data-matched]')
-      if (matched) box.scrollTop = hitTop(box, matched)
+      centerOnHit(box)
+      settleOnHit(box)
     }
     ready.value = true
     // Nudge the edge checks awake — arrivedState only refreshes on scroll events,
@@ -89,92 +114,37 @@ watch(
   { immediate: true },
 )
 
+function centerOnHit(box: HTMLElement) {
+  const matched = box.querySelector<HTMLElement>('[data-matched]')
+  if (matched) box.scrollTop = hitTop(box, matched)
+}
+
+// Fonts and wrapping settle after the first paint and move the hit: centre again on the next
+// frame and when fonts are ready, unless the reader has already moved the text themselves.
+let userMoved = false
+function markUserMoved() { userMoved = true }
+function settleOnHit(box: HTMLElement) {
+  const again = () => { if (!userMoved && box.isConnected) centerOnHit(box) }
+  box.ownerDocument.defaultView?.requestAnimationFrame(again)
+  void box.ownerDocument.fonts?.ready.then(again)
+}
+
 function onScroll() {
   if (ready.value && boxEl.value) props.state.scrollTop = boxEl.value.scrollTop
 }
 
-// ── Locating the result card's snippet inside the matched line ─────────────────
-// Compared on a folded stream: niqqud/teamim dropped, whitespace collapsed, "…" dropped
-// (the card's cut marks). Each folded char keeps its DOM text node + offset, so the
-// found span becomes a Range we can measure.
-
-const isFoldedOut = (c: number) => (c >= 0x0591 && c <= 0x05c7 && c !== 0x05be) || c === 0x2026
-
-function foldText(text: string): string {
-  let out = ''
-  for (const ch of text) {
-    const c = ch.charCodeAt(0)
-    if (isFoldedOut(c)) continue
-    if (/\s/.test(ch)) { if (out && !out.endsWith(' ')) out += ' '; continue }
-    out += ch
-  }
-  return out.trim()
-}
-
-/** The card snippet's [start, end) inside the matched line as a measurable Range, or null. */
-function snippetRange(matched: HTMLElement): Range | null {
-  const holder = document.createElement('div')
-  holder.innerHTML = props.snippetHtml
-  const words = foldText(holder.textContent ?? '').split(' ').filter(Boolean)
-  if (!words.length) return null
-
-  const chars: string[] = []
-  const at: Array<[Text, number]> = []
-  const walker = document.createTreeWalker(matched, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    const t = node.data
-    for (let i = 0; i < t.length; i++) {
-      const c = t.charCodeAt(i)
-      if (isFoldedOut(c)) continue
-      if (/\s/.test(t[i]!)) {
-        if (chars.length && chars[chars.length - 1] !== ' ') { chars.push(' '); at.push([node, i]) }
-        continue
-      }
-      chars.push(t[i]!); at.push([node, i])
-    }
-  }
-  const line = chars.join('')
-
-  // The card may add a few context words from neighbouring lines, so try the full
-  // snippet first, then shave words off its ends until both ends are found in order.
-  for (let cut = 0; cut < Math.min(words.length, 8); cut++) {
-    for (let lead = 0; lead <= cut; lead++) {
-      const core = words.slice(lead, words.length - (cut - lead))
-      if (!core.length) continue
-      const head = core.slice(0, 3).join(' ')
-      const tail = core.slice(-3).join(' ')
-      const start = line.indexOf(head)
-      if (start < 0) continue
-      const tailAt = line.indexOf(tail, start)
-      if (tailAt < 0) continue
-      const end = tailAt + tail.length - 1
-      const range = document.createRange()
-      range.setStart(at[start]![0], at[start]![1])
-      range.setEnd(at[end]![0], at[end]![1] + 1)
-      return range
-    }
-  }
-  return null
-}
-
-/** Scroll target for the hit: the card snippet's text centred in the box (a long line
- *  would otherwise park its opening, far from the hit, at the top). A snippet taller than
- *  the box keeps its start in view. Falls back to the highlighted words, then to the
- *  line start. */
+/** Scroll target for the hit: the spot the search located (its raw offset, placed as an empty
+ *  landing element by the preview's line builder), centred in the box. Falls back to the
+ *  line's first highlighted word, then to the line start. */
 function hitTop(box: HTMLElement, matched: HTMLElement): number {
-  let rect: { top: number; bottom: number } | null = snippetRange(matched)?.getBoundingClientRect() ?? null
-  if (!rect || (!rect.top && !rect.bottom)) {
-    const marks = matched.querySelectorAll<HTMLElement>('mark')
-    if (!marks.length) return Math.max(0, matched.offsetTop - 2)
-    const first = marks[0]!.getBoundingClientRect()
-    const last = marks[marks.length - 1]!.getBoundingClientRect()
-    rect = { top: Math.min(first.top, last.top), bottom: Math.max(first.bottom, last.bottom) }
-  }
-  const base = box.getBoundingClientRect().top - box.scrollTop
-  const top = rect.top - base
-  const bottom = rect.bottom - base
-  if (bottom - top > box.clientHeight) return Math.max(0, top - 2)
-  return Math.max(0, (top + bottom) / 2 - box.clientHeight / 2)
+  const spot = matched.querySelector<HTMLElement>(`.${SEARCH_LANDING_CLASS}`) ?? matched.querySelector<HTMLElement>('mark')
+  if (!spot) return Math.max(0, matched.offsetTop - 2)
+  const rect = spot.getBoundingClientRect()
+  const boxRect = box.getBoundingClientRect()
+  // Screen pixels to layout pixels (a zoomed page measures one and scrolls in the other).
+  const scale = box.offsetHeight ? boxRect.height / box.offsetHeight : 1
+  const mid = ((rect.top + rect.bottom) / 2 - boxRect.top) / scale + box.scrollTop
+  return Math.max(0, mid - box.clientHeight / 2)
 }
 
 /** Scroll the hit back to the middle of the window (header recenter button).
@@ -243,7 +213,7 @@ const {
 </script>
 
 <template>
-  <div dir="rtl" ref="boxEl" class="preview-box" @scroll.passive="onScroll">
+  <div dir="rtl" ref="boxEl" class="preview-box" @scroll.passive="onScroll" @wheel.passive="markUserMoved" @pointerdown="markUserMoved" @keydown="markUserMoved">
     <WordLinkTooltip
       v-if="wordLinkTooltip"
       :key="wordLinkTooltip.id"
@@ -268,17 +238,32 @@ const {
       :data="abbrevTooltip"
     />
     <div v-if="state.loading && !state.lines.length" class="preview-empty ui-chrome">{{ $t('fullTextSearch.loading') }}</div>
-    <!-- eslint-disable-next-line vue/no-v-html -->
-    <div
-      v-for="line in state.lines"
-      :key="line.id"
-      class="preview-line"
-      :data-line-id="line.id"
-      :class="{ matched: line.lineIndex === state.lineIndex }"
-      :data-matched="line.lineIndex === state.lineIndex ? '' : undefined"
-      :style="teamimFontStyle(line.html)"
-      v-html="renderHtml(line.html)"
-    />
+    <!-- eslint-disable vue/no-v-html -->
+    <template v-for="group in groups" :key="group.key">
+      <div
+        v-if="group.kind === 'block'"
+        class="preview-line"
+        :data-line-id="group.line.id"
+        :class="{ matched: group.line.lineIndex === state.lineIndex }"
+        :data-matched="group.line.lineIndex === state.lineIndex ? '' : undefined"
+        :style="teamimFontStyle(group.line.html)"
+        v-html="renderHtml(group.line.html)"
+      />
+      <div v-else class="preview-paragraph">
+        <!-- The space after each span is the word gap between one line's text and the next. -->
+        <template v-for="line in group.lines" :key="line.id">
+          <span
+            class="preview-line preview-line-inline"
+            :data-line-id="line.id"
+            :class="{ matched: line.lineIndex === state.lineIndex }"
+            :data-matched="line.lineIndex === state.lineIndex ? '' : undefined"
+            :style="teamimFontStyle(line.html)"
+            v-html="renderHtml(line.html)"
+          />{{ ' ' }}
+        </template>
+      </div>
+    </template>
+    <!-- eslint-enable vue/no-v-html -->
   </div>
 </template>
 
@@ -306,7 +291,7 @@ const {
 }
 .preview-box {
   position: relative; /* line offsetTop must be box-relative for the seed scroll */
-  height: calc(var(--line-height, 1.5) * 4.5em);
+  height: calc(var(--line-height, 1.5) * var(--preview-lines, 4.5) * 1em);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
@@ -315,7 +300,7 @@ const {
   direction: rtl;
   padding: 2px 0;
   font-family: var(--text-font);
-  font-size: 1em;
+  font-size: 0.88em; /* same as the clamped snippet it replaces (FullTextSearchSnippet) */
   line-height: var(--line-height, 1.5);
   color: var(--text-secondary);
   text-align: justify;
@@ -327,6 +312,13 @@ const {
   color: var(--text-primary);
   border-inline-start: 3px solid var(--accent-color);
   padding-inline-start: 6px;
+}
+/* A running line has no row edge for the accent bar: it reads like its neighbours. The hit is
+   found by the scroll position alone (hitTop centres the snippet's text). */
+.preview-line-inline.matched {
+  border-inline-start: none;
+  padding-inline-start: 0;
+  color: inherit;
 }
 .preview-line :deep(mark) {
   background: transparent;

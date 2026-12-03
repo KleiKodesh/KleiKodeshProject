@@ -16,8 +16,9 @@ import { getLineContents, getLinePosition, getLineNotesForLines, getLinesPaged, 
 import { appendUnmarkedNotesMarker } from '@/features/book-view/lines/lineNotes'
 import type { LineNote } from '@/webview-host/queries.types'
 import type { WordLinkAnchor } from '@/webview-host/queries.types'
-import { highlightFromSnippet } from '@/features/book-view/lines/useBookViewLineRenderer'
+import { highlightFromSnippet, withSearchLandingPoint } from '@/features/book-view/lines/useBookViewLineRenderer'
 import { applyWordLinkAnchors } from '@/features/book-view/lines/wordLinkAnchors'
+import { standsAsBlock } from '@/features/book-view/lines/lineStandsAsBlock'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 import { decodeNoteLine, isNoteId, sourceBookOf, sourceLineOf } from './noteIds'
 import { snippetHtmlOf } from './fullTextSearchSnippets'
@@ -28,6 +29,8 @@ export interface PreviewLine {
   html: string
   /** Inline notes (line_note) of the line - previewed by hovering their markers. */
   notes: LineNote[]
+  /** Stands as a block of its own in paragraph mode (decided once, when the line is built). */
+  block: boolean
 }
 
 export interface PreviewState {
@@ -79,14 +82,14 @@ export function useFullTextSearchPreview() {
     const snippet = snippetHtmlOf(result) ?? ''
     return rows.map((row) => {
       const notes = notesByLine.get(row.id) ?? []
-      const html = highlightFromSnippet(spliceAnchors(row.content ?? '', anchorsByLine.get(row.id)), snippet)
+      const html = highlightFromSnippet(spliceAnchors(landingPointed(row.content ?? '', row.id, result), anchorsByLine.get(row.id)), snippet)
       // The end-of-line marker of notes without one goes on last: it holds no text.
       let lineHtml = appendUnmarkedNotesMarker(html, notes)
       if (hitNote && row.id === hitNote.sourceLineId) {
         const body = notes.find((note) => note.noteIndex === hitNote.noteIndex)?.body
         if (body != null) lineHtml += `<div class="preview-note">${highlightFromSnippet(body, snippet)}</div>`
       }
-      return { id: row.id, lineIndex: row.lineIndex, html: lineHtml, notes }
+      return { id: row.id, lineIndex: row.lineIndex, html: lineHtml, notes, block: standsAsBlock(lineHtml) }
     })
   }
 
@@ -115,6 +118,14 @@ export function useFullTextSearchPreview() {
       }
     } catch { /* best-effort */ }
     return byLine
+  }
+
+  /** The matched line with the search's own spot (the first highlighted word's raw offset) marked by an
+   *  empty element, before any other rewrite - the book view's order. A note hit has no offset in its line. */
+  function landingPointed(raw: string, lineId: number, result: FullTextSearchResult): string {
+    if (lineId !== result.lineId || isNoteId(result.lineId)) return raw
+    const offset = result.snippetMarks?.[0]
+    return offset == null ? raw : withSearchLandingPoint(raw, offset)
   }
 
   function spliceAnchors(content: string, anchors: WordLinkAnchor[] | undefined): string {
@@ -166,9 +177,10 @@ export function useFullTextSearchPreview() {
           id: result.lineId,
           lineIndex: st.lineIndex,
           html: content != null
-            ? highlightFromSnippet(spliceAnchors(content, anchorsByLine.get(result.lineId)), snippetHtmlOf(result) ?? '')
+            ? highlightFromSnippet(spliceAnchors(landingPointed(content, result.lineId, result), anchorsByLine.get(result.lineId)), snippetHtmlOf(result) ?? '')
             : snippetHtmlOf(result) ?? '',
           notes: [],
+          block: true,
         }]
         st.atStart = true
         st.atEnd = true

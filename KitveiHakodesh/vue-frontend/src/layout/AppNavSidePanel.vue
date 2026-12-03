@@ -155,6 +155,8 @@ function onSashDoubleClick() {
   --page-gutter: 6px;
   /* Search result snippets: 3 lines instead of 4 (FullTextSearchSnippet). */
   --snippet-lines: 3;
+  /* The "show more" preview box (FullTextSearchResultPreview): shorter than the default 4.5 lines. */
+  --preview-lines: 3;
   /* Level with the rail's first button beside it (32px, 2px from the top, AppNavSidebar):
      the 28px search pill sits centred on it. */
   --page-bar-padding: 4px 6px 6px;
