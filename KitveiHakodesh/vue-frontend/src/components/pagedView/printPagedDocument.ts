@@ -6,11 +6,13 @@ import { logged } from '@/utils/errorLog'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import type { PagedLayoutStore } from './PagedViewHost.vue'
 
-/** The width every printed page is drawn at (CSS px, A4 at 96 dpi); the sheet's height follows the page's aspect. */
-const PRINT_PAGE_WIDTH = 794
+/** The width a printed page is drawn at when the caller gives none (CSS px, A4 at 96 dpi); the sheet's height follows the page's aspect. */
+const DEFAULT_PRINT_PAGE_WIDTH = 794
 /** The off-screen host's size: only the paginator's measuring needs it (nothing here is ever seen). */
 const MEASURE_HOST_WIDTH = 1200
 const MEASURE_HOST_HEIGHT = 900
+
+export type PrintProgress = { phase: 'layout' | 'drawing'; percent: number } | { phase: 'dialog' }
 
 export interface PrintPagedDocumentOptions {
   /** The window the print dialog belongs to (the one the reader is in). */
@@ -21,9 +23,15 @@ export interface PrintPagedDocumentOptions {
   layoutStore?: PagedLayoutStore
   /** Attributes the document's stylesheet is scoped by (on the host and on the print container). */
   scopeAttributes?: Record<string, string>
-  /** 0-100 while the pages are laid out, null once done. */
-  onProgress?: (percent: number | null) => void
+  /** The paper's width (CSS px); the sheet's height follows the paginator's page aspect. */
+  pageWidthPx?: number
+  /** Cancels the run: nothing is printed, everything is removed. */
+  signal?: AbortSignal
+  /** Where the run is: laying the pages out (0-100, NaN = unknown), drawing them for the sheet, or the print dialog is up. */
+  onProgress?: (progress: PrintProgress) => void
 }
+
+export class PrintCancelled extends Error { constructor() { super('print cancelled') } }
 
 const LAYOUT_KEY = `v${PAGED_LAYOUT_VERSION}`
 
@@ -35,44 +43,52 @@ async function loadSavedLayout(store: PagedLayoutStore | undefined): Promise<Pag
 
 export async function printPagedDocument(options: PrintPagedDocumentOptions): Promise<void> {
   const win = options.hostWindow
+  const PRINT_PAGE_WIDTH = options.pageWidthPx ?? DEFAULT_PRINT_PAGE_WIDTH
+  const throwIfCancelled = () => { if (options.signal?.aborted) throw new PrintCancelled() }
   const doc = win.document
-  console.info('[print] opening source')
   const [source, saved] = await Promise.all([options.openSource(), loadSavedLayout(options.layoutStore)])
-  console.info('[print] source open; saved index:', saved ? 'yes' : 'no')
 
   const measureHost = doc.createElement('div')
   measureHost.setAttribute('aria-hidden', 'true')
   measureHost.style.cssText = `position:fixed;left:-100000px;top:0;width:${MEASURE_HOST_WIDTH}px;height:${MEASURE_HOST_HEIGHT}px;overflow:auto;visibility:hidden;pointer-events:none;--paged-page-background:#fff;--paged-page-color:#000;color-scheme:light`
   const root = doc.createElement('div')
-  root.className = 'kh-print-root'
   for (const [name, value] of Object.entries(options.scopeAttributes ?? {})) {
     measureHost.setAttribute(name, value)
     root.setAttribute(name, value)
   }
-  root.style.cssText = '--paged-page-background:#fff;--paged-page-color:#000;color-scheme:light'
+  // after the scope's attributes: they carry their own class and style, which would replace these
+  root.classList.add('kh-print-root')
+  root.style.cssText += ';--paged-page-background:#fff;--paged-page-color:#000;color-scheme:light'
   doc.body.appendChild(measureHost)
 
   let style: HTMLStyleElement | null = null
   let resolveFinished: () => void = () => {}
   let rejectFinished: (reason: Error) => void = () => {}
   const finished = new Promise<void>((resolve, reject) => { resolveFinished = resolve; rejectFinished = reject })
-  const view = new PagedView(measureHost, source, {
-    zoom: 1, decorate: options.decorate, levelColumnEnds: options.levelColumnEnds,
-    fit: null, scrollMode: 'vertical', spread: 'none',
-    snapshot: saved,
-    layoutWholeDocument: true,
-    onLayoutProgress: percent => {
-      options.onProgress?.(percent)
-      console.info('[print] layout progress', percent)
-      if (percent === null) resolveFinished()
-    },
-  })
+  if (options.signal?.aborted) { measureHost.remove(); throw new PrintCancelled() }
+  let view: PagedView
+  try {
+    view = new PagedView(measureHost, source, {
+      zoom: 1, decorate: options.decorate, levelColumnEnds: options.levelColumnEnds,
+      fit: null, scrollMode: 'vertical', spread: 'none',
+      snapshot: saved,
+      layoutWholeDocument: true,
+      onLayoutProgress: percent => {
+        if (percent !== null) options.onProgress?.({ phase: 'layout', percent })
+        if (percent === null) resolveFinished()
+      },
+    })
+  } catch (caught) {
+    measureHost.remove()
+    throw caught
+  }
+  const onAbort = () => rejectFinished(new PrintCancelled())
+  options.signal?.addEventListener('abort', onAbort, { once: true })
+  if (options.signal?.aborted) onAbort()
   try {
     await view.ready
     // a saved complete index may never report progress: wait only while the page count is still an estimate
-    console.info('[print] view ready; exact =', view.pageInfo().isExact, 'pages =', view.pageInfo().total)
     if (!view.pageInfo().isExact) {
-      // diagnostic: says whether the layout still advances while print waits for it
       // a layout that stops advancing for a minute is a failure, not a wait: print then reports it instead of hanging
       let lastCount = -1
       let lastAdvance = performance.now()
@@ -80,11 +96,9 @@ export async function printPagedDocument(options: PrintPagedDocumentOptions): Pr
         const count = view.laidOutPageCount()
         if (count !== lastCount) { lastCount = count; lastAdvance = performance.now() }
         else if (performance.now() - lastAdvance > 60000) rejectFinished(new Error(`print: page layout stalled at ${count} pages`))
-        console.info('[print] waiting; laid out pages =', count, 'exact =', view.pageInfo().isExact)
       }, 1000)
       try { await finished } finally { clearInterval(watch) }
     }
-    console.info('[print] layout complete; pages =', view.pageInfo().total)
 
     const total = view.pageInfo().total
     const height = Math.round(PRINT_PAGE_WIDTH / view.pageAspect(1))
@@ -94,23 +108,26 @@ export async function printPagedDocument(options: PrintPagedDocumentOptions): Pr
   @page{size:${PRINT_PAGE_WIDTH}px ${height}px;margin:0}
   body>*:not(.kh-print-root){display:none !important}
   .kh-print-root{display:block}
+  html,body{height:auto !important;min-height:0 !important;overflow:visible !important;background:#fff !important;margin:0 !important;padding:0 !important}
+  .kh-print-root{position:static !important;transform:none !important;overflow:visible !important}
+  .kh-print-page{position:relative}
   .kh-print-root,.kh-print-root *{color:#000 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .kh-print-root .paged-page{background:#fff !important;box-shadow:none !important}
   .kh-print-page{width:${PRINT_PAGE_WIDTH}px;height:${height}px;overflow:hidden;break-after:page}
 }`
     doc.body.append(style, root)
+    throwIfCancelled()
     for (let page = 1; page <= total; page++) {
+      throwIfCancelled()
+      options.onProgress?.({ phase: 'drawing', percent: Math.floor((page - 1) / total * 100) })
       const sheet = doc.createElement('div')
       sheet.className = 'kh-print-page'
       root.appendChild(sheet)
       await view.drawThumbnail(page, sheet, PRINT_PAGE_WIDTH)
     }
     const sheets = [...root.children] as HTMLElement[]
-    console.info('[print] all pages drawn:', sheets.length, '- text length of first 3 sheets:', sheets.slice(0, 3).map(s => (s.textContent ?? '').length), '- calling print()')
-    const firstText = sheets[0]?.querySelector<HTMLElement>('.line, .paged-block, .paged-page-body') ?? sheets[0]
-    const rect = sheets[0]?.getBoundingClientRect()
-    console.info('[print] first sheet: size', rect?.width, 'x', rect?.height, '- text colour', firstText ? win.getComputedStyle(firstText).color : null, '- visibility', firstText ? win.getComputedStyle(firstText).visibility : null)
-    options.onProgress?.(null)
+    throwIfCancelled()
+    options.onProgress?.({ phase: 'dialog' })
     // print() returns at once while the preview is still up: the pages (and the paginator that drew them) stay until it closes.
     // The desktop host says when the preview closed (PrintPreviewWatch.cs); a print() that blocked was already closed.
     // The returned promise resolves once everything is removed, so the caller cannot start a second print meanwhile.
@@ -133,11 +150,11 @@ export async function printPagedDocument(options: PrintPagedDocumentOptions): Pr
       })
     })
   } catch (caught) {
+    options.signal?.removeEventListener('abort', onAbort)
     view.dispose()
     root.remove()
     style?.remove()
     measureHost.remove()
-    options.onProgress?.(null)
     throw caught
   }
 }

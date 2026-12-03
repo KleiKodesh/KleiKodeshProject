@@ -14,6 +14,7 @@ import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
 import { usePrintBook } from './pages/usePrintBook'
+import BookViewPrintDialog from './pages/BookViewPrintDialog.vue'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import { useTabStore } from '@/stores/tabStore'
@@ -415,7 +416,7 @@ async function togglePagesView() {
 }
 
 /** Print: a dedicated paginator prepares every page from either view; the reader's view is never switched. */
-const { printBook: onPrintPages } = usePrintBook({
+const print = usePrintBook({
   tabId,
   bookId: bookId!,
   lines: () => lines.value,
@@ -850,6 +851,15 @@ function getSideEditionOutlineTarget(): string | undefined {
       @confirm="saveFailedExportAsHtml"
       @cancel="exportFailedHtml = null"
     />
+    <!-- Print: the options, then the progress until the browser's print dialog opens. -->
+    <BookViewPrintDialog
+      v-if="print.stage.value !== 'closed'"
+      v-model:options="print.options.value"
+      :stage="print.stage.value"
+      :progress="print.progress.value"
+      @start="print.start"
+      @cancel="print.cancel"
+    />
     <!-- The toolbar docks to the edge the reader dragged it to (reading-frame, readingToolbar.css). -->
     <div class="reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <BookViewToolbar
@@ -862,7 +872,7 @@ function getSideEditionOutlineTarget(): string | undefined {
       @toggle-search="toggleSearch"
       @toggle-toc="toggleTocPanel"
       @export-to-word="onExportToWord"
-      @print-pages="onPrintPages"
+      @print-pages="print.openDialog()"
       @cancel-export-to-word="onCancelExportToWord"
       @go-to-next-line="stepLine(1)"
       @add-bookmark="createBookmark"

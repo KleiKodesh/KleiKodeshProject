@@ -313,5 +313,25 @@
   "exportFailed": "הייצוא ל-Word נכשל",
   "exportFailedTitle": "הייצוא ל-Word נכשל",
   "exportFailedDesc": "Word לא קיבל את הספר. לשמור אותו במקום זה כקובץ HTML? אפשר לפתוח את הקובץ ב-Word.",
-  "exportSaveAsHtml": "שמירה כקובץ HTML"
+  "exportSaveAsHtml": "שמירה כקובץ HTML",
+  "print": {
+    "title": "הדפסת הספר",
+    "paper": "נייר",
+    "margins": "שוליים",
+    "textSize": "גודל הטקסט",
+    "margin": {
+      "narrow": "צרים",
+      "normal": "רגילים",
+      "wide": "רחבים"
+    },
+    "twoColumns": "שני טורים",
+    "headingsSpan": "כותרות על פני שני הטורים",
+    "centerLastLine": "מרכוז השורה האחרונה בפסקה",
+    "openingWord": "תיבת פתיחה בפסקה",
+    "start": "הדפס",
+    "cancel": "ביטול",
+    "layout": "מסדר את העמודים",
+    "drawing": "מכין את הדפים",
+    "hint": "חלון ההדפסה ייפתח כשהעמודים יהיו מוכנים."
+  }
 }

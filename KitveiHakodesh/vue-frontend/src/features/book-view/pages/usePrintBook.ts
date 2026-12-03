@@ -1,15 +1,17 @@
 // Prints a book as pages from any view (lines or pages): the shared page source (useBookPagesSource) feeds a dedicated,
-// bare paginator (printPagedDocument). The reader's view is never switched. Print pages carry the text only - no
-// word-link markers, notes or the reader's highlights.
+// bare paginator (printPagedDocument). The reader's view is never switched. The Print row opens the print dialog
+// (BookViewPrintDialog): the reader picks paper, margins, text size and layout, then sees the pages being prepared until the
+// browser's print dialog opens. Print pages carry the text only - no word-link markers, notes or the reader's highlights.
 import { computed, ref } from 'vue'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, type PagesTextLayout } from '@/stores/settingsStore'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { printPagedDocument } from '@/components/pagedView/printPagedDocument'
+import { PrintCancelled, printPagedDocument, type PrintProgress } from '@/components/pagedView/printPagedDocument'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { logged } from '@/utils/errorLog'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import type { LinesTable } from '../lines/linesTable'
-import { useBookPagesSource } from './useBookPagesSource'
+import { useBookPagesSource, type BookPagesOverrides } from './useBookPagesSource'
 
 export interface PrintBookInput {
   tabId: string
@@ -22,19 +24,59 @@ export interface PrintBookInput {
   headingLines: () => readonly number[] | null
 }
 
+/** The papers a book can be printed on (twips; 1 in = 1440). */
+export const PRINT_PAPERS = {
+  a4: { widthTwips: 11906, heightTwips: 16838 },
+  letter: { widthTwips: 12240, heightTwips: 15840 },
+  a5: { widthTwips: 8392, heightTwips: 11906 },
+} as const
+export type PrintPaper = keyof typeof PRINT_PAPERS
+
+/** The margins on every side (twips). */
+export const PRINT_MARGINS = { narrow: 720, normal: 1440, wide: 1800 } as const
+export type PrintMargin = keyof typeof PRINT_MARGINS
+
+export interface PrintOptions {
+  paper: PrintPaper
+  margin: PrintMargin
+  /** The text's size against the reader's own (percent). */
+  textSizePercent: number
+  layout: PagesTextLayout
+}
+
+/** What the dialog shows: choosing, preparing (with progress), or nothing. */
+export type PrintStage = 'closed' | 'options' | 'preparing'
+
 /** Call in setup (the page source injects the word-link targets there). */
 export function usePrintBook(input: PrintBookInput) {
   const settingsStore = useSettingsStore()
   const bookViewStore = useBookViewStore()
   const hostWindow = useHostWindow()
-  /** 0-100 while the pages are laid out for printing, null when idle. */
-  const printPercent = ref<number | null>(null)
+
+  const stage = ref<PrintStage>('closed')
+  const progress = ref<PrintProgress | null>(null)
+  const options = ref<PrintOptions>({ paper: 'a4', margin: 'normal', textSizePercent: 100, layout: { ...settingsStore.pagesTextLayout } })
+  /** Set only while a print runs: the pages are laid out with these instead of the Pages view's own choices. */
+  const active = ref<PrintOptions | null>(null)
+  let abort: AbortController | null = null
+  /** True from the Start click until the preview has closed (the dialog is gone earlier): no second print meanwhile. */
   let running = false
 
   const cleanFlags = () => cleanTextFlagsFor(bookViewStore.getCleanOptions(input.tabId, input.bookId), input.bookIsCommentary())
   const { lineContent, forgetLines } = useBookViewLineRenderer(settingsStore, computed(cleanFlags), () => ({ activeVersionId: input.activeVersionId() }))
+  const overrides = (): BookPagesOverrides | null => {
+    const chosen = active.value
+    if (!chosen) return null
+    const paper = PRINT_PAPERS[chosen.paper]
+    return {
+      textLayout: chosen.layout,
+      fontPx: (settingsStore.fontSize / 100) * 15 * chosen.textSizePercent / 100,
+      page: { ...paper, marginTwips: PRINT_MARGINS[chosen.margin] },
+    }
+  }
   const pages = useBookPagesSource({
     bookId: input.bookId,
+    overrides,
     lines: input.lines,
     lineCharacterCounts: input.lineCharacterCounts,
     activeVersionId: input.activeVersionId,
@@ -47,10 +89,25 @@ export function usePrintBook(input: PrintBookInput) {
     forgetLines,
   })
 
-  async function printBook() {
-    console.info('[print] clicked; running =', running, 'headingLines =', input.headingLines() == null ? 'null (TOC not loaded)' : 'ready', 'lines =', input.lines().length)
-    if (running) return
+  /** The Print row: the dialog opens with the reader's own text layout as the starting point. */
+  function openDialog() {
+    if (running || stage.value === 'preparing') return
+    options.value = { ...options.value, layout: { ...settingsStore.pagesTextLayout } }
+    stage.value = 'options'
+  }
+
+  function cancel() {
+    if (stage.value === 'preparing') abort?.abort()
+    else stage.value = 'closed'
+  }
+
+  async function start() {
+    if (running || stage.value !== 'options') return
     running = true
+    stage.value = 'preparing'
+    progress.value = { phase: 'layout', percent: NaN }
+    abort = new AbortController()
+    active.value = { ...options.value, layout: { ...options.value.layout } }
     try {
       await printPagedDocument({
         hostWindow,
@@ -59,17 +116,24 @@ export function usePrintBook(input: PrintBookInput) {
         levelColumnEnds: pages.textLayout.value.twoColumns,
         layoutStore: pages.layoutStore.value,
         scopeAttributes: pages.pageScope.value,
-        onProgress: percent => { printPercent.value = percent },
+        pageWidthPx: PRINT_PAPERS[active.value.paper].widthTwips / 15,
+        signal: abort.signal,
+        onProgress: next => {
+          progress.value = next
+          // the browser's print dialog is up: this dialog has done its part
+          if (next.phase === 'dialog') stage.value = 'closed'
+        },
       })
-      console.info('[print] done')
     } catch (caught) {
-      console.error('[print] failed', caught)
-      throw caught
+      if (!(caught instanceof PrintCancelled)) logged('print book')(caught)
     } finally {
       running = false
-      printPercent.value = null
+      active.value = null
+      abort = null
+      progress.value = null
+      stage.value = 'closed'
     }
   }
 
-  return { printBook, printPercent }
+  return { stage, progress, options, openDialog, start, cancel }
 }

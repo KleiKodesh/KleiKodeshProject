@@ -3,9 +3,9 @@
 // and the stylesheet scope. The caller supplies what differs: how a line's content is drawn, and what to do with each
 // fetched window (the Pages view keeps its decorations for reading; printing keeps nothing).
 import { computed } from 'vue'
-import type { PagedDocumentSource } from '@fast-doc-view-paged'
+import type { PagedDocumentSource, PagedSection } from '@fast-doc-view-paged'
 import { getBookLineWindow } from '@/webview-host/seforimApi'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, type PagesTextLayout } from '@/stores/settingsStore'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
 import { injectBookWordLinkTargets } from '../lines/bookWordLinkTargets'
@@ -19,7 +19,16 @@ const MAX_PER_CALL = 2000
 
 export type BookLineWindow = Awaited<ReturnType<typeof getBookLineWindow>>
 
+/** What a print changes against the Pages view: the paper and margins, the text size and the text layout. */
+export interface BookPagesOverrides {
+  textLayout?: PagesTextLayout
+  fontPx?: number
+  page?: { widthTwips: number; heightTwips: number; marginTwips: number }
+}
+
 export interface BookPagesSourceInput {
+  /** Print only: set values replace the settings' (null = the Pages view's own). */
+  overrides?: () => BookPagesOverrides | null
   bookId: number
   lines: () => LinesTable
   lineCharacterCounts: () => Uint16Array | Int32Array | null
@@ -44,9 +53,9 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   const treatments = createWordLinkTreatments(injectBookWordLinkTargets())
   const isParagraphView = computed(() => settingsStore.linesLayout === 'flow')
   /** The text's size at 100 %: the lines view's font size; the zoom scales the pages, nothing is laid out again. */
-  const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
+  const fontPx = computed(() => input.overrides?.()?.fontPx ?? (settingsStore.fontSize / 100) * 15)
   /** How the pages set the text (the page layout dropdown). */
-  const textLayout = computed(() => settingsStore.pagesTextLayout)
+  const textLayout = computed(() => input.overrides?.()?.textLayout ?? settingsStore.pagesTextLayout)
   /** The headings: a page never ends with one - it moves to the next page with the text under it (the engine's keep-with-next). */
   const headingSet = computed(() => new Set(input.headingLines() ?? []))
 
@@ -67,8 +76,9 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
     const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
     return `${columns}${layout.openingWord ? 'w2' : ''}hmnos9${input.headingLines()?.length ?? 0}`
   })
+  const pageKey = () => { const page = input.overrides?.()?.page; return page ? `${page.widthTwips}x${page.heightTwips}m${page.marginTwips}` : '' }
   /** Anything that changes the text or where lines break lays the book out again (a new view). */
-  const layoutKey = computed(() => `${input.bookId}|${input.activeVersionId() ?? 0}|${input.cleanTextFlags()}|${settingsStore.censorCacheKey}|${fontPx.value}|${input.bookHasTeamim() ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
+  const layoutKey = computed(() => `${input.bookId}|${input.activeVersionId() ?? 0}|${input.cleanTextFlags()}|${settingsStore.censorCacheKey}|${fontPx.value}|${input.bookHasTeamim() ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}|${pageKey()}`)
   /** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
   const isReadyToLayOut = computed(() => input.headingLines() != null)
   /**
@@ -119,6 +129,18 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
     return blocks
   }
 
+  /** A print's paper and margins on every section (the Pages view keeps the engine's default page). */
+  function withPageSetup(sections: PagedSection[]): PagedSection[] {
+    const page = input.overrides?.()?.page
+    if (!page) return sections
+    return sections.map(section => ({
+      ...section,
+      pageWidthTwips: page.widthTwips, pageHeightTwips: page.heightTwips,
+      topMarginTwips: page.marginTwips, bottomMarginTwips: page.marginTwips,
+      columnLeftTwips: page.marginTwips, textWidthTwips: page.widthTwips - 2 * page.marginTwips,
+    }))
+  }
+
   async function openSource(): Promise<PagedDocumentSource> {
     const counts = input.lineCharacterCounts()
     const lines = input.lines()
@@ -128,7 +150,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
       scan: async () => lines.length,
       stylesheet: '',
       isRightToLeft: true,
-      sections: bookPageSections(textLayout.value, input.headingLines() ?? null),
+      sections: withPageSetup(bookPageSections(textLayout.value, input.headingLines() ?? null)),
       anchors: [],
       weights: counts ? Int32Array.from(counts) : new Int32Array(0),
       renderBlocks: renderLines,

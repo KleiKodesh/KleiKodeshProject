@@ -313,5 +313,25 @@
   "exportFailed": "Export to Word failed",
   "exportFailedTitle": "Export to Word failed",
   "exportFailedDesc": "Word could not receive the book. Save it as an HTML file instead? Word can open that file.",
-  "exportSaveAsHtml": "Save as HTML file"
+  "exportSaveAsHtml": "Save as HTML file",
+  "print": {
+    "title": "Print the book",
+    "paper": "Paper",
+    "margins": "Margins",
+    "textSize": "Text size",
+    "margin": {
+      "narrow": "Narrow",
+      "normal": "Normal",
+      "wide": "Wide"
+    },
+    "twoColumns": "Two columns",
+    "headingsSpan": "Headings across both columns",
+    "centerLastLine": "Center the last line of a paragraph",
+    "openingWord": "Opening word of a paragraph",
+    "start": "Print",
+    "cancel": "Cancel",
+    "layout": "Laying out the pages",
+    "drawing": "Preparing the sheets",
+    "hint": "The print dialog opens when the pages are ready."
+  }
 }
