@@ -744,7 +744,8 @@ namespace FtsLib.Index
         /// <summary>
         /// Builds (or resumes) the index under FtsLib's write lock, so IsBuildInProgress and
         /// concurrent builders behave as with FtsLib. <paramref name="onProgress"/> counts lines
-        /// of THIS session; <paramref name="onFlush"/> fires after every committed batch. The
+        /// of THIS session; <paramref name="onFlush"/> fires after every committed batch and every
+        /// refresh (new lines searchable, not yet durable). The
         /// final phase (merge into one segment, then the FM sidecar) reports through
         /// <paramref name="onMergeProgress"/> as (0, 2), (1, 2), (2, 2), at normal priority.
         /// <paramref name="resumeOffset"/> and <paramref name="forceMergeOnComplete"/> are accepted

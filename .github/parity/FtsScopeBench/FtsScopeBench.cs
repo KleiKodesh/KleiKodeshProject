@@ -19,14 +19,45 @@ static class FtsScopeBench
         using var engine = new SeforimDbFtsEngine(dir, db, SeforimDbFtsBookOrder.Catalog);
         var indexer = new SeforimDbFtsIndexer(dir, db, SeforimDbFtsBookOrder.Catalog);
         indexer.Prepare();
-        long last = 0;
+        long last = 0, linesDone = 0, firstHitAt = -1;
+        int midSearches = 0, midErrors = 0;
+        // Search while it builds (the engine's refresh): another thread searches over and over;
+        // lines must be searchable long before the first commit (1M lines).
+        using var stopMid = new CancellationTokenSource();
+        var mid = Task.Run(() =>
+        {
+            while (!stopMid.IsCancellationRequested)
+            {
+                long at = Interlocked.Read(ref linesDone);
+                try
+                {
+                    int hits = 0;
+                    foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, "אמר", 10, false, 5, new FtsTermTable()))
+                    { hits += batch.Hits.Count; if (hits >= 50) break; }
+                    midSearches++;
+                    if (hits > 0 && firstHitAt < 0)
+                    {
+                        firstHitAt = at;
+                        Console.WriteLine($"MIDBUILD {label} | first hits at {at:N0} lines, {sw.Elapsed.TotalSeconds:F0} s");
+                    }
+                }
+                catch (Exception e) { midErrors++; Console.WriteLine($"MIDBUILD {label} | search error at {at:N0} lines: {e.GetType().Name}: {e.Message}"); }
+                Thread.Sleep(500);
+            }
+        });
         if (!indexer.Build(engine, onProgress: (done, total) =>
             {
+                Interlocked.Exchange(ref linesDone, done);
                 if (done - last < 1_000_000) return;
                 last = done;
                 Console.WriteLine($"  {label}: {done:N0} / {total:N0} lines, {sw.Elapsed.TotalMinutes:F1} min");
             }))
         { Console.WriteLine("BUILD FAILED"); return 1; }
+        stopMid.Cancel();
+        mid.Wait();
+        Console.WriteLine($"MIDBUILD {label} | searches {midSearches}, errors {midErrors}, first hits at {(firstHitAt < 0 ? "never" : firstHitAt.ToString("N0"))} lines");
+        bool midOk = midErrors == 0 && firstHitAt >= 0 && firstHitAt < 1_000_000;
+        Console.WriteLine($"MIDBUILD {label} | {(midOk ? "PASS" : "FAIL")}");
         SqliteConnection.ClearAllPools();
         Console.WriteLine($"BUILD {label} | {sw.Elapsed.TotalMinutes:F1} min");
         long total = 0;
@@ -40,7 +71,7 @@ static class FtsScopeBench
         Bench(engine, db, label);
         Refine(engine, db, label);
 #endif
-        return 0;
+        return midOk || Environment.GetEnvironmentVariable("MIDBUILD_REQUIRED") != "1" ? 0 : 2;
     }
 
 #if SCOPED

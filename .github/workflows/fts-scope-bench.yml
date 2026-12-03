@@ -55,8 +55,9 @@ jobs:
           scoped=${{ matrix.side == 'compare' && 'true' || 'false' }}
           dotnet build -c Release .github/parity/FtsScopeBench -o rig -v q -p:Scoped=$scoped \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          export MIDBUILD_REQUIRED=${{ matrix.side == 'compare' && '1' || '0' }}
           rig/FtsScopeBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/index' '${{ matrix.side }}' | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH|REFINE)' bench.txt
+          echo; echo "RESULTS"; grep -E '^(BUILD|SIZE|BENCH|REFINE|MIDBUILD)' bench.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "fts-scope-bench-${{ matrix.side }}", path: bench.txt }
