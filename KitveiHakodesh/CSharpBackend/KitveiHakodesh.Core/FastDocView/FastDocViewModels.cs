@@ -351,6 +351,7 @@ public sealed class FastDocViewPagedLayoutResult
 }
 
 /// <summary>One side of a page border: line style (ST_Border), width in eighths of a point, colour (RRGGBB, null = auto), distance in points.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewPageBorderSide
 {
     public string Style { get; set; } = "single";
@@ -360,6 +361,7 @@ public sealed class FastDocViewPageBorderSide
 }
 
 /// <summary>A section's page border, from the page edge or the text, on all / the first / all but the first of its pages.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewPageBorders
 {
     public FastDocViewPageBorderSide? Top { get; set; }
