@@ -292,7 +292,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 4
+const PAGES_TEXT_RULES_VERSION = 5
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
@@ -446,10 +446,6 @@ defineExpose({
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
   line-height: 0;
 }
-/* the opening word takes the line's own height back: inheriting 0 from the <b> around it made its box (2lh) 0 tall (no notch under it, the word alone on its line) */
-:is([data-book-pages][data-two-columns='true'] .book-page-line .line) .book-opening-word {
-  line-height: var(--line-height, 1.7);
-}
 /* a heading inside the columns (one the TOC does not list) keeps the text's line pitch: its lines and gaps whole lines */
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :is(h1, h2, h3, h4, h5, h6) {
   line-height: inherit;
@@ -507,19 +503,26 @@ defineExpose({
 [data-book-pages][data-center-last='true'] .book-page-line {
   text-align-last: center;
 }
-/* the opening word: bold and larger, in a box two lines tall - the line under it starts after an empty notch as wide as the
-   word and the space after it (the space itself is dropped at the line start) */
-[data-book-pages][data-opening-word='true'] .book-opening-word {
-  float: inline-start;
-  height: 2lh;
-  margin-inline-end: 0.3em;
-}
-[data-book-pages][data-opening-word='true'] .book-opening-word.is-single-line {
-  height: auto;
-}
-[data-book-pages][data-opening-word='true'] .book-opening-word > span {
+/* the opening word: bold and larger, inline in the paragraph's first row (no box of its own, so it never leaves its row). It adds
+   no height to the row (line-height 0) and is lowered so the tops of its letters meet the row's, not their bottoms. The line
+   under it starts after the notch: an empty float two rows tall whose shape starts at the second row (shape-outside), as wide
+   as the word and the space after it (set by the page decorator) */
+[data-book-pages][data-opening-word='true'] .book-opening-word > span:not(.book-opening-notch) {
   font-weight: bold;
   font-size: 1.3em;
+  line-height: 0;
+  vertical-align: calc(-1cap * 0.2308);
+}
+[data-book-pages][data-opening-word='true'] .book-opening-notch {
+  float: inline-start;
+  width: 0;
+  height: 2lh;
+  shape-outside: inset(1lh 0 0 0);
+  user-select: none;
+  pointer-events: none;
+}
+[data-book-pages][data-opening-word='true'] .book-opening-word.is-single-line > .book-opening-notch {
+  display: none;
 }
 </style>
 

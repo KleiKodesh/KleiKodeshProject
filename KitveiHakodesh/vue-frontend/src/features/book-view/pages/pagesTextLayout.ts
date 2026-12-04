@@ -33,6 +33,7 @@ export function bookPageSections(layout: PagesTextLayout, headingLines: readonly
 
 /** The class of a paragraph's opening word (pages CSS: bold, larger, an empty notch under it). */
 export const OPENING_WORD_CLASS = 'book-opening-word'
+const NOTCH_CLASS = 'book-opening-notch'
 
 /**
  * `html` with its first word wrapped as the opening word (`<span class=book-opening-word><span>word</span></span>`), in the
@@ -50,8 +51,11 @@ export function wrapOpeningWord(html: string, document: Document): string {
     const box = document.createElement('span')
     box.className = OPENING_WORD_CLASS
     const inner = document.createElement('span')
+    // the notch under the word: an empty float (never a character), its width set by the decorator from the word's own width
+    const notch = document.createElement('span')
+    notch.className = NOTCH_CLASS
     word.replaceWith(box)
-    box.appendChild(inner)
+    box.append(notch, inner)
     inner.appendChild(word)
     return template.innerHTML
   }
@@ -150,9 +154,34 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
       if (index !== undefined && !tails[i]) decisions.set(index, results[i]!)
     })
   }
+  // one text row only: counted from the text's own boxes (the notch float is empty and holds the paragraph two rows tall)
   const isSingleLine = (word: HTMLElement) => {
     const paragraph = word.closest('.paged-paragraph') ?? word.closest('.book-page-line')
-    return paragraph != null && paragraph.getBoundingClientRect().height < word.getBoundingClientRect().height * 0.75
+    if (!paragraph) return false
+    // only the text after the word's box: the word (larger, lowered) and the notch float have tops of their own
+    const range = paragraph.ownerDocument.createRange()
+    range.setStartAfter(word)
+    range.setEnd(paragraph, paragraph.childNodes.length)
+    return new Set([...range.getClientRects()].filter(rect => rect.height > 2).map(rect => Math.round(rect.top))).size <= 1
+  }
+  /** Each notch as wide as its word and the space after it (the line under the word starts after it). */
+  const sizeNotches = (root: HTMLElement) => {
+    if (!root.isConnected) return
+    const rootScale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
+    const range = root.ownerDocument.createRange()
+    const sized = [...root.querySelectorAll<HTMLElement>(`.${OPENING_WORD_CLASS}`)].map(box => {
+      const word = box.lastElementChild as HTMLElement | null
+      const notch = box.querySelector<HTMLElement>(`:scope > .${NOTCH_CLASS}`)
+      if (!word || !notch) return null
+      range.setStartBefore(word)
+      // the space after the word may sit in the next text node or inside the element that follows
+      const walker = box.ownerDocument.createTreeWalker(box.parentElement ?? box, NodeFilter.SHOW_TEXT)
+      walker.currentNode = box
+      const after = walker.nextNode()
+      if (after instanceof Text && !box.contains(after) && /^\s/u.test(after.data)) range.setEnd(after, 1); else range.setEndAfter(word)
+      return { notch, width: range.getBoundingClientRect().width / rootScale }
+    })
+    for (const entry of sized) if (entry) entry.notch.style.width = `${entry.width.toFixed(2)}px`
   }
   let scale = 1
   const isShort = (paragraph: HTMLElement) => {
@@ -167,6 +196,11 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
+    // the measuring flow is in the document and laid out now; a drawn page is placed after it is decorated: sized on the next frame
+    if (openingWord) {
+      if (isMeasuring) sizeNotches(root)
+      else root.ownerDocument.defaultView?.requestAnimationFrame(() => sizeNotches(root))
+    }
     if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths)
     const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
