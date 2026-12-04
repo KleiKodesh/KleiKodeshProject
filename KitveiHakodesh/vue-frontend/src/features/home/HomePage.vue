@@ -53,14 +53,12 @@ const searchDropdownEl = computed(() => searchDropdownRef.value?.element ?? null
 const homeSearchQuery = ref('')
 
 const {
-  catalogResults,
-  catalogTocResults,
-  hebrewBooksResults,
-  fileResults,
-  sourcePriority,
-  isLoadingCatalogToc,
-  isLoadingHebrewBooks,
-  isLoadingFiles,
+  total: searchTotal,
+  listVersion,
+  rowAt,
+  ensureRows,
+  setSegmentMask,
+  isLoading,
   hasAnyResults,
   clearResults,
   pause: pauseSearch,
@@ -128,7 +126,7 @@ function onSearchInput() {
 
 const navigation = useHomeSearchNavigation(() => searchBar.reset())
 
-searchBar.openWhenAsyncResultsArrive([catalogTocResults, hebrewBooksResults, fileResults])
+searchBar.openWhenAsyncResultsArrive([searchTotal])
 
 useDropdownClose(searchBarRef, searchBar.close, { ignore: [searchDropdownEl], fitToViewport: false })
 
@@ -214,16 +212,13 @@ onMounted(focusSearchInput)
             v-if="searchBar.isDropdownOpen.value"
             ref="searchDropdownRef"
             merge-with-anchor
-            :catalog-results="catalogResults"
-            :catalog-toc-results="catalogTocResults"
-            :hebrew-books-results="hebrewBooksResults"
-            :file-results="fileResults"
+            :total="searchTotal"
+            :row-at="rowAt"
+            :ensure-rows="ensureRows"
+            :list-version="listVersion"
             :website-results="websiteMatches"
             :page-results="pageMatches"
-            :source-priority="sourcePriority"
-            :is-loading-catalog-toc="isLoadingCatalogToc"
-            :is-loading-hebrew-books="isLoadingHebrewBooks"
-            :is-loading-files="isLoadingFiles"
+            :is-loading="isLoading"
             :anchor-top="searchBar.anchorTop.value"
             :anchor-left="searchBar.anchorLeft.value"
             :anchor-right="searchBar.anchorRight.value"
@@ -234,6 +229,7 @@ onMounted(focusSearchInput)
             @select-file="navigation.onSelectFile"
             @select-website="onSelectWebsite"
             @select-page="onSelectPage"
+            @pick-segments="setSegmentMask"
           />
         </div>
       </div>

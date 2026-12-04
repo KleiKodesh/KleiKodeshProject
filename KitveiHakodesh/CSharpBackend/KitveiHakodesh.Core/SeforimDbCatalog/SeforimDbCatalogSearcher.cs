@@ -227,6 +227,15 @@ public sealed partial class SeforimDbCatalogIndex
         IndexSearcher searcher, VariantLookup variants,
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, Query? exclude, CancellationToken ct)
     {
+        var entries = RankOnSearcher(searcher, variants, tokens, query, scope, exclude, ct);
+        return MaterializeRange(searcher, entries, 0, Math.Min(MaterializeCap, entries.Count), scope is not null, ct);
+    }
+
+    /// <summary>The whole search up to the ordered thin list: both passes, every match, set rules and order applied, no stored field read. Nothing here is capped.</summary>
+    private List<RankedEntry> RankOnSearcher(
+        IndexSearcher searcher, VariantLookup variants,
+        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, Query? exclude, CancellationToken ct)
+    {
         // The query-side word sets every key is measured against, decided once per search.
         var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
         var queryCounts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
@@ -256,7 +265,7 @@ public sealed partial class SeforimDbCatalogIndex
         var pass = new PassInputs(tokens, variants, literalDocIds, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
 
         // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
-        var hits = RunPass(searcher, pass, fuzzy: false, ct);
+        var hits = RankPass(searcher, pass, fuzzy: false, ct);
 
         // SPARSE-FUZZY APPEND: when the normal result set is sparse (fewer than
         // SparseFuzzyThreshold hits — which subsumes the old "exact found nothing"
@@ -269,15 +278,71 @@ public sealed partial class SeforimDbCatalogIndex
         // confident results above it.
         if (hits.Count < SparseFuzzyThreshold && tokens.Any(HasFuzzyableWord))
         {
-            var fuzzyHits = RunPass(searcher, pass, fuzzy: true, ct);
-            var seen = new HashSet<(int, string)>(hits.Count);
-            foreach (var h in hits) seen.Add((h.BookId, h.FullTocPath));
+            var fuzzyHits = RankPass(searcher, pass, fuzzy: true, ct);
+            // A doc is one (book, TOC path): its id is the identity the append dedupes on.
+            var seen = new HashSet<int>(hits.Count);
+            foreach (var h in hits) seen.Add(h.DocId);
             foreach (var fh in fuzzyHits)
-                if (seen.Add((fh.BookId, fh.FullTocPath)))
+                if (seen.Add(fh.DocId))
                     hits.Add(fh);
-        }
+            }
 
         return hits;
+    }
+
+    /// <summary>
+    /// The search left OPEN: every match, ordered, as a thin list, with the reader held, so rows
+    /// can be read for a window [from, to) when the page asks and the rest never is. Dispose
+    /// releases the reader. Null when no index is open.
+    /// </summary>
+    public CatalogOrderedMatches? SearchOrdered(string query, IReadOnlyCollection<int>? categoryIds,
+        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
+    {
+        if (categoryIds is { Count: 0 }) return CatalogOrderedMatches.Empty(this);
+        var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+        if (tokens.Count == 0) return CatalogOrderedMatches.Empty(this);
+        if (!TryAcquireSearcher(out var searcher))
+        {
+            if (!TryOpenActive() || !TryAcquireSearcher(out searcher)) return null;
+        }
+        try
+        {
+            var scope = CategoryFilter(categoryIds);
+            var entries = RankOnSearcher(searcher, new VariantLookup(searcher.IndexReader), tokens, query, scope,
+                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct);
+            return new CatalogOrderedMatches(this, searcher, entries, scope is not null);
+        }
+        catch
+        {
+            searcher.IndexReader.DecRef();
+            throw;
+        }
+    }
+
+    /// <summary>One search's ordered matches (thin) with its reader held; read rows by range, dispose when the next search replaces it.</summary>
+    public sealed class CatalogOrderedMatches : IDisposable
+    {
+        private readonly SeforimDbCatalogIndex _index;
+        private readonly IndexSearcher? _searcher;
+        private readonly List<RankedEntry> _entries;
+        private readonly bool _scoped;
+        private int _disposed;
+
+        internal CatalogOrderedMatches(SeforimDbCatalogIndex index, IndexSearcher? searcher, List<RankedEntry> entries, bool scoped)
+        { _index = index; _searcher = searcher; _entries = entries; _scoped = scoped; }
+
+        internal static CatalogOrderedMatches Empty(SeforimDbCatalogIndex index) => new(index, null, [], false);
+
+        public int Count => _entries.Count;
+
+        /// <summary>The rows [from, to) in order, read from stored fields now.</summary>
+        public List<CatalogTocHit> Read(int from, int to, CancellationToken ct = default)
+            => _searcher is null ? [] : _index.MaterializeRange(_searcher, _entries, from, to, _scoped, ct);
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0) _searcher?.IndexReader.DecRef();
+        }
     }
 
     /// <summary>Fewer than this many normal hits triggers the sparse-fuzzy append (also
@@ -302,13 +367,14 @@ public sealed partial class SeforimDbCatalogIndex
     /// it only limits how many already-ordered documents are turned into full hit objects (no
     /// one scrolls past ~1000). Used for both the normal pass and the fuzzy append pass.
     /// </summary>
-    private List<CatalogTocHit> RunPass(IndexSearcher searcher, PassInputs pass, bool fuzzy, CancellationToken ct)
+    /// <summary>The thin, fully ordered match list of one pass (doc id, book, level, tree order, keys): matching, both per-book set rules and the ordering, all uncapped. No stored field is read.</summary>
+    private List<RankedEntry> RankPass(IndexSearcher searcher, PassInputs pass, bool fuzzy, CancellationToken ct)
     {
         var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralDocIds, pass.CoveredTitles,
             pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
         searcher.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector);
         var entries = collector.Entries;
-        if (entries.Count == 0) return [];
+        if (entries.Count == 0) return entries;
 
         // Query-token-order discard: within each (level, book) group that has at least one
         // in-order hit, drop the out-of-order ones. Groups with no in-order hit are kept
@@ -370,6 +436,7 @@ public sealed partial class SeforimDbCatalogIndex
         // the query's words sit together in the path, below the accuracy keys so a variant
         // match never overtakes a literal one however tightly its words cluster), then the
         // catalog's own order (Level, then TreeOrder) among hits that tie on every key.
+        FillTreeOrders(searcher, entries);
         bool proximity = pass.OrderWords.Count >= 2;
         entries.Sort((a, b) =>
         {
@@ -379,9 +446,34 @@ public sealed partial class SeforimDbCatalogIndex
             return c != 0 ? c : a.TreeOrder.CompareTo(b.TreeOrder);
         });
 
-        int take = Math.Min(MaterializeCap, entries.Count);
-        var hits = new List<CatalogTocHit>(take);
-        for (int i = 0; i < take; i++)
+        return entries;
+    }
+
+    /// <summary>The catalog tree order (the last sort tie-break) of the entries that survived the set rules, read in doc order from the column; the matches dropped before never pay for it.</summary>
+    private static void FillTreeOrders(IndexSearcher searcher, List<RankedEntry> entries)
+    {
+        var leaves = searcher.IndexReader.Leaves;
+        var sorted = new List<int>(entries.Count);
+        for (int i = 0; i < entries.Count; i++) sorted.Add(i);
+        sorted.Sort((x, y) => entries[x].DocId.CompareTo(entries[y].DocId));
+        int leaf = 0;
+        NumericDocValues? values = null;
+        foreach (int i in sorted)
+        {
+            var e = entries[i];
+            while (leaf + 1 < leaves.Count && e.DocId >= leaves[leaf + 1].DocBase) { leaf++; values = null; }
+            values ??= leaves[leaf].AtomicReader.GetNumericDocValues(FieldTreeOrderDv);
+            e.TreeOrder = values?.Get(e.DocId - leaves[leaf].DocBase) ?? long.MaxValue;
+            entries[i] = e;   // RankedEntry is a struct: write the copy back
+        }
+    }
+
+    /// <summary>Reads the stored fields of the ordered entries [from, to) into hits - the only expensive step, done for the rows asked for and nothing else.</summary>
+    internal List<CatalogTocHit> MaterializeRange(IndexSearcher searcher, List<RankedEntry> entries, int from, int to, bool scoped, CancellationToken ct)
+    {
+        to = Math.Min(to, entries.Count);
+        var hits = new List<CatalogTocHit>(Math.Max(0, to - from));
+        for (int i = Math.Max(0, from); i < to; i++)
         {
             ct.ThrowIfCancellationRequested();
             var e = entries[i];
@@ -398,7 +490,7 @@ public sealed partial class SeforimDbCatalogIndex
                 StructureId = e.StructureId,
                 Keys = e.Keys,
                 // Read only for a scoped search (UserSpace needs it to find the hit's root).
-                CategoryAncestors = pass.Scope is null ? [] : CategoryAncestorsOf(doc),
+                CategoryAncestors = scoped ? CategoryAncestorsOf(doc) : [],
             });
         }
         return hits;

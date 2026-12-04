@@ -1,12 +1,11 @@
 /**
  * Unified quick search across three sources, shared by the home page's hero
- * search bar and the title bar's AddressBar:
- *   1. Book catalog — the Lucene catalog TOC index, via `catalogTocSearch`.
- *      The SAME engine and the SAME single call the catalog page makes (see
- *      useBookCatalogSearch): book-title docs and full-TOC-path docs are
- *      searched together and come back ranked. Level-0 hits become the book
- *      results, level 1+ the TOC results shown below them.
- *      Debounced at CATALOG_DEBOUNCE_MS — shorter than the other two sources.
+ * search bar and the title bar's AddressBar. ONE service call (`globalSearch`,
+ * Core GlobalQuickSearch) answers all three, so the dropdown draws once per query:
+ *   1. Book catalog — the Lucene catalog TOC index, the SAME engine the catalog
+ *      page uses (see useBookCatalogSearch): book-title docs and full-TOC-path
+ *      docs are searched together and come back ranked. Level-0 hits become the
+ *      book results, level 1+ the TOC results shown below them.
  *
  *      This used to be an instant in-memory inverted-index match over titles,
  *      with a TOC-heuristics fallback. That index applied only a two-rule
@@ -16,13 +15,19 @@
  *      engine is what keeps them consistent; do not reintroduce a parallel
  *      frontend matcher. The old in-memory index is deleted; title-only
  *      lookups use the index's title search (book-catalog/bookTitleSearch.ts).
- *   2. Document Locator (file system) — async; hosted via C#, dev via the service
- *   3. HebrewBooks  — async; hosted via C#, dev via the service
+ *   2. Document Locator (file system)
+ *   3. HebrewBooks
  *
- * Each source resolves independently and writes to its own ref so the
- * dropdown can render partial results as they arrive.
+ * The three used to be separate calls on separate debounces, each writing its own
+ * list when it landed - one keystroke changed the dropdown up to three times, and
+ * it jittered. Now all four lists are written in one tick.
  *
- * Min query length: 2 chars. Debounce: 300ms for the async sources.
+ * A source that is not ready (an index still building) never holds the others
+ * back: the answer says so and the dropdown shows a placeholder pill for it
+ * (reported through composables/useSearchIndexStatus). When the file index
+ * finishes building, the query on screen is searched again.
+ *
+ * Min query length: 2 chars. ONE debounce (DEBOUNCE_MS) for the whole search.
  * Each source is capped at MAX_RESULTS_PER_SOURCE items in the dropdown.
  *
  * Source-priority prefixes (stripped before searching):
@@ -40,20 +45,26 @@
  * file-search page and this composable share.
  */
 
-import { ref, watch } from 'vue'
+import { ref, shallowReactive, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
-import { searchHbCatalog, type HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
+import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { normalizeAddinQuery, queryTargetsAddins } from '@/features/local-file-search/otzariaAddins'
-import { catalogTocSearch, fileSystemSearch } from '@/webview-host/bridge'
+import {
+  GLOBAL_SEARCH_SEGMENT,
+  globalSearch,
+  globalSearchRows,
+  type FileSystemSearchHit,
+  type GlobalSearchResponse,
+  type GlobalSearchRow,
+} from '@/webview-host/bridge'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
-import { parseBookAddress, type AddressBook } from '@/layout/addressBarPath'
+import { parseBookAddress } from '@/layout/addressBarPath'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import {
   reportCatalogTocSearchResponse,
   reportLocalFileSearchFailure,
   reportSearchIndexStatus,
-  useLocalFileIndexBuildPolling,
   useSearchIndexStatus,
 } from '@/composables/useSearchIndexStatus'
 
@@ -86,27 +97,12 @@ export type GlobalSearchResult = CatalogSearchResult | HebrewBooksSearchResult |
 
 export type SearchSourcePriority = 'catalog' | 'hebrewbooks' | 'files'
 
-/** One `catalogTocSearch` hit on the wire (serviceClient camelCases the msgpack keys).
- *  Mirrors the shape in useBookCatalogSearch — both read the same index. */
-interface CatalogTocServiceHit {
-  bookId: number
-  /** -1 = no resolved line. */
-  lineIndex: number
-  /** " / "-joined TOC segments WITHOUT the book title (prefixed client-side); "" for a title hit. */
-  tocPath: string
-  /** 0 = book-title hit, 1+ = TOC depth. */
-  level: number
-  treeOrder: number
-}
-
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const MIN_QUERY_LENGTH = 2
-const DEBOUNCE_MS = 300
-/** Catalog search debounce. Shorter than DEBOUNCE_MS: the catalog index is local
- *  and fast, so it can keep up far closer to the typing rate than HB/file search. */
-const CATALOG_DEBOUNCE_MS = 105
-const MAX_RESULTS_PER_SOURCE = 50
+/** The one debounce of the whole search. Every source is local (the catalog and file
+ *  indexes, the HebrewBooks catalog DB), so it can keep close to the typing rate. */
+const DEBOUNCE_MS = 150
 
 /** Poll interval while the service is still building the catalog TOC index
  *  (first start after a seforim-DB change) — search stays in its loading state. */
@@ -189,27 +185,95 @@ export function parseQueryPrefix(rawQuery: string): ParsedQuery {
 
 // ─── Composable ───────────────────────────────────────────────────────────────
 
+/** One row of the dropdown's search list, as the page keeps it (bare data; shown, then dropped). */
+export type SearchRow =
+  | { kind: 'book'; bookId: number }
+  | { kind: 'toc'; item: TocFsItem }
+  | { kind: 'hebrewbooks'; book: HebrewBook }
+  | { kind: 'file'; file: FileSearchResult }
+
+/** The segments in display order, per source priority (0 catalog, 1 HebrewBooks, 2 files, 3 add-ins). */
+const SEGMENT_ORDER: Record<SearchSourcePriority, number[]> = {
+  catalog: [0, 2, 3, 1],
+  hebrewbooks: [1, 0, 2, 3],
+  files: [2, 3, 0, 1],
+}
+const ALL_SEGMENTS_MASK = 15
+/** Rows asked for per fetch, at least; and how far around the viewport rows are kept before being dropped. */
+const FETCH_CHUNK = 60
+const KEEP_AROUND = 240
+
+interface SearchState {
+  searchId: string
+  counts: number[]
+  /** The rows of the service's list from 0, read with `firstRowsMask`. */
+  firstRows: GlobalSearchRow[]
+  firstRowsMask: number
+  /** Rows the page puts before the service's list (a pasted address's book). */
+  leadRows: SearchRow[]
+}
+
+const EMPTY_STATE: SearchState = { searchId: '', counts: [0, 0, 0, 0], firstRows: [], firstRowsMask: ALL_SEGMENTS_MASK, leadRows: [] }
+
+function toFileResult(item: FileSystemSearchHit): FileSearchResult {
+  return {
+    source: 'files',
+    fileName: item.fileName,
+    fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
+    addinName: item.addinName ?? '',
+    displayName: item.displayName ?? '',
+    displayPath: item.displayFolder ? `${item.displayFolder}\\${item.fileName}` : '',
+  }
+}
+
+/** A wire row as the page's row. Its book's details load when the row renders (stores/bookSummaries). */
+function toSearchRow(row: GlobalSearchRow): SearchRow | null {
+  if (row.kind === GLOBAL_SEARCH_SEGMENT.catalog) {
+    if (row.level === 0) return { kind: 'book', bookId: row.bookId }
+    const tocPath = row.tocPath
+    return {
+      kind: 'toc',
+      item: {
+        uid: `toc-${row.bookId}-${row.treeOrder}`,
+        kind: 'toc',
+        book: summaryBook(row.bookId),
+        tocEntryId: 0,
+        // Navigation is line-based.
+        tocLineIndex: row.lineIndex >= 0 ? row.lineIndex : null,
+        tocTitle: tocPath.split(' / ').pop() ?? tocPath,
+        tocPath,
+      },
+    }
+  }
+  if (row.kind === GLOBAL_SEARCH_SEGMENT.hebrewBooks) return row.hebrewBook ? { kind: 'hebrewbooks', book: row.hebrewBook } : null
+  return row.file ? { kind: 'file', file: toFileResult(row.file) } : null
+}
+
 export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
   const settingsStore = useSettingsStore()
 
-  const catalogResults = ref<CatalogSearchResult[]>([])
-  const catalogTocResults = ref<TocFsItem[]>([])
-  const hebrewBooksResults = ref<HebrewBooksSearchResult[]>([])
-  const fileResults = ref<FileSearchResult[]>([])
   const sourcePriority = ref<SearchSourcePriority>('catalog')
+  /** A search is in flight (one call answers every source, so there is one flag). */
+  const isLoading = ref(false)
+  /** How many rows the list has: the page's lead rows plus the service's, over the shown segments. */
+  const total = ref(0)
+  /** Changes when a different list replaces the shown one (a new search, another segment pick): the scroller's key. */
+  const listVersion = ref(0)
+  /** Bit n = segment n shown; 0 = all. Set from the dropdown's pills. */
+  const segmentMask = ref(0)
+  const effectiveMask = () => (segmentMask.value === 0 ? ALL_SEGMENTS_MASK : segmentMask.value)
 
-  const isLoadingCatalogToc = ref(false)
-  const isLoadingHebrewBooks = ref(false)
-  const isLoadingFiles = ref(false)
+  // Bare data only: the counts and the rows around the viewport. Everything else stays in the
+  // service and is read by range when the scroller asks, then dropped when it scrolls away.
+  let searchId = ''
+  let counts = [0, 0, 0, 0]
+  let leadRows: SearchRow[] = []
+  const rows = shallowReactive(new Map<number, SearchRow>())
 
   // When the dropdown has keyboard focus the user is scrolling through results.
-  // Applying new results at that point resets scrollTop. Pause updates until
-  // the dropdown loses focus.
+  // Applying a new list at that point would move the highlight's row. Pause until the next keystroke.
   const isPaused = ref(false)
-  let pendingCatalog: CatalogSearchResult[] | null = null
-  let pendingCatalogToc: TocFsItem[] | null = null
-  let pendingHebrewBooks: HebrewBooksSearchResult[] | null = null
-  let pendingFiles: FileSearchResult[] | null = null
+  let pending: SearchState | null = null
 
   function pause() {
     isPaused.value = true
@@ -217,324 +281,270 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   function resume() {
     isPaused.value = false
-    if (pendingCatalog !== null) { catalogResults.value = pendingCatalog; pendingCatalog = null }
-    if (pendingCatalogToc !== null) { catalogTocResults.value = pendingCatalogToc; pendingCatalogToc = null }
-    if (pendingHebrewBooks !== null) { hebrewBooksResults.value = pendingHebrewBooks; pendingHebrewBooks = null }
-    if (pendingFiles !== null) { fileResults.value = pendingFiles; pendingFiles = null }
+    if (pending !== null) { show(pending); pending = null }
   }
 
-  function setCatalog(results: CatalogSearchResult[]) {
-    if (isPaused.value) { pendingCatalog = results } else { catalogResults.value = results }
-  }
-  function setCatalogToc(results: TocFsItem[]) {
-    if (isPaused.value) { pendingCatalogToc = results } else { catalogTocResults.value = results }
-  }
-  function setHebrewBooks(results: HebrewBooksSearchResult[]) {
-    if (isPaused.value) { pendingHebrewBooks = results } else { hebrewBooksResults.value = results }
-  }
-  function setFiles(results: FileSearchResult[]) {
-    if (isPaused.value) { pendingFiles = results } else { fileResults.value = results }
+  function serviceTotal(): number {
+    const mask = effectiveMask()
+    let sum = 0
+    for (let segment = 0; segment < counts.length; segment++) if (mask & (1 << segment)) sum += counts[segment] ?? 0
+    return sum
   }
 
-  // Track async generation so stale responses are discarded
-  let asyncGeneration = 0
-  // Separate counter for the catalog search — the HB/files watcher increments
-  // asyncGeneration on its own debounced query, so sharing one counter would
-  // make each watcher cancel the other.
-  let catalogGeneration = 0
-  // The effective query whose catalog results are currently applied (null when
-  // the results are cleared). refDebounced writes debouncedCatalogQuery with a
-  // plain assignment, so re-typing the SAME text within the debounce window is
-  // a no-op write that fires no watcher. Without this, clearing on a
-  // sub-minimum query and then restoring the previous text would leave the
-  // catalog section permanently empty. Compared against, not watched.
-  let appliedCatalogQuery: string | null = null
+  /** Puts a whole list on screen in one step: counts, first rows and key change together, so the dropdown draws once. */
+  function show(state: SearchState) {
+    searchId = state.searchId
+    counts = state.counts
+    leadRows = state.leadRows
+    rows.clear()
+    leadRows.forEach((row, i) => rows.set(i, row))
+    if (state.firstRowsMask === effectiveMask()) {
+      state.firstRows.forEach((wire, i) => {
+        const row = toSearchRow(wire)
+        if (row) rows.set(leadRows.length + i, row)
+      })
+    }
+    total.value = leadRows.length + serviceTotal()
+    listVersion.value++
+  }
+
+  function apply(state: SearchState) {
+    if (isPaused.value) { pending = state } else { show(state) }
+  }
+
+  // Newer searches bump this; an older answer that lands later is discarded.
+  let generation = 0
+  // The effective query whose results are currently applied (null when cleared).
+  // refDebounced writes debouncedQuery with a plain assignment, so re-typing the SAME
+  // text within the debounce window is a no-op write that fires no watcher. Without
+  // this, clearing on a sub-minimum query and then restoring the previous text would
+  // leave the dropdown permanently empty. Compared against, not watched.
+  let appliedQuery: string | null = null
 
   const debouncedQuery = refDebounced(searchQuery, DEBOUNCE_MS)
-  const debouncedCatalogQuery = refDebounced(searchQuery, CATALOG_DEBOUNCE_MS)
 
-  /**
-   * Split one ranked `catalogTocSearch` response into the dropdown's two refs.
-   * Level 0 docs are book-title hits, level 1+ are TOC-path hits; the index's
-   * own order is preserved within each, so book hits still lead.
-   * Hits whose book is not in the loaded catalog (e.g. a stale index row) drop.
-   */
-  /**
-   * Reorders hits for a pasted address: the addressed book's own title hit, then its
-   * section whose path matches the address, lead. The book row is added when the
-   * engine did not return it, so the address always shows its book.
-   */
-  function addressHitsFirst(hits: CatalogTocServiceHit[], address: { book: AddressBook; tocPath: string }): CatalogTocServiceHit[] {
-    const flat = (path: string) => path.replace(/\s*[\\/]\s*/g, ' ').replace(/\s+/g, ' ').trim()
-    const wantedToc = flat(address.tocPath)
-    const ofBook = hits.filter((h) => h.bookId === address.book.id)
-    const bookHit = ofBook.find((h) => h.level === 0)
-      ?? ({ bookId: address.book.id, level: 0, lineIndex: -1, tocPath: '', treeOrder: -1 } as CatalogTocServiceHit)
-    const tocHit = wantedToc ? ofBook.find((h) => h.level > 0 && flat(h.tocPath) === wantedToc) : undefined
-    const lead = [bookHit, ...(tocHit ? [tocHit] : [])]
-    return [...lead, ...hits.filter((h) => !lead.includes(h))]
-  }
+  const fileIndexStatus = useSearchIndexStatus('localFiles')
+  const catalogIndexStatus = useSearchIndexStatus('catalogToc')
+  // Set while this composable itself moves the file index to 'ready', so the watcher below
+  // does not answer its own report with a second search.
+  let isReportingFilesReady = false
 
-  function applyCatalogHits(hits: CatalogTocServiceHit[]): void {
-    const books: CatalogSearchResult[] = []
-    const tocItems: TocFsItem[] = []
-
-    // The hits stay thin; a row's book details are asked for when that row renders.
-    for (const hit of hits) {
-      const book = summaryBook(hit.bookId)
-      if (hit.level === 0) {
-        if (books.length < MAX_RESULTS_PER_SOURCE) books.push({ source: 'catalog', book })
-      } else if (tocItems.length < MAX_RESULTS_PER_SOURCE) {
-        // Navigation is line-based.
-        const tocPath = hit.tocPath
-        tocItems.push({
-          uid: `toc-${hit.bookId}-${hit.treeOrder}`,
-          kind: 'toc',
-          book,
-          tocEntryId: 0,
-          tocLineIndex: hit.lineIndex >= 0 ? hit.lineIndex : null,
-          tocTitle: tocPath.split(' / ').pop() ?? tocPath,
-          tocPath,
-        })
-      }
-      if (books.length >= MAX_RESULTS_PER_SOURCE && tocItems.length >= MAX_RESULTS_PER_SOURCE) break
+  /** What the file part of an answer says about the file index, reported for the placeholder pill. */
+  function reportFileIndex(response: GlobalSearchResponse): void {
+    if (response.filesNotReady) {
+      const percent = response.filesProgressPercent ?? -1
+      reportSearchIndexStatus('localFiles', { kind: 'building', progressPercent: percent >= 0 ? percent : null })
+    } else if (response.filesError) {
+      void reportLocalFileSearchFailure()
+    } else if (fileIndexStatus.status.value.kind !== 'ready') {
+      isReportingFilesReady = true
+      reportSearchIndexStatus('localFiles', { kind: 'ready' })
+      isReportingFilesReady = false
     }
-
-    setCatalog(books)
-    setCatalogToc(tocItems)
   }
 
-  // ── Catalog search — instant on every keystroke ───────────────────────────
+  function stateOf(response: GlobalSearchResponse, lead: SearchRow[], mask: number): SearchState {
+    return { searchId: response.searchId, counts: response.counts, firstRows: response.firstRows, firstRowsMask: mask, leadRows: lead }
+  }
 
-  // ── Catalog search — debounced, via the Lucene catalog TOC index ──────────
-  //
-  // The SAME engine the catalog page uses (useBookCatalogSearch): one
-  // `catalogTocSearch` call answers the whole query. Book-title docs (level 0)
-  // and TOC-path docs (level 1+) come back together, ranked by the index, and
-  // are split into the two result refs the dropdown renders.
-  //
-  // This replaced an in-memory inverted-index match. That index knew nothing of
-  // the abbreviation map the backend applies (ט"ז → its full title), so the
-  // address bar and the catalog page answered the same query differently. The
-  // backend expands abbreviations BEFORE stripping punctuation, which a
-  // frontend normalizer cannot reproduce without duplicating the map.
+  /**
+   * Run one search - ONE service call answering the catalog, HebrewBooks and the files - and put
+   * its list on screen in one step, unless a newer search has started meanwhile. A source that is
+   * not ready never holds the others back: its pill says so. Nothing is capped; the rows beyond
+   * the first window are read by range as the list scrolls (ensureRows).
+   */
+  async function runSearch(effectiveQuery: string): Promise<void> {
+    const mine = ++generation
 
+    isLoading.value = true
+    // A pasted address-bar address (category\book\section): search for the book and
+    // section words, and put that book first.
+    const address = await parseBookAddress(effectiveQuery)
+    if (mine !== generation) return
+    const engineQuery = address
+      ? `${address.book.title} ${address.tocPath.replace(/[\\/]/g, ' ')}`.replace(/\s+/g, ' ').trim()
+      : effectiveQuery
+    const lead: SearchRow[] = address ? [{ kind: 'book', bookId: address.book.id }] : []
+    const localFolder = settingsStore.hebrewBooksLocalFolder || undefined
+    try {
+      // Retry while the catalog index is still building - a newer search supersedes the loop.
+      for (;;) {
+        const mask = effectiveMask()
+        const response = await globalSearch(
+          engineQuery, normalizeAddinQuery(effectiveQuery), localFolder, SEGMENT_ORDER[sourcePriority.value], segmentMask.value,
+        )
+        if (mine !== generation) return
+        const catalog = response.catalog
+        reportCatalogTocSearchResponse(catalog)
+        reportFileIndex(response)
+
+        // A hard failure (index missing or unreadable, or no seforim DB) is terminal -
+        // retrying it would poll forever and hold the spinner on for the life of the query.
+        if (catalog.error || catalog.dbMissing || catalog.buildFailure) {
+          apply(stateOf(response, lead, mask))
+          appliedQuery = effectiveQuery
+          break
+        }
+        if (catalog.ready && !catalog.superseded) {
+          apply(stateOf(response, lead, mask))
+          appliedQuery = effectiveQuery
+          break
+        }
+        // Not ready (index still building): show what the other sources found now, keep polling slowly.
+        // Superseded (requests raced on the pipe): re-issue promptly, nothing to show yet.
+        if (!catalog.superseded) apply(stateOf(response, lead, mask))
+        await new Promise((resolve) =>
+          setTimeout(resolve, catalog.superseded ? SUPERSEDED_RETRY_MS : INDEX_NOT_READY_RETRY_MS),
+        )
+        if (mine !== generation) return
+      }
+    } catch {
+      if (mine === generation) {
+        reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
+        apply(EMPTY_STATE)
+        appliedQuery = effectiveQuery
+      }
+    } finally {
+      if (mine === generation) isLoading.value = false
+    }
+  }
+
+  function searchAgain() {
+    const { effectiveQuery } = parseQueryPrefix(searchQuery.value ?? '')
+    if (effectiveQuery.length >= MIN_QUERY_LENGTH) void runSearch(effectiveQuery)
+  }
+
+  /** The row at `index`, when it has been read and not dropped yet (reactive: the row appears when it lands). */
+  function rowAt(index: number): SearchRow | null {
+    return rows.get(index) ?? null
+  }
+
+  /**
+   * The scroller's row source: reads the rows [start, end) it is about to mount from the service
+   * (at least a chunk, so a steady scroll finds the next rows waiting) and drops the rows that lie
+   * far from the viewport. Resolves when the rows are in; a search the service no longer holds is run again.
+   */
+  async function ensureRows(start: number, end: number): Promise<void> {
+    const id = searchId
+    const last = Math.min(end, total.value)
+    let first = -1
+    for (let i = Math.max(0, start); i < last; i++) if (!rows.has(i)) { first = i; break }
+    if (first < 0 || !id) return
+    const lead = leadRows.length
+    const from = Math.max(0, first - lead)
+    const to = Math.min(serviceTotal(), Math.max(end - lead, from + FETCH_CHUNK))
+    if (from >= to) return
+    const mask = effectiveMask()
+    const read = await globalSearchRows(id, mask, from, to)
+    if (id !== searchId || mask !== effectiveMask()) return
+    if (!read.found) { searchAgain(); return }
+    read.rows.forEach((wire, k) => {
+      const row = toSearchRow(wire)
+      if (row) rows.set(from + lead + k, row)
+    })
+    for (const index of [...rows.keys()]) {
+      if (index >= lead && (index < start - KEEP_AROUND || index > end + KEEP_AROUND)) rows.delete(index)
+    }
+  }
+
+  /** The dropdown's pills pick which segments the list shows: the same open search, read over another mask. */
+  function setSegmentMask(mask: number) {
+    if (mask === segmentMask.value) return
+    segmentMask.value = mask
+    if (!searchId) return
+    rows.clear()
+    leadRows.forEach((row, i) => rows.set(i, row))
+    total.value = leadRows.length + serviceTotal()
+    listVersion.value++
+  }
+
+  function clearInstantly() {
+    generation++
+    appliedQuery = null
+    pending = null
+    apply(EMPTY_STATE)
+    isLoading.value = false
+  }
+
+  // Priority prefixes drive the order of the rows and must stay instant - only the
+  // search itself is debounced.
   watch(
     searchQuery,
     (rawQuery) => {
-      // Priority prefixes drive section ordering and must stay instant — only
-      // the catalog results themselves are debounced.
       const { priority, effectiveQuery } = parseQueryPrefix(rawQuery ?? '')
       sourcePriority.value = priority
 
       // Instant clear so an emptied/too-short input doesn't keep showing stale
       // results for the debounce interval.
       if (effectiveQuery.length < MIN_QUERY_LENGTH) {
-        catalogGeneration++
-        appliedCatalogQuery = null
-        setCatalog([])
-        setCatalogToc([])
-        isLoadingCatalogToc.value = false
+        clearInstantly()
         return
       }
 
       // Back above the minimum. If the debounced ref already holds this exact
-      // query, its next write is a no-op and the search watcher will not fire —
+      // query, its next write is a no-op and the search watcher will not fire -
       // so run it here instead. (Typing "ab", then one char, then "ab" again
       // within the debounce window.)
       if (
-        appliedCatalogQuery === null &&
-        parseQueryPrefix(debouncedCatalogQuery.value ?? '').effectiveQuery === effectiveQuery
+        appliedQuery === null &&
+        parseQueryPrefix(debouncedQuery.value ?? '').effectiveQuery === effectiveQuery
       ) {
-        void runCatalogSearch(effectiveQuery)
+        void runSearch(effectiveQuery)
       }
     },
     { immediate: true },
   )
-
-  /**
-   * Run one catalog search and apply its results, unless a newer search has
-   * started (generation bump) while this one was in flight.
-   */
-  async function runCatalogSearch(effectiveQuery: string): Promise<void> {
-    const generation = ++catalogGeneration
-
-    isLoadingCatalogToc.value = true
-    // A pasted address-bar address (categoriesook\section): search for the book and
-    // section words, then put that book and that exact section first.
-    const address = await parseBookAddress(effectiveQuery)
-    if (generation !== catalogGeneration) return
-    const engineQuery = address
-      ? `${address.book.title} ${address.tocPath.replace(/[\\/]/g, ' ')}`.replace(/\s+/g, ' ').trim()
-      : effectiveQuery
-    try {
-      // Retry while the index is still building — a newer search supersedes the loop.
-      for (;;) {
-        const res = await catalogTocSearch(engineQuery)
-        if (generation !== catalogGeneration) return
-        reportCatalogTocSearchResponse(res)
-        // A hard failure (index missing or unreadable, or no seforim DB) is terminal —
-        // retrying it would poll forever and hold the spinner on for the life of the query.
-        if (res.error || res.dbMissing || res.buildFailure) {
-          setCatalog([])
-          setCatalogToc([])
-          appliedCatalogQuery = effectiveQuery
-          break
-        }
-        if (res.ready && !res.superseded) {
-          applyCatalogHits(address ? addressHitsFirst(res.results ?? [], address) : (res.results ?? []))
-          appliedCatalogQuery = effectiveQuery
-          break
-        }
-        // superseded (requests raced on the pipe) → re-issue promptly; not-ready
-        // (index still building) → poll slowly.
-        await new Promise((resolve) =>
-          setTimeout(resolve, res.superseded ? SUPERSEDED_RETRY_MS : INDEX_NOT_READY_RETRY_MS),
-        )
-        if (generation !== catalogGeneration) return
-      }
-    } catch {
-      if (generation === catalogGeneration) {
-        reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
-        setCatalog([])
-        setCatalogToc([])
-        appliedCatalogQuery = effectiveQuery
-      }
-    } finally {
-      if (generation === catalogGeneration) isLoadingCatalogToc.value = false
-    }
-  }
-
-  watch(
-    debouncedCatalogQuery,
-    (rawQuery) => {
-      const { effectiveQuery } = parseQueryPrefix(rawQuery ?? '')
-
-      if (effectiveQuery.length < MIN_QUERY_LENGTH) {
-        catalogGeneration++
-        appliedCatalogQuery = null
-        setCatalog([])
-        setCatalogToc([])
-        isLoadingCatalogToc.value = false
-        return
-      }
-
-      void runCatalogSearch(effectiveQuery)
-    },
-    { immediate: true },
-  )
-
-  // ── HebrewBooks + file search — debounced ─────────────────────────────────
 
   watch(
     debouncedQuery,
-    async (rawQuery) => {
-      const generation = ++asyncGeneration
+    (rawQuery) => {
       const { effectiveQuery } = parseQueryPrefix(rawQuery ?? '')
-
       if (effectiveQuery.length < MIN_QUERY_LENGTH) {
-        setHebrewBooks([])
-        setFiles([])
-        isLoadingHebrewBooks.value = false
-        isLoadingFiles.value = false
+        clearInstantly()
         return
       }
-
-      isLoadingHebrewBooks.value = true
-      isLoadingFiles.value = true
-
-      const localFolder = settingsStore.hebrewBooksLocalFolder || undefined
-
-      const hbPromise = searchHbCatalog(effectiveQuery, localFolder, 50)
-        .then((books) => {
-          if (generation !== asyncGeneration) return
-          setHebrewBooks(books.map((book) => ({ source: 'hebrewbooks' as const, book })))
-        })
-        .catch(() => {
-          if (generation !== asyncGeneration) return
-          setHebrewBooks([])
-        })
-        .finally(() => {
-          if (generation === asyncGeneration) isLoadingHebrewBooks.value = false
-        })
-
-      const filePromise = fileSystemSearch(normalizeAddinQuery(effectiveQuery), 50)
-        .then((response) => {
-          if (generation !== asyncGeneration) return
-          if (response.error || !response.results) {
-            void reportLocalFileSearchFailure()
-            setFiles([])
-            return
-          }
-          reportSearchIndexStatus('localFiles', { kind: 'ready' })
-          setFiles(response.results.map((item) => ({
-            source: 'files' as const,
-            fileName: item.fileName,
-            fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
-            addinName: item.addinName ?? '',
-            displayName: item.displayName ?? '',
-            displayPath: item.displayFolder ? `${item.displayFolder}\\${item.fileName}` : '',
-          })))
-        })
-        .catch(() => {
-          if (generation !== asyncGeneration) return
-          setFiles([])
-        })
-        .finally(() => {
-          if (generation === asyncGeneration) isLoadingFiles.value = false
-        })
-
-      await Promise.allSettled([hbPromise, filePromise])
+      void runSearch(effectiveQuery)
     },
     { immediate: true },
   )
 
-  // The file search blocks while the file index builds — say so instead of a bare spinner.
-  useLocalFileIndexBuildPolling(isLoadingFiles)
+  // The file index finished building while a query is on screen: the files its pill was
+  // waiting for exist now, so ask again (the pill goes away with the answer).
+  watch(
+    () => fileIndexStatus.status.value.kind,
+    (kind, previous) => {
+      if (isReportingFilesReady || kind !== 'ready' || previous !== 'building') return
+      searchAgain()
+    },
+  )
 
   function clearResults() {
-    asyncGeneration++
-    catalogGeneration++
-    appliedCatalogQuery = null
-    pendingCatalog = null
-    pendingCatalogToc = null
-    pendingHebrewBooks = null
-    pendingFiles = null
-    catalogResults.value = []
-    catalogTocResults.value = []
-    hebrewBooksResults.value = []
-    fileResults.value = []
-    isLoadingCatalogToc.value = false
-    isLoadingHebrewBooks.value = false
-    isLoadingFiles.value = false
+    generation++
+    appliedQuery = null
+    pending = null
+    show(EMPTY_STATE)
+    isLoading.value = false
     sourcePriority.value = 'catalog'
   }
 
-  const hasAnyResults = () =>
-    catalogResults.value.length > 0 ||
-    catalogTocResults.value.length > 0 ||
-    hebrewBooksResults.value.length > 0 ||
-    fileResults.value.length > 0
+  const hasAnyResults = () => total.value > 0
 
-  // An unavailable index has no results and no spinner, but its section still has
-  // something to say — the dropdown must open to show it.
-  const catalogIndexStatus = useSearchIndexStatus('catalogToc')
-  const fileIndexStatus = useSearchIndexStatus('localFiles')
+  // An unavailable or still-building index has no results, but its pill has something to
+  // say - the dropdown must open to show it.
   const hasIndexFailureToShow = () =>
     catalogIndexStatus.isUnavailable.value || fileIndexStatus.isUnavailable.value
 
-  const isLoadingAny = () =>
-    isLoadingCatalogToc.value || isLoadingHebrewBooks.value || isLoadingFiles.value
+  const isLoadingAny = () => isLoading.value
 
   return {
-    catalogResults,
-    catalogTocResults,
-    hebrewBooksResults,
-    fileResults,
     sourcePriority,
-    isLoadingCatalogToc,
-    isLoadingHebrewBooks,
-    isLoadingFiles,
+    isLoading,
+    total,
+    listVersion,
+    segmentMask,
+    rowAt,
+    ensureRows,
+    setSegmentMask,
     hasAnyResults,
     hasIndexFailureToShow,
     isLoadingAny,

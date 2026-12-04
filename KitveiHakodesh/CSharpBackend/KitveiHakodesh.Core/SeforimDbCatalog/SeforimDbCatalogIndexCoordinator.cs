@@ -742,6 +742,65 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             return result;
         }
 
+        /// <summary>
+        /// <see cref="Search"/> left OPEN for windowed reading: the status fields in
+        /// <paramref name="status"/> (Results empty, TotalMatches = the full count) and the ordered
+        /// thin match list, whose rows are read by range. The caller owns the returned matches and
+        /// disposes them (null when no index is ready - see the status). Latest-wins like Search.
+        /// </summary>
+        public SeforimDbCatalogIndex.CatalogOrderedMatches? SearchOrdered(string query, out CatalogTocSearchResult status)
+        {
+            EnsureIndex();
+            status = new CatalogTocSearchResult();
+            if (!TryGetSearchableIndex(out var index))
+            {
+                status.Ready = false;
+                status.DbMissing = DatabasePath == null;
+                status.BuiltBooks = BuiltBooks;
+                status.TotalBooks = TotalBooks;
+                status.BuildFailure = IsIndexing || !_gaveUp ? null : LastBuildFailure;
+                status.RetryingAfterBuildFailure = !_gaveUp && LastBuildFailure != null;
+                status.Waiting = !IsIndexing && _waiting;
+                return null;
+            }
+            status.Ready = true;
+            status.Indexing = IsIndexing;
+            status.BuiltBooks = BuiltBooks;
+            status.TotalBooks = TotalBooks;
+            if (string.IsNullOrWhiteSpace(query)) return null;
+
+            using var cts = new CancellationTokenSource();
+            var prev = Interlocked.Exchange(ref _searchCts, cts);
+            if (prev is not null)
+            {
+                try { prev.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            try
+            {
+                var matches = index.SearchOrdered(query, null, HiddenCategoryIds(), cts.Token);
+                status.TotalMatches = matches?.Count ?? 0;
+                return matches;
+            }
+            catch (OperationCanceledException)
+            {
+                status.Superseded = true;
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or DirectoryNotFoundException or FileNotFoundException)
+            {
+                status.Superseded = true;   // ResetIndex ran under us - same contract as Search
+            }
+            catch (Exception ex)
+            {
+                _log(CatalogIndexLogLevel.Error, "catalog TOC search failed", ex);
+                status.Error = ex.Message;
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _searchCts, null, cts);
+            }
+            return null;
+        }
+
         /// <summary>Run a book-title search (<see cref="SeforimDbCatalogIndex.SearchTitles"/>).
         /// Not-ready reporting matches <see cref="Search"/>. No latest-wins supersession: title
         /// searches are a few milliseconds and independent callers run them side by side (each

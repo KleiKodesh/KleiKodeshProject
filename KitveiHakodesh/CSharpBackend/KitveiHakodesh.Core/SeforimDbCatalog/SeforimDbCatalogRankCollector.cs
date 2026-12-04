@@ -15,7 +15,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 public sealed partial class SeforimDbCatalogIndex
 {
     /// <summary>One collected match: its doc, the catalog-order keys and the ranking keys.</summary>
-    private struct RankedEntry
+    internal struct RankedEntry
     {
         public int DocId;
         /// <summary>The book: the grouping key of the per-book passes (the catalog rank is not
@@ -93,6 +93,7 @@ public sealed partial class SeforimDbCatalogIndex
         private readonly int[] _countWord;             // per QueryWordCounts entry: the slot
         private readonly int[] _countWanted;           //   ...and how many times it was typed
         private readonly int[] _orderWord;             // per order word: the slot
+        private readonly int[][][] _tokenSlots;       // per token, per alternative: the slots of its words
         private readonly int[] _leafWord;              // the slots of the query words (leaf coverage)
         private readonly Func<string, bool> _present;
         private readonly Func<string, bool> _presentWithCatalog;
@@ -106,7 +107,7 @@ public sealed partial class SeforimDbCatalogIndex
         private DocsEnum?[] _catalog = [];
         private DocsEnum?[] _leaf = [];
         private DocsEnum?[] _quoted = [];
-        private NumericDocValues? _bookIds, _mainWork, _levels, _treeOrders, _structures, _leafDistinct, _leafAdds;
+        private NumericDocValues? _bookIds, _mainWork, _levels, _structures, _leafDistinct, _leafAdds;
 
         // ── Per doc ────────────────────────────────────────────────────────────────
         private readonly bool[] _onPath, _onAuthor, _onLeaf, _onCatalog;
@@ -152,6 +153,7 @@ public sealed partial class SeforimDbCatalogIndex
             _countWanted = new int[queryCounts.Count];
             int c = 0;
             foreach (var (word, wanted) in queryCounts) { _countWord[c] = Slot(word); _countWanted[c++] = wanted; }
+            _tokenSlots = tokens.Select(t => t.Alternatives.Select(alt => alt.Select(w => _wordIndex[w]).ToArray()).ToArray()).ToArray();
             _orderWord = orderWords.Select(Slot).ToArray();
             _leafWord = queryWords.Select(Slot).ToArray();
             if (orderWords.Count >= 2) _proximity = new SeforimDbCatalogRankingKeys.ProximityScratch(orderWords);
@@ -194,7 +196,6 @@ public sealed partial class SeforimDbCatalogIndex
             _bookIds = reader.GetNumericDocValues(FieldBookIdDv);
             _mainWork = reader.GetNumericDocValues(FieldMainWorkDv);
             _levels = reader.GetNumericDocValues(FieldLevelDv);
-            _treeOrders = reader.GetNumericDocValues(FieldTreeOrderDv);
             _structures = reader.GetNumericDocValues(FieldStructureDv);
             _leafDistinct = reader.GetNumericDocValues(FieldLeafDistinctWordsDv);
             _leafAdds = reader.GetNumericDocValues(FieldLeafAddsTitleWordDv);
@@ -215,7 +216,6 @@ public sealed partial class SeforimDbCatalogIndex
             }
 
             int level = (int)(_levels?.Get(doc) ?? 0);
-            long treeOrder = _treeOrders?.Get(doc) ?? long.MaxValue;
             int bookId = (int)(_bookIds?.Get(doc) ?? 0);
             int globalDoc = _docBase + doc;
             int structureId = (int)(_structures?.Get(doc) ?? RegularTocStructureId);
@@ -224,7 +224,7 @@ public sealed partial class SeforimDbCatalogIndex
                 // Literal when there is no literal set (variant search never ran, so every hit
                 // is by definition literal) or the doc is in it.
                 IsLiteral = _literalDocIds is null || _literalDocIds.Get(globalDoc),
-                MatchesTitleOrAuthor = SeforimDbCatalogRankingKeys.EveryTokenPresent(_tokens, _present),
+                MatchesTitleOrAuthor = EveryToken(PathOrAuthor),
                 Level = level,
                 IsAltToc = level > 0 && structureId != RegularTocStructureId,
                 MainWork = (int)(_mainWork?.Get(doc) ?? 0),
@@ -255,14 +255,14 @@ public sealed partial class SeforimDbCatalogIndex
             // names its collection ("bavli" -> the tractates, "midrash rabbah" -> Bereshit
             // Rabbah). It then counts as a match on its own name.
             if (level == 0 && keys.MainWork == 2 && !keys.MatchesTitleOrAuthor
-                && SeforimDbCatalogRankingKeys.EveryTokenPresent(_tokens, _presentWithCatalog))
+                && EveryToken(PathAuthorOrCatalog))
             {
                 keys.CollectionNamed = true;
                 keys.MatchesTitleOrAuthor = true;
             }
             foreach (var q in _quoted)
                 if (LucenePostings.At(q, doc)) { keys.QuotedFormMatch = true; break; }
-            keys.AuthorNamed = SeforimDbCatalogRankingKeys.EveryTokenPresent(_tokens, _presentInAuthor);
+            keys.AuthorNamed = EveryToken(AuthorOnly);
             keys.WordsMatched = WordsMatched();
             _proximity?.Measure(_positionsOfOrderWord, ref keys);
 
@@ -271,10 +271,41 @@ public sealed partial class SeforimDbCatalogIndex
                 DocId = globalDoc,
                 BookId = bookId,
                 Level = level,
-                TreeOrder = treeOrder,
+                TreeOrder = 0,   // filled by FillTreeOrders for the survivors only
                 StructureId = structureId,
                 Keys = keys,
             });
+        }
+
+        private const int PathOrAuthor = 0, PathAuthorOrCatalog = 1, AuthorOnly = 2;
+
+        /// <summary>Same rule as RankingKeys.EveryTokenPresent, on precomputed slots (no string hashing per doc).</summary>
+        private bool EveryToken(int mode)
+        {
+            if (_tokenSlots.Length == 0) return false;
+            foreach (var alts in _tokenSlots)
+            {
+                bool anyAlt = false;
+                foreach (var alt in alts)
+                {
+                    bool all = true;
+                    foreach (int w in alt)
+                        if (!PresentSlot(w, mode)) { all = false; break; }
+                    if (all) { anyAlt = true; break; }
+                }
+                if (!anyAlt) return false;
+            }
+            return true;
+        }
+
+        private bool PresentSlot(int i, int mode)
+        {
+            if (mode == AuthorOnly) return _onAuthor[i];
+            bool withCatalog = mode == PathAuthorOrCatalog;
+            if (_onPath[i] || _onAuthor[i] || (withCatalog && _onCatalog[i])) return true;
+            foreach (int v in _variantsOf[i])
+                if (_onPath[v] || _onAuthor[v] || (withCatalog && _onCatalog[v])) return true;
+            return false;
         }
 
         /// <summary>The word, by its own form or any variant, is in the path or the author.</summary>

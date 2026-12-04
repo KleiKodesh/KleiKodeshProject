@@ -5,5 +5,7 @@
   "hebrewBooks": "HebrewBooks",
   "files": "Computer files",
   "pages": "Pages",
-  "catalog": "Catalog"
+  "catalog": "Catalog",
+  "pillBuilding": "{name}: building the index{progress}",
+  "pillUnavailable": "{name}: unavailable"
 }

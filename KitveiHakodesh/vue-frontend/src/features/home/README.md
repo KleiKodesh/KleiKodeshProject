@@ -46,7 +46,7 @@ Folders get **half** the dynamic tile budget (rounded down) or `MAX_FOLDER_CARDS
 
 The search engine and the results dropdown are NOT here — they live in `features/global-search/` (`useGlobalSearch.ts`, `GlobalSearchDropdown.vue`), because the title-bar `AddressBar` shares them. This feature owns only the home page's own instance of the search UI: `HomePage.vue` holds the input markup and refs, `useHomeSearchBar.ts` owns the dropdown's open/anchor/keyboard state, and `useHomeSearchNavigation.ts` turns selections into navigation. Result fetching comes from `useGlobalSearch`.
 
-The search bar wrapper (`searchBarRef`, in `HomePage.vue`) is the `useDropdownClose` target — clicking anywhere outside the wrapper closes the dropdown. The dropdown opens on `@input` when the query is ≥ 2 chars, and on `@focus` when results already exist. Async results (HB, files) open it once they resolve, via `openWhenAsyncResultsArrive`.
+The search bar wrapper (`searchBarRef`, in `HomePage.vue`) is the `useDropdownClose` target — clicking anywhere outside the wrapper closes the dropdown. The dropdown opens on `@input` when the query is ≥ 2 chars, and on `@focus` when results already exist. The search answer (catalog, HebrewBooks and files in one call) opens it once it lands, via `openWhenAsyncResultsArrive`.
 
 `close()` and `reset()` are deliberately different: `close()` only hides the dropdown and preserves what the user typed (used when clicking away), while `reset()` also clears the query and the fetched results (used on Escape, on submit, and after any navigation).
 

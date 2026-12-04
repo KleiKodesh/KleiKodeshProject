@@ -12,6 +12,10 @@ export interface FilterPillItem {
   key: string
   label: string
   title?: string
+  /** A placeholder: shows a state (e.g. "files: building the index") and cannot be picked. */
+  placeholder?: boolean
+  /** With `placeholder`: the state is a failure, drawn in the danger colour. */
+  danger?: boolean
 }
 
 const props = defineProps<{
@@ -74,6 +78,7 @@ const hiddenSelectedCount = computed(
 )
 
 function toggle(key: string) {
+  if (props.items.find((item) => item.key === key)?.placeholder) return
   selected.value = selected.value.includes(key)
     ? selected.value.filter((k) => k !== key)
     : [...selected.value, key]
@@ -104,7 +109,8 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
       v-for="item in visibleItems"
       :key="item.key"
       class="filter-pill"
-      :class="{ active: selected.includes(item.key) }"
+      :class="{ active: selected.includes(item.key), placeholder: item.placeholder, danger: item.danger }"
+      :disabled="item.placeholder"
       :title="item.title ?? item.label"
       :data-testid="itemTestId"
       @mousedown.prevent
@@ -127,6 +133,7 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
           class="option-row"
           role="menuitemcheckbox"
           :aria-checked="selected.includes(item.key)"
+          :disabled="item.placeholder"
           :title="item.title ?? item.label"
           :data-testid="itemTestId"
           @mousedown.prevent
@@ -185,6 +192,21 @@ watch(hiddenItems, (items) => { if (!items.length) isMoreOpen.value = false })
 .filter-pills.small .measure { gap: 4px; }
 .filter-pill:hover,
 .filter-pill.open { background: var(--hover-bg); color: var(--text-primary); }
+/* A state, not a filter: no hover, no pointer, dashed so it never reads as a pickable pill. */
+.filter-pill.placeholder,
+.filter-pill.placeholder:hover {
+  background: transparent;
+  color: var(--text-secondary);
+  outline: 1px dashed var(--border-color);
+  outline-offset: -1px;
+  cursor: default;
+}
+.filter-pill.placeholder.danger,
+.filter-pill.placeholder.danger:hover {
+  color: var(--status-danger);
+}
+.option-row:disabled { color: var(--text-secondary); cursor: default; }
+.option-row:disabled:hover { background: transparent; }
 /* Same active look as the toolbar / commentary-nav toggle buttons. */
 .filter-pill.active,
 .filter-pill.active:hover {

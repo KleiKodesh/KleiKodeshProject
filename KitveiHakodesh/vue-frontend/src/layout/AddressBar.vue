@@ -95,14 +95,12 @@ const PLACEHOLDERS = [
 const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
 
 const {
-  catalogResults,
-  catalogTocResults,
-  hebrewBooksResults,
-  fileResults,
-  sourcePriority,
-  isLoadingCatalogToc,
-  isLoadingHebrewBooks,
-  isLoadingFiles,
+  total: searchTotal,
+  listVersion,
+  rowAt,
+  ensureRows,
+  setSegmentMask,
+  isLoading,
   hasAnyResults,
   clearResults,
   pause: pauseSearch,
@@ -565,15 +563,12 @@ nextTick(() => {
       v-if="isPanelVisible"
       ref="dropdownRef"
       :merge-with-anchor="isPanelMerged"
-      :catalog-results="catalogResults"
-      :catalog-toc-results="catalogTocResults"
-      :hebrew-books-results="hebrewBooksResults"
-      :file-results="fileResults"
+      :total="searchTotal"
+      :row-at="rowAt"
+      :ensure-rows="ensureRows"
+      :list-version="listVersion"
       :website-results="websiteMatches"
-      :source-priority="sourcePriority"
-      :is-loading-catalog-toc="isLoadingCatalogToc"
-      :is-loading-hebrew-books="isLoadingHebrewBooks"
-      :is-loading-files="isLoadingFiles"
+      :is-loading="isLoading"
       :anchor-top="anchorTop"
       :anchor-left="anchorLeft"
       :anchor-right="anchorRight"
@@ -590,6 +585,7 @@ nextTick(() => {
       @select-tab="onSelectLocation"
       @forget-tab="onForgetLocation"
       @clear-all-tabs="onClearAllLocations"
+      @pick-segments="setSegmentMask"
     />
   </div>
   </div>

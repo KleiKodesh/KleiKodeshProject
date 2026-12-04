@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, watch } from 'vue'
+import { WindowedScroller } from 'vue-windowed-scroller'
+import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
+import { summaryBook } from '@/stores/bookSummaries'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import {
   IconDismiss20Regular,
@@ -19,14 +22,13 @@ import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import type {
-  CatalogSearchResult,
-  HebrewBooksSearchResult,
   FileSearchResult,
-  SearchSourcePriority,
+  SearchRow,
 } from './useGlobalSearch'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
-import FilterPills from '@/components/FilterPills.vue'
+import FilterPills, { type FilterPillItem } from '@/components/FilterPills.vue'
+import type { SearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { AppNavItem } from '@/layout/appNavItems'
 import { useI18n } from 'vue-i18n'
 import type { NavLocation } from '@/stores/navLocation'
@@ -34,22 +36,20 @@ import WebsiteFavicon from '@/features/websites/WebsiteFavicon.vue'
 import { displayHost, websiteName, type Website } from '@/features/websites/websitesList'
 
 const props = defineProps<{
-  catalogResults: CatalogSearchResult[]
-  /**
-   * TOC heuristics results — from the zero-results fallback (books empty) or
-   * the additive keyword trigger (shown below the book results).
-   */
-  catalogTocResults: TocFsItem[]
-  hebrewBooksResults: HebrewBooksSearchResult[]
-  fileResults: FileSearchResult[]
+  /** The search list's row count (every row of every shown segment; rows are read by range, never held whole). */
+  total: number
+  /** The row at an index, when it has been read (useGlobalSearch.rowAt). */
+  rowAt: (index: number) => SearchRow | null
+  /** The scroller's row source (useGlobalSearch.ensureRows). */
+  ensureRows: (start: number, end: number) => Promise<void>
+  /** Changes when a different list replaces the shown one: the scroller starts again at the top. */
+  listVersion: number
   /** Websites matching the query (matchWebsites): shown first, only when there are any. */
   websiteResults?: Website[]
   /** App pages whose name matches the query (home search): shown first, only when passed. */
   pageResults?: AppNavItem[]
-  sourcePriority: SearchSourcePriority
-  isLoadingCatalogToc: boolean
-  isLoadingHebrewBooks: boolean
-  isLoadingFiles: boolean
+  /** A search is in flight (one call answers every source). */
+  isLoading: boolean
   // Position and size passed from parent via getBoundingClientRect. The
   // dropdown spans exactly the anchor width (left+right pinned) — the parent
   // decides what to anchor to (the input, or the whole shell on narrow panes).
@@ -93,25 +93,56 @@ const emit = defineEmits<{
   selectTab: [id: string, openInNewTab: boolean]
   forgetTab: [id: string]
   clearAllTabs: []
+  /** The pills picked other segments: bit n = segment n (0 catalog, 1 HebrewBooks, 2 files, 3 add-ins), 0 = all. */
+  pickSegments: [mask: number]
 }>()
 
 const dropdownRef = ref<HTMLElement | null>(null)
+const scroller = ref<WindowedScrollerApi | null>(null)
 
 const { t } = useI18n()
 
 // ONE pill strip picks which sources the results show: the catalog, computer files,
 // HebrewBooks, websites and add-ins (one pill, as the app's own page). Nothing picked = all.
 type PillSource = 'catalog' | 'files' | 'hebrewbooks' | 'websitesAddins'
-const pillItems = computed((): { key: PillSource; label: string }[] => [
+
+// An index that is not ready (building, or failed) cannot answer yet: its results are missing
+// from the list, so a placeholder pill at the end of the strip says which source and why.
+// Not shown inside the list - a row there would move the results under the reader's eyes.
+const { status: catalogIndexStatus } = useSearchIndexStatus('catalogToc')
+const { status: fileIndexStatus } = useSearchIndexStatus('localFiles')
+function notReadyPill(key: string, name: string, status: SearchIndexStatus): FilterPillItem | null {
+  if (status.kind === 'ready') return null
+  if (status.kind === 'building') {
+    const progress = status.progressPercent === null ? '' : ` (${Math.round(status.progressPercent)}%)`
+    return { key, label: t('globalSearch.pillBuilding', { name, progress }), placeholder: true }
+  }
+  return { key, label: t('globalSearch.pillUnavailable', { name }), placeholder: true, danger: true }
+}
+const pillItems = computed((): FilterPillItem[] => [
   { key: 'catalog', label: t('globalSearch.catalog') },
   { key: 'files', label: t('globalSearch.files') },
   { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
   { key: 'websitesAddins', label: t('layout.nav.globe.label') },
+  ...[
+    notReadyPill('notReady-catalog', t('globalSearch.catalog'), catalogIndexStatus.value),
+    notReadyPill('notReady-files', t('globalSearch.files'), fileIndexStatus.value),
+  ].filter((pill): pill is FilterPillItem => pill !== null),
 ])
 const selectedPillKeys = ref<string[]>([])
 function isShown(source: PillSource): boolean {
   return !selectedPillKeys.value.length || selectedPillKeys.value.includes(source)
 }
+
+// The pills pick segments of the service's list: catalog = bit 0, HebrewBooks = 1, files = 2,
+// the websites-and-add-ins pill = add-ins (3; the websites themselves are shown here, locally).
+const PILL_SEGMENT_BIT: Record<PillSource, number> = { catalog: 1, hebrewbooks: 2, files: 4, websitesAddins: 8 }
+watch(selectedPillKeys, (keys) => {
+  let mask = 0
+  for (const key of keys) mask |= PILL_SEGMENT_BIT[key as PillSource] ?? 0
+  emit('pickSegments', mask)
+})
+
 // Pages have no pill: they show only while nothing is picked.
 const visiblePageResults = computed(() => (selectedPillKeys.value.length ? [] : props.pageResults ?? []))
 const visibleWebsiteResults = computed(() => (isShown('websitesAddins') ? props.websiteResults ?? [] : []))
@@ -119,9 +150,10 @@ const visibleWebsiteResults = computed(() => (isShown('websitesAddins') ? props.
 const showPills = computed(
   () =>
     selectedPillKeys.value.length > 0 ||
-    props.catalogResults.length + props.catalogTocResults.length + props.hebrewBooksResults.length + props.fileResults.length > 0 ||
+    props.total > 0 ||
     (props.pageResults?.length ?? 0) + (props.websiteResults?.length ?? 0) > 0 ||
-    props.isLoadingCatalogToc || props.isLoadingHebrewBooks || props.isLoadingFiles,
+    props.isLoading ||
+    catalogIndexStatus.value.kind !== 'ready' || fileIndexStatus.value.kind !== 'ready',
 )
 
 // Positioning: pin left+right to the anchor so the dropdown spans exactly the
@@ -131,26 +163,8 @@ const dropdownStyle = computed(() => ({
   left: props.anchorLeft + 'px',
   right: props.anchorRight + 'px',
   '--dropdown-max-height': props.maxHeight + 'px',
+  '--list-rows': props.total,
 }))
-
-// The three sections in priority order. The prioritized source comes first;
-// the other two follow in their natural default order — local file results
-// rank above HebrewBooks, which is the remote/last-resort source.
-const sectionOrder = computed<SearchSourcePriority[]>(() => {
-  const priority = props.sourcePriority
-  const all: SearchSourcePriority[] = ['catalog', 'files', 'hebrewbooks']
-  return [priority, ...all.filter((source) => source !== priority)]
-})
-
-// Shown in place of an endless spinner: "building the index (n%)" or why it is unavailable.
-const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } = useSearchIndexStatus('catalogToc')
-const { statusText: fileIndexStatusText, isUnavailable: isFileIndexUnavailable } = useSearchIndexStatus('localFiles')
-
-const visibleCatalogResults = computed(() => (isShown('catalog') ? props.catalogResults : []))
-const visibleCatalogTocResults = computed(() => (isShown('catalog') ? props.catalogTocResults : []))
-const visibleHebrewBooksResults = computed(() => (isShown('hebrewbooks') ? props.hebrewBooksResults : []))
-// Add-ins come from the file search too; the websites-and-add-ins pill picks them.
-const visibleFileResults = computed(() => props.fileResults.filter((f) => isShown(f.addinName ? 'websitesAddins' : 'files')))
 
 // Torat Emet recents show their Hebrew title (Core, one batch; display only).
 watch(
@@ -159,75 +173,62 @@ watch(
   { immediate: true },
 )
 
-const allItems = computed(() => {
-  const items: Array<
-    | { kind: 'tab'; id: string }
-    | { kind: 'catalog'; bookId: number; title: string }
-    | { kind: 'catalogToc'; item: TocFsItem }
-    | { kind: 'hebrewBooks'; book: HebrewBook }
-    | { kind: 'file'; item: FileSearchResult }
-    | { kind: 'website'; site: Website }
-    | { kind: 'page'; label: string }
-  > = []
-  for (const tab of props.tabs ?? []) {
-    items.push({ kind: 'tab', id: tab.id })
-  }
-  for (const page of visiblePageResults.value) {
-    items.push({ kind: 'page', label: page.label })
-  }
-  for (const site of visibleWebsiteResults.value) {
-    items.push({ kind: 'website', site })
-  }
-  for (const source of sectionOrder.value) {
-    if (source === 'catalog') {
-      for (const item of visibleCatalogResults.value) {
-        items.push({ kind: 'catalog', bookId: item.book.id, title: item.book.title })
-      }
-      for (const item of visibleCatalogTocResults.value) {
-        items.push({ kind: 'catalogToc', item })
-      }
-    } else if (source === 'hebrewbooks') {
-      for (const item of visibleHebrewBooksResults.value) {
-        items.push({ kind: 'hebrewBooks', book: item.book })
-      }
-    } else {
-      for (const item of visibleFileResults.value) {
-        items.push({ kind: 'file', item })
-      }
-    }
-  }
+// The rows above the search list: recents, pages, websites. Few and always whole; the search
+// list below them is windowed and has as many rows as the search found.
+type HeadItem =
+  | { kind: 'tab'; id: string }
+  | { kind: 'website'; site: Website }
+  | { kind: 'page'; label: string }
+const headItems = computed(() => {
+  const items: HeadItem[] = []
+  for (const tab of props.tabs ?? []) items.push({ kind: 'tab', id: tab.id })
+  for (const page of visiblePageResults.value) items.push({ kind: 'page', label: page.label })
+  for (const site of visibleWebsiteResults.value) items.push({ kind: 'website', site })
   return items
 })
 
+const itemCount = () => headItems.value.length + props.total
+
 function activateItem(index: number, openInNewTab = false) {
-  const item = allItems.value[index]
-  if (!item) return
-  if (item.kind === 'tab') emit('selectTab', item.id, openInNewTab)
-  else if (item.kind === 'catalog') emit('selectCatalogBook', item.bookId, item.title, openInNewTab)
-  else if (item.kind === 'catalogToc') emit('selectCatalogToc', item.item, openInNewTab)
-  else if (item.kind === 'hebrewBooks') emit('selectHebrewBook', item.book, openInNewTab)
-  else if (item.kind === 'website') emit('selectWebsite', item.site, openInNewTab)
-  else if (item.kind === 'page') emit('selectPage', item.label)
-  else emit('selectFile', item.item, openInNewTab)
+  const head = headItems.value
+  if (index < head.length) {
+    const item = head[index]!
+    if (item.kind === 'tab') emit('selectTab', item.id, openInNewTab)
+    else if (item.kind === 'website') emit('selectWebsite', item.site, openInNewTab)
+    else emit('selectPage', item.label)
+    return
+  }
+  const row = props.rowAt(index - head.length)
+  if (!row) return
+  if (row.kind === 'book') emit('selectCatalogBook', row.bookId, summaryBook(row.bookId).title, openInNewTab)
+  else if (row.kind === 'toc') emit('selectCatalogToc', row.item, openInNewTab)
+  else if (row.kind === 'hebrewbooks') emit('selectHebrewBook', row.book, openInNewTab)
+  else emit('selectFile', row.file, openInNewTab)
 }
 
 // Combobox model: focus stays in the parent's input; the parent forwards its
-// keydown events here and this component moves the highlight through allItems.
+// keydown events here and this component moves the highlight through the head rows,
+// then the windowed list (whose rows mostly have no element: its scroller does the landing).
 const { activeIndex, onKeydown: onSearchInputKeydown } = useInputListNavigation({
-  getCount: () => allItems.value.length,
+  getCount: itemCount,
   onActivate: activateItem,
-  containerElement: dropdownRef,
+  scrollIntoView: (index) => {
+    const headCount = headItems.value.length
+    if (index >= headCount) { scroller.value?.revealIndex(index - headCount); return }
+    dropdownRef.value?.querySelectorAll<HTMLElement>('[data-head-item]')[index]?.scrollIntoView({ block: 'nearest' })
+  },
 })
 
-// Any change to the flattened item list (typing, async sources landing) makes
-// the old index point at a different row — drop the highlight.
-/** Is the highlighted entry the one `match` finds? (Rows are grouped, the highlight indexes the flat list.) */
-const isFocused = (match: (item: (typeof allItems.value)[number]) => boolean) =>
-  activeIndex.value === allItems.value.findIndex(match)
-
-watch(allItems, () => {
+// A different list (typing, another pill pick) or other head rows make the old index
+// point at a different row — drop the highlight.
+watch([() => props.listVersion, () => headItems.value.length], () => {
   activeIndex.value = -1
 })
+
+/** Is the highlighted entry the head row `match` finds, or the search row at `index`? */
+const isHeadFocused = (match: (item: HeadItem) => boolean) =>
+  activeIndex.value === headItems.value.findIndex(match)
+const isRowFocused = (index: number) => activeIndex.value === headItems.value.length + index
 
 defineExpose({
   onSearchInputKeydown,
@@ -264,210 +265,193 @@ const hostWindow = useHostWindow()
       :style="dropdownStyle"
       @click.stop
     >
-      <!-- ── Recents (address-bar mode: empty query / no results) ──
-           Locations the reader has been, most recent first. Selecting one navigates
-           the CURRENT tab (Ctrl/middle-click opens a new one), like any address-bar
-           row. Headerless — it is the only list here, so a header would cost a row. -->
-      <template v-if="tabs && tabs.length > 0">
-        <!-- Clear-all row — only shown when a tooltip is supplied, so callers
-             that don't support bulk-clear simply omit the prop. -->
-        <div v-if="clearAllLocationsTitle" class="global-search-dropdown__recents-header ui-chrome">
-          <span class="global-search-dropdown__recents-label">{{ $t('globalSearch.history') }}</span>
-          <button
-            class="global-search-dropdown__clear-all"
-            :title="clearAllLocationsTitle"
-            @click.stop="emit('clearAllTabs')"
-          >
-            <IconDelete20Regular />
-          </button>
-        </div>
-        <div
-          v-for="tab in tabs"
-          :key="tab.id"
-          role="option"
-          class="global-search-dropdown__item"
-          :class="{
-            'is-focused': isFocused((i) => i.kind === 'tab' && i.id === tab.id),
-          }"
-          data-nav-item
-          :title="withNewTabHint(tab.tocPath ? `${catalogBookTitle(tab)} · ${tab.tocPath}` : catalogBookTitle(tab))"
-          @click="emit('selectTab', tab.id, wantsNewTab($event))"
-          @auxclick.middle="emit('selectTab', tab.id, wantsNewTab($event))"
-        >
-          <component
-            :is="getTabIcon(tab).component"
-            class="global-search-dropdown__item-icon"
-            :style="getTabIcon(tab).color ? { color: getTabIcon(tab).color } : undefined"
-          />
-          <span class="global-search-dropdown__item-title">
-            {{ catalogBookTitle(tab) }}<span v-if="tab.tocPath" class="global-search-dropdown__item-toc"> · {{ tab.tocPath }}</span>
-          </span>
-          <!-- Forgets the location. Closes nothing: locations and tabs are
-               independent, so this is "remove from history". -->
-          <button
-            class="global-search-dropdown__tab-close"
-            :title="removeLocationTitle ?? $t('globalSearch.removeFromList')"
-            @click.stop="emit('forgetTab', tab.id)"
-          >
-            <IconDismiss20Regular />
-          </button>
-        </div>
-      </template>
-
-      <FilterPills
-        v-if="showPills"
-        v-model="selectedPillKeys"
-        class="global-search-dropdown__source-pills"
-        size="small"
-        one-row
-        :aria-label="$t('userSpace.rootPills')"
-        :items="pillItems"
-        :all-label="$t('userSpace.allRoots')"
-        item-test-id="global-search-source-pill"
-      />
-
-      <!-- ── App pages: only when the query matches one's name ── -->
-      <template v-if="visiblePageResults.length">
-        <div class="global-search-dropdown__section-header ui-chrome">{{ $t('globalSearch.pages') }}</div>
-        <div
-          v-for="page in visiblePageResults"
-          :key="page.label"
-          role="option"
-          class="global-search-dropdown__item"
-          :class="{ 'is-focused': isFocused((i) => i.kind === 'page' && i.label === page.label) }"
-          data-nav-item
-          :title="page.description"
-          @click="emit('selectPage', page.label)"
-        >
-          <component :is="page.icon" class="global-search-dropdown__item-icon" :style="{ color: page.color }" />
-          <span class="global-search-dropdown__item-title">{{ page.text }}</span>
-          <span class="global-search-dropdown__item-path">{{ page.description }}</span>
-        </div>
-      </template>
-
-      <!-- ── Websites: only when the query matches one ── -->
-      <template v-if="visibleWebsiteResults.length">
-        <div class="global-search-dropdown__section-header ui-chrome">{{ $t('websites.settingsTitle') }}</div>
-        <div
-          v-for="site in visibleWebsiteResults"
-          :key="site.id"
-          role="option"
-          class="global-search-dropdown__item"
-          :class="{ 'is-focused': isFocused((i) => i.kind === 'website' && i.site.id === site.id) }"
-          data-nav-item
-          :title="withNewTabHint(site.url)"
-          @click="emit('selectWebsite', site, wantsNewTab($event))"
-          @auxclick.middle="emit('selectWebsite', site, wantsNewTab($event))"
-        >
-          <WebsiteFavicon :url="site.url" :size="20" class="global-search-dropdown__item-icon" />
-          <span class="global-search-dropdown__item-title">{{ websiteName(site) }}</span>
-          <span class="global-search-dropdown__item-path">{{ displayHost(site.url) }}</span>
-        </div>
-      </template>
-
-      <template v-for="source in sectionOrder" :key="source">
-
-        <!-- ── Book catalog section ── -->
-        <template v-if="source === 'catalog' && isShown('catalog')">
-          <div
-            v-if="catalogIndexStatusText && (isLoadingCatalogToc || isCatalogIndexUnavailable)"
-            class="global-search-dropdown__index-status ui-chrome"
-            :class="{ 'is-error': isCatalogIndexUnavailable }"
-          >
-            {{ catalogIndexStatusText }}
+      <div class="global-search-dropdown__head">
+        <!-- ── Recents (address-bar mode: empty query / no results) ──
+             Locations the reader has been, most recent first. Selecting one navigates
+             the CURRENT tab (Ctrl/middle-click opens a new one), like any address-bar
+             row. Headerless — it is the only list here, so a header would cost a row. -->
+        <template v-if="tabs && tabs.length > 0">
+          <!-- Clear-all row — only shown when a tooltip is supplied, so callers
+               that don't support bulk-clear simply omit the prop. -->
+          <div v-if="clearAllLocationsTitle" class="global-search-dropdown__recents-header ui-chrome">
+            <span class="global-search-dropdown__recents-label">{{ $t('globalSearch.history') }}</span>
+            <button
+              class="global-search-dropdown__clear-all"
+              :title="clearAllLocationsTitle"
+              @click.stop="emit('clearAllTabs')"
+            >
+              <IconDelete20Regular />
+            </button>
           </div>
           <div
-            v-for="item in visibleCatalogResults"
-            :key="item.book.id"
+            v-for="tab in tabs"
+            :key="tab.id"
             role="option"
             class="global-search-dropdown__item"
-            :class="{ 'is-focused': isFocused((i) => i.kind === 'catalog' && i.bookId === item.book.id) }"
+            :class="{
+              'is-focused': isHeadFocused((i) => i.kind === 'tab' && i.id === tab.id),
+            }"
             data-nav-item
-            :title="withNewTabHint(item.book.parentPath ? `${item.book.title}\n${item.book.parentPath}` : item.book.title)"
-            @click="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
-            @auxclick.middle="emit('selectCatalogBook', item.book.id, item.book.title, wantsNewTab($event))"
-          >
-            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
-            <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
-            <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
-              {{ item.book.parentPath }}
-            </span>
-          </div>
-          <!-- TOC heuristics fallback results (only present when no title matched) -->
-          <div
-            v-for="item in visibleCatalogTocResults"
-            :key="item.uid"
-            role="option"
-            class="global-search-dropdown__item"
-            :class="{ 'is-focused': isFocused((i) => i.kind === 'catalogToc' && i.item.uid === item.uid) }"
-            data-nav-item
-            :title="withNewTabHint(`${item.book.title} / ${item.tocPath}`)"
-            @click="emit('selectCatalogToc', item, wantsNewTab($event))"
-            @auxclick.middle="emit('selectCatalogToc', item, wantsNewTab($event))"
-          >
-            <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
-            <span class="global-search-dropdown__item-title">{{ item.book.title }} / {{ item.tocPath }}</span>
-            <span v-if="item.book.parentPath" class="global-search-dropdown__item-path">
-              {{ item.book.parentPath }}
-            </span>
-          </div>
-        </template>
-
-        <!-- ── HebrewBooks section ── -->
-        <template v-if="source === 'hebrewbooks' && isShown('hebrewbooks')">
-          <div
-            v-for="item in visibleHebrewBooksResults"
-            :key="item.book.id"
-            role="option"
-            class="global-search-dropdown__item"
-            :class="{ 'is-focused': isFocused((i) => i.kind === 'hebrewBooks' && i.book.id === item.book.id) }"
-            data-nav-item
-            :title="withNewTabHint(item.book.author ? `${item.book.title}\n${item.book.author}` : item.book.title)"
-            @click="emit('selectHebrewBook', item.book, wantsNewTab($event))"
-            @auxclick.middle="emit('selectHebrewBook', item.book, wantsNewTab($event))"
-          >
-            <IconHebrewBooks class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
-            <span class="global-search-dropdown__item-title">{{ item.book.title }}</span>
-            <span v-if="item.book.author" class="global-search-dropdown__item-path">
-              {{ item.book.author }}
-            </span>
-            <span v-if="item.book.printingYear" class="global-search-dropdown__item-path">
-              ({{ item.book.printingYear }})
-            </span>
-          </div>
-        </template>
-
-        <!-- ── File search section ── -->
-        <template v-if="source === 'files' && isShown('files')">
-          <div
-            v-if="fileIndexStatusText && (isLoadingFiles || isFileIndexUnavailable)"
-            class="global-search-dropdown__index-status ui-chrome"
-            :class="{ 'is-error': isFileIndexUnavailable }"
-          >
-            {{ fileIndexStatusText }}
-          </div>
-          <div
-            v-for="item in visibleFileResults"
-            :key="item.fullPath"
-            role="option"
-            class="global-search-dropdown__item"
-            :class="{ 'is-focused': isFocused((i) => i.kind === 'file' && i.item.fullPath === item.fullPath) }"
-            data-nav-item
-            :title="withNewTabHint(`${item.addinName || item.displayName || item.fileName}\n${item.displayPath || item.fullPath}`)"
-            @click="emit('selectFile', item, wantsNewTab($event))"
-            @auxclick.middle="emit('selectFile', item, wantsNewTab($event))"
+            data-head-item
+            :title="withNewTabHint(tab.tocPath ? `${catalogBookTitle(tab)} · ${tab.tocPath}` : catalogBookTitle(tab))"
+            @click="emit('selectTab', tab.id, wantsNewTab($event))"
+            @auxclick.middle="emit('selectTab', tab.id, wantsNewTab($event))"
           >
             <component
-              :is="getFileIcon(item).component"
+              :is="getTabIcon(tab).component"
               class="global-search-dropdown__item-icon"
-              :style="{ color: getFileIcon(item).color }"
+              :style="getTabIcon(tab).color ? { color: getTabIcon(tab).color } : undefined"
             />
-            <span class="global-search-dropdown__item-title">{{ item.addinName || item.displayName || item.fileName }}</span>
-            <span class="global-search-dropdown__item-path">{{ item.displayPath || item.fullPath }}</span>
+            <span class="global-search-dropdown__item-title">
+              {{ catalogBookTitle(tab) }}<span v-if="tab.tocPath" class="global-search-dropdown__item-toc"> · {{ tab.tocPath }}</span>
+            </span>
+            <!-- Forgets the location. Closes nothing: locations and tabs are
+                 independent, so this is "remove from history". -->
+            <button
+              class="global-search-dropdown__tab-close"
+              :title="removeLocationTitle ?? $t('globalSearch.removeFromList')"
+              @click.stop="emit('forgetTab', tab.id)"
+            >
+              <IconDismiss20Regular />
+            </button>
           </div>
         </template>
 
-      </template>
+        <FilterPills
+          v-if="showPills"
+          v-model="selectedPillKeys"
+          class="global-search-dropdown__source-pills"
+          size="small"
+          one-row
+          :aria-label="$t('userSpace.rootPills')"
+          :items="pillItems"
+          :all-label="$t('userSpace.allRoots')"
+          item-test-id="global-search-source-pill"
+        />
+
+        <!-- ── App pages: only when the query matches one's name ── -->
+        <template v-if="visiblePageResults.length">
+          <div class="global-search-dropdown__section-header ui-chrome">{{ $t('globalSearch.pages') }}</div>
+          <div
+            v-for="page in visiblePageResults"
+            :key="page.label"
+            role="option"
+            class="global-search-dropdown__item"
+            :class="{ 'is-focused': isHeadFocused((i) => i.kind === 'page' && i.label === page.label) }"
+            data-nav-item
+            data-head-item
+            :title="page.description"
+            @click="emit('selectPage', page.label)"
+          >
+            <component :is="page.icon" class="global-search-dropdown__item-icon" :style="{ color: page.color }" />
+            <span class="global-search-dropdown__item-title">{{ page.text }}</span>
+            <span class="global-search-dropdown__item-path">{{ page.description }}</span>
+          </div>
+        </template>
+
+        <!-- ── Websites: only when the query matches one ── -->
+        <template v-if="visibleWebsiteResults.length">
+          <div class="global-search-dropdown__section-header ui-chrome">{{ $t('websites.settingsTitle') }}</div>
+          <div
+            v-for="site in visibleWebsiteResults"
+            :key="site.id"
+            role="option"
+            class="global-search-dropdown__item"
+            :class="{ 'is-focused': isHeadFocused((i) => i.kind === 'website' && i.site.id === site.id) }"
+            data-nav-item
+            data-head-item
+            :title="withNewTabHint(site.url)"
+            @click="emit('selectWebsite', site, wantsNewTab($event))"
+            @auxclick.middle="emit('selectWebsite', site, wantsNewTab($event))"
+          >
+            <WebsiteFavicon :url="site.url" :size="20" class="global-search-dropdown__item-icon" />
+            <span class="global-search-dropdown__item-title">{{ websiteName(site) }}</span>
+            <span class="global-search-dropdown__item-path">{{ displayHost(site.url) }}</span>
+          </div>
+        </template>
+      </div>
+
+      <!-- ── The search list: windowed. Only the rows near the viewport exist, read from the
+           service by range as the list scrolls and dropped when they scroll away. ── -->
+      <div v-if="total > 0" class="global-search-dropdown__list">
+        <WindowedScroller ref="scroller" :key="listVersion" :count="total" :ensure-rows="ensureRows" thin class="global-search-dropdown__windowed">
+          <template #row="{ index }">
+            <template v-for="row in [rowAt(index)]" :key="index">
+              <div
+                v-if="row && row.kind === 'book'"
+                role="option"
+                class="global-search-dropdown__item"
+                :class="{ 'is-focused': isRowFocused(index) }"
+                data-nav-item
+                :title="withNewTabHint(summaryBook(row.bookId).parentPath ? `${summaryBook(row.bookId).title}\n${summaryBook(row.bookId).parentPath}` : summaryBook(row.bookId).title)"
+                @click="emit('selectCatalogBook', row.bookId, summaryBook(row.bookId).title, wantsNewTab($event))"
+                @auxclick.middle="emit('selectCatalogBook', row.bookId, summaryBook(row.bookId).title, wantsNewTab($event))"
+              >
+                <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+                <span class="global-search-dropdown__item-title">{{ summaryBook(row.bookId).title }}</span>
+                <span v-if="summaryBook(row.bookId).parentPath" class="global-search-dropdown__item-path">
+                  {{ summaryBook(row.bookId).parentPath }}
+                </span>
+              </div>
+              <div
+                v-else-if="row && row.kind === 'toc'"
+                role="option"
+                class="global-search-dropdown__item"
+                :class="{ 'is-focused': isRowFocused(index) }"
+                data-nav-item
+                :title="withNewTabHint(`${row.item.book.title} / ${row.item.tocPath}`)"
+                @click="emit('selectCatalogToc', row.item, wantsNewTab($event))"
+                @auxclick.middle="emit('selectCatalogToc', row.item, wantsNewTab($event))"
+              >
+                <IconLibraryGradient class="global-search-dropdown__item-icon global-search-dropdown__item-icon--catalog" />
+                <span class="global-search-dropdown__item-title">{{ row.item.book.title }} / {{ row.item.tocPath }}</span>
+                <span v-if="row.item.book.parentPath" class="global-search-dropdown__item-path">
+                  {{ row.item.book.parentPath }}
+                </span>
+              </div>
+              <div
+                v-else-if="row && row.kind === 'hebrewbooks'"
+                role="option"
+                class="global-search-dropdown__item"
+                :class="{ 'is-focused': isRowFocused(index) }"
+                data-nav-item
+                :title="withNewTabHint(row.book.author ? `${row.book.title}\n${row.book.author}` : row.book.title)"
+                @click="emit('selectHebrewBook', row.book, wantsNewTab($event))"
+                @auxclick.middle="emit('selectHebrewBook', row.book, wantsNewTab($event))"
+              >
+                <IconHebrewBooks class="global-search-dropdown__item-icon global-search-dropdown__item-icon--hebrewbooks" />
+                <span class="global-search-dropdown__item-title">{{ row.book.title }}</span>
+                <span v-if="row.book.author" class="global-search-dropdown__item-path">
+                  {{ row.book.author }}
+                </span>
+                <span v-if="row.book.printingYear" class="global-search-dropdown__item-path">
+                  ({{ row.book.printingYear }})
+                </span>
+              </div>
+              <div
+                v-else-if="row && row.kind === 'file'"
+                role="option"
+                class="global-search-dropdown__item"
+                :class="{ 'is-focused': isRowFocused(index) }"
+                data-nav-item
+                :title="withNewTabHint(`${row.file.addinName || row.file.displayName || row.file.fileName}\n${row.file.displayPath || row.file.fullPath}`)"
+                @click="emit('selectFile', row.file, wantsNewTab($event))"
+                @auxclick.middle="emit('selectFile', row.file, wantsNewTab($event))"
+              >
+                <component
+                  :is="getFileIcon(row.file).component"
+                  class="global-search-dropdown__item-icon"
+                  :style="{ color: getFileIcon(row.file).color }"
+                />
+                <span class="global-search-dropdown__item-title">{{ row.file.addinName || row.file.displayName || row.file.fileName }}</span>
+                <span class="global-search-dropdown__item-path">{{ row.file.displayPath || row.file.fullPath }}</span>
+              </div>
+              <!-- A row still being read: blank, at the row height, so the list never jumps. -->
+              <div v-else class="global-search-dropdown__item" aria-hidden="true" />
+            </template>
+          </template>
+        </WindowedScroller>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -485,14 +469,35 @@ const hostWindow = useHostWindow()
   border-radius: 8px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25), 0 1px 4px rgba(0, 0, 0, 0.12);
   max-height: var(--dropdown-max-height); /* CSS, not inline: the viewport fit clears inline max-height */
+  /* A column: the head (recents, pills, pages, websites) on top, the windowed list taking the rest. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* Above the book-view search bar (9999), which is anchored inside the pane:
+     the address bar overlays the title bar, so its dropdown covers the pane. */
+  z-index: 10000;
+}
+
+.global-search-dropdown__head {
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
   /* Never sideways: the pills' hidden full-width measuring row (FilterPills) is wider than the panel. */
   overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
-  /* Above the book-view search bar (9999), which is anchored inside the pane:
-     the address bar overlays the title bar, so its dropdown covers the pane. */
-  z-index: 10000;
+  /* The list keeps at least a few rows when the head is tall. */
+  max-height: 60%;
+}
+
+/* The list is as tall as its rows (one row = the title bar's height) up to what the panel has left. */
+.global-search-dropdown__list {
+  flex: 0 1 auto;
+  min-height: 0;
+  height: calc(var(--list-rows) * var(--title-bar-height));
+}
+.global-search-dropdown__list :deep(.global-search-dropdown__windowed) {
+  height: 100%;
 }
 
 /* ── Merged (address-bar) mode ────────────────────────────────────────────────
@@ -512,7 +517,7 @@ const hostWindow = useHostWindow()
 }
 
 .global-search-dropdown__source-pills {
-  /* Stays at the top while the results scroll under it. */
+  /* Stays at the top while the head scrolls under it. */
   position: sticky;
   top: 0;
   z-index: 2;
@@ -520,7 +525,7 @@ const hostWindow = useHostWindow()
   background: var(--bg-secondary);
 }
 .global-search-dropdown__section-header {
-  /* Sticks to the top of the dropdown's own scroll box while its rows pass
+  /* Sticks to the top of the head's own scroll box while its rows pass
      under it, so the reader always knows which source they are looking at.
      The tint is composited over --bg-secondary rather than left transparent:
      a sticky header sits above scrolling rows, so it needs to be opaque. */
@@ -538,16 +543,6 @@ const hostWindow = useHostWindow()
   background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-secondary));
   border-bottom: 1px solid var(--border-color);
   user-select: none;
-}
-
-.global-search-dropdown__index-status {
-  padding: 4px 12px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.global-search-dropdown__index-status.is-error {
-  color: var(--status-danger);
 }
 
 .global-search-dropdown__item {

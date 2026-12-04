@@ -524,6 +524,31 @@ public sealed class StringArg
     public string? Value { get; set; }
 }
 
+/// <summary>Args for <c>globalSearch</c> (the quick search of the home and address bars): the query
+/// with its source prefix already removed, HebrewBooks' local folder, and the cap per source.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class GlobalSearchArgs
+{
+    public string? Query { get; set; }
+    /// <summary>The query as the file index spells it; empty = the same as <see cref="Query"/>.</summary>
+    public string? FileQuery { get; set; }
+    public string? LocalFolder { get; set; }
+    /// <summary>Segments in the order the list shows them (0 catalog, 1 HebrewBooks, 2 files, 3 add-ins); empty = 0, 2, 3, 1.</summary>
+    public int[]? SegmentOrder { get; set; }
+    /// <summary>Bit mask of the segments the list shows (bit n = segment n); 0 = all.</summary>
+    public int SegmentMask { get; set; }
+}
+
+/// <summary>Args for <c>globalSearchRows</c>: rows [From, To) of an open quick search, over the segments in Mask.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class GlobalSearchRowsArgs
+{
+    public string? SearchId { get; set; }
+    public int Mask { get; set; }
+    public int From { get; set; }
+    public int To { get; set; }
+}
+
 /// <summary>Args for <c>userSpaceSearch</c>: the query and the user's roots, in the user's order.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceSearchArgs

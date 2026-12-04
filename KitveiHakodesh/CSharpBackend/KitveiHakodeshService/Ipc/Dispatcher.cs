@@ -69,6 +69,7 @@ public sealed class Dispatcher(
 
     /// <summary>The running folder searches (no index); the dispatcher is a singleton, so they live as long as the service.</summary>
     private readonly global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearch userSpaceFolderTextSearch = new();
+    private readonly global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearchSessions globalSearchSessions = new();
 
     /// <summary>Ops a host sends on a timer or to poll state, not because the user did
     /// something. They never touch the idle clock (see DispatchAsync).</summary>
@@ -1529,6 +1530,28 @@ public sealed class Dispatcher(
 
                 case "catalogTocStatus":
                     return RpcResponse.Ok(MsgPack.Ser(catalogToc.Status()));
+
+                // The home and address bars' quick search: catalog + HebrewBooks + files in ONE
+                // answer (Core GlobalQuickSearch), so the dropdown draws once per query.
+                case "globalSearch":
+                {
+                    var a = MsgPack.De<GlobalSearchArgs>(req.Args);
+                    int[] order = a.SegmentOrder is { Length: 4 } o ? o : [0, 2, 3, 1];
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearch.SearchAsync(
+                        a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
+                        a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
+                        catalogToc.Coordinator, locator.Coordinator,
+                        (query, localFolder, limit) => hebrewBooks.Search(query, localFolder, limit).Books,
+                        globalSearchSessions, ct)));
+                }
+
+                // Rows [from, to) of an open quick search: read from its stored fields now, nothing cached.
+                case "globalSearchRows":
+                {
+                    var a = MsgPack.De<GlobalSearchRowsArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(globalSearchSessions.ReadRows(
+                        a.SearchId ?? "", a.Mask == 0 ? 15 : a.Mask, a.From, a.To, ct)));
+                }
 
                 // ── UserSpace: one ranked search over the user's catalog categories + folders ──
                 // Full-text search of computer folders without an index (Core UserSpaceFolderTextSearch):

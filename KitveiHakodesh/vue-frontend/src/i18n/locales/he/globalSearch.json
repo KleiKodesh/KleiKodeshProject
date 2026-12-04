@@ -5,5 +5,7 @@
   "hebrewBooks": "היברו-בוקס",
   "files": "קבצים במחשב",
   "pages": "דפים",
-  "catalog": "קטלוג"
+  "catalog": "קטלוג",
+  "pillBuilding": "{name}: האינדקס נבנה{progress}",
+  "pillUnavailable": "{name}: לא זמין"
 }

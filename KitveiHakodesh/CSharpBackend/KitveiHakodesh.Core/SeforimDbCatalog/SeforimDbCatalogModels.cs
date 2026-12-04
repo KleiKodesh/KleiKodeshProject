@@ -68,6 +68,8 @@ public sealed class CatalogTocSearchResult
     public bool Waiting { get; set; }
     /// <summary>A build is running. With <see cref="Ready"/> = true the results are partial.</summary>
     public bool Indexing { get; set; }
+    /// <summary>The full number of ordered matches of a windowed search (SearchOrdered); 0 otherwise.</summary>
+    public int TotalMatches { get; set; }
 }
 
 /// <summary>Result of a book-title search (catalogTitleSearch wire shape). The not-ready

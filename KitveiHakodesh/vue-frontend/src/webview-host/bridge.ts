@@ -745,6 +745,58 @@ export async function catalogTocSearch(query: string): Promise<CatalogTocSearchR
   return serviceCall<CatalogTocSearchResult>('catalogTocSearch', { query })
 }
 
+/** Segments of the quick search's list: bit n of a mask = segment n (Core GlobalQuickSearchSegment). */
+export const GLOBAL_SEARCH_SEGMENT = { catalog: 0, hebrewBooks: 1, files: 2, addins: 3 } as const
+
+/** One row of the quick search's list: only the fields of its `kind` (a segment) are filled. */
+export type GlobalSearchRow = {
+  kind: number
+  bookId: number
+  /** -1 = no resolved line. */
+  lineIndex: number
+  /** " / "-joined TOC segments WITHOUT the book title; "" for a book. */
+  tocPath: string
+  level: number
+  treeOrder: number
+  hebrewBook?: import('@/features/hebrewbooks/hebrewBooksCatalog').HebrewBook | null
+  file?: FileSystemSearchHit | null
+}
+
+/** The quick search's one answer (Core GlobalQuickSearch): counts, the first window, and an id to read the rest by range. */
+export type GlobalSearchResponse = {
+  /** The catalog index's status fields (totalMatches = its full match count); its rows are not here. */
+  catalog: CatalogTocSearchResult & { totalMatches?: number }
+  searchId: string
+  /** Rows per segment, indexed by GLOBAL_SEARCH_SEGMENT. */
+  counts: number[]
+  firstRows: GlobalSearchRow[]
+  /** The file index is still being built: no file rows because of that, not because nothing matched. */
+  filesNotReady?: boolean
+  /** Estimated build progress 0-100 with filesNotReady; -1 = unknown. */
+  filesProgressPercent?: number
+  /** The file search failed (diagnostic text). */
+  filesError?: string | null
+  /** Service-side ms per source [catalog, hebrewBooks, files], -1 = unfinished (diagnostics). */
+  sourceMs?: number[]
+}
+
+/**
+ * The home bar's and address bar's quick search: catalog, HebrewBooks and computer files in ONE
+ * service call. `query` has its source prefix already removed; `fileQuery` is the same query as the
+ * file index spells it; `segmentOrder` lists the four segments in display order and `segmentMask`
+ * picks the ones shown (0 = all). Nothing is capped: read rows by range with `globalSearchRows`.
+ */
+export async function globalSearch(
+  query: string, fileQuery: string, localFolder: string | undefined, segmentOrder: number[], segmentMask: number,
+): Promise<GlobalSearchResponse> {
+  return serviceCall<GlobalSearchResponse>('globalSearch', { query, fileQuery, localFolder: localFolder ?? '', segmentOrder, segmentMask })
+}
+
+/** Rows [from, to) of an open quick search over the segments in `mask`; found = false once newer searches replaced it. */
+export async function globalSearchRows(searchId: string, mask: number, from: number, to: number): Promise<{ found: boolean; rows: GlobalSearchRow[] }> {
+  return serviceCall<{ found: boolean; rows: GlobalSearchRow[] }>('globalSearchRows', { searchId, mask, from, to })
+}
+
 /** One UserSpace root as the search sees it: a catalog category OR a computer folder. */
 export type UserSpaceSearchRoot = { categoryId?: number; folder?: string }
 
