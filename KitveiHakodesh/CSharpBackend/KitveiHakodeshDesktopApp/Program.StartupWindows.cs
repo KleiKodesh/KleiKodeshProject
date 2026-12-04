@@ -118,7 +118,8 @@ namespace KitveiHakodeshDesktopApp
             var entries = new List<string>();
             foreach (PageWindowForm window in PageWindows)
             {
-                if (window.PageOwner != main || window.IsDisposed || !window.Visible || window.WindowKey == null) continue;
+                // A window the reader just closed is hidden for a moment (PageWindowForm.CloseWhenAnotherWindowStays): when the app quits it still comes back.
+                if (window.PageOwner != main || window.IsDisposed || (!window.Visible && !PageWindowsClosing.Contains(window)) || window.WindowKey == null) continue;
                 Rectangle normal = window.WindowState == FormWindowState.Normal ? window.Bounds : window.RestoreBounds;
                 entries.Add(string.Format(CultureInfo.InvariantCulture, "{0}@{1},{2},{3},{4},{5}",
                     AppWindowName + window.WindowKey, normal.X, normal.Y, normal.Width, normal.Height,
