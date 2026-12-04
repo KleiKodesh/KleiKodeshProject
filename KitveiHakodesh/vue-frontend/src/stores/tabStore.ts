@@ -495,7 +495,7 @@ export const useTabStore = defineStore('tabs', () => {
       mainWindowClosed = true
       if (focusedWindow.value === '' && extraWindowKeys.value.length > 0) focusedWindow.value = extraWindowKeys.value[0]!
     }
-    for (const tab of closing) closeTab(tab.id)
+    for (const tab of closing) closeTab(tab.id, true)
   }
 
   // Access order (MRU) — see the mruTabs section below. Declared up here
@@ -1277,15 +1277,24 @@ export const useTabStore = defineStore('tabs', () => {
     approvedPdfClose.delete(id)
   }
 
-  function closeTab(id: string) {
+  /** `withWindow`: the tab closes because its window was closed (closeWindow), not on its own. */
+  function closeTab(id: string, withWindow = false) {
     const idx = tabs.value.findIndex((t) => t.id === id)
     if (idx === -1) return
     const tab = tabs.value[idx]!
-    if (guardPdfClose([tab], () => closeTab(id))) return
+    if (guardPdfClose([tab], () => closeTab(id, withWindow))) return
     releasePdfCloseState(id)
     disposeClosedTab(id)
     // The next active tab is the closed tab's neighbour in its own window.
     const windowKey = tab.windowKey ?? ''
+    // The app's last tab, closed on its own: its window stays and shows a home tab (closing
+    // the window is what quits the app). One change of the list, so the window never empties.
+    if (!withWindow && windowKey !== '' && tabs.value.length === 1) {
+      const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/', windowKey }
+      tabs.value = [home]
+      activeByWindow.value = { ...activeByWindow.value, [windowKey]: home.id }
+      return
+    }
     const visIdx = tabsIn(windowKey).indexOf(tab)
     tabs.value.splice(idx, 1)
     leaveWindowIfEmpty(windowKey, id, visIdx)
