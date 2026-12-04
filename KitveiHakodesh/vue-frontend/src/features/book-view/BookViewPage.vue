@@ -1063,6 +1063,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :get-active-toc-entry="getActiveTocEntry"
                     :get-toc-path="getTocPath"
                     :heading-lines="pagesHeadingLines"
+                    :alt-toc-label-map="altTocLabelMap"
                     @create-bookmark="createBookmark"
                     @ctrl-f="openContentSearch"
                   />

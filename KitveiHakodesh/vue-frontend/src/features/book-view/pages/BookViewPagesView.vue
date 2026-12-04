@@ -28,6 +28,7 @@ import { ZOOM_CONFIG, PAGES_ZOOM_MIN, useZoomHandler } from '@/composables/useZo
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
+import { altTocBreakSources, isAltTocLabelVisible, type AltTocLineLabels } from '../toc/altTocTextLabels'
 import { injectBookWordLinkTargets } from '../lines/bookWordLinkTargets'
 import type { LineItem, LinesTable } from '../lines/linesTable'
 import type { LineDecorations } from '../lines/useBookViewLinesTable'
@@ -74,6 +75,8 @@ const props = defineProps<{
   getTocPath?: (entry: TocEntry) => string
   /** The headings (the TOC's lines, in order), null until the TOC is in: two columns can set them across both. */
   headingLines?: readonly number[] | null
+  /** The alt-TOC labels by line (the lines view's): drawn in the text as it draws them. */
+  altTocLabelMap?: Map<number, AltTocLineLabels>
 }>()
 
 const emit = defineEmits<{
@@ -205,6 +208,23 @@ const textLayout = computed(() => settingsStore.pagesTextLayout)
 // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
 const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord))
 
+/** A line's alt-TOC labels of one type (the lines view's rule: none the text already shows nearby), joined with a middle dot. */
+function shownAltTocLabels(index: number, type: keyof AltTocLineLabels): string | undefined {
+  const map = props.altTocLabelMap
+  if (!map?.size) return undefined
+  const contentAt = (i: number) => (i >= 0 ? props.lines.contentAt(i) : null)
+  const sources = type === 'breaks' ? altTocBreakSources(index, contentAt) : [index]
+  const shown: string[] = []
+  for (const source of sources) {
+    const labels = map.get(source)?.[type]
+    if (!labels?.length) continue
+    const near = [source, source - 1, source + 1, index].map(contentAt)
+    for (const label of labels) if (!isAltTocLabelVisible(label, near) && !shown.includes(label)) shown.push(label)
+  }
+  return shown.length ? shown.join(' · ') : undefined
+}
+const attributeText = (text: string) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
 async function renderLines(first: number, count: number) {
   const blocks: { index: number; html: string }[] = []
   const hostDocument = pagesElement.value?.ownerDocument ?? hostWindow.document
@@ -232,11 +252,16 @@ async function renderLines(first: number, count: number) {
       // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
       // space after it parts it from the next line, outside the line's own text
       const keepNext = headingSet.value.has(row.lineIndex) ? ' data-keep-next' : ''
+      // a label before a line that starts a block, or a paragraph's first line, stands on a line of its own; inside running text it is inline
+      const startsBlock = !runsOn || startsParagraph
+      const breakLabel = startsBlock ? shownAltTocLabels(row.lineIndex, 'breaks') : undefined
+      const inlineLabel = !startsBlock ? shownAltTocLabels(row.lineIndex, 'inlines') : undefined
+      const labelAttribute = (breakLabel ?? inlineLabel) ? ` data-alt-toc="${attributeText((breakLabel ?? inlineLabel)!)}"` : ''
       blocks.push({
         index: row.lineIndex,
         html: runsOn
-          ? `<span class="book-page-line" data-index="${row.lineIndex}" data-paged-inline="reading-column-line book-page-line"><span class="line">${content}</span> </span>`
-          : `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"${keepNext}><div class="line">${content}</div></div>`,
+          ? `<span class="book-page-line" data-index="${row.lineIndex}" data-paged-inline="reading-column-line book-page-line"><span class="line"${labelAttribute}>${content}</span> </span>`
+          : `<div class="reading-column-line book-page-line" data-index="${row.lineIndex}"${keepNext}><div class="line"${labelAttribute}>${content}</div></div>`,
       })
     }
     // the pages keep the HTML they measured: the renderer's own cache would only grow with every page read
@@ -265,11 +290,12 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 3
+const PAGES_TEXT_RULES_VERSION = 4
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
-  return `${columns}${layout.openingWord ? 'w' : ''}v${PAGES_TEXT_RULES_VERSION}h${props.headingLines?.length ?? 0}`
+  // the alt-TOC labels add lines before some blocks: a map that arrives after the first layout lays the pages out again
+  return `${columns}${layout.openingWord ? 'w' : ''}v${PAGES_TEXT_RULES_VERSION}h${props.headingLines?.length ?? 0}a${props.altTocLabelMap?.size ?? 0}`
 })
 /** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
 const isReadyToLayOut = computed(() => props.headingLines != null)
@@ -427,6 +453,11 @@ defineExpose({
   line-height: inherit;
   margin-block: 0;
 }
+/* h1 and h2 are centred across the page, h3 within its column (the line rows justify their text by default) */
+[data-book-pages] .book-page-line :is(h1, h2, h3) {
+  text-align: center;
+  text-align-last: center;
+}
 /* paragraphs stand apart: half a line after each (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages] :is(div.book-page-line, .paged-paragraph) {
   margin-block-end: 0.5lh;
@@ -440,6 +471,20 @@ defineExpose({
    head of the next column or page */
 [data-book-pages] .is-short-paragraph {
   break-inside: avoid;
+}
+/* the alt-TOC labels as the lines view draws them (small, bold, faded): on a line of their own before a block, inline in running text */
+[data-book-pages] .line[data-alt-toc]::before {
+  content: attr(data-alt-toc);
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.35;
+  padding-block-end: 2px;
+}
+[data-book-pages] span.line[data-alt-toc]::before {
+  display: inline;
+  content: attr(data-alt-toc) ' ';
+  word-spacing: 0.6em;
 }
 /* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages][data-center-last='true'] .book-page-line {
