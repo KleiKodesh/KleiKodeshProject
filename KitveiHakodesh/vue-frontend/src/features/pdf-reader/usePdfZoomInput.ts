@@ -6,6 +6,8 @@ import type { PdfScroller } from './usePdfScroller'
 
 /** Zoom per wheel-delta unit (the factor is exp(-delta * gain)): about 0.5 % per unit. Bigger steps mean fewer redraws per gesture; 0.01 was too sensitive. */
 const WHEEL_ZOOM_GAIN = 0.005
+/** The largest wheel delta counted per event: exp(20 * 0.005) is about 10 % per event. */
+const WHEEL_MAX_DELTA = 20
 
 /**
  * Zoom input for the PDF scroller: Ctrl+wheel and trackpad pinch (both arrive as ctrl+wheel),
@@ -20,7 +22,9 @@ export function usePdfZoomInput(root: Ref<HTMLElement | null>, scroller: Ref<HTM
   useEventListener(scroller, 'wheel', (e: WheelEvent) => {
     if (!e.ctrlKey) return
     e.preventDefault()
-    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+    const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY
+    // A mouse notch reports 100 (a 65 % jump); one event moves the zoom by about 10 % at most (a pinch sends small deltas).
+    const delta = Math.max(-WHEEL_MAX_DELTA, Math.min(WHEEL_MAX_DELTA, pixels))
     pdf.zoomBy(Math.exp(-delta * WHEEL_ZOOM_GAIN), [e.clientX, e.clientY])
   }, { passive: false })
 
