@@ -1,5 +1,8 @@
 name: Repack artifact encrypted
 on:
+  push:
+    branches: [test/tab-restore]
+    paths: ['.github/workflows/repack-artifact.yml']
   workflow_dispatch:
     inputs:
       run_id: { description: 'run id', required: true }
@@ -12,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: "${{ inputs.artifact }}", run-id: "${{ inputs.run_id }}", github-token: "${{ github.token }}", path: in }
+        with: { name: "${{ inputs.artifact || 'test-release-v11.0.1' }}", run-id: "${{ inputs.run_id || '47232890189' }}", github-token: "${{ github.token }}", path: in }
       - run: |
           sudo apt-get install -y p7zip-full >/dev/null
           7z a -t7z -mhe=on -p"${{ secrets.PACK_PASSWORD }}" packed.7z ./in/* >/dev/null
           ls -la packed.7z
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release create "repack-${{ inputs.run_id }}" -R ${{ github.repository }} --prerelease --title "repack ${{ inputs.run_id }}" --notes "test build, delete after use" || true
-          gh release upload "repack-${{ inputs.run_id }}" packed.7z --clobber -R ${{ github.repository }}
+          gh release create "repack-${{ inputs.run_id || '47232890189' }}" -R ${{ github.repository }} --prerelease --title "repack ${{ inputs.run_id || '47232890189' }}" --notes "test build, delete after use" || true
+          gh release upload "repack-${{ inputs.run_id || '47232890189' }}" packed.7z --clobber -R ${{ github.repository }}
