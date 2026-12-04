@@ -47,6 +47,11 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
 
+# Shabbat (VITAL)
+
+- No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.
+  Check `TZ=Asia/Jerusalem date` before long runs on Fridays; stop and report before that time.
+
 # Replies
 
 - **Replies: full information, few words** (user, 2026-11-30: "I can't read a megillah for
