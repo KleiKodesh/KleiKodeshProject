@@ -135,6 +135,33 @@ namespace KitveiHakodesh.Core.SeforimDb
             return result;
         }
 
+        /// <summary>
+        /// Book and lineIndex of each line (search result click): the primary library's lines as
+        /// <see cref="GetLinePositions"/> answers them, an additional library's lines from that
+        /// library's file with line and book ids lifted into the global id space. A footnote line and a
+        /// line of a library that is not configured are absent.
+        /// </summary>
+        public List<LinePositionRow> GetLinePositionsAcrossLibraries(List<long> lineIds)
+        {
+            const long firstLibraryLine = 1L << SeforimDbLibraryId.LargeIdShift;
+            var result = GetLinePositions(lineIds.FindAll(id => id < firstLibraryLine).ConvertAll(id => (int)id));
+            var ofLibraries = lineIds.FindAll(id => id >= firstLibraryLine && !SeforimDbNoteIds.IsVirtual(id));
+            foreach (var group in ofLibraries.Distinct().GroupBy(id => SeforimDbLibraryId.ResolveLarge(id).Slot))
+            {
+                int slot = group.Key;
+                var reader = ReaderOfLibrary(slot);
+                if (reader == null) continue;
+                foreach (var (localLine, localBook, lineIndex) in reader.ReadLinePositions(group.Select(id => SeforimDbLibraryId.ResolveLarge(id).LocalId).ToList()))
+                    result.Add(new LinePositionRow
+                    {
+                        LineId = SeforimDbLibraryId.ToGlobalLarge(slot, localLine),
+                        BookId = SeforimDbLibraryId.ToGlobalSmall(slot, localBook),
+                        LineIndex = lineIndex,
+                    });
+            }
+            return result;
+        }
+
         /// <summary>The summaries of books that may belong to different libraries, in the order asked.</summary>
         private List<BookSummaryRow> GetBookSummariesAcrossLibraries(List<int> globalBookIds)
         {

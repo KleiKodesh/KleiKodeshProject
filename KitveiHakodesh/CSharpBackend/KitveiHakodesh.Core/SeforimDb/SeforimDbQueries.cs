@@ -2122,7 +2122,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 BindList(cmd, "p", ids);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
-                    list.Add(new LinePositionRow { LineId = r.GetInt32(0), BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1), LineIndex = r.IsDBNull(2) ? 0 : r.GetInt32(2) });
+                    list.Add(new LinePositionRow { LineId = r.GetInt64(0), BookId = r.IsDBNull(1) ? 0 : r.GetInt32(1), LineIndex = r.IsDBNull(2) ? 0 : r.GetInt32(2) });
             }
             return list;
         }

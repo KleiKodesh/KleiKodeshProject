@@ -1115,7 +1115,7 @@ public sealed class Dispatcher(
                 case "getLineContents":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContents(a.Primary().ConvertAll(id => (long)id)) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LineContentsResult { Rows = seforim.Queries.GetLineContentsAcrossLibraries(a.LineIds ?? new()) }));
                 }
 
                 case "getWordLinkAnchorsForLines":
@@ -1377,7 +1377,7 @@ public sealed class Dispatcher(
                 case "getLinePositions":
                 {
                     var a = MsgPack.De<LineIdsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositions(a.Primary()) }));
+                    return RpcResponse.Ok(MsgPack.Ser(new LinePositionsResult { Rows = seforim.Queries.GetLinePositionsAcrossLibraries(a.LineIds ?? new()) }));
                 }
 
                 // ── Seforim DB — dictionary sources (מצודת/מלבי״ם/מנחם/ערוך) ────
