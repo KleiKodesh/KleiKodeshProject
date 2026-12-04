@@ -180,7 +180,7 @@ public static class GlobalQuickSearch
 
     public static async Task<GlobalQuickSearchResult> SearchAsync(
         string query, string fileQuery, string? hebrewBooksLocalFolder, int[] segmentOrder, int segmentMask,
-        SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files,
+        SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files, bool catalogOnly, int[]? categoryIds,
         Func<string, string?, int, List<HebrewBook>> hebrewBooksSearch, GlobalQuickSearchSessions sessions,
         CancellationToken ct)
     {
@@ -190,16 +190,17 @@ public static class GlobalQuickSearch
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // The file index stores some words differently than people type them (the add-in shorthand),
         // so the files get their own spelling of the query; the other sources get the typed one.
-        var fileTask = files.LocateAsync(fileQuery, int.MaxValue, fileCts.Token);
+        var fileTask = catalogOnly ? Task.FromResult(new LocateDocumentsResult()) : files.LocateAsync(fileQuery, int.MaxValue, fileCts.Token);
         _ = fileTask.ContinueWith(_ => result.SourceMs[2] = (int)clock.ElapsedMilliseconds, TaskScheduler.Default);
         var catalogTask = Task.Run(() =>
         {
-            var matches = catalog.SearchOrdered(query, out var status);
+            var matches = catalog.SearchOrdered(query, categoryIds, out var status);
             result.SourceMs[0] = (int)clock.ElapsedMilliseconds;
             return (matches, status);
         }, ct);
         var hebrewBooksTask = Task.Run(() =>
         {
+            if (catalogOnly) return new List<HebrewBook>();
             var books = hebrewBooksSearch(query, hebrewBooksLocalFolder, int.MaxValue);
             result.SourceMs[1] = (int)clock.ElapsedMilliseconds;
             return books;

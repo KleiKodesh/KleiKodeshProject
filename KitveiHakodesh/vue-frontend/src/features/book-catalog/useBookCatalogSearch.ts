@@ -1,25 +1,21 @@
 /**
  * Catalog "file-system" search.
  *
- * One path, both modes: a single call to the Lucene catalog TOC index (`catalogTocSearch`)
- * answers the whole query — book-title docs and full-TOC-path docs are searched together and
- * come back ranked. Both modes reach it the same way: `serviceCall` to the KitveiHakodesh
- * service, which owns the index (Core SeforimDbCatalogIndex).
+ * One path, both modes: a single call to the catalog TOC index answers the whole query -
+ * book-title docs and full-TOC-path docs are searched together and come back ranked. Both modes
+ * reach it the same way: `serviceCall` to the KitveiHakodesh service, which owns the index
+ * (Core SeforimDbCatalogIndex).
  *
  * Ordering is the index's own and is preserved as-is: literal matches first, then TOC level,
  * then catalog tree order. Book hits are simply the level-0 docs, so they lead. Results are
- * never capped.
- *
- * Hosted formerly ran a separate two-phase pipeline (in-memory book match + TOC keyword
- * heuristics) because it had no index to query, which meant the same query ranked differently
- * in the two modes. That pipeline and its in-memory book index are deleted; book-title-only
- * lookups use the same index's title search (bookTitleSearch.ts).
+ * never capped, and the list is WINDOWED in data as well as in view: the service keeps the whole
+ * ordered match list open and this holds only the rows around the viewport, read by range
+ * (`ensureRows`) as the list scrolls and dropped when it scrolls away.
  */
 
-import { ref, watch, type Ref } from 'vue'
-import { refDebounced } from '@vueuse/core'
+import { ref, shallowReactive, watch, type Ref } from 'vue'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
-import { catalogTocSearch, userSpaceSearch, type UserSpaceSearchHit } from '@/webview-host/bridge'
+import { globalSearch, globalSearchRows, GLOBAL_SEARCH_SEGMENT, type GlobalSearchRow } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { LocalFileItem } from './bookCatalogTree'
 // ─── Public types ─────────────────────────────────────────────────────────────
@@ -39,157 +35,185 @@ export type TocFsItem = {
 export type FileSearchFsItem = { uid: string; kind: 'file'; file: LocalFileItem }
 export type SearchFsItem = BookFsItem | TocFsItem | FileSearchFsItem
 
-// ─── Lucene service search (dev) ──────────────────────────────────────────────
-
-/** One `catalogTocSearch` hit on the wire (serviceClient camelCases the msgpack keys). */
-type CatalogTocServiceHit = {
-  bookId: number
-  lineIndex: number // -1 = no resolved line
-  /** " / "-joined TOC segments WITHOUT the book title (prefixed client-side); "" for a title hit. */
-  tocPath: string
-  /** 0 = book-title hit, 1+ = TOC depth. */
-  level: number
-  treeOrder: number
+/** The page's view of an open search: a row count and the rows around the viewport. */
+export type BookCatalogSearchSource = {
+  /** Rows in the whole list. */
+  count: Ref<number>
+  /** The row at an index, once read and until dropped (reactive: it appears when it lands). */
+  itemAt: (index: number) => SearchFsItem | null
+  /** The scroller's row source: reads [start, end) from the service and drops the rows far away. */
+  ensureRows: (start: number, end: number) => Promise<void>
+  /** Changes when a different list replaces the shown one (a new search): the scrollers' key. */
+  listKey: Ref<number>
+  searching: Ref<boolean>
 }
 
-type CatalogTocServiceResult = {
-  ready: boolean
-  results: CatalogTocServiceHit[]
-  /** True when a newer search cancelled this one server-side — discard and retry. */
-  superseded?: boolean
-  error?: string | null
-  dbMissing?: boolean
-  builtBooks?: number
-  totalBooks?: number
-  buildFailure?: string | null
-}
+// ─── Windowed service search ──────────────────────────────────────────────────
 
 /** Poll interval while the service is still building the index (first start after a
- * seforim-DB change) — the search stays in its loading state until ready. */
+ * seforim-DB change) - the search stays in its loading state until ready. */
 const INDEX_NOT_READY_RETRY_MS = 1200
+/** Rows read per request, at least; a steady scroll finds the next rows waiting. */
+const FETCH_CHUNK = 60
+/** Rows kept either side of the viewport; the rest are dropped. */
+const KEEP_AROUND = 240
+/** The list redraws at most this often while answers keep arriving (same as the home dropdown). */
+const UI_UPDATE_MS = 120
+const CATALOG_MASK = 1 << GLOBAL_SEARCH_SEGMENT.catalog
+
+/** One catalog row of the wire as the page's row. The book's details load when the row renders (stores/bookSummaries). */
+function toItem(row: GlobalSearchRow): SearchFsItem | null {
+  if (row.kind !== GLOBAL_SEARCH_SEGMENT.catalog) return null
+  const book = summaryBook(row.bookId)
+  if (row.level === 0) return { uid: `b-${row.bookId}`, kind: 'book', book }
+  // The UI prepends the book title itself. Navigation is line-based (tocEntryId is no longer carried by the index).
+  return {
+    uid: `toc-${row.bookId}-${row.treeOrder}`,
+    kind: 'toc',
+    book,
+    tocEntryId: 0,
+    tocLineIndex: row.lineIndex >= 0 ? row.lineIndex : null,
+    tocTitle: row.tocPath.split(' / ').pop() ?? row.tocPath,
+    tocPath: row.tocPath,
+  }
+}
 
 /**
- * Dev path: the service's Lucene index over book titles + full TOC paths answers the
- * whole query in one call. The service's deterministic order (TOC level, then catalog
- * tree order) is preserved as-is — book hits are simply the level-0 docs, so they lead.
+ * The search runs on every keystroke (a newer search supersedes an older one). The service
+ * answers with the match count and the first rows; nothing else is held here.
  */
-function useLuceneCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
-  const debouncedQuery = refDebounced(searchQuery, 250, { maxWait: 600 })
-  const results = ref<SearchFsItem[]>([])
+function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>): BookCatalogSearchSource {
+  const count = ref(0)
+  const listKey = ref(0)
   const searching = ref(false)
-
+  const rows = shallowReactive(new Map<number, SearchFsItem>())
+  let searchId = ''
   let searchGeneration = 0
 
-  // The hits stay thin (ids and ranking). A row's book details are asked for when the windowed
-  // list renders that row, not for the whole - uncapped - result set.
-  const toItems = (hits: CatalogTocServiceHit[]): SearchFsItem[] => {
-    const items: SearchFsItem[] = []
-    for (const hit of hits) {
-      const book = summaryBook(hit.bookId)
-      if (hit.level === 0) {
-        items.push({ uid: `b-${hit.bookId}`, kind: 'book', book })
-      } else {
-        // The UI prepends the book title itself. Navigation is line-based (tocEntryId
-        // is no longer carried by the index).
-        const tocPath = hit.tocPath
-        items.push({
-          uid: `toc-${hit.bookId}-${hit.treeOrder}`,
-          kind: 'toc',
-          book,
-          tocEntryId: 0,
-          tocLineIndex: hit.lineIndex >= 0 ? hit.lineIndex : null,
-          tocTitle: tocPath.split(' / ').pop() ?? tocPath,
-          tocPath,
-        })
-      }
-    }
-    return items
+  function show(id: string, total: number, first: GlobalSearchRow[]) {
+    searchId = id
+    rows.clear()
+    first.forEach((row, i) => {
+      const item = toItem(row)
+      if (item) rows.set(i, item)
+    })
+    count.value = total
+    listKey.value++
   }
 
-  // Narrowed to some shelves: the same index, filtered by category in the service (Core UserSpaceSearch).
-  const fromCategoryHits = (hits: UserSpaceSearchHit[]): SearchFsItem[] =>
-    toItems(hits.filter((h) => h.bookId > 0).map((h, i) => ({ bookId: h.bookId, lineIndex: h.lineIndex, tocPath: h.tocPath, level: h.tocPath ? 1 : 0, treeOrder: i })))
-  const runSearch = async (query: string) => {
-    const ids = categoryIds?.value ?? []
-    if (!ids.length) {
-      const res = await catalogTocSearch(query)
-      return { res, items: () => toItems(res.results ?? []) }
-    }
-    const res = await userSpaceSearch(query, ids.map((categoryId) => ({ categoryId })))
-    return { res, items: () => fromCategoryHits(res.hits ?? []) }
+  // The search runs on every keystroke; the LIST on screen updates at most once per UI_UPDATE_MS
+  // (first answer at once, then the newest answer when the interval is up). Same as useGlobalSearch.
+  let uiTimer: ReturnType<typeof setTimeout> | undefined
+  let uiLatest: { id: string; total: number; first: GlobalSearchRow[] } | null = null
+  let lastShownAt = 0
+
+  function showNow(id: string, total: number, first: GlobalSearchRow[]) {
+    lastShownAt = performance.now()
+    show(id, total, first)
   }
 
-  // Instant clear so an emptied input doesn't keep showing stale results for 150ms.
-  watch(searchQuery, (rawQuery) => {
-    if (!rawQuery?.trim()) {
-      searchGeneration++
-      results.value = []
+  function apply(id: string, total: number, first: GlobalSearchRow[], immediate = false) {
+    if (immediate) {
+      if (uiTimer !== undefined) clearTimeout(uiTimer)
+      uiTimer = undefined
+      uiLatest = null
+      showNow(id, total, first)
+      return
+    }
+    const wait = UI_UPDATE_MS - (performance.now() - lastShownAt)
+    if (wait <= 0 && uiTimer === undefined) { showNow(id, total, first); return }
+    uiLatest = { id, total, first }
+    uiTimer ??= setTimeout(() => {
+      uiTimer = undefined
+      const latest = uiLatest
+      uiLatest = null
+      if (latest) showNow(latest.id, latest.total, latest.first)
+    }, Math.max(0, wait))
+  }
+
+  async function ensureRows(start: number, end: number): Promise<void> {
+    const id = searchId
+    const last = Math.min(end, count.value)
+    let first = -1
+    for (let i = Math.max(0, start); i < last; i++) if (!rows.has(i)) { first = i; break }
+    if (first < 0 || !id) return
+    const to = Math.min(count.value, Math.max(end, first + FETCH_CHUNK))
+    const read = await globalSearchRows(id, CATALOG_MASK, first, to)
+    if (id !== searchId) return
+    if (!read.found) { void run((searchQuery.value ?? '').trim()); return }
+    read.rows.forEach((row, k) => {
+      const item = toItem(row)
+      if (item) rows.set(first + k, item)
+    })
+    for (const index of [...rows.keys()]) {
+      if (index < start - KEEP_AROUND || index > end + KEEP_AROUND) rows.delete(index)
+    }
+  }
+
+  async function run(query: string): Promise<void> {
+    const generation = ++searchGeneration
+    if (!query) {
+      apply('', 0, [], true)
       searching.value = false
+      return
     }
-  })
+    searching.value = true
+    try {
+      // Retry while the index is still building - a newer search supersedes the loop.
+      for (;;) {
+        const res = await globalSearch(
+          query, query, undefined, [GLOBAL_SEARCH_SEGMENT.catalog], CATALOG_MASK, { categoryIds: categoryIds?.value ?? [] },
+        )
+        if (generation !== searchGeneration) return
+        const catalog = res.catalog
+        reportCatalogTocSearchResponse(catalog)
+        // Terminal failure (index unreadable, or no seforim DB) - stop polling; the
+        // shared index status tells the user why.
+        if (catalog.error || catalog.dbMissing || catalog.buildFailure) { apply('', 0, [], true); break }
+        if (catalog.ready && !catalog.superseded) {
+          // The same list as the one shown (typing through letters that do not change the matches):
+          // keep it, so the list is not redrawn.
+          const total = res.counts[GLOBAL_SEARCH_SEGMENT.catalog] ?? 0
+          const same = total === count.value && res.firstRows.every((row, i) => rows.get(i)?.uid === toItem(row)?.uid)
+          if (same) searchId = res.searchId
+          else apply(res.searchId, total, res.firstRows)
+          break
+        }
+        // superseded (requests raced on the pipe) -> re-issue promptly; not ready (index still building) -> poll slowly.
+        await new Promise((resolve) => setTimeout(resolve, catalog.superseded ? 150 : INDEX_NOT_READY_RETRY_MS))
+        if (generation !== searchGeneration) return
+      }
+    } catch {
+      if (generation === searchGeneration) {
+        reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
+        apply('', 0, [], true)
+      }
+    } finally {
+      if (generation === searchGeneration) searching.value = false
+    }
+  }
 
   watch(
-    [debouncedQuery, () => categoryIds?.value],
-    async ([rawQuery]) => {
-      const generation = ++searchGeneration
-      const query = (rawQuery ?? '').trim()
-      if (!query) {
-        results.value = []
-        searching.value = false
-        return
-      }
-
-      searching.value = true
-      try {
-        // Retry while the index is still building — a newer search supersedes the loop.
-        for (;;) {
-          const { res, items } = await runSearch(query)
-          if (generation !== searchGeneration) return
-          reportCatalogTocSearchResponse(res)
-          // Terminal failure (index unreadable, or no seforim DB) — stop polling; the
-          // shared index status tells the user why.
-          if (res.error || res.dbMissing || res.buildFailure) {
-            results.value = []
-            break
-          }
-          if (res.ready && !res.superseded) {
-            // Typing manager: identical hits keep the current array, so the list is not re-rendered
-            // (no flicker while the user types through letters that don't change the results).
-            const next = items()
-            const prev = results.value
-            if (next.length !== prev.length || next.some((it, i) => it.uid !== prev[i]!.uid)) results.value = next
-            break
-          }
-          // superseded (requests raced on the pipe) → re-issue promptly; not-ready
-          // (index still building) → poll slowly.
-          await new Promise((resolve) => setTimeout(resolve, res.superseded ? 150 : INDEX_NOT_READY_RETRY_MS))
-          if (generation !== searchGeneration) return
-        }
-      } catch {
-        if (generation === searchGeneration) {
-          reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
-          results.value = []
-        }
-      } finally {
-        if (generation === searchGeneration) searching.value = false
-      }
-    },
+    [() => (searchQuery.value ?? '').trim(), () => categoryIds?.value],
+    ([query]) => { void run(query as string) },
     { immediate: true },
   )
 
-  return { results, searching }
+  return { count, itemAt: (index) => rows.get(index) ?? null, ensureRows, listKey, searching }
 }
 
-// ─── Composable ───────────────────────────────────────────────────────────────
+// ─── Composables ──────────────────────────────────────────────────────────────
+
+/** An already-complete list (the UserSpace search) as a source: every row is present, nothing to fetch. */
+export function arraySearchSource(items: Ref<SearchFsItem[]>, searching: Ref<boolean>): BookCatalogSearchSource {
+  const count = ref(items.value.length)
+  const listKey = ref(0)
+  watch(items, (list) => { count.value = list.length; listKey.value++ })
+  return { count, itemAt: (index) => items.value[index] ?? null, ensureRows: async () => {}, listKey, searching }
+}
 
 export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
-  // Both modes run the SAME Lucene index, reached the same way: `serviceCall` to the
-  // KitveiHakodesh service, which owns it.
-  //
-  // Hosted used to fall through to a manual two-phase pipeline here — an in-memory book match
-  // plus TOC keyword heuristics — because it had no index to query. That made the same query
-  // rank differently depending on which mode the app ran in. It is deleted rather than kept
-  // behind a flag: there is no longer a code path that can reach it. The heuristics modules
-  // it depended on are deleted too.
-  return useLuceneCatalogSearch(searchQuery, categoryIds)
+  // Both modes run the SAME index, reached the same way: `serviceCall` to the KitveiHakodesh
+  // service, which owns it. There is no other path (the old in-memory pipeline is deleted).
+  return useWindowedCatalogSearch(searchQuery, categoryIds)
 }

@@ -20,6 +20,7 @@ import { useUserSpace } from './useUserSpace'
 import { useFolderTextSearch } from './useFolderTextSearch'
 import { pickFolder, userSpaceSearch, type UserSpaceSearchRoot } from '@/webview-host/bridge'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import type { SearchBook } from '@/stores/bookSummaries'
@@ -588,8 +589,10 @@ watchDebounced(
 // The hits are cached in IndexedDB as they stream (folderSearchCacheStore) and the scroll place is saved with the tab: a tab
 // switched back to, a reload or a restart shows the results at once, where the reader was. Until the filter is touched the results
 // stay inside the scope they were searched in.
-const scrollMirrorKey = `folder-search.scroll:${tabId}`
-const queryMirrorKey = `folder-search.query:${tabId}`   // the searched text, written synchronously so a returning page shows it at once
+// Tab ids restart at 1 in every workspace, so both keys carry the workspace's storage id.
+const mirrorOwner = `${useWorkspaceStore().storageId}:${tabId}`
+const scrollMirrorKey = `folder-search.scroll:${mirrorOwner}`
+const queryMirrorKey = `folder-search.query:${mirrorOwner}`   // the searched text, written synchronously so a returning page shows it at once
 const restoredScroll = ref<{ i: number; o: number } | null>(null)
 
 let restoredFilterKey = ''

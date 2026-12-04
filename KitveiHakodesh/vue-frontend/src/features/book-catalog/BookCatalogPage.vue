@@ -34,7 +34,7 @@ const {
   searchQuery,
   isSearching,
   treeItems,
-  searchItems,
+  searchSource,
   searchCategoryIds,
   tocSearching,
   load,
@@ -210,8 +210,8 @@ function onSelectToc(item: TocFsItem, openInNewTab = false) {
   )
 }
 function onSearchEnter() {
-  const only = searchItems.value[0]
-  if (isSearching.value && searchItems.value.length === 1 && only && only.kind !== 'file') onSelectBook(only.book)
+  const only = searchSource.itemAt(0)
+  if (isSearching.value && searchSource.count.value === 1 && only && only.kind !== 'file') onSelectBook(only.book)
 }
 </script>
 
@@ -304,19 +304,19 @@ function onSearchEnter() {
              forwarded straight through to the pane-navigation helper. -->
         <template v-if="isSearching">
           <MessageBanner
-            v-if="isCatalogIndexUnavailable && catalogIndexStatusText && !searchItems.length"
+            v-if="isCatalogIndexUnavailable && catalogIndexStatusText && !searchSource.count.value"
             class="error-msg"
             :message="catalogIndexStatusText"
             :dismissible="false"
           />
           <LoadingAnimation
-            v-else-if="tocSearching && !searchItems.length"
+            v-else-if="tocSearching && !searchSource.count.value"
             :text="catalogIndexStatusText ?? undefined"
           />
           <BookCatalogSearch
             ref="searchResultsRef"
             v-else
-            :items="searchItems"
+            :source="searchSource"
             :view="searchResultsView"
             :searching="tocSearching"
             @select-book="onSelectBook"

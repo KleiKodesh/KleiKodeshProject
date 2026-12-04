@@ -1,2 +1,82 @@
+ned to make sure proper lock in search engine
 
+investiage ossiiblty of vst and desktop sharing env by launching one of fteh other probably bad isea
+
+is state of bookveow paged ect prssited
+
+when app start in hompage tab it doenst focus on the input
+
+drop down of home oage search jtters due to rts need to use soem debounce?
+
+muit window view closing the athched winows image wil close teh whole app
+next sesing wil restore all winows
+like wise long click on any f teh x buttons will also do this
+
+
+התקנה נקייה checkbox should always be aoable
+@pcinfogmach עשיתי תיקון ולא עזר
+אגב, זה לא איפס לי את התוכנה, ככה זה אמור להיות ?
+
+
+תצוגת עמודים
+in ריטבא על ראש השנה
+מילה פותחת is showing on top of paragraph its suppsed to be inline with pargaph with  anothce under it so that first line in paragraph is full width and teh line under it strtes indented e.g. teh notch teh notchs width is calculated by width of first word stratng form first word and ending at end of first space
+
+headers fromatiing 
+h1 ful lwidth even in 2 coluns wil be full width of page and cetered
+h2 full width even in 2 columns layout adn be centered 
+h3 in teh column but cnetred within teh column 
+alt toc within the column boundries and algned to teh right
+and of course have sufiicent spacing before and after for all headers/toc items at toc gets less sapcing and formmated exactly but exatly as they are in the line view wand not part of teh flow of text ame trick exatly sma esize same evrtyhng
+
+also alt toc items will be renders in teh pages heder e,g pagnumber in footer adn alt tic full path with middle dot seprotor in header pages with 2 at tics wik show both but 2 chikdern of the same full path wil share one like בראשית middle dot שישי - שביעי (main toc is in teh address bar anyhow so no need
+alt toc wil also br rendered within te text just like in the continues view
+
+both in fastDocView adn bookview allow user to choose wehr to place the page number in header or footer roght or left
+ if in heder then for uneven pegs 1,3 etc put it on teh elft of teh header area and in even pages 2,4, etc put on the right fo teh page 
+
+paeg number is too small and too far down
+and add noce elemnt Unicode to teh number form right and left lik ethis:   page number   
+
+allow user to choos page margins
+
+bring back split view within tab! not as seprat set of tab retehr as anoteh view within teh tab with 2 adres bars though
+sometimes extra space between paragps can be teh cause of the column misaligmnet
+
+swithing tabs while calculating pges wont cause it restart retehr oick up frm where was holding
+
+mee for speed first use simplified layout without aligned columns adn without taking care fo ophned lines (last line of pargaph in next page column / first line of paragraph at end of prviovus pag/ column)
+the way to fo it is without these 2 coreectors and tehn once we know which text belongs in which page then on demand whedn teh widnowed scoller pints thme we will do tese 2 corrections
+likewise for frust word bokded enlraged adn its notch all on demand since its smaml on demand changes and not suppsed to cause major shifts
+this wil mean that sometimes it wont be perfect but thats fine
+
+בית יוסף very long book cant dearg teh scoller keeps updating on me mybe yes better to use same sysytme as the windowed scoler and not place holder systme
+
+so far when sithing tabs it raclcuates the pages again i thought we were persisiting teh indexes
+indexes are simply wofssets wehre page starts and where it ends based on line index and ofsset within line veru very simple realy! and doenst need pari per line all it needs is start of each page which = end of pravius page so on elong array of lin enumebr with ofsset within line simple and legent
+so the idea is claculte page start and end and save that then teh actual layout is done only within th ewondowed data
+
+loading animation if stil serahcing for hom epage drodown or myeb progress bar or beeter yet same debonce we implemented in the catalogue
+
+chrometabs still are not being colored imidiatly at start they are waiting til they get a mssage from te app maybe prsit their color in the app embedded setiings
+
+fts paeg highlight should be full puplr not dimmed
+
+fts result open use same mthod as teh fts result for fast doc view with shearch box so user can dimiss teh gighlights
+
+side panl search onput for catloge is higher up the for fts page
+
+allow zoom in for pages in side panel with percantges since any how thats why stuf tehre are smaller but only for content and remember zoom pestst it also allow with track pad
+
+side penl fts page rsults info icon should be at left side fo header
+
+chrometabs cnat switch teh places of scond tab with first tab only form 2 up 2 with 3 etc but not 2 with 1 however 1 with 2 does work
+
+side panel fts results click navigate to new tab not the current tab?!
+
+fts results when opening the book shouldn't higliht all only whaever is highlighted currently in teh snippet but in th hwole line
+
+asllow previw mde in fts also when in side apnel
+
+פריסת עמוד should be persisted per book and not be a glocbal settings
 

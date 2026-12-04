@@ -15,6 +15,7 @@ import { searchCachePinOwner } from '@/stores/tabStatePersistence'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { lsGet, lsSet, lsDelete } from '@/utils/persistence'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 import FullTextSearchBar from './FullTextSearchBar.vue'
 import FullTextSearchResultsList from './FullTextSearchResultsList.vue'
 import SearchStageRow from './SearchStageRow.vue'
@@ -43,7 +44,8 @@ const tabId = paneNavigation.activeTabId
 // boot restored the PREVIOUS save (tab-switch saves worked because the SPA keeps running
 // long enough for IDB to commit). localStorage writes are synchronous and survive teardown,
 // so the mirror always holds the latest position; boot prefers it over the IDB value.
-const scrollMirrorKey = `search.scroll:${tabId}`
+// Tab ids restart at 1 in every workspace, so the key carries the workspace's storage id.
+const scrollMirrorKey = `search.scroll:${useWorkspaceStore().storageId}:${tabId}`
 
 // In the rail's side panel the results start smaller: a narrow companion column beside the
 // book. Still the reader's to change (Ctrl+wheel / Ctrl+±).

@@ -1540,7 +1540,7 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearch.SearchAsync(
                         a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
                         a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
-                        catalogToc.Coordinator, locator.Coordinator,
+                        catalogToc.Coordinator, locator.Coordinator, a.CatalogOnly, a.CategoryIds,
                         (query, localFolder, limit) => hebrewBooks.Search(query, localFolder, limit).Books,
                         globalSearchSessions, ct)));
                 }

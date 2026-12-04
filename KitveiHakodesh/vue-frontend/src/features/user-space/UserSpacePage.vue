@@ -13,6 +13,7 @@ import UserSpaceCatalogPicker from './UserSpaceCatalogPicker.vue'
 import BookCatalogSearch from '@/features/book-catalog/BookCatalogSearch.vue'
 import type { TocFsItem } from '@/features/book-catalog/useBookCatalogSearch'
 import { useUserSpaceSearch } from './useUserSpaceSearch'
+import { arraySearchSource } from '@/features/book-catalog/useBookCatalogSearch'
 import { useCatalogPageShell } from '@/features/book-catalog/useCatalogPageShell'
 import { useSearchIndexStatus, useLocalFileIndexBuildPolling } from '@/composables/useSearchIndexStatus'
 import { useUserSpace } from './useUserSpace'
@@ -64,6 +65,7 @@ watch(roots, (list) => {
 })
 
 const { results: searchItems, searching: searchBusy, isSearching } = useUserSpaceSearch(searchQuery, searchRoots)
+const searchSource = arraySearchSource(searchItems, searchBusy)
 
 const {
   activeViewComponent, activeViewProps, searchResultsView, isCardsView, setView,
@@ -319,7 +321,7 @@ function confirmRemove() {
           <BookCatalogSearch
             v-else
             ref="searchResultsRef"
-            :items="searchItems"
+            :source="searchSource"
             :view="searchResultsView"
             :searching="searchBusy"
             @select-book="onSelectBook"

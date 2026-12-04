@@ -117,6 +117,13 @@ public sealed partial class SeforimDbCatalogIndex
 
         public readonly List<RankedEntry> Entries = [];
 
+        // Streaming truncation (single-word queries only: no order discard runs before the per-structure
+        // rule there). A match that the best of its (literal, book, structure) group already beats can
+        // never survive that rule, because the best only improves while collecting. Title rows and rows
+        // whose own name adds a typed word are never dropped, so the rule sees the same input otherwise.
+        private readonly Dictionary<(bool, int, int), (int Matched, int Level)> _best = new();
+        private bool CanPrune => _proximity is null;
+
         public RankCollector(
             CancellationToken ct, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, VariantLookup? variants,
             FixedBitSet? literalDocIds, Dictionary<int, CoveredTitle> coveredTitles,
@@ -189,12 +196,8 @@ public sealed partial class SeforimDbCatalogIndex
             var reader = context.AtomicReader;
             _docBase = context.DocBase;
             _path = LucenePostings.Open(reader, FieldFullTocPath, _words, positions: true);
-            _author = LucenePostings.Open(reader, FieldAuthor, _words, positions: false);
-            _catalog = LucenePostings.Open(reader, FieldCatalog, _words, positions: false);
             _leaf = LucenePostings.Open(reader, FieldLeafWords, _words, positions: false);
-            _quoted = LucenePostings.Open(reader, FieldQuotedKey, _quotedKeys, positions: false);
             _bookIds = reader.GetNumericDocValues(FieldBookIdDv);
-            _mainWork = reader.GetNumericDocValues(FieldMainWorkDv);
             _levels = reader.GetNumericDocValues(FieldLevelDv);
             _structures = reader.GetNumericDocValues(FieldStructureDv);
             _leafDistinct = reader.GetNumericDocValues(FieldLeafDistinctWordsDv);
@@ -205,12 +208,11 @@ public sealed partial class SeforimDbCatalogIndex
         {
             if ((Entries.Count & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
 
-            // Where each vocabulary word is in this doc, and the path positions of the order words.
+            // PHASE 1, every match: only what the order discard and the per-structure truncation read
+            // (path words and positions, level, book, structure, literal, leaf coverage, words matched,
+            // proximity). The other keys are built for the survivors, in CompleteKeys.
             for (int i = 0; i < _words.Count; i++)
             {
-                _onAuthor[i] = LucenePostings.At(_author[i], doc);
-                _onLeaf[i] = LucenePostings.At(_leaf[i], doc);
-                _onCatalog[i] = LucenePostings.At(_catalog[i], doc);
                 _pathFreq[i] = LucenePostings.FreqAndPositions(_path[i], doc, _positions[i]);
                 _onPath[i] = _pathFreq[i] > 0;
             }
@@ -224,10 +226,8 @@ public sealed partial class SeforimDbCatalogIndex
                 // Literal when there is no literal set (variant search never ran, so every hit
                 // is by definition literal) or the doc is in it.
                 IsLiteral = _literalDocIds is null || _literalDocIds.Get(globalDoc),
-                MatchesTitleOrAuthor = EveryToken(PathOrAuthor),
                 Level = level,
                 IsAltToc = level > 0 && structureId != RegularTocStructureId,
-                MainWork = (int)(_mainWork?.Get(doc) ?? 0),
             };
             if (_coveredTitles.TryGetValue(bookId, out var title))
             {
@@ -237,8 +237,6 @@ public sealed partial class SeforimDbCatalogIndex
                 // "Tehillim", "Kuzari" for "ha-Kuzari"). Only the WHOLE title - a variant that
                 // merely shares one title word ("shearim" / "shiurim") stays a variant.
                 keys.IsLiteral = true;
-                // ...and every typed word is on the book's own title.
-                keys.MatchesTitleOrAuthor = true;
                 keys.TitleDistinctWords = title.DistinctWords;
                 keys.TitleLengthGap = title.LengthGap;
             }
@@ -248,23 +246,28 @@ public sealed partial class SeforimDbCatalogIndex
             }
             else
             {
+                foreach (int w in _leafWord) _onLeaf[w] = LucenePostings.At(_leaf[w], doc);
                 keys.LeafCovered = LeafCovered(doc);
                 keys.LeafAddsWord = keys.LeafCovered && (_leafAdds?.Get(doc) ?? 0) != 0;
             }
-            // A base text whose category supplies the typed words the title lacks: the query
-            // names its collection ("bavli" -> the tractates, "midrash rabbah" -> Bereshit
-            // Rabbah). It then counts as a match on its own name.
-            if (level == 0 && keys.MainWork == 2 && !keys.MatchesTitleOrAuthor
-                && EveryToken(PathAuthorOrCatalog))
-            {
-                keys.CollectionNamed = true;
-                keys.MatchesTitleOrAuthor = true;
-            }
-            foreach (var q in _quoted)
-                if (LucenePostings.At(q, doc)) { keys.QuotedFormMatch = true; break; }
-            keys.AuthorNamed = EveryToken(AuthorOnly);
             keys.WordsMatched = WordsMatched();
             _proximity?.Measure(_positionsOfOrderWord, ref keys);
+
+            if (CanPrune && level > 0 && !keys.LeafAddsWord)
+            {
+                var group = (keys.IsLiteral, bookId, structureId);
+                if (_best.TryGetValue(group, out var best)
+                    && (keys.WordsMatched < best.Matched || (keys.WordsMatched == best.Matched && level > best.Level)))
+                    return;
+            }
+            if (CanPrune)
+            {
+                var group = (keys.IsLiteral, bookId, structureId);
+                if (!_best.TryGetValue(group, out var best)
+                    || keys.WordsMatched > best.Matched
+                    || (keys.WordsMatched == best.Matched && level < best.Level))
+                    _best[group] = (keys.WordsMatched, level);
+            }
 
             Entries.Add(new RankedEntry
             {
@@ -275,6 +278,61 @@ public sealed partial class SeforimDbCatalogIndex
                 StructureId = structureId,
                 Keys = keys,
             });
+        }
+
+        /// <summary>
+        /// PHASE 2, the survivors of the set rules only: the keys that need the author, category and
+        /// quoted-form postings and the main-work column. Read in doc order through each segment, the
+        /// postings enums being forward-only.
+        /// </summary>
+        public void CompleteKeys(IndexSearcher searcher, List<RankedEntry> entries)
+        {
+            var leaves = searcher.IndexReader.Leaves;
+            var order = new int[entries.Count];
+            for (int i = 0; i < order.Length; i++) order[i] = i;
+            Array.Sort(order, (x, y) => entries[x].DocId.CompareTo(entries[y].DocId));
+            int opened = -1, leaf = 0, done = 0;
+            foreach (int idx in order)
+            {
+                if ((done++ & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
+                var entry = entries[idx];
+                while (leaf + 1 < leaves.Count && entry.DocId >= leaves[leaf + 1].DocBase) leaf++;
+                if (leaf != opened)
+                {
+                    var reader = leaves[leaf].AtomicReader;
+                    _path = LucenePostings.Open(reader, FieldFullTocPath, _words, positions: false);
+                    _author = LucenePostings.Open(reader, FieldAuthor, _words, positions: false);
+                    _catalog = LucenePostings.Open(reader, FieldCatalog, _words, positions: false);
+                    _quoted = LucenePostings.Open(reader, FieldQuotedKey, _quotedKeys, positions: false);
+                    _mainWork = reader.GetNumericDocValues(FieldMainWorkDv);
+                    opened = leaf;
+                }
+                int doc = entry.DocId - leaves[leaf].DocBase;
+                for (int i = 0; i < _words.Count; i++)
+                {
+                    _onPath[i] = LucenePostings.At(_path[i], doc);
+                    _onAuthor[i] = LucenePostings.At(_author[i], doc);
+                    _onCatalog[i] = LucenePostings.At(_catalog[i], doc);
+                }
+                var keys = entry.Keys;
+                keys.MainWork = (int)(_mainWork?.Get(doc) ?? 0);
+                // A covered title has every typed word on the book's own title.
+                keys.MatchesTitleOrAuthor = keys.TitleCovered || EveryToken(PathOrAuthor);
+                // A base text whose category supplies the typed words the title lacks: the query
+                // names its collection ("bavli" -> the tractates, "midrash rabbah" -> Bereshit
+                // Rabbah). It then counts as a match on its own name.
+                if (entry.Level == 0 && keys.MainWork == 2 && !keys.MatchesTitleOrAuthor
+                    && EveryToken(PathAuthorOrCatalog))
+                {
+                    keys.CollectionNamed = true;
+                    keys.MatchesTitleOrAuthor = true;
+                }
+                foreach (var q in _quoted)
+                    if (LucenePostings.At(q, doc)) { keys.QuotedFormMatch = true; break; }
+                keys.AuthorNamed = EveryToken(AuthorOnly);
+                entry.Keys = keys;
+                entries[idx] = entry;
+            }
         }
 
         private const int PathOrAuthor = 0, PathAuthorOrCatalog = 1, AuthorOnly = 2;

@@ -3,7 +3,7 @@ import { ref, watch, markRaw } from 'vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
-import type { SearchFsItem } from './useBookCatalogSearch'
+import type { BookCatalogSearchSource, SearchFsItem } from './useBookCatalogSearch'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { dotPath } from './dotPath'
@@ -13,7 +13,7 @@ import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 // Drop-in replacement for BookCatalogSearch.Tiles.vue: same props, emits and
 // exposed keyboard hook, rendered with the browse view's card look
 // (BookCatalogView.Cards.vue).
-const props = defineProps<{ items: SearchFsItem[] }>()
+const props = defineProps<{ source: BookCatalogSearchSource }>()
 const emit = defineEmits<{ select: [SearchFsItem, boolean] }>()
 
 // Windowed: results are never capped, so only the lines of cards near the viewport exist.
@@ -31,7 +31,8 @@ const itemTitle = (item: SearchFsItem) =>
 // card, never for all hits: reading a hit's book (title, authors, path) is what asks for its
 // details, and results are never capped.
 function cardAt(i: number): CardData {
-  const item = props.items[i]!
+  const item = props.source.itemAt(i)
+  if (!item) return { key: `pending-${i}`, title: '', path: '', icon: BOOK_ICON, color: '#B5451B', open: () => {} }
   return {
     key: item.uid,
     title: itemTitle(item),
@@ -51,15 +52,15 @@ function cardAt(i: number): CardData {
 // Combobox model: DOM focus stays in the page's search input, which forwards its
 // keydown here. Nothing here may take focus.
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
-  onActivate: (i, openInNewTab) => emit('select', props.items[i]!, openInNewTab),
+  getCount: () => props.source.count.value,
+  onActivate: (i, openInNewTab) => { const item = props.source.itemAt(i); if (item) emit('select', item, openInNewTab) },
   // Most cards have no element: the grid's scroller lands on the highlighted one's line.
   scrollIntoView: (index) => gridRef.value?.revealIndex(index),
   getColumnsPerRow: () => gridRef.value?.columns ?? 1,
 })
 
 watch(
-  () => props.items,
+  () => props.source.listKey.value,
   () => {
     focusedIndex.value = -1
   },
@@ -73,7 +74,7 @@ defineExpose({
 </script>
 
 <template>
-  <WindowedCardGrid ref="gridRef" class="catalog-cards" :count="props.items.length" view="cards" :list-key="props.items" stretch @mousedown.prevent>
+  <WindowedCardGrid ref="gridRef" class="catalog-cards" :count="props.source.count.value" view="cards" :list-key="props.source.listKey.value" :ensure-items="props.source.ensureRows" stretch @mousedown.prevent>
     <template #item="{ index }">
       <HomeSuggestionCard :card="cardAt(index)" :class="{ 'is-focused': focusedIndex === index }" />
     </template>

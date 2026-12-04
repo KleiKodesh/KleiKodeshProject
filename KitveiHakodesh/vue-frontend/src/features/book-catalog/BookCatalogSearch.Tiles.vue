@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
-import type { SearchFsItem } from './useBookCatalogSearch'
+import type { BookCatalogSearchSource, FileSearchFsItem, SearchFsItem } from './useBookCatalogSearch'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
@@ -9,26 +9,29 @@ import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composab
 
 // LEGACY: superseded by BookCatalogSearch.Cards.vue (same props, emits and
 // exposed hooks). Kept, like BookCatalogView.Tiles.vue, to swap back to.
-const props = defineProps<{ items: SearchFsItem[] }>()
+const props = defineProps<{ source: BookCatalogSearchSource }>()
 const emit = defineEmits<{ select: [SearchFsItem, boolean] }>()
 
 // Windowed: results are never capped, so only the lines of tiles near the viewport exist.
 const gridRef = ref<InstanceType<typeof WindowedCardGrid> | null>(null)
 
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
-  onActivate: (i, openInNewTab) => emit('select', props.items[i]!, openInNewTab),
+  getCount: () => props.source.count.value,
+  onActivate: (i, openInNewTab) => { const item = props.source.itemAt(i); if (item) emit('select', item, openInNewTab) },
   scrollIntoView: (index) => gridRef.value?.revealIndex(index),
   getColumnsPerRow: () => gridRef.value?.columns ?? 1,
 })
 
 watch(
-  () => props.items,
+  () => props.source.listKey.value,
   () => {
     focusedIndex.value = -1
   },
 )
 
+const fileOf = (i: number) => (source.itemAt(i) as FileSearchFsItem).file
+const isFile = (i: number) => source.itemAt(i)?.kind === 'file'
+const source = props.source
 const itemTitle = (item: SearchFsItem) => {
   if (item.kind === 'file') return fileTitle(item.file)
   return item.kind === 'toc' ? `${item.book.title} / ${item.tocPath}` : item.book.title
@@ -45,7 +48,8 @@ function itemTooltip(item: SearchFsItem): string {
 
 function selectItem(i: number, event?: MouseEvent) {
   focusedIndex.value = i
-  emit('select', props.items[i]!, wantsNewTab(event))
+  const item = props.source.itemAt(i)
+  if (item) emit('select', item, wantsNewTab(event))
 }
 
 defineExpose({
@@ -56,29 +60,30 @@ defineExpose({
 </script>
 
 <template>
-  <WindowedCardGrid ref="gridRef" :count="items.length" view="tiles" :list-key="items">
+  <WindowedCardGrid ref="gridRef" :count="source.count.value" view="tiles" :list-key="source.listKey.value" :ensure-items="source.ensureRows">
     <template #item="{ index: i }">
     <!-- A <button>, like the browse grid's and the home page's: it is a control,
          and unlike a div it does not stretch to fill its grid cell, which is what
          keeps it the same 72px as theirs. -->
     <button
+      v-if="source.itemAt(i)"
       type="button"
       class="tile"
       data-nav-item
       tabindex="-1"
       :class="{ 'is-focused': focusedIndex === i }"
-      :title="itemTooltip(items[i]!)"
+      :title="itemTooltip(source.itemAt(i)!)"
       @mousedown.prevent
       @click="selectItem(i, $event)"
       @auxclick.middle="selectItem(i, $event)"
     >
-      <div v-if="items[i]!.kind === 'file'" class="tile-icon file-icon" :style="{ color: fileIcon(items[i]!.file).color }"><component :is="fileIcon(items[i]!.file).icon20" /></div>
+      <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
         <div v-else class="tile-icon"><IconLibraryGradient /></div>
-      <span class="tile-label"><span class="tile-label-text">{{ itemTitle(items[i]!) }}</span></span>
+      <span class="tile-label"><span class="tile-label-text">{{ itemTitle(source.itemAt(i)!) }}</span></span>
       <span v-if="focusedIndex === i" class="tile-expanded" aria-hidden="true">
-        <div v-if="items[i]!.kind === 'file'" class="tile-icon file-icon" :style="{ color: fileIcon(items[i]!.file).color }"><component :is="fileIcon(items[i]!.file).icon20" /></div>
+        <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
         <div v-else class="tile-icon"><IconLibraryGradient /></div>
-        <span class="tile-label"><span class="tile-label-text">{{ itemTitle(items[i]!) }}</span></span>
+        <span class="tile-label"><span class="tile-label-text">{{ itemTitle(source.itemAt(i)!) }}</span></span>
       </span>
     </button>
     </template>

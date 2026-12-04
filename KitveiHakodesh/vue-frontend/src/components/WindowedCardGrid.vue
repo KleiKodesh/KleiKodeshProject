@@ -32,8 +32,10 @@ const props = withDefaults(
     paddingInline?: number
     /** Cards stretch to fill the whole width (the catalog's look) instead of stopping at their max width (home's). */
     stretch?: boolean
+    /** Row source of a windowed list: reads the cards [start, end) (card indexes) before their lines mount. */
+    ensureItems?: (start: number, end: number) => Promise<void>
   }>(),
-  { listKey: undefined, maxWidth: Infinity, paddingInline: undefined, stretch: false },
+  { listKey: undefined, maxWidth: Infinity, paddingInline: undefined, stretch: false, ensureItems: undefined },
 )
 // The page's gutter unless the caller set one (a compact page tightens it).
 const defaultGutter = usePageGutterPx()
@@ -53,6 +55,8 @@ const gridWidth = computed(() =>
 )
 const columns = computed(() => (props.view === 'list' ? 1 : layout.value.columns))
 const rowCount = computed(() => Math.ceil(props.count / columns.value))
+/** The scroller's row source: lines [start, end) are the cards [start * columns, end * columns). */
+const ensureLines = (start: number, end: number) => props.ensureItems!(start * columns.value, end * columns.value)
 const rowIndexes = (row: number) => {
   const indexes: number[] = []
   for (let i = row * columns.value; i < Math.min(props.count, (row + 1) * columns.value); i++) indexes.push(i)
@@ -102,7 +106,7 @@ defineExpose({
   >
     <!-- Built once the width is measured: before that the column count is unknown
          (with no maxWidth it would be infinite), and the start row depends on it. -->
-    <WindowedScroller v-if="hostWidth > 0" :key="opening.key" ref="scrollerRef" class="windowed-card-grid__scroller" thin :count="rowCount" :initial-index="opening.row">
+    <WindowedScroller v-if="hostWidth > 0" :key="opening.key" ref="scrollerRef" class="windowed-card-grid__scroller" thin :count="rowCount" :initial-index="opening.row" :ensure-rows="ensureItems ? ensureLines : undefined">
       <template #row="{ index }">
         <div class="windowed-card-grid__line" :class="`windowed-card-grid__line--${view}`">
           <template v-for="itemIndex in rowIndexes(index)" :key="itemIndex">

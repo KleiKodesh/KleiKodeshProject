@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, toRaw } from 'vue'
 import { useSearchCacheStore } from './searchCacheStore'
 import { deleteRecentLocations } from './recentLocations'
-import { lsGet, lsSet, lsDelete, lsKeys, idbTabsDeleteByPrefix } from '@/utils/persistence'
+import { lsGet, lsSet, lsDelete, lsKeys, idbTabsDeleteByPrefix, idbDeleteByPrefix } from '@/utils/persistence'
 import { windowId, windowScopedId } from './windowScope'
 import { t } from '@/i18n'
 
@@ -43,7 +43,12 @@ export interface WorkspaceList {
  */
 function deleteStorageIdData(storageId: string): Promise<void> {
   lsDelete(tabsListKey(storageId))
+  // Per-tab search mirrors (localStorage) and the folder search's tab pointers (IDB).
+  for (const prefix of ['search.scroll', 'folder-search.scroll', 'folder-search.query']) {
+    for (const key of lsKeys().filter((k) => k.startsWith(`${prefix}:${storageId}:`))) lsDelete(key)
+  }
   return Promise.all([
+    idbDeleteByPrefix(`folder:tab:${storageId}:`),
     idbTabsDeleteByPrefix(`tab:${storageId}:`),
     idbTabsDeleteByPrefix(`book:${storageId}:`),
     // Its tabs' search-cache pins (owner = storageId:tab) go with them.

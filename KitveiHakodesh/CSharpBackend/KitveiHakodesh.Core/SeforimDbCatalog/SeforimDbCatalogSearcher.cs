@@ -436,6 +436,7 @@ public sealed partial class SeforimDbCatalogIndex
         // the query's words sit together in the path, below the accuracy keys so a variant
         // match never overtakes a literal one however tightly its words cluster), then the
         // catalog's own order (Level, then TreeOrder) among hits that tie on every key.
+        collector.CompleteKeys(searcher, entries);
         FillTreeOrders(searcher, entries);
         bool proximity = pass.OrderWords.Count >= 2;
         entries.Sort((a, b) =>

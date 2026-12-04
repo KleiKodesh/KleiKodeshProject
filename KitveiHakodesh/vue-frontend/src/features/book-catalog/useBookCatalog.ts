@@ -87,7 +87,7 @@ export function useBookCatalog() {
   const path = shallowRef<CategoryNode[]>([rootNode])
 
   const searchQuery = ref('')
-  const debouncedQuery = refDebounced(searchQuery, 300)
+  const debouncedQuery = refDebounced(searchQuery, 0)
   const currentNode = computed(() => path.value[path.value.length - 1]!)
   const isSearching = computed(() => debouncedQuery.value.trim().length > 1)
 
@@ -102,7 +102,8 @@ export function useBookCatalog() {
 
   /** Root shelves the search is narrowed to (the pills under the bar); empty = the whole catalog. */
   const searchCategoryIds = ref<number[]>([])
-  const { results: searchItems, searching: tocSearching } = useBookCatalogSearch(searchQuery, searchCategoryIds)
+  const searchSource = useBookCatalogSearch(searchQuery, searchCategoryIds)
+  const tocSearching = searchSource.searching
 
   const frequentFoldersStore = useFrequentFoldersStore()
 
@@ -165,7 +166,7 @@ export function useBookCatalog() {
     searchQuery,
     isSearching,
     treeItems,
-    searchItems,
+    searchSource,
     searchCategoryIds,
     tocSearching,
     load,

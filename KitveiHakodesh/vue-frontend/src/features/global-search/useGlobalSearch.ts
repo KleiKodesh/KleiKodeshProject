@@ -100,9 +100,11 @@ export type SearchSourcePriority = 'catalog' | 'hebrewbooks' | 'files'
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const MIN_QUERY_LENGTH = 2
-/** The one debounce of the whole search. Every source is local (the catalog and file
- *  indexes, the HebrewBooks catalog DB), so it can keep close to the typing rate. */
-const DEBOUNCE_MS = 150
+/** No wait after a keystroke: every source is local, a newer search supersedes an older one
+ *  (`generation`; the service's superseded flag), so each keystroke searches at once. */
+const DEBOUNCE_MS = 0
+/** The dropdown's list redraws at most this often while answers keep arriving. */
+const UI_UPDATE_MS = 120
 
 /** Poll interval while the service is still building the catalog TOC index
  *  (first start after a seforim-DB change) — search stays in its loading state. */
@@ -308,8 +310,38 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     listVersion.value++
   }
 
-  function apply(state: SearchState) {
-    if (isPaused.value) { pending = state } else { show(state) }
+  // The search runs on every keystroke; the LIST on screen updates at most once per UI_UPDATE_MS
+  // (first answer at once, then the newest answer when the interval is up), so fast typing does not
+  // redraw the dropdown on every answer.
+  let uiTimer: ReturnType<typeof setTimeout> | undefined
+  let uiLatest: SearchState | null = null
+  let lastShownAt = 0
+
+  function cancelUiTimer() {
+    if (uiTimer !== undefined) clearTimeout(uiTimer)
+    uiTimer = undefined
+    uiLatest = null
+  }
+
+  function showNow(state: SearchState) {
+    lastShownAt = performance.now()
+    show(state)
+  }
+
+  function apply(state: SearchState, immediate = false) {
+    if (isPaused.value) { cancelUiTimer(); pending = state; return }
+    if (immediate) { cancelUiTimer(); showNow(state); return }
+    const wait = UI_UPDATE_MS - (performance.now() - lastShownAt)
+    if (wait <= 0 && uiTimer === undefined) { showNow(state); return }
+    uiLatest = state
+    uiTimer ??= setTimeout(() => {
+      uiTimer = undefined
+      const latest = uiLatest
+      uiLatest = null
+      if (latest === null) return
+      if (isPaused.value) pending = latest
+      else showNow(latest)
+    }, Math.max(0, wait))
   }
 
   // Newer searches bump this; an older answer that lands later is discarded.
@@ -462,7 +494,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
-    apply(EMPTY_STATE)
+    apply(EMPTY_STATE, true)
     isLoading.value = false
   }
 

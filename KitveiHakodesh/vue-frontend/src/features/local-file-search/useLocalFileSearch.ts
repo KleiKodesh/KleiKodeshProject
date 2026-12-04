@@ -21,6 +21,7 @@
 import { t } from '@/i18n'
 import { ref, watch, computed, onUnmounted } from 'vue'
 import { refDebounced } from '@vueuse/core'
+import { uiThrottle } from '@/composables/uiThrottle'
 import { fileSystemSearch, fileSystemSearchWarmup, localFileIndexStatus } from '@/webview-host/bridge'
 import { reportLocalFileIndexState, reportLocalFileSearchFailure, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -40,7 +41,8 @@ export interface LocalFileSearchResult {
 
 export type LocalFileSearchSortOrder = 'relevance' | 'fileName' | 'fullPath' | 'date' | 'fileType'
 
-const DEBOUNCE_MS = 200
+const DEBOUNCE_MS = 0
+
 /** Every match: the page lists them in a windowed list, so nothing is cut off (a cap hid whole folders behind others). */
 const ALL_RESULTS = -1
 const LOADING_ANIMATION_DELAY_MS = 200
@@ -129,6 +131,8 @@ export function useLocalFileSearch(
 
   const debouncedQuery = refDebounced(searchQuery, DEBOUNCE_MS)
   let generation = 0
+  type Shown = { total: number; items: typeof rawResults.value }
+  const shown = uiThrottle<Shown>((v) => { totalCount.value = v.total; rawResults.value = v.items })
 
   async function runSearch(rawQuery: string) {
     const thisGeneration = ++generation
@@ -136,8 +140,7 @@ export function useLocalFileSearch(
 
     const trimmed = (rawQuery ?? '').trim()
     if (!trimmed) {
-      rawResults.value = []
-      totalCount.value = 0
+      shown.immediate({ total: 0, items: [] })
       searching.value = false
       stopIndexStatusPolling()
       return
@@ -156,14 +159,12 @@ export function useLocalFileSearch(
       if (response.error) {
         void reportLocalFileSearchFailure()
         errorMessage.value = response.error
-        rawResults.value = []
-        totalCount.value = 0
+        shown.immediate({ total: 0, items: [] })
         return
       }
 
       reportSearchIndexStatus('localFiles', { kind: 'ready' })
-      totalCount.value = response.total ?? 0
-      rawResults.value = (response.results ?? []).map((item) => ({
+      shown.push({ total: response.total ?? 0, items: (response.results ?? []).map((item) => ({
         fileName: item.fileName,
         path: item.path,
         fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
@@ -171,13 +172,12 @@ export function useLocalFileSearch(
         addinName: item.addinName ?? '',
         displayName: item.displayName ?? '',
         displayFolder: item.displayFolder ?? '',
-      }))
+      })) })
     } catch (error) {
       if (thisGeneration !== generation) return
       void reportLocalFileSearchFailure()
       errorMessage.value = error instanceof Error ? error.message : t('localFileSearch.searchError')
-      rawResults.value = []
-      totalCount.value = 0
+      shown.immediate({ total: 0, items: [] })
     } finally {
       if (thisGeneration === generation) {
         searching.value = false

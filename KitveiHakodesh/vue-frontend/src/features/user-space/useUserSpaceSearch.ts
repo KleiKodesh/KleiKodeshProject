@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { refDebounced } from '@vueuse/core'
+import { uiThrottle } from '@/composables/uiThrottle'
 import { getCategoryContents } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
 import type { UserSpaceRoot } from '@/stores/userSpaceStore'
@@ -39,8 +40,9 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
     )
   }
   watch([roots, () => searchQuery.value], fetchTopIds, { immediate: true })
-  const debouncedQuery = refDebounced(searchQuery, 150)
+  const debouncedQuery = refDebounced(searchQuery, 0)
   const results = ref<SearchFsItem[]>([])
+  const shown = uiThrottle<SearchFsItem[]>((list) => { results.value = list })
   const searching = ref(false)
   const isSearching = computed(() => debouncedQuery.value.trim().length > 1)
 
@@ -86,7 +88,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
   watch(searchQuery, (rawQuery) => {
     if (!rawQuery.trim()) {
       searchGeneration++
-      results.value = []
+      shown.immediate([])
       searching.value = false
     }
   })
@@ -97,7 +99,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
       const generation = ++searchGeneration
       const query = rawQuery.trim()
       if (query.length < 2 || !rootList.length) {
-        results.value = []
+        shown.immediate([])
         searching.value = false
         return
       }
@@ -111,10 +113,10 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
           // The file half answers whatever state the catalog index is in, so its hits show
           // at once - on a catalog failure, and while the catalog index is still building.
           if (res.error || res.dbMissing || res.buildFailure) {
-            results.value = toItems(res.hits ?? [])
+            shown.push(toItems(res.hits ?? []))
             break
           }
-          if (!res.superseded) results.value = toItems(res.hits ?? [])
+          if (!res.superseded) shown.push(toItems(res.hits ?? []))
           if (res.ready && !res.superseded) break
           await new Promise((resolve) => setTimeout(resolve, res.superseded ? 150 : INDEX_NOT_READY_RETRY_MS))
           if (generation !== searchGeneration) return
@@ -122,7 +124,7 @@ export function useUserSpaceSearch(searchQuery: Ref<string>, roots: Ref<UserSpac
       } catch {
         if (generation === searchGeneration) {
           reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
-          results.value = []
+          shown.immediate([])
         }
       } finally {
         if (generation === searchGeneration) searching.value = false

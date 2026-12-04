@@ -4,7 +4,7 @@ import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import BookCatalogSearchCards from './BookCatalogSearch.Cards.vue'
 import BookCatalogSearchTiles from './BookCatalogSearch.Tiles.vue'
-import type { FileSearchFsItem, SearchFsItem, TocFsItem } from './useBookCatalogSearch'
+import type { BookCatalogSearchSource, FileSearchFsItem, SearchFsItem, TocFsItem } from './useBookCatalogSearch'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
@@ -14,7 +14,7 @@ import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 import type { LocalFileItem } from './bookCatalogTree'
 
 const props = defineProps<{
-  items: SearchFsItem[]
+  source: BookCatalogSearchSource
   view: BooksView
   searching: boolean
 }>()
@@ -31,9 +31,9 @@ const isGridView = computed(() => props.view !== 'list')
 // keydown events here (onSearchInputKeydown) and the highlight moves through
 // whichever view is active.
 const { scroller: windowedScroller, generation, activeIndex: listActiveIndex, onKeydown: onListKeydown } = useWindowedListNav({
-  source: () => props.items,
-  count: () => (isGridView.value ? 0 : props.items.length),
-  onActivate: (i, openInNewTab) => onSelect(props.items[i]!, openInNewTab),
+  source: () => props.source.listKey.value,
+  count: () => (isGridView.value ? 0 : props.source.count.value),
+  onActivate: (i, openInNewTab) => { const item = props.source.itemAt(i); if (item) onSelect(item, openInNewTab) },
 })
 
 // The grid views (cards, tiles) are drop-in swaps for each other: each owns its
@@ -103,18 +103,19 @@ defineExpose({
 
 function selectListItem(i: number, event?: MouseEvent) {
   listActiveIndex.value = i
-  onSelect(props.items[i]!, wantsNewTab(event))
+  const item = props.source.itemAt(i)
+  if (item) onSelect(item, wantsNewTab(event))
 }
 </script>
 
 <template>
-  <p v-if="!items.length && !searching" class="empty">{{ $t('bookCatalog.noResults') }}</p>
+  <p v-if="!source.count.value && !source.searching.value" class="empty">{{ $t('bookCatalog.noResults') }}</p>
   <div v-else-if="view === 'list'" class="scroller">
     <!-- Windowed: results are never capped (a one-letter title search is thousands), so only
          the rows near the viewport exist. -->
-    <WindowedScroller ref="windowedScroller" :key="generation" :count="items.length" class="windowed">
+    <WindowedScroller ref="windowedScroller" :key="generation" :count="source.count.value" :ensure-rows="source.ensureRows" class="windowed">
       <template #row="{ index }">
-        <div v-if="items[index]" class="row" data-nav-item :title="itemTooltip(items[index]!)">
+        <div v-if="source.itemAt(index)" class="row" data-nav-item :title="itemTooltip(source.itemAt(index)!)">
           <div
             class="fs-item"
             :class="{ 'is-focused': listActiveIndex === index }"
@@ -122,13 +123,13 @@ function selectListItem(i: number, event?: MouseEvent) {
             @click="selectListItem(index, $event)"
             @auxclick.middle="selectListItem(index, $event)"
           >
-            <span v-if="items[index]!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((items[index] as FileSearchFsItem).file).color }">
-              <component :is="fileIcon((items[index] as FileSearchFsItem).file).icon20" />
+            <span v-if="source.itemAt(index)!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((source.itemAt(index) as FileSearchFsItem).file).color }">
+              <component :is="fileIcon((source.itemAt(index) as FileSearchFsItem).file).icon20" />
             </span>
             <span v-else class="icon"><IconLibraryGradient /></span>
             <span class="item-text">
-              <span class="item-title">{{ itemTitle(items[index]!) }}<span v-if="itemToc(items[index]!)" class="item-toc"> · {{ itemToc(items[index]!) }}</span></span>
-              <span v-if="itemPath(items[index]!)" class="item-path">{{ itemPath(items[index]!) }}</span>
+              <span class="item-title">{{ itemTitle(source.itemAt(index)!) }}<span v-if="itemToc(source.itemAt(index)!)" class="item-toc"> · {{ itemToc(source.itemAt(index)!) }}</span></span>
+              <span v-if="itemPath(source.itemAt(index)!)" class="item-path">{{ itemPath(source.itemAt(index)!) }}</span>
             </span>
           </div>
         </div>
@@ -139,7 +140,7 @@ function selectListItem(i: number, event?: MouseEvent) {
     :is="gridComponent"
     v-else
     ref="gridRef"
-    :items="items"
+    :source="source"
     @select="onSelect"
   />
 </template>

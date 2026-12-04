@@ -1,4 +1,5 @@
 import { idbGet, idbSet, idbDelete, idbDeleteByPrefix } from '@/utils/persistence'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { FolderSearchChunk } from './folderSearchResults'
 import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/bridge'
 
@@ -78,7 +79,9 @@ const metaKey = (hash: string) => `folder:meta:${hash}`
 const chunkKey = (id: number, index: number) => `folder:c:${id}:${index}`
 const chunkPrefix = (id: number) => `folder:c:${id}:`
 const filesKey = (id: number) => `folder:files:${id}`
-const tabKey = (tabId: string) => `folder:tab:${tabId}`
+// Tab ids restart at 1 in every workspace: the key carries the workspace's storage id
+// (workspaceStore.deleteStorageIdData removes `folder:tab:<storageId>:`).
+const tabKey = (tabId: string) => `folder:tab:${useWorkspaceStore().storageId}:${tabId}`
 const NEXT_ID_KEY = 'folder:next-id'
 const LRU_KEY = 'folder:lru'
 

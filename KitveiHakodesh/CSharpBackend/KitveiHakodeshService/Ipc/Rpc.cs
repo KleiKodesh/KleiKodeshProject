@@ -537,6 +537,10 @@ public sealed class GlobalSearchArgs
     public int[]? SegmentOrder { get; set; }
     /// <summary>Bit mask of the segments the list shows (bit n = segment n); 0 = all.</summary>
     public int SegmentMask { get; set; }
+    /// <summary>The book catalog page: only the catalog is searched (HebrewBooks and files are not run).</summary>
+    public bool CatalogOnly { get; set; }
+    /// <summary>Narrow the catalog to these categories (shelves); empty = the whole library.</summary>
+    public int[]? CategoryIds { get; set; }
 }
 
 /// <summary>Args for <c>globalSearchRows</c>: rows [From, To) of an open quick search, over the segments in Mask.</summary>
