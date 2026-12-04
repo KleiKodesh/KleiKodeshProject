@@ -65,6 +65,25 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
     }
 
+    /// <summary>
+    /// Work a stop would cut short is running: the indexes are still being opened, a folder pass is queued or running, or PDF page
+    /// texts are being extracted. False before <see cref="Start"/>, and for PDFs left waiting because pdf.js is missing.
+    /// </summary>
+    public bool IsBusy
+    {
+        get
+        {
+            Task? opening;
+            lock (_gate) opening = _opening;
+            if (opening is null || Volatile.Read(ref _disposed) == 1) return false;
+            // the queue itself too: a pass queued while one was building shows no phase until it is taken
+            if (!opening.IsCompleted || _passQueue.Count > 0 || _pdfText.IsBusy) return true;
+            foreach (UserSpaceFolderIndexEntry entry in Entries())
+                lock (entry.State) if (entry.State.Phase is "queued" or "building") return true;
+            return false;
+        }
+    }
+
     private Task Opened()
     {
         Start();
@@ -267,8 +286,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         {
             List<string> inner = Entries().Where(e => e != entry && UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, entry.Folder)).Select(e => e.Folder).ToList();
             UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, token.Token);
+            _pdfText.QueueWaiting(entry);   // before "ready": IsBusy never reads a moment with neither the pass nor its PDFs
             lock (entry.State) entry.State.Phase = "ready";
-            _pdfText.QueueWaiting(entry);
         }
         catch (OperationCanceledException)
         {

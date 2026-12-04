@@ -19,7 +19,7 @@ namespace KitveiHakodeshService.Http;
 ///     (<c>releaseOwner</c>);
 ///   • <see cref="OwnerWatcher"/> checks every few seconds which owners are still alive (a host
 ///     that crashed never releases) and stops the service when none is left.
-/// Never in the middle of long-running work - an index build (FTS, catalog, file index), an
+/// Never in the middle of long-running work - an index build (FTS, catalog, file index, user space folder indexes with their PDF page texts), an
 /// update download: each would only restart from scratch on the
 /// next start, so the stop waits until they are done. A service that never had an owner (started by the installer to build the
 /// indexes) stops once it has been idle for <see cref="OwnerlessIdleLimit"/>. In service mode
@@ -31,6 +31,7 @@ public sealed class OwnerRegistry(
     FullTextSearchService fts,
     CatalogTocSearchService catalogToc,
     LocalFileIndexService localFiles,
+    global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes userSpaceFolderIndexes,
     KitveiHakodeshService.KitveiHakodesh.Updater updater,
     KitveiHakodeshService.SeforimDb.SeforimLibraryDownloadService libraryDownload,
     ILogger<OwnerRegistry> logger)
@@ -128,6 +129,7 @@ public sealed class OwnerRegistry(
         fts.IsBusy ? "full-text index"
         : catalogToc.IsBusy ? "catalog index"
         : localFiles.IsBusy ? "local-file index"
+        : userSpaceFolderIndexes.IsBusy ? "user space folder index"
         : updater.IsBusy ? "update check"
         : libraryDownload.IsBusy ? "library download"
         : null;

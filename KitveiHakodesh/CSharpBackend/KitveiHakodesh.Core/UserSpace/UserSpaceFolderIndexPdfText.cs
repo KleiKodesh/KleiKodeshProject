@@ -44,8 +44,11 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
 
     public UserSpaceFolderIndexPdfText(Action notifyStatus) => _notifyStatus = notifyStatus;
 
-    /// <summary>PDFs are queued or being extracted (the status stream keeps going meanwhile).</summary>
-    public bool IsBusy => !_queued.IsEmpty;
+    /// <summary>Workers past a PDF's extraction and not yet through what follows it (the merge after an index's last PDF).</summary>
+    private int _finishing;
+
+    /// <summary>PDFs are queued or being extracted, or an index is being merged after its last one (the status stream keeps going meanwhile).</summary>
+    public bool IsBusy => !_queued.IsEmpty || Volatile.Read(ref _finishing) > 0;
 
     /// <summary>Queues the waiting PDFs of <paramref name="entry"/> not queued yet; starts the threads on first use.</summary>
     public void QueueWaiting(UserSpaceFolderIndexEntry entry)
@@ -159,11 +162,20 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                 finally
                 {
                     worker.Current = null;
-                    _queued.TryRemove(item.Path, out _);
-                    if (_pendingPerEntry.AddOrUpdate(item.Entry, 0, (_, n) => n - 1) <= 0)
+                    Interlocked.Increment(ref _finishing);   // still busy through the merge below
+                    try
                     {
-                        _pendingPerEntry.TryRemove(item.Entry, out _);
-                        if (!_shutdown.IsCancellationRequested) MergeIndex(item.Entry);
+                        _queued.TryRemove(item.Path, out _);
+                        if (_pendingPerEntry.AddOrUpdate(item.Entry, 0, (_, n) => n - 1) <= 0)
+                        {
+                            _pendingPerEntry.TryRemove(item.Entry, out _);
+                            if (!_shutdown.IsCancellationRequested) MergeIndex(item.Entry);
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _finishing);
+                        _notifyStatus();   // after the count drops: the status stream reads IsBusy again and can end
                     }
                 }
             }
