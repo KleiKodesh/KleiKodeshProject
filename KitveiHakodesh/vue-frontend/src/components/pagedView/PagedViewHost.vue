@@ -45,6 +45,8 @@ const props = defineProps<{
   spread?: PagedSpreadMode
   /** The paper: the theme's colours, white with black text, or a custom colour ("#rrggbb") with text readable on it. */
   paper?: string
+  /** Flat pages: no shadow around each page (the gap between pages stays). */
+  flat?: boolean
   /** Extra style for a custom paper colour (the document type's own colour variables), from its colour and its text colour. */
   customPaperExtras?: (background: string, text: string) => Record<string, string>
   /** Attributes on the scroll box and on thumbnail drawings (a document stylesheet's scope). */
@@ -378,7 +380,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   <div class="paged-view-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('components.pagedView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="paged-view-scroll" :class="{ 'paper-white': paper === 'white' }" :style="customPaperStyle" v-bind="scopeAttributes ?? {}" tabindex="0" @keydown="onSelectAllKey" />
+    <div ref="host" class="paged-view-scroll" :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }" :style="customPaperStyle" v-bind="scopeAttributes ?? {}" tabindex="0" @keydown="onSelectAllKey" />
   </div>
 </template>
 
@@ -411,6 +413,10 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   --paged-page-background: #fff;
   --paged-page-color: #000;
   color-scheme: light;
+}
+/* flat pages: the paginator's own shadow around each page (pagedView.ts VIEW_CSS) off */
+.paged-view-scroll.flat-pages :deep(.paged-page) {
+  box-shadow: none;
 }
 .paged-view-scroll :deep(mark.search-match),
 .paged-view-scroll :deep(mark.search-match-continued) {

@@ -27,6 +27,8 @@ import {
   IconDismiss20Regular,
   IconBookmarkAdd20Regular,
   IconCommentAdd20Regular,
+  IconSquare20Regular,
+  IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconReaderSideBar from '@/components/sideBar/IconReaderSideBar.vue'
 import BookViewRelatedBooksDropdown from './BookViewRelatedBooksDropdown.vue'
@@ -406,6 +408,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
+        if (!isVstoEnvironment) items.push({ type: 'checkbox', icon: settingsStore.bookFlatPages ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: settingsStore.bookFlatPages, disabled: !props.pagesView, onChange: () => { settingsStore.bookFlatPages = !settingsStore.bookFlatPages; hide() } })
         break
       case 'pages-text-layout':
         items.push({ ...textLayoutMoreMenuRow.value, disabled: !props.pagesView } as ContextMenuItem)

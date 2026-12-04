@@ -52,6 +52,9 @@ const KEYS = {
   SETTINGS_COPY_STRIP_MODERN_PUNCTUATION: 'copy.stripModernPunctuation',
   // FastDocView: the text column ignores the document's page width / margins (book view column width instead)
   SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS: 'fastDocView.ignoreMargins',
+  SETTINGS_PDF_FLAT_PAGES: 'pdf.flatPages',
+  SETTINGS_FAST_DOC_VIEW_FLAT_PAGES: 'fastDocView.flatPages',
+  SETTINGS_BOOK_FLAT_PAGES: 'text.pagesFlat',
   SETTINGS_COPY_JOIN_LINES: 'copy.joinLines',
   SETTINGS_COPY_SOURCE_POSITION: 'copy.sourcePosition',
   SETTINGS_COPY_WITH_NOTES: 'copy.withNotes',
@@ -267,6 +270,10 @@ const DEFAULTS = {
   copyStripTeamim: false,
   copyStripModernPunctuation: false,
   fastDocViewIgnoreMargins: false,
+  // Flat pages (no shadow around each page), one choice per viewer: the PDF viewer, FastDocView's Pages view, the book's Pages view.
+  pdfFlatPages: false,
+  fastDocViewFlatPages: false,
+  bookFlatPages: false,
   // Join the selected lines into one continuous run of text with NO line break
   // between them (default off = keep one line break per source line on paste).
   copyJoinLines: false,
@@ -427,6 +434,9 @@ export const useSettingsStore = defineStore('settings', () => {
     (copyStripTeamim.value ? CLEAN_TEXT.TEAMIM : 0) |
     (copyStripModernPunctuation.value ? CLEAN_TEXT.DIBBUR_HAMATCHIL_DASH | PUNCTUATION_PRESETS.find((p) => p.key === 'classic')!.value : 0))
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
+  const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
+  const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
+  const bookFlatPages = ref(DEFAULTS.bookFlatPages)
   const copyJoinLines = ref(DEFAULTS.copyJoinLines)
   const copySourcePosition = ref<'end' | 'start' | null>(DEFAULTS.copySourcePosition)
   const copyWithNotes = ref(DEFAULTS.copyWithNotes)
@@ -585,6 +595,7 @@ export const useSettingsStore = defineStore('settings', () => {
     document.documentElement.setAttribute('data-pdf-filters', pdfPageFilters.value ? 'true' : 'false')
     applyPageNumberPlace()
     applyPdfPaperColor()
+    applyPdfFlatPages()
     // The app's zoom, in every window it draws (an extra window's root is #app too).
     for (const host of allHostWindows()) {
       const app = host.document.getElementById('app')
@@ -653,6 +664,9 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_COPY_STRIP_TEAMIM, copyStripTeamim)
     loadSetting(KEYS.SETTINGS_COPY_STRIP_MODERN_PUNCTUATION, copyStripModernPunctuation)
     loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS, fastDocViewIgnoreMargins)
+    loadSetting(KEYS.SETTINGS_PDF_FLAT_PAGES, pdfFlatPages)
+    loadSetting(KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES, fastDocViewFlatPages)
+    loadSetting(KEYS.SETTINGS_BOOK_FLAT_PAGES, bookFlatPages)
     loadSetting(KEYS.SETTINGS_COPY_JOIN_LINES, copyJoinLines)
     loadSetting(KEYS.SETTINGS_COPY_SOURCE_POSITION, copySourcePosition)
     loadSetting(KEYS.SETTINGS_COPY_WITH_NOTES, copyWithNotes)
@@ -770,6 +784,9 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(copyStripTeamim, KEYS.SETTINGS_COPY_STRIP_TEAMIM)
   persistSetting(copyStripModernPunctuation, KEYS.SETTINGS_COPY_STRIP_MODERN_PUNCTUATION)
   persistSetting(fastDocViewIgnoreMargins, KEYS.SETTINGS_FAST_DOC_VIEW_IGNORE_MARGINS)
+  persistSetting(pdfFlatPages, KEYS.SETTINGS_PDF_FLAT_PAGES, applyPdfFlatPages)
+  persistSetting(fastDocViewFlatPages, KEYS.SETTINGS_FAST_DOC_VIEW_FLAT_PAGES)
+  persistSetting(bookFlatPages, KEYS.SETTINGS_BOOK_FLAT_PAGES)
   persistSetting(copyJoinLines, KEYS.SETTINGS_COPY_JOIN_LINES)
   persistSetting(copySourcePosition, KEYS.SETTINGS_COPY_SOURCE_POSITION)
   persistSetting(copyWithNotes, KEYS.SETTINGS_COPY_WITH_NOTES)
@@ -873,6 +890,10 @@ export const useSettingsStore = defineStore('settings', () => {
     document.documentElement.setAttribute('data-page-number-place', pageNumberPlace.value)
     document.documentElement.setAttribute('data-page-number-format', pageNumberHebrew.value ? 'hebrew' : 'arabic')
   }
+  /** Mirrored on <html> (every window copies it): CSS drops the shadow around each PDF page (pdfReaderTheme.css). */
+  function applyPdfFlatPages() {
+    document.documentElement.setAttribute('data-pdf-flat-pages', pdfFlatPages.value ? 'true' : 'false')
+  }
   /** Mirrored on <html> (every window copies it): CSS tints the page pictures from --pdf-paper-color. */
   function applyPdfPaperColor() {
     const root = document.documentElement
@@ -970,6 +991,9 @@ export const useSettingsStore = defineStore('settings', () => {
     copyStripTeamim.value = DEFAULTS.copyStripTeamim
     copyStripModernPunctuation.value = DEFAULTS.copyStripModernPunctuation
     fastDocViewIgnoreMargins.value = DEFAULTS.fastDocViewIgnoreMargins
+    pdfFlatPages.value = DEFAULTS.pdfFlatPages
+    fastDocViewFlatPages.value = DEFAULTS.fastDocViewFlatPages
+    bookFlatPages.value = DEFAULTS.bookFlatPages
     copyJoinLines.value = DEFAULTS.copyJoinLines
     copySourcePosition.value = DEFAULTS.copySourcePosition
     copyWithNotes.value = DEFAULTS.copyWithNotes
@@ -1026,6 +1050,7 @@ export const useSettingsStore = defineStore('settings', () => {
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,
+    pdfFlatPages, fastDocViewFlatPages, bookFlatPages,
     copyJoinLines,
     copySourcePosition,
     copyWithNotes,

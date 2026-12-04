@@ -414,6 +414,7 @@ defineExpose({
     :zoom="zoom"
     :fit="fit"
     :paper="paper"
+    :flat="settingsStore.bookFlatPages"
     :scroll-mode="scrollMode"
     :spread="spread"
     :initial-block="topLine"

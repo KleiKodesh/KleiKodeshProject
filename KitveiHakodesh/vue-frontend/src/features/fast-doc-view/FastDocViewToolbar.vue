@@ -21,6 +21,8 @@ import {
   IconReadAloud20Regular,
   IconReadAloud20Filled,
   IconFolderOpen20Regular,
+  IconSquare20Regular,
+  IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
@@ -82,6 +84,8 @@ const props = defineProps<{
   pagesFit?: PagedFit | null
   /** 'theme', 'white' or a custom colour ("#rrggbb"). */
   pagesPaper?: string
+  /** The Pages view draws flat pages: no shadow around each page (global setting). */
+  flatPages?: boolean
   pagesScroll?: PagedScrollMode
   pagesSpread?: PagedSpreadMode
   /** The read-aloud panel is open (the book view's read aloud, shared). */
@@ -93,6 +97,7 @@ const emit = defineEmits<{
   toggleNotes: []
   setNotesPlace: [place: 'bottom' | 'right' | 'left']
   toggleIgnoreMargins: []
+  toggleFlatPages: []
   togglePagesView: []
   /** A typed page number (the Pages view). */
   goToPage: [page: number]
@@ -334,6 +339,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
+        items.push({ type: 'checkbox', icon: props.flatPages ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: !!props.flatPages, disabled: !props.pagesView, onChange: () => { emit('toggleFlatPages'); hide() } })
         break
       case 'ignore-margins':
         items.push({ type: 'checkbox', icon: props.ignoreMargins ? IconDocumentMargins20Filled : IconDocumentMargins20Regular, label: t('fastDocView.ignoreMargins'), checked: props.ignoreMargins, onChange: () => { emit('toggleIgnoreMargins'); hide() } })

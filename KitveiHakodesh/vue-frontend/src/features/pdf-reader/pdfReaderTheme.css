@@ -66,6 +66,11 @@
     0 0 0 1px var(--border-color),
     0 2px 8px rgb(0 0 0 / 0.5);
 }
+/* Flat pages (settingsStore pdfFlatPages, data-pdf-flat-pages on <html>): no shadow or outline around a page;
+   the gap between pages stays. */
+:root[data-pdf-flat-pages='true'] .pdf-reader-scroller .pdfViewer .page .canvasWrapper {
+  box-shadow: none;
+}
 
 @media not (forced-colors: active) {
   /* PDF.js's own colour variables, from the app's. */

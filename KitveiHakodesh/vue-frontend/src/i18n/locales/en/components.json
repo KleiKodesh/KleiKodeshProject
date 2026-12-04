@@ -81,6 +81,7 @@
     "paperTheme": "Themed paper (the colours of the app theme)",
     "paperWhite": "White paper",
     "paperCustom": "Custom paper color…",
+    "flatPages": "Flat pages (no shadow)",
     "fitText": "Fit the text width",
     "spreadPairFirst": "Two pages, even",
     "spreadSingleFirst": "Two pages, odd",

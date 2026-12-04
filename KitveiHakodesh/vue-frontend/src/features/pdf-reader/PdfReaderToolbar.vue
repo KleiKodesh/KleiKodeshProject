@@ -31,6 +31,8 @@ import {
   IconPanelRight20Filled,
   IconPanelLeft20Regular,
   IconPanelLeft20Filled,
+  IconSquare20Regular,
+  IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import type { PdfBookControls, PdfBookPanelSlot } from './pdfBookControls'
@@ -136,7 +138,7 @@ const zoomRepeat = usePressRepeat()
 // The book view's toolbar shell and position (shared useToolbarDrag + app-wide toolbar position).
 // The PDF viewer's own toolbar position (not the book view's): settingsStore.pdfToolbarPosition.
 const settings = useSettingsStore()
-const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor } = storeToRefs(settings)
+const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor, pdfFlatPages } = storeToRefs(settings)
 const toolbarEl = ref<HTMLElement | null>(null)
 
 const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
@@ -317,7 +319,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfRotateCounterclockwise, label: t('pdfReader.rotateLeft'), shortcut: K.rotateLeft, action: () => emit('rotate', -90) })
       items.push({ icon: IconPdfRotateClockwise, label: t('pdfReader.rotateRight'), shortcut: K.rotateRight, action: () => emit('rotate', 90) })
     } else if (key === 'page-numbers') items.push({ type: 'submenu', icon: pageNumbers.buttonIcon.value, label: t('fastDocView.pageNumberPlace'), items: [...radio(pageNumbers.options.value, pageNumbers.place.value, pageNumbers.select), { type: 'separator' }, ...pageNumbers.extraItems.value] })
-    else if (key === 'paper') items.push(paperMoreMenuRow(() => moreMenu.value?.hide()))
+    else if (key === 'paper') {
+      items.push(paperMoreMenuRow(() => moreMenu.value?.hide()))
+      items.push({ type: 'checkbox', icon: pdfFlatPages.value ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: pdfFlatPages.value, onChange: () => { pdfFlatPages.value = !pdfFlatPages.value; moreMenu.value?.hide() } })
+    }
     else if (key === 'scroll') items.push({ type: 'submenu', icon: displayOptions.value.find((o) => o.value === displayValue.value)?.icon, label: withKey(t('components.pagedView.viewMenu'), K.scrollCycle), items: radio(displayOptions.value, displayValue.value, pickDisplay) })
     else if (key === 'preset') items.push({ type: 'submenu', icon: (presetOptions.value.find((o) => o.value === props.preset) ?? presetOptions.value[0])?.icon, label: withKey(t('pdfReader.menuFit'), K.fitCycle), items: radio(presetOptions.value, props.preset, (v) => emit('setPreset', v)) })
     else if (key === 'ocr') items.push({ type: 'checkbox', label: withKey(t('pdfReader.ocr'), K.ocr), icon: IconScanText20Regular, checked: props.ocrActive, onChange: () => { emit('toggleOcr'); moreMenu.value?.hide() } })

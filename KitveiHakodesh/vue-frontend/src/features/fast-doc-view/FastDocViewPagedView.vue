@@ -35,6 +35,8 @@ const props = defineProps<{
   spread?: PagedSpreadMode
   /** The paper: the theme's colours, white with black text, or a custom colour ("#rrggbb") with text readable on it. */
   paper?: string
+  /** Flat pages: no shadow around each page. */
+  flat?: boolean
   /** The in-document search to mark in the text (null = none): the typed text, and the words a query language matched. */
   highlight?: { query: string; words: readonly string[] | null } | null
   /** The match the search bar is on (null = none): its block and which of that block's matches. */
@@ -231,6 +233,7 @@ defineExpose({
     :scroll-mode="scrollMode"
     :spread="spread"
     :paper="paper"
+    :flat="flat"
     :custom-paper-extras="customPaperExtras"
     :scope-attributes="{ 'data-fast-doc-view-root': scopeId }"
     :highlight="highlight"
