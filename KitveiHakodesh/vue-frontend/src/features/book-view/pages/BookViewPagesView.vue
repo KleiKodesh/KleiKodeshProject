@@ -418,6 +418,10 @@ defineExpose({
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
   line-height: 0;
 }
+/* the opening word takes the line's own height back: inheriting 0 from the <b> around it made its box (2lh) 0 tall (no notch under it, the word alone on its line) */
+:is([data-book-pages][data-two-columns='true'] .book-page-line .line) .book-opening-word {
+  line-height: var(--line-height, 1.7);
+}
 /* a heading inside the columns (one the TOC does not list) keeps the text's line pitch: its lines and gaps whole lines */
 :is([data-book-pages][data-two-columns='true'] .book-page-line .line) :is(h1, h2, h3, h4, h5, h6) {
   line-height: inherit;
