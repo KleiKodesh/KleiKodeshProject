@@ -190,6 +190,10 @@ namespace KitveiHakodesh.Core.Settings
         public static string GetBorderColor() => Get(AppKitveiHakodesh, "Appearance", "BorderColor", "");
         public static void SetBorderColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "BorderColor", hex);
 
+        // The page's own background (hex): the loading overlay paints it before the page is up.
+        public static string GetBackgroundColor() => Get(AppKitveiHakodesh, "Appearance", "BackgroundColor", "");
+        public static void SetBackgroundColor(string hex) => Set(AppKitveiHakodesh, "Appearance", "BackgroundColor", hex);
+
         // Vue's UI language ("he" | "en"), so the native chrome starts in the right direction/texts.
         public static string GetUiLanguage() => Get(AppKitveiHakodesh, "Appearance", "UiLanguage", "he");
         public static void SetUiLanguage(string lang) => Set(AppKitveiHakodesh, "Appearance", "UiLanguage", lang);

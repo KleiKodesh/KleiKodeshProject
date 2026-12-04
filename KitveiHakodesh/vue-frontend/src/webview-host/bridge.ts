@@ -1243,10 +1243,12 @@ export function setTheme(
   accentColor?: string,
   borderColor?: string,
   uiLanguage?: string,
+  backgroundColor?: string,
 ): void {
   if (typeof window.__webviewAction !== 'function') return
   action('setTheme', {
     isDark,
+    ...(backgroundColor ? { backgroundColor } : {}),
     ...(uiLanguage ? { uiLanguage } : {}),
     ...(chromeColor ? { chromeColor } : {}),
     ...(accentColor ? { accentColor } : {}),

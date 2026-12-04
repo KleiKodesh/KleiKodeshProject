@@ -109,6 +109,8 @@ namespace KitveiHakodeshDesktopApp
             StripHeight = 36;
             TabHeight = 28;
             ShowTabListButton = true;
+            // The startup window shows before its strip glue exists: the saved look now, not the default.
+            ChromeTabsMirror.ApplySavedLookTo(this);
 
             Content = new Panel { Dock = DockStyle.Fill };
             Controls.Add(Content);

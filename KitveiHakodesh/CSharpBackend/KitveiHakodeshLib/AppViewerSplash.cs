@@ -64,7 +64,19 @@ namespace KitveiHakodeshLib
             Image logo = null;
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("KitveiHakodesh.png"))
                 if (stream != null) logo = Image.FromStream(stream);
-            return new SplashOverlay(logo, GetInstalledVersionText()) { Dock = DockStyle.Fill, BackColor = dark ? _darkBg : _lightBg };
+            return new SplashOverlay(logo, GetInstalledVersionText()) { Dock = DockStyle.Fill, BackColor = SplashBackground(dark) };
+        }
+
+        /// <summary>The page's saved background, so the overlay matches the page behind it; the plain theme color before the first save.</summary>
+        private static Color SplashBackground(bool isDark)
+        {
+            string hex = KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetBackgroundColor();
+            if (!string.IsNullOrWhiteSpace(hex))
+            {
+                try { return ColorTranslator.FromHtml(hex); }
+                catch (Exception) { /* a malformed saved value: fall back to the plain color */ }
+            }
+            return isDark ? _darkBg : _lightBg;
         }
 
         private bool _TryInitSnapshotSplash()
@@ -180,7 +192,7 @@ namespace KitveiHakodeshLib
             // Set the color directly on the splash rather than going through BackColor,
             // which would fire BackColorChanged and potentially re-trigger handle logic.
             if (_splash != null)
-                _splash.BackColor = isDark ? _darkBg : _lightBg;
+                _splash.BackColor = SplashBackground(isDark);
         }
 
         private void _SyncSplashBackColor()

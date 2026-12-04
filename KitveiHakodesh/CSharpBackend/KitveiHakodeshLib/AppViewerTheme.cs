@@ -144,7 +144,13 @@ namespace KitveiHakodeshLib
                 ? ul.GetString()
                 : null;
 
+            string backgroundColor = root.TryGetProperty("backgroundColor", out var bgc) &&
+                                     bgc.ValueKind == System.Text.Json.JsonValueKind.String
+                ? bgc.GetString()
+                : null;
+
             AppSettingsRegistry.SetDarkMode(isDark);
+            if (backgroundColor != null) AppSettingsRegistry.SetBackgroundColor(backgroundColor);
             if (chromeColor != null) AppSettingsRegistry.SetChromeColor(chromeColor);
             if (accentColor != null) AppSettingsRegistry.SetAccentColor(accentColor);
             if (borderColor != null) AppSettingsRegistry.SetBorderColor(borderColor);

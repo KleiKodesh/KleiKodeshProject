@@ -91,7 +91,7 @@ export const useThemeStore = defineStore('theme', () => {
       : undefined
     // uiLanguage rides along: a language switch reloads the page, so this startup send
     // carries it to the native chrome (direction + texts).
-    setTheme(themePreset.value.includes('-dark'), chromeStrip, ui?.accentColor, ui?.borderColor, uiLanguage)
+    setTheme(themePreset.value.includes('-dark'), chromeStrip, ui?.accentColor, ui?.borderColor, uiLanguage, ui?.bgPrimary)
   }
 
   /** Momentary hover preview — paints `key` without saving; null restores the chosen theme. */

@@ -528,13 +528,28 @@ namespace KitveiHakodeshLib
                 AppSettingsRegistry.GetBorderColor());
 
         private void ApplyTheme(bool isDark, string chromeColorHex, string accentColorHex, string borderColorHex)
+            => ApplyThemeTo(_form, isDark, chromeColorHex, accentColorHex);
+
+        /// <summary>
+        /// Gives a strip the saved theme and direction before any page exists: the startup window is shown
+        /// with its splash before its mirror is made, and must not paint the default look meanwhile.
+        /// </summary>
+        public static void ApplySavedLookTo(FluentChromeTabsForm form)
         {
-            _form.AccentColor = TryParseColor(accentColorHex, out Color accent) ? accent : (Color?) null;
+            ApplyThemeTo(form, AppSettingsRegistry.GetDarkMode(), AppSettingsRegistry.GetChromeColor(), AppSettingsRegistry.GetAccentColor());
+            bool english = AppSettingsRegistry.GetUiLanguage() == "en";
+            form.RightToLeftLayout = !english;
+            form.RightToLeft = english ? RightToLeft.No : RightToLeft.Yes;
+        }
+
+        private static void ApplyThemeTo(FluentChromeTabsForm form, bool isDark, string chromeColorHex, string accentColorHex)
+        {
+            form.AccentColor = TryParseColor(accentColorHex, out Color accent) ? accent : (Color?) null;
 
             if (TryParseColor(chromeColorHex, out Color color))
-                _form.CustomThemeColor = color;
+                form.CustomThemeColor = color;
             else
-                _form.Theme = isDark ? FluentChromeTabsTheme.Dark : FluentChromeTabsTheme.Light;
+                form.Theme = isDark ? FluentChromeTabsTheme.Dark : FluentChromeTabsTheme.Light;
         }
 
         private static bool TryParseColor(string hex, out Color color)
