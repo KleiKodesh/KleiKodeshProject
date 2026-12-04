@@ -243,6 +243,8 @@ const sideColumnsKey = computed(() => `${sideCommentaryOpen.value}:${sideLeftCom
 // are per panel: the host takes them from panel.source.)
 const commentarySharedProps = computed(() => ({
   bookId,
+  // the lowest zoom of a panel's own Ctrl+wheel: as low as the Pages view's
+  minZoom: pagesView.value ? PAGES_ZOOM_MIN : ZOOM_CONFIG.MIN,
   // The filter tree's rows. Shared: every panel filters the same book list, and
   // which of those rows are checked is per panel (treeState + scopeKey).
   filterGroups: filterGroups.value,

@@ -16,7 +16,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { useZoomHandler } from '@/composables/useZoom'
+import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import CommentaryHeader from './CommentaryHeader.vue'
 import CommentaryHeaderNav from './CommentaryHeaderNav.vue'
@@ -88,6 +88,8 @@ const props = defineProps<{
   // plus the target lines the citations point at — see useCopyExportData.
   prepareExportData?: (lineIds: number[]) => Promise<void>
   prepareExportTargets?: (html: string) => Promise<void>
+  /** The lowest zoom of the panel's own Ctrl+wheel / pinch (default ZOOM_CONFIG.MIN). */
+  minZoom?: number
   resolveWordLinkTarget?: (target: WordLinkTarget) => WordLinkTargetContent | undefined
   /**
    * Resolves once these lines have their text. The windowed scroller asks for a
@@ -202,7 +204,7 @@ const _commentaryZoom = computed({
   get: () => _bookViewStore.getCommentaryZoom(_tabId, _bookId, props.slotName),
   set: (value: number) => _bookViewStore.setCommentaryZoom(_tabId, _bookId, props.slotName, value),
 })
-useZoomHandler({ zoom: _commentaryZoom, target: scrollerEl, keyboard: true })
+useZoomHandler({ zoom: _commentaryZoom, target: scrollerEl, keyboard: true, min: computed(() => props.minZoom ?? ZOOM_CONFIG.MIN) })
 
 // The list ON SCREEN. It follows `props.groups`, except while another line's list is
 // on its way: the old list then stays on screen until the new one's first rows have

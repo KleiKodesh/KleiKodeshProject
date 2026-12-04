@@ -195,7 +195,7 @@ const linesMinZoom = computed(() => (props.pagesView ? PAGES_ZOOM_MIN : ZOOM_CON
 function setZoomPercent(value: number) {
   if (props.tabId == null || props.bookId == null) return
   bookViewStore.setLinesZoom(props.tabId, props.bookId, value)
-  for (const slot of COMMENTARY_SLOTS) bookViewStore.setCommentaryZoom(props.tabId, props.bookId, slot, Math.max(ZOOM_CONFIG.MIN, value))
+  for (const slot of COMMENTARY_SLOTS) bookViewStore.setCommentaryZoom(props.tabId, props.bookId, slot, value)
 }
 const zoomRepeat = usePressRepeat()
 function startContinuousZoom(direction: 'in' | 'out') {
@@ -389,7 +389,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'zoom':
         items.push({ type: 'heading', label: ZOOM_LABEL.value })
-        items.push({ icon: IconZoomOut20Regular, label: firstLine(zoomOutTitle.value), title: zoomOutTitle.value, disabled: zoom.value <= linesMinZoom.value && commentaryZoom.value <= ZOOM_CONFIG.MIN, action: () => zoomStep('out'), keepOpen: true })
+        items.push({ icon: IconZoomOut20Regular, label: firstLine(zoomOutTitle.value), title: zoomOutTitle.value, disabled: zoom.value <= linesMinZoom.value && commentaryZoom.value <= linesMinZoom.value, action: () => zoomStep('out'), keepOpen: true })
         items.push({ icon: IconZoomIn20Regular, label: firstLine(zoomInTitle.value), title: zoomInTitle.value, disabled: zoom.value >= ZOOM_CONFIG.MAX && commentaryZoom.value >= ZOOM_CONFIG.MAX, action: () => zoomStep('in'), keepOpen: true })
         break
       case 'clean-text':
@@ -593,7 +593,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     <button
       v-bind="collapseAttrs('zoom')"
       :title="zoomOutTitle"
-      :disabled="zoom <= linesMinZoom && commentaryZoom <= ZOOM_CONFIG.MIN"
+      :disabled="zoom <= linesMinZoom && commentaryZoom <= linesMinZoom"
       @pointerdown="startContinuousZoom('out')"
       @pointerup="stopContinuousZoom"
       @pointerleave="stopContinuousZoom"

@@ -62,6 +62,8 @@ const props = defineProps<{
   // plus the target lines the citations point at — see useCopyExportData.
   prepareExportData?: (lineIds: number[]) => Promise<void>
   prepareExportTargets?: (html: string) => Promise<void>
+  /** The lowest zoom of the panel's own Ctrl+wheel / pinch. */
+  minZoom?: number
   resolveWordLinkTarget?: (target: WordLinkTarget) => WordLinkTargetContent | undefined
   createNote: (lineId: number, startOffset: number, endOffset: number, quote: string) => Promise<Note>
   updateNote: (note: Note, newText: string) => Promise<void>
@@ -171,6 +173,7 @@ defineExpose({ view })
       :schedule-line-notes-load="scheduleLineNotesLoad"
       :prepare-export-data="prepareExportData"
       :prepare-export-targets="prepareExportTargets"
+      :min-zoom="minZoom"
       :resolve-word-link-target="resolveWordLinkTarget"
       :ensure-line-contents="panel.source.ensureLineContents"
       :trim-line-contents="panel.source.trimLineContents"

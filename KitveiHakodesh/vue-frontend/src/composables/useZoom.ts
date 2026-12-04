@@ -11,6 +11,9 @@ export const ZOOM_CONFIG = {
   PINCH_SENSITIVITY: 2,
 } as const
 
+/** The most one wheel event may change the zoom (percentage points): a mouse notch is one comfortable step. */
+const WHEEL_MAX_STEP = 10
+
 /** The lowest zoom of a paged view (whole pages, many at once): lower than the text views' (the paged view's own floor is 10 %). */
 export const PAGES_ZOOM_MIN = 10
 
@@ -80,7 +83,11 @@ export function useZoomHandler(options: ZoomHandlerOptions) {
     (event: WheelEvent) => {
       if (!isEnabled() || !(event.ctrlKey || event.metaKey)) return
       event.preventDefault()
-      zoom.value = calculateZoom(zoom.value, -event.deltaY * (options.wheelSensitivity ?? ZOOM_CONFIG.WHEEL_SENSITIVITY), lowest())
+      // A mouse-wheel notch reports deltaY 100 (a pinch only about 4), which jumped the zoom by 100 points:
+      // lines/pages are converted to pixels and one event moves the zoom by at most WHEEL_MAX_STEP.
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1)
+      const step = -pixels * (options.wheelSensitivity ?? ZOOM_CONFIG.WHEEL_SENSITIVITY)
+      zoom.value = calculateZoom(zoom.value, Math.max(-WHEEL_MAX_STEP, Math.min(WHEEL_MAX_STEP, step)), lowest())
     },
     { passive: false },
   )
