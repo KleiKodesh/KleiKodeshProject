@@ -47,15 +47,45 @@ namespace KitveiHakodeshDesktopApp
                 // tabs for the next start - the page's window closes, and this one with it.
                 PdfOpenLog.Log("close", "page window " + WindowKey + ": close cancelled, " + (last ? "the host form is asked to close" : "the page is asked to close the window"));
                 if (Program.IsLastOpenWindow(this)) PageOwner.Close();
-                else PageOwner.Viewer.CloseAppWindow(WindowKey);
+                else CloseWhenAnotherWindowStays();
                 return;
             }
             base.OnFormClosing(e);
             PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " FormClosing goes on: cancel " + e.Cancel);
         }
 
+        // Closed in the same moment as the others (all windows at once, or the app killed): the
+        // page must not close this window's tabs, or the saved session is emptied. The window goes
+        // from the screen at once; only when another one is still open after the grace period is
+        // this a window closed for good (the page closes its tabs). Otherwise the app quits.
+        private bool _closeRequested;
+
+        private async void CloseWhenAnotherWindowStays()
+        {
+            if (_closeRequested) return;
+            _closeRequested = true;
+            try
+            {
+                Hide();
+                Program.PageWindowsClosing.Add(this);
+                await System.Threading.Tasks.Task.Delay(1000);
+                if (IsDisposed || PageOwner.IsDisposed) return;
+                if (Program.AnotherPageWindowStays(this))
+                {
+                    ClosingByPage = true;
+                    PageOwner.Viewer.CloseAppWindow(WindowKey);
+                }
+                else PageOwner.Close();
+            }
+            catch (System.Exception ex)
+            {
+                PdfOpenLog.Log("close", "page window " + WindowKey + ": delayed close failed: " + ex);
+            }
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            Program.PageWindowsClosing.Remove(this);
             // Who closed it: the call stack of the Close() that got here (a message-loop frame only, for a user's X).
             PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " CLOSED: reason " + e.CloseReason +
                 ", ClosingByPage " + ClosingByPage + System.Environment.NewLine + new System.Diagnostics.StackTrace(true));

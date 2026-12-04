@@ -309,6 +309,21 @@ namespace KitveiHakodeshDesktopApp
             return true;
         }
 
+        /// <summary>Extra windows hidden because the reader closed them, waiting out the grace period.</summary>
+        internal static readonly System.Collections.Generic.HashSet<PageWindowForm> PageWindowsClosing = new System.Collections.Generic.HashSet<PageWindowForm>();
+
+        /// <summary>True when a window of the page other than <paramref name="window"/> is on screen and not closing.</summary>
+        internal static bool AnotherPageWindowStays(PageWindowForm window)
+        {
+            foreach (PageWindowForm open in PageWindows)
+                if (open != window && !open.IsDisposed && open.Visible && !PageWindowsClosing.Contains(open)) return true;
+            foreach (MainForm open in OpenWindows)
+                if (!open.IsDisposed && open.Visible) return true;
+            foreach (Form open in ToolWindowPages.Keys)
+                if (!open.IsDisposed && open.Visible) return true;
+            return false;
+        }
+
         private static async System.Threading.Tasks.Task<bool> ClosesForGood(MainForm form, FormClosingEventArgs e)
         {
             if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing
