@@ -77,6 +77,8 @@ const props = defineProps<{
   headingLines?: readonly number[] | null
   /** The alt-TOC labels by line (the lines view's): drawn in the text as it draws them. */
   altTocLabelMap?: Map<number, AltTocLineLabels>
+  /** The alt TOCs' full paths at a line (the page header). */
+  getAltTocPaths?: (lineIndex: number) => string[]
 }>()
 
 const emit = defineEmits<{
@@ -206,7 +208,7 @@ const headingSet = computed(() => new Set(props.headingLines ?? []))
 /** How the pages set the text (the page layout dropdown). */
 const textLayout = computed(() => settingsStore.pagesTextLayout)
 // one per layout: it keeps the measuring pass's decisions for the pages drawn after it
-const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord))
+const pageDecorator = computed(() => createBookPageDecorator(layoutKey.value, textLayout.value.openingWord, props.getAltTocPaths))
 
 /** A line's alt-TOC labels of one type (the lines view's rule: none the text already shows nearby), joined with a middle dot. */
 function shownAltTocLabels(index: number, type: keyof AltTocLineLabels): string | undefined {
@@ -467,10 +469,25 @@ defineExpose({
 [data-book-pages] .book-page-line[data-keep-next] {
   margin-block: 0.5lh;
 }
+/* h1 and h2 stand further apart: a whole line above and below (whole lines, so two columns still end level); h3 and the TOC's
+   plain lines keep the half line */
+[data-book-pages] .book-page-line[data-keep-next]:has(h1, h2) {
+  margin-block: 1lh;
+}
 /* a paragraph of up to three lines stays whole (the page decorator marks it): cut, its last line would stand alone at the
    head of the next column or page */
 [data-book-pages] .is-short-paragraph {
   break-inside: avoid;
+}
+/* a page's running header: the alt-TOC path in the top margin, centred, small and faded like the labels */
+.book-page-header {
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* the alt-TOC labels as the lines view draws them (small, bold, faded): on a line of their own before a block, inline in running text */
 [data-book-pages] .line[data-alt-toc]::before {

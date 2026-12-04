@@ -429,6 +429,7 @@ const print = usePrintBook({
   bookIsCommentary: () => !!bookIsCommentary.value,
   bookHasTeamim: () => !!bookHasTeamim.value,
   headingLines: () => pagesHeadingLines.value,
+  getAltTocPaths,
 })
 
 type PagesSettings = NonNullable<BookState['pages']>
@@ -1063,6 +1064,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :get-active-toc-entry="getActiveTocEntry"
                     :get-toc-path="getTocPath"
                     :heading-lines="pagesHeadingLines"
+                    :get-alt-toc-paths="getAltTocPaths"
                     :alt-toc-label-map="altTocLabelMap"
                     @create-bookmark="createBookmark"
                     @ctrl-f="openContentSearch"

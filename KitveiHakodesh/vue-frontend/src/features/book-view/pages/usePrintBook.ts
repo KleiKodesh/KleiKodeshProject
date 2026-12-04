@@ -22,6 +22,7 @@ export interface PrintBookInput {
   bookIsCommentary: () => boolean
   bookHasTeamim: () => boolean
   headingLines: () => readonly number[] | null
+  getAltTocPaths?: (lineIndex: number) => string[]
 }
 
 /** The papers a book can be printed on (twips; 1 in = 1440). */
@@ -87,6 +88,7 @@ export function usePrintBook(input: PrintBookInput) {
     activeVersionId: input.activeVersionId,
     bookHasTeamim: input.bookHasTeamim,
     headingLines: input.headingLines,
+    getAltTocPaths: input.getAltTocPaths,
     searchQuery: () => '',
     cleanTextFlags: cleanFlags,
     lineContent,

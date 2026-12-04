@@ -105,7 +105,36 @@ function isCutAtFlowStart(paragraph: HTMLElement): boolean {
  * pages of a layout reopened from this session's snapshot are drawn as they were measured; measured again, it starts clean
  * (the decisions are per measuring pass).
  */
-export function createBookPageDecorator(layoutKey: string, openingWord: boolean): (root: HTMLElement) => void {
+/** The alt-TOC paths of a page's first and last line as one header: paths that differ only in their last part share one (`a · b - c`). */
+export function pageHeaderText(first: string[], last: string[]): string {
+  const all = [...new Set([...first, ...last])]
+  const merged: { parent: string; lasts: string[] }[] = []
+  for (const path of all) {
+    const cut = path.lastIndexOf(' · ')
+    const parent = cut < 0 ? '' : path.slice(0, cut), leaf = cut < 0 ? path : path.slice(cut + 3)
+    const same = merged.find(entry => entry.parent === parent && parent !== '')
+    if (same) same.lasts.push(leaf); else merged.push({ parent, lasts: [leaf] })
+  }
+  return merged.map(entry => (entry.parent ? `${entry.parent} · ` : '') + entry.lasts.join(' - ')).join('  |  ')
+}
+
+/** A drawn page's running header: the alt-TOC path(s) at the page (the main TOC is in the address bar), in the top margin. */
+function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => string[]): void {
+  page.querySelector(':scope > .book-page-header')?.remove()
+  const body = page.querySelector<HTMLElement>(':scope > .paged-page-body')
+  const lines = [...(body?.querySelectorAll<HTMLElement>('[data-index]') ?? [])].map(row => Number(row.dataset.index)).filter(Number.isFinite)
+  // a top margin too small for a line of header above the body: none (it would sit on the text)
+  if (!body || lines.length === 0 || parseFloat(body.style.top) < 40) return
+  const text = pageHeaderText(getAltTocPaths(Math.min(...lines)), getAltTocPaths(Math.max(...lines)))
+  if (!text) return
+  const header = page.ownerDocument.createElement('div')
+  header.className = 'book-page-header'
+  header.textContent = text
+  Object.assign(header.style, { position: 'absolute', left: body.style.left, width: body.style.width, top: `${Math.max(8, (parseFloat(body.style.top) - 24) / 2)}px` })
+  page.appendChild(header)
+}
+
+export function createBookPageDecorator(layoutKey: string, openingWord: boolean, getAltTocPaths?: (line: number) => string[]): (root: HTMLElement) => void {
   const decisions = decisionsOf(layoutKey)
   const { singleLineRows, shortRows } = decisions
   const rowIndex = (element: HTMLElement) => (element.closest<HTMLElement>('[data-index]') ?? element.querySelector<HTMLElement>('[data-index]'))?.dataset.index
@@ -138,6 +167,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean)
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
+    if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths)
     const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
     ]
