@@ -153,7 +153,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
 
     reporter.step(Text::new("מעתיק קבצים", "Copying files"));
     let selection = Selection { core, kitvei, tutor: wanted.contains(&Product::TypingTutor) };
-    copy_files(layout, payload, selection, reporter)?;
+    copy_files(layout, payload, selection, repair, reporter)?;
     reporter.progress(0.75);
 
     reporter.step(Text::new("רושם את הרכיבים", "Registering"));
@@ -347,7 +347,7 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
     Ok(())
 }
 
-fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, reporter: &dyn Reporter) -> Result<(), Failure> {
+fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, repair: bool, reporter: &dyn Reporter) -> Result<(), Failure> {
     let missing_core = selection.core
         && (!layout.file(crate::layout::VSTO_MANIFEST).exists() || (selection.kitvei && !layout.service_exe().exists()));
     let missing_tutor = selection.tutor && !tutor::is_installed(layout);
@@ -355,10 +355,12 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
         // The setup copy kept in the install folder carries no files: fine for changing
         // registrations, not for adding files that are not there.
         if missing_core || missing_tutor {
-            return Err(Failure::new(
-                Text::new("כדי להוסיף רכיב זה הריצו את קובץ ההתקנה המלא של כלי קודש.", "To add this part, run the full Klei Kodesh setup file."),
-                "no payload",
-            ));
+            let text = if repair {
+                Text::new("חסרים קבצים. כדי לתקן הריצו את קובץ ההתקנה המלא של כלי קודש.", "Files are missing. To repair, run the full Klei Kodesh setup file.")
+            } else {
+                Text::new("כדי להוסיף רכיב זה הריצו את קובץ ההתקנה המלא של כלי קודש.", "To add this part, run the full Klei Kodesh setup file.")
+            };
+            return Err(Failure::new(text, "no payload"));
         }
         return Ok(());
     };

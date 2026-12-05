@@ -319,19 +319,34 @@ fn start_engine(
     if st.get_calendar_selected() {
         wanted.insert(Product::CalendarApp);
     }
-    let request = Request {
-        action,
-        products: wanted,
-        options: Options {
-            desktop_shortcut: st.get_desktop_shortcut(),
-            open_with: st.get_file_associations(),
-            pdf_preview: st.get_pdf_preview(),
-            english,
-        },
-        clean: action == Action::Apply && st.get_clean_install(),
-        addin_settings: Some(addin_settings),
-        delete_kitvei_files: st.get_delete_kitvei_files(),
+    let repair = action == Action::Repair;
+    // Repair restores what is installed, as it is: unsaved ticks and options on the
+    // Manage screen must not add, remove or delete anything.
+    let request = if repair {
+        Request {
+            action,
+            products: ctx.installed.iter().copied().collect(),
+            options: Options::current(&ctx.layout, english),
+            clean: false,
+            addin_settings: None,
+            delete_kitvei_files: false,
+        }
+    } else {
+        Request {
+            action,
+            products: wanted,
+            options: Options {
+                desktop_shortcut: st.get_desktop_shortcut(),
+                open_with: st.get_file_associations(),
+                pdf_preview: st.get_pdf_preview(),
+                english,
+            },
+            clean: action == Action::Apply && st.get_clean_install(),
+            addin_settings: Some(addin_settings),
+            delete_kitvei_files: st.get_delete_kitvei_files(),
+        }
     };
+    let files_restored = ctx.payload.is_some();
     let from_manage = st.get_page() == Page::Manage;
     st.set_confirm_uninstall(false);
     st.set_apps_to_close(SharedString::new());
@@ -348,7 +363,7 @@ fn start_engine(
     let w = ui.as_weak();
     std::thread::spawn(move || {
         let result = install::run(&layout, payload.as_deref(), &request, &reporter);
-        let _ = w.upgrade_in_event_loop(move |ui| finish(&ui, &request, result, english, from_manage));
+        let _ = w.upgrade_in_event_loop(move |ui| finish(&ui, &request, result, english, from_manage, files_restored));
     });
 }
 
@@ -361,7 +376,7 @@ fn progress_title(action: Action, updating: bool) -> Text {
     }
 }
 
-fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure>, english: bool, from_manage: bool) {
+fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure>, english: bool, from_manage: bool, files_restored: bool) {
     let st = ui.global::<Installer>();
     let products = st.get_products();
     // The Modify screen must show the new state when the user goes back to it.
@@ -406,7 +421,11 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
     let (title, text) = match (&result, request.action) {
         (Err(failure), _) => (Text::new("ההתקנה לא הושלמה", "Setup did not finish"), failure.text),
         (Ok(()), Action::Uninstall) => (Text::new("כלי קודש הוסר", "Klei Kodesh was removed"), Text::new("תודה שהשתמשתם בכלי קודש.", "Thank you for using Klei Kodesh.")),
-        (Ok(()), Action::Repair) => (Text::new("התיקון הושלם", "Repair complete"), Text::new("כל הרכיבים נבדקו ונרשמו מחדש.", "Everything was checked and registered again.")),
+        (Ok(()), Action::Repair) if files_restored => (Text::new("התיקון הושלם", "Repair complete"), Text::new("כל הקבצים הועתקו מחדש והרכיבים נרשמו מחדש.", "All files were copied again and everything was registered again.")),
+        (Ok(()), Action::Repair) => (
+            Text::new("התיקון הושלם", "Repair complete"),
+            Text::new("הרכיבים נרשמו מחדש. כדי לשחזר גם קבצים הריצו את קובץ ההתקנה המלא של כלי קודש.", "Everything was registered again. To restore files too, run the full Klei Kodesh setup file."),
+        ),
         // Only Kitvei Hakodesh gets a Start-menu entry worth pointing at.
         (Ok(()), Action::Apply) => (
             Text::new("הכל מוכן", "You're all set"),
