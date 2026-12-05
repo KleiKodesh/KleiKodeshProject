@@ -14,6 +14,7 @@
  */
 
 import { ref, shallowReactive, watch, type Ref } from 'vue'
+import { uiThrottle } from '@/composables/uiThrottle'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
 import { globalSearch, globalSearchRows, GLOBAL_SEARCH_SEGMENT, type GlobalSearchRow } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
@@ -57,8 +58,6 @@ const INDEX_NOT_READY_RETRY_MS = 1200
 const FETCH_CHUNK = 60
 /** Rows kept either side of the viewport; the rest are dropped. */
 const KEEP_AROUND = 240
-/** The list redraws at most this often while answers keep arriving (same as the home dropdown). */
-const UI_UPDATE_MS = 120
 const CATALOG_MASK = 1 << GLOBAL_SEARCH_SEGMENT.catalog
 
 /** One catalog row of the wire as the page's row. The book's details load when the row renders (stores/bookSummaries). */
@@ -101,34 +100,13 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     listKey.value++
   }
 
-  // The search runs on every keystroke; the LIST on screen updates at most once per UI_UPDATE_MS
-  // (first answer at once, then the newest answer when the interval is up). Same as useGlobalSearch.
-  let uiTimer: ReturnType<typeof setTimeout> | undefined
-  let uiLatest: { id: string; total: number; first: GlobalSearchRow[] } | null = null
-  let lastShownAt = 0
-
-  function showNow(id: string, total: number, first: GlobalSearchRow[]) {
-    lastShownAt = performance.now()
-    show(id, total, first)
-  }
-
+  // The search runs on every keystroke; the LIST on screen changes only when answers stop arriving
+  // (leading + trailing debounce, composables/uiThrottle). Same as useGlobalSearch.
+  type Shown = { id: string; total: number; first: GlobalSearchRow[] }
+  const shown = uiThrottle<Shown>((v) => show(v.id, v.total, v.first))
   function apply(id: string, total: number, first: GlobalSearchRow[], immediate = false) {
-    if (immediate) {
-      if (uiTimer !== undefined) clearTimeout(uiTimer)
-      uiTimer = undefined
-      uiLatest = null
-      showNow(id, total, first)
-      return
-    }
-    const wait = UI_UPDATE_MS - (performance.now() - lastShownAt)
-    if (wait <= 0 && uiTimer === undefined) { showNow(id, total, first); return }
-    uiLatest = { id, total, first }
-    uiTimer ??= setTimeout(() => {
-      uiTimer = undefined
-      const latest = uiLatest
-      uiLatest = null
-      if (latest) showNow(latest.id, latest.total, latest.first)
-    }, Math.max(0, wait))
+    if (immediate) shown.immediate({ id, total, first })
+    else shown.push({ id, total, first })
   }
 
   async function ensureRows(start: number, end: number): Promise<void> {
@@ -175,7 +153,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
           // keep it, so the list is not redrawn.
           const total = res.counts[GLOBAL_SEARCH_SEGMENT.catalog] ?? 0
           const same = total === count.value && res.firstRows.every((row, i) => rows.get(i)?.uid === toItem(row)?.uid)
-          if (same) searchId = res.searchId
+          if (same) { shown.cancel(); searchId = res.searchId }
           else apply(res.searchId, total, res.firstRows)
           break
         }

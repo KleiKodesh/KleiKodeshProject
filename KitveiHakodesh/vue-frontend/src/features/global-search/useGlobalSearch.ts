@@ -47,6 +47,7 @@
 
 import { ref, shallowReactive, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
+import { uiThrottle } from '@/composables/uiThrottle'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { normalizeAddinQuery, queryTargetsAddins } from '@/features/local-file-search/otzariaAddins'
 import {
@@ -103,8 +104,6 @@ const MIN_QUERY_LENGTH = 2
 /** No wait after a keystroke: every source is local, a newer search supersedes an older one
  *  (`generation`; the service's superseded flag), so each keystroke searches at once. */
 const DEBOUNCE_MS = 0
-/** The dropdown's list redraws at most this often while answers keep arriving. */
-const UI_UPDATE_MS = 120
 
 /** Poll interval while the service is still building the catalog TOC index
  *  (first start after a seforim-DB change) — search stays in its loading state. */
@@ -283,6 +282,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   function resume() {
     isPaused.value = false
+    shown.cancel()
     if (pending !== null) { show(pending); pending = null }
   }
 
@@ -310,38 +310,17 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     listVersion.value++
   }
 
-  // The search runs on every keystroke; the LIST on screen updates at most once per UI_UPDATE_MS
-  // (first answer at once, then the newest answer when the interval is up), so fast typing does not
-  // redraw the dropdown on every answer.
-  let uiTimer: ReturnType<typeof setTimeout> | undefined
-  let uiLatest: SearchState | null = null
-  let lastShownAt = 0
-
-  function cancelUiTimer() {
-    if (uiTimer !== undefined) clearTimeout(uiTimer)
-    uiTimer = undefined
-    uiLatest = null
-  }
-
-  function showNow(state: SearchState) {
-    lastShownAt = performance.now()
-    show(state)
-  }
+  // The search runs on every keystroke; the LIST on screen changes only when answers stop arriving
+  // (leading + trailing debounce, composables/uiThrottle), so fast typing does not flicker.
+  const shown = uiThrottle<SearchState>((state) => {
+    if (isPaused.value) pending = state
+    else show(state)
+  })
 
   function apply(state: SearchState, immediate = false) {
-    if (isPaused.value) { cancelUiTimer(); pending = state; return }
-    if (immediate) { cancelUiTimer(); showNow(state); return }
-    const wait = UI_UPDATE_MS - (performance.now() - lastShownAt)
-    if (wait <= 0 && uiTimer === undefined) { showNow(state); return }
-    uiLatest = state
-    uiTimer ??= setTimeout(() => {
-      uiTimer = undefined
-      const latest = uiLatest
-      uiLatest = null
-      if (latest === null) return
-      if (isPaused.value) pending = latest
-      else showNow(latest)
-    }, Math.max(0, wait))
+    if (isPaused.value) { shown.cancel(); pending = state; return }
+    if (immediate) shown.immediate(state)
+    else shown.push(state)
   }
 
   // Newer searches bump this; an older answer that lands later is discarded.
@@ -554,7 +533,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
-    show(EMPTY_STATE)
+    shown.immediate(EMPTY_STATE)
     isLoading.value = false
     sourcePriority.value = 'catalog'
   }
