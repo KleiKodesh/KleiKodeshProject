@@ -1540,9 +1540,17 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearch.SearchAsync(
                         a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
                         a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
-                        catalogToc.Coordinator, locator.Coordinator, a.CatalogOnly, a.CategoryIds,
+                        catalogToc.Coordinator, locator.Coordinator,
                         (query, localFolder, limit) => hebrewBooks.Search(query, localFolder, limit).Books,
                         globalSearchSessions, ct)));
+                }
+
+                // The book catalog page's own search: the catalog only, optionally narrowed to some shelves.
+                case "catalogSearch":
+                {
+                    var a = MsgPack.De<CatalogSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.CatalogQuickSearch.SearchAsync(
+                        a.Query ?? "", a.CategoryIds, catalogToc.Coordinator, globalSearchSessions, ct)));
                 }
 
                 // Rows [from, to) of an open quick search: read from its stored fields now, nothing cached.

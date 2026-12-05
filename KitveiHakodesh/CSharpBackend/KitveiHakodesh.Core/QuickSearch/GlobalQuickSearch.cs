@@ -180,7 +180,7 @@ public static class GlobalQuickSearch
 
     public static async Task<GlobalQuickSearchResult> SearchAsync(
         string query, string fileQuery, string? hebrewBooksLocalFolder, int[] segmentOrder, int segmentMask,
-        SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files, bool catalogOnly, int[]? categoryIds,
+        SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files,
         Func<string, string?, int, List<HebrewBook>> hebrewBooksSearch, GlobalQuickSearchSessions sessions,
         CancellationToken ct)
     {
@@ -190,17 +190,16 @@ public static class GlobalQuickSearch
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // The file index stores some words differently than people type them (the add-in shorthand),
         // so the files get their own spelling of the query; the other sources get the typed one.
-        var fileTask = catalogOnly ? Task.FromResult(new LocateDocumentsResult()) : files.LocateAsync(fileQuery, int.MaxValue, fileCts.Token);
+        var fileTask = files.LocateAsync(fileQuery, int.MaxValue, fileCts.Token);
         _ = fileTask.ContinueWith(_ => result.SourceMs[2] = (int)clock.ElapsedMilliseconds, TaskScheduler.Default);
         var catalogTask = Task.Run(() =>
         {
-            var matches = catalog.SearchOrdered(query, categoryIds, out var status);
+            var matches = catalog.SearchOrdered(query, null, out var status);
             result.SourceMs[0] = (int)clock.ElapsedMilliseconds;
             return (matches, status);
         }, ct);
         var hebrewBooksTask = Task.Run(() =>
         {
-            if (catalogOnly) return new List<HebrewBook>();
             var books = hebrewBooksSearch(query, hebrewBooksLocalFolder, int.MaxValue);
             result.SourceMs[1] = (int)clock.ElapsedMilliseconds;
             return books;
@@ -216,6 +215,13 @@ public static class GlobalQuickSearch
         var fileHits = new List<FileHit>();
         // The file index is the only source that can take minutes. Done: use it. Still running
         // while the index builds from empty: do not hold the others back for it.
+        // A reopening index (idle release, rescan) reads "building" until it is open, which takes
+        // milliseconds: wait for the open first, so only a truly empty index drops the files.
+        if (!fileTask.IsCompleted)
+        {
+            try { await files.WaitUntilOpenedAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { catalogMatches?.Dispose(); throw; }
+        }
         if (!fileTask.IsCompleted && files.GetIndexStatus() is { IsBuilding: true } building)
         {
             fileCts.Cancel();

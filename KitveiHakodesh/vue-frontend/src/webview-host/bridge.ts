@@ -788,13 +788,15 @@ export type GlobalSearchResponse = {
  */
 export async function globalSearch(
   query: string, fileQuery: string, localFolder: string | undefined, segmentOrder: number[], segmentMask: number,
-  /** The book catalog page: catalog only (no HebrewBooks, no files), optionally narrowed to some shelves. */
-  catalog?: { categoryIds?: number[] },
 ): Promise<GlobalSearchResponse> {
   return serviceCall<GlobalSearchResponse>('globalSearch', {
     query, fileQuery, localFolder: localFolder ?? '', segmentOrder, segmentMask,
-    catalogOnly: !!catalog, categoryIds: catalog?.categoryIds ?? [],
   })
+}
+
+/** The book catalog page's own search: the catalog only, optionally narrowed to some shelves. Rows are read by range with `globalSearchRows`. */
+export async function catalogSearch(query: string, categoryIds: number[]): Promise<GlobalSearchResponse> {
+  return serviceCall<GlobalSearchResponse>('catalogSearch', { query, categoryIds })
 }
 
 /** Rows [from, to) of an open quick search over the segments in `mask`; found = false once newer searches replaced it. */

@@ -16,7 +16,7 @@
 import { ref, shallowReactive, watch, type Ref } from 'vue'
 import { uiThrottle } from '@/composables/uiThrottle'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
-import { globalSearch, globalSearchRows, GLOBAL_SEARCH_SEGMENT, type GlobalSearchRow } from '@/webview-host/bridge'
+import { catalogSearch, globalSearchRows, GLOBAL_SEARCH_SEGMENT, type GlobalSearchRow } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import type { LocalFileItem } from './bookCatalogTree'
 // ─── Public types ─────────────────────────────────────────────────────────────
@@ -139,9 +139,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     try {
       // Retry while the index is still building - a newer search supersedes the loop.
       for (;;) {
-        const res = await globalSearch(
-          query, query, undefined, [GLOBAL_SEARCH_SEGMENT.catalog], CATALOG_MASK, { categoryIds: categoryIds?.value ?? [] },
-        )
+        const res = await catalogSearch(query, categoryIds?.value ?? [])
         if (generation !== searchGeneration) return
         const catalog = res.catalog
         reportCatalogTocSearchResponse(catalog)

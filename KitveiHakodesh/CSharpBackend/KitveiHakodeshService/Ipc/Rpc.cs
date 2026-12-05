@@ -537,9 +537,13 @@ public sealed class GlobalSearchArgs
     public int[]? SegmentOrder { get; set; }
     /// <summary>Bit mask of the segments the list shows (bit n = segment n); 0 = all.</summary>
     public int SegmentMask { get; set; }
-    /// <summary>The book catalog page: only the catalog is searched (HebrewBooks and files are not run).</summary>
-    public bool CatalogOnly { get; set; }
-    /// <summary>Narrow the catalog to these categories (shelves); empty = the whole library.</summary>
+}
+
+/// <summary>Args for <c>catalogSearch</c> (the book catalog page): the query and the shelves to narrow to (empty = the whole library).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class CatalogSearchArgs
+{
+    public string? Query { get; set; }
     public int[]? CategoryIds { get; set; }
 }
 

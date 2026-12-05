@@ -249,6 +249,18 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         }
     }
 
+    /// <summary>Completes when the index is OPEN (its previous contents on disk), never for the crawl.
+    /// Until then <see cref="GetIndexStatus"/> cannot tell a reopening index from a first build.
+    /// An open that failed completes too: the search itself reports that failure.</summary>
+    public async Task WaitUntilOpenedAsync(CancellationToken ct)
+    {
+        var opened = _openedTask;
+        if (_index is not null || opened is null) return;
+        try { await opened.WaitAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { /* the failed open is the file search's own error */ }
+    }
+
     /// <summary>Forgets a finished build that left no published index, so the next call starts again.</summary>
     private async Task DropFinishedBuildAsync(Task<LocalFileIndex> build)
     {
@@ -277,6 +289,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         catch (Exception ex)
         {
             _lastBuildFailure = ex.Message;
+            opened.TrySetException(ex);
             throw;
         }
 
