@@ -63,15 +63,18 @@ function discard(event: KeyboardEvent) {
   color: inherit;
 }
 /* Side toolbar: the box is one button wide. */
-:global(.toolbar-left) .zoom-box,
-:global(.toolbar-right) .zoom-box {
+.toolbar-left .zoom-box,
+.toolbar-right .zoom-box {
+  box-sizing: border-box;
   width: var(--toolbar-button-size);
+  max-width: 100%;
   height: auto;
   padding: 2px 0;
 }
-:global(.toolbar-left) .zoom-input,
-:global(.toolbar-right) .zoom-input {
+.toolbar-left .zoom-input,
+.toolbar-right .zoom-input {
   width: 100%;
+  min-width: 0;
   font-size: 11px;
 }
 </style>

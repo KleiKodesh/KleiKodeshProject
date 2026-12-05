@@ -70,16 +70,19 @@ function discard(event: KeyboardEvent) {
   background: transparent;
   color: inherit;
 }
-:global(.toolbar-left) .page-box,
-:global(.toolbar-right) .page-box {
+.toolbar-left .page-box,
+.toolbar-right .page-box {
+  box-sizing: border-box;
   width: var(--toolbar-button-size);
+  max-width: 100%;
   height: auto;
   padding: 2px 0;
   flex-direction: column;
 }
-:global(.toolbar-left) .page-box-input,
-:global(.toolbar-right) .page-box-input {
+.toolbar-left .page-box-input,
+.toolbar-right .page-box-input {
   width: 100%;
+  min-width: 0;
   font-size: 11px;
 }
 </style>
