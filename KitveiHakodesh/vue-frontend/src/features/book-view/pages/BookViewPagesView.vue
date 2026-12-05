@@ -101,7 +101,7 @@ const bookId = paneNavigation.activeTab.bookId!
 
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
 /** The text's size at 100 %: the lines view's font size; the zoom scales the pages, nothing is laid out again. */
-const fontPx = computed(() => (settingsStore.fontSize / 100) * 15)
+const fontPx = computed(() => (bookViewStore.getBookFont(tabId, bookId).fontSize / 100) * 15)
 /** On the Pages view and on each thumbnail drawing (a thumbnail is drawn in the side panel): the page text's size, font and rules. */
 const pageScope = computed(() => ({
   'data-book-pages': '',
@@ -324,8 +324,9 @@ function onTopBlock(line: number) {
 function savePos(): Promise<void> | undefined {
   const saved = peekBookViewState(tabId, bookId)
   const position = { scrollIndex: topLine, scrollOffset: 0 }
-  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, pagesView: true })
-  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value })
+  const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
+  tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
+  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides })
 }
 const unregisterHostFlush = registerPositionCapture(() => savePos(), tabId)
 onBeforeUnmount(() => {

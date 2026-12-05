@@ -6,6 +6,8 @@ import { watchDebounced } from '@vueuse/core'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useBookView } from './useBookView'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { bookFontCssVars } from '@/stores/bookFont'
+import { useBookFont } from './useBookFont'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { showToast } from '@/composables/useToast'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -94,6 +96,10 @@ const tocTreeDockedRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
 const tocTreeOverlayRef = ref<InstanceType<typeof BookViewTocTree> | null>(null)
 const bookViewRoot = ref<HTMLElement | null>(null)
 const bookViewStore = useBookViewStore()
+// This book's own font choices (the toolbar's font dropdown), as the CSS variables its lines and
+// commentaries read: set on the root, they override the global ones for this book only.
+const bookFont = useBookFont()
+const bookFontStyle = computed(() => bookFontCssVars(bookFont.own.value))
 // Shown when a publisher-restricted book's export is attempted (Core's book protection).
 const EXPORT_RESTRICTED_MESSAGE = t('bookView.exportRestricted')
 
@@ -846,7 +852,7 @@ function getSideEditionOutlineTarget(): string | undefined {
 </script>
 
 <template>
-  <div class="book-view" ref="bookViewRoot">
+  <div class="book-view" ref="bookViewRoot" :style="bookFontStyle">
     <!-- Word could not take the export: offer the same content as an HTML file. -->
     <ConfirmDialog
       v-if="exportFailedHtml"

@@ -1,6 +1,7 @@
 import { computed, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
+import { useBookFont } from '../useBookFont'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark, cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { censorDivineNames } from '@/utils/censorDivineNames'
@@ -32,9 +33,10 @@ export function useCommentaryRender(
 
   // Commentary text: a short plain heading before a dash is a dibbur hamatchil too.
   const bookCleanTextOptions = useBookCleanTextOptions()
+  const bookFont = useBookFont()
   const cleanTextFlags = computed(() => cleanTextFlagsFor(bookCleanTextOptions.value, true))
   const commentaryFontPx = computed(
-    () => (getCommentaryZoom() / 100) * (settingsStore.commentaryFontSize / 100) * 15,
+    () => (getCommentaryZoom() / 100) * (bookFont.values.value.commentaryFontSize / 100) * 15,
   )
 
   // Two-tier cache — same pattern as useBookViewLineRenderer: a rendered row is kept with

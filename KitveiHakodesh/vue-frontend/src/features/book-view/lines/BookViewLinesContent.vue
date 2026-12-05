@@ -133,7 +133,7 @@ const zoom = computed({
 
 const paperLook = computed(() => paperSurface(props.paper))
 const cleanTextFlags = computed(() => cleanTextFlagsFor(bookViewStore.getCleanOptions(tabId, bookId), !!props.bookIsCommentary))
-const fontPx = computed(() => (zoom.value / 100) * (settingsStore.fontSize / 100) * 15)
+const fontPx = computed(() => (zoom.value / 100) * (bookViewStore.getBookFont(tabId, bookId).fontSize / 100) * 15)
 const linesLayout = computed(() => settingsStore.linesLayout)
 
 /**

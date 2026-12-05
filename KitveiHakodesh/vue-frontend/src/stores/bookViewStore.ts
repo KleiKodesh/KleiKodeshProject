@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowReactive, computed, watch, nextTick } from 'vue'
 import { useTabStore } from './tabStore'
 import { useSettingsStore } from './settingsStore'
+import { BOOK_FONT_FIELDS, type BookFontField, type BookFontOverrides } from './bookFont'
 import {
   ZOOM_CONFIG,
   zoomIn as zoomInUtil,
@@ -150,6 +151,43 @@ export const useBookViewStore = defineStore('bookView', () => {
     cleanOptionsMap.value.set(zoomKey(tabId, bookId), value)
   }
 
+  // Per-tab+book font choices (the toolbar's font dropdown). Only the fields the reader changed in
+  // this book are kept; every other field follows the global settings (the settings page's defaults).
+  const bookFontMap = ref<Map<string, BookFontOverrides>>(new Map())
+
+  /** The font values in force for the book: its own choices over the global settings. */
+  function getBookFont(tabId: string, bookId: number | null | undefined): Required<BookFontOverrides> {
+    const own = bookId == null ? undefined : bookFontMap.value.get(zoomKey(tabId, bookId))
+    const out = {} as Record<BookFontField, string | number>
+    for (const field of BOOK_FONT_FIELDS) out[field] = own?.[field] ?? settings[field]
+    return out as Required<BookFontOverrides>
+  }
+
+  /** The book's own choices, or undefined while it follows the global settings (saved only when set). */
+  function ownBookFont(tabId: string, bookId: number): BookFontOverrides | undefined {
+    return bookFontMap.value.get(zoomKey(tabId, bookId))
+  }
+
+  function setBookFontField<K extends BookFontField>(tabId: string, bookId: number, field: K, value: BookFontOverrides[K]) {
+    const key = zoomKey(tabId, bookId)
+    bookFontMap.value.set(key, { ...bookFontMap.value.get(key), [field]: value })
+  }
+
+  function restoreBookFont(tabId: string, bookId: number, value: BookFontOverrides) {
+    bookFontMap.value.set(zoomKey(tabId, bookId), { ...value })
+  }
+
+  /** "Set as default": the book's values become the global settings, and the book follows them again. */
+  function makeBookFontDefault(tabId: string, bookId: number) {
+    const own = bookFontMap.value.get(zoomKey(tabId, bookId))
+    if (!own) return
+    for (const field of BOOK_FONT_FIELDS) {
+      const value = own[field]
+      if (value != null) (settings as unknown as Record<BookFontField, string | number>)[field] = value
+    }
+    bookFontMap.value.delete(zoomKey(tabId, bookId))
+  }
+
   // Keyed by tab AND panel: the commentary panels zoom independently, so a reader
   // can enlarge one panel's commentator without touching the others.
   function commentaryZoomKey(tabId: string, bookId: number, slot: CommentarySlot) {
@@ -223,6 +261,9 @@ export const useBookViewStore = defineStore('bookView', () => {
       }
       for (const key of cleanOptionsMap.value.keys()) {
         if (!idSet.has(key.split(':')[0]!)) cleanOptionsMap.value.delete(key)
+      }
+      for (const key of bookFontMap.value.keys()) {
+        if (!idSet.has(key.split(':')[0]!)) bookFontMap.value.delete(key)
       }
       for (const key of commentaryZoomMap.value.keys()) {
         const tabId = key.split(':')[0]!
@@ -456,6 +497,11 @@ export const useBookViewStore = defineStore('bookView', () => {
     ownCleanOptions,
     setCleanOptions,
     restoreCleanOptions,
+    getBookFont,
+    ownBookFont,
+    setBookFontField,
+    restoreBookFont,
+    makeBookFontDefault,
     getCommentaryZoom,
     setCommentaryZoom,
     autoSelectTopLine,

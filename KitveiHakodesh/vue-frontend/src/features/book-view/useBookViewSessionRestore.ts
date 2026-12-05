@@ -133,6 +133,10 @@ export function useBookViewSessionRestore(
     const restoredClean = bookSaved?.cleanTextOptions ?? (useLastRead ? lastRead?.cleanTextOptions : undefined)
     if (restoredClean != null) bookViewStore.restoreCleanOptions(tabId, bookId!, restoredClean)
 
+    // This book's own font choices, same rule. None saved = follows the global settings.
+    const restoredFont = bookSaved?.fontOverrides ?? (useLastRead ? lastRead?.fontOverrides : undefined)
+    if (restoredFont != null) bookViewStore.restoreBookFont(tabId, bookId!, restoredFont)
+
     // The alternate version, by title. Only recorded here — the version list it has
     // to be matched against loads asynchronously and may arrive either side of this,
     // so useBookView applies it once both are in hand.

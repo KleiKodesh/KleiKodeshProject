@@ -1,3 +1,4 @@
+import type { BookFontOverrides } from './bookFont'
 import { dbGet, dbSet, dbDelete, dbCount, dbListEntries } from '@/utils/persistence'
 
 /**
@@ -25,6 +26,8 @@ export interface LastReadState {
   zoom?: number
   /** This book's clean-text options (CLEAN_TEXT bits), restored with the position when resumeLastRead is on. */
   cleanTextOptions?: number
+  /** This book's own font choices (the toolbar's font dropdown); absent = the global settings. */
+  fontOverrides?: BookFontOverrides
   /** Both commentary panels' saved place, keyed by slot. */
   commentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates
   /** The TOC side panel, so reopening a book restores the panel too. */

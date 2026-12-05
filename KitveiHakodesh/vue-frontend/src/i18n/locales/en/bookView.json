@@ -104,6 +104,13 @@
     "noLine": "No line found to copy a link to"
   },
   "loading": "Loading...",
+  "fontSettings": {
+    "title": "Font settings",
+    "lines": "Book text",
+    "commentary": "Commentaries",
+    "makeDefault": "Set as default",
+    "makeDefaultHint": "Make this book's fonts the default for every book (Settings)"
+  },
   "markers": {
     "title": "Commentary markers (Ctrl+Shift+U)"
   },

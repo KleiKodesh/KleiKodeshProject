@@ -76,11 +76,12 @@ export function usePrintBook(input: PrintBookInput) {
     const paper = PRINT_PAPERS[chosen.paper]
     return {
       textLayout: chosen.layout,
-      fontPx: (settingsStore.fontSize / 100) * 15 * chosen.textSizePercent / 100,
+      fontPx: (bookViewStore.getBookFont(input.tabId, input.bookId).fontSize / 100) * 15 * chosen.textSizePercent / 100,
       page: { ...paper, marginTwips: PRINT_MARGINS[chosen.margin], bindingTwips: PRINT_BINDINGS[chosen.binding] },
     }
   }
   const pages = useBookPagesSource({
+    tabId: input.tabId,
     bookId: input.bookId,
     overrides,
     lines: input.lines,

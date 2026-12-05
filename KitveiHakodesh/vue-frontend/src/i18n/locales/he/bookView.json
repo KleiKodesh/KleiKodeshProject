@@ -104,6 +104,13 @@
     "noLine": "לא זוהתה שורה להעתקת קישור"
   },
   "loading": "טוען...",
+  "fontSettings": {
+    "title": "הגדרות גופן",
+    "lines": "גוף הספר",
+    "commentary": "פירושים",
+    "makeDefault": "קבע כברירת מחדל",
+    "makeDefaultHint": "הגופנים של ספר זה יהיו ברירת המחדל לכל הספרים (הגדרות)"
+  },
   "markers": {
     "title": "ציוני מפרשים (Ctrl+Shift+U)"
   },

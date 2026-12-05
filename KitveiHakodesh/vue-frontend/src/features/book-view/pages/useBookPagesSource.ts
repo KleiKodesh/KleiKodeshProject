@@ -6,6 +6,7 @@ import { computed } from 'vue'
 import type { PagedDocumentSource, PagedSection } from '@fast-doc-view-paged'
 import { getBookLineWindow } from '@/webview-host/seforimApi'
 import { useSettingsStore, type PagesTextLayout } from '@/stores/settingsStore'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
 import { applyWordLinkTreatments, createWordLinkTreatments } from '../lines/useWordLinkAnchors'
 import { injectBookWordLinkTargets } from '../lines/bookWordLinkTargets'
@@ -29,6 +30,8 @@ export interface BookPagesOverrides {
 export interface BookPagesSourceInput {
   /** Print only: set values replace the settings' (null = the Pages view's own). */
   overrides?: () => BookPagesOverrides | null
+  /** The tab, for the book's own font size (absent = the global setting). */
+  tabId?: string
   bookId: number
   lines: () => LinesTable
   lineCharacterCounts: () => Uint16Array | Int32Array | null
@@ -52,10 +55,11 @@ export interface BookPagesSourceInput {
 
 export function useBookPagesSource(input: BookPagesSourceInput) {
   const settingsStore = useSettingsStore()
+  const bookViewStore = useBookViewStore()
   const treatments = createWordLinkTreatments(injectBookWordLinkTargets())
   const isParagraphView = computed(() => settingsStore.linesLayout === 'flow')
   /** The text's size at 100 %: the lines view's font size; the zoom scales the pages, nothing is laid out again. */
-  const fontPx = computed(() => input.overrides?.()?.fontPx ?? (settingsStore.fontSize / 100) * 15)
+  const fontPx = computed(() => input.overrides?.()?.fontPx ?? (bookViewStore.getBookFont(input.tabId ?? '', input.bookId).fontSize / 100) * 15)
   /** How the pages set the text (the page layout dropdown). */
   const textLayout = computed(() => input.overrides?.()?.textLayout ?? settingsStore.pagesTextLayout)
   /** The headings: a page never ends with one - it moves to the next page with the text under it (the engine's keep-with-next). */

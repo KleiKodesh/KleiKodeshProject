@@ -257,12 +257,14 @@ export function useBookViewLinesScroll(
     const sideEdition = props.sideEditionPersistState?.()
 
     const cleanTextOptions = bookViewStore.ownCleanOptions(tabId, bookId)
+    const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
 
     tabStore.setBookViewState(tabId, bookId, {
       ...position,
       selectedLineId: props.selectedLineId,
       zoom: zoom.value,
       cleanTextOptions,
+      fontOverrides,
       autoSelectTopLine: autoSelectTopLine.value,
       commentaryPanels,
       toc,
@@ -278,6 +280,7 @@ export function useBookViewLinesScroll(
       // text zoom and not just the commentary panels'.
       zoom: zoom.value,
       cleanTextOptions,
+      fontOverrides,
       commentaryPanels,
       toc,
       versionTitle,

@@ -37,6 +37,7 @@ import BookViewHebrewBooksEditionsDropdown from './BookViewHebrewBooksEditionsDr
 import BookViewBookDetailsDialog from './BookViewBookDetailsDialog.vue'
 import BookViewWordLinkMarkersDropdown from './BookViewWordLinkMarkersDropdown.vue'
 import BookViewCleanTextCombo from './BookViewCleanTextCombo.vue'
+import BookViewFontSettingsDropdown from './BookViewFontSettingsDropdown.vue'
 import BookViewExportToWordGlyph from '@/components/WordDocumentGlyph.vue'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
@@ -178,6 +179,7 @@ const versionsRef = ref<InstanceType<typeof BookViewVersionsDropdown> | null>(nu
 const hebrewBooksEditionsRef = ref<InstanceType<typeof BookViewHebrewBooksEditionsDropdown> | null>(null)
 const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdown> | null>(null)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
+const fontSettingsRef = ref<InstanceType<typeof BookViewFontSettingsDropdown> | null>(null)
 
 /** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
  *  opens the new-bookmark dropdown under this button (BookViewPage.createBookmark). */
@@ -396,6 +398,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'clean-text':
         if (cleanTextRef.value) items.push(cleanTextRef.value.moreMenuRow())
+        break
+      case 'font-settings':
+        if (fontSettingsRef.value) items.push(fontSettingsRef.value.moreMenuRow(() => overflowButtonEl.value))
         break
       case 'lines-layout':
         items.push({ type: 'checkbox', icon: flowText.value ? IconTextAlignJustify20Regular : IconTextAlignRight20Regular, label: flowTextLabel.value, checked: flowText.value, onChange: () => { toggleFlowText(); hide() } })
@@ -668,6 +673,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
     </span>
     <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
+    <BookViewFontSettingsDropdown ref="fontSettingsRef" v-bind="collapseAttrs('font-settings')" class="dropdown-host" />
     <button
       v-if="readAloudSupported"
       v-bind="collapseAttrs('read-aloud')"
