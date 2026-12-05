@@ -76,7 +76,7 @@ export function useBookViewTocNavigation(
   function onAltTocSelect(entry: TocEntry) {
     if (entry.lineId == null) return
     activeAltTocEntryId.value = entry.id
-    linesContentRef()?.scrollToLineId(entry.lineId, undefined, { force: true })
+    linesContentRef()?.scrollToLineId(entry.lineId, entry.lineIndex ?? undefined, { force: true })
     if (entry.lineIndex != null) {
       const mainEntry = getActiveTocEntry(entry.lineIndex)
       if (mainEntry) {
