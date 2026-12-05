@@ -202,7 +202,7 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     calendar::unregister(layout);
     state::forget_everything(layout);
     if layout.install_dir.exists() {
-        std::fs::remove_dir_all(&layout.install_dir).map_err(|e| {
+        clear_install_folder(layout).map_err(|e| {
             Failure::new(
                 Text::new("לא ניתן היה למחוק את ההתקנה הקודמת. סגרו את כל התוכנות ונסו שוב.", "The previous install could not be removed. Close all programs and try again."),
                 e.to_string(),
@@ -211,6 +211,48 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     }
     crate::log::init(layout.install_dir.join(crate::layout::LOG_FILE));
     reporter.progress(0.1);
+    Ok(())
+}
+
+/// Empties the install folder. A file still held open (a DLL Explorer or Word loaded, the
+/// running setup.exe the app or the add-in started from its updates folder) cannot be
+/// deleted but can be renamed: such files move into a side folder that is deleted at the
+/// next sign-in, so they never block the fresh install. A folder holding an open file
+/// cannot be renamed, so folders are emptied file by file.
+fn clear_install_folder(layout: &Layout) -> std::io::Result<()> {
+    const ASIDE: &str = ".removed";
+    let aside = layout.install_dir.join(ASIDE);
+    let mut moved_any = false;
+    clear_folder(&layout.install_dir, &aside, &mut moved_any)?;
+    if moved_any || aside.exists() {
+        let _ = std::fs::remove_dir_all(&aside); // whatever was released by now
+        if aside.exists() {
+            crate::system::cleanup::delete_folder_at_sign_in(layout, &aside);
+        }
+    }
+    Ok(())
+}
+
+fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, moved_any: &mut bool) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path == aside {
+            continue;
+        }
+        if path.is_dir() {
+            if std::fs::remove_dir_all(&path).is_err() {
+                clear_folder(&path, aside, moved_any)?;
+                std::fs::remove_dir(&path)?;
+            }
+        } else if let Err(e) = std::fs::remove_file(&path) {
+            crate::log::line(&format!("in use, moved aside: {} ({e})", path.display()));
+            std::fs::create_dir_all(aside)?;
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::rename(&path, aside.join(format!("{stamp}-{name}")))?;
+            *moved_any = true;
+        }
+    }
     Ok(())
 }
 

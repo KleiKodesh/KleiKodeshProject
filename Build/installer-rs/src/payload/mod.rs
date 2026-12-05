@@ -5,14 +5,17 @@ mod rules;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use format::{Footer, FOOTER_LEN};
 pub use rules::{delete_kitvei_files, is_kitvei_file, is_tutor_file, purge_stale_files};
 
 pub struct Payload {
-    exe: PathBuf,
+    /// Kept open: clean install may move the running exe (it can sit inside the install
+    /// folder when the app or the add-in launched it), and the handle survives the move.
+    exe: File,
+    exe_len: u64,
     footer: Footer,
 }
 
@@ -43,13 +46,14 @@ impl Payload {
         let mut bytes = [0u8; FOOTER_LEN];
         file.read_exact(&mut bytes).ok()?;
         let footer = Footer::from_bytes(&bytes)?;
-        (footer.offset < len).then(|| Self { exe: exe.to_path_buf(), footer })
+        (footer.offset < len).then(|| Self { exe: file, exe_len: len, footer })
     }
 
     /// Copies just the setup program (no payload) to `dest`: the small copy kept in the
     /// install folder that "Apps > Modify / Uninstall" runs.
     pub fn write_bare_exe(&self, dest: &Path) -> io::Result<()> {
-        let source = File::open(&self.exe)?;
+        let mut source = &self.exe;
+        source.seek(SeekFrom::Start(0))?;
         let mut target = File::create(dest)?;
         io::copy(&mut source.take(self.footer.offset), &mut target)?;
         Ok(())
@@ -58,7 +62,7 @@ impl Payload {
     /// Extracts the selected parts into `install_dir`, reporting progress 0..=1.
     /// Files that hold user data are never overwritten (see `rules`).
     pub fn extract(&self, install_dir: &Path, selection: Selection, mut progress: impl FnMut(f32)) -> io::Result<()> {
-        let mut file = File::open(&self.exe)?;
+        let mut file = &self.exe;
         file.seek(SeekFrom::Start(self.footer.offset))?;
         let compressed = file.take(self.footer_payload_len());
         let decoder = xz2::read::XzDecoder::new(compressed);
@@ -91,8 +95,7 @@ impl Payload {
 
     fn footer_payload_len(&self) -> u64 {
         // Everything between the payload start and the footer.
-        let exe_len = fs::metadata(&self.exe).map(|m| m.len()).unwrap_or(0);
-        exe_len.saturating_sub(self.footer.offset + FOOTER_LEN as u64)
+        self.exe_len.saturating_sub(self.footer.offset + FOOTER_LEN as u64)
     }
 }
 
