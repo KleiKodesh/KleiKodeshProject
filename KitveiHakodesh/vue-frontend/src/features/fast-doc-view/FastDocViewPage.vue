@@ -18,7 +18,7 @@ import { paperSurface } from '@/components/pagedView/paperSurface'
 import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 import { useZoomHandler, zoomIn, zoomOut, PAGES_ZOOM_MIN, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useBookViewStore } from '@/stores/bookViewStore'
+import { useBookViewStore, type OutlineBridge, type PdfOutlineEntry } from '@/stores/bookViewStore'
 import { useFastDocViewCommands } from '@/composables/fastDocViewCommands'
 import { useTabStore } from '@/stores/tabStore'
 import { fastDocViewApi, parseFastDocViewOpenFailure } from '@/webview-host/fastDocViewApi'
@@ -634,16 +634,32 @@ const activeOutlineNodeId = computed(() => {
   }
   return found
 })
-// The current heading's chain, published as the tab's tocPath (as the book view and PDF do)
-// so the address bar can show it after the file path.
-watch(activeOutlineNodeId, (id) => {
-  const byId = new Map(outline.value.map((node) => [node.id, node]))
-  const chain: string[] = []
-  for (let node = id != null ? byId.get(id) : undefined; node; node = node.parentId != null ? byId.get(node.parentId) : undefined) {
-    chain.unshift(node.text)
-  }
-  tabStore.updateTab(tabId, { tocPath: chain.length ? chain.join(' / ') : undefined })
+// The title bar's breadcrumb (as the book view and PDF): the headings as path-keyed entries,
+// the current heading's path published as the tab's tocPath.
+const OUTLINE_SEPARATOR = ' · '
+const breadcrumbEntries = computed<PdfOutlineEntry[]>(() => {
+  const pathById = new Map<number, string>()
+  return outline.value.map((node) => {
+    const parentPath = node.parentId == null ? '' : (pathById.get(node.parentId as number) ?? '')
+    const fullPath = parentPath ? parentPath + OUTLINE_SEPARATOR + node.text : node.text
+    pathById.set(node.id as number, fullPath)
+    return { id: node.id as number, text: node.text, fullPath, parentPath }
+  })
+})
+watch([activeOutlineNodeId, breadcrumbEntries], ([id]) => {
+  const tocPath = id != null ? breadcrumbEntries.value.find((entry) => entry.id === id)?.fullPath : undefined
+  const tab = tabStore.tabs.find((t) => t.id === tabId)
+  if (tab && tab.tocPath !== tocPath) tabStore.updateTabWithoutHistory(tabId, { tocPath })
 }, { immediate: true })
+const outlineBridge: OutlineBridge = {
+  get outlineEntries() { return breadcrumbEntries.value },
+  navigateToEntry: (entry) => {
+    const node = outline.value.find((n) => n.id === entry.id)
+    if (node) onOutlineSelect(node)
+  },
+}
+useBookViewStore().registerOutlineBridge(tabId, outlineBridge)
+onBeforeUnmount(() => useBookViewStore().unregisterOutlineBridge(tabId, outlineBridge))
 function toggleToc(toggleButton?: HTMLElement | null) {
   if (toggleButton) tocToggleButton.value = toggleButton
   tocVisible.value = !tocVisible.value

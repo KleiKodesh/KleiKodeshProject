@@ -4,14 +4,15 @@
  *
  * Handles two route types:
  * - /book-view: reads TocEntry tree from the TocBridge registered in bookViewStore
- * - /pdf-view:  reads PdfOutlineEntry list from the PdfBridge the PDF view (PdfReaderView) registers in bookViewStore
+ * - /pdf-view, /fast-doc-view: reads the PdfOutlineEntry list from the outline bridge the view registers
+ *   in bookViewStore (PdfReaderView's PdfBridge, FastDocViewPage's OutlineBridge)
  *
  * Only produces non-empty segments when the bridge is registered.
  */
 import { computed } from 'vue'
 import type { ComputedRef } from 'vue'
 import type { TocEntry } from '@/webview-host/queries.types'
-import type { TocBridge, PdfBridge, PdfOutlineEntry } from '@/stores/bookViewStore'
+import type { TocBridge, OutlineBridge, PdfOutlineEntry } from '@/stores/bookViewStore'
 
 export interface TocBreadcrumbSegment {
   label: string
@@ -144,14 +145,16 @@ export interface TocRootEntry {
  * meaningful `tocPath`. On every other route a tocPath means nothing — there is no
  * TOC for it to be a path into.
  */
-const TOC_BEARING_ROUTES = ['/book-view', '/pdf-view']
+const TOC_BEARING_ROUTES = ['/book-view', '/pdf-view', '/fast-doc-view']
+/** Routes whose breadcrumb resolves through a path-keyed outline bridge. */
+const OUTLINE_ROUTES = ['/pdf-view', '/fast-doc-view']
 
 export function useAppTitleBarTocBreadcrumb(
   activeTabRoute: () => string | undefined,
   activeTabTocPath: () => string | undefined,
   activeTabId: () => string,
   getTocBridge: (tabId: string) => TocBridge | null,
-  getPdfBridge: (tabId: string) => PdfBridge | null,
+  getOutlineBridge: (tabId: string) => OutlineBridge | null,
 ): {
   segments: ComputedRef<BreadcrumbSegment[]>
   rootTocEntries: ComputedRef<TocEntry[]>
@@ -172,8 +175,8 @@ export function useAppTitleBarTocBreadcrumb(
       return resolveTocSegments(bridge.tocEntries, labels)
     }
 
-    if (route === '/pdf-view') {
-      const bridge = getPdfBridge(currentTabId)
+    if (route !== undefined && OUTLINE_ROUTES.includes(route)) {
+      const bridge = getOutlineBridge(currentTabId)
       if (!bridge) return []
       const labels = splitTocPath(tocPath)
       return resolvePdfSegments(bridge.outlineEntries, labels)
@@ -200,8 +203,8 @@ export function useAppTitleBarTocBreadcrumb(
    */
   const rootPdfEntries = computed<PdfOutlineEntry[]>(() => {
     const route = activeTabRoute()
-    if (route !== '/pdf-view') return []
-    const bridge = getPdfBridge(activeTabId())
+    if (route === undefined || !OUTLINE_ROUTES.includes(route)) return []
+    const bridge = getOutlineBridge(activeTabId())
     if (!bridge || !bridge.outlineEntries.length) return []
     return bridge.outlineEntries.filter((entry) => entry.parentPath === '')
   })

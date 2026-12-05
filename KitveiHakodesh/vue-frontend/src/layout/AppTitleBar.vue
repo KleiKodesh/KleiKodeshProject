@@ -72,7 +72,7 @@ const {
   () => activeTab.value?.tocPath,
   () => pane.activeTabId.value,
   (tabId) => bookViewStore.getTocBridge(tabId),
-  (tabId) => bookViewStore.getPdfBridge(tabId),
+  (tabId) => bookViewStore.getOutlineBridge(tabId),
 )
 
 function onNavigateToBreadcrumbEntry(entry: import('@/webview-host/queries.types').TocEntry) {
@@ -80,7 +80,7 @@ function onNavigateToBreadcrumbEntry(entry: import('@/webview-host/queries.types
 }
 
 function onNavigateToPdfBreadcrumbEntry(entry: import('@/stores/bookViewStore').PdfOutlineEntry) {
-  bookViewStore.getPdfBridge(pane.activeTabId.value)?.navigateToEntry(entry)
+  bookViewStore.getOutlineBridge(pane.activeTabId.value)?.navigateToEntry(entry)
 }
 
 // ── Button visibility helpers ─────────────────────────────────────────────────

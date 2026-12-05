@@ -42,6 +42,16 @@ export interface PdfOutlineEntry {
 }
 
 /**
+ * A path-keyed outline for the title-bar breadcrumb: the PDF view and the FastDocView page
+ * register one (the PDF's is part of its PdfBridge). In memory only; unregistered on unmount.
+ */
+export interface OutlineBridge {
+  /** Flat outline in document order (the title-bar breadcrumb). */
+  outlineEntries: PdfOutlineEntry[]
+  navigateToEntry: (entry: PdfOutlineEntry) => void
+}
+
+/**
  * Registered by the mounted PDF view of a /pdf-view tab (features/pdf-reader/PdfReaderView):
  * the title bar reads the outline and navigates through it, and the close / leave guards ask
  * about unsaved changes and save. In memory only; unregistered on unmount.
@@ -49,10 +59,7 @@ export interface PdfOutlineEntry {
  * Only a tab's ACTIVE page is mounted, so a tab without a registered viewer has nothing
  * unsaved: leaving a dirty viewer (close, switch tab, navigate) goes through the guard first.
  */
-export interface PdfBridge {
-  /** Flat outline in document order (the title-bar breadcrumb). */
-  outlineEntries: PdfOutlineEntry[]
-  navigateToEntry: (entry: PdfOutlineEntry) => void
+export interface PdfBridge extends OutlineBridge {
   /** Edits not yet in the file (annotations, outline). */
   hasUnsavedChanges: () => boolean
   /** Save in place (Save As when the tab has no file). Resolves true once the file was written. */
@@ -414,6 +421,25 @@ export const useBookViewStore = defineStore('bookView', () => {
     return pdfBridgeByTabId.get(tabId) ?? null
   }
 
+  // ── Outline bridge — documents without a PdfBridge (FastDocView) that still have a breadcrumb outline
+
+  const outlineBridgeByTabId = shallowReactive(new Map<string, OutlineBridge>())
+
+  function registerOutlineBridge(tabId: string, bridge: OutlineBridge) {
+    outlineBridgeByTabId.set(tabId, bridge)
+  }
+
+  /** Only the bridge's own page removes it: an in-place navigation mounts the next view before the old one unmounts. */
+  function unregisterOutlineBridge(tabId: string, bridge: OutlineBridge) {
+    if (outlineBridgeByTabId.get(tabId) !== bridge) return
+    outlineBridgeByTabId.delete(tabId)
+  }
+
+  /** The tab's breadcrumb outline: its PDF view's, or another document's registered outline. */
+  function getOutlineBridge(tabId: string): OutlineBridge | null {
+    return pdfBridgeByTabId.get(tabId) ?? outlineBridgeByTabId.get(tabId) ?? null
+  }
+
   // ── PDF close / leave guard state ────────────────────────────────────────
 
   /** True when closing or leaving this tab would lose PDF edits (its live viewer says so). */
@@ -523,5 +549,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     registerPdfBridge,
     unregisterPdfBridge,
     getPdfBridge,
+    registerOutlineBridge,
+    unregisterOutlineBridge,
+    getOutlineBridge,
   }
 })
