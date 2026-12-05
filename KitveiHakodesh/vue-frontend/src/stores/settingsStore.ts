@@ -89,6 +89,7 @@ const KEYS = {
   SETTINGS_HB_EDITION_SIDE: 'app.hbEditionSide',
   SETTINGS_SHOW_RECENTLY_OPENED: 'app.showRecentlyOpened',
   SETTINGS_SHOW_FREQUENT_FOLDERS: 'app.showFrequentFolders',
+  SETTINGS_SELECTION_TOOLBAR_ENABLED: 'app.selectionToolbarEnabled',
   SETTINGS_RESUME_LAST_READ: 'app.resumeLastRead',
   SETTINGS_TITLE_BAR_HIDDEN_BUTTONS: 'titleBar.hiddenButtons',
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
@@ -312,6 +313,7 @@ const DEFAULTS = {
   hbEditionSide: 'left' as HbEditionSide,
   showRecentlyOpened: true,
   showFrequentFolders: true,
+  selectionToolbarEnabled: true,
   keepScreenOnMode: 'reading' as KeepScreenOnMode,
   // Let the screen sleep after this many minutes with no scroll, key or click; 0 = never.
   keepScreenOnIdleMinutes: 10,
@@ -487,6 +489,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const hbEditionSide = ref<HbEditionSide>(DEFAULTS.hbEditionSide)
   const showRecentlyOpened = ref(DEFAULTS.showRecentlyOpened)
   const showFrequentFolders = ref(DEFAULTS.showFrequentFolders)
+  const selectionToolbarEnabled = ref(DEFAULTS.selectionToolbarEnabled)
   const keepScreenOnMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode)
   const keepScreenOnIdleMinutes = ref(DEFAULTS.keepScreenOnIdleMinutes)
   // The mode F4 turns back on after turning it off. Never 'off'.
@@ -718,6 +721,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_HB_EDITION_SIDE, hbEditionSide)
     loadSetting(KEYS.SETTINGS_SHOW_RECENTLY_OPENED, showRecentlyOpened)
     loadSetting(KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS, showFrequentFolders)
+    loadSetting(KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED, selectionToolbarEnabled)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE, keepScreenOnLastMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_MODE, keepScreenOnMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES, keepScreenOnIdleMinutes)
@@ -813,6 +817,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(hbEditionSide, KEYS.SETTINGS_HB_EDITION_SIDE)
   persistSetting(showRecentlyOpened, KEYS.SETTINGS_SHOW_RECENTLY_OPENED)
   persistSetting(showFrequentFolders, KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS)
+  persistSetting(selectionToolbarEnabled, KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED)
   persistSetting(keepScreenOnMode, KEYS.SETTINGS_KEEP_SCREEN_ON_MODE)
   persistSetting(keepScreenOnIdleMinutes, KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES)
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
@@ -1019,6 +1024,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hbEditionSide.value = DEFAULTS.hbEditionSide
     showRecentlyOpened.value = DEFAULTS.showRecentlyOpened
     showFrequentFolders.value = DEFAULTS.showFrequentFolders
+    selectionToolbarEnabled.value = DEFAULTS.selectionToolbarEnabled
     keepScreenOnMode.value = DEFAULTS.keepScreenOnMode
     keepScreenOnIdleMinutes.value = DEFAULTS.keepScreenOnIdleMinutes
     keepScreenOnLastMode.value = DEFAULTS.keepScreenOnMode
@@ -1072,6 +1078,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hbEditionSide,
     showRecentlyOpened,
     showFrequentFolders,
+    selectionToolbarEnabled,
     keepScreenOnMode,
     keepScreenOnIdleMinutes,
     toggleKeepScreenOn,

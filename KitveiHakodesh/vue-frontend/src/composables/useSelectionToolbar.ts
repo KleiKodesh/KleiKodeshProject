@@ -1,6 +1,7 @@
 import { ref, computed, nextTick, watch, type Ref } from 'vue'
 import { useEventListener, unrefElement, type MaybeElementRef } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useSettingsStore } from '@/stores/settingsStore'
 import type { ContextMenuItem, ContextMenuTextItem, ContextMenuComponentItem } from '@/components/ContextMenu.vue'
 
 /** Marks a container that has its own selection toolbar; the app-wide fallback stays out of it. */
@@ -45,6 +46,7 @@ export function useSelectionToolbar(options: {
   prepare?: () => void
 }) {
   const hostWindow = useHostWindow()
+  const settings = useSettingsStore()
   const visible = ref(false)
   const placed = ref(false)
   const left = ref(0)
@@ -92,7 +94,7 @@ export function useSelectionToolbar(options: {
   }
 
   async function showForSelection(): Promise<void> {
-    if (options.isBlocked?.()) return hide()
+    if (!settings.selectionToolbarEnabled || options.isBlocked?.()) return hide()
     const range = servedRange()
     if (!range) return hide()
     const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0)

@@ -14,7 +14,7 @@ import UiLanguageToggle from './UiLanguageToggle.vue'
 const { t } = useI18n()
 
 const settings = useSettingsStore()
-const { appZoom, newTabPage, titleBarHiddenButtons, scrollbarsHidden, showRecentlyOpened, showFrequentFolders } = storeToRefs(settings)
+const { appZoom, newTabPage, titleBarHiddenButtons, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
 
 const themeStore = useThemeStore()
 const { themePreset } = storeToRefs(themeStore)
@@ -126,6 +126,16 @@ function toggleTitleBarButton(buttonId: string) {
     <SettingRow id="nav-show-frequent-folders" :data-nav-label="$t('settings.app.frequentNav')" :label="$t('settings.app.frequent')" :hint="$t('settings.app.frequentHint')">
       <ToggleGroup
         v-model="showFrequentFolders"
+        :options="[
+          { label: $t('settings.yes'), value: true },
+          { label: $t('settings.no'), value: false },
+        ]"
+      />
+    </SettingRow>
+
+    <SettingRow id="nav-selection-toolbar" :data-nav-label="$t('settings.app.selectionToolbar')" :label="$t('settings.app.selectionToolbar')" :hint="$t('settings.app.selectionToolbarHint')">
+      <ToggleGroup
+        v-model="selectionToolbarEnabled"
         :options="[
           { label: $t('settings.yes'), value: true },
           { label: $t('settings.no'), value: false },
