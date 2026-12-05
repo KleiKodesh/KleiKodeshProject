@@ -10,6 +10,7 @@
 // highlights, notes, tooltips, the context menu, export. Each page line is a `[data-index]` row holding a `.line`, as they expect.
 // The page index is saved per book (bookPageLayoutStore); bookmarks and notes land on their exact word (usePagesBookmarkPoint).
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { watchDebounced } from '@vueuse/core'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost from '@/components/pagedView/PagedViewHost.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -328,6 +329,8 @@ function savePos(): Promise<void> | undefined {
   tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
   return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides })
 }
+// The book's own font choices are saved when they change (the font dropdown is no scroll).
+watchDebounced(() => bookViewStore.ownBookFont(tabId, bookId), () => { void savePos() }, { debounce: 300 })
 const unregisterHostFlush = registerPositionCapture(() => savePos(), tabId)
 onBeforeUnmount(() => {
   unregisterHostFlush()

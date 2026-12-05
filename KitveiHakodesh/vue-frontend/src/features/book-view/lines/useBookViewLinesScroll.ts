@@ -19,6 +19,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * the DOM (focus, the keyboard caret, the search mark, the deep-link flash).
  */
 import { watch, onBeforeUnmount } from 'vue'
+import { watchDebounced } from '@vueuse/core'
 import type { Ref } from 'vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { peekBookViewState } from '@/stores/tabStatePersistence'
@@ -291,6 +292,15 @@ export function useBookViewLinesScroll(
   watch(
     () => props.commentaryVisible,
     (visible) => { if (!visible) savePos() },
+  )
+
+  // The book's own font choices are saved when they change: nothing else (a scroll, a
+  // tab switch) is sure to follow a change made in the toolbar's font dropdown.
+  // Debounced: a slider drag changes it on every step.
+  watchDebounced(
+    () => bookViewStore.ownBookFont(tabId, bookId),
+    () => { void savePos() },
+    { debounce: 300 },
   )
 
   // Hidden / reload / close in the browser, window.__khsFlushPersistence in the
