@@ -119,6 +119,9 @@ pub fn run(layout: &Layout, payload: Option<&Payload>, request: &Request, report
 
 fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     let wanted = &request.products;
+    // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
+    // Cancelled first: the clean step and the leftover sweep below schedule their own.
+    crate::system::cleanup::cancel(layout);
     if request.clean {
         if payload.is_none() {
             return Err(Failure::new(
@@ -128,8 +131,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         }
         remove_previous_install(layout, reporter)?;
     }
-    // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
-    crate::system::cleanup::cancel(layout);
+    sweep_leftovers(layout);
     let before = state::installed(layout);
     let core = wanted.iter().any(|p| p.needs_core_files());
     let core_before = before.iter().any(|p| p.needs_core_files());
@@ -220,17 +222,33 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
 /// next sign-in, so they never block the fresh install. A folder holding an open file
 /// cannot be renamed, so folders are emptied file by file.
 fn clear_install_folder(layout: &Layout) -> std::io::Result<()> {
-    const ASIDE: &str = ".removed";
-    let aside = layout.install_dir.join(ASIDE);
+    let aside = layout.install_dir.join(ASIDE_DIR);
     let mut moved_any = false;
-    clear_folder(&layout.install_dir, &aside, &mut moved_any)?;
-    if moved_any || aside.exists() {
-        let _ = std::fs::remove_dir_all(&aside); // whatever was released by now
+    clear_folder(&layout.install_dir, &aside, &mut moved_any)
+}
+
+/// Locked files a clean install moved aside.
+const ASIDE_DIR: &str = ".removed";
+
+/// Deletes what earlier runs could not: the `.removed` folder and the PDF DLL uninstall
+/// renamed. Runs on every install, since `cleanup::cancel` drops their sign-in delete. The
+/// sign-in cleanup holds one command only, so a still-locked DLL joins `.removed` and that
+/// one folder is scheduled.
+fn sweep_leftovers(layout: &Layout) {
+    let aside = layout.install_dir.join(ASIDE_DIR);
+    let old_dll = pdf_shell::old_dll(layout);
+    if old_dll.exists() && std::fs::remove_file(&old_dll).is_err() {
+        let _ = std::fs::create_dir_all(&aside);
+        if let Err(e) = std::fs::rename(&old_dll, aside.join(pdf_shell::OLD_DLL)) {
+            crate::log::line(&format!("could not move the old PDF DLL aside: {e}"));
+        }
+    }
+    if aside.exists() {
+        let _ = std::fs::remove_dir_all(&aside);
         if aside.exists() {
             crate::system::cleanup::delete_folder_at_sign_in(layout, &aside);
         }
     }
-    Ok(())
 }
 
 fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, moved_any: &mut bool) -> std::io::Result<()> {

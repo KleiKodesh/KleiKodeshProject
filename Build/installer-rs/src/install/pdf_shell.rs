@@ -12,7 +12,7 @@ use crate::system::registry::Hkcu;
 
 pub const DLL: &str = "KitveiPdfShell.dll";
 /// A copy still held by Explorer's helper processes is renamed to this, then deleted later.
-const OLD_DLL: &str = "KitveiPdfShell.dll.old";
+pub const OLD_DLL: &str = "KitveiPdfShell.dll.old";
 
 /// The same ids as Build\pdf-shell\src\lib.rs.
 const THUMBNAIL_CLSID: &str = "{6F3C1A52-7D84-4B0E-9A21-5E8D0C4B7A11}";
@@ -36,6 +36,10 @@ pub fn was_installed(layout: &Layout) -> bool {
 
 /// Before the new files are written: a DLL Explorer still holds cannot be overwritten, but it
 /// can be renamed, and the new one takes its place.
+pub fn old_dll(layout: &Layout) -> std::path::PathBuf {
+    layout.file(OLD_DLL)
+}
+
 pub fn move_aside(layout: &Layout) {
     let old = layout.file(OLD_DLL);
     let _ = std::fs::remove_file(&old);
