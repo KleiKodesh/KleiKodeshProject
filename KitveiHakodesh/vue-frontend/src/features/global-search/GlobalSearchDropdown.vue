@@ -479,15 +479,17 @@ const hostWindow = useHostWindow()
 }
 
 .global-search-dropdown__head {
-  flex: 0 1 auto;
-  min-height: 0;
+  /* Never shrinks: the list asks for one row height per match (thousands), so a shrinking head
+     would be squeezed to nothing and take the pills with it. Only the list gives way. */
+  flex: 0 0 auto;
   overflow-y: auto;
   /* Never sideways: the pills' hidden full-width measuring row (FilterPills) is wider than the panel. */
   overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
   /* The list keeps at least a few rows when the head is tall. */
-  max-height: 60%;
+  /* Absolute, not a percentage: the panel has only a max-height, so a % here would not resolve. */
+  max-height: calc(var(--dropdown-max-height) * 0.6);
 }
 
 /* The list is as tall as its rows (one row = the title bar's height) up to what the panel has left. */
