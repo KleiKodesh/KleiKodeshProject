@@ -11,7 +11,10 @@
   "copyIntoWord": "Copy into Word",
   "selectionToolbar": {
     "label": "Selection actions",
-    "more": "More options"
+    "more": "More options",
+    "hide": "Hide menu",
+    "hideAlways": "Always hide",
+    "hideInThisBook": "Hide in this book"
   },
   "service": {
     "notRunningTitle": "The Kitvei Hakodesh service is not responding",

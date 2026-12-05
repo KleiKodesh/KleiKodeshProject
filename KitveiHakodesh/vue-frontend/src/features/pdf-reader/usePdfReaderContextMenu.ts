@@ -80,18 +80,18 @@ export function usePdfReaderContextMenu(
     else options.searchInLibrary(query)
   }
 
-  // The book view's order: the copy actions, then add note. Selection bar: copy, copy into
-  // Word, copy as image, add note, highlight; the two searches stay in the menu only.
+  // The book view's order: the copy actions, then add note. Selection bar: copy,
+  // add note, highlight; copy into Word, copy as image and the two searches stay in the menu only.
   function buildItems(text: string, deleteHighlights: (() => void) | null = null): ContextMenuItem[] {
     const hasText = !!text.trim()
     const list: ContextMenuItem[] = []
     if (hasText) {
       list.push({ label: t('pdfReader.menu.copy'), icon: IconCopy20Regular, action: () => void copySelection(), shortcut: 'Ctrl+C' })
-      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, action: () => copyIntoWord(text), shortcut: 'Ctrl+V' })
+      list.push({ label: t('pdfReader.menu.copyIntoWord'), icon: IconDocumentArrowRight20Regular, hideInToolbar: true, action: () => copyIntoWord(text), shortcut: 'Ctrl+V' })
       list.push({ label: t('pdfReader.menu.searchInLibrary'), icon: IconSearch20Regular, hideInToolbar: true, action: () => searchSelection(text), shortcut: 'Ctrl+Shift+C' })
       list.push({ label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, hideInToolbar: true, action: () => searchSelection(text, true) })
     }
-    list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, action: options.copyPageAsImage })
+    list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, hideInToolbar: true, action: options.copyPageAsImage })
     // Read where the selection ends now: clicking the menu may clear it.
     const addNote = hasText ? options.noteAtSelection() : null
     if (addNote) list.push({ label: t('pdfReader.notes.add'), icon: IconComment20Regular, action: addNote })

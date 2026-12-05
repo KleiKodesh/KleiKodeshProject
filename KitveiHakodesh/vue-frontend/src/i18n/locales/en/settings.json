@@ -40,8 +40,8 @@
     "frequentNav": "Frequent folders",
     "frequent": "Show frequent folders on the home page",
     "frequentHint": "Folders files are opened from most; click to pick a file in the folder",
-    "selectionToolbar": "Show the selection toolbar",
-    "selectionToolbarHint": "The small bar that appears above selected text; the right-click menu stays",
+    "selectionToolbar": "Automatic menu when selecting text",
+    "selectionToolbarHint": "Quick actions that pop up when you select text. The right-click menu is not affected",
     "titleBarButtons": "Address bar buttons",
     "titleBarButtonsHint": "Click a button to toggle whether it is shown"
   },

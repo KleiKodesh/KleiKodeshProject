@@ -707,10 +707,10 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     items: [
       { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, hideInToolbar: true, action: selectAllInContainer, shortcut: 'Ctrl+A' },
       { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
-      { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+V' },
-      { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
+      { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, hideInToolbar: true, action: onPasteIntoWord, shortcut: 'Ctrl+V' },
+      { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, hideInToolbar: true, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
       { label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, hideInToolbar: true, action: onSearchInCatalog },
-      { label: t('bookView.copy.link'), icon: IconLink20Regular, action: options.onCopyLineLink ?? (() => {}) },
+      { label: t('bookView.copy.link'), icon: IconLink20Regular, hideInToolbar: true, action: options.onCopyLineLink ?? (() => {}) },
       { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+Shift+D' },
       addNoteRow,
       { label: t('bookView.report.title'), icon: IconFlag20Regular, hideInToolbar: true, action: options.onReportError ?? (() => {}) },

@@ -109,16 +109,23 @@ export function useSelectionToolbar(options: {
     const bar = options.toolbar.value
     if (!bar) return
     const { width, height } = bar.getBoundingClientRect()
-    // Above the first line of the selection, centered on it; no room → below the last line.
+    // Above the selection's first line, centered on it; no room above → beside the selection
+    // (left of it, where a Hebrew line ends; else right of it), level with its first line.
     const firstLine = rects.reduce((best, rect) => (rect.top < best.top ? rect : best))
-    const lastLine = rects.reduce((best, rect) => (rect.bottom > best.bottom ? rect : best))
+    const selLeft = Math.min(...rects.map((rect) => rect.left))
+    const selRight = Math.max(...rects.map((rect) => rect.right))
     const maxLeft = hostWindow.innerWidth - VIEWPORT_MARGIN_PX - width
-    const centered = firstLine.left + firstLine.width / 2 - width / 2
-    left.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(centered, maxLeft))
-    const above = firstLine.top - GAP_PX - height
-    const below = lastLine.bottom + GAP_PX
     const maxTop = hostWindow.innerHeight - VIEWPORT_MARGIN_PX - height
-    top.value = above >= VIEWPORT_MARGIN_PX ? above : Math.max(VIEWPORT_MARGIN_PX, Math.min(below, maxTop))
+    const above = firstLine.top - GAP_PX - height
+    if (above >= VIEWPORT_MARGIN_PX) {
+      const centered = firstLine.left + firstLine.width / 2 - width / 2
+      left.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(centered, maxLeft))
+      top.value = above
+    } else {
+      const leftSide = selLeft - GAP_PX - width
+      left.value = leftSide >= VIEWPORT_MARGIN_PX ? leftSide : Math.max(VIEWPORT_MARGIN_PX, Math.min(selRight + GAP_PX, maxLeft))
+      top.value = Math.max(VIEWPORT_MARGIN_PX, Math.min(firstLine.top, maxTop))
+    }
     placed.value = true
   }
 

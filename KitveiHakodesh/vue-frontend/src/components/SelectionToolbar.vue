@@ -6,9 +6,10 @@
  * Logic: useSelectionToolbar. Look: ContextMenu's tokens (background, border, radius, shadow, hover).
  */
 import { ref, computed, watch } from 'vue'
-import { IconMoreHorizontal20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconMoreHorizontal20Regular, IconEyeOff20Regular } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { useSelectionToolbar, selectionToolbarButtons, type SelectionToolbarButton } from '@/composables/useSelectionToolbar'
 import type ContextMenu from '@/components/ContextMenu.vue'
 import type { ContextMenuItem, ContextMenuTextItem, ContextMenuComponentItem } from '@/components/ContextMenu.vue'
@@ -31,11 +32,14 @@ const props = defineProps<{
 const { t } = useI18n()
 const hostWindow = useHostWindow()
 const toolbarRef = ref<HTMLElement | null>(null)
+/** "Hide in this book": off for this open view only. */
+const hiddenHere = ref(false)
+const hideChoicesOpen = ref(false)
 
 const toolbar = useSelectionToolbar({
   container: props.fallback ? null : computed(() => props.container ?? null),
   toolbar: toolbarRef,
-  isBlocked: () => props.isBlocked?.() ?? false,
+  isBlocked: () => hiddenHere.value || (props.isBlocked?.() ?? false),
   prepare: () => props.prepare?.(),
 })
 
@@ -43,7 +47,11 @@ const buttons = computed(() => selectionToolbarButtons(props.items, props.maxBut
 
 // A component row's button opens that same row in a small panel under the bar (one at a time).
 const openPanelIndex = ref<number | null>(null)
-watch(toolbar.visible, (visible) => { if (!visible) openPanelIndex.value = null })
+watch(toolbar.visible, (visible) => {
+  if (visible) return
+  openPanelIndex.value = null
+  hideChoicesOpen.value = false
+})
 
 function buttonLabel(item: SelectionToolbarButton): string {
   return item.type === 'component' ? item.toolbar.label : item.label
@@ -61,6 +69,7 @@ function press(item: SelectionToolbarButton, index: number): void {
       toolbar.hide()
       return
     }
+    hideChoicesOpen.value = false
     openPanelIndex.value = openPanelIndex.value === index ? null : index
     return
   }
@@ -93,6 +102,22 @@ function openMore(event: MouseEvent): void {
   toolbar.restoreSelection()
   toolbar.hide()
   void props.menu?.showAtPosition(rect.left, rect.bottom + 2)
+}
+
+/** Like Edge's crossed-out eye: hide always (Settings brings it back) or only in this book. */
+function toggleHideChoices(): void {
+  openPanelIndex.value = null
+  hideChoicesOpen.value = !hideChoicesOpen.value
+}
+
+function hideAlways(): void {
+  useSettingsStore().selectionToolbarEnabled = false
+  toolbar.hide()
+}
+
+function hideInThisBook(): void {
+  hiddenHere.value = true
+  toolbar.hide()
 }
 
 defineExpose({ hide: toolbar.hide })
@@ -132,6 +157,25 @@ defineExpose({ hide: toolbar.hide })
       >
         <IconMoreHorizontal20Regular />
       </button>
+      <button
+        type="button"
+        class="selection-toolbar-button"
+        :class="{ open: hideChoicesOpen }"
+        :title="t('components.selectionToolbar.hide')"
+        :aria-label="t('components.selectionToolbar.hide')"
+        :aria-expanded="hideChoicesOpen"
+        @click="toggleHideChoices"
+      >
+        <IconEyeOff20Regular />
+      </button>
+      <div v-if="hideChoicesOpen" class="selection-toolbar-panel selection-toolbar-hide-choices" role="menu">
+        <button v-if="!fallback" type="button" role="menuitem" class="selection-toolbar-choice" @click="hideInThisBook">
+          {{ t('components.selectionToolbar.hideInThisBook') }}
+        </button>
+        <button type="button" role="menuitem" class="selection-toolbar-choice" @click="hideAlways">
+          {{ t('components.selectionToolbar.hideAlways') }}
+        </button>
+      </div>
       <div v-if="openPanelItem" class="selection-toolbar-panel">
         <component :is="openPanelItem.component" v-bind="openPanelItem.props ?? {}" @close="closePanel" />
       </div>
@@ -140,38 +184,44 @@ defineExpose({ hide: toolbar.hide })
 </template>
 
 <style scoped>
-/* ContextMenu's chrome: same background, border, radius and shadow. */
+/* ContextMenu's chrome: same background, border and radius; slim and quiet. */
 .selection-toolbar {
   position: fixed;
   z-index: 9998;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 1px;
   padding: 2px;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.12),
-    0 8px 24px rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
   user-select: none;
+  /* Quiet until the pointer comes near. */
+  opacity: 0.7;
+  transition: opacity 0.12s;
+}
+.selection-toolbar:hover,
+.selection-toolbar:focus-within {
+  opacity: 1;
 }
 .selection-toolbar-button {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 26px;
+  width: 24px;
+  height: 22px;
   padding: 0;
   border: none;
-  border-radius: 3px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
 }
 .selection-toolbar-button svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 /* ContextMenu's row hover/press tints. */
 .selection-toolbar-button:hover {
@@ -186,8 +236,8 @@ defineExpose({ hide: toolbar.hide })
   --context-menu-row-padding-block: 2px;
   --context-menu-row-padding-inline: 10px;
   position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-start: 0;
+  top: 0;
+  inset-inline-start: calc(100% + 4px);
   white-space: nowrap;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
@@ -195,6 +245,27 @@ defineExpose({ hide: toolbar.hide })
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.12),
     0 8px 24px rgba(0, 0, 0, 0.08);
+}
+.selection-toolbar-hide-choices {
+  display: flex;
+  flex-direction: column;
+  padding: 2px;
+}
+/* ContextMenu's text row. */
+.selection-toolbar-choice {
+  height: 27px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.selection-toolbar-choice:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .selection-toolbar-button:active {
   background: color-mix(in srgb, var(--text-primary) 13%, transparent);
