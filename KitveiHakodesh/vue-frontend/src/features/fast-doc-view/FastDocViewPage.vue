@@ -41,7 +41,7 @@ import { slotForSearchMode, type CommentarySlot, type SearchMode } from '@/compo
 import { useFastDocViewSearch } from './useFastDocViewSearch'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
-import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
+import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
@@ -159,6 +159,12 @@ async function togglePagesView() {
   pagesView.value = !pagesView.value
   await patchTabState({ fastDocViewPagesView: pagesView.value, fastDocViewBlockIndex: initialIndex.value, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewFile: filePath ?? undefined })
 }
+/** A clean-text / divine-name change remounts the Pages view (its key): it reopens at the block the reader is on now. */
+watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, () => {
+  if (!pagesView.value) return
+  initialIndex.value = pagedView.value?.topBlock() ?? initialIndex.value
+  initialPagedAnchor.value = null
+}, { flush: 'pre' })
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
 const savePagedPosition = useDebounceFn((anchor: { block: number; offset: number; delta: number }) => {
   if (!pagesView.value) return                                    // switched back meanwhile: the continuous view saves its own
@@ -432,7 +438,7 @@ function startReadAloud() {
       fetch: async (offset, count) =>
         (await fastDocViewApi.blocks(documentId, offset, Math.min(count, 100))).map((block) => ({
           lineIndex: block.index,
-          html: cleanHebrewText(block.html ?? '', settingsStore.cleanTextFlags),
+          html: fastDocViewDisplayHtml(block.html ?? ''),
         })),
     },
     from.block,
@@ -479,7 +485,7 @@ const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summa
 function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
-  const html = cleanHebrewText(fastDocument.blockAt(index)?.html ?? '', settingsStore.cleanTextFlags)
+  const html = fastDocViewDisplayHtml(fastDocument.blockAt(index)?.html ?? '')
   const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.isLanguageSearch.value ? search.markWords.value : null) : html
   // The word being read aloud, as the book view marks it in its line.
   const word = readAloudWord.value
@@ -577,7 +583,7 @@ useFastDocViewCopy({
     const documentId = fastDocument.summary.value?.documentId
     if (!documentId) return []
     const blocks = await fastDocViewApi.blocks(documentId, first, count)
-    return blocks.map((block) => cleanHebrewText(block.html ?? '', settingsStore.cleanTextFlags))
+    return blocks.map((block) => fastDocViewDisplayHtml(block.html ?? ''))
   },
 })
 
@@ -678,7 +684,7 @@ const sideSearchResults = useFastDocViewSearchResults({
   matches: search.matches,
   query: () => search.query.value,
   outline: () => outline.value,
-  clean: (html) => cleanHebrewText(html, settingsStore.cleanTextFlags),
+  clean: (html) => fastDocViewDisplayHtml(html),
 })
 const sideSearchRef = ref<InstanceType<typeof SideBarSearchResults> | null>(null)
 /** Ctrl+Shift+K: the panel on its search tab (the caret in its box); again (already there) closes it. */
@@ -1041,7 +1047,7 @@ function noteHtmlForReference(element: HTMLElement): string | null {
   const row = element.closest<HTMLElement>('[data-index]')
   const key = referenceKey(element)
   const html = fastDocument.blockAt(Number(row?.dataset.index ?? -1))?.notes.find((note) => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
-  return html == null ? null : cleanHebrewText(html, settingsStore.cleanTextFlags)
+  return html == null ? null : fastDocViewDisplayHtml(html)
 }
 /** The block (and its position among the block's references) a note reference in the Pages view belongs to. */
 function pagedReferenceBlock(element: HTMLElement): { block: number; ordinal: number; row: HTMLElement } | null {
@@ -1059,7 +1065,7 @@ async function pagedNoteHtml(element: HTMLElement): Promise<string | null> {
   const key = referenceKey(element)
   const [block] = await fastDocViewApi.blocks(documentId, found.block, 1)
   const html = block?.notes?.find(note => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
-  return html == null ? null : cleanHebrewText(html, settingsStore.cleanTextFlags)
+  return html == null ? null : fastDocViewDisplayHtml(html)
 }
 /** A click on a reference in the Pages view: the page shows its footnote at its foot - scroll there and flash it. */
 function landPagedNote(element: HTMLElement) {
@@ -1420,7 +1426,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
-          :key="fastDocument.summary.value.documentId"
+          :key="`${fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
           :summary="fastDocument.summary.value"
           :file-path="filePath"

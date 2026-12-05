@@ -10,6 +10,8 @@ import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/Pag
 import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
 import { FAST_DOC_VIEW_PICTURE_ATTRIBUTE } from './useFastDocViewPictures'
+import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { layoutTabs } from './fastDocViewTabs'
 import { layoutMath } from './fastDocViewMath'
 import { layoutFontwork } from './fastDocViewFontwork'
@@ -68,8 +70,11 @@ const MAX_PER_CALL = 100
  * The finished page index is saved beside the document's lines index (the service's cache folder): opening the file again
  * shows the same pages at once. A file that changed has another path / size / write time, so its old index is not found.
  */
+const settingsStore = useSettingsStore()
+/** The clean-text and divine-name settings change line lengths: each combination keeps its own saved page breaks. */
+const textKey = (key: string) => `${key}|${settingsStore.cleanTextFlags}|${settingsStore.censorCacheKey}`
 const layoutStore: PagedLayoutStore | undefined = props.api.pagedLayout && props.api.savePagedLayout
-  ? { load: key => props.api.pagedLayout!(documentId, key), save: (key, data) => props.api.savePagedLayout!(documentId, key, data) }
+  ? { load: key => props.api.pagedLayout!(documentId, textKey(key)), save: (key, data) => props.api.savePagedLayout!(documentId, textKey(key), data) }
   : undefined
 
 // ── Pictures: the pages keep their HTML (measured once), so each picture keeps its source while the view is open ──
@@ -78,7 +83,9 @@ const PICTURE_PATTERN = new RegExp(`${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="([^"]*)"
 const decodeAttribute = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const encodeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
-async function withPictures(html: string): Promise<string> {
+async function withPictures(raw: string): Promise<string> {
+  // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
+  const html = fastDocViewDisplayHtml(raw)
   if (!html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
   const ids = [...html.matchAll(PICTURE_PATTERN)].map(match => decodeAttribute(match[1]!))
   for (const id of ids) {

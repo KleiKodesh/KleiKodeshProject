@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import type { FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
+import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { vFastDocViewTabs } from './fastDocViewTabs'
@@ -97,7 +97,7 @@ function referenceTitle(note: FastDocViewIndexedNote, t: (key: string) => string
 }
 function bodyHtml(note: FastDocViewIndexedNote, title: string): string {
   // the book view's clean-text (Ctrl+D), as on its commentary
-  const cleaned = cleanHebrewText(note.html, settingsStore.cleanTextFlags).replace(NOTE_MARK, `${NOTE_MARK} role="button" tabindex="0" title="${title}"`)
+  const cleaned = fastDocViewDisplayHtml(note.html).replace(NOTE_MARK, `${NOTE_MARK} role="button" tabindex="0" title="${title}"`)
   // The notes search's matches, as the text's search marks its blocks (FastDocViewPage blockHtml);
   // the picture sources last (never searched).
   const html = !props.searchQuery?.trim() ? cleaned
