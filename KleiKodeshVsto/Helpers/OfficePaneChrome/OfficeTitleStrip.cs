@@ -60,6 +60,16 @@ namespace OfficePaneChrome
         void OnThemeChanged()
         {
             if (_disposed || OfficeThemeWatcher.BackColor.IsEmpty) return;
+            if (!OfficeThemeWatcher.KnowsPainted && _bar != IntPtr.Zero && IsWindow(_bar))
+            {
+                // A theme whose real colour isn't read yet: the watcher has only its table's guess (Dark Gray: #666666
+                // where Office paints #525252). Step aside so Office paints its strip in the new theme, and rebuild
+                // ours from that paint (BarProc samples it).
+                var old = _control; _control = null;
+                try { old?.Dispose(); } catch { }
+                Native.InvalidateRect(_bar, IntPtr.Zero, true);
+                return;
+            }
             Background = OfficeThemeWatcher.BackColor;
             Ink = OfficeThemeWatcher.ForeColor;
             Repaint();
@@ -119,9 +129,10 @@ namespace OfficePaneChrome
                     _bar = _workPane = IntPtr.Zero;
                 }
                 if (_bar == IntPtr.Zero && !TryAttach()) return;
-                // Theme not known yet (first pane of the session): its colour is read from the strip, so wait for
-                // Office's paint of it (BarProc) - an unpainted strip would give every pane a wrong colour.
-                if ((_control == null || _control.IsDisposed) && !OfficeThemeWatcher.BackColor.IsEmpty) Build();
+                // The real colour of this theme not read yet (first pane, or the theme just changed): read it from the
+                // strip right after Office paints it (BarProc). The watcher's table colour is only a guess, and an
+                // unpainted strip would give every pane a wrong colour.
+                if ((_control == null || _control.IsDisposed) && OfficeThemeWatcher.KnowsPainted) Build();
                 else if (_control == null) Native.InvalidateRect(_bar, IntPtr.Zero, false);
             }
             catch (Exception ex) { Fail(ex.Message); }
@@ -134,12 +145,13 @@ namespace OfficePaneChrome
         void Build()
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            if (!OfficeThemeWatcher.BackColor.IsEmpty) { Background = OfficeThemeWatcher.BackColor; Ink = OfficeThemeWatcher.ForeColor; }
+            if (OfficeThemeWatcher.KnowsPainted && !OfficeThemeWatcher.BackColor.IsEmpty) { Background = OfficeThemeWatcher.BackColor; Ink = OfficeThemeWatcher.ForeColor; }
             else SampleColours(StripRect());
             _control = new TitleBar(this, _bar);
+            _healPending = true;
             _placed = Rectangle.Empty;
             Place();
-            SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms");
+            SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms, colour #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6"));
         }
 
         /// <summary>Logs why the strip isn't attached yet, once per reason (the next layout looks again).</summary>
@@ -188,12 +200,53 @@ namespace OfficePaneChrome
         void SampleColours(Rectangle s)
         {
             var dc = Native.GetDC(_bar);
-            try { Background = ColorTranslator.FromWin32((int)Native.GetPixel(dc, s.X + s.Width / 2, s.Height / 2)); }
+            try
+            {
+                // Several points along the strip's blank middle row (inside the strip, not at its top edge); the most
+                // common wins, so a fading hover or a passing title glyph can't set the colour.
+                var counts = new System.Collections.Generic.Dictionary<int, int>();
+                int y = s.Y + s.Height / 2, best = -1, bestCount = 0;
+                for (int i = 3; i <= 7; i++)
+                {
+                    int c = (int)Native.GetPixel(dc, s.X + s.Width * i / 10, y);
+                    if (c == -1) continue;                                   // CLR_INVALID: off screen
+                    counts.TryGetValue(c, out var n); counts[c] = ++n;
+                    if (n > bestCount) { bestCount = n; best = c; }
+                }
+                if (best != -1) Background = ColorTranslator.FromWin32(best);
+            }
             finally { Native.ReleaseDC(_bar, dc); }
             Ink = Fluent.IsDark(Background) ? Color.FromArgb(0xF0, 0xF0, 0xF0) : Color.FromArgb(0x26, 0x26, 0x26);
             // The colour Office really painted for this theme: every pane takes it (OfficeThemeWatcher).
             if (OfficeThemeWatcher.Painted(Background) && _content.IsHandleCreated)
                 _content.BeginInvoke((Action)OfficeThemeWatcher.Refresh);
+        }
+
+        /// <summary>
+        /// After every paint of Office's strip: its frame edges beside our control (left and right, never covered)
+        /// show the colour Office paints right now. A colour read mid-fade, or a theme switch, heals here.
+        /// </summary>
+        bool _healPending;
+
+        void Heal()
+        {
+            if (!_healPending) return;                                      // once per build: GetPixel is costly on every paint
+            _healPending = false;
+            var s = StripRect();
+            Native.GetWindowRect(_bar, out var b);
+            int rightGap = (b.Right - b.Left) - s.Right;
+            if (s.X < 2 || rightGap < 2) return;
+            int y = s.Y + s.Height / 2, l, r;
+            var dc = Native.GetDC(_bar);
+            try { l = (int)Native.GetPixel(dc, s.X / 2, y); r = (int)Native.GetPixel(dc, s.Right + rightGap / 2, y); }
+            finally { Native.ReleaseDC(_bar, dc); }
+            if (l == -1 || l != r) return;                                  // off screen, or the two sides disagree
+            var c = ColorTranslator.FromWin32(l);
+            if (c.ToArgb() == Background.ToArgb()) return;
+            SidePanes.Log("title strip colour healed #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6") + " -> #" + (c.ToArgb() & 0xFFFFFF).ToString("X6"));
+            Background = c;
+            Ink = Fluent.IsDark(c) ? Color.FromArgb(0xF0, 0xF0, 0xF0) : Color.FromArgb(0x26, 0x26, 0x26);
+            Repaint();                                                      // this pane only: never fed to the shared theme
         }
 
         void Place()
@@ -225,6 +278,7 @@ namespace OfficePaneChrome
             try   // never into Office's own window proc
             {
                 if (msg == Native.WM_PAINT && _control == null && !_failed && !_disposed && _bar != IntPtr.Zero) Build();   // Office just painted: safe to sample
+                else if (msg == Native.WM_PAINT && _control != null && !_disposed && _bar != IntPtr.Zero) Heal();
                 else if (msg == Native.WM_SIZE || msg == 0x0047 /*WM_WINDOWPOSCHANGED*/) Place();
             }
             catch (Exception ex) { Fail(ex.Message); }
@@ -364,8 +418,7 @@ namespace OfficePaneChrome
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics; var back = _o.Background; var ink = _o.Ink; float s = _o.Scale;
-                using (var b = new SolidBrush(back)) g.FillRectangle(b, ClientRectangle);
-                int line = (int)Math.Round(ClientSize.Height / 2f + 3);       // the glyph centre line of Office's title
+                using (var b = new SolidBrush(back)) g.FillRectangle(b, ClientRectangle);                int line = (int)Math.Round(ClientSize.Height / 2f + 3);       // the glyph centre line of Office's title
                 void Button(int part, Rectangle r, char glyph, float px)
                 {
                     if (r.IsEmpty) return;

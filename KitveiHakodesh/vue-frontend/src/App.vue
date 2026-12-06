@@ -57,7 +57,7 @@ useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
 
 <template>
   <!-- The pinned date bar is the WINDOW's status bar, so it lives here and not in AppShell. -->
-  <div class="app-frame">
+  <div class="app-frame" :class="{ 'app-frame--vsto': isVsto }">
     <div class="app-layout">
       <AppShell />
     </div>
@@ -82,6 +82,29 @@ useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+/* Word pane only: a sunken frame in the app's own theme, setting it apart from Office's title strip.
+   Darker top/start edges, lighter bottom/end ones, plus a soft inner shade at the top. */
+.app-frame--vsto {
+  position: relative;
+  /* Own stacking layer: the frame stays above the app but below menus/dialogs teleported to body. */
+  isolation: isolate;
+}
+.app-frame--vsto::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10000;
+  /* Classic sunken edge: shade on the top/left, light on the bottom/right, two rings deep. */
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 35%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--text-primary) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--bg-primary) 70%, white);
+  border-right: 1px solid color-mix(in srgb, var(--bg-primary) 70%, white);
+  box-shadow:
+    inset 1px 1px 0 color-mix(in srgb, var(--text-primary) 18%, transparent),
+    inset -1px -1px 0 color-mix(in srgb, var(--text-primary) 6%, transparent),
+    inset 0 3px 4px -2px color-mix(in srgb, var(--text-primary) 20%, transparent);
 }
 .app-layout {
   display: flex;

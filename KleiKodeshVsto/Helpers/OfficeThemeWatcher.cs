@@ -262,6 +262,12 @@ public static class OfficeThemeWatcher
     // registry says which theme is on, this says its real colour.
     private static readonly Dictionary<OfficeThemeCode, Color> _painted = new Dictionary<OfficeThemeCode, Color>();
 
+    /// <summary>True when the colour Office really paints under the theme on now has been read (not just the table).</summary>
+    public static bool KnowsPainted
+    {
+        get { var code = ReadThemeCode(); lock (_painted) return _painted.ContainsKey(code); }
+    }
+
     /// <summary>A strip Office just painted, under the theme on now. True when that colour is new (panes to refresh).</summary>
     public static bool Painted(Color back)
     {
