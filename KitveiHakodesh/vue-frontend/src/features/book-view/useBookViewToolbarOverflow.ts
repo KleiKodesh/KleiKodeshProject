@@ -87,7 +87,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'pages-view', group: 'view', zone: 'end' },
   { key: 'pages-text-layout', group: 'view', zone: 'end' },
   { key: 'lines-layout', group: 'view', zone: 'end' },
-  { key: 'pages-paper', group: 'view', zone: 'end' },
+  { key: 'pages-paper', group: 'view', zone: 'end', width: 2 }, // paper + page number
   { key: 'clean-text', group: 'view', zone: 'end', width: 1 },
   { key: 'font-settings', group: 'view', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },

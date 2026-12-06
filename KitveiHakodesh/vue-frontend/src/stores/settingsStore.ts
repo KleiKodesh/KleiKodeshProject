@@ -115,6 +115,7 @@ const KEYS = {
   SETTINGS_PDF_PAPER_COLOR: 'pdf.paperColor',
   SETTINGS_PAGE_NUMBER_PLACE: 'pages.numberPlace',
   SETTINGS_PAGE_NUMBER_HEBREW: 'pages.numberHebrew',
+  SETTINGS_PAGES_NUMBER_PLACE: 'pages.pagedNumberPlace',
   SETTINGS_DICTIONARY_ZOOM: 'dictionary.zoom',
   SETTINGS_DICTIONARY_SOURCE_FILTER: 'dictionary.sourceFilter',
   SETTINGS_MIDOT_DISCLAIMER: 'midot.disclaimerAccepted',
@@ -171,6 +172,9 @@ export interface PagesTextLayout {
 export type ToolbarPosition = 'top' | 'bottom' | 'left' | 'right'
 /** Where a page shows its number in the PDF and Pages views. */
 export type PageNumberPlace = 'none' | 'top' | 'bottom' | 'left' | 'right'
+/** Where the Pages views (book view, FastDocView) put the page number: the footer (centre) or the header (odd pages on
+ *  the left, even pages on the right, as a printed book). */
+export type PagesNumberPlace = 'footer' | 'header'
 /** The three layouts a page of items can render in (see ViewModeDropdown.vue). */
 export type CardsViewMode = 'list' | 'cards' | 'tiles'
 /** Layout modes for the book catalog page: the three card layouts plus a tree. */
@@ -250,6 +254,7 @@ const DEFAULTS = {
   pdfPaperColor: '',
   pageNumberPlace: 'none' as PageNumberPlace,
   pageNumberHebrew: false,
+  pagesNumberPlace: 'footer' as PagesNumberPlace,
   resumeLastRead: true,
   showClock: false,
   dateBarPinned: false,
@@ -404,6 +409,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const pageNumberPlace = ref<PageNumberPlace>(DEFAULTS.pageNumberPlace)
   /** The page numbers are written as Hebrew numerals (א, ב ... טו) instead of digits. */
   const pageNumberHebrew = ref(DEFAULTS.pageNumberHebrew)
+  /** Where the Pages views put the page number (paperSurface.css, data-pages-number-place). */
+  const pagesNumberPlace = ref<PagesNumberPlace>(DEFAULTS.pagesNumberPlace)
   const resumeLastRead = ref(DEFAULTS.resumeLastRead)
   const showClock = ref(DEFAULTS.showClock)
   const dateBarPinned = ref(DEFAULTS.dateBarPinned)
@@ -644,6 +651,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PDF_PAPER_COLOR, pdfPaperColor)
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_PLACE, pageNumberPlace)
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_HEBREW, pageNumberHebrew)
+    loadSetting(KEYS.SETTINGS_PAGES_NUMBER_PLACE, pagesNumberPlace)
     loadSetting(KEYS.SETTINGS_RESUME_LAST_READ, resumeLastRead)
     loadSetting(KEYS.SETTINGS_SHOW_CLOCK, showClock)
     loadSetting(KEYS.SETTINGS_DATE_BAR_PINNED, dateBarPinned)
@@ -769,6 +777,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pdfPaperColor, KEYS.SETTINGS_PDF_PAPER_COLOR)
   persistSetting(pageNumberPlace, KEYS.SETTINGS_PAGE_NUMBER_PLACE)
   persistSetting(pageNumberHebrew, KEYS.SETTINGS_PAGE_NUMBER_HEBREW)
+  persistSetting(pagesNumberPlace, KEYS.SETTINGS_PAGES_NUMBER_PLACE)
   persistSetting(resumeLastRead, KEYS.SETTINGS_RESUME_LAST_READ)
   persistSetting(showClock, KEYS.SETTINGS_SHOW_CLOCK)
   persistSetting(dateBarPinned, KEYS.SETTINGS_DATE_BAR_PINNED)
@@ -891,8 +900,13 @@ export const useSettingsStore = defineStore('settings', () => {
     pageNumberHebrew.value = on
     applyPageNumberPlace()
   }
+  function setPagesNumberPlace(place: PagesNumberPlace) {
+    pagesNumberPlace.value = place
+    applyPageNumberPlace()
+  }
   function applyPageNumberPlace() {
     document.documentElement.setAttribute('data-page-number-place', pageNumberPlace.value)
+    document.documentElement.setAttribute('data-pages-number-place', pagesNumberPlace.value)
     document.documentElement.setAttribute('data-page-number-format', pageNumberHebrew.value ? 'hebrew' : 'arabic')
   }
   /** Mirrored on <html> (every window copies it): CSS drops the shadow around each PDF page (pdfReaderTheme.css). */
@@ -972,6 +986,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pdfPaperColor.value = DEFAULTS.pdfPaperColor
     pageNumberPlace.value = DEFAULTS.pageNumberPlace
     pageNumberHebrew.value = DEFAULTS.pageNumberHebrew
+    pagesNumberPlace.value = DEFAULTS.pagesNumberPlace
     applyPageNumberPlace()
     resumeLastRead.value = DEFAULTS.resumeLastRead
     // Reset re-teaches the address bar: the key is not in PRESERVE_KEYS, so it is
@@ -1048,7 +1063,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, resumeLastRead,
+    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
@@ -1089,7 +1104,7 @@ export const useSettingsStore = defineStore('settings', () => {
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,
-    setPdfPaper, setPageNumberPlace, setPageNumberHebrew, reset, completeSetup, acceptTerms, acceptMidotDisclaimer, completeAddressBarHint,
+    setPdfPaper, setPageNumberPlace, setPageNumberHebrew, setPagesNumberPlace, reset, completeSetup, acceptTerms, acceptMidotDisclaimer, completeAddressBarHint,
   }
 })
   function normalizeNewTabPage(value: LegacyNewTabPage | null): NewTabPage | null {

@@ -47,6 +47,8 @@ import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookV
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
+import PagesNumberDropdown from '@/components/pagedView/PagesNumberDropdown.vue'
+import { usePagesNumberChoices } from '@/components/pagedView/usePagesNumberChoices'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
 import { TOOLBAR_BUTTON_SIZE } from '@/composables/useToolbarOverflow'
@@ -135,6 +137,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setSpread: mode => emit('setPagesSpread', mode),
   flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: IconPagedViewContinuous }),
 })
+const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices()
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 function openViewMenu(event: MouseEvent) {
@@ -184,7 +187,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   // dropdowns in the PDF toolbar's order), then how the text looks.
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'pages-view', group: 'layout', zone: 'start' },
-  { key: 'pages-paper', group: 'layout', zone: 'start' },
+  { key: 'pages-paper', group: 'layout', zone: 'start', width: 2 }, // paper + page number
   { key: 'ignore-margins', group: 'view', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
@@ -339,6 +342,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
+        items.push(pagesNumberMoreMenuRow(hide))
         items.push({ type: 'checkbox', icon: props.flatPages ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: !!props.flatPages, disabled: !props.pagesView, onChange: () => { emit('toggleFlatPages'); hide() } })
         break
       case 'ignore-margins':
@@ -400,6 +404,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       <ContextMenu ref="viewMenu" :items="viewMenuItems(() => viewMenu?.hide())" />
       <span v-bind="collapseAttrs('pages-paper')" class="fdv-dropdown-host">
         <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+        <PagesNumberDropdown />
       </span>
       <!-- Ignore the document's page width / margins: the book view's reading-column width (global setting). -->
       <button

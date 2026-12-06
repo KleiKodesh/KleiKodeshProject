@@ -485,15 +485,26 @@ defineExpose({
 [data-book-pages] .is-short-paragraph {
   break-inside: avoid;
 }
-/* a page's running header: the alt-TOC path in the top margin, centred, small and faded like the labels */
+/* a page's running header: the alt-TOC path in the top margin, centred on the page number's header line, in the
+   headers' font, sized with the text, faded like the labels */
 .book-page-header {
   text-align: center;
-  font-size: 0.8rem;
+  font-family: var(--header-font);
+  font-size: 0.85em;
+  line-height: 1;
+  transform: translateY(-50%);
+  padding-inline: 3em; /* room for the page number at either end of the line */
+  box-sizing: border-box;
   font-weight: 600;
   opacity: 0.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* the page number in the headers' font, as the running header beside it */
+[data-book-pages] .paged-page-number {
+  font-family: var(--header-font);
+  font-weight: 600;
 }
 /* the alt-TOC labels as the lines view draws them (small, bold, faded): on a line of their own before a block, inline in running text */
 [data-book-pages] .line[data-alt-toc]::before {

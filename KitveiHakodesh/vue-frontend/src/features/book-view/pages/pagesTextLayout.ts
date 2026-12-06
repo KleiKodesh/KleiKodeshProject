@@ -131,10 +131,12 @@ function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => stri
   if (!body || lines.length === 0 || parseFloat(body.style.top) < 40) return
   const text = pageHeaderText(getAltTocPaths(Math.min(...lines)), getAltTocPaths(Math.max(...lines)))
   if (!text) return
+  // on the page number's header line (the paging engine's --paged-number-header-top: the middle of the top margin)
+  const bodyTop = parseFloat(body.style.top)
   const header = page.ownerDocument.createElement('div')
   header.className = 'book-page-header'
   header.textContent = text
-  Object.assign(header.style, { position: 'absolute', left: body.style.left, width: body.style.width, top: `${Math.max(8, (parseFloat(body.style.top) - 24) / 2)}px` })
+  Object.assign(header.style, { position: 'absolute', left: body.style.left, width: body.style.width, top: `${bodyTop / 2}px` })
   page.appendChild(header)
 }
 

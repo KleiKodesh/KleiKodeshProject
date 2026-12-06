@@ -5,3 +5,15 @@
   --bg-primary: var(--paper-background);
   --text-primary: var(--paper-color);
 }
+
+/* The Pages views' page number (the paging engine's .paged-page-number, on pages without a header / footer of their own):
+   <html data-pages-number-place> (settingsStore pagesNumberPlace). The engine gives the spots: --paged-number-footer-top /
+   --paged-number-header-top, and the text's left / right inset (--paged-number-left / --paged-number-right); data-parity
+   is the page's own number's odd / even. Footer: centred. Header: odd pages on the left, even pages on the right. */
+:root[data-pages-number-place] .paged-page-number { left: var(--paged-number-left, 0); right: var(--paged-number-right, 0); }
+:root[data-pages-number-place='header'] .paged-page-number { --paged-number-top: var(--paged-number-header-top); }
+:root[data-pages-number-place='header'] .paged-page-number[data-parity='odd'] { text-align: left; }
+:root[data-pages-number-place='header'] .paged-page-number[data-parity='even'] { text-align: right; }
+/* footer: the number between floral hearts, ☙ number ❧ (U+2619 / U+2767), as a printed sefer marks it */
+:root:not([data-pages-number-place='header']) .paged-page-number:not(:empty)::before { content: '\2619\00a0'; }
+:root:not([data-pages-number-place='header']) .paged-page-number:not(:empty)::after { content: '\00a0\2767'; }

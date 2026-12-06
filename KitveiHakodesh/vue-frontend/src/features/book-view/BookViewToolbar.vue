@@ -61,6 +61,8 @@ import PdfIconDropdown from '@/features/pdf-reader/PdfIconDropdown.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import IconPagedViewContinuous from '@/components/pagedView/IconPagedViewContinuous.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
+import PagesNumberDropdown from '@/components/pagedView/PagesNumberDropdown.vue'
+import { usePagesNumberChoices } from '@/components/pagedView/usePagesNumberChoices'
 import { usePagesTextLayoutChoices } from './pages/usePagesTextLayoutChoices'
 import { usePagedViewChoices } from '@/components/pagedView/usePagedViewChoices'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
@@ -152,6 +154,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   flowChoice: () => ({ label: t('bookView.toolbar.viewLines'), icon: IconPagedViewContinuous }),
 })
 const { moreMenuRow: textLayoutMoreMenuRow } = usePagesTextLayoutChoices()
+const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices()
 const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => props.pagesPaper ?? 'theme', paper => emit('setPagesPaper', paper))
 const viewMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
 /** The Pages view menu: the view choices. */
@@ -413,6 +416,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         break
       case 'pages-paper':
         items.push(paperMoreMenuRow(hide))
+        items.push(pagesNumberMoreMenuRow(hide))
         if (!isVstoEnvironment) items.push({ type: 'checkbox', icon: settingsStore.bookFlatPages ? IconSquare20Regular : IconSquareShadow20Regular, label: t('components.pagedView.flatPages'), checked: settingsStore.bookFlatPages, disabled: !props.pagesView, onChange: () => { settingsStore.bookFlatPages = !settingsStore.bookFlatPages; hide() } })
         break
       case 'pages-text-layout':
@@ -671,6 +675,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     </button>
     <span v-bind="collapseAttrs('pages-paper')" class="dropdown-host">
       <PaperDropdown :value="pagesPaper ?? 'theme'" @select="emit('setPagesPaper', $event)" />
+      <PagesNumberDropdown />
     </span>
     <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
     <BookViewFontSettingsDropdown ref="fontSettingsRef" v-bind="collapseAttrs('font-settings')" class="dropdown-host" />
