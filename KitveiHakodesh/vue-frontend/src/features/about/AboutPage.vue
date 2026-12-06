@@ -4,9 +4,10 @@
  * installed version, then the credits and licenses. Kitvei Hakodesh's own page; the Word add-in
  * keeps its separate About.*.html.
  */
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useSelfUpdate } from '@/composables/useSelfUpdate'
 import AboutPageCredits from './AboutPageCredits.vue'
+import BugReportDialog from './BugReportDialog.vue'
 import { openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 
@@ -14,6 +15,7 @@ const { installedVersion, loadUpdateStatus } = useSelfUpdate()
 onMounted(() => void loadUpdateStatus())
 
 const hostWindow = useHostWindow()
+const showReportDialog = ref(false)
 
 /** Drawn inside the settings page's About card: no own scroller, background or outer padding. */
 defineProps<{ embedded?: boolean }>()
@@ -55,10 +57,14 @@ function openLink(event: MouseEvent, url: string) {
             <a dir="ltr" :href="link.url" @click="openLink($event, link.url)">{{ link.text }}</a>
           </li>
         </ul>
+        <button class="about-report-button" data-testid="about-report-problem" @click="showReportDialog = true">
+          {{ $t('settings.reportProblem.button') }}
+        </button>
       </section>
 
       <AboutPageCredits />
     </div>
+    <BugReportDialog v-if="showReportDialog" @close="showReportDialog = false" />
   </div>
 </template>
 
@@ -113,6 +119,20 @@ function openLink(event: MouseEvent, url: string) {
 }
 .about-links li {
   margin: 3px 0;
+}
+.about-report-button {
+  margin-top: 8px;
+  height: 28px;
+  padding: 0 14px;
+  font-size: 13px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent-color);
+  color: #fff;
+  cursor: pointer;
+}
+.about-report-button:hover {
+  background: color-mix(in srgb, var(--accent-color) 88%, #000);
 }
 .about-links a {
   color: var(--accent-color);

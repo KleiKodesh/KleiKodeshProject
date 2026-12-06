@@ -1086,6 +1086,34 @@ export async function getDiagnostics(): Promise<Record<string, string> | null> {
   }
 }
 
+/** What `sendBugReport` answered: sent to the relay, or saved as a zip for the user to email. */
+export interface BugReportReply {
+  sent: boolean
+  /** The relay's ticket id (in the email subject and the issue). */
+  ticket?: string
+  /** The GitHub issue number, 0 when unknown. */
+  issue?: number
+  /** Not sent: the zip saved here (the Desktop). Empty when it could not be saved either. */
+  savedZipPath?: string
+  /** Why it was not sent (technical, for the console). */
+  failure?: string
+}
+
+/**
+ * "Report a problem": the host zips the logs (last 7 days, user name scrubbed), sends the report to the
+ * relay and, when that fails, saves the zip on the Desktop (Core/Common/BugReport, KitveiHakodeshLib
+ * `sendBugReport`). Null without a host (the dev browser): there are no logs to send from there.
+ */
+export async function sendBugReport(args: {
+  description: string
+  email: string
+  attachLogs: boolean
+  appVersion?: string
+}): Promise<BugReportReply | null> {
+  if (typeof window.__webviewAction !== 'function') return null
+  return action<BugReportReply>('sendBugReport', args)
+}
+
 /**
  * Toggle fullscreen mode on the host window.
  * Sets FormBorderStyle.None and WindowState.Maximized when entering fullscreen,

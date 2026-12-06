@@ -203,7 +203,28 @@
     "otherHint": "Split with a hyphen; click a name to toggle"
   },
   "reportProblem": {
-    "label": "Found a problem or have a suggestion?"
+    "label": "Found a problem or have a suggestion?",
+    "button": "Report a problem",
+    "dialogTitle": "Report a problem",
+    "descriptionLabel": "What happened?",
+    "descriptionPlaceholder": "Briefly describe what you did, what you expected and what actually happened",
+    "emailLabel": "Email address for the reply",
+    "attachLogs": "Attach log files that help find the problem",
+    "publicWarning": "The description is published publicly (without the email address). Do not include personal details.",
+    "privacyNote": "The email address and the log files are kept private and are not published. The computer's user name is hidden in the logs.",
+    "send": "Send",
+    "sending": "Sending...",
+    "close": "Close",
+    "errorDescription": "Please describe the problem.",
+    "errorEmail": "The email address is not valid.",
+    "errorTooLong": "The description is too long (up to {max} characters).",
+    "sentTitle": "Report sent",
+    "sentText": "Thank you! The report was received (ticket #{issue}). A confirmation was sent to your email, and replies will arrive there.",
+    "sentTextNoIssue": "Thank you! The report was received. A confirmation was sent to your email, and replies will arrive there.",
+    "savedTitle": "Report not sent",
+    "savedText": "The report could not be sent right now. It was saved on the Desktop as:\n{path}\nPlease email the file as an attachment to {email}.",
+    "failedText": "The report could not be sent or saved. Please write to us at {email}.",
+    "noHost": "Reporting is available only from the installed app."
   },
   "updates": {
     "loading": "Loading...",
