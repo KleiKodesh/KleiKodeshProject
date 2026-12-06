@@ -331,7 +331,8 @@ function resetAll(): void {
   align-items: center;
   gap: 4px 8px;
   min-height: 44px;
-  padding: 4px 18px 4px 24px;
+  padding-block: 4px;
+  padding-inline: var(--settings-row-inset, 24px) 6px;
 }
 .shortcut-row.editing {
   background: color-mix(in srgb, var(--accent-color) 6%, transparent);
@@ -381,7 +382,7 @@ function resetAll(): void {
   justify-content: center;
   border-color: var(--accent-color);
   box-shadow: 0 0 0 1px var(--accent-color);
-  background: var(--bg-primary, transparent);
+  background: transparent;
 }
 .key-field.fixed kbd {
   opacity: 0.7;
@@ -393,12 +394,11 @@ function resetAll(): void {
   color: var(--text-secondary);
   opacity: 0.6;
 }
-.edit-icon {
-  opacity: 0;
-}
+/* Always there, greyed; full strength on hover / focus. */
 .key-field.clickable:hover .edit-icon,
 .key-field.clickable:focus-visible .edit-icon {
   opacity: 1;
+  color: var(--text-primary);
 }
 
 .shortcut-actions {
