@@ -29,6 +29,7 @@ import { useAnimatedPlaceholder } from '@/composables/useAnimatedPlaceholder'
 import { showToast } from '@/composables/useToast'
 import { IconSearch20Regular, IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import GlobalSearchDropdown from '@/features/global-search/GlobalSearchDropdown.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import { useGlobalSearch, type FileSearchResult } from '@/features/global-search/useGlobalSearch'
 import { addinDisplayTitle } from '@/features/local-file-search/otzariaAddins'
 import { useDropdownClose } from '@/composables/useDropdownClose'
@@ -540,6 +541,7 @@ nextTick(() => {
       @input="onInput"
       @keydown="onKeydown"
     />
+    <InputSpinner v-if="isLoading && searchQuery.trim()" />
     <button
       v-if="searchQuery.trim() || isNarrowShell"
       class="address-bar__button"
@@ -602,10 +604,14 @@ nextTick(() => {
   position: fixed;
   width: auto;
   z-index: 1000;
-  background: color-mix(in srgb, var(--hover-bg) 55%, var(--bg-secondary));
 }
+/* Solid: --hover-bg is translucent, so mixing it into --bg-secondary left the field
+   half see-through over the page. Tint layered over an opaque base instead. */
+.address-bar.is-expanded,
 .address-bar.is-expanded:focus-within {
-  background: color-mix(in srgb, var(--hover-bg) 55%, var(--bg-secondary));
+  background:
+    linear-gradient(color-mix(in srgb, var(--hover-bg) 55%, transparent), color-mix(in srgb, var(--hover-bg) 55%, transparent)),
+    var(--bg-secondary);
 }
 /* Windows Explorer address-bar look: a flat, near-rectangular field that fills
    the title area and blends into the title-bar chrome (--bg-secondary) with a
