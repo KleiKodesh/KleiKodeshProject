@@ -337,6 +337,11 @@ namespace OfficePaneChrome
 
         protected override void WndProc(ref Message m)
         {
+            // Minimised without a taskbar button, Windows draws its own mini caption: leave its clicks
+            // (restore, maximise, close) to Windows, else our button handling swallows them.
+            if ((m.Msg == Native.WM_NCHITTEST || m.Msg == Native.WM_NCLBUTTONDOWN || m.Msg == Native.WM_NCLBUTTONDBLCLK
+                || m.Msg == Native.WM_NCLBUTTONUP || m.Msg == Native.WM_NCMOUSEMOVE) && IsHandleCreated && Native.IsIconic(Handle))
+            { _pressed = 0; _hot = 0; base.WndProc(ref m); return; }
             // WinForms grows the window by the reclaimed caption on every restore-from-minimise: snapshot and reassert.
             if (m.Msg == Native.WM_SIZE)
             {
