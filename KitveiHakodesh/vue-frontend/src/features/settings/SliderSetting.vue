@@ -173,7 +173,9 @@ useEventListener(hostWindow, 'blur', endFloat)
   gap: 8px 24px;
 }
 .card-slider-text {
-  flex: 1 1 240px;
+  /* beside the slider the text takes the spare room; once the slider wraps under it,
+     the slider (flex-grow 1) fills the whole width */
+  flex: 999 1 240px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -193,7 +195,7 @@ useEventListener(hostWindow, 'blur', endFloat)
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: 0 1 280px;
+  flex: 1 1 280px;
   min-width: 200px;
 }
 /* While dragging, the in-page control keeps its space but is hidden; the floating copy

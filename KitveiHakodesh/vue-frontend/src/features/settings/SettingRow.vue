@@ -68,6 +68,13 @@ const cardStyle = useSettingsCardStyle()
   justify-content: flex-end;
   gap: 8px;
   flex: 0 1 auto;
+  /* may shrink below its content's natural width, so wide pickers (city: 3 selects)
+     narrow with the pane instead of running past its edge */
+  min-width: 0;
+  max-width: 100%;
+}
+.card-row .setting-control > * {
+  min-width: 0;
   max-width: 100%;
 }
 /* No text: the control has the row to itself. */

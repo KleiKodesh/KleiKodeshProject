@@ -296,7 +296,9 @@ const DEFAULTS = {
   linesContentMaxWidth: 900,
   linesLayout: 'rows' as LinesLayout,
   pagesTextLayout: { margins: 'normal', twoColumns: false, headingsSpan: true, centerLastLine: false, openingWord: false } as PagesTextLayout,
-  titleBarHiddenButtons: ['theme-toggle'] as string[],
+  // The theme button shows by default in the desktop app (and dev, which acts as it);
+  // in the Word add-in pane, where space is tight, it starts hidden. The user can switch either.
+  titleBarHiddenButtons: (window.__webviewIsVsto === true ? ['theme-toggle'] : []) as string[],
   // Scrollbars completely hidden except while scrolling. The DOM effect (root
   // class + per-element scroll activity tracking) is owned by
   // useUiChromeVisibility, not this store.

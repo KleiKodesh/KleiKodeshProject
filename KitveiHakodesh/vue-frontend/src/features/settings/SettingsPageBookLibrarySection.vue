@@ -365,7 +365,6 @@ async function finishRemoval(deleteData: boolean) {
 <template>
   <div data-section="section-library" :data-section-label="$t('settings.advanced.librarySection')">
     <div id="section-library" class="section-label">{{ $t('settings.advanced.librarySection') }}</div>
-    <div class="settings-group-title">{{ $t('settings.group.mainLibrary') }}</div>
 
     <SettingRow
       v-if="!dbExists"
@@ -502,6 +501,8 @@ async function finishRemoval(deleteData: boolean) {
 .libraries {
   width: 100%;
   box-sizing: border-box;
+  /* same inset as the setting rows above it */
+  padding-inline: var(--settings-row-inset, 0);
 }
 .libraries-empty,
 .libraries-note {

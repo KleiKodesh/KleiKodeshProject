@@ -284,15 +284,13 @@ function clearSearch() {
   display: flex;
   align-items: center;
   margin: 16px 0 0;
-  padding: 0 4px 14px;
 }
 
+/* its look is the one settings header style (global block below) */
 .pane-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 20px;
-  color: var(--text-primary);
+  font: inherit;
+  color: inherit;
 }
 
 .drawer-toggle {
@@ -412,6 +410,22 @@ function clearSearch() {
     padding: 12px 16px 8px;
   }
 }
+
+/* ── Phone width: as every PageCard, the cards blend into the app background ── */
+@container settings-page (max-width: 600px) {
+  /* In a tab or window: the whole page takes the cards' own fill (over the page tint). */
+  .settings-body,
+  .pane-toolbar {
+    background:
+      linear-gradient(color-mix(in srgb, var(--text-primary) 6%, transparent) 0 0),
+      var(--bg-toolbar);
+  }
+  /* In the app's side panel: the plain app background. */
+  :global(.nav-side-panel) .settings-body,
+  :global(.nav-side-panel) .pane-toolbar {
+    background: var(--bg-primary);
+  }
+}
 </style>
 
 <!-- Cards, rows and buttons used by every section component. -->
@@ -420,6 +434,8 @@ function clearSearch() {
    The rows carry the card fill; the first and last row of each run round the card's corners. ── */
 [data-section] {
   --settings-card-fill: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  /* ONE inline inset for everything under a header (rows, lists, captions, custom blocks) */
+  --settings-row-inset: 24px;
   margin-bottom: 24px;
   animation: settings-card-in 120ms ease;
 }
@@ -427,6 +443,20 @@ function clearSearch() {
 @keyframes settings-card-in {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+/* Phone width: no card fill, the rows sit on the page itself (as PageCard). */
+@container settings-page (max-width: 600px) {
+  [data-section] {
+    --settings-card-fill: transparent;
+    /* no card to sit inside: content lines up with the headers */
+    --settings-row-inset: 4px;
+  }
+}
+/* a caption under the rows starts where the rows' text starts */
+.settings-page [data-section] > p.zmanim-disclaimer {
+  margin-inline: 0;
+  padding-inline: var(--settings-row-inset);
 }
 
 [data-section-inactive],
@@ -440,12 +470,33 @@ function clearSearch() {
   display: none;
 }
 .settings-page.searching [data-section] > .section-label {
-  /* the same title as a group title / the page title: 14px bold, 14px above its card */
   display: block;
-  padding: 0 4px 14px;
+}
+
+/* ── ONE header style for every settings header: page title, category, group, shortcuts group.
+   Only their place in the flow differs (space above), never their look. ── */
+.settings-page .pane-header,
+.settings-page [data-section] > .section-label,
+.settings-page [data-section] .settings-group-title,
+.settings-page [data-section] .shortcuts-group-label {
+  padding-inline: 4px;
+  padding-bottom: 14px;
   font-size: 14px;
   font-weight: 700;
+  line-height: 20px;
   color: var(--text-primary);
+}
+/* Phone width, no cards: every header sits over a line, so it is clear
+   where a group starts and which rows are under it. */
+@container settings-page (max-width: 600px) {
+  .settings-page .pane-header,
+  .settings-page [data-section] > .section-label,
+  .settings-page [data-section] .settings-group-title,
+  .settings-page [data-section] .shortcuts-group-label {
+    margin-bottom: 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-color);
+  }
 }
 
 /* ── Rows: label on the start side, control on the end side, no dividers - space parts
@@ -459,7 +510,7 @@ function clearSearch() {
   gap: 8px 24px;
   min-height: 60px;
   margin: 0;
-  padding: 10px 24px;
+  padding: 10px var(--settings-row-inset);
   box-sizing: border-box;
   background: var(--settings-card-fill);
 }
@@ -483,7 +534,7 @@ function clearSearch() {
 /* A switch list is a subsection's own card: plain 60px rows, no dividers. */
 [data-section] .switch-list {
   margin: 0;
-  padding: 10px 24px;
+  padding: 10px var(--settings-row-inset);
   border-radius: 12px;
   background: var(--settings-card-fill);
 }
@@ -500,10 +551,7 @@ function clearSearch() {
 
 /* Group titles (General / Fonts / Text layout): bold, on the page, above their card. */
 [data-section] .settings-group-title {
-  padding: 40px 4px 14px;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text-primary);
+  padding-top: 40px;
 }
 /* A subsection's hint sits under its title, above the card. */
 [data-section] .settings-group-hint {
@@ -520,6 +568,12 @@ function clearSearch() {
 /* The font block is a wrapper div: let its rows and titles join the category's own flow. */
 [data-section] .font-display-flat {
   display: contents;
+}
+
+@container settings-page (max-width: 600px) {
+  [data-section] .settings-group-title {
+    padding-top: 28px;
+  }
 }
 
 /* Prose inside a card (descriptions, disclaimers, status). */
