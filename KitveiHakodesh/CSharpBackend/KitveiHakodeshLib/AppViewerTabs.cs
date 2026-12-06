@@ -19,21 +19,35 @@ namespace KitveiHakodeshLib
         public string IconKey { get; set; }
     }
 
-    /// <summary>
-    /// A Vue request to open the native tab-list dropdown, via the 'toggleChromeTabList' action.
-    /// </summary>
-    public class ChromeTabListToggleEventArgs : EventArgs
+    /// <summary>A step of a tab dragged off the page-drawn strip ('tabDrag').</summary>
+    public class PageTabDragEventArgs : EventArgs
     {
-        public ChromeTabListToggleEventArgs(int quickSwitchStep)
+        public PageTabDragEventArgs(string windowKey, string tabId, string phase)
         {
-            QuickSwitchStep = quickSwitchStep;
+            WindowKey = windowKey;
+            TabId = tabId;
+            Phase = phase;
         }
 
-        /// <summary>
-        /// 0 for a plain Ctrl+T toggle. +1 / -1 when Ctrl+Tab (or Ctrl+Shift+Tab) asked for the
-        /// hold-to-scroll switcher, giving the direction to step in.
-        /// </summary>
-        public int QuickSwitchStep { get; }
+        public string WindowKey { get; }
+        public string TabId { get; }
+        /// <summary>started, moved, returned, cancelled or dropped.</summary>
+        public string Phase { get; }
+    }
+
+    /// <summary>A page strip's tab midpoints, CSS px from the page's left edge, in strip order ('stripLayout').</summary>
+    public class PageStripLayoutEventArgs : EventArgs
+    {
+        public PageStripLayoutEventArgs(string windowKey, double[] midpoints, bool rtl)
+        {
+            WindowKey = windowKey;
+            Midpoints = midpoints;
+            Rtl = rtl;
+        }
+
+        public string WindowKey { get; }
+        public double[] Midpoints { get; }
+        public bool Rtl { get; }
     }
 
     /// <summary>The rasterized favicon set from Vue, keyed by icon name.</summary>
@@ -86,17 +100,6 @@ namespace KitveiHakodeshLib
         /// startup and again on a DPI change.
         /// </summary>
         public event EventHandler<TabIconsChangedEventArgs> TabIconsChanged;
-
-        /// <summary>
-        /// Raised when Vue asks to toggle the native chrome tab-strip's tab-list dropdown
-        /// (Ctrl+T in the standalone/desktop app). ChromeTabsMirror handles it by calling
-        /// <c>ShowTabListMenu</c> on the strip form; it must work even in fullscreen.
-        ///
-        /// A non-zero <see cref="ChromeTabListToggleEventArgs.QuickSwitchStep" /> means the
-        /// request came from Ctrl+Tab rather than Ctrl+T, and the dropdown should open as a
-        /// hold-to-scroll switcher stepping in that direction.
-        /// </summary>
-        public event EventHandler<ChromeTabListToggleEventArgs> ChromeTabListToggleRequested;
 
         private void HandleTabsChanged(JsonElement root, string id)
         {
@@ -184,22 +187,6 @@ namespace KitveiHakodeshLib
                 TabIconsChanged?.Invoke(this, new TabIconsChangedEventArgs(icons));
         }
 
-        private void HandleToggleChromeTabList(JsonElement root, string id)
-        {
-            _bridge.Reply(id, new { });
-
-            // Absent (plain Ctrl+T) means a plain toggle; ±1 opens the quick switcher.
-            int step = root.TryGetProperty("quickSwitchStep", out var s) && s.TryGetInt32(out int parsed)
-                ? parsed
-                : 0;
-
-            var args = new ChromeTabListToggleEventArgs(step);
-            if (InvokeRequired)
-                Invoke(new Action(() => ChromeTabListToggleRequested?.Invoke(this, args)));
-            else
-                ChromeTabListToggleRequested?.Invoke(this, args);
-        }
-
         /// <summary>
         /// Moves a tab into another window this page draws - live, nothing reloads:
         /// <paramref name="windowKey"/> "" is this viewer's own window, null a new window.
@@ -222,6 +209,72 @@ namespace KitveiHakodeshLib
         /// <summary>Forwards a native tab-strip close gesture to Vue (Vue decides and closes).</summary>
         public void NotifyChromeTabCloseRequested(string tabId)
             => _bridge?.PushEvent(new { @event = "chromeTabCloseRequested", tabId });
+
+        // ── Page-drawn strip: the window's caption-button corner ────────────────────
+        //
+        // The page draws the tab strip and must leave the caption buttons' corner free.
+        // Each window reports its corner (CSS px) whenever it changes; the last one per
+        // window is kept so a page that loads later can ask for all of them (captionAreas).
+
+        private readonly Dictionary<string, object> _captionAreas = new Dictionary<string, object>();
+
+        /// <summary>
+        /// Tells the page the caption-button corner of app window <paramref name="windowKey"/>
+        /// ("" = this viewer's own): its width and height in CSS pixels, and whether the window
+        /// is maximized (no top resize band then).
+        /// </summary>
+        public void NotifyCaptionArea(string windowKey, double width, double height, bool maximized, bool onLeft)
+        {
+            var area = new { windowKey = windowKey ?? "", width, height, maximized, onLeft };
+            lock (_captionAreas) _captionAreas[windowKey ?? ""] = area;
+            _bridge?.PushEvent(new { @event = "captionArea", windowKey = windowKey ?? "", width, height, maximized, onLeft });
+        }
+
+        /// <summary>A closed window's corner is dropped.</summary>
+        // Written on the UI thread, read on the bridge's (HandleCaptionAreas): locked.
+        public void ForgetCaptionArea(string windowKey) { lock (_captionAreas) _captionAreas.Remove(windowKey ?? ""); }
+
+        /// <summary>A page-strip tab drag step outside its strip ('tabDrag'): started, moved, returned, cancelled, dropped.</summary>
+        public event EventHandler<PageTabDragEventArgs> PageTabDragged;
+
+        /// <summary>A page strip's tab midpoints changed ('stripLayout'), for drops onto it.</summary>
+        public event EventHandler<PageStripLayoutEventArgs> PageStripLayoutChanged;
+
+        private void HandleTabDrag(JsonElement root, string id)
+        {
+            _bridge.Reply(id, new { });
+            var args = new PageTabDragEventArgs(
+                root.TryGetProperty("windowKey", out var w) ? (w.GetString() ?? "") : "",
+                root.TryGetProperty("tabId", out var t) ? (t.GetString() ?? "") : "",
+                root.TryGetProperty("phase", out var p) ? (p.GetString() ?? "") : "");
+            RaiseOnUi(() => PageTabDragged?.Invoke(this, args));
+        }
+
+        private void HandleStripLayout(JsonElement root, string id)
+        {
+            _bridge.Reply(id, new { });
+            var mids = new List<double>();
+            if (root.TryGetProperty("midpoints", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                foreach (var m in arr.EnumerateArray()) if (m.TryGetDouble(out double v)) mids.Add(v);
+            var args = new PageStripLayoutEventArgs(
+                root.TryGetProperty("windowKey", out var w) ? (w.GetString() ?? "") : "",
+                mids.ToArray(),
+                root.TryGetProperty("rtl", out var r) && r.ValueKind == JsonValueKind.True);
+            RaiseOnUi(() => PageStripLayoutChanged?.Invoke(this, args));
+        }
+
+        private void RaiseOnUi(Action raise)
+        {
+            if (InvokeRequired) BeginInvoke(raise);
+            else raise();
+        }
+
+        private void HandleCaptionAreas(string id)
+        {
+            List<object> areas;
+            lock (_captionAreas) areas = new List<object>(_captionAreas.Values);
+            _bridge.Reply(id, new { areas });
+        }
 
         /// <summary>Forwards the native "+" / Ctrl+T gesture to Vue, for the strip of app window <paramref name="windowKey"/> ("" = this viewer's own).</summary>
         public void NotifyChromeNewTabRequested(string windowKey = "")

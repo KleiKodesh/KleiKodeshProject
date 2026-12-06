@@ -1345,22 +1345,36 @@ export function notifyTabsChanged(snapshot: TabsSnapshot): void {
 }
 
 /**
- * Ask the C# host to toggle the native tab strip's tab-list dropdown (Ctrl+T).
- * The strip owns that popup, so this is the only way to open it from the page.
- *
- * Works even when the strip is hidden (fullscreen, Ctrl+H): the mirror anchors the
- * popup to the tab-list button's position, which the strip keeps computing whether
- * or not it is painted. Fire-and-forget; a no-op wherever there is no native strip.
- *
- * `quickSwitchStep` turns it into the Ctrl+Tab switcher: pass +1 (next) or -1
- * (previous) and the popup opens in hold-to-scroll mode, staying up until Ctrl is
- * released and only then activating the highlighted tab. The native popup takes OS
- * focus the moment it shows, so the page never sees the matching keyup — the whole
- * hold-and-release gesture is owned by the C# side, and this call is one-way.
+ * A tab dragged off the page-drawn strip: each step goes to the window's host, which floats the
+ * tab and places it on release (ScreenDocking - another window's strip, beside a window, a screen
+ * half, a new window). Fire-and-forget.
  */
-export function toggleChromeTabList(quickSwitchStep = 0): void {
-  if (typeof window.__webviewAction !== 'function') return
-  action('toggleChromeTabList', { quickSwitchStep }).catch(logged('bridge: action'))
+export function reportTabDrag(windowKey: string, tabId: string, phase: 'started' | 'moved' | 'returned' | 'cancelled' | 'dropped'): void {
+  if (!hasNativeChromeTabs) return
+  action('tabDrag', { windowKey, tabId, phase }).catch(logged('bridge: tabDrag'))
+}
+
+/** The strip's tab midpoints (CSS px from the page's left edge, strip order), for tabs dropped onto it from elsewhere. */
+export function reportStripLayout(windowKey: string, midpoints: number[], rtl: boolean): void {
+  if (!hasNativeChromeTabs) return
+  action('stripLayout', { windowKey, midpoints, rtl }).catch(logged('bridge: stripLayout'))
+}
+
+/** One app window's caption-button corner (CSS px), for the page-drawn tab strip. */
+export interface CaptionArea {
+  windowKey: string
+  width: number
+  height: number
+  maximized: boolean
+  /** The buttons sit at the window's left (a mirrored, right-to-left window), else at its right. */
+  onLeft: boolean
+}
+
+/** Every app window's caption-button corner the host knows (a page that loads late asks once). */
+export async function getCaptionAreas(): Promise<CaptionArea[]> {
+  if (!hasNativeChromeTabs) return []
+  const reply = (await action('captionAreas', {})) as { areas?: CaptionArea[] } | null
+  return reply?.areas ?? []
 }
 
 /**

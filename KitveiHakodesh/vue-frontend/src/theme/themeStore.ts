@@ -80,18 +80,22 @@ export const useThemeStore = defineStore('theme', () => {
   // then derives the active tab as ~halfway back toward the content, which lands
   // near bgSecondary again: the active tab connects to the Vue title-bar row just
   // below the strip while the inactive strip sits behind it.
+  /** The tab strip's colour (the page draws the strip; the window paints its caption buttons in it too). */
+  const chromeStrip = ref<string | undefined>(undefined)
+
   function syncHostTheme() {
     const baseTheme = getTheme(themePreset.value)
     const theme = baseTheme && tintTheme(baseTheme, backgroundTint.value)
     const ui = theme?.ui
-    const chromeStrip = ui
+    const chromeStrip_ = ui
       ? theme!.isDark
         ? lighten(ui.bgSecondary, 6)
         : darken(ui.bgSecondary, 8)
       : undefined
+    chromeStrip.value = chromeStrip_
     // uiLanguage rides along: a language switch reloads the page, so this startup send
     // carries it to the native chrome (direction + texts).
-    setTheme(themePreset.value.includes('-dark'), chromeStrip, ui?.accentColor, ui?.borderColor, uiLanguage, ui?.bgPrimary)
+    setTheme(themePreset.value.includes('-dark'), chromeStrip_, ui?.accentColor, ui?.borderColor, uiLanguage, ui?.bgPrimary)
   }
 
   /** Momentary hover preview — paints `key` without saving; null restores the chosen theme. */
@@ -114,5 +118,5 @@ export const useThemeStore = defineStore('theme', () => {
     syncHostTheme()
   })
 
-  return { themePreset, readingBackground, backgroundTint, toggleDarkMode, previewTheme, init }
+  return { themePreset, readingBackground, backgroundTint, chromeStrip, toggleDarkMode, previewTheme, init }
 })

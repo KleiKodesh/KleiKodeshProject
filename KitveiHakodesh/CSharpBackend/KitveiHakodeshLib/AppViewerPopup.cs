@@ -339,6 +339,8 @@ namespace KitveiHakodeshLib
         private void ConfigureAppWindowView(CoreWebView2 core, Form window)
         {
             core.Settings.AreDefaultContextMenusEnabled = false;
+            // The page draws this window's title bar: CSS app-region: drag moves the window.
+            core.Settings.IsNonClientRegionSupportEnabled = true;
             core.SetVirtualHostNameToFolderMapping("kitveihakodesh-app", AppDir, CoreWebView2HostResourceAccessKind.Allow);
             MapPagesOrigins(core);
             MapKiwixIfInstalled(core);

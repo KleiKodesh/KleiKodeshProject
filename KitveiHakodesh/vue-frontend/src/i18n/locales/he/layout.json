@@ -126,5 +126,13 @@
   "dbChooseDescription": "בחירת מאגר ספרים קיים",
   "placeholderHbExample": "היברו בוקס: {book}",
   "placeholderFileExample": "קובץ: {book}",
-  "placeholderAddinsExample": "תוספים: עבור תוספי אוצריא"
+  "placeholderAddinsExample": "תוספים: עבור תוספי אוצריא",
+  "tabStrip": {
+    "newTab": "לשונית חדשה",
+    "closeTab": "סגור לשונית זו",
+    "openTabs": "לשוניות פתוחות",
+    "closeOthers": "סגור את כל הלשוניות האחרות",
+    "closeToStart": "סגור את כל הלשוניות שמימין",
+    "closeToEnd": "סגור את כל הלשוניות שמשמאל"
+  }
 }

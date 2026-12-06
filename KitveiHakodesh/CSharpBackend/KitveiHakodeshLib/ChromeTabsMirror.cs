@@ -84,6 +84,13 @@ namespace KitveiHakodeshLib
             // the window (Vue guarantees at least one tab, but snapshots arrive async).
             _form.AllowTabDetach = false;
             _form.ExitOnLastTabClose = false;
+
+            // The page draws the tab strip; the window keeps its caption buttons and reports
+            // their corner so the page leaves it free.
+            _form.PageDrawsStrip = true;
+            _form.CaptionButtonsBoundsChanged += (s, e) => ReportCaptionArea();
+            _form.HandleCreated += (s, e) => ReportCaptionArea();
+            if (_form.IsHandleCreated) ReportCaptionArea();
             ApplyLanguage(AppSettingsRegistry.GetUiLanguage());
 
             ApplyPersistedTheme();
@@ -96,7 +103,8 @@ namespace KitveiHakodeshLib
             _viewer.TabsStateChanged += OnTabsStateChanged;
             _viewer.TabIconsChanged += OnTabIconsChanged;
             _viewer.ChromeThemeChanged += OnChromeThemeChanged;
-            if (_windowKey.Length == 0) _viewer.ChromeTabListToggleRequested += OnChromeTabListToggleRequested;
+            _viewer.PageTabDragged += OnPageTabDragged;
+            _viewer.PageStripLayoutChanged += OnPageStripLayoutChanged;
 
             // An extra window's strip is made after the page already sent what it shows.
             if (_windowKey.Length > 0)
@@ -109,12 +117,58 @@ namespace KitveiHakodeshLib
                     _viewer.TabsStateChanged -= OnTabsStateChanged;
                     _viewer.TabIconsChanged -= OnTabIconsChanged;
                     _viewer.ChromeThemeChanged -= OnChromeThemeChanged;
+                    _viewer.PageTabDragged -= OnPageTabDragged;
+                    _viewer.PageStripLayoutChanged -= OnPageStripLayoutChanged;
+                    _viewer.ForgetCaptionArea(_windowKey);
                 };
             }
         }
 
         /// <summary>The app window of the page this strip shows ("" = the viewer's own window).</summary>
         public string WindowKey => _windowKey;
+
+        /// <summary>Sends this window's caption-button corner to the page, in CSS pixels.</summary>
+        private void ReportCaptionArea()
+        {
+            if (!_form.IsHandleCreated) return;
+            Rectangle bounds = _form.CaptionButtonsBounds;
+            double scale = _form.DeviceDpi / 96.0;
+            _viewer.NotifyCaptionArea(_windowKey, bounds.Width / scale, bounds.Height / scale,
+                _form.WindowState == FormWindowState.Maximized,
+                // A mirrored (right-to-left) window has its caption buttons at the left.
+                _form.IsMirrored);
+        }
+
+        // ── A tab dragged off the page's strip → ScreenDocking ──────────────────────
+
+        private void OnPageTabDragged(object sender, PageTabDragEventArgs e)
+        {
+            if (_form.IsDisposed || e.WindowKey != _windowKey) return;
+            FluentTab tab = null;
+            foreach (FluentTab candidate in _form.Tabs)
+                if (candidate.Tag as string == e.TabId) { tab = candidate; break; }
+            if (tab == null) return;
+
+            FluentTabDragPhase phase;
+            switch (e.Phase)
+            {
+                case "started": phase = FluentTabDragPhase.Started; break;
+                case "moved": phase = FluentTabDragPhase.Moved; break;
+                case "returned": phase = FluentTabDragPhase.Returned; break;
+                case "dropped": phase = FluentTabDragPhase.Dropped; break;
+                default: phase = FluentTabDragPhase.Cancelled; break;
+            }
+            _form.RaisePageTabDrag(tab, phase);
+        }
+
+        private void OnPageStripLayoutChanged(object sender, PageStripLayoutEventArgs e)
+        {
+            if (_form.IsDisposed || e.WindowKey != _windowKey) return;
+            double scale = _form.DeviceDpi / 96.0;
+            var px = new double[e.Midpoints.Length];
+            for (int i = 0; i < px.Length; i++) px[i] = e.Midpoints[i] * scale;
+            _form.SetPageTabMidpoints(px, e.Rtl);
+        }
 
         // ── Tabs moving between windows ─────────────────────────────────────────────
         //
@@ -240,31 +294,6 @@ namespace KitveiHakodeshLib
             e.Cancel = true;
             _viewer.NotifyChromeNewTabRequested(_windowKey);
             _focusContent();
-        }
-
-        // ── Vue Ctrl+T / Ctrl+Tab → open the strip's tab-list dropdown ──────────────
-
-        private void OnChromeTabListToggleRequested(object sender, ChromeTabListToggleEventArgs e)
-        {
-            if (_form.IsDisposed) return;
-            int step = e?.QuickSwitchStep ?? 0;
-            if (_form.InvokeRequired)
-            {
-                _form.BeginInvoke(new Action(() => ToggleTabListMenu(step)));
-                return;
-            }
-            ToggleTabListMenu(step);
-        }
-
-        private void ToggleTabListMenu(int quickSwitchStep)
-        {
-            if (_form.IsDisposed) return;
-
-            // Works whether or not the strip is painted: ShowTabListMenu anchors to the
-            // tab-list button's rect, which the strip keeps computing from StripHeight
-            // regardless of StripVisible. So a hidden strip (fullscreen, Ctrl+H) still
-            // drops the popup exactly where a visible one would — no reveal, no flash.
-            _form.ShowTabListMenu(0, quickSwitchStep);
         }
 
         // ── Vue snapshots → strip ───────────────────────────────────────────────────

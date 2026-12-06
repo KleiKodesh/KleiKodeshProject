@@ -12,7 +12,8 @@ import { useAppNavigation } from '@/composables/useAppNavigation'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useThemeStore } from '@/theme/themeStore'
-import { toggleFullscreen, hasNativeChromeTabs, toggleChromeTabList } from '@/webview-host/bridge'
+import { toggleFullscreen, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { toggleTabList } from './tabListSwitcher'
 import { toggleReadingMode, toggleScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -133,15 +134,14 @@ export function useAppTitleBarShortcuts(options: {
 
     // Ctrl+Tab / Ctrl+Shift+Tab - fixed.
     //
-    // With a native strip, this opens the strip's tab-list dropdown as an Alt+Tab-style
+    // In the desktop app, this opens the strip's tab list (AppTabList) as an Alt+Tab-style
     // switcher: it stays up while Ctrl is held, each further Tab steps the highlight, and
-    // releasing Ctrl activates the highlighted tab. The page cannot drive that hold - the native
-    // popup takes OS focus as it opens, so no keyup ever arrives here. We hand the direction to
-    // C# and it owns the rest. Everywhere else there is exactly one tab by construction, so the
-    // same keys walk the tab's own history instead.
+    // releasing Ctrl activates the highlighted tab. Nothing loads until release.
+    // Everywhere else there is exactly one tab by construction, so the same keys walk the
+    // tab's own history instead.
     if (e.ctrlKey && !e.altKey && e.code === 'Tab') {
       if (e.repeat) return true
-      if (hasNativeChromeTabs) toggleChromeTabList(e.shiftKey ? -1 : 1)
+      if (hasNativeChromeTabs) toggleTabList(appWindowKey, e.shiftKey ? -1 : 1)
       else if (e.shiftKey) pane.goForward()
       else pane.goBack()
       return true
@@ -232,7 +232,7 @@ export function useAppTitleBarShortcuts(options: {
         pane.openNewTab()
         return true
       case 'tabs.list':
-        toggleChromeTabList()
+        toggleTabList(appWindowKey)
         return true
       case 'view.toolbar':
         // A field that owns Ctrl+B (the PDF outline's "add entry" while editable) keeps it.

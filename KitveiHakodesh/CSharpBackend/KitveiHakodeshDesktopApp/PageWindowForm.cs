@@ -112,6 +112,9 @@ namespace KitveiHakodeshDesktopApp
             // The startup window shows before its strip glue exists: the saved look now, not the default.
             ChromeTabsMirror.ApplySavedLookTo(this);
 
+            // The page draws the strip from the start: switching later (BecomeWindow) moved the
+            // startup picture up mid-animation and left its old frame on screen.
+            PageDrawsStrip = true;
             Content = new Panel { Dock = DockStyle.Fill };
             Controls.Add(Content);
             // The page's view arrives after the window is shown and active: give it focus, so
@@ -123,8 +126,13 @@ namespace KitveiHakodeshDesktopApp
             if (windowKey != null) BecomeWindow(windowKey);
             else
             {
-                _splash = AppViewer.CreateStartupSplash(KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetDarkMode());
+                // The tab strip's row stays the strip's, as the page draws it once it is up.
+                _splash = AppViewer.CreateStartupSplash(KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetDarkMode(),
+                    PageStripHeightPx, StripBackColor);
                 Content.Controls.Add(_splash);
+                // The real DPI is known only once the window exists (and changes across screens).
+                HandleCreated += (s, e) => AppViewer.SetSplashStripRow(_splash, PageStripHeightPx, StripBackColor);
+                DpiChanged += (s, e) => AppViewer.SetSplashStripRow(_splash, PageStripHeightPx, StripBackColor);
             }
             // The page's view arrives: the startup picture goes once the page has drawn it.
             Content.ControlAdded += (s, e) =>
