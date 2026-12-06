@@ -224,42 +224,90 @@ body:has(.office-controls) .select-dropdown .select-option {
 }
 
 /* Dropdown only: slider rows tighter */
-.font-settings-panel.office-controls .fluent-range { height: 14px; }
-.font-settings-panel.office-controls .card-slider .card-slider-value { top: 2px; }
+.office-controls .fluent-range { height: 14px; }
+.office-controls .card-slider .card-slider-value { top: 2px; }
 /* Dropdown only: items sized like the overflow ("more") menu - 27px rows, 12px text, 10px inline padding. */
-.font-settings-panel.office-controls .setting-row-item .setting-label,
-.font-settings-panel.office-controls .card-slider-value,
-.font-settings-panel.office-controls .select-box .select-display,
-.font-settings-panel.office-controls .select-box::before {
+.office-controls .setting-row-item .setting-label,
+.office-controls .card-slider-value,
+.office-controls .select-box .select-display,
+.office-controls .select-box[data-label]::before {
   font-size: 12px !important;
 }
-.font-settings-panel.office-controls .select-box,
-.font-settings-panel.office-controls .select-box.card {
+.office-controls .select-box,
+.office-controls .select-box.card {
   height: 27px;
   padding-inline: 10px !important;
 }
-.font-settings-panel.office-controls .setting-row-item:has(> .setting-control > .fluent-switch) {
+.office-controls .setting-row-item:has(> .setting-control > .fluent-switch) {
   min-height: 27px;
 }
-body:has(.font-settings-panel) .select-dropdown .select-option {
+body:has(.office-controls) .select-dropdown .select-option {
   height: 27px;
   padding: 0 10px;
   font-size: 12px;
 }
 /* Font list in the book view dropdown: rows run to the list's edge, like the overflow menu. */
-body:has(.font-settings-panel) .select-dropdown {
+body:has(.office-controls) .select-dropdown {
   padding: 2px 0;
 }
-body:has(.font-settings-panel) .select-dropdown .select-option {
+body:has(.office-controls) .select-dropdown .select-option {
   border-radius: 0;
 }
 /* Book view dropdown: less padding inside the font pickers and the font list rows. */
-.font-settings-panel.office-controls .select-box,
-.font-settings-panel.office-controls .select-box.card {
+.office-controls .select-box,
+.office-controls .select-box.card {
   padding-inline: 4px 2px !important;
   gap: 4px;
 }
-body:has(.font-settings-panel) .select-dropdown .select-option {
+body:has(.office-controls) .select-dropdown .select-option {
   padding: 0 4px;
   gap: 4px;
+}
+
+/* Font pickers: the caption goes inside the picker ("גופן גוף הספר"), the chosen font greyed by the chevron. */
+.office-controls .setting-row-item:has(.select-box) :is(.card-row-text, .setting-label) {
+  display: none;
+}
+.office-controls .select-box[data-label]::before {
+  content: attr(data-label);
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+/* only pickers that carry a title inside: the value greyed, by the chevron */
+.office-controls .select-box[data-label] .select-display {
+  color: var(--text-secondary) !important;
+  text-align: end;
+}
+.office-controls .select-box[data-label] .select-preview {
+  display: none;
+}
+/* Font pickers: roomier inside */
+.office-controls .select-box,
+.office-controls .select-box.card {
+  /* the settings toggles' padding (ToggleGroup .segment: 0 12px) */
+  padding-inline: 12px !important;
+  gap: 8px;
+}
+/* Font list: roomier rows - the same 12px inline padding as the pickers and toggles */
+body:has(.office-controls) .select-dropdown {
+  padding: 4px 0;
+}
+body:has(.office-controls) .select-dropdown .select-option {
+  height: 30px;
+  padding: 0 12px;
+  gap: 12px;
+}
+/* Theme picker: the chosen theme's thumbnail on the far (left) side, by the chevron. */
+.office-controls .select-box .swatch-inline {
+  order: 1;
+}
+.office-controls .select-box .select-chevron {
+  order: 2;
+}
+/* The picker's text lines up with the captions above and below it:
+   the box reaches out past the row edge by its own inner padding. */
+.office-controls .setting-row-item .select-box {
+  margin-inline: -12px;
+  width: calc(100% + 24px) !important;
+  max-width: none;
 }

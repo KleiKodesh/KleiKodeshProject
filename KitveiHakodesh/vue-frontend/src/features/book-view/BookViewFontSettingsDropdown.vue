@@ -305,25 +305,6 @@ defineExpose({ moreMenuRow })
   border-radius: 1px;
   background: var(--accent-color);
 }
-/* Font pickers: the caption goes inside the picker ("גופן גוף הספר"), the chosen font greyed after it. */
-.font-settings-panel :deep(.setting-row-item:has(.select-box) :is(.card-row-text, .setting-label)) {
-  display: none;
-}
-.font-settings-panel :deep(.select-box)::before {
-  content: attr(data-label);
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--text-primary);
-}
-.font-settings-panel :deep(.select-box .select-display) {
-  color: var(--text-secondary) !important;
-  font-size: 12px !important;
-  /* the font name sits at the far end, right beside the chevron */
-  text-align: end;
-}
-.font-settings-panel :deep(.select-box .select-preview) {
-  display: none;
-}
 .panel-footer {
   display: flex !important;
   justify-content: flex-end;
