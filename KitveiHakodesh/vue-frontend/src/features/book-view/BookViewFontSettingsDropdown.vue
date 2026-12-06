@@ -70,7 +70,7 @@ const { justClosed } = useDropdownClose(panelRef, () => (isOpen.value = false), 
   ignore: ['.select-dropdown'],
 })
 
-const PANEL_WIDTH = 420
+const PANEL_WIDTH = 340
 const MARGIN = 8
 
 /** Place the panel under (or beside) the anchor, kept inside the window. */
@@ -208,69 +208,286 @@ defineExpose({ moreMenuRow })
 /* ── Panel: the settings page's look (settingsCards.css) in a floating card:
    bold group titles over soft rounded cards of 60px rows. ── */
 .font-settings-panel {
-  --settings-row-inset: 16px;
+  --settings-row-inset: 0px;
+  --settings-card-fill: transparent;
   position: fixed;
   margin: 0;
   overflow-y: auto;
+  /* Office 2024 (Fluent) menu: one light surface, soft rounded corners, a thin edge, a layered shadow */
   background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
   z-index: 1000;
-  padding: 12px;
+  padding: 4px 16px 10px;
   direction: rtl;
   animation: none;
+  font-family: 'Segoe UI', var(--ui-font, sans-serif);
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
 }
-/* group titles: less air than on the full page */
+/* Group headers: Office menu section labels - small, semibold, grey, over a hairline */
 .font-settings-panel :deep(.settings-group-title) {
-  padding-top: 20px;
-  padding-bottom: 10px;
+  margin-top: 6px;
+  padding: 6px 0 2px;
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-secondary);
 }
 .font-settings-panel :deep(.settings-group-title:first-child) {
-  padding-top: 4px;
+  margin-top: 0;
+  border-top: none;
+}
+.font-settings-panel :deep(.setting-row-item) {
+  min-height: 36px;
+  padding: 4px 0 !important;
+  gap: 4px 12px;
+  background: none !important;
+  border-radius: 0 !important;
+  flex-wrap: nowrap;
+}
+.font-settings-panel :deep(.setting-row-item .setting-label),
+.font-settings-panel :deep(.card-row .setting-label) {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+.font-settings-panel :deep(:is(.card-slider-hint, .card-row-hint, .setting-hint)) {
+  display: none;
+}
+.font-settings-panel :deep(.card-slider-text),
+.font-settings-panel :deep(.card-slider-control) {
+  flex-basis: 120px;
+  min-width: 0;
+}
+.font-settings-panel :deep(.card-slider-control) {
+  gap: 6px;
 }
 
-/* Tabs: the settings page's segmented chips - soft grey, the chosen one solid accent. */
+/* Tabs: an Office pivot - plain text, the chosen one bold with an accent underline */
 .tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 4px;
-  margin-bottom: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--settings-card-fill);
+  display: flex;
+  gap: 20px;
+  margin: 0 0 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 .tabs button {
+  position: relative;
   height: 30px;
+  padding: 0 4px;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   border: none;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
 }
 .tabs button:hover:not(.selected) {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
 }
 .tabs button.selected {
-  background: var(--accent-color);
-  color: #fff;
+  color: var(--text-primary);
+  font-weight: 600;
 }
-/* the width slider is a card of its own, under the fonts */
-.font-settings-panel :deep(.card-slider) {
-  margin-top: 12px;
-  padding-block: 16px;
-  border-radius: 12px;
+.tabs button.selected::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-color);
+}
+/* Switches: the clean-text (delete) dropdown's size, 28x16 with a 12px knob. */
+.font-settings-panel :deep(.fluent-switch) {
+  width: 28px;
+  height: 16px;
+  border-radius: 8px;
+}
+.font-settings-panel :deep(.fluent-switch .switch-knob),
+.font-settings-panel :deep(.fluent-switch:hover .switch-knob) {
+  inset-inline-start: 2px;
+  width: 12px;
+  height: 12px;
+}
+.font-settings-panel :deep(.fluent-switch.on .switch-knob),
+.font-settings-panel :deep(.fluent-switch.on:hover .switch-knob) {
+  inset-inline-start: 14px;
 }
 .panel-footer {
   display: flex !important;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 8px;
 }
+/* Font pickers: an Office combo box - white field, thin outline, 4px corners, accent line on focus */
+.font-settings-panel :deep(.select-box),
+.font-settings-panel :deep(.select-box.card) {
+  width: 180px;
+  height: 26px;
+  padding-inline: 10px 8px;
+  gap: 6px;
+  background: var(--bg-primary);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
+  border-radius: 4px;
+}
+.font-settings-panel :deep(.select-box:hover) {
+  background: var(--bg-primary);
+  border-color: color-mix(in srgb, var(--text-primary) 30%, transparent);
+}
+.font-settings-panel :deep(.select-box:focus-visible) {
+  outline: none;
+  border-bottom: 2px solid var(--accent-color);
+}
+.font-settings-panel :deep(.select-box .select-display) {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.font-settings-panel :deep(.select-box .select-preview) {
+  font-size: 12px;
+}
+.font-settings-panel :deep(.select-box .select-chevron) {
+  width: 12px;
+  height: 12px;
+}
+/* Sliders: Fluent UI v9 medium slider (useSliderStyles.styles.ts) - 4px rail in
+   colorNeutralStrokeAccessible with a hard-stop brand fill, 20px brand thumb with a 4px
+   inset ring in the background colour (12px brand centre) and a 1px neutral outer ring;
+   hover / pressed only darken the brand colour. */
+.font-settings-panel :deep(.fluent-range) {
+  --slider-brand: var(--accent-color);
+  height: 18px;
+}
+.font-settings-panel :deep(.fluent-range:hover) {
+  --slider-brand: color-mix(in srgb, var(--accent-color) 88%, #000);
+}
+.font-settings-panel :deep(.fluent-range:active) {
+  --slider-brand: color-mix(in srgb, var(--accent-color) 76%, #000);
+}
+.font-settings-panel :deep(.fluent-range::-webkit-slider-runnable-track) {
+  height: 4px;
+  border-radius: 8px;
+  background: linear-gradient(
+    to right,
+    var(--slider-brand) var(--fill),
+    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
+  );
+}
+.font-settings-panel :deep(.fluent-range:dir(rtl)::-webkit-slider-runnable-track) {
+  background: linear-gradient(
+    to left,
+    var(--slider-brand) var(--fill),
+    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
+  );
+}
+.font-settings-panel :deep(.fluent-range::-webkit-slider-thumb),
+.font-settings-panel :deep(.fluent-range:hover::-webkit-slider-thumb),
+.font-settings-panel :deep(.fluent-range:active::-webkit-slider-thumb) {
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--slider-brand);
+  border: none;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+.font-settings-panel :deep(.card-slider-value) {
+  min-width: 48px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+/* No section titles in the dropdown: the captions say enough. */
+.font-settings-panel :deep(.settings-group-title) {
+  display: none;
+}
+/* Stacked rows: a small caption with its control under it, full width. */
+.font-settings-panel :deep(.setting-row-item),
+.font-settings-panel :deep(.card-slider) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  min-height: 0;
+  padding: 3px 0 !important;
+}
+.font-settings-panel :deep(.setting-row-item .setting-label),
+.font-settings-panel :deep(.card-row .setting-label),
+.font-settings-panel :deep(.card-slider .setting-label) {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.font-settings-panel :deep(:is(.card-row-text, .card-slider-text, .card-slider-control)) {
+  flex: none;
+  width: 100%;
+}
+.font-settings-panel :deep(.select-box),
+.font-settings-panel :deep(.select-box.card) {
+  width: 100%;
+}
+/* switches stay at the start, not stretched */
+.font-settings-panel :deep(.fluent-switch) {
+  align-self: flex-start;
+}
+/* Office standard button: outlined, 4px corners */
 .panel-footer .make-default {
   min-width: 0;
-  padding: 0 14px;
+  height: 26px;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
+  border-radius: 4px;
+  background: var(--bg-primary);
+}
+.panel-footer .make-default:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
+}
+</style>
+
+<style>
+/* The font list is teleported to <body>: while this panel is open, it is an Office menu too. */
+body:has(.font-settings-panel) .select-dropdown {
+  background: var(--bg-primary);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
+  padding: 4px;
+}
+body:has(.font-settings-panel) .select-dropdown .select-option {
+  height: 32px;
+  border-radius: 4px;
+}
+body:has(.font-settings-panel) .select-dropdown .select-option:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+/* chosen font: a soft fill with an accent bar on the start side, as Office menus mark the current item */
+body:has(.font-settings-panel) .select-dropdown .select-option.selected {
+  position: relative;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+body:has(.font-settings-panel) .select-dropdown .select-option.selected::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent-color);
+}
+body:has(.font-settings-panel) .select-dropdown .select-option.selected .opt-name {
+  color: var(--text-secondary);
+}
+body:has(.font-settings-panel) .select-dropdown .select-option.selected .opt-badge {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
 </style>
