@@ -1,4 +1,4 @@
-﻿using FluentChromeTabs;
+﻿using KitveiHakodeshLib.AppWindow;
 using KitveiHakodeshLib;
 using KitveiHakodesh.Core.Settings;
 using System;
@@ -94,15 +94,6 @@ namespace KitveiHakodeshDesktopApp
             Icon = CreateWindowIcon();
             RightToLeftLayout = true;
             RightToLeft = RightToLeft.Yes;
-
-            // Firefox Nova compact density: 28px tabs with 4px above and below. Normal
-            // density (the library default, 44/32) would tower over the Vue app-shell title
-            // bar (compact: 32 CSS px). Logical px — scaled for DPI.
-            StripHeight = 36;
-            TabHeight = 28;
-            // Tab-list dropdown in the slot just before the tab strip (visual right in RTL) —
-            // lists all open tabs; picking one activates it (mirrored back into Vue).
-            ShowTabListButton = true;
 
             _viewer = new AppViewer(WebCacheFolder) { Dock = DockStyle.Fill, IsVstoHost = HostTestMode.WordPane, WindowId = WindowId };
             Controls.Add(_viewer);

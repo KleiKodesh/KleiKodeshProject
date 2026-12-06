@@ -1,5 +1,5 @@
 ﻿using KitveiHakodeshLib;
-using FluentChromeTabs;
+using KitveiHakodeshLib.AppWindow;
 using KitveiHakodesh.Core.Settings;
 using System;
 using System.IO;
@@ -239,7 +239,7 @@ namespace KitveiHakodeshDesktopApp
             // window stops being a target the moment it starts.
             form.FormClosing += (s, e) => OnWindowClosing(form);
             form.FormClosed += (s, e) => OnWindowClosed(form);
-            // Tabs drag between windows and dock on the screen (FluentChromeTabs.ScreenDocking);
+            // Tabs drag between windows and dock on the screen (AppWindow/ScreenDocking);
             // the pages move them (Program.Docking, Program.TabMoves).
             AttachDocking(form);
             form.Viewer.ToolWindowOpened += (s, e) => AttachToolWindow(form, e.Window);

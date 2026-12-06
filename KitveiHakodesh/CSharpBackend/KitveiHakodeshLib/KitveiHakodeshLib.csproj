@@ -163,6 +163,8 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="ChromeTabsMirror.cs" />
+    <!-- The app window: borderless frame, caption buttons, page-drawn tab strip region, screen docking. -->
+    <Compile Include="AppWindow\**\*.cs" />
     <Compile Include="HostLink.cs" />
     <Compile Include="DailyLearningLink.cs" />
     <Compile Include="Diagnostics\EnvironmentDiagnostics.cs" />
@@ -267,11 +269,6 @@
       <Link>KitveiHakodesh.png</Link>
       <LogicalName>KitveiHakodesh.png</LogicalName>
     </EmbeddedResource>
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\ChromeTabs\FluentChromeTabs\FluentChromeTabs.csproj">
-      <Name>FluentChromeTabs</Name>
-    </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 

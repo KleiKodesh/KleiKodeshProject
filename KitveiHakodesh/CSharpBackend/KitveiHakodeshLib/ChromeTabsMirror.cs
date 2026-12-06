@@ -1,4 +1,4 @@
-using FluentChromeTabs;
+using KitveiHakodeshLib.AppWindow;
 using KitveiHakodesh.Core.Settings;
 using System;
 using System.Collections.Generic;
@@ -79,15 +79,12 @@ namespace KitveiHakodeshLib
             _windowKey = windowKey ?? "";
             _focusContent = focusContent ?? (() => _viewer.FocusWebContent());
 
-            // Mirrored tabs are metadata only — tearing one off into its own window
-            // would detach it from the Vue store, and an empty strip must not close
-            // the window (Vue guarantees at least one tab, but snapshots arrive async).
-            _form.AllowTabDetach = false;
+            // An empty strip must not close the window (Vue guarantees at least one tab,
+            // but snapshots arrive async).
             _form.ExitOnLastTabClose = false;
 
             // The page draws the tab strip; the window keeps its caption buttons and reports
             // their corner so the page leaves it free.
-            _form.PageDrawsStrip = true;
             _form.CaptionButtonsBoundsChanged += (s, e) => ReportCaptionArea();
             _form.HandleCreated += (s, e) => ReportCaptionArea();
             if (_form.IsHandleCreated) ReportCaptionArea();
@@ -96,7 +93,6 @@ namespace KitveiHakodeshLib
             ApplyPersistedTheme();
 
             _form.SelectedTabChanged += OnSelectedTabChanged;
-            _form.TabPressed += OnTabPressed;
             _form.TabClosing += OnTabClosing;
             _form.NewTabRequested += OnNewTabRequested;
 
@@ -244,16 +240,13 @@ namespace KitveiHakodeshLib
             if (_lastState != null && !_form.IsDisposed) Reconcile(_lastState);
         }
 
-        // Labels of tabs this page does not own: held arrivals, and a label another window's
-        // drag is carrying over this strip right now.
+        // Labels of tabs this page does not own: held arrivals.
         private bool IsForeignLabel(FluentTab tab)
-            => _arrivingLabels.Contains(tab)
-               || (tab == _form.DraggedTab && _form.DraggedTabOrigin != null && _form.DraggedTabOrigin != _form);
+            => _arrivingLabels.Contains(tab);
 
-        // Tabs of this page whose label is elsewhere: moving to another window, or carried by
-        // a drag over another window's strip.
+        // Tabs of this page whose label is elsewhere: moving to another window.
         private bool IsAwayTab(string tabId)
-            => _departingTabIds.Contains(tabId) || (_form.TabAwayInDrag?.Tag as string) == tabId;
+            => _departingTabIds.Contains(tabId);
 
         // ── Strip gestures → Vue ────────────────────────────────────────────────────
 
@@ -264,18 +257,6 @@ namespace KitveiHakodeshLib
             if (e.Tab?.Tag is string tabId)
                 _viewer.NotifyChromeTabActivated(tabId);
             _focusContent();
-        }
-
-        // Every press on a tab reaches the page, also on the tab the strip already shows as
-        // selected: the page is the source of truth, and a strip that fell out of step with
-        // it would otherwise swallow the click (SelectedTabChanged does not fire for it).
-        private void OnTabPressed(object sender, FluentTabEventArgs e)
-        {
-            if (_syncing) return;
-            if (e.Tab?.Tag is string tabId)
-                _viewer.NotifyChromeTabActivated(tabId);
-            // No FocusWebContent here: the press may be the start of a drag, which needs
-            // the strip to keep the mouse. A changed selection hands focus back above.
         }
 
         private void OnTabClosing(object sender, FluentTabClosingEventArgs e)
@@ -519,7 +500,6 @@ namespace KitveiHakodeshLib
             // Texts come from HostText (the registry is written before this event fires).
             // Caption tooltips replace Windows' OS-language ones.
             _form.Text = HostText.AppTitle;
-            _form.TabListOpenTabsHeader = HostText.OpenTabsHeader;
             _form.MinimizeToolTip = HostText.Minimize;
             _form.MaximizeToolTip = HostText.Maximize;
             _form.RestoreToolTip = HostText.Restore;
@@ -528,10 +508,6 @@ namespace KitveiHakodeshLib
             _form.MoreWindowCommandsToolTip = HostText.MoreWindowCommands;
             _form.CloseAllWindowsMenuText = HostText.CloseAllWindows;
             _form.MinimizeAllWindowsMenuText = HostText.MinimizeAllWindows;
-            _form.CloseTabMenuText = HostText.CloseTab;
-            _form.CloseOtherTabsMenuText = HostText.CloseOtherTabs;
-            _form.CloseTabsToTheLeftMenuText = HostText.CloseTabsToTheLeft;
-            _form.CloseTabsToTheRightMenuText = HostText.CloseTabsToTheRight;
         }
 
         // ── Theme ───────────────────────────────────────────────────────────────────

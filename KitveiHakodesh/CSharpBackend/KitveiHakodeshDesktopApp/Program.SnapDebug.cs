@@ -4,7 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
-using FluentChromeTabs;
+using KitveiHakodeshLib.AppWindow;
 using KitveiHakodeshLib.Bridge;
 
 namespace KitveiHakodeshDesktopApp
@@ -60,7 +60,6 @@ namespace KitveiHakodeshDesktopApp
                     case "close": w.Close(); break;
                     case "max": w.WindowState = FormWindowState.Maximized; break;
                     case "min": w.WindowState = FormWindowState.Minimized; break;
-                    case "tabs": log.Append(SnapDebugTabs()); break;
                     case "front": w.Activate(); break;
                     case "bounds": w.WindowState = FormWindowState.Normal; w.Bounds = new Rectangle(int.Parse(p[2]), int.Parse(p[3]), int.Parse(p[4]), int.Parse(p[5])); break;
                     case "merge": Docking.MergeIntoTabs(w, (FluentChromeTabsForm)SnapDebugWindow(p[2])); break;
@@ -108,27 +107,6 @@ namespace KitveiHakodeshDesktopApp
                 if (!open.IsDisposed && !SnapDebugNames.ContainsValue(open)) SnapDebugNames[SnapDebugNames.Count + 1] = open;
             foreach (var kv in SnapDebugNames) if (kv.Value == w) return kv.Key.ToString();
             return "key" + ((PageWindowForm)w).WindowKey;
-        }
-
-        // Each window's tabs as screen points (their centres), and its strip's height: for driving
-        // the real mouse. Read through the strip's private layout (debug only).
-        private static string SnapDebugTabs()
-        {
-            var sb = new StringBuilder();
-            var tabRect = typeof(FluentChromeTabsForm).GetMethod("TabRect", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            foreach (FluentChromeTabsForm w in AllAppWindows())
-            {
-                if (w.IsDisposed || !w.Visible) continue;
-                sb.Append("TABS " + SnapDebugName(w) + " h=" + w.Handle.ToInt64());
-                for (int i = 0; i < w.Tabs.Count; i++)
-                {
-                    var r = (Rectangle)tabRect.Invoke(w, new object[] { i });
-                    Point c = w.PointToScreen(new Point(r.Left + r.Width / 2, r.Top + r.Height / 2));
-                    sb.Append(" " + c.X + "," + c.Y);
-                }
-                sb.AppendLine();
-            }
-            return sb.ToString();
         }
 
         private static string SnapDebugDump()
