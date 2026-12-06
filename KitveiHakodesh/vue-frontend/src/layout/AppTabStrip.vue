@@ -10,7 +10,9 @@
  */
 import { computed, onScopeDispose, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconAdd16Regular, IconChevronDown16Regular, IconDismiss12Regular } from '@iconify-prerendered/vue-fluent'
+import {
+  IconAdd16Regular, IconChevronDown16Regular, IconDismiss12Regular,
+} from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
 import { activateStripTab, closeStripTab, openNewStripTab } from '@/composables/stripTabActions'
@@ -120,6 +122,7 @@ watchEffect(() => {
 })
 onScopeDispose(() => hostWindow.document.documentElement.style.removeProperty('--app-tab-strip-h'))
 
+// Full strip height; glyphs pure black / white like Windows 11's own caption buttons.
 const stripStyle = computed(() => ({
   background: themeStore.chromeStrip,
   // Physical side, never inline-end: the window puts its buttons left or right by its own
@@ -131,6 +134,19 @@ const stripStyle = computed(() => ({
 <template>
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
   <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :style="stripStyle" @dblclick.self.prevent>
+    <!-- The open-tabs list sits at the strip's start, as in the old native strip. -->
+    <div class="app-tab-strip-list-anchor">
+      <button
+        type="button"
+        class="app-tab-strip-btn"
+        data-tab-list-toggle
+        :title="t('layout.tabStrip.openTabs') + ' (Ctrl+Shift+T)'"
+        @click="onTabList"
+      >
+        <IconChevronDown16Regular />
+      </button>
+      <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
+    </div>
     <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
       <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
       <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
@@ -162,21 +178,9 @@ const stripStyle = computed(() => ({
         </button>
       </div>
       </TransitionGroup>
-    </div>
-    <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
-      <IconAdd16Regular />
-    </button>
-    <div class="app-tab-strip-list-anchor">
-      <button
-        type="button"
-        class="app-tab-strip-btn"
-        data-tab-list-toggle
-        :title="t('layout.tabStrip.openTabs') + ' (Ctrl+Shift+T)'"
-        @click="onTabList"
-      >
-        <IconChevronDown16Regular />
+      <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
+        <IconAdd16Regular />
       </button>
-      <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
     </div>
     <!-- The rest of the row is caption: it moves the window. -->
     <div class="app-tab-strip-fill" />
@@ -196,6 +200,7 @@ const stripStyle = computed(() => ({
   app-region: drag;
   user-select: none;
   cursor: default;
+  position: relative;
   color: var(--text-primary);
 }
 .app-tab-strip-tabs {
@@ -203,7 +208,8 @@ const stripStyle = computed(() => ({
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex: 0 1 auto;
+  /* Takes the whole row up to the caption buttons: tabs shrink only when it is really full. */
+  flex: 1 1 auto;
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -221,9 +227,10 @@ const stripStyle = computed(() => ({
      not just a flex basis: the scrolling row sizes itself by its tabs' content, so a basis
      alone gave short titles short tabs. */
   width: 225px;
-  flex: 0 1 225px;
+  /* Grows to use spare row space (up to 300px), shrinks evenly when crowded. */
+  flex: 1 1 225px;
   min-width: 56px;
-  max-width: 225px;
+  max-width: 300px;
   padding-inline: 8px 4px;
   border-radius: 6px;
   font-size: 12.5px;
@@ -251,7 +258,7 @@ const stripStyle = computed(() => ({
 /* A real width to grow from / shrink to: max-width cannot animate to or from none. */
 .app-tab-enter-to,
 .app-tab-leave-from {
-  max-width: 225px;
+  max-width: 300px;
 }
 .app-tab-enter-from,
 .app-tab-leave-to {
@@ -323,6 +330,7 @@ const stripStyle = computed(() => ({
 .app-tab-strip-fill {
   flex: 1 1 auto;
   align-self: stretch;
-  min-width: 24px;
+  /* A little caption to grab when the tabs fill the row. */
+  min-width: 8px;
 }
 </style>

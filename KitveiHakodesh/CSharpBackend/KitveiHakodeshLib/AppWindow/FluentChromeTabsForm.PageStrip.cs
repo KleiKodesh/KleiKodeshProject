@@ -52,7 +52,10 @@ namespace KitveiHakodeshLib.AppWindow
         {
             get
             {
-                if (!IsHandleCreated || NativeMethods.IsZoomed(Handle)) return 0;
+                if (!IsHandleCreated) return 0;
+                // Maximized: still 1px. Without any top band the region cut left a black column
+                // at the caption corner (WebView2 at 150%); the form paints this row strip-coloured.
+                if (NativeMethods.IsZoomed(Handle)) return 1;
                 return Math.Min(ResizeBorderHeight(), Dpi(4));
             }
         }
