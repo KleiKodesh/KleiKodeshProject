@@ -252,6 +252,8 @@ function skip() {
 .wizard-root {
   position: fixed;
   inset: 0;
+  /* Below the page-drawn tab strip (AppTabStrip), which keeps the window's caption buttons usable. */
+  top: var(--app-tab-strip-h, 0px);
   z-index: 1000;
   display: flex;
   flex-direction: column;

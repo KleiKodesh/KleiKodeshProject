@@ -1,5 +1,7 @@
 ﻿<script setup lang="ts">
 import AppTitleBar from './AppTitleBar.vue'
+import AppTabStrip from './AppTabStrip.vue'
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
@@ -54,6 +56,8 @@ provide(PANE_NAVIGATION_KEY, {
   <div class="app-shell">
     <!-- Title bar (address bar) spans the full width on top; the nav rail sits below it,
          beside the content. One rail per pane: a pane here is a whole shell. -->
+    <!-- Desktop: the page draws the tab strip; the window keeps only its caption buttons. -->
+    <AppTabStrip v-if="hasNativeChromeTabs" />
     <AppTitleBar />
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />

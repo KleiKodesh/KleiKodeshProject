@@ -126,5 +126,13 @@
   "dbChooseDescription": "Choose an existing book library",
   "placeholderHbExample": "hebrewbooks: {book}",
   "placeholderFileExample": "file: {book}",
-  "placeholderAddinsExample": "addins: to show Otzaria add-ins"
+  "placeholderAddinsExample": "addins: to show Otzaria add-ins",
+  "tabStrip": {
+    "newTab": "New tab",
+    "closeTab": "Close tab",
+    "openTabs": "Open tabs",
+    "closeOthers": "Close other tabs",
+    "closeToStart": "Close tabs to the start",
+    "closeToEnd": "Close tabs to the end"
+  }
 }

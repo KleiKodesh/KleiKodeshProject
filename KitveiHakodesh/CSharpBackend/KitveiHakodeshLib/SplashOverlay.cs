@@ -54,6 +54,21 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>Snapshot mode: the picture to show, once it is ready (blank until then).</summary>
+        private int _topInset;
+        private Color _topInsetColor;
+
+        /// <summary>
+        /// Keeps the window's title-bar row: the top <paramref name="pixels"/> are painted
+        /// <paramref name="color"/> and the picture centers in the space below (a window whose
+        /// page draws its own tab strip there).
+        /// </summary>
+        public void SetTopInset(int pixels, Color color)
+        {
+            _topInset = Math.Max(0, pixels);
+            _topInsetColor = color;
+            Invalidate();
+        }
+
         public void SetSnapshot(Image snapshot)
         {
             _logo = snapshot;
@@ -106,7 +121,7 @@ namespace KitveiHakodeshLib
 
         private Rectangle DotsBounds()
         {
-            float cx = Width / 2f, dotsY = Height / 2f + 108f;
+            float cx = Width / 2f, dotsY = _topInset + (Height - _topInset) / 2f + 108f;
             float half = (DotCount - 1) * DotSpacing / 2f + DotBaseR + 2f;
             return Rectangle.Round(new RectangleF(cx - half, dotsY - DotBaseR - 2f, half * 2f, (DotBaseR + 2f) * 2f));
         }
@@ -119,7 +134,7 @@ namespace KitveiHakodeshLib
             int a = (int)(_alpha * 255);
             if (a <= 0) return;
 
-            int w = Width, h = Height, cx = w / 2, cy = h / 2;
+            int w = Width, h = Height, cx = w / 2, cy = _topInset + (h - _topInset) / 2;
 
             if (_isSnapshot)
             {
@@ -137,6 +152,9 @@ namespace KitveiHakodeshLib
             Color bg = BackColor;
             using (var b = new SolidBrush(Color.FromArgb(a, bg)))
                 g.FillRectangle(b, e.ClipRectangle);
+            if (_topInset > 0)
+                using (var b = new SolidBrush(Color.FromArgb(a, _topInsetColor)))
+                    g.FillRectangle(b, 0, 0, w, _topInset);
 
             // ── Logo ─────────────────────────────────────────────────────────────
             // A dots-only repaint (see OnTick) never touches the logo or the version text.
@@ -165,7 +183,7 @@ namespace KitveiHakodeshLib
             // Muted 55%-alpha text, white on dark backgrounds / black on light.
             if (!string.IsNullOrEmpty(_versionText) && !dotsOnly)
             {
-                bool darkBg = BackColor.GetBrightness() < 0.5f;
+                bool darkBg = bg.GetBrightness() < 0.5f;
                 var baseCol = darkBg ? Color.White : Color.Black;
                 var textCol = Color.FromArgb((int)(_alpha * 255 * 0.55f), baseCol);
 

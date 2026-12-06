@@ -57,17 +57,26 @@ namespace KitveiHakodeshLib
 
         /// <summary>
         /// The startup picture (logo and version) for a window shown before the page is up;
-        /// the host removes it once the window's page draws.
+        /// the host removes it once the window's page draws. <paramref name="stripRowPx"/> keeps the
+        /// window's tab-strip row (painted <paramref name="stripColor"/>), the picture centered below it.
         /// </summary>
-        public static Control CreateStartupSplash(bool dark)
+        public static Control CreateStartupSplash(bool dark, int stripRowPx = 0, Color stripColor = default)
         {
             Image logo = null;
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("KitveiHakodesh.png"))
                 if (stream != null) logo = Image.FromStream(stream);
-            return new SplashOverlay(logo, GetInstalledVersionText()) { Dock = DockStyle.Fill, BackColor = SplashBackground(dark) };
+            var splash = new SplashOverlay(logo, GetInstalledVersionText()) { Dock = DockStyle.Fill, BackColor = SplashBackground(dark) };
+            if (stripRowPx > 0) splash.SetTopInset(stripRowPx, stripColor);
+            return splash;
         }
 
         /// <summary>The page's saved background, so the overlay matches the page behind it; the plain theme color before the first save.</summary>
+        /// <summary>Sets (or updates, after a DPI change) the tab-strip row a startup picture keeps.</summary>
+        public static void SetSplashStripRow(Control splash, int stripRowPx, Color stripColor)
+        {
+            if (splash is SplashOverlay overlay && !overlay.IsDisposed) overlay.SetTopInset(stripRowPx, stripColor);
+        }
+
         private static Color SplashBackground(bool isDark)
         {
             string hex = KitveiHakodesh.Core.Settings.AppSettingsRegistry.GetBackgroundColor();

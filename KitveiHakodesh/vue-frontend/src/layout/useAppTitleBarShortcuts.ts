@@ -11,7 +11,8 @@ import { useAppNavigation } from '@/composables/useAppNavigation'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useThemeStore } from '@/theme/themeStore'
-import { toggleFullscreen, hasNativeChromeTabs, toggleChromeTabList } from '@/webview-host/bridge'
+import { toggleFullscreen, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { toggleTabList } from './tabListSwitcher'
 import { toggleReadingMode, toggleScrollbarsHidden } from '@/composables/useUiChromeVisibility'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -171,20 +172,16 @@ export function useAppTitleBarShortcuts(options: {
 
     // Ctrl+Tab / Ctrl+Shift+Tab.
     //
-    // With a native strip, this opens the strip's tab-list dropdown as an Alt+Tab-style
+    // In the desktop app, this opens the strip's tab list (AppTabList) as an Alt+Tab-style
     // switcher: it stays up while Ctrl is held, each further Tab steps the highlight, and
     // releasing Ctrl activates the highlighted tab. Nothing loads until release, so
     // stepping past five tabs costs one remount instead of five.
-    //
-    // The page cannot drive that hold — the native popup takes OS focus as it opens, so no
-    // keyup ever arrives here. We hand the direction to C# and it owns the rest, including
-    // the repeat presses (which reach the focused popup, not this handler).
     //
     // Everywhere else there is exactly one tab by construction, so the same keys walk the
     // tab's own history instead — the same thing the title bar's back/forward arrows do.
     if (e.code === 'Tab') {
       if (e.repeat) return true
-      if (hasNativeChromeTabs) toggleChromeTabList(e.shiftKey ? -1 : 1)
+      if (hasNativeChromeTabs) toggleTabList(appWindowKey, e.shiftKey ? -1 : 1)
       else if (e.shiftKey) pane.goForward()
       else pane.goBack()
       return true
@@ -265,10 +262,10 @@ export function useAppTitleBarShortcuts(options: {
       // Only the desktop-app host has somewhere to put a new tab. The VSTO task pane
       // shows one tab with no strip, and the dev browser has no strip either — in
       // both, Ctrl+T would open a tab the user can never navigate back to.
-      // Ctrl+Shift+T is the tab list, and the native strip is the only thing that has one.
+      // Ctrl+Shift+T is the tab list, and only the desktop strip has one.
       case 'KeyT':
         if (!hasNativeChromeTabs) return true
-        if (e.shiftKey) toggleChromeTabList()
+        if (e.shiftKey) toggleTabList(appWindowKey)
         else pane.openNewTab()
         return true
       case 'KeyG':

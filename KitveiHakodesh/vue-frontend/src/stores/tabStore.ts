@@ -432,6 +432,20 @@ export const useTabStore = defineStore('tabs', () => {
     return to
   }
 
+  /** Moves a tab to place `position` among its own window's tabs (a drag on the strip). */
+  function reorderTab(tabId: string, position: number) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const windowKey = tab.windowKey ?? ''
+    const siblings = tabsIn(windowKey).filter((t) => t !== tab)
+    const clamped = Math.max(0, Math.min(position, siblings.length))
+    if (tabsIn(windowKey).indexOf(tab) === clamped) return
+    const rest = tabs.value.filter((t) => t !== tab)
+    const before = siblings[clamped]
+    rest.splice(before ? rest.indexOf(before) : rest.indexOf(siblings[siblings.length - 1]!) + 1, 0, tab)
+    tabs.value = rest
+  }
+
   // After `goneTabId` left `windowKey`: an emptied extra window closes; an emptied main
   // window gets a home tab; otherwise a window whose active tab left picks its neighbour.
   function leaveWindowIfEmpty(windowKey: string, goneTabId: string, neighbourIndex = -1) {
@@ -1549,6 +1563,7 @@ export const useTabStore = defineStore('tabs', () => {
     activeIdIn,
     focusWindow,
     moveTabToWindow,
+    reorderTab,
     openNewWindow,
     openWindowForWaitingTabs,
     closeWindow,

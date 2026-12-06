@@ -969,6 +969,9 @@ namespace KitveiHakodeshLib
             // (Save image, Inspect, etc.) and is confusing in a native app context.
             settings.AreDefaultContextMenusEnabled = false;
 
+            // The page draws the title bar: CSS app-region: drag marks where it moves the window.
+            settings.IsNonClientRegionSupportEnabled = true;
+
             // Disable DevTools in production — users cannot open the inspector via
             // F12 or right-click. This also prevents accidental exposure of internals.
             // Remove this line (or set to true) during development if needed.

@@ -172,7 +172,9 @@ namespace KitveiHakodeshLib
                         case "setTheme": HandleSetTheme(root, id); break;
                         case "tabsChanged": HandleTabsChanged(root, id); break;
                         case "tabIcons": HandleTabIcons(root, id); break;
-                        case "toggleChromeTabList": HandleToggleChromeTabList(root, id); break;
+                        case "captionAreas": HandleCaptionAreas(id); break;
+                        case "tabDrag": HandleTabDrag(root, id); break;
+                        case "stripLayout": HandleStripLayout(root, id); break;
                         default: _bridge.Reply(id, new { error = "Unknown action: " + action }); break;
                     }
                 }
