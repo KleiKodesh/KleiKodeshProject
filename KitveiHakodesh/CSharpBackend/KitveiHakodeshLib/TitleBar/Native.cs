@@ -1,11 +1,11 @@
-using System;
+﻿using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace OfficePaneChrome
 {
     /// <summary>Win32 / DWM declarations used by OfficePaneChrome.</summary>
-    internal static class Native
+    public static class Native
     {
         public const uint WM_SIZE = 0x0005, WM_PAINT = 0x000F, WM_SETCURSOR = 0x0020, WM_NCDESTROY = 0x0082, WM_NCCALCSIZE = 0x0083,
             WM_NCHITTEST = 0x0084, WM_NCMOUSEMOVE = 0x00A0, WM_NCLBUTTONDOWN = 0x00A1, WM_NCLBUTTONUP = 0x00A2, WM_NCRBUTTONUP = 0x00A5,

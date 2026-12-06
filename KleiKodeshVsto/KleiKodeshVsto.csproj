@@ -147,9 +147,6 @@
   -->
   <ItemGroup>
     <Reference Include="Accessibility" />
-    <Reference Include="DarkNet, Version=2.3.0.0, Culture=neutral, processorArchitecture=MSIL">
-      <HintPath>..\packages\DarkNet.2.3.0\lib\net452\DarkNet.dll</HintPath>
-    </Reference>
     <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=10.0.0.5, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Bcl.AsyncInterfaces.10.0.5\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
     </Reference>
@@ -304,14 +301,6 @@
     </Compile>
     <Compile Include="ProgramInPane\ProgramInPane.cs" />
     <Compile Include="ProgramInPane\SlotThread.cs" />
-    <Compile Include="Helpers\OfficePaneChrome\Native.cs" />
-    <Compile Include="Helpers\OfficePaneChrome\Fluent.cs" />
-    <Compile Include="Helpers\OfficePaneChrome\ChromeWindow.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Helpers\OfficePaneChrome\ChromeToolTip.cs">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Helpers\OfficePaneChrome\PaneMenu.cs" />
     <Compile Include="Helpers\OfficePaneChrome\RibbonPanes.cs" />
     <Compile Include="Helpers\OfficePaneChrome\OfficeTitleStrip.cs" />

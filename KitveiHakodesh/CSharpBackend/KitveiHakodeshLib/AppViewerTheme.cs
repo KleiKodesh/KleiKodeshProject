@@ -1,4 +1,3 @@
-using Dark.Net;
 using KitveiHakodesh.Core.Settings;
 using Microsoft.Web.WebView2.Core;
 using System;
@@ -81,7 +80,7 @@ namespace KitveiHakodeshLib
             {
                 // Form has an HWND but WS_VISIBLE is not yet set — the correct moment
                 // for DarkNet's initial registration of the window handle.
-                DarkNet.Instance.SetWindowThemeForms(hostForm, isDark ? Theme.Dark : Theme.Light);
+                SetFrameDarkMode(hostForm, isDark);
             }
             catch { /* best-effort — VSTO or other hosts may not support this */ }
         }
@@ -113,7 +112,7 @@ namespace KitveiHakodeshLib
                 if (hostForm == null || IsVstoHost) return;   // in Word the window follows the Office theme
                 // SetWindowThemeForms is safe to call multiple times after the window
                 // is shown — this is the documented live-toggle API per the DarkNet README.
-                DarkNet.Instance.SetWindowThemeForms(hostForm, isDark ? Theme.Dark : Theme.Light);
+                SetFrameDarkMode(hostForm, isDark);
             }
             catch { /* best-effort — no-op if DarkNet can't apply the theme */ }
         }
@@ -122,6 +121,14 @@ namespace KitveiHakodeshLib
         /// Handles the "setTheme" bridge action sent by Vue whenever the user toggles
         /// dark/light mode. Persists the preference and updates the host Form's title bar.
         /// </summary>
+        /// <summary>The window frame dark or light (Windows' own attribute; no dark-mode library).</summary>
+        private static void SetFrameDarkMode(Form form, bool isDark)
+        {
+            int dark = isDark ? 1 : 0;
+            if (OfficePaneChrome.Native.DwmSetWindowAttribute(form.Handle, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, ref dark, 4) != 0)
+                OfficePaneChrome.Native.DwmSetWindowAttribute(form.Handle, 19 /*pre-20H1 Windows 10*/, ref dark, 4);
+        }
+
         private void HandleSetTheme(System.Text.Json.JsonElement root, string id)
         {
             _bridge.Reply(id, new { });
@@ -174,7 +181,7 @@ namespace KitveiHakodeshLib
                 ApplyBrowserUiColorScheme(isDark);
             }
 
-            ApplyThemeToPopups(isDark);
+            ApplyThemeToPopups(isDark, chromeColor ?? AppSettingsRegistry.GetChromeColor());
             ApplySplashTheme(isDark);
         }
     }

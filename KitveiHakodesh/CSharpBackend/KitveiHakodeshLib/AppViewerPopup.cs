@@ -1,6 +1,5 @@
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodeshLib.Bridge;
-using Dark.Net;
 using KitveiHakodesh.Core.Settings;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -191,16 +190,18 @@ namespace KitveiHakodeshLib
                     form.ClientSize = new Size(width, height);
                 }
                 if (form == null)
-                form = new Form
                 {
-                    Text = "",
-                    ShowInTaskbar = false,
-                    StartPosition = FormStartPosition.Manual,
-                    ClientSize = new Size(width, height),
-                    RightToLeft = RightToLeft.Yes,
-                    RightToLeftLayout = true,
-                    Icon = FindForm()?.Icon ?? AddinIcon(),
-                };
+                    // The app's own title bar in its chrome colour (no dark-mode library).
+                    var themed = new KitveiHakodeshLib.TitleBar.ThemedPopupWindow(rightToLeft: true)
+                    {
+                        ShowInTaskbar = false,
+                        StartPosition = FormStartPosition.Manual,
+                        ClientSize = new Size(width, height),
+                        Icon = FindForm()?.Icon ?? AddinIcon(),
+                    };
+                    form = themed;
+                    contentHost = themed.Content;
+                }
                 // The page's left/top are CSS pixels, not ours — only the saved spot counts.
                 var saved = new Rectangle(new Point(x, y), form.Size);
                 if (!keepsPlace)
@@ -412,22 +413,22 @@ namespace KitveiHakodeshLib
 
         private void ApplyPopupTheme(Form form)
         {
-            SetPopupTheme(form, AppSettingsRegistry.GetDarkMode());
+            SetPopupTheme(form, AppSettingsRegistry.GetDarkMode(), AppSettingsRegistry.GetChromeColor());
             _popupForms.Add(form);
             form.FormClosed += (_, __) => _popupForms.Remove(form);
         }
 
-        private void ApplyThemeToPopups(bool isDark)
+        private void ApplyThemeToPopups(bool isDark, string chromeColor)
         {
-            foreach (var form in _popupForms) SetPopupTheme(form, isDark);
+            foreach (var form in _popupForms) SetPopupTheme(form, isDark, chromeColor);
         }
 
         // Standalone hosts only: in Word the popup has the add-in's own title bar (CreatePopupWindow).
-        private void SetPopupTheme(Form form, bool isDark)
+        private static void SetPopupTheme(Form form, bool isDark, string chromeColor)
         {
             try
             {
-                DarkNet.Instance.SetWindowThemeForms(form, isDark ? Theme.Dark : Theme.Light);
+                if (form is KitveiHakodeshLib.TitleBar.ThemedPopupWindow themed) themed.ApplyTheme(isDark, chromeColor);
             }
             catch { /* best-effort */ }
         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -16,7 +16,7 @@ namespace OfficePaneChrome
     ///   - Under its item, or beside a menu (<c>beside</c>): on the reading-start side, flipped when that side
     ///     has no room - never on top of what it describes.
     /// </summary>
-    internal sealed class ChromeToolTip : Form
+    public sealed class ChromeToolTip : Form
     {
         const int InitialDelayMs = 400, WarmMs = 400, HideGraceMs = 120, WatchMs = 150;
         Color _back, _border, _text;

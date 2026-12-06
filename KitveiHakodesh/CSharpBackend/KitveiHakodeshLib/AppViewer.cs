@@ -1,4 +1,3 @@
-﻿using Dark.Net;
 using KitveiHakodeshLib.Bridge;
 using KitveiHakodeshLib.Diagnostics;
 using KitveiHakodeshLib.Dictionary;
@@ -658,9 +657,6 @@ namespace KitveiHakodeshLib
             AutoScaleMode = AutoScaleMode.None;
             BackColorChanged += (_, __) => _SyncSplashBackColor();
             VisibleChanged += OnVisibleChanged;
-            // SetCurrentProcessTheme(Auto) must be called before any window in this process is shown. Not in Word:
-            // it would set Word's whole process, and the add-in's windows draw their own title bars (pop-out, popups).
-            if (!inWord) DarkNet.Instance.SetCurrentProcessTheme(Theme.Auto);
             ParentChanged += OnParentChanged;
             Controls.Add(_webView);
             _InitSplash();
@@ -746,8 +742,7 @@ namespace KitveiHakodeshLib
             base.OnHandleCreated(e);
             _handleReady.TrySetResult(true);
             // Title bar theme is applied via OnHostFormHandleCreated (host Form's
-            // HandleCreated event), which fires before the form is visible — the
-            // correct moment for DarkNet. Nothing to do here.
+            // HandleCreated event), before the form is visible. Nothing to do here.
         }
 
         // Completed once this control has its window; InitAsyncCore waits on it.
