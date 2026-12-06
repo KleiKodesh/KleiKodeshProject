@@ -82,10 +82,14 @@ namespace KleiKodesh.Ribbon
                 cb.Content = ComponentLabel(cb.Name.Replace("_Visible", ""));
             foreach (var rb in OptionsSettingsPanel.Children.OfType<RadioButton>())
                 rb.Content = ComponentLabel(rb.Name.Replace("_Option", ""));
+            LastUsed_Option.Content = AddinUiLanguage.T("החלונית האחרונה שנפתחה", "Last opened pane");
         }
 
         private static string ComponentLabel(string id) =>
             AddinText.Label(id == "KleiKodesh" ? "DocDesign" : id);
+
+        // Torah Design's settings id is its old "KleiKodesh"; its ribbon button is "DocDesign".
+        private static string RibbonControlId(string id) => id == "KleiKodesh" ? "DocDesign" : id;
 
         private void InitializeLanguage()
         {
@@ -127,13 +131,13 @@ namespace KleiKodesh.Ribbon
                 cb.Checked   += (_, __) =>
                 {
                     SettingsManager.Save("Ribbon", cb.Name, true);
-                    _ribbon.InvalidateControl(cb.Name.Replace("_Visible", ""));
+                    _ribbon.InvalidateControl(RibbonControlId(cb.Name.Replace("_Visible", "")));
                 };
                 cb.Unchecked += (_, __) =>
                 {
                     SettingsManager.Save("Ribbon", cb.Name, false);
                     string componentId = cb.Name.Replace("_Visible", "");
-                    _ribbon.InvalidateControl(componentId);
+                    _ribbon.InvalidateControl(RibbonControlId(componentId));
                     // If the corresponding option radio was selected, fall back to Settings
                     var rb = (RadioButton)FindName($"{componentId}_Option");
                     if (rb?.IsChecked == true)

@@ -70,6 +70,15 @@ namespace KleiKodesh.Ribbon
             string id = control.Id == "KleiKodesh_Main"
                 ? SettingsManager.Get("Ribbon", "DefaultButton", "Settings")
                 : control.Id;
+            // "Last used": the main button opens the pane last opened from its own ribbon button.
+            if (id == "LastUsed")
+            {
+                id = SettingsManager.Get("Ribbon", "LastUsedButton", "Settings");
+                string visibleKey = (id == "DocDesign" ? "KleiKodesh" : id) + "_Visible";
+                if (!SettingsManager.GetBool("Ribbon", visibleKey, true)) id = "Settings";
+            }
+            else if (control.Id != "KleiKodesh_Main" && PaneButtonIds.Contains(id))
+                SettingsManager.Save("Ribbon", "LastUsedButton", id);
             // The settings save Torah Design under its old id ("KleiKodesh_Option" radio -> "KleiKodesh").
             if (id == "KleiKodesh") id = "DocDesign";
             // Kitvei Hakodesh left out by the installer: the main button opens the settings instead.
@@ -77,6 +86,10 @@ namespace KleiKodesh.Ribbon
 
             AddinCommands.Run(id);
         }
+
+        // The ribbon buttons that open a pane the main button can stand for (the settings' "Main button" choices).
+        static readonly HashSet<string> PaneButtonIds = new HashSet<string>
+            { "KitveiHakodesh", "Kiwix", "WebSites", "DocDesign", "Nakdan", "RegexFind" };
 
         // Right-click search items: the Catalog item searches the catalog, the other full text.
         public void contextMenu_Click(Office.IRibbonControl control) =>
@@ -361,7 +374,8 @@ namespace KleiKodesh.Ribbon
 
         public bool getVisible(Office.IRibbonControl control) =>
             (control.Id != "KitveiHakodesh" || AddinCommands.IsKitveiHakodeshInstalled())
-            && SettingsManager.GetBool("Ribbon", control.Id + "_Visible", true);
+            // Torah Design's checkbox keeps its old key: KleiKodesh_Visible.
+            && SettingsManager.GetBool("Ribbon", (control.Id == "DocDesign" ? "KleiKodesh" : control.Id) + "_Visible", true);
 
         #endregion
 

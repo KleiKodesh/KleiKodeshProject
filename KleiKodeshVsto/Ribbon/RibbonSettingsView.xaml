@@ -101,9 +101,11 @@
                 <RadioButton x:Name="Kiwix_Option"          IsEnabled="{Binding IsChecked, ElementName=Kiwix_Visible}"/>
                 <RadioButton x:Name="WebSites_Option"       IsEnabled="{Binding IsChecked, ElementName=WebSites_Visible}"/>
                 <RadioButton x:Name="KleiKodesh_Option"     IsEnabled="{Binding IsChecked, ElementName=KleiKodesh_Visible}"/>
-                <RadioButton x:Name="Nakdan_Option"         IsEnabled="{Binding IsChecked, ElementName=KleiKodesh_Visible}"/>
+                <RadioButton x:Name="Nakdan_Option"         IsEnabled="{Binding IsChecked, ElementName=Nakdan_Visible}"/>
                 <RadioButton x:Name="RegexFind_Option"      IsEnabled="{Binding IsChecked, ElementName=RegexFind_Visible}"/>
-                <RadioButton x:Name="Settings_Option"       Margin="0"/>
+                <RadioButton x:Name="Settings_Option"/>
+                <!-- "Last used": the main button opens the pane last opened from its own ribbon button (Ribbon/LastUsedButton). -->
+                <RadioButton x:Name="LastUsed_Option"       Margin="0"/>
             </StackPanel>
             <Border Style="{StaticResource SectionDivider}"/>
 
