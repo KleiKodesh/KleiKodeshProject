@@ -13,7 +13,7 @@ import { injectBookWordLinkTargets } from '../lines/bookWordLinkTargets'
 import type { LinesTable } from '../lines/linesTable'
 import { standsAsBlock } from '../lines/lineStandsAsBlock'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
-import { bookPageSections, createBookPageDecorator, wrapOpeningWord } from './pagesTextLayout'
+import { bookPageSections, columnSpanAttribute, createBookPageDecorator, wrapOpeningWord } from './pagesTextLayout'
 
 /** Lines per request (the lines view's own largest window). */
 const MAX_PER_CALL = 2000
@@ -80,7 +80,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   const textLayoutKey = computed(() => {
     const layout = textLayout.value
     const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
-    return `${columns}${layout.openingWord ? 'w2' : ''}hmnos9${input.headingLines()?.length ?? 0}`
+    return `${columns}${layout.openingWord ? 'w2' : ''}hmnos10${input.headingLines()?.length ?? 0}`
   })
   const pageKey = () => { const page = input.overrides?.()?.page; return page ? `${page.widthTwips}x${page.heightTwips}m${page.marginTwips}b${page.bindingTwips}` : '' }
   /** Anything that changes the text or where lines break lays the book out again (a new view). */
@@ -121,7 +121,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
         if (textLayout.value.openingWord && startsParagraph) content = wrapOpeningWord(content, hostDocument)
         // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
         // space after it parts it from the next line, outside the line's own text
-        const keepNext = headingSet.value.has(row.lineIndex) ? ' data-keep-next' : ''
+        const keepNext = (headingSet.value.has(row.lineIndex) ? ' data-keep-next' : '') + columnSpanAttribute(textLayout.value, row.content)
         blocks.push({
           index: row.lineIndex,
           html: runsOn
@@ -157,7 +157,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
       scan: async () => lines.length,
       stylesheet: '',
       isRightToLeft: true,
-      sections: withPageSetup(bookPageSections(textLayout.value, input.headingLines() ?? null)),
+      sections: withPageSetup(bookPageSections(textLayout.value)),
       anchors: [],
       weights: counts ? Int32Array.from(counts) : new Int32Array(0),
       renderBlocks: renderLines,

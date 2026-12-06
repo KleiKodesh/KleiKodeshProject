@@ -7,28 +7,22 @@ import type { PagesTextLayout } from '@/stores/settingsStore'
 const COLUMN_GAP_TWIPS = 720
 
 /**
- * The page sections of a book (the paging engine's Word sections, all continuous - no page breaks): one for one column;
- * with two, one two-column section, or - headings across both columns - a one-column section for each run of heading lines
- * and a two-column one for the text after it (each balanced at its end, so the columns end level above the next heading).
+ * The page sections of a book (the paging engine's Word sections): one, continuous - one column, or two balanced columns.
+ * Headings across both columns are not sections: each h1 / h2 line carries `data-column-span` (columnSpanAttribute) and the
+ * paging engine ends the columns above it and opens new ones below it as the line arrives.
  */
-export function bookPageSections(layout: PagesTextLayout, headingLines: readonly number[] | null): PagedSection[] {
+export function bookPageSections(layout: PagesTextLayout): PagedSection[] {
   // page numbers in Hebrew letters (gematria), as a sefer is numbered
   const oneColumn: PagedSection = { ...DEFAULT_SECTION, isRightToLeft: true, start: 'Continuous', pageNumberFormat: 'hebrew1' }
   if (!layout.twoColumns) return [{ ...oneColumn, firstBlockIndex: 0 }]
-  const twoColumns: PagedSection = { ...oneColumn, columnCount: 2, columnSpacingTwips: COLUMN_GAP_TWIPS }
-  if (!layout.headingsSpan || !headingLines?.length) return [{ ...twoColumns, firstBlockIndex: 0 }]
-  const sections: PagedSection[] = []
-  const add = (firstBlockIndex: number, columns: PagedSection) => {
-    if (sections[sections.length - 1]?.firstBlockIndex === firstBlockIndex) sections.pop()   // an empty section gives way
-    if (sections[sections.length - 1]?.columnCount === columns.columnCount) return          // the same kind runs on
-    sections.push({ ...columns, firstBlockIndex })
-  }
-  add(0, twoColumns)
-  for (const line of headingLines) {
-    add(line, oneColumn)
-    add(line + 1, twoColumns)
-  }
-  return sections
+  return [{ ...oneColumn, columnCount: 2, columnSpacingTwips: COLUMN_GAP_TWIPS, firstBlockIndex: 0 }]
+}
+
+/** A top heading line (h1 / h2 markup). */
+const TOP_HEADING = /<h[12][\s>/]/i
+/** ` data-column-span` for a line the two-column layout sets across both columns (an h1 / h2 line, headings spanning on); else ''. */
+export function columnSpanAttribute(layout: PagesTextLayout, content: string): string {
+  return layout.twoColumns && layout.headingsSpan && TOP_HEADING.test(content) ? ' data-column-span' : ''
 }
 
 /** The class of a paragraph's opening word (pages CSS: bold, larger, an empty notch under it). */
@@ -66,12 +60,15 @@ export function wrapOpeningWord(html: string, document: Document): string {
 const SINGLE_LINE_CLASS = 'is-single-line'
 /** Added to a paragraph of up to three lines: never cut by a column or page end (pages CSS: break-inside avoid). */
 const SHORT_PARAGRAPH_CLASS = 'is-short-paragraph'
+/** Added to a paragraph of one line: no last line to centre (pages CSS: the centred last line skips it). */
+const ONE_LINE_PARAGRAPH_CLASS = 'is-one-line'
 /** A paragraph this short cannot be cut with two lines on each side: the browser would leave its last line alone. */
 const SHORT_PARAGRAPH_LINES = 3
 
 interface PageDecisions {
   singleLineRows: Map<string, boolean>
   shortRows: Map<string, boolean>
+  oneLineRows: Map<string, boolean>
 }
 /** The measuring passes' decisions of the layouts last shown (by layout key). */
 const decisionsByLayout = new Map<string, PageDecisions>()
@@ -79,7 +76,7 @@ const KEPT_LAYOUTS = 12
 function decisionsOf(layoutKey: string): PageDecisions {
   let decisions = decisionsByLayout.get(layoutKey)
   decisionsByLayout.delete(layoutKey)                       // last used = last in the map
-  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map() }
+  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map(), oneLineRows: new Map() }
   decisionsByLayout.set(layoutKey, decisions)
   for (const oldest of [...decisionsByLayout.keys()]) {
     if (decisionsByLayout.size <= KEPT_LAYOUTS) break
@@ -140,7 +137,7 @@ function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => stri
 
 export function createBookPageDecorator(layoutKey: string, openingWord: boolean, getAltTocPaths?: (line: number) => string[]): (root: HTMLElement) => void {
   const decisions = decisionsOf(layoutKey)
-  const { singleLineRows, shortRows } = decisions
+  const { singleLineRows, shortRows, oneLineRows } = decisions
   const rowIndex = (element: HTMLElement) => (element.closest<HTMLElement>('[data-index]') ?? element.querySelector<HTMLElement>('[data-index]'))?.dataset.index
   /** Reads then writes (one layout pass): `test` on each element, the class set by it, the decision kept by row. */
   const decide = (elements: HTMLElement[], className: string, decisions: Map<string, boolean>, test: (element: HTMLElement) => boolean) => {
@@ -184,15 +181,18 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     for (const entry of sized) if (entry) entry.notch.style.width = `${entry.width.toFixed(2)}px`
   }
   let scale = 1
-  const isShort = (paragraph: HTMLElement) => {
+  /** The paragraph's height in lines (0 when unknown): one box per part when a column cuts it; the boxes are in screen pixels
+   *  (the pages are zoomed by a transform), the line height is not. */
+  const linesTall = (paragraph: HTMLElement) => {
     const lineHeight = parseFloat(paragraph.ownerDocument.defaultView?.getComputedStyle(paragraph).lineHeight ?? '')
-    if (!(lineHeight > 0)) return false
-    let height = 0                                         // a paragraph cut by a column: one box per part
+    if (!(lineHeight > 0)) return 0
+    let height = 0
     for (const part of paragraph.getClientRects()) height += part.height
-    // the boxes are in screen pixels (the pages are zoomed by a transform), the line height is not
-    // (cut, its parts add up to half a line more than the whole: still under four lines)
-    return height > 0 && height / scale < lineHeight * (SHORT_PARAGRAPH_LINES + 0.9)
+    return height / scale / lineHeight
   }
+  // (cut, its parts add up to half a line more than the whole: still under four lines)
+  const isShort = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < SHORT_PARAGRAPH_LINES + 0.9 }
+  const isOneLine = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < 1.5 }
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
@@ -204,6 +204,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths)
     const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
+      { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: ONE_LINE_PARAGRAPH_CLASS, decisions: oneLineRows, test: isOneLine },
     ]
     // after the short paragraphs: a word's notch does not change its paragraph's line count
     if (openingWord) steps.push({ elements: [...root.querySelectorAll<HTMLElement>(`.${OPENING_WORD_CLASS}`)], className: SINGLE_LINE_CLASS, decisions: singleLineRows, test: isSingleLine })

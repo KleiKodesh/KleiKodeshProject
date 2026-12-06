@@ -38,7 +38,7 @@ import { useBookViewTextInteractions } from '../lines/useBookViewTextInteraction
 import BookViewTextOverlays from '../lines/BookViewTextOverlays.vue'
 import { bookPageLayoutStore } from './bookPageLayoutStore'
 import { standsAsBlock } from '../lines/lineStandsAsBlock'
-import { bookPageSections, createBookPageDecorator, wrapOpeningWord } from './pagesTextLayout'
+import { bookPageSections, columnSpanAttribute, createBookPageDecorator, wrapOpeningWord } from './pagesTextLayout'
 import { usePagesBookmarkPoint } from './usePagesBookmarkPoint'
 import '../lines/bookTextDecorations.css'
 import type { ScrollToLineOptions } from '../lines/useBookViewLinesNavigation'
@@ -254,7 +254,7 @@ async function renderLines(first: number, count: number) {
       if (textLayout.value.openingWord && startsParagraph) content = wrapOpeningWord(content, hostDocument)
       // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
       // space after it parts it from the next line, outside the line's own text
-      const keepNext = headingSet.value.has(row.lineIndex) ? ' data-keep-next' : ''
+      const keepNext = (headingSet.value.has(row.lineIndex) ? ' data-keep-next' : '') + columnSpanAttribute(textLayout.value, row.content)
       // a label before a line that starts a block, or a paragraph's first line, stands on a line of its own; inside running text it is inline
       const startsBlock = !runsOn || startsParagraph
       const breakLabel = startsBlock ? shownAltTocLabels(row.lineIndex, 'breaks') : undefined
@@ -281,7 +281,7 @@ async function openSource(): Promise<PagedDocumentSource> {
     scan: async () => props.lines.length,
     stylesheet: '',
     isRightToLeft: true,
-    sections: bookPageSections(textLayout.value, props.headingLines ?? null),
+    sections: bookPageSections(textLayout.value),
     anchors: [],
     weights: counts ? Int32Array.from(counts) : new Int32Array(0),
     renderBlocks: renderLines,
@@ -293,7 +293,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 5
+const PAGES_TEXT_RULES_VERSION = 6
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
@@ -461,6 +461,11 @@ defineExpose({
   text-align: center;
   text-align-last: center;
 }
+/* two columns: h1 and h2 run across both columns, set to the right (a centred title over two columns reads as a banner) */
+[data-book-pages][data-two-columns='true'] .book-page-line :is(h1, h2) {
+  text-align: start;
+  text-align-last: start;
+}
 /* paragraphs stand apart: half a line after each (a line row, or a paragraph of lines in paragraph view) */
 [data-book-pages] :is(div.book-page-line, .paged-paragraph) {
   margin-block-end: 0.5lh;
@@ -504,8 +509,9 @@ defineExpose({
   content: attr(data-alt-toc) ' ';
   word-spacing: 0.6em;
 }
-/* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view) */
-[data-book-pages][data-center-last='true'] .book-page-line {
+/* the page layout dropdown: each paragraph's last line centred (a line row, or a paragraph of lines in paragraph view); a
+   paragraph of one line keeps its alignment (the page decorator marks it) */
+[data-book-pages][data-center-last='true'] .book-page-line:not(.is-one-line) {
   text-align-last: center;
 }
 /* the opening word: bold and larger, inline in the paragraph's first row (no box of its own, so it never leaves its row). It adds
