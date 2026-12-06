@@ -304,10 +304,30 @@ export function useLinkPreviewTooltip(scrollerEl: Ref<HTMLElement | null>, sourc
 
   const linkKey = source.linkKey
 
-  async function show(el: Element, token: number) {
+  /**
+   * A link that wraps onto two lines has one box per line piece; its bounding rect
+   * spans both, which put the tooltip mid-page. Anchor to the piece under the pointer
+   * (closest one if the pointer sits in a gap), else the first piece.
+   */
+  function anchorRectFor(el: Element, x?: number, y?: number): DOMRect {
+    const rects = Array.from(el.getClientRects())
+    if (rects.length <= 1) return el.getBoundingClientRect()
+    let best = rects[0]!
+    if (x === undefined || y === undefined) return best
+    let bestDist = Infinity
+    for (const r of rects) {
+      const dx = Math.max(r.left - x, 0, x - r.right)
+      const dy = Math.max(r.top - y, 0, y - r.bottom)
+      const dist = dx * dx + dy * dy
+      if (dist < bestDist) { bestDist = dist; best = r }
+    }
+    return best
+  }
+
+  async function show(el: Element, token: number, x?: number, y?: number) {
     const content = await source.preview(el, () => token === hoverToken).catch(logged('useWordLinkTooltip: source.preview', null))
     if (!content || token !== hoverToken) return
-    wordLinkTooltip.value = { ...content, id: token, anchorRect: el.getBoundingClientRect() }
+    wordLinkTooltip.value = { ...content, id: token, anchorRect: anchorRectFor(el, x, y) }
   }
 
   function onMouseOver(event: MouseEvent) {
@@ -322,9 +342,10 @@ export function useLinkPreviewTooltip(scrollerEl: Ref<HTMLElement | null>, sourc
     cancelScheduledClose()
     if (hoverTimer !== null) clearTimeout(hoverTimer)
     const token = ++hoverToken
+    const { clientX, clientY } = event
     hoverTimer = setTimeout(() => {
       hoverTimer = null
-      void show(el, token)
+      void show(el, token, clientX, clientY)
     }, HOVER_DELAY_MS)
   }
 
