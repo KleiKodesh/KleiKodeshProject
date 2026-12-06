@@ -308,6 +308,14 @@ function onInput() {
 }
 
 function onFocus() {
+  // Select the whole address, like a browser: typing replaces it. The click
+  // that focused the field would collapse the selection on mouseup, so skip
+  // that one mouseup.
+  const input = inputRef.value
+  if (input) {
+    void nextTick(() => input.select())
+    if (input.matches(':active')) input.addEventListener('mouseup', (e) => e.preventDefault(), { once: true })
+  }
   computeAnchor()
   isDropdownOpen.value = true
 }
