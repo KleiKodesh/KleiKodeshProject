@@ -14,6 +14,7 @@ export const BOOK_FONT_FIELDS = [
   'commentaryFontSize',
   'commentaryFontWeight',
   'commentaryLinePadding',
+  'linesContentMaxWidth',
 ] as const
 
 export type BookFontField = (typeof BOOK_FONT_FIELDS)[number]
@@ -30,6 +31,8 @@ export interface BookFontOverrides {
   commentaryFontSize?: number
   commentaryFontWeight?: number
   commentaryLinePadding?: number
+  /** Text column width in px; 0 = unlimited. */
+  linesContentMaxWidth?: number
 }
 
 /**
@@ -51,5 +54,7 @@ export function bookFontCssVars(own: BookFontOverrides | undefined): Record<stri
   if (own.commentaryFontSize != null) vars['--commentary-font-size'] = `${own.commentaryFontSize}%`
   if (own.commentaryFontWeight != null) vars['--commentary-font-weight'] = String(own.commentaryFontWeight)
   if (own.commentaryLinePadding != null) vars['--commentary-line-height'] = String(own.commentaryLinePadding)
+  if (own.linesContentMaxWidth != null)
+    vars['--lines-content-max-width'] = own.linesContentMaxWidth > 0 ? `${own.linesContentMaxWidth}px` : 'none'
   return vars
 }

@@ -18,7 +18,7 @@ import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useBookFont } from '../useBookFont'
 import type { PinnedCommentaryGroup } from '../bookViewTypes'
 import { useI18n } from 'vue-i18n'
 
@@ -58,11 +58,11 @@ defineExpose({ filterBtnRef })
 const navEl = ref<HTMLElement | null>(null)
 const navWidth = useHostElementSize(navEl).width
 const hostWindow = useHostWindow()
-const settings = useSettingsStore()
+const bookFont = useBookFont()
 /** The room inside the row's padding - read from the element, so it is right from the first frame. */
 const contentWidth = computed(() => {
   void navWidth.value
-  void settings.linesContentMaxWidth // the column width the row's side padding follows
+  void bookFont.values.value.linesContentMaxWidth // the book's column width, which the row's side padding follows
   const el = navEl.value
   if (!el) return 0
   const style = hostWindow.getComputedStyle(el)

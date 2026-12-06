@@ -8,7 +8,7 @@
  * The panel is teleported to the window's body and placed under its anchor: the toolbar
  * button, or the "more" button when the control has collapsed into that menu (moreMenuRow).
  */
-import { ref, nextTick } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { IconTextFont20Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -21,6 +21,9 @@ import {
 } from '@/stores/settingsStore'
 import { useBookFont } from './useBookFont'
 import FontDisplaySettings from '@/features/settings/FontDisplaySettings.vue'
+import SliderSetting from '@/features/settings/SliderSetting.vue'
+import { provideSettingsCardStyle } from '@/features/settings/settingsCardStyle'
+import '@/features/settings/settingsCards.css'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useI18n } from 'vue-i18n'
 
@@ -38,6 +41,20 @@ const commentaryTextFont = bookFont.field('commentaryTextFont')
 const commentaryFontSize = bookFont.field('commentaryFontSize')
 const commentaryFontWeight = bookFont.field('commentaryFontWeight')
 const commentaryLinePadding = bookFont.field('commentaryLinePadding')
+const linesContentMaxWidth = bookFont.field('linesContentMaxWidth')
+
+// The settings page's rows and cards (Edge style), not the setup wizard's.
+provideSettingsCardStyle()
+
+// Same slider as the settings page: 500-900 px, the top stop (950) = unlimited (stored 0).
+const MAX_WIDTH_UNLIMITED = 950
+const maxWidthSlider = computed({
+  get: () => (linesContentMaxWidth.value === 0 ? MAX_WIDTH_UNLIMITED : linesContentMaxWidth.value),
+  set: (v: number) => (linesContentMaxWidth.value = v === MAX_WIDTH_UNLIMITED ? 0 : v),
+})
+function formatMaxWidth(value: number): string {
+  return value === MAX_WIDTH_UNLIMITED ? t('settings.book.unlimited') : `${value}px`
+}
 // Exact line spacing is one attribute on <html> for every book: it stays the global setting.
 const { fixedLineHeight } = storeToRefs(useSettingsStore())
 
@@ -53,7 +70,7 @@ const { justClosed } = useDropdownClose(panelRef, () => (isOpen.value = false), 
   ignore: ['.select-dropdown'],
 })
 
-const PANEL_WIDTH = 380
+const PANEL_WIDTH = 420
 const MARGIN = 8
 
 /** Place the panel under (or beside) the anchor, kept inside the window. */
@@ -108,7 +125,7 @@ defineExpose({ moreMenuRow })
     </button>
 
     <Teleport :to="hostWindow.document.body">
-      <div v-if="isOpen" ref="panelRef" class="font-settings-panel" :style="panelStyle">
+      <div v-if="isOpen" ref="panelRef" class="font-settings-panel" data-section :style="panelStyle">
         <div class="tabs" role="tablist">
           <button role="tab" :class="{ selected: tab === 'lines' }" :aria-selected="tab === 'lines'" @click="tab = 'lines'">
             {{ $t('bookView.fontSettings.lines') }}
@@ -132,6 +149,16 @@ defineExpose({ moreMenuRow })
           :default-text-font="DEFAULT_TEXT_FONT_FAMILY"
           :default-teamim-font="DEFAULT_TEAMIM_FONT_FAMILY"
         />
+        <SliderSetting
+          v-if="tab === 'lines'"
+          :label="$t('settings.book.maxWidth')"
+          :hint="$t('settings.book.maxWidthHint')"
+          v-model="maxWidthSlider"
+          :min="500"
+          :max="950"
+          :step="50"
+          :format-value="formatMaxWidth"
+        />
         <FontDisplaySettings
           v-else
           for-commentary
@@ -145,7 +172,7 @@ defineExpose({ moreMenuRow })
         />
         <div class="panel-footer">
           <button
-            class="make-default"
+            class="settings-btn make-default"
             :disabled="!bookFont.hasOwn.value"
             :title="$t('bookView.fontSettings.makeDefaultHint')"
             @click="bookFont.makeDefault()"
@@ -178,28 +205,43 @@ defineExpose({ moreMenuRow })
   color: var(--accent-color);
 }
 
-/* ── Panel: soft rounded card, no outline (full-text search options look) ── */
+/* ── Panel: the settings page's look (settingsCards.css) in a floating card:
+   bold group titles over soft rounded cards of 60px rows. ── */
 .font-settings-panel {
+  --settings-row-inset: 16px;
   position: fixed;
+  margin: 0;
   overflow-y: auto;
-  background: var(--bg-secondary);
-  border: none;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   z-index: 1000;
-  padding: 10px 12px 12px;
+  padding: 12px;
   direction: rtl;
+  animation: none;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
 }
+/* group titles: less air than on the full page */
+.font-settings-panel :deep(.settings-group-title) {
+  padding-top: 20px;
+  padding-bottom: 10px;
+}
+.font-settings-panel :deep(.settings-group-title:first-child) {
+  padding-top: 4px;
+}
 
-/* Tabs: equal soft grey chips, the chosen one solid accent with white text. */
+/* Tabs: the settings page's segmented chips - soft grey, the chosen one solid accent. */
 .tabs {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   gap: 4px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--settings-card-fill);
 }
 .tabs button {
   height: 30px;
@@ -207,33 +249,28 @@ defineExpose({ moreMenuRow })
   color: var(--text-primary);
   border: none;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  background: transparent;
 }
 .tabs button:hover:not(.selected) {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .tabs button.selected {
   background: var(--accent-color);
   color: #fff;
 }
+/* the width slider is a card of its own, under the fonts */
+.font-settings-panel :deep(.card-slider) {
+  margin-top: 12px;
+  padding-block: 16px;
+  border-radius: 12px;
+}
 .panel-footer {
-  display: flex;
+  display: flex !important;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: 12px;
 }
-.make-default {
-  height: 30px;
+.panel-footer .make-default {
+  min-width: 0;
   padding: 0 14px;
-  font-size: 13px;
-  border: none;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
-}
-.make-default:not(:disabled):hover {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
-}
-.make-default:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 </style>
