@@ -12,6 +12,7 @@ import {
 import { storeToRefs } from 'pinia'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import LocalFileSearchResultsList from './LocalFileSearchResultsList.vue'
@@ -45,6 +46,7 @@ const {
 // full-text-search overlay's wording so the two search pages read consistently.
 // The shared index status carries the build progress (drives done / total) when known.
 const { status: fileIndexStatus, statusText: fileIndexStatusText } = useSearchIndexStatus('localFiles')
+const isIndexBuilding = computed(() => indexBuilding.value || fileIndexStatus.value.kind === 'building')
 const loadingLabel = computed(() => {
   if (fileIndexStatus.value.kind === 'building' && fileIndexStatusText.value) return fileIndexStatusText.value
   return indexBuilding.value ? t('localFileSearch.pleaseWait') : t('localFileSearch.searching')
@@ -240,6 +242,7 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
           autocomplete="off"
           @keydown="onSearchKeydown"
         />
+        <InputSpinner :active="searching && !!searchQuery.trim()" />
         <template #right>
           <IconSearch20Regular class="search-icon" />
         </template>
@@ -249,15 +252,16 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
     <div class="local-file-search-content">
       <!-- Results or empty state -->
       <div class="results-container">
-        <!-- Loading while any search is in flight for more than 200ms -->
-        <div v-if="showLoadingAnimation" class="searching-state">
+        <!-- Only while the index is being built (minutes): its label needs the room. A plain
+             running search shows in the field, like the address bar's. -->
+        <div v-if="showLoadingAnimation && isIndexBuilding" class="searching-state">
           <LoadingAnimation :text="loadingLabel" />
         </div>
 
         <!-- Empty state when idle with no results. A failed search lands here too:
              it leaves nothing to list, so the message belongs in the empty area
              rather than in a banner of its own. -->
-        <div v-else-if="!results.length" class="empty-state">
+        <div v-else-if="!results.length && !searching" class="empty-state">
           <IconSearch20Regular class="empty-icon" />
           <MessageBanner v-if="errorMessage" class="empty-error" :message="errorMessage" :dismissible="false" />
           <span v-else class="empty-msg">{{ searchQuery.trim() ? $t('localFileSearch.noResults') : $t('localFileSearch.searchFiles') }}</span>
@@ -265,7 +269,7 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
 
         <!-- Results list -->
         <LocalFileSearchResultsList
-          v-else
+          v-else-if="results.length"
           ref="resultsListElement"
           :items="results"
           :searching="searching"

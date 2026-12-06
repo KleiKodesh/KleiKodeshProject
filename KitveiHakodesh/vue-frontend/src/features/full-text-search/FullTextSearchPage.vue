@@ -19,7 +19,6 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import FullTextSearchBar from './FullTextSearchBar.vue'
 import FullTextSearchResultsList from './FullTextSearchResultsList.vue'
 import SearchStageRow from './SearchStageRow.vue'
-import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSearchResultsKeyboard } from './useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from './useOptionsPanelBinding'
 import SearchBanner from './SearchBanner.vue'
@@ -560,9 +559,6 @@ onBeforeUnmount(() => {
         :message="$t('fullTextSearch.error.unreadableRows', { count: unreadableRowCount.toLocaleString() })"
         @dismiss="unreadableRowCount = 0"
       />
-      <div v-if="isSearching && !filteredCount" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
-        <LoadingAnimation />
-      </div>
       <FullTextSearchResultsList
         ref="resultsListRef"
         :results="filteredResults"

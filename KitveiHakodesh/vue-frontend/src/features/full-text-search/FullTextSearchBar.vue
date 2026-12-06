@@ -12,6 +12,7 @@ import {
   IconFolderSearch20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import TopSearchBar from '@/components/TopSearchBar.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
@@ -263,6 +264,8 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         @search="onNativeSearch"
       />
     </div>
+    <!-- A running search shows in the field, like the address bar's - not in the content. -->
+    <InputSpinner :active="isSearching" />
 
     <RecentSearchesDropdown :controller="recents" />
     <template #right>

@@ -20,7 +20,7 @@ import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import FilterPills, { type FilterPillItem } from '@/components/FilterPills.vue'
 import DetailsDialog, { type DetailsSection } from '@/components/DetailsDialog.vue'
-import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import BiographyCardView from './BiographyCardView.vue'
 import BookCardView from './BookCardView.vue'
 import { useBiographyCards } from './useBiographyCards'
@@ -124,6 +124,8 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
           class="search-input"
           :placeholder="tab === 'people' ? t('biographies.searchPlaceholder') : t('biographies.books.searchPlaceholder')"
         />
+        <!-- A running search shows in the field, like the address bar's - not in the content. -->
+        <InputSpinner :active="!openedCard && (tab === 'books' ? books.searching.value : list.searching.value)" />
         <template #right>
           <div class="mode-buttons" role="group" :aria-label="t('biographies.modes')">
             <button
@@ -166,9 +168,8 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
       <template v-else-if="tab === 'books'">
         <div class="bio-count">{{ t('biographies.books.count', { count: books.count.value }) }}</div>
         <div class="bio-list">
-          <LoadingAnimation v-if="books.searching.value && !books.count.value" />
-          <div v-else-if="books.failed.value" class="state">{{ t('biographies.searchFailed') }}</div>
-          <div v-else-if="!books.count.value" class="state">{{ t('biographies.books.noResults') }}</div>
+          <div v-if="books.failed.value && !books.searching.value" class="state">{{ t('biographies.searchFailed') }}</div>
+          <div v-else-if="!books.count.value && !books.searching.value" class="state">{{ t('biographies.books.noResults') }}</div>
           <WindowedScroller
             v-else
             :key="books.generation.value"
@@ -192,9 +193,8 @@ const unavailable = computed(() => infoFailed.value || (info.value !== null && !
       <template v-else>
         <div class="bio-count">{{ t('biographies.count', { count: list.count.value }) }}</div>
         <div class="bio-list">
-          <LoadingAnimation v-if="list.searching.value && !list.count.value" />
-          <div v-else-if="list.failed.value" class="state">{{ t('biographies.searchFailed') }}</div>
-          <div v-else-if="!list.count.value" class="state">{{ t('biographies.noResults') }}</div>
+          <div v-if="list.failed.value && !list.searching.value" class="state">{{ t('biographies.searchFailed') }}</div>
+          <div v-else-if="!list.count.value && !list.searching.value" class="state">{{ t('biographies.noResults') }}</div>
           <WindowedScroller
             v-else
             :key="list.generation.value"

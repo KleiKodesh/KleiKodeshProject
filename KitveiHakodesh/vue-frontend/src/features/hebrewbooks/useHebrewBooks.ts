@@ -31,6 +31,8 @@ export function useHebrewBooks() {
 
   const books = ref<HebrewBook[]>([])
   const isLoading = ref(false)
+  /** A typed search is running (the spinner in the search field). */
+  const isSearching = ref(false)
   const error = ref<string | null>(null)
   const searchTerm = ref('')
 
@@ -77,17 +79,23 @@ export function useHebrewBooks() {
   }
 
   const runSearch = useDebounceFn(async (term: string) => {
-    if (!term.trim()) {
-      books.value = await history.getHistory()
-      await refreshLocalFileIdsFromHistory(books.value)
-    } else {
-      books.value = await searchHbCatalog(term, settings.hebrewBooksLocalFolder || undefined)
-      applyLocalFileIdsFromSearchResults(books.value)
+    try {
+      if (!term.trim()) {
+        books.value = await history.getHistory()
+        await refreshLocalFileIdsFromHistory(books.value)
+      } else {
+        books.value = await searchHbCatalog(term, settings.hebrewBooksLocalFolder || undefined)
+        applyLocalFileIdsFromSearchResults(books.value)
+      }
+    } finally {
+      // A newer term is still on its way: its own run ends the spinner.
+      if (term === searchTerm.value) isSearching.value = false
     }
   }, 200)
 
   function search(term: string) {
     searchTerm.value = term
+    isSearching.value = !!term.trim()
     runSearch(term)
   }
 
@@ -204,6 +212,7 @@ export function useHebrewBooks() {
     tagPills,
     selectedTags,
     isLoading,
+    isSearching,
     error,
     searchTerm,
     localFileBookIds,

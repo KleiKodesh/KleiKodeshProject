@@ -31,7 +31,6 @@ import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folde
 import { useTabStore } from '@/stores/tabStore'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
-import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
@@ -733,9 +732,6 @@ onMounted(async () => {
           <span>{{ shownHitCount ? $t('userSpace.folderSearchFound', { n: shownHitCount.toLocaleString() }) : '' }}</span>
           <span v-if="folderSearch.filesSearched.value">{{ $t('userSpace.folderSearchFilesSearched', { n: folderSearch.filesSearched.value.toLocaleString() }) }}</span>
         </SearchStageRow>
-        <div v-if="searched && folderSearch.running.value && !resultsMode" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 10">
-          <LoadingAnimation />
-        </div>
         <FolderTextSearchResultsList
           ref="resultsListRef"
           :zoom="zoom"

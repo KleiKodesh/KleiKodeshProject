@@ -7,6 +7,7 @@ import { IconFolderAdd20Regular, IconLibrary20Regular, IconDelete20Regular } fro
 import BookCatalogTitleBar from '@/features/book-catalog/BookCatalogTitleBar.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import UserSpaceCatalogPicker from './UserSpaceCatalogPicker.vue'
@@ -264,6 +265,8 @@ function confirmRemove() {
             @keydown="onSearchKeydown"
             @blur="onSearchBlur"
           />
+          <!-- A running search shows in the field, like the address bar's - not in the content. -->
+          <InputSpinner :active="isSearching && searchBusy" />
         </template>
         <template #actions>
           <button class="bar-btn pill-btn" :title="$t('userSpace.addCatalogFolder')" @mousedown.prevent @click="pickingFromCatalog = true">
@@ -318,7 +321,8 @@ function confirmRemove() {
             :message="indexStatusText"
             :dismissible="false"
           />
-          <LoadingAnimation v-else-if="searchBusy && !searchItems.length" :text="indexStatusText ?? undefined" />
+          <!-- Only while the index is being built: its progress text needs the room. -->
+          <LoadingAnimation v-else-if="searchBusy && !searchItems.length && indexStatusText" :text="indexStatusText" />
           <BookCatalogSearch
             v-else
             ref="searchResultsRef"

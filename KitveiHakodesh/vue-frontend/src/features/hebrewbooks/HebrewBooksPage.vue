@@ -6,6 +6,7 @@ import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import FilterPills from '@/components/FilterPills.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
@@ -27,6 +28,7 @@ const {
   tagPills,
   selectedTags,
   isLoading,
+  isSearching,
   error,
   searchTerm,
   localFileBookIds,
@@ -83,6 +85,7 @@ function onBookClicked(
           @input="search(($event.target as HTMLInputElement).value)"
           @keydown="onSearchInputKeydown"
         />
+        <InputSpinner :active="isSearching" />
       </TopSearchBar>
     </template>
 

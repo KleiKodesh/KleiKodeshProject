@@ -8,6 +8,7 @@ import { useCatalogPageShell } from './useCatalogPageShell'
 import BookCatalogTitleBar from './BookCatalogTitleBar.vue'
 import BookCatalogSearch from './BookCatalogSearch.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import FilterPills from '@/components/FilterPills.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabSearchQuery } from '@/composables/useTabSearchQuery'
@@ -242,6 +243,8 @@ function onSearchEnter() {
             @keydown="onSearchKeydown"
             @blur="onSearchBlur"
           />
+          <!-- A running search shows in the field, like the address bar's - not in the content. -->
+          <InputSpinner :active="isSearching && tocSearching" />
         </template>
       </BookCatalogTitleBar>
     </template>
@@ -309,9 +312,10 @@ function onSearchEnter() {
             :message="catalogIndexStatusText"
             :dismissible="false"
           />
+          <!-- Only while the index is being built: its progress text needs the room. -->
           <LoadingAnimation
-            v-else-if="tocSearching && !searchSource.count.value"
-            :text="catalogIndexStatusText ?? undefined"
+            v-else-if="tocSearching && !searchSource.count.value && catalogIndexStatusText"
+            :text="catalogIndexStatusText"
           />
           <BookCatalogSearch
             ref="searchResultsRef"
