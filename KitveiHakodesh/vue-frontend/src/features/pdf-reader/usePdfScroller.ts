@@ -100,6 +100,22 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   // system browser); link / outline jumps keep the reader's zoom.
   const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK, ignoreDestinationZoom: true })
   const findController = new PDFFindController({ eventBus, linkService })
+  /**
+   * A query-language search's answer (pdfLanguageSearch): PDF.js finds its matched WORDS, on the matching pages only -
+   * a page where the whole query does not hold shows and counts nothing, so the count, marks and next / prev agree.
+   * Null: PDF.js's own find of the typed text.
+   */
+  let languageMatches: { words: string[]; pages: Set<number> } | null = null
+  {
+    const controller = findController as unknown as { match: (query: unknown, content: string, pageIndex: number) => unknown }
+    const ownMatch = controller.match.bind(controller)
+    controller.match = (query, content, pageIndex) =>
+      languageMatches && !languageMatches.pages.has(pageIndex) ? [] : ownMatch(query, content, pageIndex)
+  }
+  /** Sets (or drops, null) the query-language answer the next find uses. */
+  function setLanguageMatches(matches: { words: string[]; pages: Set<number> } | null) {
+    languageMatches = matches
+  }
   // Page canvases on whole screen pixels: no browser resampling, text as sharp as drawn.
   usePdfPixelSnap(container, eventBus)
   /** Signature and comment managers for PDF.js's editors (dialogs: PdfEditDialogs.vue). */
@@ -524,9 +540,10 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     eventBus.dispatch('find', {
       source: null,
       type: again ? 'again' : '',
-      query,
+      // a language answer's words (none matched: the typed text, which every page then declines), each as a whole word
+      query: languageMatches ? (languageMatches.words.length ? languageMatches.words : [query]) : query,
       caseSensitive: findOptions.value.caseSensitive,
-      entireWord: findOptions.value.entireWord,
+      entireWord: languageMatches ? true : findOptions.value.entireWord,
       highlightAll: findOptions.value.highlightAll,
       findPrevious: previous,
       matchDiacritics: findOptions.value.matchDiacritics,
@@ -534,6 +551,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   }
   function clearFind() {
     eventBus.dispatch('findbarclose', { source: null })
+    languageMatches = null
     findPushedHistory = false
     findState.value = null
     matchCount.value = 0
@@ -567,7 +585,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     scale, zoomIn, zoomOut, zoomBy, setScale, fitWidth, preset, setPreset,
     rotation, rotate,
     scrollMode, setScrollMode, horizontalDirection, setHorizontalDirection, spreadMode, setSpreadMode,
-    find, findOptions, clearFind, matchCount, currentMatch, findController, rangeTransport,
+    find, findOptions, clearFind, setLanguageMatches, matchCount, currentMatch, findController, rangeTransport,
   }
 }
 

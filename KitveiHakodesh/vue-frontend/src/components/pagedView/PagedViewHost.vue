@@ -66,7 +66,8 @@ const settings = useSettingsStore()
 
 const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
-  topBlock: [block: number]
+  /** byJump: the top moved because the view jumped (search step, TOC, link), not because the reader scrolled. */
+  topBlock: [block: number, byJump: boolean]
   /** The exact reading position (page start + px below it), saved with the tab. */
   position: [anchor: ReadingAnchor]
   /** The view changed the zoom itself (a fit): the zoom percent. */
@@ -150,6 +151,14 @@ const thumbnailSource: PagedThumbnailSource = {
 }
 
 let lastTop = -1
+/** Jumps in flight: the scrolls they cause (and the frames after, when their last scroll event lands) are not the reader's. */
+let jumpsInFlight = 0
+async function asJump<T>(run: () => Promise<T>): Promise<T> {
+  jumpsInFlight++
+  try { return await run() } finally {
+    requestAnimationFrame(() => requestAnimationFrame(() => { jumpsInFlight-- }))
+  }
+}
 /** False until the saved position is restored (it waits for the layout): the top at that time is not the reader's position. */
 let positionReady = false
 const onScroll = () => {
@@ -157,7 +166,7 @@ const onScroll = () => {
   reportPage()
   if (!positionReady) return
   const top = view.topBlock()
-  if (top !== lastTop) { lastTop = top; emit('topBlock', top) }
+  if (top !== lastTop) { lastTop = top; emit('topBlock', top, jumpsInFlight > 0) }
   const anchor = view.position()
   if (anchor) emit('position', anchor)
 }
@@ -237,7 +246,8 @@ watch(() => [props.highlight?.query, props.highlight?.words] as const, () => vie
 watch(() => props.currentMatch, async match => {
   if (!view || !match) { for (const page of view?.shownPages() ?? []) markCurrentMatch(page); return }
   scrollToCurrent = true
-  await view.jumpToBlock(match.block).catch(logged('PagedViewHost: jump to match'))
+  const shown = view
+  await asJump(() => shown.jumpToBlock(match.block)).catch(logged('PagedViewHost: jump to match'))
   for (const page of view.shownPages()) markCurrentMatch(page)
   scrollToCurrent = false                       // not found on a shown page: a later page fill must not pull the reader there
 })
@@ -342,7 +352,7 @@ onBeforeUnmount(() => {
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
-  jumpToBlock: (block: number) => view?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
+  jumpToBlock: (block: number) => { const shown = view; return shown ? asJump(() => shown.jumpToBlock(block)).catch(logged('PagedViewHost: jumpToBlock')) : undefined },
   goToPage: (page: number) => view?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,

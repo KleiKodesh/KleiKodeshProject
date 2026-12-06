@@ -1,8 +1,9 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
-import { linesSubstringSearch } from '@/webview-host/seforimApi'
+import { linesLanguageSearch, linesSubstringSearch, type LinesSearchLanguageOptions } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import { logged } from '@/utils/errorLog'
+import { needsSearchLanguage } from '@/utils/searchLanguage'
 
 /**
  * In-book search: every occurrence of the query as a SUBSTRING of the book's text
@@ -32,6 +33,8 @@ export function useBookViewSearch(options: {
   /** The book's line count — how far a search reaches. */
   lineCount: () => number
   currentLineIndex: () => number
+  /** The query language's word distance / order for this text (a library search's hit opened with its query uses that search's options). */
+  language?: (text: string) => LinesSearchLanguageOptions
 }) {
   const query = ref('')
   // The query a search runs for, settled: a keystroke waits DEBOUNCE_MS for the next one,
@@ -101,8 +104,11 @@ export function useBookViewSearch(options: {
    * word over another word's lines, and never change while the reader is still typing.
    */
   const resultsQuery = ref('')
+  /** The words the query language matched (the text is marked with these, never the typed text); null for a substring search. */
+  const resultsWords = shallowRef<readonly string[] | null>(null)
 
-  function publish(found: SearchMatchIndex, forQuery: string) {
+  function publish(found: SearchMatchIndex, forQuery: string, words: readonly string[] | null = null) {
+    resultsWords.value = words
     resultsQuery.value = forQuery
     matches.value = found
     // Anchor the current match to the nearest line at or after the current position.
@@ -120,11 +126,26 @@ export function useBookViewSearch(options: {
     if (!needle || bookId == null || !total) {
       matches.value = SearchMatchIndex.EMPTY
       resultsQuery.value = ''
+      resultsWords.value = null
       currentMatchIdx.value = 0
       return
     }
     const key = searchKey(bookId)
     const versionId = options.activeVersionId() ?? 0
+
+    // Several words or operator signs: the library search's query language over the whole
+    // book (the service answers the lines, their matched-word counts and the matched words).
+    if (needsSearchLanguage(scanQuery)) {
+      const answer = await linesLanguageSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, options.language?.(scanQuery) ?? {})
+        .catch(logged('useBookViewSearch: linesLanguageSearch', null))
+      if (isStale() || !answer) return
+      if (answer.language) {
+        lastSearch = null   // a language answer is never narrowed from (its words are not substrings)
+        publish(matchesOf(answer.lineIndexes, answer.counts), scanQuery, answer.words)
+        return
+      }
+      // The service found no language to read: the substring search below answers it.
+    }
 
     const narrowing = await narrowingFor(key, needle)
     if (isStale()) return
@@ -160,6 +181,8 @@ export function useBookViewSearch(options: {
     if (debouncedQuery.value) void runScan(debouncedQuery.value)
   })
   watch(options.bookId, () => { lastSearch = null; pendingWholeSearch = null })
+  // A query set before the book's lines were known (a library search's hit opened here) runs once they are.
+  watch(options.lineCount, (count, previous) => { if (count && !previous && debouncedQuery.value.trim()) void runScan(debouncedQuery.value) })
 
   const matchCount = computed(() => matches.value.total)
   const currentMatch = computed(() => matches.value.at(currentMatchIdx.value))
@@ -200,6 +223,7 @@ export function useBookViewSearch(options: {
     if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
     debouncedQuery.value = ''
     resultsQuery.value = ''   // the highlights go with the closed bar, at once
+    resultsWords.value = null
     query.value = ''
     currentScanToken++ // cancel any in-flight search
     lastSearch = null
@@ -217,6 +241,8 @@ export function useBookViewSearch(options: {
      * search behind it.
      */
     highlightQuery: readonly(resultsQuery),
+    /** The words to mark instead of `highlightQuery` when the query language answered (null: mark the query as a substring). */
+    highlightWords: computed(() => resultsWords.value),
     /** The results: the lines the text is highlighted on (`has`), and the match navigation. */
     // A computed, not readonly(): readonly would wrap the typed arrays in a deep proxy.
     matches: computed(() => matches.value),

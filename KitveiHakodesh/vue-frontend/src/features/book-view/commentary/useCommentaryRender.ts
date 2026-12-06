@@ -4,6 +4,7 @@ import { useBookCleanTextOptions } from '../useBookCleanTextOptions'
 import { useBookFont } from '../useBookFont'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark, cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
+import { highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { applyUserHighlights, applyUserNoteMarkers, setCurrentMark, annotationOffsetLength, contentInAnnotationOffsetSpace } from '../lines/useBookViewLineRenderer'
 import { applyWordLinkAnchors, wordLinkAnchorsSig } from '../lines/wordLinkAnchors'
@@ -28,6 +29,8 @@ export function useCommentaryRender(
   getNotesForLine?: (lineId: number) => Note[],
   getWordLinkAnchorsForLine?: (lineId: number) => WordLinkAnchor[],
   getLineNotesForLine?: (lineId: number) => LineNote[],
+  /** The words the panel search's query language matched: marked instead of the query (null: the query as a substring). */
+  getSearchWords: () => readonly string[] | null = () => null,
 ) {
   const settingsStore = useSettingsStore()
 
@@ -167,7 +170,9 @@ export function useCommentaryRender(
       globalCacheKey = globalKey
     }
 
-    const rowQuery = searchQuery?.trim() ? searchQuery : ''
+    const rowWords = searchQuery?.trim() ? getSearchWords() : null
+    // The words are part of the row's key: the same query text may match other words after an edit of the panel.
+    const rowQuery = searchQuery?.trim() ? (rowWords ? `${searchQuery}0000${rowWords.join('0001')}` : searchQuery) : ''
     if ((searchQueryByFlat.get(flatIndex) ?? '') !== rowQuery) {
       renderCache.delete(flatIndex)
       searchQueryByFlat.set(flatIndex, rowQuery)
@@ -208,7 +213,7 @@ export function useCommentaryRender(
       if (lineNotes.length) result = applyUserNoteMarkers(result, lineNotes)
     }
 
-    if (rowQuery) result = highlightMatches(result, rowQuery)
+    if (rowQuery) result = rowWords ? highlightSearchWords(result, rowWords) : highlightMatches(result, searchQuery!)
 
     // Inline notes without a marker: one empty end-of-line marker, after every offset walk.
     if (lineId != null) result = appendUnmarkedNotesMarker(result, getLineNotesForLine?.(lineId) ?? [])

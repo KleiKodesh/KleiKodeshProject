@@ -107,4 +107,9 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
         global::KitveiHakodesh.Core.SeforimDbFullTextSearch.SeforimDbFtsIndexCoordinator index,
         string query, IReadOnlyList<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsLineRange> ranges, int versionId) =>
         global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineSubstringSearch.Search(index, _queries, query, ranges, versionId);
+
+    /// <summary>The in-book search in the library search's query language; null when the query needs none (Core).</summary>
+    public global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineLanguageSearch.Result? LanguageSearch(
+        string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> ranges, int versionId, int maxWordDistance, bool requireOrdered) =>
+        global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineLanguageSearch.Search(_queries, query, ranges, versionId, maxWordDistance, requireOrdered);
 }

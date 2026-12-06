@@ -123,6 +123,50 @@ namespace KitveiHakodesh.Core.SeforimDb
             return matcher.Count;
         }
 
+        /// <summary>
+        /// A line's HTML as the plain text the search reads: tags and other entities become a space (words never
+        /// merge across them), diacritics and cantillation dropped, quotes / maqaf / presentation forms folded as in
+        /// <see cref="CountIn"/>. The query language matches this, so pointed text matches a typed query.
+        /// </summary>
+        public static string SearchText(string html)
+        {
+            var sb = new System.Text.StringBuilder(html.Length);
+            int i = 0, length = html.Length;
+            while (i < length)
+            {
+                char ch = html[i];
+                if (ch == '<')
+                {
+                    int close = html.IndexOf('>', i + 1);
+                    if (close < 0) break;
+                    sb.Append(' ');
+                    i = close + 1;
+                    continue;
+                }
+                if (ch == '>') { i++; continue; }
+                if (ch == '&')
+                {
+                    int entityEnd = -1;
+                    for (int j = i + 1; j < length && j <= i + 12; j++)
+                    {
+                        char c = html[j];
+                        if (c == ';') { entityEnd = j; break; }
+                        if (c == ' ' || c == '\t' || c == '\n' || c == '<') break;
+                    }
+                    if (entityEnd >= 0)
+                    {
+                        char folded = QuoteEntity(html, i, entityEnd - i + 1);
+                        sb.Append(folded == '\0' ? ' ' : folded);
+                        i = entityEnd + 1;
+                        continue;
+                    }
+                }
+                if (!IsIgnoredMark(ch)) sb.Append(FoldChar(ch));
+                i++;
+            }
+            return sb.ToString();
+        }
+
         /// <summary>Hebrew diacritics and cantillation dropped by the search (the maqaf is kept).</summary>
         private static bool IsIgnoredMark(char c) => c >= '֑' && c <= 'ׇ' && c != '־';
 

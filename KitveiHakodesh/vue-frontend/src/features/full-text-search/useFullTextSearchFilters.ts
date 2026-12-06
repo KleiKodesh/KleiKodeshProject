@@ -6,7 +6,7 @@ import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
-import { snippetHtmlOf } from './fullTextSearchSnippets'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { bookTitleOf } from './fullTextSearchReferences'
 import { noteIndexOf, sourceBookOf, sourceLineOf } from './noteIds'
 import type { CategoryNode } from '../book-catalog/bookCatalogTree'
@@ -41,6 +41,7 @@ export function useFullTextSearchFilters(
 ) {
   const paneNavigation = usePaneNavigation()
   const tabStore = useTabStore()
+  const settings = useSettingsStore()
 
   const searchQuery = ref('')
   const isFilterOpen = ref(false)
@@ -438,8 +439,11 @@ export function useFullTextSearchFilters(
         openTocLineIndex: lineIndex,
         openNoteIndex: noteIndexOf(result.lineId) ?? undefined,  // a footnote hit pops its note open
         searchHighlightLineIndex: lineIndex,
+        // The query opens in the book view's search bar (marked there, dismissed by closing it),
+        // read in the same query language with this search's word distance and order.
         searchHighlightQuery: executedQuery(),
-        searchHighlightSnippet: snippetHtmlOf(result) ?? '',  // the clicked row is rendered, so built
+        searchHighlightMaxWordDistance: maxWordDistance(),
+        searchHighlightRequireOrdered: settings.searchRequireOrdered,
         // The snippet's first marked word, in the line's raw text: the view lands there.
         // A footnote hit's offsets count in the note, not the line it opens.
         searchHighlightOffset: noteIndexOf(result.lineId) == null ? result.snippetMarks?.[0] : undefined,

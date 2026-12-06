@@ -61,18 +61,52 @@ export async function getLinesByIndexes(bookId: number, lineIndexes: number[], v
  * index when it can and confirms or scans the text natively; `versionId` reads through an
  * alternate version's overlay (0 = the merged text). Numbers only; nothing is kept.
  */
-export async function linesSubstringSearch(
-  query: string,
-  ranges: { bookId: number; firstLineIndex: number; lastLineIndex: number }[],
-  versionId = 0,
-): Promise<{ bookIds: number[]; lineIndexes: number[]; counts: number[] }> {
+type LineRanges = { bookId: number; firstLineIndex: number; lastLineIndex: number }[]
+
+/** Ranges as flat (bookId, first, last) triples: a panel's thousands of ranges stay small on the wire. */
+function rangeTriplesOf(ranges: LineRanges): number[] {
   const rangeTriples = new Array<number>(ranges.length * 3)
   for (let i = 0; i < ranges.length; i++) {
     rangeTriples[i * 3] = ranges[i]!.bookId
     rangeTriples[i * 3 + 1] = ranges[i]!.firstLineIndex
     rangeTriples[i * 3 + 2] = ranges[i]!.lastLineIndex
   }
-  return serviceCall('linesSubstringSearch', { query, rangeTriples, versionId })
+  return rangeTriples
+}
+
+export async function linesSubstringSearch(
+  query: string,
+  ranges: LineRanges,
+  versionId = 0,
+): Promise<{ bookIds: number[]; lineIndexes: number[]; counts: number[] }> {
+  return serviceCall('linesSubstringSearch', { query, rangeTriples: rangeTriplesOf(ranges), versionId })
+}
+
+/** The library search's word distance / order options for an in-book language search. */
+export interface LinesSearchLanguageOptions {
+  /** Null / undefined = no limit. */
+  maxWordDistance?: number | null
+  requireOrdered?: boolean
+}
+
+/**
+ * The in-book search in the library search's query language (wildcards, %, ~, ^, +, =,
+ * several words within a distance / in order) over line ranges (a book, or a commentary panel's
+ * lines across books): the matching lines (book + index, range order), the
+ * matched-word count of each, and the words that matched (the page marks those).
+ * `language` false = the query needs no language (one plain word); use linesSubstringSearch.
+ */
+export async function linesLanguageSearch(
+  query: string,
+  ranges: LineRanges,
+  versionId = 0,
+  options: LinesSearchLanguageOptions = {},
+): Promise<{ language: boolean; bookIds: number[]; lineIndexes: number[]; counts: number[]; words: string[] }> {
+  return serviceCall('linesLanguageSearch', {
+    query, rangeTriples: rangeTriplesOf(ranges), versionId,
+    maxWordDistance: options.maxWordDistance ?? null,
+    requireOrdered: options.requireOrdered ?? false,
+  })
 }
 
 /**

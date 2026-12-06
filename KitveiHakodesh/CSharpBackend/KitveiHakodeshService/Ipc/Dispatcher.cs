@@ -1067,6 +1067,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new LinesSubstringSearchResult { BookIds = bookIds, LineIndexes = lineIndexes, Counts = counts }));
                 }
 
+                // Texts the page read (a PDF's pages) matched in the library search's query language (Core).
+                case "textLanguageSearch":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.UserSpace.UserSpaceTextLanguageSearch.Search(
+                        MsgPack.De<global::KitveiHakodesh.Core.UserSpace.TextLanguageSearchArgs>(req.Args))));
+
+                // The in-book search in the library search's query language (Core); Language=false: use the substring search.
+                case "linesLanguageSearch":
+                {
+                    var a = MsgPack.De<LinesLanguageSearchArgs>(req.Args);
+                    var languageTriples = a.RangeTriples ?? Array.Empty<int>();
+                    var languageRanges = new List<(int, int, int)>(languageTriples.Length / 3);
+                    for (int i = 0; i + 2 < languageTriples.Length; i += 3) languageRanges.Add((languageTriples[i], languageTriples[i + 1], languageTriples[i + 2]));
+                    var found = seforim.LanguageSearch(a.Query ?? "", languageRanges, a.VersionId,
+                                                       a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered);
+                    return RpcResponse.Ok(MsgPack.Ser(found is null ? new LinesLanguageSearchResult()
+                        : new LinesLanguageSearchResult { Language = true, BookIds = found.BookIds, LineIndexes = found.LineIndexes, Counts = found.Counts, Words = found.Words }));
+                }
+
                 case "getLineIds":
                 {
                     var a = MsgPack.De<LineIdsByRangeArgs>(req.Args);

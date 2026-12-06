@@ -123,7 +123,7 @@ const {
 
 const {
   toolbarPosition, toolbarVisible,
-  searchHighlightLineIndex, searchHighlightQuery, searchHighlightSnippet, searchHighlightOffset, searchHighlightTerms,
+  searchHighlightLineIndex, searchHighlightOffset, searchHighlightTerms,
   openNoteIndex,
   searchVisible,
   selectedLineId, searchMode,
@@ -1052,6 +1052,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :initial-line-index="initialLineIndex"
                     :initial-scroll-index="initialScrollTop"
                     :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
+                    :search-words="contentSearch.highlightWords.value"
                     :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
                     :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
                     :read-aloud-word="readAloudWord"
@@ -1102,13 +1103,12 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :initial-scroll-offset="initialScrollOffset"
                     :flash-line-on-open="flashOpenLine"
                     :search-highlight-line-index="searchHighlightLineIndex"
-                    :search-highlight-query="searchHighlightQuery"
-                    :search-highlight-snippet="searchHighlightSnippet"
                     :search-highlight-offset="searchHighlightOffset"
                     :search-highlight-terms="searchHighlightTerms"
                     :open-note-index="openNoteIndex"
                     :search-bar-visible="searchVisible"
                     :search-query="contentSearchShown ? contentSearch.highlightQuery.value : ''"
+                    :search-words="contentSearch.highlightWords.value"
                     :search-match-lines="contentSearch.matches.value"
                     :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
                     :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"

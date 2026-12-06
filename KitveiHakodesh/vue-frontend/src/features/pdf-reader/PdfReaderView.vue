@@ -7,6 +7,9 @@ import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import PdfFindOptions from './PdfFindOptions.vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { needsSearchLanguage } from '@/utils/searchLanguage'
+import { pdfLanguageSearch } from './pdfLanguageSearch'
+import { logged } from '@/utils/errorLog'
 import PdfReaderToolbar from './PdfReaderToolbar.vue'
 import type { PdfBookControls } from './pdfBookControls'
 import { usePdfScroller } from './usePdfScroller'
@@ -84,6 +87,8 @@ const props = defineProps<{
   outlineTarget?: string | null
   /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
   initialPage?: number | null
+  /** A folder search's query to open the search bar with (its PDF hit), read with that search's options. */
+  initialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean } | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
   /** Shown in place of a book (book view): the toolbar then carries the way back and the commentary panel toggles. */
@@ -194,6 +199,7 @@ watch(editing.mode, (mode) => {
 // Toolbar shown/hidden follows the reading toolbars' toggle (Ctrl+B, F9); its EDGE is the PDF viewer's own.
 const { toolbarVisible } = storeToRefs(useBookViewStore())
 const { pdfToolbarPosition: toolbarPosition } = storeToRefs(useSettingsStore())
+const settingsStore = useSettingsStore()
 
 // Table of contents: the PDF's outline in the book view's TOC side panel (inline with a sash
 // on a wide page, overlay on a narrow one - shared useSidePanelLayout + SidePanel).
@@ -250,7 +256,7 @@ const searchResults = usePdfSearchResults(pdf)
 watch(
   () => tocVisible.value && sideMode.value === 'search',
   (shown) => {
-    if (shown && query.value.trim() && !searchResults.hasQuery.value) pdf.find(query.value)
+    if (shown && query.value.trim() && !searchResults.hasQuery.value) void runQuery(query.value)
   },
 )
 const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url))
@@ -375,13 +381,43 @@ function onOrganizerSaved() {
 // Search: the book view's ReadingSearchBar, driving PDF.js's find controller.
 const searchVisible = ref(false)
 const query = ref('')
+/** Bumped by every query change and close: a language search still reading pages for an older one is dropped. */
+let languageGeneration = 0
+/** Runs the bar's query: several words or operator signs in the library search's query language, else PDF.js's find. */
+async function runQuery(q: string) {
+  const generation = ++languageGeneration
+  const doc = pdf.pdfDocument.value
+  if (!needsSearchLanguage(q) || !doc) {
+    pdf.setLanguageMatches(null)
+    pdf.find(q)
+    return
+  }
+  const opened = props.initialSearch && props.initialSearch.query.trim() === q.trim() ? props.initialSearch : null
+  const options = opened ?? { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered }
+  const isCurrent = () => generation === languageGeneration && pdf.pdfDocument.value === doc
+  const matches = await pdfLanguageSearch(doc, q, options, isCurrent).catch(logged('PdfReaderView: pdfLanguageSearch', null))
+  if (!isCurrent()) return
+  pdf.setLanguageMatches(matches)
+  pdf.find(q)
+}
 function onQueryChange(q: string) {
   query.value = q
-  if (q.trim()) pdf.find(q)
-  else pdf.clearFind()
+  if (q.trim()) void runQuery(q)
+  else { languageGeneration++; pdf.clearFind() }
 }
+// A folder search's hit opened here: its query in the open bar (like FastDocView), once the document is loaded.
+watch(
+  () => [props.initialSearch, pdf.pdfDocument.value] as const,
+  ([search, doc]) => {
+    if (!search || !doc || query.value === search.query) return
+    searchVisible.value = true
+    onQueryChange(search.query)
+  },
+  { immediate: true },
+)
 function closeSearch() {
   searchVisible.value = false
+  languageGeneration++
   pdf.clearFind()
   container.value?.focus({ preventScroll: true })
 }
@@ -783,7 +819,7 @@ usePdfReaderShortcuts(root, container, pdf, {
   searchVisible: () => searchVisible.value,
   toggleFindOption: (option) => {
     pdf.findOptions.value = { ...pdf.findOptions.value, [option]: !pdf.findOptions.value[option] }
-    if (query.value.trim()) pdf.find(query.value)
+    if (query.value.trim()) void runQuery(query.value)
   },
   // The toolbar dropdowns' order (PdfReaderToolbar).
   cycleFit: () => pdf.setPreset(cycle<ScalePreset>(['page-width', 'auto', 'page-actual', 'page-fit'], pdf.preset.value)),
@@ -940,7 +976,7 @@ function showSideMode(mode: PdfSideMode) {
         @prev="pdf.find(query, true, true)"
       >
         <template #options>
-          <PdfFindOptions v-model="pdf.findOptions.value" @update:model-value="query.trim() && pdf.find(query)" />
+          <PdfFindOptions v-model="pdf.findOptions.value" @update:model-value="query.trim() && runQuery(query)" />
         </template>
       </ReadingSearchBar>
       <!-- PDFViewer needs an absolutely positioned scroll container holding a .pdfViewer element. -->

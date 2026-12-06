@@ -72,10 +72,10 @@ const props = defineProps<
     searchQuery?: string
     /** The lines the in-book search results hold: only these are marked with `searchQuery`. */
     searchMatchLines?: { has(lineIndex: number): boolean }
+    /** The words a query language matched: marked instead of `searchQuery` (null: `searchQuery` as a substring). */
+    searchWords?: readonly string[] | null
     currentMatchLineIndex?: number
     currentMatchOccurrence?: number
-    searchHighlightQuery?: string
-    searchHighlightSnippet?: string
     /** Raw-text position of the clicked result's snippet in its line: where the view lands. */
     searchHighlightOffset?: number
     searchHighlightTerms?: string[]
@@ -260,12 +260,10 @@ const { onScroll, onScrollerOpened, captureScrollPos, readCurrentPosition, cance
 const { lineContent, forgetLines: forgetRenderedLines } = useBookViewLineRenderer(settingsStore, cleanTextFlags, () => ({
   activeVersionId: props.activeVersionId,
   searchQuery: props.searchQuery,
+  searchWords: props.searchWords,
   searchMatchLines: props.searchMatchLines,
   searchHighlightLineIndex: props.searchHighlightLineIndex,
-  searchHighlightQuery: props.searchHighlightQuery,
-  searchHighlightSnippet: props.searchHighlightSnippet,
   searchHighlightOffset: props.searchHighlightOffset,
-  searchHighlightTerms: props.searchHighlightTerms,
   getHighlightsForLine,
   getNotesForLine,
   getWordLinkAnchorsForLine,

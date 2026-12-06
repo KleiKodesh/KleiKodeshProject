@@ -82,6 +82,32 @@ public sealed class LinesSubstringSearchResult
     public int[] Counts { get; set; } = Array.Empty<int>();
 }
 
+/// <summary>The in-book / commentary search in the library search's query language: the ranges as flat triples
+/// (bookId, firstLineIndex, lastLineIndex), one version (0 = the merged text), the language's word distance
+/// (null = no limit) and word order.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class LinesLanguageSearchArgs
+{
+    public string? Query { get; set; }
+    public int[]? RangeTriples { get; set; }
+    public int VersionId { get; set; }
+    public int? MaxWordDistance { get; set; }
+    public bool RequireOrdered { get; set; }
+}
+
+/// <summary>The matching lines (reading order), the matched-word count of each, and the words that matched
+/// (the page marks those). Language false: the query needed no language (one plain word) and nothing was
+/// searched - the caller uses the substring search.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class LinesLanguageSearchResult
+{
+    public bool Language { get; set; }
+    public int[] BookIds { get; set; } = Array.Empty<int>();
+    public int[] LineIndexes { get; set; } = Array.Empty<int>();
+    public int[] Counts { get; set; } = Array.Empty<int>();
+    public string[] Words { get; set; } = Array.Empty<string>();
+}
+
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LineIdsByRangeArgs { public int BookId { get; set; } public int FromIndex { get; set; } public int ToIndex { get; set; } }

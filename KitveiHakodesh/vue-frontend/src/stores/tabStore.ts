@@ -102,6 +102,9 @@ export interface Tab {
   // 1-based page a /pdf-view tab opens at (an indexed folder search's PDF hit). One-shot like
   // pdfInitialOutlineTarget: the PDF reader takes it on the first load and clears it. Not persisted.
   pdfInitialPage?: number
+  // A folder search's query, put in the PDF's search bar once when its hit opens (marked through the bar, dismissed by
+  // closing it), with that search's word distance and order. One-shot like pdfInitialPage. Not persisted.
+  pdfInitialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean }
   // Kiwix ZIM state — removed; feature deferred to a later stage
   // Book reader state
   bookId?: number
@@ -120,8 +123,11 @@ export interface Tab {
   // and cleared on open like the openToc* fields.
   flashOpenLine?: boolean
   searchHighlightLineIndex?: number
+  // A library search's query, opened in the book view's search bar (marked through the bar,
+  // dismissed by closing it), with that search's word distance and order. Consumed on open.
   searchHighlightQuery?: string
-  searchHighlightSnippet?: string
+  searchHighlightMaxWordDistance?: number
+  searchHighlightRequireOrdered?: boolean
   // Where in the line's raw text the clicked result's snippet sits (its first marked
   // word): the view lands there, not at the line's first mark - in a long line the
   // search words can appear pages apart.
@@ -245,7 +251,8 @@ const POSITION_FIELDS = [
   'flashOpenLine',
   'searchHighlightLineIndex',
   'searchHighlightQuery',
-  'searchHighlightSnippet',
+  'searchHighlightMaxWordDistance',
+  'searchHighlightRequireOrdered',
   'searchHighlightOffset',
   'searchHighlightTerms',
   'openNoteIndex',
@@ -270,6 +277,7 @@ const TRANSIENT_FIELDS = [
   'localFileDownloadProgress',
   'pdfInitialOutlineTarget',
   'pdfInitialPage',
+  'pdfInitialSearch',
 ] as const satisfies readonly (keyof Tab)[]
 
 /**

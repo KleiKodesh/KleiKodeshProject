@@ -1,6 +1,8 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
-import { linesSubstringSearch } from '@/webview-host/seforimApi'
+import { linesLanguageSearch, linesSubstringSearch } from '@/webview-host/seforimApi'
+import { needsSearchLanguage } from '@/utils/searchLanguage'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { CommentaryGroup } from './useCommentary'
 import { logged } from '@/utils/errorLog'
@@ -31,6 +33,7 @@ export function useCommentarySearch(
   groups: () => CommentaryGroup[],
   currentFlatIndex: () => number = () => 0,
 ) {
+  const settings = useSettingsStore()
   const query = ref('')
   // The query a search runs for, settled: a keystroke waits DEBOUNCE_MS for the next one,
   // a lone character SINGLE_CHAR_DEBOUNCE_MS (it is almost always the start of a word).
@@ -48,6 +51,8 @@ export function useCommentarySearch(
   const matches = shallowRef<SearchMatchIndex>(SearchMatchIndex.EMPTY)
   /** The query the current results are FOR - what the panel is highlighted with, on the result rows only. */
   const resultsQuery = ref('')
+  /** The words the query language matched (the panel marks these, never the typed text); null for a substring search. */
+  const resultsWords = shallowRef<readonly string[] | null>(null)
 
   // ── Where each line sits in the panel ────────────────────────────────────────
 
@@ -128,8 +133,25 @@ export function useCommentarySearch(
     if (!needle || !placeAt.size) {
       matches.value = SearchMatchIndex.EMPTY
       resultsQuery.value = ''
+      resultsWords.value = null
       currentMatchIdx.value = 0
       return
+    }
+
+    // Several words or operator signs: the library search's query language over all the panel's
+    // lines. Never narrowed from a previous answer while typing: a grown query can match words
+    // the previous one did not (wildcards, fuzzy, OR), so narrowing could drop real matches.
+    if (needsSearchLanguage(searchQuery)) {
+      const answer = await linesLanguageSearch(searchQuery, runsOf(placeAt.values()), 0,
+        { maxWordDistance: settings.searchMaxWordDistance, requireOrdered: settings.searchRequireOrdered })
+        .catch(logged('useCommentarySearch: linesLanguageSearch', null))
+      if (isStale() || !answer) return
+      if (answer.language) {
+        lastSearch = null
+        pendingSearch = null
+        publish(matchesOf(answer, flatIndexOf), searchQuery, answer.words)
+        return
+      }
     }
 
     // The lines to search: the previous search's matches when the query only grew, else all.
@@ -155,7 +177,8 @@ export function useCommentarySearch(
     publish(found, searchQuery)
   }
 
-  function publish(found: SearchMatchIndex, forQuery: string) {
+  function publish(found: SearchMatchIndex, forQuery: string, words: readonly string[] | null = null) {
+    resultsWords.value = words
     resultsQuery.value = forQuery
     matches.value = found
     const nearest = found.firstAtOrAfter(currentFlatIndex())
@@ -170,7 +193,7 @@ export function useCommentarySearch(
       lastSearch = null
       pendingSearch = null
       if (debouncedQuery.value) void runSearch(debouncedQuery.value)
-      else { matches.value = SearchMatchIndex.EMPTY; resultsQuery.value = '' }
+      else { matches.value = SearchMatchIndex.EMPTY; resultsQuery.value = ''; resultsWords.value = null }
     },
   )
 
@@ -207,6 +230,7 @@ export function useCommentarySearch(
     if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
     debouncedQuery.value = ''
     resultsQuery.value = ''   // the highlights go with the closed bar, at once
+    resultsWords.value = null
     query.value = ''
     currentSearchToken++
     lastSearch = null
@@ -223,6 +247,8 @@ export function useCommentarySearch(
      * window, 50-100 ms per keystroke, delaying the next keystroke and the search behind it.
      */
     highlightQuery: readonly(resultsQuery),
+    /** The words to mark instead of `highlightQuery` when the query language answered (null: the query as a substring). */
+    highlightWords: computed(() => resultsWords.value),
     /** The results: the rows the panel is highlighted on (`has`), and the match navigation. A computed, not readonly(): readonly would deep-proxy the typed arrays. */
     matches: computed(() => matches.value),
     matchCount,

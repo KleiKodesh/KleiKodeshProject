@@ -62,6 +62,19 @@ watch(
   { immediate: true },
 )
 
+// One-shot search (tab.pdfInitialSearch, a folder search's query with its PDF hit): taken off the tab like the page.
+const initialSearch = ref<{ query: string; maxWordDistance: number; requireOrdered: boolean } | null>(null)
+watch(
+  () => [paneNavigation.activeTab.id, url.value, paneNavigation.activeTab.pdfInitialSearch] as const,
+  ([tabId, fileUrl, search], previous) => {
+    if (previous && (previous[0] !== tabId || previous[1] !== fileUrl)) initialSearch.value = null
+    if (!fileUrl || !search) return
+    initialSearch.value = search
+    tabStore.updateTabWithoutHistory(tabId, { pdfInitialSearch: undefined })
+  },
+  { immediate: true },
+)
+
 // Before the file is served (a HebrewBooks download, a Word conversion), the pane shows the
 // viewer's own loading bar: filled by the download's percentage when the service reports one
 // ("6.2 / 13.2 MB · 47%"), sliding otherwise. The viewer's bar takes over once the file loads.
@@ -123,6 +136,7 @@ useIntervalFn(() => {
     :file-path="paneNavigation.activeTab.localFilePath ?? null"
     :outline-target="outlineTarget"
     :initial-page="initialPage"
+    :initial-search="initialSearch"
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />

@@ -229,6 +229,8 @@ export function useCommentaryPanelSlot(
     shared.getNotesForLine,
     shared.getWordLinkAnchorsForLine,
     shared.getLineNotesForLine,
+    // read at render time, when the search below exists
+    () => search.highlightWords.value,
   )
 
   const search = useCommentarySearch(

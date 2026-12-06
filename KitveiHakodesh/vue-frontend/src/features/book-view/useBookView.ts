@@ -120,8 +120,15 @@ export function useBookView(
   const openTocLineOffsetPx = paneNavigation.activeTab.openTocLineOffsetPx
   const flashOpenLine = paneNavigation.activeTab.flashOpenLine ?? false
   const searchHighlightLineIndex = paneNavigation.activeTab.searchHighlightLineIndex
-  const searchHighlightQuery = paneNavigation.activeTab.searchHighlightQuery ?? ''
-  const searchHighlightSnippet = paneNavigation.activeTab.searchHighlightSnippet
+  // A library search's hit: its query opens in the search bar (marked through the bar, dismissed
+  // by closing it), read with that search's word distance and order. One-shot: consumed here.
+  const openedSearchQuery = paneNavigation.activeTab.searchHighlightQuery?.trim() ?? ''
+  const openedSearchLanguage = {
+    maxWordDistance: paneNavigation.activeTab.searchHighlightMaxWordDistance ?? settingsStore.searchMaxWordDistance,
+    requireOrdered: paneNavigation.activeTab.searchHighlightRequireOrdered ?? settingsStore.searchRequireOrdered,
+  }
+  if (openedSearchQuery)
+    paneNavigation.updateActiveTab({ searchHighlightQuery: undefined, searchHighlightMaxWordDistance: undefined, searchHighlightRequireOrdered: undefined })
   const searchHighlightOffset = paneNavigation.activeTab.searchHighlightOffset
   const searchHighlightTerms = paneNavigation.activeTab.searchHighlightTerms
   const openNoteIndex = paneNavigation.activeTab.openNoteIndex
@@ -144,8 +151,6 @@ export function useBookView(
   if (openTocEntryId != null || flashOpenLine)
     paneNavigation.updateActiveTab({
       searchHighlightLineIndex: undefined,
-      searchHighlightQuery: undefined,
-      searchHighlightSnippet: undefined,
       searchHighlightOffset: undefined,
       searchHighlightTerms: undefined,
     })
@@ -449,6 +454,10 @@ export function useBookView(
     activeVersionId: () => activeVersionId.value,
     lineCount: () => lines.value.length,
     currentLineIndex: () => currentFullLineIndex.value,
+    // The opened library search's query keeps that search's options; any other text the current settings'.
+    language: (text) => text.trim() === openedSearchQuery
+      ? openedSearchLanguage
+      : { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered },
   })
 
   const searchPanel = useBookViewSearchPanel(
@@ -462,8 +471,6 @@ export function useBookView(
     () => {
       paneNavigation.updateActiveTab({
         searchHighlightLineIndex: undefined,
-        searchHighlightQuery: undefined,
-        searchHighlightSnippet: undefined,
         searchHighlightOffset: undefined,
         searchHighlightTerms: undefined,
       })
@@ -480,6 +487,13 @@ export function useBookView(
   // The commentary query is stored per panel for the same reason the panels are
   // separate at all: each keeps its own place.
   contentSearch.query.value = bookViewStore.getSearchQuery(tabId)
+  // A library search's hit opened here: its query in the open bar, like a folder search's hit in FastDocView.
+  if (openedSearchQuery) {
+    contentSearch.query.value = openedSearchQuery
+    bookViewStore.setSearchQuery(tabId, openedSearchQuery)
+    searchPanel.searchMode.value = 'content'
+    searchPanel.searchVisible.value = true
+  }
   watch(contentSearch.query, (q) => bookViewStore.setSearchQuery(tabId, q))
   for (const slot of COMMENTARY_SLOTS) {
     const search = panels[slot].search
@@ -826,7 +840,7 @@ export function useBookView(
     toolbarPosition,
     toolbarVisible: computed(() => bookViewStore.getToolbarVisible()),
     // tab data
-    searchHighlightLineIndex, searchHighlightQuery, searchHighlightSnippet, searchHighlightOffset, searchHighlightTerms,
+    searchHighlightLineIndex, searchHighlightOffset, searchHighlightTerms,
     openNoteIndex,
     // book metadata
     bookHasTeamim,

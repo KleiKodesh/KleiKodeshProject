@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { highlightSearchMatches as highlightMatches } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches as highlightMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { argbToCssColor, highlightColorToThemeColor } from '../lines/bookViewAnnotationColors'
 import { applyWordLinkAnchors, wordLinkAnchorsSig } from './wordLinkAnchors'
@@ -23,14 +23,13 @@ interface LineRenderProps {
    * a row not in it is not searched at all. Undefined = mark every row (no result set).
    */
   searchMatchLines?: { has(lineIndex: number): boolean }
+  /** The words a query language matched: marked instead of `searchQuery` (null: `searchQuery` as a substring). */
+  searchWords?: readonly string[] | null
   currentMatchLineIndex?: number
   currentMatchOccurrence?: number
   searchHighlightLineIndex?: number
-  searchHighlightQuery?: string
-  searchHighlightSnippet?: string
   /** Raw-text position of the clicked result's snippet in searchHighlightLineIndex's line. */
   searchHighlightOffset?: number
-  searchHighlightTerms?: string[]
   getHighlightsForLine?: (lineId: number) => Highlight[]
   getNotesForLine?: (lineId: number) => Note[]
   getWordLinkAnchorsForLine?: (lineId: number) => WordLinkAnchor[]
@@ -491,7 +490,15 @@ export function useBookViewLineRenderer(
     const p = getProps()
     // activeVersionId wipes the whole cache on a swap; the per-entry raw text (above)
     // then catches each line whose new text arrives later.
-    return `${p.activeVersionId ?? 0}|${cleanTextFlags.value}|${settings.censorCacheKey}|${p.searchHighlightLineIndex ?? -1}|${p.searchHighlightQuery ?? ''}|${p.searchHighlightSnippet ?? ''}|${p.searchHighlightOffset ?? -1}|${p.searchHighlightTerms?.join(',') ?? ''}`
+    return `${p.activeVersionId ?? 0}|${cleanTextFlags.value}|${settings.censorCacheKey}|${p.searchHighlightLineIndex ?? -1}|${p.searchHighlightOffset ?? -1}|${searchWordsKey(p.searchWords)}`
+  }
+
+  /** The marked words' identity for the cache key, joined once per word list. */
+  let lastWords: readonly string[] | null | undefined
+  let lastWordsKey = ''
+  function searchWordsKey(words: readonly string[] | null | undefined): string {
+    if (words !== lastWords) { lastWords = words; lastWordsKey = words ? `w:${words.join('0001')}` : '' }
+    return lastWordsKey
   }
 
   /** The in-book search query this line is marked with: '' unless the line is in the result set. */
@@ -577,14 +584,7 @@ export function useBookViewLineRenderer(
     }
 
     const lineQuery = searchQueryFor(lineIndex)
-    if (lineQuery) content = highlightMatches(content, lineQuery)
-    if (lineIndex === p.searchHighlightLineIndex) {
-      if (p.searchHighlightSnippet) {
-        content = highlightFromSnippet(content, p.searchHighlightSnippet)
-      } else if (p.searchHighlightQuery?.trim()) {
-        content = highlightMatches(content, p.searchHighlightQuery)
-      }
-    }
+    if (lineQuery) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightMatches(content, lineQuery)
 
     // Inline notes without a marker in the text get one empty marker at the line's end,
     // AFTER every offset walk: it holds no text, so no offset before it moves.

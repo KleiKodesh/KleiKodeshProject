@@ -24,7 +24,7 @@ import { peekBookViewState } from '@/stores/tabStatePersistence'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
-import { highlightSearchMatches } from '@/utils/searchMatchHighlight'
+import { highlightSearchMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN, useZoomHandler } from '@/composables/useZoom'
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
@@ -57,6 +57,8 @@ const props = defineProps<{
   initialScrollIndex?: number
   /** The in-book search: its query, and the match the search bar is on. */
   searchQuery?: string
+  /** The words a query language matched: marked instead of `searchQuery` (null: `searchQuery` as a substring). */
+  searchWords?: readonly string[] | null
   currentMatchLineIndex?: number
   currentMatchOccurrence?: number
   readAloudWord?: ReadAloudWordMark | null
@@ -285,7 +287,8 @@ async function openSource(): Promise<PagedDocumentSource> {
     anchors: [],
     weights: counts ? Int32Array.from(counts) : new Int32Array(0),
     renderBlocks: renderLines,
-    markForDisplay: (_block, html) => props.searchQuery?.trim() ? highlightSearchMatches(html, props.searchQuery) : html,
+    markForDisplay: (_block, html) => !props.searchQuery?.trim() ? html
+      : props.searchWords ? highlightSearchWords(html, props.searchWords) : highlightSearchMatches(html, props.searchQuery),
   }
 }
 
@@ -307,7 +310,7 @@ const isReadyToLayOut = computed(() => props.headingLines != null)
 // Two columns too: the measuring pass only finds page starts; levelling the column ends is done on each drawn page.
 const layoutStore = computed(() => bookPageLayoutStore(`${layoutKey.value}|${props.lines.length}`))
 
-const highlight = computed(() => props.searchQuery?.trim() ? { query: props.searchQuery, words: null } : null)
+const highlight = computed(() => props.searchQuery?.trim() ? { query: props.searchQuery, words: props.searchWords ?? null } : null)
 const currentMatch = computed(() => props.currentMatchLineIndex != null && highlight.value
   ? { block: props.currentMatchLineIndex, occurrence: props.currentMatchOccurrence ?? 0 }
   : null)
@@ -316,9 +319,10 @@ const currentMatch = computed(() => props.currentMatchLineIndex != null && highl
 const host = ref<InstanceType<typeof PagedViewHost> | null>(null)
 const startLine = props.initialLineIndex ?? props.initialScrollIndex ?? 0
 let topLine = startLine
-function onTopBlock(line: number) {
+function onTopBlock(line: number, byJump = false) {
   topLine = line
-  emit('scrolled', line, line, true)
+  // a jump (search step, TOC) is not a reader scroll: the search keeps stepping from its match
+  emit('scrolled', line, line, !byJump)
 }
 
 /** Saves the top line as the tab's place and the book's last read place, keeping everything else the lines view saved. */
