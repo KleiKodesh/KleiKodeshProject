@@ -48,6 +48,8 @@ export interface LastReadState {
    * edition a reader chose for a book is a preference about the book, not a position.
    */
   sideEdition?: import('@/features/book-view/bookViewTypes').SideEditionPersistState
+  /** The book was last shown in the Pages view; absent = the lines view. */
+  pagesView?: boolean
   /**
    * When this position was last written. The on-disk cap evicts by it — without a
    * timestamp the only order available is the key cursor's (lexicographic by book id),

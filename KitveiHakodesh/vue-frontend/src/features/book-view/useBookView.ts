@@ -697,7 +697,7 @@ export function useBookView(
 
   const {
     initialLineIndex, initialScrollTop, initialScrollOffset,
-    idbResolved, restoredVersionTitle, restoredSideEdition, restore: restoreSession,
+    idbResolved, restoredVersionTitle, restoredSideEdition, restoredPagesView, restore: restoreSession,
   } = useBookViewSessionRestore(
     tabId, bookId, openTocLineIndex, openTocLineOffsetPx,
     panels,
@@ -886,7 +886,7 @@ export function useBookView(
     bookTitle,
     // scroll / search state
     currentScrollLineIndex,
-    idbResolved, restoredSideEdition, initialLineIndex, initialScrollTop, initialScrollOffset,
+    idbResolved, restoredSideEdition, restoredPagesView, initialLineIndex, initialScrollTop, initialScrollOffset,
     flashOpenLine,
     activeMatchCount: searchPanel.activeMatchCount,
     activeMatchIdx: searchPanel.activeMatchIdx,

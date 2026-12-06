@@ -94,6 +94,8 @@ export function useBookViewSessionRestore(
   const restoredVersionTitle = ref<string | null>(null)
   /** The saved side-by-side HebrewBooks edition, or null for none. Applied by BookViewPage. */
   const restoredSideEdition = ref<SideEditionPersistState | null>(null)
+  /** The saved Pages view choice: the tab's own save, else the book's last-read one. Applied by BookViewPage. */
+  const restoredPagesView = ref(false)
 
   /** Resolved per-panel saved state, filled by _applyRestoreData. */
   let _restoredPanels: CommentaryPanelPersistStates = {}
@@ -150,6 +152,8 @@ export function useBookViewSessionRestore(
     restoredSideEdition.value = savedSideEdition || pickedEditionId != null
       ? { editionId: pickedEditionId, fraction: savedSideEdition?.fraction ?? null }
       : null
+    // Lines or pages: a tab's own save (pagesView absent = lines) wins over last-read.
+    restoredPagesView.value = bookSaved ? bookSaved.pagesView === true : useLastRead && lastRead?.pagesView === true
     // autoSelectTopLine is deliberately NOT restored here. It is a single app-wide
     // preference (one ref, persisted in localStorage, toggled from the toolbar) — there is
     // no per-tab storage for it, so writing a per-(tab, book) snapshot into it does not
@@ -261,5 +265,5 @@ export function useBookViewSessionRestore(
     }
   }
 
-  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredSideEdition, restore }
+  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredSideEdition, restoredPagesView, restore }
 }

@@ -148,7 +148,7 @@ const {
   prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,
   commentaryTocPaths,
   currentScrollLineIndex,
-  idbResolved, restoredSideEdition, initialLineIndex, initialScrollTop, initialScrollOffset,
+  idbResolved, restoredSideEdition, restoredPagesView, initialLineIndex, initialScrollTop, initialScrollOffset,
   flashOpenLine,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
@@ -409,6 +409,12 @@ const tabStore = useTabStore()
 pagesView.value = !isVstoEnvironment && bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
 // the side bar's tab is one app-wide choice: a book shown as lines never opens on the thumbnails tab it lacks
 if (!pagesView.value && sideMode.value === 'thumbnails') sideMode.value = 'toc'
+// the saved read (tab's own, else the book's last-read place) lands before idbResolved mounts either view
+watch(restoredPagesView, (on) => {
+  if (isVstoEnvironment) return
+  pagesView.value = on
+  if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc'
+}, { flush: 'sync' })
 /** Lines <-> pages: the new view opens at the line the old one showed at the top; the choice is kept with the tab. */
 async function togglePagesView() {
   if (bookId == null || (isVstoEnvironment && !pagesView.value)) return
@@ -422,7 +428,13 @@ async function togglePagesView() {
   // after the old view's own leaving save (it unmounts with this change)
   await nextTick()
   const saved = peekBookViewState(tabId, bookId)
-  if (saved) void tabStore.setBookViewState(tabId, bookId, { ...saved, pagesView: pagesView.value || undefined })
+  // the old view may skip its save (mid-jump, no position yet): the choice is kept regardless
+  void tabStore.setBookViewState(tabId, bookId, { scrollIndex: currentScrollLineIndex.value, scrollOffset: 0, ...saved, pagesView: pagesView.value || undefined })
+  // back to lines: the book's last-read record drops the choice too, even if the lines view skipped its save
+  if (!pagesView.value) {
+    const lastRead = await tabStore.getLastReadPos(bookId)
+    if (lastRead?.pagesView) void tabStore.setLastReadPos(bookId, { ...lastRead, pagesView: undefined })
+  }
 }
 
 /** Print: a dedicated paginator prepares every page from either view; the reader's view is never switched. */

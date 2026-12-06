@@ -331,7 +331,7 @@ function savePos(): Promise<void> | undefined {
   const position = { scrollIndex: topLine, scrollOffset: 0 }
   const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
   tabStore.setBookViewState(tabId, bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
-  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides })
+  return tabStore.setLastReadPos(bookId, { ...saved, ...position, zoom: bookZoom.value, fontOverrides, pagesView: true })
 }
 // The book's own font choices are saved when they change (the font dropdown is no scroll).
 watchDebounced(() => bookViewStore.ownBookFont(tabId, bookId), () => { void savePos() }, { debounce: 300 })
