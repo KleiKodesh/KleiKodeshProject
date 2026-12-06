@@ -22,7 +22,7 @@ namespace KitveiHakodeshLib
     //
     // Split across partial classes by concern:
     //   AppViewerSplash.cs          — splash screen show/hide
-    //   AppViewerTheme.cs           — DarkNet title-bar theme wiring and setTheme handler
+    //   AppViewerTheme.cs           — title-bar theme wiring and setTheme handler
     //   AppViewerNavigation.cs      — navigation guard (allowlist) and reload logic
     //   AppViewerMessageHandlers.cs — bridge message dispatch and all Handle* methods
     public partial class AppViewer : UserControl

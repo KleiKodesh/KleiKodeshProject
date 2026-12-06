@@ -429,6 +429,8 @@ namespace KitveiHakodeshLib
             try
             {
                 if (form is KitveiHakodeshLib.TitleBar.ThemedPopupWindow themed) themed.ApplyTheme(isDark, chromeColor);
+                else if (form.IsHandleCreated) SetFrameDarkMode(form, isDark);   // a plain window (calendar shortcut's startup window)
+                else form.HandleCreated += (s, e) => SetFrameDarkMode(form, AppSettingsRegistry.GetDarkMode());
             }
             catch { /* best-effort */ }
         }

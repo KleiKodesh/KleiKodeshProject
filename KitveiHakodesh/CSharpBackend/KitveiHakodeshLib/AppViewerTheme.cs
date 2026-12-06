@@ -35,7 +35,7 @@ namespace KitveiHakodeshLib
         public string UiLanguage { get; }
     }
 
-    // Title-bar theme (DarkNet) wiring for AppViewer.
+    // Title-bar theme wiring for AppViewer.
     // Owns: OnParentChanged, OnHostFormHandleCreated, ApplyTitleBarTheme,
     //       HandleSetTheme.
     public partial class AppViewer
@@ -79,7 +79,7 @@ namespace KitveiHakodeshLib
             try
             {
                 // Form has an HWND but WS_VISIBLE is not yet set — the correct moment
-                // for DarkNet's initial registration of the window handle.
+                // for the frame's first theme.
                 SetFrameDarkMode(hostForm, isDark);
             }
             catch { /* best-effort — VSTO or other hosts may not support this */ }
@@ -111,24 +111,24 @@ namespace KitveiHakodeshLib
                 Form hostForm = FindForm();
                 if (hostForm == null || IsVstoHost) return;   // in Word the window follows the Office theme
                 // SetWindowThemeForms is safe to call multiple times after the window
-                // is shown — this is the documented live-toggle API per the DarkNet README.
+                // is shown — a live toggle.
                 SetFrameDarkMode(hostForm, isDark);
             }
-            catch { /* best-effort — no-op if DarkNet can't apply the theme */ }
+            catch { /* best-effort — no-op if the frame can't take the theme */ }
         }
 
-        /// <summary>
-        /// Handles the "setTheme" bridge action sent by Vue whenever the user toggles
-        /// dark/light mode. Persists the preference and updates the host Form's title bar.
-        /// </summary>
         /// <summary>The window frame dark or light (Windows' own attribute; no dark-mode library).</summary>
-        private static void SetFrameDarkMode(Form form, bool isDark)
+        internal static void SetFrameDarkMode(Form form, bool isDark)
         {
             int dark = isDark ? 1 : 0;
             if (OfficePaneChrome.Native.DwmSetWindowAttribute(form.Handle, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, ref dark, 4) != 0)
                 OfficePaneChrome.Native.DwmSetWindowAttribute(form.Handle, 19 /*pre-20H1 Windows 10*/, ref dark, 4);
         }
 
+        /// <summary>
+        /// Handles the "setTheme" bridge action sent by Vue whenever the user toggles
+        /// dark/light mode. Persists the preference and updates the host Form's title bar.
+        /// </summary>
         private void HandleSetTheme(System.Text.Json.JsonElement root, string id)
         {
             _bridge.Reply(id, new { });
