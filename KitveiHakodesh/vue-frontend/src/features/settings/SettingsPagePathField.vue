@@ -90,16 +90,18 @@ function cancelEdit() {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 28px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  height: 32px;
+  box-sizing: border-box;
+  /* raised chip like the settings buttons; accent edge only while editing */
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
   overflow: hidden;
   transition: border-color 0.1s;
 }
 
 .path-field:hover {
-  border-color: color-mix(in srgb, var(--text-secondary) 50%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
 }
 
 .path-field.editing {
@@ -108,14 +110,13 @@ function cancelEdit() {
 
 .folder-btn {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 100%;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-inline-end: 1px solid var(--border-color);
   border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -134,7 +135,7 @@ function cancelEdit() {
 .path-text {
   flex: 1;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,7 +161,7 @@ function cancelEdit() {
   flex: 1;
   height: 100%;
   padding: 0 8px;
-  font-size: 11px;
+  font-size: 13px;
   direction: ltr;
   text-align: end;
   background: transparent;
@@ -172,14 +173,14 @@ function cancelEdit() {
 
 .clear-btn {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 100%;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-inline-start: 1px solid var(--border-color);
+  border-inline-start: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
   border-radius: 0;
   background: transparent;
   color: var(--text-secondary);

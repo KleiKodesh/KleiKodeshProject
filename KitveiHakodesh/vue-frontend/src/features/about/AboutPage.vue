@@ -15,6 +15,9 @@ onMounted(() => void loadUpdateStatus())
 
 const hostWindow = useHostWindow()
 
+/** Drawn inside the settings page's About card: no own scroller, background or outer padding. */
+defineProps<{ embedded?: boolean }>()
+
 /** Same contact list as the Word add-in's About page (section "Contact"). */
 const CONTACT_LINKS = [
   { key: 'issues', url: 'https://github.com/KleiKodesh/KleiKodeshProject/issues/new/choose', text: 'github.com/KleiKodesh/KleiKodeshProject' },
@@ -32,7 +35,7 @@ function openLink(event: MouseEvent, url: string) {
 </script>
 
 <template>
-  <div class="about-page" data-testid="about-page">
+  <div class="about-page" :class="{ embedded }" data-testid="about-page">
     <div class="about-inner">
       <header class="about-header">
         <h1 class="about-app-name">{{ $t('settings.about.appName') }}</h1>
@@ -65,6 +68,15 @@ function openLink(event: MouseEvent, url: string) {
   overflow-y: auto;
   background: var(--bg-primary);
   container: about-page / inline-size;
+}
+.about-page.embedded {
+  height: auto;
+  overflow: visible;
+  background: none;
+}
+.about-page.embedded .about-inner {
+  max-width: none;
+  padding: 16px 0;
 }
 .about-inner {
   max-width: 900px;

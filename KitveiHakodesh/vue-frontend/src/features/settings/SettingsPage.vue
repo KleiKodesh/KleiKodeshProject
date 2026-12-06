@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { useHostElementSize } from '@/composables/useHostResizeObserver'
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { ref, watch, nextTick, onMounted } from 'vue'
+// Edge-style settings: a sidebar of categories (title, search, icon rows) and a
+// pane that shows ONE category at a time as white cards on a soft grey page.
+// Typing in the search shows every matching category at once, each with its own
+// small header; clicking a category clears the search and opens that page.
+import { useHostWindow, onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { IconSearch20Regular, IconNavigation20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconSearch20Regular, IconNavigation20Regular, IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import {
   getSettingsScrollTop,
   setSettingsScrollTop,
   getSettingsSearchQuery,
   setSettingsSearchQuery,
+  getSettingsActiveSection,
+  setSettingsActiveSection,
 } from './settingsViewMemory'
 import { useSettingsSearch } from './useSettingsSearch'
+import { provideSettingsCardStyle } from './settingsCardStyle'
 import SettingsPageSideNav from './SettingsPageSideNav.vue'
 import SettingsPageThemeAndApplicationSection from './SettingsPageThemeAndApplicationSection.vue'
 import SettingsPageBookAndCommentaryDisplaySection from './SettingsPageBookAndCommentaryDisplaySection.vue'
@@ -25,53 +31,66 @@ import SettingsPageBookLibrarySection from './SettingsPageBookLibrarySection.vue
 import SettingsPageResetSection from './SettingsPageResetSection.vue'
 import SettingsPageKeyboardShortcutsSection from './SettingsPageKeyboardShortcutsSection.vue'
 import SettingsPageAboutSection from './SettingsPageAboutSection.vue'
-import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
-// The window this is drawn in (an extra app window draws its own, hostWindow.ts).
+
 const hostWindow = useHostWindow()
+provideSettingsCardStyle()
 
-// scrollContainerRef is the full-width body — scrollbar lives at the page edge
 const scrollContainerRef = ref<HTMLElement | null>(null)
-
-// Section titles stick just below the sticky search bar, so they need its live height.
-const toolbarRef = ref<HTMLElement | null>(null)
-const { height: toolbarHeight } = useHostElementSize(toolbarRef, undefined, { box: 'border-box' })
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const { searchQuery, getSectionNavEntries } = useSettingsSearch(scrollContainerRef)
 
-// Restored here rather than in onMounted so the input renders with the query on the
-// first paint — assigning it later shows an empty box that then fills in.
+// Restored at setup so the input renders with the query on the first paint.
 searchQuery.value = getSettingsSearchQuery()
 
-// ── Side nav (wide screen) ────────────────────────────────────────────────────
-
-const sideNavEntries = ref<{ id: string; label: string }[]>([])
-
-// ── Nav dropdown (narrow screen) ─────────────────────────────────────────────
-
-const navPanelOpen = ref(false)
-const navToggleRef = ref<HTMLElement | null>(null)
-const navPanelRef = ref<HTMLElement | null>(null)
 const navEntries = ref<{ id: string; label: string }[]>([])
+const activeSection = ref(getSettingsActiveSection())
+const isSearching = computed(() => searchQuery.value.trim() !== '')
+const noResults = ref(false)
 
-const searchInputRef = ref<HTMLInputElement | null>(null)
+const activeLabel = computed(
+  () => navEntries.value.find((e) => e.id === activeSection.value)?.label ?? '',
+)
 
-const { justClosed } = useDropdownClose(navPanelRef, () => { navPanelOpen.value = false }, {
-  toggleButton: navToggleRef,
+// ── Narrow screen: the sidebar becomes a drawer ──────────────────────────────
+const drawerOpen = ref(false)
+const drawerToggleRef = ref<HTMLElement | null>(null)
+const sideNavWrapRef = ref<HTMLElement | null>(null)
+const { justClosed } = useDropdownClose(sideNavWrapRef, () => { drawerOpen.value = false }, {
+  toggleButton: drawerToggleRef,
   fitToViewport: false,
+  // The sidebar is always mounted (it is the drawer on narrow screens), so the
+  // outside-click watch must run only while the drawer is open: otherwise a
+  // click on the toggle while closed counts as "just closed" and is swallowed.
+  enabled: () => drawerOpen.value,
 })
+function toggleDrawer() {
+  if (justClosed.value) return
+  drawerOpen.value = !drawerOpen.value
+}
 
-// ── View state (this session only) ───────────────────────────────────────────
-// The settings VALUES live in the settings store, so a tab switch loses only the
-// view: the search query and the scroll position. Both are saved here, and the
-// restore below applies them in that order — the query decides which sections are
-// visible, so the offset is only meaningful once the filter is in place.
-// Storing to a module variable needs no debounce the way an IndexedDB write would.
+// ── One category at a time ───────────────────────────────────────────────────
+// Sections are marked, not unmounted: the search walks the rendered DOM text of
+// every section, so all of them must stay rendered.
+function applyCategoryVisibility() {
+  const container = scrollContainerRef.value
+  if (!container) return
+  for (const el of container.querySelectorAll<HTMLElement>('[data-section]')) {
+    if (el.parentElement?.closest('[data-section]')) continue
+    const inactive = !isSearching.value && el.dataset.section !== activeSection.value
+    el.toggleAttribute('data-section-inactive', inactive)
+  }
+}
 
-// True only while the restore below assigns scrollTop. Assigning it fires a scroll
-// event, and the browser CLAMPS the assignment when the page is currently shorter
-// than the target (hidden sections use `display: none`, so a filtered page is much
-// shorter). Without this guard the listener would write that clamped value back and
-// the deeper position would be lost for good — the saved value must survive a target
-// that is briefly out of reach.
+async function updateNoResults() {
+  // useSettingsSearch filters on its own nextTick; wait for it.
+  await nextTick()
+  await nextTick()
+  const container = scrollContainerRef.value
+  noResults.value = !!container && isSearching.value &&
+    !container.querySelector('[data-section]:not([data-section-hidden])')
+}
+
+// ── Saved view state ─────────────────────────────────────────────────────────
 let restoringScroll = false
 
 useEventListener(scrollContainerRef, 'scroll', () => {
@@ -82,114 +101,89 @@ useEventListener(scrollContainerRef, 'scroll', () => {
 
 watch(searchQuery, (query) => {
   setSettingsSearchQuery(query)
-  // A new query re-flows the page, so the offset saved under the old one no longer
-  // points anywhere meaningful. Drop it and let the scroll listener refill it —
-  // filtering jumps you to the top, which is where the user now is.
   setSettingsScrollTop(0)
+  if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0
+  applyCategoryVisibility()
+  updateNoResults()
 })
 
-// The caret starts in the search box, at the END of a restored query rather than
-// selecting it, so the next keystroke refines the filter instead of wiping it.
-//
-// preventScroll, because the toolbar is sticky: scrolling the input into view can
-// only move the body away from the offset restored below, and the scroll event it
-// fires would land before restoringScroll is raised — writing that position back
-// over the saved one.
-//
-// The hasFocus dance mirrors HomePage: on a cold start into a restored settings
-// tab the host may not hold OS focus yet, and focus() on an element whose window
-// lacks it silently doesn't stick.
+watch(activeSection, (id) => {
+  setSettingsActiveSection(id)
+  applyCategoryVisibility()
+})
+
 function focusSearchInput() {
   const input = searchInputRef.value
   if (!input) return
-  const caretPosition = searchQuery.value.length
-  const focusAtEndOfQuery = () => {
+  const caret = searchQuery.value.length
+  const focusAtEnd = () => {
     input.focus({ preventScroll: true })
-    input.setSelectionRange(caretPosition, caretPosition)
+    input.setSelectionRange(caret, caret)
   }
-  if (hostWindow.document.hasFocus()) focusAtEndOfQuery()
-  else useEventListener(hostWindow, 'focus', focusAtEndOfQuery, { once: true })
+  if (hostWindow.document.hasFocus()) focusAtEnd()
+  else useEventListener(hostWindow, 'focus', focusAtEnd, { once: true })
 }
 
 onMounted(() => {
   focusSearchInput()
-
   nextTick(() => {
     navEntries.value = getSectionNavEntries()
-    sideNavEntries.value = getSectionNavEntries()
+    if (!navEntries.value.some((e) => e.id === activeSection.value)) {
+      activeSection.value = navEntries.value[0]?.id ?? ''
+    }
+    applyCategoryVisibility()
+    updateNoResults()
 
-    // The filter is already applied by this point: assigning searchQuery at setup IS
-    // a change, and useSettingsSearch registered its watcher before that assignment,
-    // so it fired and its own nextTick ran ahead of this one. Nothing to re-apply.
-
-    // Restored last, because hidden sections shorten the page and the offset only
-    // means anything once the filter is in place.
     const saved = getSettingsScrollTop()
     const el = scrollContainerRef.value
     if (saved > 0 && el) {
       restoringScroll = true
       el.scrollTop = saved
-      // Released after the scroll event this assignment queued has been dispatched,
-      // so a clamped result cannot overwrite the saved offset.
       onNextHostFrame(() => { restoringScroll = false })
     }
   })
 })
 
-function toggleNavPanel() {
-  if (justClosed.value) return
-  navEntries.value = getSectionNavEntries()
-  navPanelOpen.value = !navPanelOpen.value
+function openCategory(sectionId: string) {
+  drawerOpen.value = false
+  searchQuery.value = ''
+  activeSection.value = sectionId
+  setSettingsScrollTop(0)
+  if (scrollContainerRef.value) scrollContainerRef.value.scrollTop = 0
 }
 
-// ── Section navigation ────────────────────────────────────────────────────────
-
-async function navigateToSection(sectionId: string) {
-  navPanelOpen.value = false
-  await nextTick()
-  const el =
-    hostWindow.document.querySelector<HTMLElement>(`[data-section="${sectionId}"]`) ??
-    hostWindow.document.getElementById(sectionId)
-  el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+function clearSearch() {
+  searchQuery.value = ''
+  searchInputRef.value?.focus()
 }
 </script>
 
 <template>
-  <div class="settings-page">
+  <div class="settings-page" :class="{ searching: isSearching }">
 
-    <SettingsPageSideNav
-      :entries="sideNavEntries"
-      @navigate="navigateToSection"
-    />
+    <div ref="sideNavWrapRef" class="side-nav-wrap" :class="{ open: drawerOpen }">
+      <SettingsPageSideNav
+        :entries="navEntries"
+        :active-id="isSearching ? '' : activeSection"
+        @navigate="openCategory"
+      />
+    </div>
 
-    <!-- ── Full-width scroller — scrollbar at page edge ── -->
-    <div ref="scrollContainerRef" class="settings-body" :style="{ '--settings-toolbar-h': `${toolbarHeight}px` }">
+    <div ref="scrollContainerRef" class="settings-body">
       <div class="settings-body-inner">
 
-        <!-- ── Sticky search bar + nav dropdown (narrow screen) ── -->
-        <div ref="toolbarRef" class="settings-toolbar">
-          <div class="search-container">
-            <div class="nav-toggle-wrapper narrow-only">
-              <button
-                ref="navToggleRef"
-                class="nav-toggle-btn"
-                :class="{ active: navPanelOpen }"
-                @click="toggleNavPanel"
-                :aria-label="$t('settings.page.nav')"
-              >
-                <IconNavigation20Regular />
-              </button>
-              <div v-if="navPanelOpen" ref="navPanelRef" class="nav-panel">
-                <button
-                  v-for="entry in navEntries"
-                  :key="entry.id"
-                  class="nav-panel-item"
-                  @click="navigateToSection(entry.id)"
-                >
-                  {{ entry.label }}
-                </button>
-              </div>
-            </div>
+        <!-- Sticky search bar over the content area -->
+        <div class="pane-toolbar">
+          <div class="search-box">
+            <!-- narrow pane: the nav drawer button sits inside the bar, at its start -->
+            <button
+              ref="drawerToggleRef"
+              class="drawer-toggle"
+              :aria-label="$t('settings.page.nav')"
+              @click="toggleDrawer"
+            >
+              <IconNavigation20Regular />
+            </button>
             <input
               ref="searchInputRef"
               v-model="searchQuery"
@@ -198,9 +192,25 @@ async function navigateToSection(sectionId: string) {
               :placeholder="$t('settings.page.searchPlaceholder')"
               autocomplete="off"
             />
+            <button
+              v-if="searchQuery"
+              class="search-clear"
+              :aria-label="$t('fullTextSearch.clear')"
+              @click="clearSearch"
+            >
+              <IconDismiss16Regular />
+            </button>
             <IconSearch20Regular class="search-icon" />
           </div>
         </div>
+
+        <header class="pane-header">
+          <h2 class="pane-title">
+            {{ isSearching ? $t('settings.page.title') : activeLabel }}
+          </h2>
+        </header>
+
+        <p v-if="noResults" class="no-results">{{ $t('settings.page.noResults') }}</p>
 
         <SettingsPageThemeAndApplicationSection />
         <SettingsPageBookAndCommentaryDisplaySection />
@@ -226,64 +236,114 @@ async function navigateToSection(sectionId: string) {
   display: flex;
   flex-direction: row;
   height: 100%;
-  background: var(--bg-primary);
   position: relative;
+  overflow: hidden; /* the closed drawer sits just past the edge */
   container: settings-page / inline-size;
-  /* One side gutter shared by the search bar and the sections in narrow mode. */
-  --settings-narrow-gutter: 12px;
+  /* The soft page tint behind the white cards. */
+  background: var(--bg-toolbar);
+}
+
+.side-nav-wrap {
+  flex-shrink: 0;
+  height: 100%;
 }
 
 .settings-body {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  min-width: 0;
 }
 
 .settings-body-inner {
-  /* Cards match PageCard's 560px (FTS page): 560 + 2×24 padding */
-  max-width: 608px;
+  max-width: 800px;
   margin: 0 auto;
-  padding: 0 24px 40px;
+  padding: 20px 32px 48px;
   box-sizing: border-box;
 }
 
-/* ── Sticky search bar ── */
-.settings-toolbar {
+.pane-toolbar {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--bg-primary);
-  padding: 24px 24px 20px;
-  margin-bottom: 4px;
-  margin-inline: -24px;
-}
-
-.nav-toggle-wrapper {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.narrow-only {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -20px -32px 0;
+  padding: 20px 32px 12px;
+  /* Same tint as the page so cards slide under it cleanly. */
+  background: var(--bg-toolbar);
+}
+.pane-toolbar .search-box {
+  flex: 1;
+  min-width: 0;
 }
 
-.search-container {
+/* The page title sits right above its first card, exactly like a group title above its card. */
+.pane-header {
+  display: flex;
+  align-items: center;
+  margin: 16px 0 0;
+  padding: 0 4px 14px;
+}
+
+.pane-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+.drawer-toggle {
+  display: none;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-inline-start: -6px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+}
+.drawer-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.drawer-toggle:hover {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+.no-results {
+  margin: 40px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+/* ── Search box: the home page search pill ── */
+.search-box {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   height: 32px;
-  padding: 0 10px;
-  background: var(--hover-bg);
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
+  padding-inline: 10px;
+  /* made like the cards: their fill and 12px corners, no border */
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border: none;
+  border-radius: 12px;
+  box-sizing: border-box;
 }
-
 .search-icon {
   flex-shrink: 0;
+  width: 16px;
+  height: 16px;
   color: var(--text-secondary);
 }
-
 .search-input {
   flex: 1;
   min-width: 0;
@@ -294,209 +354,224 @@ async function navigateToSection(sectionId: string) {
   font-size: 13px;
   color: var(--text-primary);
 }
-
-.nav-toggle-btn {
+.search-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.7;
+}
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-clear {
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  border-radius: 50%;
-}
-
-.nav-toggle-btn:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.nav-toggle-btn.active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-}
-
-.nav-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-start: 0;
-  min-width: 160px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  padding: 4px 0;
-}
-
-.nav-panel-item {
-  height: 32px;
-  padding: 0 14px;
-  text-align: start;
-  font-size: 13px;
-  color: var(--text-primary);
   background: transparent;
   border: none;
-  border-radius: 0;
-  cursor: pointer;
-  white-space: nowrap;
+  border-radius: 3px;
+}
+.search-clear:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-primary);
 }
 
-.nav-panel-item:hover {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-@container (min-width: 900px) {
-  .narrow-only {
-    display: none;
+/* ── Narrow: sidebar slides over as a drawer ── */
+@container settings-page (max-width: 860px) {
+  .drawer-toggle {
+    display: flex;
   }
-}
-
-/* Narrow: full width, no outer gutter (cards flatten below). Must stay last
-   so it overrides the base rules above. */
-@container settings-page (max-width: 600px) {
-  .settings-body,
-  .settings-toolbar {
-    /* Same as PageCard's full-width mode. */
-    background: var(--bg-primary);
+  .side-nav-wrap {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 20;
+    background: var(--bg-toolbar);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    /* Slides in from, and back out to, its own edge (right in RTL). */
+    visibility: hidden;
+    translate: -100% 0;
+    transition: translate 350ms cubic-bezier(0.25, 0.8, 0.25, 1), visibility 0s linear 350ms;
+  }
+  .side-nav-wrap:dir(rtl) {
+    translate: 100% 0;
+  }
+  .side-nav-wrap.open {
+    visibility: visible;
+    translate: 0 0;
+    transition: translate 350ms cubic-bezier(0.25, 0.8, 0.25, 1);
   }
   .settings-body-inner {
-    padding: 0 0 16px;
+    padding: 12px 16px 32px;
   }
-  .settings-toolbar {
-    padding: 8px var(--settings-narrow-gutter);
-    margin: 0;
+  .pane-toolbar {
+    margin: -12px -16px 0;
+    padding: 12px 16px 8px;
   }
 }
 </style>
 
-<!-- Section cards and headers consumed by all child section components -->
+<!-- Cards, rows and buttons used by every section component. -->
 <style>
+/* ── Category: as Edge, one soft card per group, the group's title on the page above it.
+   The rows carry the card fill; the first and last row of each run round the card's corners. ── */
 [data-section] {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 8px 24px 16px;
+  --settings-card-fill: color-mix(in srgb, var(--text-primary) 6%, transparent);
   margin-bottom: 24px;
-  scroll-margin-top: 64px;
+  animation: settings-card-in 120ms ease;
 }
 
-/* One heading level, one rule: the card header underline. A group of settings
-   that needs its own heading gets its own card instead of a heading nested
-   inside one — so no two rules can ever meet. */
-[data-section] > .section-label {
-  font-size: 15px;
-  position: sticky;
-  top: var(--settings-toolbar-h, 0px);
-  z-index: 5;
-  background: var(--bg-secondary);
-  /* Overlays the card top edge exactly (card padding 8px + border 1px), so when
-     stuck it still reads as the rounded top of the card. */
-  margin-top: -9px;
-  margin-inline: -25px;
-  padding-inline: 24px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px 8px 0 0;
-  font-weight: 600;
-  color: var(--text-primary);
-  padding-top: 21px;
-  padding-bottom: 10px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--border-color);
-  scroll-margin-top: 56px;
+@keyframes settings-card-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-/* Narrow: cards flatten into full-width sections, like the FTS page card. */
-@container settings-page (max-width: 600px) {
-  [data-section] {
-    border: none;
-    border-radius: 0;
-    background: none;
-    padding: 0 var(--settings-narrow-gutter);
-    margin: 0 0 4px;
-  }
-  [data-section] > .section-label {
-    background: var(--bg-primary);
-    margin-top: 0;
-    margin-inline: 0;
-    padding-inline: 0;
-    border-width: 0 0 1px;
-    border-radius: 0;
-    padding-top: 10px;
-    padding-bottom: 6px;
-    margin-bottom: 12px;
-  }
-  [data-section] .setting-row-item {
-    margin-bottom: 16px;
-  }
-}
-
+[data-section-inactive],
 [data-section-hidden] {
   display: none !important;
 }
 
-/* ── Row-style settings: rows are separated by spacing alone. The label sits
-   above its control on its own line, and the gap between rows is wider than
-   the gap inside one — that pairing is what groups them, so no borders. ── */
-[data-section] .setting-row-item {
-  margin-bottom: 28px;
-  padding: 0;
+/* The pane heading already names the open category, so the category's own label
+   shows only while searching (several categories on one page). */
+[data-section] > .section-label {
+  display: none;
 }
-
-/* Each row component ships its own default label type (see SettingRow.vue et
-   al) so it renders correctly outside this page — e.g. in the setup wizard,
-   which mounts from App.vue with no [data-section] ancestor. Here we override
-   it for the settings page's larger row style. */
-[data-section] .setting-row-item .setting-label {
-  font-size: 13.5px;
+.settings-page.searching [data-section] > .section-label {
+  /* the same title as a group title / the page title: 14px bold, 14px above its card */
+  display: block;
+  padding: 0 4px 14px;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--text-primary);
 }
 
-/* Settings-page buttons are sized by the SAME grid as ToggleGroup (keep the two
-   in sync): whatever box holds a .settings-btn becomes that grid, so every button
-   is exactly one כן/לא cell wide — no per-button wrapper or width, ever.
-   Anything else in that box (status text, banners, descriptions) takes a full row.
-   :is(div) lifts specificity over the holders' own scoped display rules. */
+/* ── Rows: label on the start side, control on the end side, no dividers - space parts
+   them. A control too wide to sit beside its label wraps under it. ── */
+[data-section] .setting-row-item {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  min-height: 60px;
+  margin: 0;
+  padding: 10px 24px;
+  box-sizing: border-box;
+  background: var(--settings-card-fill);
+}
+/* first row of a card */
+[data-section] .setting-row-item:first-child,
+[data-section] .section-label + .setting-row-item,
+[data-section] .settings-group-title + .setting-row-item {
+  padding-top: 20px;
+  border-start-start-radius: 12px;
+  border-start-end-radius: 12px;
+}
+/* last row of a card */
+[data-section] .setting-row-item:last-child,
+[data-section] .setting-row-item:has(+ .settings-group-title),
+[data-section] .setting-row-item:has(+ .switch-list),
+[data-section] .setting-row-item:has(+ .font-display-flat) {
+  padding-bottom: 20px;
+  border-end-start-radius: 12px;
+  border-end-end-radius: 12px;
+}
+/* A switch list is a subsection's own card: plain 60px rows, no dividers. */
+[data-section] .switch-list {
+  margin: 0;
+  padding: 10px 24px;
+  border-radius: 12px;
+  background: var(--settings-card-fill);
+}
+
+/* Rows that are not SettingRow (sliders, pickers) keep their own inner layout;
+   SettingRow lays out its text + control itself. */
+[data-section] .setting-row-item:not(.card-row, .card-slider) .setting-label {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+/* Group titles (General / Fonts / Text layout): bold, on the page, above their card. */
+[data-section] .settings-group-title {
+  padding: 40px 4px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+/* A subsection's hint sits under its title, above the card. */
+[data-section] .settings-group-hint {
+  margin-top: -8px;
+  padding: 0 4px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+[data-section] > .section-label + .settings-group-title,
+[data-section] > .settings-group-title:first-child {
+  padding-top: 0;
+}
+/* The font block is a wrapper div: let its rows and titles join the category's own flow. */
+[data-section] .font-display-flat {
+  display: contents;
+}
+
+/* Prose inside a card (descriptions, disclaimers, status). */
+[data-section] p {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+/* ── Buttons: one grid cell each, as before, in the Fluent standard style ── */
 [data-section] :is(div):has(> .settings-btn) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 8px 4px;
+  gap: 8px;
   align-items: center;
 }
-
 [data-section] :is(div):has(> .settings-btn) > :not(.settings-btn) {
   grid-column: 1 / -1;
 }
 
-/* The ONE settings-page button: one grid cell wide (wider only when its text
-   needs it), 28px high like a toggle.
-   Sections add only color variants (e.g. .reset-btn) — never their own size. */
 .settings-btn {
   justify-self: start;
-  margin-top: 4px;
+  margin-block: 4px;
   width: max-content;
   min-width: 100%;
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
+  /* reference: a small raised chip, a shade lighter than the card it sits on */
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: none;
+  border-radius: 8px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  transition: background-color 100ms ease;
 }
-
 .settings-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
 }
-
+.settings-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  color: var(--text-secondary);
+}
+.settings-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
 .settings-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
 </style>

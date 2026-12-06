@@ -23,17 +23,18 @@
 import { lsGet, lsSet } from '@/utils/persistence'
 
 const STORAGE_KEY = 'settings-view-state'
-interface SettingsViewState { scrollTop: number; searchQuery: string }
+interface SettingsViewState { scrollTop: number; searchQuery: string; activeSection?: string }
 
 const saved = lsGet<SettingsViewState>(STORAGE_KEY)
 let scrollTop = saved?.scrollTop ?? 0
 let searchQuery = saved?.searchQuery ?? ''
+let activeSection = saved?.activeSection ?? ''
 
 // Coalesced: scroll fires every frame, and a localStorage write per frame is waste.
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 function save(): void {
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => lsSet<SettingsViewState>(STORAGE_KEY, { scrollTop, searchQuery }), 200)
+  saveTimer = setTimeout(() => lsSet<SettingsViewState>(STORAGE_KEY, { scrollTop, searchQuery, activeSection }), 200)
 }
 
 export function getSettingsScrollTop(): number {
@@ -54,9 +55,20 @@ export function setSettingsSearchQuery(value: string): void {
   save()
 }
 
+/** The category page shown (Edge-style: one category at a time). */
+export function getSettingsActiveSection(): string {
+  return activeSection
+}
+
+export function setSettingsActiveSection(value: string): void {
+  activeSection = value
+  save()
+}
+
 /** Called when a settings tab closes, so the next one opens clean. */
 export function clearSettingsViewState(): void {
   scrollTop = 0
   searchQuery = ''
+  activeSection = ''
   save()
 }

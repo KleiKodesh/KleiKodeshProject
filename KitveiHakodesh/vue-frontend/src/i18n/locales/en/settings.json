@@ -13,21 +13,21 @@
   },
   "theme": {
     "section": "Theme",
-    "pickerHint": "The app interface colors",
+    "pickerHint": "Interface colors",
     "tintNav": "Background tint strength",
     "darkMode": "Dark mode",
-    "darkModeHint": "Switch between light and dark mode (Ctrl+L)",
+    "darkModeHint": "Ctrl+L",
     "light": "Light",
     "dark": "Dark",
     "hideScrollbars": "Hide scrollbars",
-    "hideScrollbarsHint": "Scrollbars are hidden and appear only while scrolling (Ctrl+Shift+H)",
+    "hideScrollbarsHint": "Shown only while scrolling (Ctrl+Shift+H)",
     "zoom": "Display size",
-    "zoomHint": "Changes the size of the whole app interface"
+    "zoomHint": "Size of the whole interface"
   },
   "app": {
     "section": "Application",
     "uiLanguage": "Interface language",
-    "uiLanguageHint": "Changing the language reloads the app",
+    "uiLanguageHint": "Reloads the app",
     "newTab": "Open new tab to",
     "newTabHint": "The page opened by a new tab",
     "newTabHome": "Home page",
@@ -36,14 +36,14 @@
     "newTabSearch": "Search",
     "recentNav": "Show recently opened",
     "recent": "Show recently opened documents on the home page",
-    "recentHint": "Shows shortcut tiles for recently opened files at the bottom of the home page",
+    "recentHint": "Tiles at the bottom of the home page",
     "frequentNav": "Frequent folders",
     "frequent": "Show frequent folders on the home page",
-    "frequentHint": "Folders files are opened from most; click to pick a file in the folder",
+    "frequentHint": "Folders you open files from most",
     "selectionToolbar": "Automatic menu when selecting text",
-    "selectionToolbarHint": "Quick actions that pop up when you select text. The right-click menu is not affected",
+    "selectionToolbarHint": "Pops up when you select text",
     "titleBarButtons": "Address bar buttons",
-    "titleBarButtonsHint": "Click a button to toggle whether it is shown"
+    "titleBarButtonsHint": "Click a button to show or hide it"
   },
   "font": {
     "weight300": "Thin",
@@ -54,19 +54,19 @@
     "header": "Heading font",
     "forBook": "book body",
     "forCommentary": "commentaries",
-    "headerHint": "Font for chapter and section headings",
+    "headerHint": "Chapter and section headings",
     "text": "Body text font",
-    "textHint": "Font for the book body text",
+    "textHint": "Book body text",
     "taamim": "Font for books with cantillation",
-    "taamimHint": "Font for body text in books marked with biblical cantillation",
+    "taamimHint": "For books with cantillation",
     "size": "Font size",
-    "sizeHint": "Text size relative to the default",
+    "sizeHint": "Relative to the default",
     "weight": "Font weight",
-    "weightHint": "Text weight. Books with cantillation have only two levels: regular and bold",
+    "weightHint": "Books with cantillation: regular or bold only",
     "lineHeight": "Line spacing",
-    "lineHeightHint": "Vertical distance between text lines",
+    "lineHeightHint": "Space between lines",
     "lineMode": "Spacing mode",
-    "lineModeHint": "'Exact' keeps identical spacing between all lines, even when a line has a large word. Note: a very large word may overlap the line above",
+    "lineModeHint": "'Exact' keeps even spacing; large words may overlap",
     "lineModeNormal": "Normal",
     "lineModeExact": "Exact",
     "default": "Default"
@@ -83,7 +83,9 @@
   "cancel": "Cancel",
   "page": {
     "nav": "Settings navigation",
-    "searchPlaceholder": "Search settings..."
+    "searchPlaceholder": "Search settings...",
+    "title": "Settings",
+    "noResults": "No matching settings"
   },
   "path": {
     "browse": "Browse",
@@ -98,7 +100,7 @@
     "localFilesSection": "Local file search",
     "librarySection": "Book library",
     "libraryMissing": "No book library found",
-    "libraryMissingHint": "Download this app's own copy, or install one you already downloaded. If you use the Otzaria or Zayit library, they update it themselves.",
+    "libraryMissingHint": "Download a copy, or install one you have",
     "libraryOwn": "This app's own copy of the library",
     "libraryOwnHint": "Updates are checked automatically; you can also check now.",
     "libraryUpdatesOff": "Library updates are turned off (see the Updates section).",
@@ -113,27 +115,27 @@
     "libraryCheckFailed": "Could not check for updates. Check your connection and try again.",
     "libraryOther": "Updates are off - you are using an external library",
     "service": "Windows service (recommended)",
-    "serviceHint": "Runs the library in the background as a Windows service: faster startup, a file search index of your documents, and the service stays ready between Word and the app. Installation asks for administrator approval once.",
+    "serviceHint": "Faster startup and file search; needs admin approval once",
     "installing": "Installing...",
     "install": "Install service",
     "hbFolder": "Folder for keeping HebrewBooks books permanently (optional)",
-    "hbFolderHint": "By default, downloaded books are kept in a temporary cache of the last 10 books. Choose a folder to keep every downloaded book permanently; it is created if missing. You can choose the book folder of the digital bookshelf app.",
+    "hbFolderHint": "Keeps every downloaded book; otherwise only the last 10",
     "noFolder": "No folder selected",
     "indexSection": "Search index",
     "indexFolder": "Folder for the full-text search index",
-    "indexFolderHint": "The search index is large. Choose another folder or drive to keep it there; an \"FtsIndex\" folder is created inside it. The app restarts and moves the existing index there (a large index on another drive can take a while). The uninstaller removes the \"FtsIndex\" folder too.",
+    "indexFolderHint": "The index is large; moving it restarts the app",
     "indexFolderDefault": "Beside the app (default)",
     "indexFolderUnreachable": "The index folder \"{folder}\" cannot be reached (a disconnected drive or network folder?). Search is unavailable until you reconnect it or choose another folder.",
     "indexMoveFailed": "The old index could not be moved and is still in \"{folder}\" ({reason}). Delete that folder yourself to free the space; a new index is being built in the chosen folder.",
     "indexFolderNotUsable": "That folder cannot be used (not reachable or not writable). Choose another folder.",
     "dbPath": "Set database path",
-    "dbPathHint": "Changing the path restarts the data service and rebuilds the search index if needed.",
+    "dbPathHint": "Changing it restarts the data service",
     "freeOwnLibraryTitle": "Free disk space?",
     "freeOwnLibraryDesc": "You switched to another library. The copy this app downloaded earlier takes about {size} GB. Delete it? Cancel keeps it.",
     "freeOwnLibraryConfirm": "Delete the copy",
     "noPath": "No path selected",
     "excluded": "Excluded folders",
-    "excludedHint": "Folders excluded from file search results. Changes take effect immediately; no index rebuild needed."
+    "excludedHint": "Hidden from file search results"
   },
   "libraries": {
     "removeDataTitle": "Remove this library?",
@@ -141,7 +143,7 @@
     "removeKeep": "Remove, keep my notes",
     "removeDelete": "Remove and delete my notes",
     "title": "Library extensions",
-    "desc": "Each library is a database file. Its folders join the main library's folders of the same name.",
+    "desc": "Folders merge with same-name main library folders",
     "empty": "No extra libraries added.",
     "add": "Add extension",
     "remove": "Remove",
@@ -162,7 +164,7 @@
     "rowsLeft": "Those on {count} lines of a book that is no longer in the library were left as they were.",
     "updateFailed": "The update failed: {error}",
     "autoUpdate": "Update automatically",
-    "autoUpdateHint": "Checks the update address this library file provides, once a day while the app runs, and installs a newer version by itself. It might not work: the address can change or stop answering, and the download is large.",
+    "autoUpdateHint": "Checks daily; may stop working, large download",
     "rename": "Click to rename the tag shown after this library's books",
     "checkUpdate": "Check for update",
     "checkingUpdate": "Checking…",
@@ -171,7 +173,7 @@
     "updateAvailable": "Version {latest} is available (installed: {installed}). Download: {size} MB.",
     "checkFailed": "Could not check for an update: {error}",
     "listFailed": "Could not read the list of libraries",
-    "restartHint": "Reopen the catalog to see the change."
+    "restartHint": "Reopen the catalog to see it"
   },
   "calendar": {
     "section": "Calendar and clock",
@@ -182,23 +184,23 @@
     "wholeCity": "The whole city",
     "pickCity": "Choose a city",
     "citySearch": "Search a place",
-    "cityHint": "Calendar prayer times are calculated for this city",
+    "cityHint": "Prayer times are calculated for this city",
     "clock": "Show clock in full screen",
-    "clockHint": "A transparent clock in the bottom-left corner while in full screen",
+    "clockHint": "Shown in full screen, bottom-left corner",
     "cityHintWizard": "The city used to calculate calendar prayer times",
     "community": "Community custom",
-    "communityHint": "Decides which time is shown first for each zman. \"City custom\" follows the custom of the chosen city",
+    "communityHint": "Which time is shown first for each zman",
     "communityDefault": "City custom (general)"
   },
   "censor": {
     "section": "Divine name covering",
     "main": "Cover the explicit divine name",
-    "mainHint": "Choose how the explicit divine name is written. The full-spelling option turns off covering for all divine names",
+    "mainHint": "Full spelling turns off all covering",
     "elokimNav": "Cover E-lokim",
     "elokim": "Cover the name E-lokim",
-    "elokimHint": "Also applies to related forms. When a letter is replaced, vowels and cantillation stay in place",
+    "elokimHint": "Vowels and cantillation stay in place",
     "other": "Cover other divine names with a hyphen",
-    "otherHint": "Names with no letter to replace, so they can only be split with a hyphen. Click a name to toggle covering"
+    "otherHint": "Split with a hyphen; click a name to toggle"
   },
   "reportProblem": {
     "label": "Found a problem or have a suggestion?"
@@ -220,10 +222,10 @@
     "checkNow": "Check now",
     "disableNav": "Turn off update checks",
     "disable": "Turn off automatic update checks",
-    "disableHint": "When set to Yes the app will not check for or download new versions. Shared with the Word add-in.",
+    "disableHint": "No new app versions; also the Word add-in",
     "disableLibrary": "Turn off automatic library updates",
     "disableLibraryNav": "Library updates",
-    "disableLibraryHint": "When set to Yes the books library the app downloaded will not be updated automatically."
+    "disableLibraryHint": "The downloaded library won't update automatically"
   },
   "tint": {
     "asTheme": "As in theme",
@@ -235,7 +237,7 @@
     "section": "Book display",
     "rememberNav": "Remember last position",
     "remember": "Remember last position in book",
-    "rememberHint": "When reopening a book, the app returns to where you stopped reading",
+    "rememberHint": "Reopen a book where you stopped",
     "toolbarPosition": "Toolbar position",
     "top": "Top",
     "bottom": "Bottom",
@@ -254,7 +256,7 @@
     "section": "Commentary display",
     "syncNav": "Sync commentaries",
     "sync": "Sync commentaries by default when opening a book",
-    "syncHint": "Can be changed per book with the sync commentaries toolbar button",
+    "syncHint": "Per book: toolbar sync button",
     "fontNav": "Commentary font"
   },
   "reset": {
@@ -272,11 +274,11 @@
     "alsoNotes": "Also delete my highlights, notes and bookmarks",
     "alsoLibraries": "Also remove the libraries I added (the files stay)",
     "alsoIndexFolder": "Also move the search index back to the default folder",
-    "settingsDesc": "Resets only display and reading settings to defaults. The database, reading history and open tabs are kept.",
-    "searchIndexDesc": "Deletes the search index and rebuilds it. Other app data is not affected.",
-    "catalogDesc": "Deletes the book title and table of contents search index and rebuilds it from the library. Other app data is not affected.",
-    "filesDesc": "Deletes the file search index and rebuilds it from scratch. Rebuilding may take a few minutes.",
-    "allDesc": "Deletes all app data: settings, reading history, scroll positions, open tabs, and the library, catalog and file search indexes. Your notes and added libraries are kept unless you choose otherwise. This cannot be undone."
+    "settingsDesc": "Display and reading only; history and tabs kept",
+    "searchIndexDesc": "Deletes and rebuilds the search index",
+    "catalogDesc": "Rebuilds the title and contents index",
+    "filesDesc": "Rebuilds from scratch; may take minutes",
+    "allDesc": "Deletes all app data; notes kept. Cannot be undone"
   },
   "themeName": {
     "default": "Default",
@@ -579,5 +581,12 @@
       "notorashi": "Rashi script font",
       "fluent": "Interface icons"
     }
+  },
+  "group": {
+    "general": "General",
+    "fonts": "Fonts",
+    "layout": "Text layout",
+    "mainLibrary": "Main library",
+    "indexes": "Reset indexes"
   }
 }

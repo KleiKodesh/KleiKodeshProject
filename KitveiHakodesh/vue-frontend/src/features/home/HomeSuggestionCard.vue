@@ -233,9 +233,9 @@ function onRemove() {
   padding: 8px 12px;
   /* Fluent/iOS: spacing separates items, not lines. A barely-there fill gives
      each item a body (focus) without the grid reading as boxes; no border. */
-  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--text-primary);
   text-align: start;
   cursor: pointer;

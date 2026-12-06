@@ -9,6 +9,7 @@ import {
 } from '@/utils/censorDivineNames'
 import SettingRow from './SettingRow.vue'
 import ToggleGroup from './ToggleGroup.vue'
+import SettingsSwitchList from './SettingsSwitchList.vue'
 
 const settings = useSettingsStore()
 const { divineNameMode, elokimMode, otherNamesSelected } = storeToRefs(settings)
@@ -51,57 +52,20 @@ function toggleOtherName(key: OtherNameKey) {
       <ToggleGroup v-model="elokimMode" :options="[...ELOKIM_MODE_OPTIONS]" />
     </SettingRow>
 
-    <SettingRow
+    <!-- A subsection: its title (and hint) on the page, then its own card of switch rows. -->
+    <div
       v-if="divineNameMode !== 'none'"
       id="nav-censor-other-names"
+      class="settings-group-title"
       :data-nav-label="$t('settings.censor.other')"
-      :label="$t('settings.censor.other')"
-      :hint="$t('settings.censor.otherHint')"
-      wrap
-    >
-      <div class="other-names-chips">
-        <button
-          v-for="opt in OTHER_NAME_OPTIONS"
-          :key="opt.value"
-          class="other-name-chip"
-          :class="{ active: isOtherNameCensored(opt.value) }"
-          :title="opt.label"
-          @click="toggleOtherName(opt.value)"
-        >{{ opt.label }}</button>
-      </div>
-    </SettingRow>
+    >{{ $t('settings.censor.other') }}</div>
+    <div v-if="divineNameMode !== 'none'" class="settings-group-hint">{{ $t('settings.censor.otherHint') }}</div>
+    <SettingsSwitchList
+      v-if="divineNameMode !== 'none'"
+      :items="OTHER_NAME_OPTIONS"
+      :is-on="isOtherNameCensored"
+      @toggle="toggleOtherName"
+    />
   </div>
 </template>
 
-<style scoped>
-.other-names-chips {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 4px;
-  width: 100%;
-}
-
-.other-name-chip {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  cursor: pointer;
-  font-size: 12px;
-  border-radius: 4px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.other-name-chip:hover {
-  background: var(--hover-bg);
-}
-
-.other-name-chip.active {
-  background: var(--accent-color);
-  color: white;
-  border-color: var(--accent-color);
-}
-</style>

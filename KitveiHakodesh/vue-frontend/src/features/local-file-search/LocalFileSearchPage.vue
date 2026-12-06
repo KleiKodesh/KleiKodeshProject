@@ -371,8 +371,7 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
   align-items: center;
   gap: 12px;
   padding: 28px 40px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   border-radius: 12px;
 }
 .opening-spinner {

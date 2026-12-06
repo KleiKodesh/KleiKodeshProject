@@ -196,9 +196,8 @@ async function copyCard() {
 .bio-card {
   margin: 0 var(--page-gutter, 16px) 10px;
   padding: 12px 16px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 .bio-head {
   display: flex;

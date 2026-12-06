@@ -60,6 +60,7 @@ const linesContentMaxWidthSlider = computed({
   <!-- ── תצוגת ספר ── -->
   <div data-section="section-book-display" :data-section-label="$t('settings.book.section')">
     <div id="section-book-display" class="section-label">{{ $t('settings.book.section') }}</div>
+    <div class="settings-group-title">{{ $t('settings.book.section') }}</div>
 
     <SettingRow
       id="nav-resume-last-read"
@@ -125,6 +126,7 @@ const linesContentMaxWidthSlider = computed({
   <!-- ── תצוגת פירושים ── -->
   <div data-section="section-commentary-display" :data-section-label="$t('settings.commentary.section')">
     <div id="section-commentary-display" class="section-label">{{ $t('settings.commentary.section') }}</div>
+    <div class="settings-group-title">{{ $t('settings.commentary.section') }}</div>
 
     <SettingRow
       id="nav-auto-sync-commentary"

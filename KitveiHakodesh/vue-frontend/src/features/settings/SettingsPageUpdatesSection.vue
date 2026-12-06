@@ -167,33 +167,32 @@ const isCheckNowVisible = computed(
 .updates-status {
   width: 100%;
 }
-
 .updates-status-text {
   font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
-
 .updates-progress-track {
   height: 4px;
-  margin-block: 6px;
+  margin-block: 8px;
   border-radius: 2px;
-  background: var(--border-color);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
   overflow: hidden;
 }
-
 .updates-progress-fill {
   height: 100%;
+  border-radius: 2px;
   background: var(--accent-color);
   transition: width 0.25s ease;
 }
-
+/* Primary action: Fluent accent button. */
 .updates-install-button {
   color: var(--text-on-accent, #fff);
   background: var(--accent-color);
   border-color: var(--accent-color);
 }
-
 .updates-install-button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-color) 85%, #000);
+  background: color-mix(in srgb, var(--accent-color) 90%, #000);
+  border-color: color-mix(in srgb, var(--accent-color) 90%, #000);
 }
 </style>

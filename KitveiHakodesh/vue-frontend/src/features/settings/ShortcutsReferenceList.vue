@@ -178,7 +178,7 @@ const hasRoomForSideCommentary = computed(() => windowWidth.value >= SIDE_COMMEN
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 10px 0 4px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  border-bottom: 0;
   margin-bottom: 4px;
 }
 
@@ -221,10 +221,9 @@ kbd {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 1px 0 var(--border-color);
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: none;
+  border-radius: 6px;
   white-space: nowrap;
   direction: ltr;
 }

@@ -178,56 +178,59 @@ defineExpose({ moreMenuRow })
   color: var(--accent-color);
 }
 
-/* ── Panel (BookViewWordLinkMarkersDropdown look) ── */
+/* ── Panel: soft rounded card, no outline (full-text search options look) ── */
 .font-settings-panel {
   position: fixed;
   overflow-y: auto;
   background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  border: none;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   z-index: 1000;
-  padding: 4px 10px 8px;
+  padding: 10px 12px 12px;
   direction: rtl;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
 }
 
+/* Tabs: equal soft grey chips, the chosen one solid accent with white text. */
 .tabs {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
-  border-bottom: 1px solid var(--border-color);
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 .tabs button {
-  flex: 1;
   height: 30px;
   font-size: 13px;
-  color: var(--text-secondary);
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
+  color: var(--text-primary);
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+.tabs button:hover:not(.selected) {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
 .tabs button.selected {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent-color);
+  background: var(--accent-color);
+  color: #fff;
 }
 .panel-footer {
   display: flex;
   justify-content: flex-end;
-  border-top: 1px solid var(--border-color);
-  margin-top: 6px;
-  padding-top: 8px;
+  margin-top: 10px;
 }
 .make-default {
-  height: 28px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 14px;
   font-size: 13px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
 }
 .make-default:not(:disabled):hover {
-  border-color: var(--accent-color);
-  color: var(--accent-color);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
 .make-default:disabled {
   opacity: 0.5;

@@ -8,11 +8,16 @@ import SettingRow from './SettingRow.vue'
 import ToggleGroup from './ToggleGroup.vue'
 
 import { useI18n } from 'vue-i18n'
+import { useSettingsCardStyle } from './settingsCardStyle'
 
 const { t } = useI18n()
 
 /** Every label names its target (book body or commentaries) so the two panes are never confused. */
+// On the settings page each category has its own page, so the target is already named
+// by the page heading: the suffix only adds noise there.
+const cardStyle = useSettingsCardStyle()
 function withTarget(label: string): string {
+  if (cardStyle) return label
   return `${label} - ${t(props.forCommentary ? 'settings.font.forCommentary' : 'settings.font.forBook')}`
 }
 
@@ -102,11 +107,11 @@ function onTeamimToggle() {
 </script>
 
 <template>
-  <div v-bind="$attrs">
+  <div v-bind="$attrs" :class="{ 'font-display-flat': cardStyle }">
+    <div v-if="cardStyle" class="settings-group-title">{{ $t('settings.group.fonts') }}</div>
     <FontSelectorCmp
       ref="headerFontRef"
       :label="withTarget($t('settings.font.header'))"
-      :hint="$t('settings.font.headerHint')"
       :model-value="headerFont"
       font-type="sans-serif"
       :default-font="defaultHeaderFont"
@@ -116,7 +121,6 @@ function onTeamimToggle() {
     <FontSelectorCmp
       ref="textFontRef"
       :label="withTarget($t('settings.font.text'))"
-      :hint="$t('settings.font.textHint')"
       :model-value="textFont"
       font-type="serif"
       :default-font="defaultTextFont"
@@ -134,9 +138,9 @@ function onTeamimToggle() {
       @update:model-value="emit('update:teamimTextFont', $event)"
       @toggle="onTeamimToggle"
     />
+    <div v-if="cardStyle" class="settings-group-title">{{ $t('settings.group.layout') }}</div>
     <SliderSetting
       :label="withTarget($t('settings.font.size'))"
-      :hint="$t('settings.font.sizeHint')"
       :model-value="fontSize"
       :min="50"
       :max="200"
@@ -156,7 +160,6 @@ function onTeamimToggle() {
     />
     <SliderSetting
       :label="withTarget($t('settings.font.lineHeight'))"
-      :hint="$t('settings.font.lineHeightHint')"
       :model-value="linePadding"
       :min="1.2"
       :max="3.0"

@@ -2,15 +2,16 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, reactive } from 'vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import SettingsIndexResetRow from './SettingsIndexResetRow.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSettings } from './useSettingsPage'
 import { resetting, resetEverything } from './appResetState'
 import { showToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
+import { IconChevronLeft20Regular } from '@iconify-prerendered/vue-fluent'
 import type { AppResetChoices } from '@/webview-host/bridge'
 
-const { resetSettings, resetSearchIndex, resetDocumentLocatorIndex, resetCatalogTocIndex } =
-  useSettings()
+const { resetSettings, resetSearchIndex, resetCatalogTocIndex, resetDocumentLocatorIndex } = useSettings()
 
 type ConfirmAction = {
   label: string
@@ -57,33 +58,6 @@ function confirmResetSettings() {
   })
 }
 
-function confirmResetSearchIndex() {
-  confirmAction({
-    label: t('composables.index.rebuildFullTextSearch'),
-    desc: t('settings.reset.searchIndexConfirm'),
-    action: resetSearchIndex,
-    successMessage: t('settings.reset.searchIndexDone'),
-  })
-}
-
-function confirmResetCatalogTocIndex() {
-  confirmAction({
-    label: t('composables.index.rebuildCatalogToc'),
-    desc: t('settings.reset.catalogConfirm'),
-    action: resetCatalogTocIndex,
-    successMessage: t('settings.reset.catalogDone'),
-  })
-}
-
-function confirmResetDocumentLocatorIndex() {
-  confirmAction({
-    label: t('composables.index.rebuildLocalFiles'),
-    desc: t('settings.reset.filesConfirm'),
-    action: resetDocumentLocatorIndex,
-    successMessage: t('settings.reset.filesDone'),
-  })
-}
-
 // What the app reset does only when ticked. Unticked every time the dialog opens.
 const resetChoices = reactive<AppResetChoices>({
   deleteNotes: false,
@@ -111,37 +85,50 @@ const hostWindow = useHostWindow()
   <div data-section="section-reset" :data-section-label="$t('settings.reset.section')">
     <div id="section-reset" class="section-label">{{ $t('settings.reset.section') }}</div>
 
+    <!-- Edge-style: each reset is a whole clickable row that opens its confirm dialog. -->
     <div class="reset-list">
-      <div class="reset-group">
-        <button class="settings-btn reset-btn" @click="confirmResetSettings">{{ $t('settings.reset.settings') }}</button>
-        <p class="reset-description" data-search-ignore>
-          {{ $t('settings.reset.settingsDesc') }}
-        </p>
-      </div>
-      <div class="reset-group">
-        <button class="settings-btn reset-btn" @click="confirmResetSearchIndex">{{ $t('composables.index.rebuildFullTextSearch') }}</button>
-        <p class="reset-description" data-search-ignore>
-          {{ $t('settings.reset.searchIndexDesc') }}
-        </p>
-      </div>
-      <div class="reset-group">
-        <button class="settings-btn reset-btn" @click="confirmResetCatalogTocIndex">{{ $t('composables.index.rebuildCatalogToc') }}</button>
-        <p class="reset-description" data-search-ignore>
-          {{ $t('settings.reset.catalogDesc') }}
-        </p>
-      </div>
-      <div class="reset-group">
-        <button class="settings-btn reset-btn" @click="confirmResetDocumentLocatorIndex">{{ $t('composables.index.rebuildLocalFiles') }}</button>
-        <p class="reset-description" data-search-ignore>
-          {{ $t('settings.reset.filesDesc') }}
-        </p>
-      </div>
-      <div class="reset-group">
-        <button class="settings-btn reset-btn" @click="confirmResetAll">{{ RESET_ALL_LABEL }}</button>
-        <p class="reset-description" data-search-ignore>
-          {{ $t('settings.reset.allDesc') }}
-        </p>
-      </div>
+      <button type="button" class="reset-row" @click="confirmResetSettings">
+        <span class="reset-row-text">
+          <span class="reset-row-title">{{ $t('settings.reset.settings') }}</span>
+          <span class="reset-row-desc" data-search-ignore>{{ $t('settings.reset.settingsDesc') }}</span>
+        </span>
+        <IconChevronLeft20Regular class="reset-row-chevron" />
+      </button>
+      <!-- The one destructive-to-everything action, in red. -->
+      <button type="button" class="reset-row danger" @click="confirmResetAll">
+        <span class="reset-row-text">
+          <span class="reset-row-title">{{ RESET_ALL_LABEL }}</span>
+          <span class="reset-row-desc" data-search-ignore>{{ $t('settings.reset.allDesc') }}</span>
+        </span>
+        <IconChevronLeft20Regular class="reset-row-chevron" />
+      </button>
+    </div>
+    <!-- The index rebuilds, each also offered in its own section (search index, library,
+         local files): the same row component, so both places behave alike. Their own card,
+         under their own group title. -->
+    <div class="settings-group-title">{{ $t('settings.group.indexes') }}</div>
+    <div class="reset-index-list">
+      <SettingsIndexResetRow
+        :label="$t('composables.index.rebuildFullTextSearch')"
+        :desc="$t('settings.reset.searchIndexDesc')"
+        :confirm-desc="$t('settings.reset.searchIndexConfirm')"
+        :success-message="$t('settings.reset.searchIndexDone')"
+        :action="resetSearchIndex"
+      />
+      <SettingsIndexResetRow
+        :label="$t('composables.index.rebuildCatalogToc')"
+        :desc="$t('settings.reset.catalogDesc')"
+        :confirm-desc="$t('settings.reset.catalogConfirm')"
+        :success-message="$t('settings.reset.catalogDone')"
+        :action="resetCatalogTocIndex"
+      />
+      <SettingsIndexResetRow
+        :label="$t('composables.index.rebuildLocalFiles')"
+        :desc="$t('settings.reset.filesDesc')"
+        :confirm-desc="$t('settings.reset.filesConfirm')"
+        :success-message="$t('settings.reset.filesDone')"
+        :action="resetDocumentLocatorIndex"
+      />
     </div>
   </div>
 
@@ -176,41 +163,72 @@ const hostWindow = useHostWindow()
 </template>
 
 <style scoped>
-.reset-description {
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  margin: 4px 0 0;
-}
-
-/* All reset buttons share one column, as wide as the longest label: each group is
-   a subgrid of this list, so their buttons line up at the same width. Overrides
-   the page-wide button grid in SettingsPage.vue for this section only. */
+/* The resets list is a soft card like every other settings group: the card fill, 12px
+   corners. The index list needs no fill of its own: its rows are setting rows, which already
+   carry the card fill and round the card's corners (a second fill here doubled it). */
 .reset-list {
-  display: grid;
-  grid-template-columns: max-content 1fr;
+  margin-bottom: 12px;
+  background: var(--settings-card-fill);
+  border-radius: 12px;
+  overflow: hidden;
 }
-
-.reset-list > .reset-group {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  gap: 0;
-  padding: 6px 0;
+.reset-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 24px;
+  box-sizing: border-box;
+  text-align: start;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: background-color 100ms ease;
 }
-
-.reset-group + .reset-group {
-  margin-top: 8px;
+.reset-row:hover {
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
-
-.reset-btn {
+.reset-row:active {
+  background: color-mix(in srgb, var(--text-primary) 2%, transparent);
+}
+.reset-row:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+.reset-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reset-row-title {
+  font-size: 14px;
+  line-height: 20px;
+}
+.reset-row-desc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.reset-row-chevron {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+}
+.reset-row-chevron:dir(ltr) {
+  scale: -1 1;
+}
+.reset-row.danger .reset-row-title {
   color: var(--status-danger);
-  border-color: color-mix(in srgb, var(--status-danger) 40%, transparent);
-  background: color-mix(in srgb, var(--status-danger) 8%, transparent);
+  font-weight: 600;
 }
-
-.reset-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+.reset-row.danger:hover {
+  background: color-mix(in srgb, var(--status-danger) 6%, transparent);
 }
 </style>
 

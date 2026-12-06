@@ -365,6 +365,7 @@ async function finishRemoval(deleteData: boolean) {
 <template>
   <div data-section="section-library" :data-section-label="$t('settings.advanced.librarySection')">
     <div id="section-library" class="section-label">{{ $t('settings.advanced.librarySection') }}</div>
+    <div class="settings-group-title">{{ $t('settings.group.mainLibrary') }}</div>
 
     <SettingRow
       v-if="!dbExists"
@@ -382,7 +383,7 @@ async function finishRemoval(deleteData: boolean) {
     <SettingRow
       v-else
       :label="isOwnLibrary ? $t('settings.advanced.libraryOwn') : $t('settings.advanced.libraryOther')"
-      :hint="isOwnLibrary ? (isUpdatesOff ? $t('settings.advanced.libraryUpdatesOff') : $t('settings.advanced.libraryOwnHint')) : ''"
+      :hint="isOwnLibrary && isUpdatesOff ? $t('settings.advanced.libraryUpdatesOff') : ''"
     >
       <template v-if="isOwnLibrary && !isUpdatesOff">
         <button class="settings-btn" :disabled="isChecking || libraryDownload.isRunning.value" @click="checkNow">
@@ -393,10 +394,7 @@ async function finishRemoval(deleteData: boolean) {
       </template>
     </SettingRow>
 
-    <SettingRow
-      :label="$t('settings.advanced.dbPath')"
-      :hint="$t('settings.advanced.dbPathHint')"
-    >
+    <SettingRow :label="$t('settings.advanced.dbPath')" :title="$t('settings.advanced.dbPathHint')">
       <SettingsPagePathField
         :value="dbPath"
         :placeholder="$t('settings.advanced.noPath')"
@@ -408,13 +406,11 @@ async function finishRemoval(deleteData: boolean) {
       />
     </SettingRow>
 
-    <SettingRow
-      :label="$t('settings.libraries.title')"
-      :hint="$t('settings.libraries.desc')"
-    >
-      <div class="libraries">
+    <div class="settings-group-title" :title="$t('settings.libraries.desc')">{{ $t('settings.libraries.title') }}</div>
+    <div class="libraries">
         <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
         <div v-for="library in libraries" :key="library.slot" class="libraries-item">
+          <IconDatabaseLink20Regular class="libraries-icon" />
           <div class="libraries-text">
             <input
               v-if="renamingSlot === library.slot"
@@ -433,9 +429,9 @@ async function finishRemoval(deleteData: boolean) {
             >{{ library.label }}</span>
             <span class="libraries-path">{{ library.path }}</span>
             <span v-if="library.problem" class="libraries-problem">{{ library.problem }}</span>
-            <span v-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
+            <span v-else-if="updateRunLine(library.slot)" class="libraries-update">{{ updateRunLine(library.slot) }}</span>
             <span v-else-if="updateLine(library.slot)" class="libraries-update">{{ updateLine(library.slot) }}</span>
-            <label v-if="library.hasUpdateSource || library.autoUpdate" class="libraries-auto">
+            <label v-if="library.hasUpdateSource || library.autoUpdate" class="libraries-auto" :title="$t('settings.libraries.autoUpdateHint')">
               <input
                 type="checkbox"
                 :checked="library.autoUpdate"
@@ -444,11 +440,10 @@ async function finishRemoval(deleteData: boolean) {
               />
               <span>{{ $t('settings.libraries.autoUpdate') }}</span>
             </label>
-            <span v-if="library.hasUpdateSource" class="libraries-update">{{ $t('settings.libraries.autoUpdateHint') }}</span>
           </div>
           <button
             v-if="canUpdate(library.slot)"
-            class="libraries-update-now"
+            class="settings-btn libraries-update-now"
             :disabled="isLibrariesBusy || isUpdateRunning(library.slot)"
             @click="updateLibrary(library.slot)"
           >
@@ -479,8 +474,7 @@ async function finishRemoval(deleteData: boolean) {
 
         <MessageBanner v-if="librariesError" :message="librariesError" @dismiss="librariesError = ''" />
         <p v-if="isLibrariesChanged" class="libraries-note">{{ $t('settings.libraries.restartHint') }}</p>
-      </div>
-    </SettingRow>
+    </div>
 
     <ConfirmDialog
       v-if="pendingRemoval"
@@ -499,162 +493,167 @@ async function finishRemoval(deleteData: boolean) {
 <style scoped>
 .library-check-result {
   display: block;
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
+/* Edge "site permissions" style list: rows with hairline dividers inside the card. */
 .libraries {
   width: 100%;
   box-sizing: border-box;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
 }
-
 .libraries-empty,
 .libraries-note {
-  margin: 4px 0;
+  margin: 0;
+  padding: 8px 0;
   font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
-
+/* One grid per row - icon | text | actions - with fixed icon and action tracks, so every
+   library's text and buttons start at the same place. */
 .libraries-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-auto-flow: column;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: 12px;
+  column-gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  font-size: 14px;
   color: var(--text-primary);
+  border-block-end: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
-
 .libraries-text {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-block: 4px;
 }
-
 .libraries-label-edit {
   cursor: text;
 }
-
+/* Soft text input: page colour on the card tint, accent edge on focus. */
 .libraries-rename {
   width: 100%;
+  height: 32px;
   box-sizing: border-box;
-  padding: 1px 4px;
+  padding: 0 8px;
   font: inherit;
-  font-weight: 600;
+  font-size: 14px;
   color: var(--text-primary);
-  background: var(--bg-primary);
-  border: 1px solid var(--accent-color);
-  border-radius: 3px;
+  /* text field (derived): sunken a shade below the card, hairline outline like the search box */
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  outline: none;
 }
-
+.libraries-rename:focus {
+  border-color: var(--accent-color);
+}
 .libraries-label {
-  font-weight: 600;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-primary);
 }
-
 .libraries-path {
   direction: ltr;
   text-align: end;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
-
 .libraries-update-now {
   flex: none;
-  padding: 2px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background: var(--control-bg);
-  color: var(--text-primary);
-  font-size: 12px;
-  cursor: pointer;
 }
-
-.libraries-update-now:hover:not(:disabled) {
-  background: var(--control-bg-hover);
-}
-
 .libraries-auto {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 12px;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
   color: var(--text-primary);
   cursor: pointer;
 }
-
+.libraries-auto input {
+  accent-color: var(--accent-color);
+}
 .libraries-update {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
-
 .libraries-problem {
+  font-size: 12px;
+  line-height: 16px;
   color: var(--status-danger);
 }
-
+/* Fluent subtle icon button. */
 .libraries-remove {
   flex: none;
   display: inline-flex;
-  padding: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
 }
-
 .libraries-remove:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
-
-.libraries-remove.libraries-check:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.libraries-remove.libraries-check svg {
-  color: var(--text-secondary);
-}
-
 .libraries-remove:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-
 /* theme.css pins `svg { color: var(--text-secondary) }`; re-point the icons. */
 .libraries-remove svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+}
+.libraries-remove:not(.libraries-check):hover:not(:disabled) svg {
   color: var(--status-danger);
 }
-
+.libraries-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+}
+/* Buttons after the text share the last track, side by side. */
+.libraries-item > button:not(.libraries-add) {
+  grid-row: 1;
+}
 .libraries-add {
+  display: flex;
+  gap: 12px;
   width: 100%;
   border: none;
   background: transparent;
   cursor: pointer;
-  padding: 0;
   text-align: start;
+  font: inherit;
+  font-size: 14px;
   color: var(--accent-color);
 }
-
 .libraries-add:hover:not(:disabled) span {
   text-decoration: underline;
 }
-
 .libraries-add:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-
 .libraries-add svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   color: inherit;
 }
 </style>

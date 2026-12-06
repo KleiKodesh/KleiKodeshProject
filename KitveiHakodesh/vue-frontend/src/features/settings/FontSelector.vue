@@ -5,8 +5,13 @@ import { useDropdownClose } from '@/composables/useDropdownClose'
 import { IconChevronDown20Regular, IconChevronUp20Regular } from '@iconify-prerendered/vue-fluent'
 import { detectAvailableFonts, BUNDLED_FONTS } from '@/webview-host/fontsApi'
 import HintIcon from '@/components/HintIcon.vue'
+import SettingRow from './SettingRow.vue'
+import { useSettingsCardStyle } from './settingsCardStyle'
 
 const hostWindow = useHostWindow()
+// Settings page: an Edge-style card row (SettingRow) with the picker at the end.
+// Setup wizard / book view: label above the picker, as before.
+const cardStyle = useSettingsCardStyle()
 
 const props = defineProps<{
   label: string
@@ -98,9 +103,12 @@ defineExpose({ isOpen })
 </script>
 
 <template>
-  <div class="setting-row setting-row-item">
-    <label class="setting-label">{{ label }}<HintIcon v-if="hint" :hint="hint" /></label>
-    <div ref="boxRef" class="select-box" @click="toggle" tabindex="0">
+  <component
+    :is="cardStyle ? SettingRow : 'div'"
+    v-bind="cardStyle ? { label, hint } : { class: 'setting-row setting-row-item' }"
+  >
+    <label v-if="!cardStyle" class="setting-label">{{ label }}<HintIcon v-if="hint" :hint="hint" /></label>
+    <div ref="boxRef" class="select-box" :class="{ card: cardStyle }" @click="toggle" tabindex="0">
       <span class="select-display">{{ displayName }}</span>
       <span class="select-preview" :style="{ fontFamily: modelValue }">אבג דהו</span>
       <component
@@ -130,7 +138,7 @@ defineExpose({ isOpen })
         </div>
       </div>
     </Teleport>
-  </div>
+  </component>
 </template>
 
 <style scoped>
@@ -161,12 +169,12 @@ defineExpose({ isOpen })
   cursor: pointer;
   user-select: none;
   box-sizing: border-box;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: 1px solid transparent;
+  border-radius: 8px;
 }
 .select-box:hover {
-  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
 }
 
 .select-display {
@@ -188,6 +196,37 @@ defineExpose({ isOpen })
   color: var(--text-secondary);
   flex-shrink: 0;
 }
+/* Settings page dropdown: 30px raised chip, 6px corners. */
+.select-box.card {
+  width: 260px;
+  max-width: 100%;
+  height: 30px;
+  padding-inline: 10px 8px;
+  gap: 8px;
+  /* the full-text search options chip look: soft grey fill, no border */
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.select-box.card:hover {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+.select-box.card:focus-visible {
+  outline: none;
+  border-color: var(--accent-color);
+}
+.select-box.card .select-display {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.select-box.card .select-preview {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.select-box.card .select-chevron {
+  width: 16px;
+  height: 16px;
+}
 </style>
 
 <style>
@@ -195,9 +234,10 @@ defineExpose({ isOpen })
   max-height: var(--font-dropdown-max-height, 200px);
   overflow-y: auto;
   background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border: none;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  padding: 4px;
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;
 }
@@ -217,6 +257,7 @@ defineExpose({ isOpen })
   cursor: pointer;
   color: var(--text-primary);
   gap: 8px;
+  border-radius: 6px;
 }
 .opt-name {
   flex-shrink: 0;
@@ -228,28 +269,29 @@ defineExpose({ isOpen })
 .opt-badge {
   flex-shrink: 0;
   margin-inline-end: auto;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
   padding: 2px 5px;
   border-radius: 3px;
-  /* Solid accent, not --accent-bg: the selected row already uses --accent-bg as its
-     own background, and the default row is the one most likely to be selected — a
-     tinted badge would all but vanish exactly where it matters most. */
-  background: var(--accent-color);
-  color: var(--bg-primary);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  color: var(--text-primary);
 }
 .opt-preview {
   font-size: 13px;
 }
 .select-option:hover {
-  background: var(--hover-bg);
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
 }
+/* chosen row: solid accent, white text (the full-text search options look) */
 .select-option.selected {
-  background: var(--accent-bg);
-  color: var(--accent-color);
-  font-weight: 500;
+  background: var(--accent-color);
+  color: #fff;
 }
-.select-option.selected .opt-name {
-  color: var(--accent-color);
+.select-option.selected .opt-name,
+.select-option.selected .opt-badge {
+  color: #fff;
+}
+.select-option.selected .opt-badge {
+  background: rgba(255, 255, 255, 0.25);
 }
 </style>

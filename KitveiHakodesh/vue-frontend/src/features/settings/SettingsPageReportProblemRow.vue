@@ -31,7 +31,7 @@ const { isGithubReachable } = useIsGithubReachable()
 <style scoped>
 .report-problem-separator {
   border: none;
-  border-top: 1px solid var(--border-color);
+  border-top: 0;
   margin: 8px 0;
 }
 

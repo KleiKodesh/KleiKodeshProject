@@ -8,8 +8,11 @@ import { useThemeStore } from '@/theme/themeStore'
 import { BACKGROUND_TINT_DEFAULT } from '@/theme/themes'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
+import { useSettingsCardStyle } from './settingsCardStyle'
 
 const hostWindow = useHostWindow()
+// Settings page draws the Fluent dropdown look; the setup wizard keeps its own.
+const cardStyle = useSettingsCardStyle()
 
 const themeStore = useThemeStore()
 const { themePreset, backgroundTint } = storeToRefs(themeStore)
@@ -91,7 +94,7 @@ function select(key: ThemeKey) {
 </script>
 
 <template>
-  <div ref="boxRef" class="select-box" @click="toggle" tabindex="0">
+  <div ref="boxRef" class="select-box" :class="{ card: cardStyle }" @click="toggle" tabindex="0">
     <span
       class="swatch-inline"
       :style="{
@@ -117,7 +120,7 @@ function select(key: ThemeKey) {
         <span class="col-label">{{ $t('settings.theme.dark') }}</span>
       </div>
       <div v-for="[family, variants] in families" :key="family" class="theme-row">
-        <span class="family-name">{{ $t('settings.themeName.' + family) }}</span>
+        <span class="family-name" :title="$t('settings.themeName.' + family)">{{ $t('settings.themeName.' + family) }}</span>
         <template v-for="isDark in [false, true]" :key="String(isDark)">
           <button
             v-for="{ key, theme } in variants.filter((v) => v.theme.isDark === isDark)"
@@ -194,40 +197,75 @@ function select(key: ThemeKey) {
   height: 4px;
   border-radius: 1px;
 }
+/* Settings page dropdown: 30px raised chip, 6px corners. */
+.select-box.card {
+  flex: none;
+  width: 260px;
+  max-width: 100%;
+  height: 30px;
+  padding-inline: 10px 8px;
+  /* the full-text search options chip look: soft grey fill, no border */
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.select-box.card:hover {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+.select-box.card:focus-visible {
+  outline: none;
+  border-color: var(--accent-color);
+}
+.select-box.card .select-display {
+  font-size: 13px;
+}
+.select-box.card .select-chevron {
+  width: 16px;
+  height: 16px;
+}
 </style>
 
 <style>
 .theme-dropdown {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14);
   padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  /* One grid for the header and every row (each a subgrid), so all swatches share
+     the same two columns whatever the name length. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  column-gap: 8px;
+  row-gap: 4px;
 }
 .theme-grid-header {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr 44px 44px;
+  grid-template-columns: subgrid;
   align-items: center;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border-color);
   margin-bottom: 2px;
 }
 .col-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
   text-align: center;
 }
 .theme-row {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr 44px 44px;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 4px;
+  height: 40px;
 }
 .family-name {
-  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 .theme-btn {

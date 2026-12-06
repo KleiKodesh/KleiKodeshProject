@@ -6,10 +6,12 @@ import { useThemeStore } from '@/theme/themeStore'
 import SettingRow from './SettingRow.vue'
 import SliderSetting from './SliderSetting.vue'
 import ToggleGroup from './ToggleGroup.vue'
+import SettingsSwitchList from './SettingsSwitchList.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
 import { useI18n } from 'vue-i18n'
 import UiLanguageToggle from './UiLanguageToggle.vue'
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 
 const { t } = useI18n()
 
@@ -54,7 +56,7 @@ function toggleTitleBarButton(buttonId: string) {
   <div data-section="section-theme" :data-section-label="$t('settings.theme.section')">
     <div id="section-theme" class="section-label">{{ $t('settings.theme.section') }}</div>
 
-    <SettingRow id="nav-theme-picker" :data-nav-label="$t('settings.theme.section')" :label="$t('settings.theme.section')" :hint="$t('settings.theme.pickerHint')">
+    <SettingRow id="nav-theme-picker" :data-nav-label="$t('settings.theme.section')" :label="$t('settings.theme.section')">
       <ThemePicker />
     </SettingRow>
 
@@ -86,10 +88,10 @@ function toggleTitleBarButton(buttonId: string) {
       :data-nav-label="$t('settings.theme.zoom')"
       :label="$t('settings.theme.zoom')"
       v-model="appZoom"
+      float-while-dragging
       :min="0.5"
       :max="1.5"
       :step="0.05"
-      :hint="$t('settings.theme.zoomHint')"
     />
   </div>
 
@@ -101,7 +103,8 @@ function toggleTitleBarButton(buttonId: string) {
       <UiLanguageToggle />
     </SettingRow>
 
-    <SettingRow id="nav-new-tab-page" :data-nav-label="$t('settings.app.newTab')" :label="$t('settings.app.newTab')" :hint="$t('settings.app.newTabHint')" wrap>
+    <!-- Only the desktop app opens new tabs (native Chrome tabs); the Word add-in and the dev browser have none. -->
+    <SettingRow v-if="hasNativeChromeTabs" id="nav-new-tab-page" :data-nav-label="$t('settings.app.newTab')" :label="$t('settings.app.newTab')" wrap>
       <ToggleGroup
         v-model="newTabPage"
         :options="[
@@ -143,50 +146,10 @@ function toggleTitleBarButton(buttonId: string) {
       />
     </SettingRow>
 
-    <SettingRow id="nav-title-bar-buttons" :data-nav-label="$t('settings.app.titleBarButtons')" :label="$t('settings.app.titleBarButtons')" :hint="$t('settings.app.titleBarButtonsHint')" wrap>
-      <div class="title-bar-chips">
-        <button
-          v-for="button in TITLE_BAR_BUTTONS"
-          :key="button.id"
-          class="title-bar-chip"
-          :class="{ active: isTitleBarButtonEnabled(button.id) }"
-          :title="button.label"
-          @click="toggleTitleBarButton(button.id)"
-        >{{ button.label }}</button>
-      </div>
-    </SettingRow>
+    <!-- A subsection: its title (and hint) on the page, then its own card of one switch row per button. -->
+    <div id="nav-title-bar-buttons" class="settings-group-title" :data-nav-label="$t('settings.app.titleBarButtons')">{{ $t('settings.app.titleBarButtons') }}</div>
+    <div class="settings-group-hint">{{ $t('settings.app.titleBarButtonsHint') }}</div>
+    <SettingsSwitchList :items="TITLE_BAR_BUTTONS.map((b) => ({ value: b.id, label: b.label }))" :is-on="isTitleBarButtonEnabled" @toggle="toggleTitleBarButton" />
   </div>
 </template>
 
-<style scoped>
-.title-bar-chips {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 4px;
-  width: 100%;
-}
-
-.title-bar-chip {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  cursor: pointer;
-  font-size: 12px;
-  border-radius: 4px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.title-bar-chip:hover {
-  background: var(--hover-bg);
-}
-
-.title-bar-chip.active {
-  background: var(--accent-color);
-  color: white;
-  border-color: var(--accent-color);
-}
-</style>

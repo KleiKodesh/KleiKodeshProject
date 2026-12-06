@@ -123,29 +123,29 @@ async function removeFolder(folder: string) {
 </template>
 
 <style scoped>
+/* Folder list inside the card: rows parted by a thin band of page colour, no lines. */
 .excluded {
   width: 100%;
   box-sizing: border-box;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
 }
-
 .excluded-empty {
-  margin: 0 0 8px;
+  margin: 0;
+  padding: 8px 0;
   font-size: 12px;
+  line-height: 16px;
   color: var(--text-secondary);
 }
-
 .excluded-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: 12px;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  font-size: 14px;
   color: var(--text-primary);
+  border-block-end: 2px solid var(--bg-primary);
 }
-
 .excluded-path {
   flex: 1;
   min-width: 0;
@@ -155,45 +155,48 @@ async function removeFolder(folder: string) {
   direction: ltr;
   text-align: end;
 }
-
 .excluded-remove {
   flex: none;
   display: inline-flex;
-  padding: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
   border-radius: 4px;
   background: transparent;
   cursor: pointer;
 }
-
 .excluded-remove:hover {
-  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
-
 /* theme.css pins `svg { color: var(--text-secondary) }`; re-point the icons. */
 .excluded-remove svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+}
+.excluded-remove:hover svg {
   color: var(--status-danger);
 }
-
 .excluded-add {
   width: 100%;
   border: none;
+  border-block-end: none;
   background: transparent;
   cursor: pointer;
-  padding: 0;
   text-align: start;
+  font: inherit;
+  font-size: 14px;
   color: var(--accent-color);
 }
-
 .excluded-add:hover span {
   text-decoration: underline;
 }
-
 .excluded-add svg {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   color: inherit;
 }
 </style>

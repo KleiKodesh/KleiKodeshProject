@@ -81,10 +81,16 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+/* Fluent MessageBar (error): subtle tinted background, hairline border. */
 .index-folder-warning {
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--status-danger);
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--status-danger) 30%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--status-danger) 8%, transparent);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 </style>
