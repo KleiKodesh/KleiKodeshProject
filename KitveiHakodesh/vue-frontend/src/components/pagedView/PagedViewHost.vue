@@ -226,12 +226,13 @@ function markCurrentMatch(page: HTMLElement) {
   for (const row of rows) {
     const numbered = row.querySelector<HTMLElement>(`mark.search-match[data-search-part="${match.occurrence}"]`)
     const mark = numbered ?? row.querySelectorAll<HTMLElement>('mark.search-match')[match.occurrence]
-    if (!mark) continue
+    // a block cut by a page edge is drawn whole on both pages, each clipped to its part: only the copy the page shows is current
+    if (!mark || !isOnShownPage(mark, page)) continue
     mark.classList.add('current')
     if (numbered) row.querySelectorAll<HTMLElement>(`mark.${SEARCH_MATCH_CONTINUED_CLASS}[data-search-part="${match.occurrence}"]`).forEach(part => part.classList.add('current'))
     first ??= mark
   }
-  if (first && scrollToCurrent && isOnShownPage(first, page)) { scrollToCurrent = false; first.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }) }
+  if (first && scrollToCurrent) { scrollToCurrent = false; first.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }) }
 }
 /** A block cut by a page edge is drawn on two pages: the mark to scroll to is the one the page shows (not clipped away). */
 function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
@@ -242,15 +243,18 @@ function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
 }
 // a new search or a new query: the pages are drawn again with the marks
 watch(() => [props.highlight?.query, props.highlight?.words] as const, () => view?.redraw())
-// the search bar moved to another match: show it (the page holding it is drawn first, if it is not shown)
-watch(() => props.currentMatch, async match => {
-  if (!view || !match) { for (const page of view?.shownPages() ?? []) markCurrentMatch(page); return }
+// the current match changed (new results, or a step): marked where it is drawn. The pages move only on a step (revealCurrentMatch),
+// as the lines view does: new results while typing leave the reader's place - and so the match the next step starts from - alone
+watch(() => props.currentMatch, () => { for (const page of view?.shownPages() ?? []) markCurrentMatch(page) })
+/** A search step: shows the current match (the page holding it is drawn first, if it is not shown) and centres its mark. */
+async function revealCurrentMatch(block: number) {
+  if (!view) return
   scrollToCurrent = true
   const shown = view
-  await asJump(() => shown.jumpToBlock(match.block)).catch(logged('PagedViewHost: jump to match'))
-  for (const page of view.shownPages()) markCurrentMatch(page)
+  await asJump(() => shown.jumpToBlock(block)).catch(logged('PagedViewHost: jump to match'))
+  for (const page of view?.shownPages() ?? []) markCurrentMatch(page)
   scrollToCurrent = false                       // not found on a shown page: a later page fill must not pull the reader there
-})
+}
 
 // the zoom the view set itself (a fit) comes back through the page: not applied again (it would undo the text column's centring)
 watch(() => props.zoom, zoom => { if (view && Math.abs(view.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
@@ -353,6 +357,8 @@ onBeforeUnmount(() => {
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
   jumpToBlock: (block: number) => { const shown = view; return shown ? asJump(() => shown.jumpToBlock(block)).catch(logged('PagedViewHost: jumpToBlock')) : undefined },
+  /** A search step: the current match shown, its mark centred. */
+  revealCurrentMatch,
   goToPage: (page: number) => view?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,

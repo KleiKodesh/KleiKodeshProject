@@ -359,7 +359,10 @@ defineExpose({
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),
   /** The lines view's navigation calls, answered by the pages: the TOC, search, links, bookmarks and notes use them. */
-  scrollToLine: (lineIndex: number, _options?: ScrollToLineOptions) => host.value?.jumpToBlock(lineIndex),
+  // a search step names its occurrence: the match is shown with its mark centred (the current mark follows the props)
+  scrollToLine: (lineIndex: number, options?: ScrollToLineOptions) => options?.occurrence != null
+    ? host.value?.revealCurrentMatch(lineIndex)
+    : host.value?.jumpToBlock(lineIndex),
   scrollToLineId: (lineId: number, lineIndex?: number, _options?: ScrollToLineOptions) => {
     const index = lineIndexOfId(lineId, lineIndex)
     if (index != null) void host.value?.jumpToBlock(index)
