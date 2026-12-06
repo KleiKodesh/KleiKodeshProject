@@ -117,6 +117,7 @@ namespace OfficePaneChrome
                 // Our control comes after Office's next paint of the strip (BarProc): its colour is read from that
                 // paint, never from a strip Office hasn't painted yet.
                 Native.InvalidateRect(_bar, IntPtr.Zero, false);
+                SidePanes.Log("title strip attached 0x" + _bar.ToInt64().ToString("X"));   // many per window open = rebuild storm
                 return true;
             }
             catch (Exception ex) { Fail(ex.Message); return true; }
@@ -152,6 +153,7 @@ namespace OfficePaneChrome
                 // Office rebuilds the strip on hide/show and on its own (e.g. width changes): our control's window went
                 // with it; release the control (and its tooltip) too.
                 Native.RemoveWindowSubclass(hWnd, _proc, id);
+                SidePanes.Log("title strip destroyed 0x" + hWnd.ToInt64().ToString("X"));
                 var dead = _control; _control = null;
                 try { dead?.Dispose(); } catch { }
                 _bar = _workPane = IntPtr.Zero;
@@ -164,10 +166,12 @@ namespace OfficePaneChrome
                 if (msg == Native.WM_PAINT && _control == null && !_failed && !_disposed && _bar != IntPtr.Zero)
                 {
                     // Office has just painted this strip: read its colour, then cover it with ours.
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
                     SampleColours(StripRect());
                     _control = new TitleBar(this, _bar);
                     _placed = Rectangle.Empty;
                     Place();
+                    SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms");
                 }
                 else if (msg == Native.WM_SIZE || msg == 0x0047 /*WM_WINDOWPOSCHANGED*/) Place();
             }

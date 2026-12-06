@@ -25,6 +25,7 @@ namespace KleiKodesh.Ribbon
         /// </summary>
         public static void Run(string id)
         {
+            AddinLogFile.Append("commands", "run " + id);
             try
             {
                 // Panes and the settings view read CurrentUICulture when built.
@@ -84,6 +85,7 @@ namespace KleiKodesh.Ribbon
             }
             catch (Exception ex)
             {
+                AddinLogFile.Append("commands", "run " + id + " failed: " + ex);
                 MessageBox.Show(ex.Message);
             }
         }

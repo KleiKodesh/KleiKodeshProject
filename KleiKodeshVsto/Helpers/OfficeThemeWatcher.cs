@@ -12,6 +12,7 @@ public static class OfficeThemeWatcher
     /* ================= STATE ================= */
     private static readonly HashSet<Control> _roots = new HashSet<Control>();
     private static ManagementEventWatcher _watcher;
+    private static System.Threading.Tasks.Task _starting;   // the watcher's Start, off Word's thread
     private static bool _watcherRunning;
 
     private static readonly OfficeTheme _theme = new OfficeTheme();
@@ -21,7 +22,13 @@ public static class OfficeThemeWatcher
     public static Color BackColor => _theme.BackColor;
     public static Color ForeColor => _theme.ForeColor;
     /// <summary>Reads the colours again (Office repainted in another colour) and applies them to every pane.</summary>
-    public static void Refresh() { if (_roots.Count > 0) UpdateThemeSafe(ReadCurrentTheme()); }
+    public static void Refresh()
+    {
+        if (_roots.Count == 0) return;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        UpdateThemeSafe(ReadCurrentTheme());
+        OfficePaneChrome.SidePanes.Log("theme refresh in " + watch.ElapsedMilliseconds + " ms (" + _roots.Count + " roots)");
+    }
 
     /// <summary>Raised on the UI thread after the Office theme changed and the panes took the new colours.</summary>
     public static event Action Changed;
@@ -152,14 +159,19 @@ public static class OfficeThemeWatcher
             "AND KeyPath='" + sid + "\\\\Software\\\\Microsoft\\\\Office\\\\" + version + "\\\\Common' " +
             "AND ValueName='UI Theme'";
 
-        _watcher = new ManagementEventWatcher(new WqlEventQuery(query));
-        _watcher.EventArrived += (s, e) =>
+        var watcher = new ManagementEventWatcher(new WqlEventQuery(query));
+        watcher.EventArrived += (s, e) =>
         {
             UpdateThemeSafe(ReadCurrentTheme());
         };
-        _watcher.Start();
-
+        _watcher = watcher;
         _watcherRunning = true;
+        // Starting the WMI subscription takes hundreds of ms: not on Word's thread (it froze Word on pane open).
+        _starting = System.Threading.Tasks.Task.Run(() =>
+        {
+            try { watcher.Start(); }
+            catch (Exception ex) { OfficePaneChrome.SidePanes.Log("theme watcher not started: " + ex); }
+        });
     }
 
     private static void StopWatcher()
@@ -167,15 +179,18 @@ public static class OfficeThemeWatcher
         if (!_watcherRunning)
             return;
 
-        try
-        {
-            _watcher.Stop();
-            _watcher.Dispose();
-        }
-        catch { }
-
+        var watcher = _watcher;
+        var starting = _starting;
         _watcher = null;
+        _starting = null;
         _watcherRunning = false;
+        if (watcher == null) return;
+
+        // Stop / Dispose only after Start has finished on its thread: a Stop that overtook Start would leave a live
+        // WMI subscription nobody owns.
+        void StopNow() { try { watcher.Stop(); watcher.Dispose(); } catch { } }
+        if (starting == null) StopNow();
+        else starting.ContinueWith(_ => StopNow());
     }
 
     /* ================= THEME UPDATE ================= */

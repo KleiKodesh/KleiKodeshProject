@@ -14,9 +14,11 @@ namespace KleiKodesh
         }
 
         // Exposes the add-in's commands to VBA as Application.COMAddIns("KleiKodesh").Object.
-        // Office asks for this at load: keep it a bare allocation, no work.
+        // Office asks for this at load: keep it light - one hidden window, so commands from outside Word
+        // still run on Word's UI thread (see VbaCommands.CaptureUiThread).
         protected override object RequestComAddInAutomationService()
         {
+            VbaCommands.CaptureUiThread();
             return new VbaCommands();
         }
 

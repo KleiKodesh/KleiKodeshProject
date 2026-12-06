@@ -1084,33 +1084,7 @@ namespace KleiKodesh.ProgramInPane
 
         // ---------------------------------------------------------------- log: a file beside the add-in (Word has no console)
 
-        static readonly object LogLock = new object();
-        const long LogMax = 1024 * 1024;
-
-        internal static void Log(string s)
-        {
-            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [" + Thread.CurrentThread.ManagedThreadId + "] " + s;
-            Debug.WriteLine("[ProgramInPane] " + line);
-            try
-            {
-                lock (LogLock)
-                {
-                    string dir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
-                    System.IO.Directory.CreateDirectory(dir);
-                    string file = System.IO.Path.Combine(dir, "program-in-pane.log");
-                    var info = new System.IO.FileInfo(file);
-                    if (info.Exists && info.Length > LogMax)
-                    {
-                        // Capped: the older half-megabytes go to one previous file.
-                        string old = System.IO.Path.Combine(dir, "program-in-pane.old.log");
-                        if (System.IO.File.Exists(old)) System.IO.File.Delete(old);
-                        System.IO.File.Move(file, old);
-                    }
-                    System.IO.File.AppendAllText(file, line + Environment.NewLine);
-                }
-            }
-            catch (Exception ex) { Debug.WriteLine("[ProgramInPane] log file not written: " + ex); }
-        }
+        internal static void Log(string s) => KleiKodesh.Helpers.AddinLogFile.Append("program-in-pane", s);
 
         void Unhook()
         {

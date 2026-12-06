@@ -30,7 +30,7 @@ namespace KleiKodesh.Helpers
             if (_configured) return;
             _configured = true;
 
-            SidePanes.Log = s => Console.WriteLine("[SidePanes] " + s);
+            SidePanes.Log = s => AddinLogFile.Append("side-panes", s);   // logs\side-panes.log beside the add-in
             SidePanes.Configure(Globals.ThisAddIn.CustomTaskPanes, ActiveWindowHandle);
             SidePanes.UseRibbon(() => new KleiKodesh.Ribbon.KeliKodeshRibbon());
             SidePanes.MenuTitle = rtl => AddinUiLanguage.T("חלוניות", "Panes");

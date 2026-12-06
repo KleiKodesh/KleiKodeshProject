@@ -74,13 +74,21 @@ namespace KleiKodesh.Ribbon
         // and return. It then runs exactly like a ribbon click.
         static Control _poster;
 
+        /// <summary>
+        /// Called on Word's UI thread when Office asks for this object. A call from outside Word (a script,
+        /// another program) arrives on an RPC thread with no message loop - .NET COM objects are agile - so
+        /// the poster's window must not be made lazily on the calling thread: its queue would never run.
+        /// </summary>
+        public static void CaptureUiThread()
+        {
+            if (_poster != null) return;
+            _poster = new Control();
+            _ = _poster.Handle;   // window created on Word's UI thread
+        }
+
         static void Post(Action command)
         {
-            if (_poster == null)
-            {
-                _poster = new Control();
-                _ = _poster.Handle;   // window created on this (Word's UI) thread
-            }
+            if (_poster == null) CaptureUiThread();   // not captured (shouldn't happen): best effort, as before
             _poster.BeginInvoke(command);
         }
 

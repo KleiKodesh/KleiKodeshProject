@@ -138,11 +138,17 @@ namespace OfficePaneChrome
         /// </summary>
         public static Control ShowView(string id, string title, Func<Control> create)
         {
+            var watch = Stopwatch.StartNew();
+            string Lap() { string s = watch.ElapsedMilliseconds + " ms"; watch.Restart(); return s; }
             var side = _target != null && !_target.Closing && !_target.Host.IsDisposed ? _target : CurrentFor(Window(), create: true);
             if (side == null) return null;
+            Log("ShowView " + id + ": side pane ready in " + Lap());
             Control created = null;
             if (!side.Views.TryGetValue(id, out var existing) || existing.IsDisposed)
+            {
                 created = create();                               // its failure is the caller's to report
+                Log("ShowView " + id + ": view built in " + Lap());
+            }
             try
             {
                 var view = created ?? existing;
@@ -153,10 +159,13 @@ namespace OfficePaneChrome
                     view.Visible = false;
                     side.Views[id] = view;
                     side.Host.Views.Controls.Add(view);
+                    Log("ShowView " + id + ": view added in " + Lap());
                 }
                 side.Titles[id] = title;
                 Activate(side, id);
+                Log("ShowView " + id + ": activated in " + Lap());
                 Reveal(side);
+                Log("ShowView " + id + ": revealed in " + Lap());
                 return view;
             }
             catch (Exception ex) { Log("ShowView " + id + ": " + ex.Message); return null; }
@@ -392,13 +401,16 @@ namespace OfficePaneChrome
         static SidePane CreateSidePane(int window)
         {
             if (_panes == null) { Log("SidePanes.Configure() was not called"); return null; }
+            var watch = Stopwatch.StartNew();
             var host = new HostControl();
             CustomTaskPane pane;
             try { pane = _panes.Add(host, " "); }                   // blank: the title is ours (the selector)
             catch (Exception ex) { Log("could not create a side pane: " + ex.Message); host.Dispose(); return null; }
+            Log("side pane: Office task pane added in " + watch.ElapsedMilliseconds + " ms"); watch.Restart();
             var side = new SidePane { Pane = pane, Host = host, Window = window };
             All.Add(side);
             try { PaneCreated(pane); } catch (Exception ex) { Log("PaneCreated: " + ex.Message); }
+            Log("side pane: PaneCreated in " + watch.ElapsedMilliseconds + " ms");
             try { pane.Width = LoadPaneWidth() ?? DefaultWidth; } catch { }   // once, before it is first shown
             int savedWidth = 0;
             host.SizeChanged += (s, e) =>                                     // the user's drag: remember it
