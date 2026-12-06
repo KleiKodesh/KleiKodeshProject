@@ -35,6 +35,12 @@ export component OptionsPage inherits VerticalLayout {
             checked: Installer.pdf-preview;
             toggled => { Installer.pdf-preview = !Installer.pdf-preview; }
         }
+        if Installer.kitvei-selected: CheckRow {
+            text: Lang.t("התקן גם את לוח השנה כתוכנה נפרדת", "Also install the calendar as its own app");
+            detail: Lang.t("לוח שנה עם זמני היום ולימוד יומי בחלון משלו, בלי לפתוח את כתבי הקודש. לחיצה על לימוד פותחת אותו בכתבי הקודש.", "The calendar with zmanim and daily learning in its own window, without opening Kitvei Hakodesh. A click on a learning opens it in Kitvei Hakodesh.");
+            checked: Installer.calendar-selected;
+            toggled => { Installer.toggle-calendar(); }
+        }
         if Installer.kitvei-selected: VerticalLayout {
             spacing: 4px;
             Text {
@@ -56,12 +62,6 @@ export component OptionsPage inherits VerticalLayout {
                 }
                 if Lang.en: Button { text: "Browse..."; min-width: 80px; clicked => { Installer.pick-seforim-db(); } }
             }
-        }
-        if Installer.kitvei-selected: CheckRow {
-            text: Lang.t("התקן גם את לוח השנה כתוכנה נפרדת", "Also install the calendar as its own app");
-            detail: Lang.t("לוח שנה עם זמני היום ולימוד יומי בחלון משלו, בלי לפתוח את כתבי הקודש. לחיצה על לימוד פותחת אותו בכתבי הקודש.", "The calendar with zmanim and daily learning in its own window, without opening Kitvei Hakodesh. A click on a learning opens it in Kitvei Hakodesh.");
-            checked: Installer.calendar-selected;
-            toggled => { Installer.toggle-calendar(); }
         }
         Rectangle { vertical-stretch: 1; }
     }
