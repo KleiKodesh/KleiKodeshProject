@@ -36,7 +36,11 @@ namespace KitveiHakodeshDesktopApp
         {
             // Pictures of minimized docked windows (the group's taskbar preview): on disk beside the app.
             if (ScreenDocking.PictureFolder == null)
+            {
                 ScreenDocking.PictureFolder = KitveiHakodeshLib.AppViewer.WindowPicturesFolder;
+                // The docked group's taskbar entry closed: the whole app quits (restored next start).
+                ScreenDocking.CloseAllRequested += (s, e) => CloseAllWindows();
+            }
             ScreenDocking.Attach(window, Docking);
             window.CloseAllWindowsRequested += (s, e) => CloseAllWindows();
         }

@@ -498,6 +498,7 @@ namespace KitveiHakodeshLib
             _form.FullscreenToolTip = HostText.Fullscreen + " (F11)";
             _form.MoreWindowCommandsToolTip = HostText.MoreWindowCommands;
             _form.CloseAllWindowsMenuText = HostText.CloseAllWindows;
+            _form.MinimizeAllWindowsMenuText = HostText.MinimizeAllWindows;
             _form.CloseTabMenuText = HostText.CloseTab;
             _form.CloseOtherTabsMenuText = HostText.CloseOtherTabs;
             _form.CloseTabsToTheLeftMenuText = HostText.CloseTabsToTheLeft;

@@ -23,6 +23,7 @@ namespace KitveiHakodeshLib
         public static string Close => T("סגור", "Close");
         public static string Fullscreen => T("מסך מלא", "Full screen");
         public static string MoreWindowCommands => T("עוד", "More");
+        public static string MinimizeAllWindows => T("מזער הכל", "Minimize all");
         public static string CloseAllWindows => T("סגור את כל החלונות", "Close all windows");
         public static string CloseTab => T("סגור לשונית זו", "Close tab");
         public static string CloseOtherTabs => T("סגור את כל הלשוניות האחרות", "Close other tabs");
