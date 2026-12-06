@@ -16,8 +16,6 @@ import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
-import BookViewDafLayoutView from './daf/BookViewDafLayoutView.vue'
-import { dafLayoutFolderFor } from './daf/dafLayout'
 import { usePrintBook } from './pages/usePrintBook'
 import BookViewPrintDialog from './pages/BookViewPrintDialog.vue'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
@@ -79,14 +77,7 @@ const pagesViewRef = ref<InstanceType<typeof BookViewPagesView> | null>(null)
 /** The book shown as pages in the lines view's place (per book in the tab: BookState.pagesView). */
 const pagesView = ref(false)
 /** The view in the lines slot: the lines view, or the Pages view, which answers the same navigation calls. */
-/** The masechet as printed (talmud-bavli-project's daf layout), in the Pages view's place; only where the app has it. */
-const dafLayoutFolder = computed(() => dafLayoutFolderFor(bookTitleFromLibrary.value ?? bookTitle))
-const dafLayoutShown = ref(false)
-const dafLayoutOn = computed(() => dafLayoutShown.value && !!dafLayoutFolder.value)
-const dafLayoutRef = ref<InstanceType<typeof BookViewDafLayoutView> | null>(null)
-
-// The daf layout (when shown) answers as the text view: TOC, search, bookmarks and scroll sync reach it as they reach the Pages view.
-const textView = () => (dafLayoutOn.value ? dafLayoutRef.value : pagesView.value ? pagesViewRef.value : linesContentRef.value)
+const textView = () => (pagesView.value ? pagesViewRef.value : linesContentRef.value)
 const searchBarRef = ref<InstanceType<typeof BookViewSearchBar> | null>(null)
 const bottomHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
 const sideHostRef = ref<InstanceType<typeof CommentaryPanelHost> | null>(null)
@@ -168,7 +159,7 @@ const {
   toggleTocPanel, closeSidePanel,
   toggleSearchPanel, sideMode, onSideQueryChange, onSideStep, selectContentMatch,
   getActiveTocEntry, getActiveAltTocEntry, getTocPath, getAltTocPaths,
-  bookTitle, bookTitleFromLibrary,
+  bookTitle,
 } = useBookView(
   () => toolbarRef,
   () => textView(),
@@ -200,9 +191,9 @@ const pagesHeadingLines = computed<readonly number[] | null>(() => {
   for (const entry of tocEntries.value) if (entry.lineIndex != null) lines.add(entry.lineIndex)
   return [...lines].sort((a, b) => a - b)
 })
-const sideModes = computed(() => (pagesView.value || dafLayoutOn.value ? [...SIDE_MODES, THUMBNAILS_MODE] : SIDE_MODES))
+const sideModes = computed(() => (pagesView.value ? [...SIDE_MODES, THUMBNAILS_MODE] : SIDE_MODES))
 // back to lines on the thumbnails tab: the TOC instead (the tab is gone)
-watch(() => pagesView.value || dafLayoutOn.value, (on) => { if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc' })
+watch(pagesView, (on) => { if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc' })
 /** The search tab is on screen: the text shows the search's marks as with the bar open. */
 const sideSearchShown = computed(() => sidePanelVisible.value && sideMode.value === 'search')
 /** The book text's search marks show: the bar open on the text, or the side bar's search tab. */
@@ -403,7 +394,7 @@ const toolbarProps = computed(() => ({
   sideLeftCommentaryVisible: sideLeftCommentaryOpen.value || isDetached('side-left'),
   canUseSidePanel: isWideScreen.value,
   readAloudOpen: readAloudOpen.value,
-  pagesView: pagesView.value || dafLayoutOn.value,
+  pagesView: pagesView.value,
   pagesFit: pagesFit.value,
   pagesPaper: pagesSettings.value.paper,
   pagesScroll: pagesSettings.value.scroll,
@@ -611,18 +602,7 @@ async function onExportToWord() {
     // One id for the whole export: the paste, or its fallback to a file for a large book.
     // Not crypto.randomUUID: it exists only in a secure context, which the host page may not be.
     exportRequestId = newExportRequestId()
-    // The daf layout has no flowing text: the export reads the book's lines, so the lines view is shown while it runs.
-    const fromDaf = dafLayoutShown.value
-    if (fromDaf) {
-      dafLayoutShown.value = false
-      await nextTick()
-    }
-    let result: { failedHtml?: string } | undefined
-    try {
-      result = await textView()?.pasteAllIntoWord(exportRequestId, () => generation !== exportGeneration)
-    } finally {
-      if (fromDaf) dafLayoutShown.value = true
-    }
+    const result = await textView()?.pasteAllIntoWord(exportRequestId, () => generation !== exportGeneration)
     if (result?.failedHtml) exportFailedHtml.value = result.failedHtml
   } catch {
     showToast(t('bookView.exportFailed'), { variant: 'error' })
@@ -910,14 +890,11 @@ function getSideEditionOutlineTarget(): string | undefined {
       :note-tool-armed="noteToolArmed"
       @toggle-note-tool="noteToolArmed = !noteToolArmed"
       @toggle-pages-view="togglePagesView"
-      :daf-layout-available="!!dafLayoutFolder"
-      :daf-layout-shown="dafLayoutOn"
-      @toggle-daf-layout="dafLayoutShown = !dafLayoutShown"
       @set-pages-fit="setPagesSetting({ fit: $event })"
       @set-pages-paper="setPagesSetting({ paper: $event })"
       @set-pages-scroll="setPagesSetting({ scroll: $event })"
       @set-pages-spread="setPagesSetting({ spread: $event })"
-      @go-to-page="(dafLayoutOn ? dafLayoutRef : pagesViewRef)?.goToPage($event)"
+      @go-to-page="pagesViewRef?.goToPage($event)"
       @go-to-previous-line="stepLine(-1)"
       @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
       @navigate-to-next-section="navigateToAdjacentTocSection('next')"
@@ -982,12 +959,12 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @delete="(note) => textView()?.deleteNote(note)"
               />
               <PagedThumbnails
-                v-else-if="mode === 'thumbnails' && (pagesView || dafLayoutOn) && (dafLayoutOn ? dafLayoutRef : pagesViewRef)?.thumbnailSource()"
+                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
                 :page-count="pageInfo.total"
                 :laid-out-count="pageInfo.laidOut"
                 :page-number="pageInfo.page"
-                :source="(dafLayoutOn ? dafLayoutRef : pagesViewRef)!.thumbnailSource()!"
-                @select="(dafLayoutOn ? dafLayoutRef : pagesViewRef)?.goToPage($event)"
+                :source="pagesViewRef.thumbnailSource()!"
+                @select="pagesViewRef?.goToPage($event)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
@@ -1064,28 +1041,8 @@ function getSideEditionOutlineTarget(): string | undefined {
                        scroller takes its start row as an argument of its creation,
                        it is never opened at the top and moved afterwards. -->
                   <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
-                  <BookViewDafLayoutView
-                    v-if="dafLayoutOn && dafLayoutFolder"
-                    ref="dafLayoutRef"
-                    :folder="dafLayoutFolder"
-                    :book-title="bookTitleFromLibrary ?? bookTitle"
-                    :lines="lines"
-                    :ensure-lines="ensureLines"
-                    :delete-note="deleteNote"
-                    :update-note="updateNote"
-                    :initial-line-index="initialLineIndex"
-                    :initial-scroll-index="initialScrollTop"
-                    :selected-line-id="selectedLineId"
-                    @scrolled="onLinesScrolled"
-                    @line-selected="onLineSelected"
-                    :fit="pagesFit"
-                    :paper="pagesSettings.paper"
-                    :scroll-mode="pagesSettings.scroll"
-                    :spread="pagesSettings.spread"
-                    @page-info="pageInfo = $event"
-                  />
                   <BookViewPagesView
-                    v-else-if="idbResolved && pagesView"
+                    v-if="idbResolved && pagesView"
                     ref="pagesViewRef"
                     :lines="lines"
                     :line-character-counts="lineCharacterCounts"
@@ -1276,12 +1233,12 @@ function getSideEditionOutlineTarget(): string | undefined {
                 @delete="(note) => textView()?.deleteNote(note)"
               />
               <PagedThumbnails
-                v-else-if="mode === 'thumbnails' && (pagesView || dafLayoutOn) && (dafLayoutOn ? dafLayoutRef : pagesViewRef)?.thumbnailSource()"
+                v-else-if="mode === 'thumbnails' && pagesView && pagesViewRef?.thumbnailSource()"
                 :page-count="pageInfo.total"
                 :laid-out-count="pageInfo.laidOut"
                 :page-number="pageInfo.page"
-                :source="(dafLayoutOn ? dafLayoutRef : pagesViewRef)!.thumbnailSource()!"
-                @select="(dafLayoutOn ? dafLayoutRef : pagesViewRef)?.goToPage($event)"
+                :source="pagesViewRef.thumbnailSource()!"
+                @select="pagesViewRef?.goToPage($event)"
               />
               <SideBarSearchResults
                 v-else-if="mode === 'search'"
