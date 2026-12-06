@@ -159,13 +159,24 @@ function onCardKeydown(event: KeyboardEvent, index: number) {
 // Form.Activated (see AppViewerFocus), which can land after us. focus() on an
 // element whose window lacks OS focus silently doesn't stick, which is why the
 // initial focus was unreliable on cold start but fine on later warm navigations.
-// Fix: focus now if we already own OS focus, otherwise focus once the window
-// gains it (the host's _webView.Focus() fires window's 'focus' event).
+// Fix: always focus now (sets activeElement even without OS focus), and again
+// when the window gains focus, unless the user already focused something else.
+// Not { once }: the first 'focus' event can come before the host hands focus
+// over for good (VSTO pane, desktop page host), so keep re-applying until the
+// input really holds focus or the user moves elsewhere.
 function focusSearchInput() {
   const input = searchBarInputRef.value
   if (!input) return
-  if (hostWindow.document.hasFocus()) input.focus()
-  else useEventListener(hostWindow, 'focus', () => input.focus(), { once: true })
+  input.focus()
+  if (hostWindow.document.hasFocus() && hostWindow.document.activeElement === input) return
+  const stop = useEventListener(hostWindow, 'focus', () => {
+    const active = hostWindow.document.activeElement
+    if (active && active !== input && active !== hostWindow.document.body) { stop(); return }
+    input.focus()
+    if (hostWindow.document.activeElement === input) stop()
+  })
+  // Any user click or key ends the retries: never pull focus back after that.
+  useEventListener(hostWindow, ['pointerdown', 'keydown'], stop, { capture: true, once: true })
 }
 
 onMounted(focusSearchInput)
