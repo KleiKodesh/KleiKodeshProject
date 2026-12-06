@@ -10,14 +10,15 @@
  *   Otherwise: commentary open → select the next / previous line; no commentary →
  *   scroll one line. Not while typing in a field.
  * - Enter: with a commentary open, select the line the caret is in.
- * - Ctrl+D: toggle clean text (the toolbar's eraser button).
- * - Ctrl+Shift+D: create a bookmark at the top line (the toolbar's bookmarks dropdown).
+ * - book.cleanText (Ctrl+D by default, re-bindable): toggle clean text (the toolbar's eraser button).
+ * - book.bookmark (Ctrl+Shift+D by default): create a bookmark at the top line.
  */
 import { inject } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
 // Only `$el` is used here (see below) — the scroller API is not part of this
 // composable's contract.
@@ -48,6 +49,7 @@ export function useBookViewKeyboardShortcuts(
 
   const bookViewStore = useBookViewStore()
   const paneNavigation = usePaneNavigation()
+  const shortcuts = useShortcutsStore()
 
   useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     // Only respond when the active tab is a book view.
@@ -60,6 +62,15 @@ export function useBookViewKeyboardShortcuts(
       const linesRoot = linesContentRef()?.$el
       if (!linesRoot || !linesRoot.contains(hostWindow.document.activeElement)) return
       if (selectLineAtCaret()) event.preventDefault()
+      return
+    }
+
+    // The user's keys (Settings): Ctrl+D / Ctrl+Shift+D by default.
+    const action = shortcuts.which(event, ['book.cleanText', 'book.bookmark'] as const)
+    if (action) {
+      event.preventDefault()
+      if (action === 'book.cleanText') openCleanText()
+      else createBookmark()
       return
     }
 
@@ -87,18 +98,6 @@ export function useBookViewKeyboardShortcuts(
         if ((after?.focusNode ?? null) !== node || (after?.focusOffset ?? 0) !== offset) return
         stepOrScrollLine(delta)
       }, 0)
-      return
-    }
-
-    if (event.code === 'KeyD' && !event.shiftKey && !event.altKey) {
-      event.preventDefault()
-      openCleanText()
-      return
-    }
-
-    if (event.code === 'KeyD' && event.shiftKey && !event.altKey) {
-      event.preventDefault()
-      createBookmark()
       return
     }
 

@@ -487,7 +487,9 @@
     "fullScreen": "Full screen",
     "caretBrowsingForNavigationAndSelection": "Caret browsing for navigation and selection",
     "keepScreenOn": "Keep screen on (on/off)",
-    "showSearchResultsPanel": "Side panel: search results"
+    "showSearchResultsPanel": "Side panel: search results",
+    "closeCurrentPage": "Close the current page",
+    "closeAllPages": "Close all pages"
   },
   "keepScreenOn": {
     "label": "Keep screen on",
@@ -588,5 +590,31 @@
     "layout": "Text layout",
     "mainLibrary": "Main library",
     "indexes": "Reset indexes"
+  },
+  "shortcutsEdit": {
+    "edit": "Change shortcut",
+    "restore": "Restore default",
+    "none": "None",
+    "resetAll": "Reset all shortcuts",
+    "resetAllConfirm": "Put every keyboard shortcut back to its default?",
+    "pressKeys": "Press the new keys…",
+    "captureHint": "Press the new keys, then Enter or Save. Esc cancels.",
+    "fixed": "Built in, can't be changed",
+    "problem": {
+      "browser": "The browser or Word takes these keys. Choose others.",
+      "editing": "These keys belong to editing, copy, print or find.",
+      "system": "Windows takes these keys.",
+      "altGr": "Ctrl+Alt types characters (AltGr). Choose other keys.",
+      "unsupported": "Use Ctrl with a letter, digit or key, or one of F1-F12."
+    },
+    "conflictFixed": "{keys} is taken by \"{name}\" (built in).",
+    "conflict": "{keys} is now used for \"{name}\". Saving moves it here.",
+    "cancel": "Cancel",
+    "resetTaken": "{keys} stays with \"{name}\".",
+    "searchPlaceholder": "Search by action or keys",
+    "save": "Save",
+    "remove": "Remove",
+    "modified": "Changed",
+    "noResults": "No shortcut matches the search."
   }
 }

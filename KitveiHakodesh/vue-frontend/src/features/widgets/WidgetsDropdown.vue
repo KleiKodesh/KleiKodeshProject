@@ -6,8 +6,16 @@ import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useListKeys } from '@/composables/useListKeyNav'
 import { pickLocalFilePath } from '@/webview-host/bridge'
 import { t } from '@/i18n'
-import { allWidgetItems } from './widgetItems'
+import { allWidgetItems, type WidgetItem } from './widgetItems'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import { SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
 import { useWidgetWindowStore, type CustomWidgetId } from './widgetWindowStore'
+
+const shortcuts = useShortcutsStore()
+/** The widget's keys as the user set them in Settings (its id is `widget.<id>`). */
+function shortcutOf(item: WidgetItem): string {
+  return SHORTCUTS_BY_ID.has(`widget.${item.id}`) ? shortcuts.textFor(`widget.${item.id}`) : ''
+}
 
 const emit = defineEmits<{ close: [] }>()
 const props = defineProps<{ toggleButtonEl?: HTMLElement | null }>()
@@ -67,7 +75,7 @@ function onRemove(id: CustomWidgetId) {
       class="widgets-row"
       :class="{ 'widgets-row--focused': focusedIndex === index, 'widgets-row--open': store.isOpen(item.id) }"
       data-nav-item
-      :title="`${item.text}${item.shortcut ? ` (${item.shortcut})` : ''}\n${item.description}`"
+      :title="`${item.text}${shortcutOf(item) ? ` (${shortcutOf(item)})` : ''}\n${item.description}`"
       @click="onTap(index)"
     >
       <span class="widgets-icon"><component :is="item.icon" :style="item.color ? { color: item.color } : {}" /></span>
@@ -75,7 +83,7 @@ function onRemove(id: CustomWidgetId) {
         <span class="widgets-label">{{ item.text }}</span>
         <span v-if="item.subtitle" class="widgets-subtitle">{{ item.subtitle }}</span>
       </span>
-      <span v-if="item.shortcut" class="widgets-shortcut">{{ item.shortcut }}</span>
+      <span v-if="shortcutOf(item)" class="widgets-shortcut">{{ shortcutOf(item) }}</span>
       <span
         v-if="item.custom"
         class="widgets-remove"

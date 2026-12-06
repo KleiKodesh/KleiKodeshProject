@@ -1,6 +1,7 @@
 import { WIDGET_ITEMS } from '@/features/widgets/widgetItems'
 import { useTabStore } from '@/stores/tabStore'
-import { useWidgetWindowStore } from '@/features/widgets/widgetWindowStore'
+import { useWidgetWindowStore, type WidgetId } from '@/features/widgets/widgetWindowStore'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { computed, onScopeDispose, type ComputedRef, type Ref } from 'vue'
 import { hasHostBridge } from '@/webview-host/seforimDb'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
@@ -29,21 +30,13 @@ type Pane = ReturnType<typeof useAppShellPane>
  *
  * Page shortcuts get the first try; an app-wide one runs when no page shortcut took the key.
  *
- * `Ctrl+1`..`Ctrl+9` and `F1` go through `navigateInNewTab` with the Hebrew
- * destination labels, so they stay in sync with the home tiles and the nav
- * dropdown — see `useAppNavigation`.
+ * The keys are the user's: each action is a shortcut id from `@/shortcuts/shortcutRegistry`,
+ * and the shortcuts store says which id a keydown is (the user may have re-bound it in
+ * Settings). Only the fixed rows (Ctrl+Tab, Ctrl+F, Ctrl+U) are matched by code here.
  *
- * F1 differs from `Ctrl+1`..`Ctrl+9` in where it lands, not in how it is wired:
- * settings is the one destination unique per window, so a second F1 switches to the
- * open settings tab rather than opening another. That rule lives with the tab
- * store's `SINGLE_TAB_ROUTES`, not here.
- *
- * All matching is on `e.code`, never `e.key`: `e.key` returns the character the
- * key produces, which changes with the active keyboard language and would break
- * every shortcut the moment the user types Hebrew.
- *
- * The user-facing reference is `ShortcutsReferenceList.vue` — update it whenever
- * a binding here changes.
+ * Quick-nav and F1 go through `navigateInNewTab` with the destination names, so they stay
+ * in sync with the home tiles and the nav dropdown — see `useAppNavigation`. Settings is the
+ * one destination unique per window (the tab store's `SINGLE_TAB_ROUTES`).
  */
 export function useAppTitleBarShortcuts(options: {
   pane: Pane
@@ -70,19 +63,6 @@ export function useAppTitleBarShortcuts(options: {
   const activeTab = computed(() => pane.activeTab.value)
   const isBookViewActive = computed(() => activeTab.value?.route === '/book-view')
   const isFastDocViewActive = computed(() => activeTab.value?.route === '/fast-doc-view')
-
-  /** Quick-nav destinations for Ctrl+1..Ctrl+9, in order. */
-  const QUICK_NAV_LABELS = [
-    'קטלוג הספרים',
-    'חיפוש',
-    'היברו-בוקס',
-    'פתח קובץ',
-    'חיפוש קבצים',
-    'אזור אישי',
-    'חיפוש תוכן בקבצים אישיים',
-    '',
-    'אתרים ותוספים',
-  ]
 
   // Shortcut keys pressed inside an iframe, replayed into the top-level keydown pipeline.
   // The replayed event reaches the handlers below like any keydown.
@@ -118,33 +98,106 @@ export function useAppTitleBarShortcuts(options: {
     }))
   }
 
+  const shortcuts = useShortcutsStore()
+
+  /** Quick-nav destinations by shortcut id (useAppNavigation's destination names). */
+  const QUICK_NAV: Record<string, string> = {
+    'go.catalog': 'קטלוג הספרים',
+    'go.search': 'חיפוש',
+    'go.hebrewBooks': 'היברו-בוקס',
+    'go.openFile': 'פתח קובץ',
+    'go.fileSearch': 'חיפוש קבצים',
+    'go.userSpace': 'אזור אישי',
+    'go.userSpaceSearch': 'חיפוש תוכן בקבצים אישיים',
+    'go.websites': 'אתרים ותוספים',
+  }
+
+  const PANE_IDS = [
+    'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
+    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'view.toolbar', 'nav.addressBar', 'nav.home',
+    'view.appBar', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
+  ] as const
+  const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers'] as const
+  const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
+  /** Reader keys this handler answers; while another view is active they are still swallowed. */
+  const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS]
+  const APP_IDS = [
+    ...WIDGET_ITEMS.map((w) => `widget.${w.id}`),
+    'view.fullscreen', 'view.scrollbars', 'view.readingMode', 'view.keepScreenOn',
+  ]
+
   /** Returns true when the event was consumed. */
   function handlePageShortcut(e: KeyboardEvent): boolean {
-    if (!e.ctrlKey) {
-      if (e.code === 'F1') {
+    // Settings is recording a new combination (it takes the key itself).
+    if (shortcuts.capturing) return false
+
+    // Ctrl+Tab / Ctrl+Shift+Tab - fixed.
+    //
+    // With a native strip, this opens the strip's tab-list dropdown as an Alt+Tab-style
+    // switcher: it stays up while Ctrl is held, each further Tab steps the highlight, and
+    // releasing Ctrl activates the highlighted tab. The page cannot drive that hold - the native
+    // popup takes OS focus as it opens, so no keyup ever arrives here. We hand the direction to
+    // C# and it owns the rest. Everywhere else there is exactly one tab by construction, so the
+    // same keys walk the tab's own history instead.
+    if (e.ctrlKey && !e.altKey && e.code === 'Tab') {
+      if (e.repeat) return true
+      if (hasNativeChromeTabs) toggleChromeTabList(e.shiftKey ? -1 : 1)
+      else if (e.shiftKey) pane.goForward()
+      else pane.goBack()
+      return true
+    }
+
+    if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+      // Fixed: let go of, these would be the browser's (find bar, view-source, new window).
+      if (e.code === 'KeyF') {
+        // Let a focused search input keep its own Ctrl+F.
+        if (hostWindow.document.activeElement?.closest('[data-ctrlf-enabled]')) return false
+        if (isBookViewActive.value) bookViewStore.openSearch()
+        else if (isFastDocViewActive.value) sendFastDocViewCommand('openSearch')
+        return true
+      }
+      if (e.code === 'KeyU') {
+        navigateInNewTab('אזור אישי')
+        return true
+      }
+      if (e.code === 'KeyN') return true
+    }
+    // Ctrl+Shift+N (incognito window) too.
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') return true
+    // No tab strip (Word's pane, dev): no tab rows, but Ctrl+T must still not open a browser tab.
+    if (!hasNativeChromeTabs && e.ctrlKey && !e.altKey && e.code === 'KeyT') return true
+
+    const id = shortcuts.which(e, PANE_IDS)
+      ?? (isBookViewActive.value ? shortcuts.which(e, BOOK_IDS) : null)
+      ?? (isFastDocViewActive.value ? shortcuts.which(e, DOC_IDS) : null)
+    if (!id) {
+      // A reader key while its reader is not the active page: swallowed, as it always was.
+      const hit = shortcuts.capturing ? [] : shortcuts.idsFor(e)
+      return hit.some((h) => READER_IDS.includes(h))
+    }
+
+    if (QUICK_NAV[id]) {
+      navigateInNewTab(QUICK_NAV[id]!)
+      return true
+    }
+
+    switch (id) {
+      case 'go.settings':
         navigateInNewTab('הגדרות')
         return true
-      }
-      // F8 - open the workspace picker. A bare function key rather than a Ctrl pair
-      // because every Ctrl+letter left is one the BROWSER takes before the page ever
-      // sees it: Ctrl+Shift+W closes the window outright, and preventDefault cannot
-      // call that back. F8 has no Chromium binding at all, and it joins the F-key
-      // family this app already has - F1 settings, F9 reading mode, F11 fullscreen.
-      if (e.code === 'F8') {
+      // F8 by default: every Ctrl+letter left is one the BROWSER takes (Ctrl+Shift+W closes the window).
+      case 'nav.workspaces':
         options.toggleWorkspaces()
         return true
-      }
-      // Alt+Arrow — the tab's own Back/Forward, like a browser. RTL: back is the
-      // RIGHT arrow, matching the title-bar button icons. Ctrl+Arrow stays with
-      // the book view's section navigation, which is why the modifier is Alt.
-      // stopPropagation too: plain-arrow handlers (tile grids, list navigation)
-      // don't check modifiers, and this must not also move their focus.
-      if (e.altKey && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
+      case 'nav.back':
+      case 'nav.forward': {
+        // The tab's own Back/Forward, like a browser. stopPropagation too: plain-arrow handlers
+        // (tile grids, list navigation) don't check modifiers, and this must not also move their focus.
         e.stopPropagation()
         // A view with its own back/forward (the PDF view's link jumps) takes the key first, while
         // focus is in it: it marks itself [data-local-history] and cancels the 'localhistory'
         // event when it moved. Nothing to go back to there: the tab's history, as everywhere.
-        const back = e.code === 'ArrowRight'
+        const back = id === 'nav.back'
         // Focus on the body (after a click on a non-focusable spot) counts as in the page's view.
         const focused = hostWindow.document.activeElement as Element | null
         const local = focused === hostWindow.document.body
@@ -155,144 +208,86 @@ export function useAppTitleBarShortcuts(options: {
         else pane.goForward()
         return true
       }
-      // Alt+W / Alt+X — history-aware close for the native-strip host, where
-      // Ctrl+W/X own the real tab close. Same semantics as Ctrl+W/X in VSTO/dev:
-      // remove the current page (or all pages) from both history stacks.
-      if (e.altKey && e.code === 'KeyW') {
+      // Remove the current page (or all pages) from both history stacks.
+      case 'pages.close':
         pane.closeCurrentPage()
         return true
-      }
-      if (e.altKey && e.code === 'KeyX') {
+      case 'pages.closeAll':
         pane.closeAllPages()
         return true
-      }
-      return false
-    }
-
-    // Ctrl+Tab / Ctrl+Shift+Tab.
-    //
-    // With a native strip, this opens the strip's tab-list dropdown as an Alt+Tab-style
-    // switcher: it stays up while Ctrl is held, each further Tab steps the highlight, and
-    // releasing Ctrl activates the highlighted tab. Nothing loads until release, so
-    // stepping past five tabs costs one remount instead of five.
-    //
-    // The page cannot drive that hold — the native popup takes OS focus as it opens, so no
-    // keyup ever arrives here. We hand the direction to C# and it owns the rest, including
-    // the repeat presses (which reach the focused popup, not this handler).
-    //
-    // Everywhere else there is exactly one tab by construction, so the same keys walk the
-    // tab's own history instead — the same thing the title bar's back/forward arrows do.
-    if (e.code === 'Tab') {
-      if (e.repeat) return true
-      if (hasNativeChromeTabs) toggleChromeTabList(e.shiftKey ? -1 : 1)
-      else if (e.shiftKey) pane.goForward()
-      else pane.goBack()
-      return true
-    }
-
-    // Ctrl+1..Ctrl+9 — quick-nav in a new tab. Ctrl+Shift+digit is the widgets' (handleAppWide).
-    if (!e.shiftKey && e.code.startsWith('Digit')) {
-      const index = Number(e.code.slice(5)) - 1
-      const label = QUICK_NAV_LABELS[index]
-      if (!label) return false
-      navigateInNewTab(label)
-      return true
-    }
-
-    switch (e.code) {
-      // Closing is meaningless where there is only ever one tab — the store would just
-      // replace it with a fresh home tab, which reads as "my document vanished".
-      // In VSTO and dev (no native strip), Ctrl+W instead removes the current page
-      // from both the per-tab history stack and recentLocations, then goes back.
-      // Ctrl+X does the same for all pages at once (clears everything, goes home).
-      case 'KeyW':
+      // Closing a tab is meaningless where there is only ever one tab - the store would just
+      // replace it with a fresh home tab - so there it removes pages, like Alt+W/X.
+      case 'tabs.close':
         if (hasNativeChromeTabs) pane.closeTab(pane.activeTabId.value)
         else pane.closeCurrentPage()
         return true
-      case 'KeyX':
+      case 'tabs.closeAll':
         // A place that owns Ctrl+X (the PDF thumbnails panel with pages selected: cut them) keeps it.
-        if (hostWindow.document.activeElement?.closest('[data-ctrlx-enabled]')) return false
+        if (e.code === 'KeyX' && hostWindow.document.activeElement?.closest('[data-ctrlx-enabled]')) return false
         if (hasNativeChromeTabs) pane.closeAllTabs()
         else pane.closeAllPages()
         return true
-      case 'KeyB':
+      // Only the desktop app has somewhere to put a new tab (the registry lists these only there).
+      case 'tabs.new':
+        pane.openNewTab()
+        return true
+      case 'tabs.list':
+        toggleChromeTabList()
+        return true
+      case 'view.toolbar':
         // A field that owns Ctrl+B (the PDF outline's "add entry" while editable) keeps it.
-        if (hostWindow.document.activeElement?.closest('[data-ctrlb-enabled]')) return false
-        // The PDF view shows the book view's toolbar setting (Ctrl+B in either).
+        if (e.code === 'KeyB' && hostWindow.document.activeElement?.closest('[data-ctrlb-enabled]')) return false
+        // The PDF view shows the book view's toolbar setting.
         if (isBookViewActive.value || activeTab.value?.route === '/pdf-view') bookViewStore.toggleToolbar()
         else if (isFastDocViewActive.value) sendFastDocViewCommand('toggleToolbar')
         return true
-      case 'KeyJ':
-        // Ctrl+J toggles the bottom commentary panel, Ctrl+Shift+J the right-side
-        // one, Ctrl+Alt+J the left-side one.
-        if (isBookViewActive.value) {
-          const slot = e.altKey ? 'side-left' : e.shiftKey ? 'side' : 'bottom'
-          bookViewStore.toggleCommentaryPanel(slot)
-        } else if (isFastDocViewActive.value && !e.altKey && !e.shiftKey) {
-          // The notes pane sits where the book view's bottom commentary does: Ctrl+J.
-          sendFastDocViewCommand('toggleNotes')
-        }
-        return true
-      case 'KeyK':
-        // Ctrl+Shift+K: the side panel on its search results tab.
-        if (isBookViewActive.value) {
-          if (e.shiftKey) bookViewStore.toggleSearchPanel()
-          else bookViewStore.toggleTocPanel()
-        } else if (isFastDocViewActive.value) sendFastDocViewCommand(e.shiftKey ? 'toggleSearchPanel' : 'toggleToc')
-        return true
-      case 'KeyU':
-        // Ctrl+U — UserSpace in a new tab, same as Ctrl+6 (also keeps
-        // the browser's view-source away).
-        // Ctrl+Shift+U — toggle the current book's word-link marker signs (all visible →
-        // hide all; otherwise show all). No-op on books without markers and on
-        // schema-v1 DBs.
-        if (!e.shiftKey) navigateInNewTab('אזור אישי')
-        else if (isBookViewActive.value && activeTab.value?.bookId != null)
-          void settingsStore.toggleWordLinkMarkersForBook(activeTab.value.bookId)
-        return true
-      case 'KeyF':
-        // Let a focused search input keep its own Ctrl+F.
-        if (hostWindow.document.activeElement?.closest('[data-ctrlf-enabled]')) return false
-        if (isBookViewActive.value) bookViewStore.openSearch()
-        else if (isFastDocViewActive.value) sendFastDocViewCommand('openSearch')
-        return true
-      case 'KeyN':
-        // Swallow the browser's new-window; new tab is Ctrl+T.
-        return true
-      case 'KeyE':
+      case 'nav.addressBar':
         options.toggleAddressBar()
         return true
-      // Only the desktop-app host has somewhere to put a new tab. The VSTO task pane
-      // shows one tab with no strip, and the dev browser has no strip either — in
-      // both, Ctrl+T would open a tab the user can never navigate back to.
-      // Ctrl+Shift+T is the tab list, and the native strip is the only thing that has one.
-      case 'KeyT':
-        if (!hasNativeChromeTabs) return true
-        if (e.shiftKey) toggleChromeTabList()
-        else pane.openNewTab()
-        return true
-      case 'KeyG':
-        // Ctrl+Alt+G is the PDF viewer's "go to page", not home.
-        if (e.altKey) return false
+      case 'nav.home':
         pane.goHome()
         return true
-      case 'KeyH':
-        // Ctrl+Shift+H is the app-wide hidden-scrollbars toggle — let it fall
-        // through to handleAppWide instead of also flipping the title bar.
-        if (e.shiftKey) return false
+      case 'view.appBar':
         titleBarVisible.value = !titleBarVisible.value
         return true
-      case 'KeyL':
+      case 'view.theme':
         themeStore.toggleDarkMode()
         return true
-      case 'KeyM':
-        // Ctrl+M opens the nav menu as a dropdown, Ctrl+Shift+M docks the same menu
-        // as the rail — one family, since they are two presentations of one menu.
-        if (e.shiftKey) {
-          settingsStore.setNavSidebarVisible(!settingsStore.getNavSidebarVisible())
-          return true
-        }
+      // The nav menu as a dropdown, or docked as the rail: two presentations of one menu.
+      case 'nav.mainMenu':
         options.toggleNavDropdown()
+        return true
+      case 'nav.sidebar':
+        settingsStore.setNavSidebarVisible(!settingsStore.getNavSidebarVisible())
+        return true
+      case 'book.commentaryBottom':
+        bookViewStore.toggleCommentaryPanel('bottom')
+        return true
+      case 'book.commentaryRight':
+        bookViewStore.toggleCommentaryPanel('side')
+        return true
+      case 'book.commentaryLeft':
+        bookViewStore.toggleCommentaryPanel('side-left')
+        return true
+      case 'book.toc':
+        bookViewStore.toggleTocPanel()
+        return true
+      case 'book.searchPanel':
+        bookViewStore.toggleSearchPanel()
+        return true
+      // The current book's word-link marker signs (all visible -> hide all; otherwise show all).
+      case 'book.markers':
+        if (activeTab.value?.bookId != null) void settingsStore.toggleWordLinkMarkersForBook(activeTab.value.bookId)
+        return true
+      // The notes pane sits where the book view's bottom commentary does.
+      case 'doc.notes':
+        sendFastDocViewCommand('toggleNotes')
+        return true
+      case 'doc.toc':
+        sendFastDocViewCommand('toggleToc')
+        return true
+      case 'doc.searchPanel':
+        sendFastDocViewCommand('toggleSearchPanel')
         return true
       default:
         return false
@@ -301,53 +296,38 @@ export function useAppTitleBarShortcuts(options: {
 
   /** Returns true when the event was consumed. */
   function handleAppWide(e: KeyboardEvent): boolean {
-    // Ctrl+Shift+1..8 — the widgets & tools (dictionary, calendar, halachic units, world
-    // clock, zmanim, daily learning, keep screen on, biographies). App-wide: focus may sit inside a widget, outside the page.
-    if (e.ctrlKey && e.shiftKey && !e.altKey && e.code.startsWith('Digit')) {
-      const widget = WIDGET_ITEMS[Number(e.code.slice(5)) - 1]
-      if (!widget) return false
-      widgets.toggle(widget.id)
+    if (shortcuts.capturing) return false
+    const id = shortcuts.which(e, APP_IDS)
+    // Widgets & tools: app-wide, focus may sit inside a widget, outside the page.
+    if (id?.startsWith('widget.')) {
+      widgets.toggle(id.slice('widget.'.length) as WidgetId)
       return true
     }
-    if (e.code === 'F11') {
-      toggleFullscreen()
-      return true
+    switch (id) {
+      case 'view.fullscreen':
+        toggleFullscreen()
+        return true
+      // Hide scrollbars completely except while scrolling (persisted setting).
+      case 'view.scrollbars':
+        toggleScrollbarsHidden()
+        return true
+      // Reading mode: hide/show all chrome at once. Check-all semantics live in `toggleReadingMode`.
+      case 'view.readingMode':
+        toggleReadingMode()
+        return true
+      // Keep the screen on: off <-> the last mode chosen in settings.
+      case 'view.keepScreenOn': {
+        // Safety: always say which way it went, so it never stays on unnoticed.
+        const on = settingsStore.toggleKeepScreenOn()
+        showToast(t(on ? 'settings.keepScreenOn.toastOn' : 'settings.keepScreenOn.toastOff'))
+        return true
+      }
     }
-    // Ctrl+Shift+H — hide scrollbars completely except while scrolling
-    // (persisted setting). App-wide because the mode sits on the one shared
-    // root element. Sits in the Ctrl+H "hide chrome" family; the pane-scoped
-    // KeyH case explicitly lets the Shift variant through.
-    if (e.ctrlKey && e.shiftKey && e.code === 'KeyH') {
-      toggleScrollbarsHidden()
-      return true
-    }
-    // F9 — reading mode: hide/show all chrome at once (title bars, book
-    // toolbars, scrollbars). Check-all semantics live in `toggleReadingMode`.
-    // F9 is Firefox's Reader View key — the closest convention for this — and
-    // has no default in Chromium/WebView2, so there is nothing to suppress.
-    if (e.code === 'F9') {
-      toggleReadingMode()
-      return true
-    }
-    // F4 - keep the screen on: off <-> the last mode chosen in settings. There is no
-    // common key for this in other apps (keep-awake tools all leave it to the user), so
-    // it joins this app's F-key family; F4 has no Chromium/WebView2 binding.
-    if (e.code === 'F4' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-      // Safety: always say which way it went, so it never stays on unnoticed.
-      const on = settingsStore.toggleKeepScreenOn()
-      showToast(t(on ? 'settings.keepScreenOn.toastOn' : 'settings.keepScreenOn.toastOff'))
-      return true
-    }
-    if (!e.ctrlKey) return false
-    if (e.shiftKey && e.code === 'KeyF') {
-      toggleFullscreen()
-      return true
-    }
-    // Swallow the browser print dialog. This is preventDefault-only (no
-    // stopPropagation): the PDF view's own Ctrl+P (usePdfReaderShortcuts) still
-    // sees this keydown and prints the document.
-    if (e.code === 'KeyP') return true
-    return false
+    // Swallow the browser print dialog. preventDefault-only (no stopPropagation): the PDF view's
+    // own Ctrl+P (usePdfReaderShortcuts) still sees this keydown and prints the document.
+    if (e.ctrlKey && e.code === 'KeyP') return true
+    // A default Ctrl key the user moved away and left unbound: still kept from the browser.
+    return shortcuts.isOrphanedDefault(e)
   }
 
   useEventListener(hostWindow, 'keydown',

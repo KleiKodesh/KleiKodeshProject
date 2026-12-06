@@ -1,213 +1,481 @@
 <template>
   <div class="shortcuts-list">
-    <!-- Tab management. The whole group exists only where a native tab strip does:
-         everywhere else the app is single-tab, so every key in it would be a no-op. -->
-    <template v-if="hasNativeChromeTabs">
-      <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.tabManagement') }}</div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>T</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.newTab') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>T</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openTabList') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Tab</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.holdCtrlAndCycleThroughTabs') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>Tab</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.cycleInReverse') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>W</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.closeTab') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>X</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.closeAllTabs') }}</span></div>
+    <!-- Settings only: search (by action or by keys, like VS Code's keyboard shortcuts editor)
+         and reset all. -->
+    <div v-if="editable" class="shortcuts-toolbar">
+      <input
+        v-model="query"
+        type="search"
+        class="shortcuts-search"
+        :placeholder="$t('settings.shortcutsEdit.searchPlaceholder')"
+        :aria-label="$t('settings.shortcutsEdit.searchPlaceholder')"
+      />
+      <button type="button" class="toolbar-button" :disabled="!shortcuts.hasOverrides" @click="confirmingResetAll = true">
+        <IconArrowUndo16Regular />
+        <span>{{ $t('settings.shortcutsEdit.resetAll') }}</span>
+      </button>
+    </div>
+
+    <p v-if="groups.length === 0" class="no-results">{{ $t('settings.shortcutsEdit.noResults') }}</p>
+
+    <template v-for="group in groups" :key="group.id">
+      <div class="shortcuts-group-label">{{ $t(group.label) }}</div>
+      <div class="shortcuts-card">
+        <div v-for="def in group.rows" :key="def.id" class="shortcut-row" :class="{ editing: editingId === def.id }">
+          <span class="shortcut-description">
+            {{ $t(def.label) }}
+            <span v-if="editable && shortcuts.isOverridden(def.id)" class="modified-badge">{{ $t('settings.shortcutsEdit.modified') }}</span>
+          </span>
+
+          <!-- Recording: the keys field itself becomes the input (Chrome's extension shortcuts). -->
+          <div v-if="editingId === def.id" class="key-field recording" data-search-ignore>
+            <template v-if="draft">
+              <template v-for="(key, ki) in comboKeys(draft, arrows)" :key="ki">
+                <span v-if="ki > 0" class="kbd-plus">+</span>
+                <kbd>{{ key }}</kbd>
+              </template>
+            </template>
+            <span v-else class="capture-prompt">{{ $t('settings.shortcutsEdit.pressKeys') }}</span>
+          </div>
+
+          <!-- Changeable: the keys are a button - click to change (VS Code). Built in: plain, with a lock. -->
+          <component
+            :is="editable && !def.fixed ? 'button' : 'div'"
+            v-else
+            :type="editable && !def.fixed ? 'button' : undefined"
+            class="key-field"
+            :class="{ clickable: editable && !def.fixed, fixed: editable && def.fixed }"
+            :title="editable ? (def.fixed ? $t('settings.shortcutsEdit.fixed') : $t('settings.shortcutsEdit.edit')) : undefined"
+            @click="editable && !def.fixed && startEdit(def.id)"
+          >
+            <span v-if="shortcuts.combosFor(def.id).length === 0" class="no-keys">{{ $t('settings.shortcutsEdit.none') }}</span>
+            <template v-for="(combo, ci) in shortcuts.combosFor(def.id)" :key="combo">
+              <span v-if="ci > 0" class="kbd-plus">/</span>
+              <template v-for="(key, ki) in comboKeys(combo, arrows)" :key="ki">
+                <span v-if="ki > 0" class="kbd-plus">+</span>
+                <kbd>{{ key }}</kbd>
+              </template>
+            </template>
+            <IconEdit16Regular v-if="editable && !def.fixed" class="field-icon edit-icon" />
+            <IconLockClosed16Regular v-else-if="editable" class="field-icon" />
+          </component>
+
+          <!-- Only a changed row has an action: no empty slot, so the keys reach the card's edge. -->
+          <div v-if="editable && !def.fixed && shortcuts.isOverridden(def.id) && editingId !== def.id" class="shortcut-actions">
+            <button
+              type="button"
+              class="row-action"
+              :title="$t('settings.shortcutsEdit.restore')"
+              :aria-label="$t('settings.shortcutsEdit.restore')"
+              @click="restore(def.id)"
+            ><IconArrowUndo16Regular /></button>
+          </div>
+
+          <!-- While recording: what the keys would do, and Save / Remove / Cancel. -->
+          <div v-if="editingId === def.id" class="shortcut-editor" data-search-ignore>
+            <span v-if="draftProblem" class="error">{{ draftProblem }}</span>
+            <span v-else-if="draftConflicts.length > 0" class="warning">{{ conflictText }}</span>
+            <span v-else class="hint">{{ $t('settings.shortcutsEdit.captureHint') }}</span>
+            <span class="editor-buttons">
+              <button type="button" class="msg-button primary" :disabled="!canSave" @click="save">{{ $t('settings.shortcutsEdit.save') }}</button>
+              <button type="button" class="msg-button" @click="removeKeys">{{ $t('settings.shortcutsEdit.remove') }}</button>
+              <button type="button" class="msg-button" @click="stopEdit">{{ $t('settings.shortcutsEdit.cancel') }}</button>
+            </span>
+          </div>
+          <div v-else-if="notice?.id === def.id" class="shortcut-editor" data-search-ignore>
+            <span class="hint">{{ notice.text }}</span>
+          </div>
+        </div>
+      </div>
     </template>
-    <!-- Navigation -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.navigation') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>E</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.focusTheSearchBar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.goBackInHistory') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.goForwardInHistory') }}</span></div>
-    <!-- Single-tab hosts: Ctrl+Tab walks the open document's own history instead of
-         switching tabs, so it belongs with navigation rather than tab management. -->
-    <template v-if="!hasNativeChromeTabs">
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Tab</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.goBackInHistory') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>Tab</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.goForwardInHistory') }}</span></div>
-    </template>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>G</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.goToHomePage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>M</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openMainMenu') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>M</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideSidebar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F8</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openWorkspaces') }}</span></div>
-    <!-- Inside the picker: the rows and the new-name box are one up/down walk, so these
-         are listed with it rather than as a group of their own. -->
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F2</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.renameWorkspaceInList') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Delete</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.deleteWorkspaceInList') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>L</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.toggleTheme') }}</span></div>
-    <!-- Quick navigation -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.quickNavigation') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>1</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.bookCatalog') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>2</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.search') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>3</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.hebrewbooks') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>4</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openFile') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>5</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.fileSearch') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>6</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.userSpace') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>7</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.userSpaceSearch') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>9</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.websites') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>U</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.userSpace') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>1</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.dictionary') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>2</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.calendar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>3</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.measuresAndQuantities') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>4</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.worldClockWidget') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>5</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.zmanimWidget') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>6</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.learningWidget') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>7</kbd></div><span class="shortcut-description">{{ $t('settings.keepScreenOn.label') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>8</kbd></div><span class="shortcut-description">{{ $t('layout.widgets.biographies.label') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F1</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.settings') }}</span></div>
-    <!-- Book view -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.bookView') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>J</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideCommentariesBelow') }}</span></div>
-    <!-- The side commentary columns need a wide enough pane (BookViewPage's 650px
-         isWideScreen gate) — below it both keys return silently, so don't list them.
-         Measured on the window here; the real gate is the book pane's own width. -->
-    <template v-if="hasRoomForSideCommentary">
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>J</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideCommentariesOnTheRight') }}</span></div>
-      <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>J</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideCommentariesOnTheLeft') }}</span></div>
-    </template>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>K</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideTableOfContents') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>K</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showSearchResultsPanel') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>F</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.search') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.nextSection') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.previousSection') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.downArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.nextLine') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.upArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.previousLine') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Enter</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.selectLineAtCaret') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>U</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideCommentaryMarkers') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>D</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.removeRestoreVowelsAndCantillation') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>D</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.createBookmark') }}</span></div>
-    <!-- Documents (the FastDocView page: Word, RTF, text and web-archive files) - the keys it answers -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.documents') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>J</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideNotesPane') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Esc</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.closeNotesPane') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>K</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideTableOfContents') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>K</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showSearchResultsPanel') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>F</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.searchInDocument') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.nextHeading') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.previousHeading') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>V</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.copyIntoWord') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>C</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.copyToLibrarySearch') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>D</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.removeRestoreVowelsAndCantillation') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>B</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideToolbar') }}</span></div>
-    <!-- PDF files (the new PDF view: usePdfReaderShortcuts, usePdfZoomInput) - PDF.js's own keys plus the app's copy keys -->
-    <div class="shortcuts-group-label">{{ $t('pdfReader.shortcuts.group') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>F</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.searchInDocument') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F3</kbd><span class="kbd-plus">/</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>F3</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.findNextPrev') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd><span class="kbd-plus">/</span><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.history') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>K</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideTableOfContents') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.nextHeading') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.previousHeading') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>B</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideToolbar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>N</kbd><span class="kbd-plus">/</span><kbd>J</kbd><span class="kbd-plus">/</span><kbd>{{ $t('settings.shortcutsList.rightArrow') }}</kbd></div><span class="shortcut-description">{{ $t('pdfReader.nextPage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>P</kbd><span class="kbd-plus">/</span><kbd>K</kbd><span class="kbd-plus">/</span><kbd>{{ $t('settings.shortcutsList.leftArrow') }}</kbd></div><span class="shortcut-description">{{ $t('pdfReader.prevPage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Home</kbd><span class="kbd-plus">/</span><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.upArrow') }}</kbd></div><span class="shortcut-description">{{ $t('pdfReader.firstPage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>End</kbd><span class="kbd-plus">/</span><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>{{ $t('settings.shortcutsList.downArrow') }}</kbd></div><span class="shortcut-description">{{ $t('pdfReader.lastPage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>G</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.goToPageNumber') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>R</kbd></div><span class="shortcut-description">{{ $t('pdfReader.rotateRight') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>R</kbd></div><span class="shortcut-description">{{ $t('pdfReader.rotateLeft') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>H</kbd></div><span class="shortcut-description">{{ $t('pdfReader.handTool') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>S</kbd></div><span class="shortcut-description">{{ $t('pdfReader.selectTool') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>P</kbd></div><span class="shortcut-description">{{ $t('pdfReader.presentation') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>P</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.print') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>S</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.save') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>S</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.saveAs') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>=</kbd><span class="kbd-plus">/</span><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>-</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.zoom') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>0</kbd></div><span class="shortcut-description">{{ $t('pdfReader.fitWidth') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.cycleFit') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>V</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.cycleScroll') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>D</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.cycleSpread') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>E</kbd></div><span class="shortcut-description">{{ $t('pdfReader.toggleEdit') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>H</kbd><span class="kbd-plus">/</span><kbd>T</kbd><span class="kbd-plus">/</span><kbd>D</kbd><span class="kbd-plus">/</span><kbd>I</kbd><span class="kbd-plus">/</span><kbd>G</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.editTools') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Z</kbd><span class="kbd-plus">/</span><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Y</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.undoRedo') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>N</kbd></div><span class="shortcut-description">{{ $t('pdfReader.notes.tool') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Enter</kbd><span class="kbd-plus">/</span><kbd>Esc</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.noteBox') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>O</kbd></div><span class="shortcut-description">{{ $t('pdfReader.ocr') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>S</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.ocrScript') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>F</kbd></div><span class="shortcut-description">{{ $t('pdfViewer.ocr.forceTitle') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Esc</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.closeBar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>A</kbd><span class="kbd-plus">/</span><kbd>C</kbd><span class="kbd-plus">/</span><kbd>E</kbd><span class="kbd-plus">/</span><kbd>M</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.findOptions') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Alt</kbd><span class="kbd-plus">+</span><kbd>1</kbd><span class="kbd-plus">/</span><kbd>2</kbd><span class="kbd-plus">/</span><kbd>3</kbd><span class="kbd-plus">/</span><kbd>4</kbd><span class="kbd-plus">/</span><kbd>5</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.sideModes') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>D</kbd></div><span class="shortcut-description">{{ $t('pdfReader.panel.addBookmark') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>G</kbd></div><span class="shortcut-description">{{ $t('pdfOrganizer.toggle') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>C</kbd><span class="kbd-plus">/</span><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>X</kbd><span class="kbd-plus">/</span><kbd>Delete</kbd></div><span class="shortcut-description">{{ $t('pdfReader.shortcuts.pageManage') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>D</kbd></div><span class="shortcut-description">{{ $t('pdfReader.properties') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>V</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.copyIntoWord') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>C</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.copyToLibrarySearch') }}</span></div>
-    <!-- Full-text search results -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.searchResults') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>↑</kbd><span class="kbd-plus">/</span><kbd>↓</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.moveBetweenResults') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Enter</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openResult') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Enter</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.openResultInNewTab') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Space</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.toggleResultPreview') }}</span></div>
-    <!-- Display -->
-    <div class="shortcuts-group-label">{{ $t('settings.shortcutsList.view') }}</div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>B</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideToolbar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>+</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.zoomIn') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>-</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.zoomOut') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>0</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.resetZoom') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>H</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideAppBar') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>Shift</kbd><span class="kbd-plus">+</span><kbd>H</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.showHideScrollbars') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F9</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.readingModeHideShowAllBarsAndScrollbars') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F4</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.keepScreenOn') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F11</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.fullScreen') }}</span></div>
-    <div class="shortcut-row"><div class="shortcut-keys"><kbd>F7</kbd></div><span class="shortcut-description">{{ $t('settings.shortcutsList.caretBrowsingForNavigationAndSelection') }}</span></div>
   </div>
+
+  <ConfirmDialog
+    v-if="confirmingResetAll"
+    :title="$t('settings.shortcutsEdit.resetAll')"
+    :desc="$t('settings.shortcutsEdit.resetAllConfirm')"
+    @confirm="resetAll"
+    @cancel="confirmingResetAll = false"
+  />
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useWindowSize } from '@vueuse/core'
+/**
+ * Every keyboard shortcut, drawn from `@/shortcuts/shortcutRegistry` (so the list and the
+ * behaviour cannot drift). With `editable` (Settings) it works like the shortcut editors people
+ * know (VS Code, Chrome's extension shortcuts, Word's Customize Keyboard):
+ *  - a search box filters by action name or by keys ("ctrl+j");
+ *  - click a row's keys: the field turns into the recorder; press the keys, see at once what
+ *    they are used for now ("Currently assigned to..."), then Enter or Save. Esc or Cancel
+ *    leaves the row as it was; Remove leaves it without keys;
+ *  - a changed row says so ("Changed") and has an undo arrow; Reset all sits by the search;
+ *  - built-in rows show their keys with a lock and do nothing on click.
+ * Without it (the setup wizard) the list is for reading only.
+ *
+ * Recording: the shortcuts store's `capturing` makes every shortcut handler stand aside, and
+ * this listener takes the keydown (stopPropagation: handlers after it never see it). Keyup and
+ * the next letters typed reach the page as usual.
+ */
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useEventListener, useWindowSize } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
+import { IconEdit16Regular, IconArrowUndo16Regular, IconLockClosed16Regular } from '@iconify-prerendered/vue-fluent'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { isVstoEnvironment, hasNativeChromeTabs } from '@/webview-host/bridge'
+import { ACTIVE_SHORTCUTS, SHORTCUT_GROUPS, SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
+import { comboFromEvent, comboKeys, comboProblem, comboText, type Combo } from '@/shortcuts/shortcutCombo'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
-// Mirrors BookViewPage's isWideScreen threshold, the gate the side commentary
-// shortcuts actually hit. That one measures the book pane; this measures the
-// window, which is close enough to it.
+withDefaults(defineProps<{ editable?: boolean }>(), { editable: false })
+
+const { t } = useI18n()
+const shortcuts = useShortcutsStore()
+const hostWindow = useHostWindow()
+
+const arrows = computed(() => ({
+  left: t('settings.shortcutsList.leftArrow'),
+  right: t('settings.shortcutsList.rightArrow'),
+  up: t('settings.shortcutsList.upArrow'),
+  down: t('settings.shortcutsList.downArrow'),
+}))
+const keysText = (combo: Combo) => comboText(combo, arrows.value)
+
+// The side commentary columns need a wide enough pane (BookViewPage's 650px isWideScreen gate):
+// below it both keys do nothing, so the rows are not listed. Measured on the window.
 const SIDE_COMMENTARY_MIN_WIDTH = 650
-const { width: windowWidth } = useWindowSize({ window: useHostWindow() })
-const hasRoomForSideCommentary = computed(() => windowWidth.value >= SIDE_COMMENTARY_MIN_WIDTH)
+const SIDE_COMMENTARY_IDS = new Set(['book.commentaryRight', 'book.commentaryLeft'])
+const { width: windowWidth } = useWindowSize({ window: hostWindow })
+
+// ── Search: by the action's text or by its keys ("ctrl+j", "f8") ──────────────────────────
+const query = ref('')
+const squash = (s: string) => s.toLowerCase().replace(/\s+/g, '')
+function matchesQuery(id: string, label: string): boolean {
+  const q = squash(query.value)
+  if (!q) return true
+  if (squash(label).includes(q)) return true
+  return shortcuts.combosFor(id).some((c) => squash(keysText(c)).includes(q))
+}
+
+const groups = computed(() => {
+  const narrow = windowWidth.value < SIDE_COMMENTARY_MIN_WIDTH
+  return SHORTCUT_GROUPS
+    .map((g) => ({
+      ...g,
+      rows: ACTIVE_SHORTCUTS.filter((d) =>
+        d.group === g.id && !(narrow && SIDE_COMMENTARY_IDS.has(d.id)) && matchesQuery(d.id, t(d.label))),
+    }))
+    .filter((g) => g.rows.length > 0)
+})
+
+// ── Recording ────────────────────────────────────────────────────────────────────────────
+const editingId = ref<string | null>(null)
+/** The keys pressed so far in the recorder (not saved until Enter / Save). */
+const draft = ref<Combo | null>(null)
+/** One line under a row after an action (a restore that could not take back every key). */
+const notice = ref<{ id: string; text: string } | null>(null)
+
+function startEdit(id: string): void {
+  editingId.value = id
+  draft.value = null
+  notice.value = null
+  shortcuts.capturing = true
+}
+
+function stopEdit(): void {
+  editingId.value = null
+  draft.value = null
+  shortcuts.capturing = false
+}
+
+onBeforeUnmount(() => { if (editingId.value) stopEdit() })
+// Focus left the window (Alt+Tab, another app window): no press can arrive, stop waiting.
+useEventListener(hostWindow, 'blur', () => { if (editingId.value) stopEdit() })
+
+const draftProblem = computed(() => {
+  const id = editingId.value
+  const combo = draft.value
+  if (!id || !combo) return ''
+  // A row's own default is always allowed back (Ctrl+Alt+J is AltGr, but it is the default).
+  const problem = SHORTCUTS_BY_ID.get(id)!.defaults.includes(combo) ? null : comboProblem(combo)
+  if (problem) return t(`settings.shortcutsEdit.problem.${problem}`)
+  const fixed = shortcuts.conflictsFor(id, combo).find((c) => c.def.fixed)
+  if (fixed) return t('settings.shortcutsEdit.conflictFixed', { keys: keysText(combo), name: t(fixed.def.label) })
+  return ''
+})
+
+const draftConflicts = computed(() =>
+  editingId.value && draft.value ? shortcuts.conflictsFor(editingId.value, draft.value) : [])
+
+const conflictText = computed(() => t('settings.shortcutsEdit.conflict', {
+  keys: draft.value ? keysText(draft.value) : '',
+  name: draftConflicts.value.map((c) => t(c.def.label)).join('", "'),
+}))
+
+const canSave = computed(() => draft.value != null && !draftProblem.value)
+
+function save(): void {
+  if (!editingId.value || !draft.value || !canSave.value) return
+  shortcuts.assign(editingId.value, draft.value)
+  stopEdit()
+}
+
+function removeKeys(): void {
+  if (editingId.value) shortcuts.clear(editingId.value)
+  stopEdit()
+}
+
+useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
+  if (!editingId.value) return
+  const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+  // Tab / Shift+Tab move on to the buttons, as everywhere (never a shortcut on their own).
+  if (e.code === 'Tab' && !e.ctrlKey && !e.altKey) { e.stopPropagation(); return }
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.repeat) return
+  if (bare && e.code === 'Escape') { stopEdit(); return }
+  // Enter confirms (VS Code). A bare Enter can never be a shortcut, so nothing is lost.
+  if (bare && (e.code === 'Enter' || e.code === 'NumpadEnter')) { save(); return }
+  const combo = comboFromEvent(e)
+  if (combo) draft.value = combo // a lone modifier: the combination is still being built
+}, { capture: true })
+
+function restore(id: string): void {
+  const taken = shortcuts.reset(id)
+  notice.value = taken.length > 0
+    ? { id, text: taken.map((c) => t('settings.shortcutsEdit.resetTaken', { keys: keysText(c.combo), name: t(c.def.label) })).join(' ') }
+    : null
+}
+
+const confirmingResetAll = ref(false)
+function resetAll(): void {
+  confirmingResetAll.value = false
+  stopEdit()
+  notice.value = null
+  shortcuts.resetAll()
+}
 </script>
 
 <style scoped>
 .shortcuts-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+}
+
+.shortcuts-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.shortcuts-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--settings-card-fill, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 6px;
+  outline: none;
+}
+.shortcuts-search:focus {
+  border-color: var(--accent-color);
+}
+.toolbar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--settings-card-fill, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.toolbar-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.toolbar-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.no-results {
+  font-size: 13px;
+  color: var(--text-secondary);
+  padding: 12px 4px;
 }
 
 .shortcuts-group-label {
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 10px 0 4px;
-  border-bottom: 0;
-  margin-bottom: 4px;
+  color: var(--text-primary);
+  padding: 16px 4px 8px;
 }
 
-.shortcuts-group-label:first-child {
-  padding-top: 0;
+/* A soft card, like every other settings group. */
+.shortcuts-card {
+  background: var(--settings-card-fill, transparent);
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 4px 0;
 }
 
 .shortcut-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 30px;
-  padding: 0 4px;
-  border-radius: 4px;
+  gap: 4px 8px;
+  min-height: 44px;
+  padding: 4px 18px 4px 24px;
 }
-
-.shortcut-keys {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
+.shortcut-row.editing {
+  background: color-mix(in srgb, var(--accent-color) 6%, transparent);
 }
 
 .shortcut-description {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   color: var(--text-primary);
   text-align: start;
-  flex: 1;
+}
+.modified-badge {
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  border-radius: 8px;
+}
+
+/* The keys. As a button it reads like a field: a frame on hover, the pencil appears. */
+.key-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.key-field.clickable {
+  cursor: pointer;
+}
+.key-field.clickable:hover,
+.key-field.clickable:focus-visible {
+  border-color: color-mix(in srgb, var(--text-primary) 18%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  outline: none;
+}
+.key-field.recording {
+  min-width: 160px;
+  justify-content: center;
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color);
+  background: var(--bg-primary, transparent);
+}
+.key-field.fixed kbd {
+  opacity: 0.7;
+}
+.field-icon {
+  width: 14px;
+  height: 14px;
+  margin-inline-start: 4px;
+  color: var(--text-secondary);
+  opacity: 0.6;
+}
+.edit-icon {
+  opacity: 0;
+}
+.key-field.clickable:hover .edit-icon,
+.key-field.clickable:focus-visible .edit-icon {
+  opacity: 1;
+}
+
+.shortcut-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.row-action:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
+}
+
+.capture-prompt {
+  font-size: 12px;
+  color: var(--accent-color);
+}
+.no-keys {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.shortcut-editor {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0 8px;
+  font-size: 12px;
+}
+.shortcut-editor .hint {
+  color: var(--text-secondary);
+}
+.shortcut-editor .error {
+  color: var(--status-danger);
+}
+.shortcut-editor .warning {
+  color: var(--status-warning, var(--text-primary));
+}
+.editor-buttons {
+  display: inline-flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.msg-button {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 15%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.msg-button.primary {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: #fff;
+}
+.msg-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 kbd {

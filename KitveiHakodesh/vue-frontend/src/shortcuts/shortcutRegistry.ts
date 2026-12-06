@@ -1,0 +1,209 @@
+/**
+ * Every keyboard shortcut of the app, in one list: id, where it acts, default combination(s),
+ * label, and whether the user may change it. Order here is the order in Settings.
+ *
+ * Changeable rows: the handlers (useAppTitleBarShortcuts, useBookViewKeyboardShortcuts,
+ * FastDocViewPage) ask the shortcuts store whether a keydown is that id - they never compare
+ * key codes for them.
+ *
+ * `fixed` rows are listed, never re-bindable, and still matched by their own handlers. They
+ * count in conflict checks exactly like changeable rows, so nothing can be put on top of them.
+ * Fixed: keys the browser would take over if the app let go (Ctrl+F find bar, Ctrl+U
+ * view-source, F7 caret browsing), list navigation (arrows, Enter, Space, F2/Delete), the copy
+ * family, zoom, Ctrl+Tab (its hold-to-switch is driven by the native tab strip), and the PDF
+ * view's keys (PDF.js's own set).
+ */
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import type { Combo } from './shortcutCombo'
+
+/**
+ * Where a shortcut acts - for conflict checks. `app` and `pane` act everywhere, so they clash
+ * with everything; the rest are views never focused at the same moment, so one combination
+ * may mean different things in two of them (Ctrl+J: commentaries in a book, notes in a document).
+ */
+export type ShortcutScope = 'app' | 'pane' | 'bookView' | 'docView' | 'pdfView' | 'searchResults' | 'workspaceList'
+
+export type ShortcutGroup = 'tabs' | 'navigation' | 'quickNav' | 'widgets' | 'bookView' | 'documents' | 'pdf' | 'searchResults' | 'view'
+
+export interface ShortcutDef {
+  id: string
+  group: ShortcutGroup
+  scope: ShortcutScope
+  /** Default combinations. A fixed row may list several, shown joined by "/". */
+  defaults: readonly Combo[]
+  /** Full i18n key of the row's text. */
+  label: string
+  fixed?: boolean
+  /** False where the action does not exist in this host. Such a row is neither listed, matched
+   *  nor counted in conflicts. Constant per host. */
+  available?: boolean
+}
+
+const L = 'settings.shortcutsList.'
+const P = 'pdfReader.'
+
+/** Group headings in screen order: full i18n keys. */
+export const SHORTCUT_GROUPS: ReadonlyArray<{ id: ShortcutGroup; label: string }> = [
+  { id: 'tabs', label: L + 'tabManagement' },
+  { id: 'navigation', label: L + 'navigation' },
+  { id: 'quickNav', label: L + 'quickNavigation' },
+  { id: 'widgets', label: 'layout.widgets.title' },
+  { id: 'bookView', label: L + 'bookView' },
+  { id: 'documents', label: L + 'documents' },
+  { id: 'pdf', label: P + 'shortcuts.group' },
+  { id: 'searchResults', label: L + 'searchResults' },
+  { id: 'view', label: L + 'view' },
+]
+
+const native = hasNativeChromeTabs
+
+export const SHORTCUTS: readonly ShortcutDef[] = [
+  // ── Tabs ── With a native strip Ctrl+W/X close tabs and Alt+W/X remove pages from the tab's
+  // history; without one there is one tab by construction, so all four remove pages.
+  { id: 'tabs.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyT'], label: L + 'newTab', available: native },
+  { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'openTabList', available: native },
+  { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'holdCtrlAndCycleThroughTabs', fixed: true, available: native },
+  { id: 'tabs.cycleBack', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'cycleInReverse', fixed: true, available: native },
+  { id: 'tabs.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Ctrl+KeyW'], label: L + (native ? 'closeTab' : 'closeCurrentPage') },
+  { id: 'tabs.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Ctrl+KeyX'], label: L + (native ? 'closeAllTabs' : 'closeAllPages') },
+  { id: 'pages.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyW'], label: L + 'closeCurrentPage' },
+  { id: 'pages.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyX'], label: L + 'closeAllPages' },
+
+  // ── Navigation ── RTL: back is the RIGHT arrow, matching the title-bar buttons.
+  { id: 'nav.addressBar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyE'], label: L + 'focusTheSearchBar' },
+  { id: 'nav.back', group: 'navigation', scope: 'pane', defaults: ['Alt+ArrowRight'], label: L + 'goBackInHistory' },
+  { id: 'nav.forward', group: 'navigation', scope: 'pane', defaults: ['Alt+ArrowLeft'], label: L + 'goForwardInHistory' },
+  { id: 'nav.historyBack', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'goBackInHistory', fixed: true, available: !native },
+  { id: 'nav.historyForward', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'goForwardInHistory', fixed: true, available: !native },
+  { id: 'nav.home', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyG'], label: L + 'goToHomePage' },
+  { id: 'nav.mainMenu', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyM'], label: L + 'openMainMenu' },
+  { id: 'nav.sidebar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+KeyM'], label: L + 'showHideSidebar' },
+  { id: 'nav.workspaces', group: 'navigation', scope: 'pane', defaults: ['F8'], label: L + 'openWorkspaces' },
+  { id: 'workspaces.rename', group: 'navigation', scope: 'workspaceList', defaults: ['F2'], label: L + 'renameWorkspaceInList', fixed: true },
+  { id: 'workspaces.delete', group: 'navigation', scope: 'workspaceList', defaults: ['Delete'], label: L + 'deleteWorkspaceInList', fixed: true },
+  { id: 'view.theme', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyL'], label: L + 'toggleTheme' },
+
+  // ── Quick navigation (each in a new tab, useAppNavigation) ──
+  { id: 'go.catalog', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit1'], label: L + 'bookCatalog' },
+  { id: 'go.search', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit2'], label: L + 'search' },
+  { id: 'go.hebrewBooks', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit3'], label: L + 'hebrewbooks' },
+  { id: 'go.openFile', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit4'], label: L + 'openFile' },
+  { id: 'go.fileSearch', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit5'], label: L + 'fileSearch' },
+  { id: 'go.userSpace', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit6'], label: L + 'userSpace' },
+  { id: 'go.userSpaceSearch', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit7'], label: L + 'userSpaceSearch' },
+  { id: 'go.websites', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit9'], label: L + 'websites' },
+  // Fixed: unbound, Ctrl+U would be view-source.
+  { id: 'go.userSpaceU', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+KeyU'], label: L + 'userSpace', fixed: true },
+  { id: 'go.settings', group: 'quickNav', scope: 'pane', defaults: ['F1'], label: L + 'settings' },
+
+  // ── Widgets & tools (ids = the widget ids in widgetItems.ts) ──
+  { id: 'widget.dict', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit1'], label: 'layout.nav.dict.label' },
+  { id: 'widget.calendar', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit2'], label: 'layout.nav.calendar.label' },
+  { id: 'widget.ruler', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit3'], label: 'layout.nav.ruler.label' },
+  { id: 'widget.worldClock', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit4'], label: 'layout.widgets.worldClock.label' },
+  { id: 'widget.zmanim', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit5'], label: 'layout.widgets.zmanim.label' },
+  { id: 'widget.learning', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit6'], label: 'layout.widgets.learning.label' },
+  { id: 'widget.keepScreenOn', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit7'], label: 'settings.keepScreenOn.label' },
+  { id: 'widget.biographies', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit8'], label: 'layout.widgets.biographies.label' },
+
+  // ── Book view ──
+  { id: 'book.commentaryBottom', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyJ'], label: L + 'showHideCommentariesBelow' },
+  { id: 'book.commentaryRight', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyJ'], label: L + 'showHideCommentariesOnTheRight' },
+  { id: 'book.commentaryLeft', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Alt+KeyJ'], label: L + 'showHideCommentariesOnTheLeft' },
+  { id: 'book.toc', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyK'], label: L + 'showHideTableOfContents' },
+  { id: 'book.searchPanel', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyK'], label: L + 'showSearchResultsPanel' },
+  { id: 'book.search', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyF'], label: L + 'search', fixed: true },
+  // RTL: Left = next.
+  { id: 'book.nextSection', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextSection', fixed: true },
+  { id: 'book.previousSection', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousSection', fixed: true },
+  { id: 'book.nextLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowDown'], label: L + 'nextLine', fixed: true },
+  { id: 'book.previousLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowUp'], label: L + 'previousLine', fixed: true },
+  { id: 'book.selectLine', group: 'bookView', scope: 'bookView', defaults: ['Enter'], label: L + 'selectLineAtCaret', fixed: true },
+  { id: 'book.markers', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyU'], label: L + 'showHideCommentaryMarkers' },
+  { id: 'book.cleanText', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
+  { id: 'book.bookmark', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyD'], label: L + 'createBookmark' },
+
+  // ── Documents (FastDocView: Word, RTF, text and web-archive files) ──
+  { id: 'doc.notes', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyJ'], label: L + 'showHideNotesPane' },
+  { id: 'doc.closeNotes', group: 'documents', scope: 'docView', defaults: ['Escape'], label: L + 'closeNotesPane', fixed: true },
+  { id: 'doc.toc', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyK'], label: L + 'showHideTableOfContents' },
+  { id: 'doc.searchPanel', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyK'], label: L + 'showSearchResultsPanel' },
+  { id: 'doc.search', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
+  { id: 'doc.nextHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextHeading', fixed: true },
+  { id: 'doc.previousHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousHeading', fixed: true },
+  { id: 'doc.copyIntoWord', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyV'], label: L + 'copyIntoWord', fixed: true },
+  { id: 'doc.copyToSearch', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
+  { id: 'doc.cleanText', group: 'documents', scope: 'docView', defaults: ['Ctrl+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
+
+  // ── PDF files: PDF.js's own keys plus the app's copy keys (usePdfReaderShortcuts) - fixed ──
+  { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
+  { id: 'pdf.findNext', group: 'pdf', scope: 'pdfView', defaults: ['F3', 'Shift+F3'], label: P + 'shortcuts.findNextPrev', fixed: true },
+  { id: 'pdf.history', group: 'pdf', scope: 'pdfView', defaults: ['Alt+ArrowRight', 'Alt+ArrowLeft'], label: P + 'shortcuts.history', fixed: true },
+  { id: 'pdf.toc', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyK'], label: L + 'showHideTableOfContents', fixed: true },
+  { id: 'pdf.nextHeading', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextHeading', fixed: true },
+  { id: 'pdf.previousHeading', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousHeading', fixed: true },
+  { id: 'pdf.nextPage', group: 'pdf', scope: 'pdfView', defaults: ['KeyN', 'KeyJ', 'ArrowRight'], label: P + 'nextPage', fixed: true },
+  { id: 'pdf.prevPage', group: 'pdf', scope: 'pdfView', defaults: ['KeyP', 'KeyK', 'ArrowLeft'], label: P + 'prevPage', fixed: true },
+  { id: 'pdf.firstPage', group: 'pdf', scope: 'pdfView', defaults: ['Home', 'Ctrl+ArrowUp'], label: P + 'firstPage', fixed: true },
+  { id: 'pdf.lastPage', group: 'pdf', scope: 'pdfView', defaults: ['End', 'Ctrl+ArrowDown'], label: P + 'lastPage', fixed: true },
+  { id: 'pdf.goToPage', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Alt+KeyG'], label: P + 'shortcuts.goToPageNumber', fixed: true },
+  { id: 'pdf.rotateRight', group: 'pdf', scope: 'pdfView', defaults: ['KeyR'], label: P + 'rotateRight', fixed: true },
+  { id: 'pdf.rotateLeft', group: 'pdf', scope: 'pdfView', defaults: ['Shift+KeyR'], label: P + 'rotateLeft', fixed: true },
+  { id: 'pdf.hand', group: 'pdf', scope: 'pdfView', defaults: ['KeyH'], label: P + 'handTool', fixed: true },
+  { id: 'pdf.select', group: 'pdf', scope: 'pdfView', defaults: ['KeyS'], label: P + 'selectTool', fixed: true },
+  { id: 'pdf.presentation', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Alt+KeyP'], label: P + 'presentation', fixed: true },
+  { id: 'pdf.print', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyP'], label: P + 'shortcuts.print', fixed: true },
+  { id: 'pdf.save', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyS'], label: P + 'shortcuts.save', fixed: true },
+  { id: 'pdf.saveAs', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyS'], label: P + 'shortcuts.saveAs', fixed: true },
+  { id: 'pdf.zoom', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Equal', 'Ctrl+Minus'], label: P + 'shortcuts.zoom', fixed: true },
+  { id: 'pdf.fitWidth', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Digit0'], label: P + 'fitWidth', fixed: true },
+  { id: 'pdf.cycleFit', group: 'pdf', scope: 'pdfView', defaults: ['KeyF'], label: P + 'shortcuts.cycleFit', fixed: true },
+  { id: 'pdf.cycleScroll', group: 'pdf', scope: 'pdfView', defaults: ['KeyV'], label: P + 'shortcuts.cycleScroll', fixed: true },
+  { id: 'pdf.cycleSpread', group: 'pdf', scope: 'pdfView', defaults: ['KeyD'], label: P + 'shortcuts.cycleSpread', fixed: true },
+  { id: 'pdf.edit', group: 'pdf', scope: 'pdfView', defaults: ['KeyE'], label: P + 'toggleEdit', fixed: true },
+  { id: 'pdf.editTools', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyH', 'Alt+KeyT', 'Alt+KeyD', 'Alt+KeyI', 'Alt+KeyG'], label: P + 'shortcuts.editTools', fixed: true },
+  { id: 'pdf.undoRedo', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyZ', 'Ctrl+KeyY'], label: P + 'shortcuts.undoRedo', fixed: true },
+  { id: 'pdf.note', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyN'], label: P + 'notes.tool', fixed: true },
+  { id: 'pdf.noteBox', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Enter', 'Escape'], label: P + 'shortcuts.noteBox', fixed: true },
+  { id: 'pdf.ocr', group: 'pdf', scope: 'pdfView', defaults: ['KeyO'], label: P + 'ocr', fixed: true },
+  { id: 'pdf.ocrScript', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyS'], label: P + 'shortcuts.ocrScript', fixed: true },
+  { id: 'pdf.ocrForce', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyF'], label: 'pdfViewer.ocr.forceTitle', fixed: true },
+  { id: 'pdf.closeBar', group: 'pdf', scope: 'pdfView', defaults: ['Escape'], label: P + 'shortcuts.closeBar', fixed: true },
+  { id: 'pdf.findOptions', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyA', 'Alt+KeyC', 'Alt+KeyE', 'Alt+KeyM'], label: P + 'shortcuts.findOptions', fixed: true },
+  { id: 'pdf.sideModes', group: 'pdf', scope: 'pdfView', defaults: ['Alt+Digit1', 'Alt+Digit2', 'Alt+Digit3', 'Alt+Digit4', 'Alt+Digit5'], label: P + 'shortcuts.sideModes', fixed: true },
+  { id: 'pdf.bookmark', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyD'], label: P + 'panel.addBookmark', fixed: true },
+  { id: 'pdf.organizer', group: 'pdf', scope: 'pdfView', defaults: ['KeyG'], label: 'pdfOrganizer.toggle', fixed: true },
+  { id: 'pdf.pageManage', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyC', 'Ctrl+KeyX', 'Delete'], label: P + 'shortcuts.pageManage', fixed: true },
+  { id: 'pdf.properties', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyD'], label: P + 'properties', fixed: true },
+  { id: 'pdf.copyIntoWord', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyV'], label: L + 'copyIntoWord', fixed: true },
+  { id: 'pdf.copyToSearch', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
+
+  // ── Full-text search results (list navigation) ──
+  { id: 'results.move', group: 'searchResults', scope: 'searchResults', defaults: ['ArrowUp', 'ArrowDown'], label: L + 'moveBetweenResults', fixed: true },
+  { id: 'results.open', group: 'searchResults', scope: 'searchResults', defaults: ['Enter'], label: L + 'openResult', fixed: true },
+  { id: 'results.openInNewTab', group: 'searchResults', scope: 'searchResults', defaults: ['Ctrl+Enter'], label: L + 'openResultInNewTab', fixed: true },
+  { id: 'results.preview', group: 'searchResults', scope: 'searchResults', defaults: ['Space'], label: L + 'toggleResultPreview', fixed: true },
+
+  // ── View ──
+  // One toolbar toggle for every reader: book view, documents and PDF.
+  { id: 'view.toolbar', group: 'view', scope: 'pane', defaults: ['Ctrl+KeyB'], label: L + 'showHideToolbar' },
+  { id: 'view.zoomIn', group: 'view', scope: 'pane', defaults: ['Ctrl+Equal'], label: L + 'zoomIn', fixed: true },
+  { id: 'view.zoomOut', group: 'view', scope: 'pane', defaults: ['Ctrl+Minus'], label: L + 'zoomOut', fixed: true },
+  { id: 'view.zoomReset', group: 'view', scope: 'pane', defaults: ['Ctrl+Digit0'], label: L + 'resetZoom', fixed: true },
+  { id: 'view.appBar', group: 'view', scope: 'pane', defaults: ['Ctrl+KeyH'], label: L + 'showHideAppBar' },
+  { id: 'view.scrollbars', group: 'view', scope: 'app', defaults: ['Ctrl+Shift+KeyH'], label: L + 'showHideScrollbars' },
+  { id: 'view.readingMode', group: 'view', scope: 'app', defaults: ['F9'], label: L + 'readingModeHideShowAllBarsAndScrollbars' },
+  { id: 'view.keepScreenOn', group: 'view', scope: 'app', defaults: ['F4'], label: L + 'keepScreenOn' },
+  { id: 'view.fullscreen', group: 'view', scope: 'app', defaults: ['F11', 'Ctrl+Shift+KeyF'], label: L + 'fullScreen' },
+  // Chromium's own caret browsing: the app never sees an action for it.
+  { id: 'view.caretBrowsing', group: 'view', scope: 'app', defaults: ['F7'], label: L + 'caretBrowsingForNavigationAndSelection', fixed: true },
+]
+
+export const ACTIVE_SHORTCUTS: readonly ShortcutDef[] = SHORTCUTS.filter((d) => d.available !== false)
+
+export const SHORTCUTS_BY_ID: ReadonlyMap<string, ShortcutDef> = new Map(ACTIVE_SHORTCUTS.map((d) => [d.id, d]))
+
+/** True when a combination in scope `a` and the same one in scope `b` would collide. */
+export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {
+  return a === b || a === 'app' || a === 'pane' || b === 'app' || b === 'pane'
+}

@@ -487,7 +487,9 @@
     "fullScreen": "מסך מלא",
     "caretBrowsingForNavigationAndSelection": "הפעלת סמן טקסט לניווט ובחירה",
     "keepScreenOn": "השאר מסך דלוק (הפעלה/כיבוי)",
-    "showSearchResultsPanel": "חלונית צד: תוצאות חיפוש"
+    "showSearchResultsPanel": "חלונית צד: תוצאות חיפוש",
+    "closeCurrentPage": "סגירת הדף הנוכחי",
+    "closeAllPages": "סגירת כל הדפים"
   },
   "keepScreenOn": {
     "label": "השאר מסך דלוק",
@@ -588,5 +590,31 @@
     "layout": "פריסת טקסט",
     "mainLibrary": "ספרייה ראשית",
     "indexes": "איפוס אינדקסים"
+  },
+  "shortcutsEdit": {
+    "edit": "שינוי הקיצור",
+    "restore": "החזרה לברירת המחדל",
+    "none": "ללא",
+    "resetAll": "איפוס כל הקיצורים",
+    "resetAllConfirm": "להחזיר את כל קיצורי המקשים לברירת המחדל?",
+    "pressKeys": "הקישו את הצירוף החדש…",
+    "captureHint": "הקישו את הצירוף החדש ואז Enter או שמירה. Esc לביטול.",
+    "fixed": "קיצור מובנה, אי אפשר לשנות אותו",
+    "problem": {
+      "browser": "הדפדפן או וורד תופסים את הצירוף הזה. בחרו צירוף אחר.",
+      "editing": "הצירוף הזה שמור לעריכה, העתקה, הדפסה או חיפוש.",
+      "system": "Windows תופס את הצירוף הזה.",
+      "altGr": "Ctrl+Alt משמש להקלדת תווים (AltGr). בחרו צירוף אחר.",
+      "unsupported": "השתמשו ב-Ctrl עם אות, ספרה או מקש, או באחד ממקשי F1-F12."
+    },
+    "conflictFixed": "{keys} תפוס על ידי \"{name}\" (קיצור מובנה).",
+    "conflict": "{keys} משמש עכשיו ל\"{name}\". שמירה תעביר אותו לכאן.",
+    "cancel": "ביטול",
+    "resetTaken": "{keys} נשאר אצל \"{name}\".",
+    "searchPlaceholder": "חיפוש לפי פעולה או מקשים",
+    "save": "שמירה",
+    "remove": "הסרת הקיצור",
+    "modified": "שונה",
+    "noResults": "אין קיצור שמתאים לחיפוש."
   }
 }

@@ -3,6 +3,7 @@ import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useLocalStorage, useStyleTag } from '@vueuse/core'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import SplitPane from '@/components/SplitPane.vue'
 import ReaderSideBar from '@/components/sideBar/ReaderSideBar.vue'
@@ -802,10 +803,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (scrollerElement.value?.contains(focused) || notesScrollerElement.value?.contains(focused)) return
   zoomBoth(isZoomIn ? (current) => zoomIn(current, zoomMin.value) : isZoomOut ? (current) => zoomOut(current, zoomMin.value) : () => ZOOM_CONFIG.DEFAULT)
 })
-// Ctrl+D opens the clean-text options dropdown, as in the book view.
+// doc.cleanText (Ctrl+D by default, re-bindable in Settings) opens the clean-text options dropdown, as in the book view.
 const toolbarRef = ref<InstanceType<typeof FastDocViewToolbar> | null>(null)
+const shortcuts = useShortcutsStore()
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.code !== 'KeyD') return
+  if (!shortcuts.is('doc.cleanText', event)) return
   if (paneNavigation.activeTab.id !== tabId) return
   event.preventDefault()
   toolbarRef.value?.openCleanText()

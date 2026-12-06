@@ -1,0 +1,176 @@
+/**
+ * The user's own key combinations for the shortcuts in `shortcutRegistry.ts`.
+ *
+ * Only the changes are stored: `shortcuts.bindings` (lsGet/lsSet, like every other setting)
+ * holds `{ [id]: Combo[] }` for each changeable shortcut whose keys differ from its defaults
+ * (an empty array = the user removed it). Everything else follows the registry, so a default
+ * changed in a later version reaches everyone who never touched that row. Word's pane and the
+ * standalone app each have their own WebView2 profile, so each keeps its own shortcuts.
+ * "Reset settings" clears this key with the other preferences.
+ *
+ * Fixed rows and changeable rows are ONE index here: matching and conflict checks read the
+ * same table, so a fixed row and a user row can never both own a key.
+ */
+import { defineStore } from 'pinia'
+import { computed, ref, watch } from 'vue'
+import { lsGet, lsSet } from '@/utils/persistence'
+import { t } from '@/i18n'
+import { comboFromEvent, comboText, isFunctionKey, isWellFormedCombo, makeCombo, parseCombo, type Combo } from './shortcutCombo'
+import { ACTIVE_SHORTCUTS, SHORTCUTS_BY_ID, scopesOverlap, type ShortcutDef, type ShortcutScope } from './shortcutRegistry'
+
+const STORAGE_KEY = 'shortcuts.bindings'
+
+type Overrides = Record<string, Combo[]>
+
+function sameCombos(a: readonly Combo[], b: readonly Combo[]): boolean {
+  return a.length === b.length && a.every((c, i) => c === b[i])
+}
+
+/** Drops unknown ids, fixed rows, malformed combinations and entries equal to the default. */
+function sanitize(raw: unknown): Overrides {
+  const out: Overrides = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [id, combos] of Object.entries(raw as Record<string, unknown>)) {
+    const def = SHORTCUTS_BY_ID.get(id)
+    if (!def || def.fixed || !Array.isArray(combos)) continue
+    const clean = [...new Set(combos.filter(isWellFormedCombo))]
+    if (!sameCombos(clean, def.defaults)) out[id] = clean
+  }
+  return out
+}
+
+/** Every Ctrl combination some row has by default. While no row holds one any more (the user
+ *  moved it), the app still swallows it: unbound, Ctrl+G/E/H/L/J/N... would reach the browser. */
+const DEFAULT_CTRL_COMBOS: ReadonlySet<Combo> = new Set(
+  ACTIVE_SHORTCUTS.flatMap((d) => d.defaults).filter((c) => parseCombo(c).ctrl),
+)
+
+export interface ShortcutConflict { def: ShortcutDef; combo: Combo }
+
+export const useShortcutsStore = defineStore('shortcuts', () => {
+  const overrides = ref<Overrides>(sanitize(lsGet(STORAGE_KEY)))
+  watch(overrides, (value) => lsSet(STORAGE_KEY, value), { deep: true })
+
+  /** Settings is recording a new combination: every shortcut handler stands aside. */
+  const capturing = ref(false)
+
+  function combosFor(id: string): readonly Combo[] {
+    return overrides.value[id] ?? SHORTCUTS_BY_ID.get(id)?.defaults ?? []
+  }
+
+  /** combination → ids (several when they live in views never active together). */
+  const index = computed(() => {
+    const map = new Map<Combo, string[]>()
+    for (const def of ACTIVE_SHORTCUTS) {
+      for (const combo of combosFor(def.id)) {
+        const ids = map.get(combo)
+        if (ids) ids.push(def.id)
+        else map.set(combo, [def.id])
+      }
+    }
+    return map
+  })
+
+  const NONE: readonly string[] = []
+
+  /**
+   * The shortcut ids this keydown is (fixed and changeable). A bare F-key binding also takes
+   * the key with Shift/Alt held (F1, F8, F9, F11 always did), unless that exact combination is
+   * bound to something else.
+   */
+  function idsFor(e: KeyboardEvent): readonly string[] {
+    const combo = comboFromEvent(e)
+    if (!combo) return NONE
+    const exact = index.value.get(combo)
+    if (exact) return exact
+    if (isFunctionKey(e.code) && !(e.ctrlKey || e.metaKey)) return index.value.get(makeCombo(e.code)) ?? NONE
+    return NONE
+  }
+
+  /** True when this keydown is shortcut `id`. */
+  function is(id: string, e: KeyboardEvent): boolean {
+    return !capturing.value && idsFor(e).includes(id)
+  }
+
+  /** The first of `ids` (all changeable, in scopes the caller knows are active) this keydown is. */
+  function which<T extends string>(e: KeyboardEvent, ids: readonly T[]): T | null {
+    if (capturing.value) return null
+    const hit = idsFor(e)
+    return ids.find((id) => hit.includes(id)) ?? null
+  }
+
+  /** A Ctrl key some row owns by default that no row holds now: swallow it, don't let the browser have it. */
+  function isOrphanedDefault(e: KeyboardEvent): boolean {
+    const combo = comboFromEvent(e)
+    return combo != null && DEFAULT_CTRL_COMBOS.has(combo) && !index.value.has(combo)
+  }
+
+  function isOverridden(id: string): boolean {
+    return id in overrides.value
+  }
+
+  /** What `combo` would collide with if given to `id`: same combination, scopes active together. */
+  function conflictsFor(id: string, combo: Combo, scope?: ShortcutScope): ShortcutConflict[] {
+    const own = scope ?? SHORTCUTS_BY_ID.get(id)?.scope
+    if (!own) return []
+    return (index.value.get(combo) ?? [])
+      .filter((other) => other !== id && scopesOverlap(own, SHORTCUTS_BY_ID.get(other)!.scope))
+      .map((other) => ({ def: SHORTCUTS_BY_ID.get(other)!, combo }))
+  }
+
+  function write(id: string, combos: Combo[]): void {
+    const def = SHORTCUTS_BY_ID.get(id)
+    if (!def || def.fixed) return
+    const next = { ...overrides.value }
+    if (sameCombos(combos, def.defaults)) delete next[id]
+    else next[id] = combos
+    overrides.value = next
+  }
+
+  /** Give `id` exactly this combination; the changeable rows it collided with lose it (the
+   *  caller asked the user first, and refused a fixed collision). */
+  function assign(id: string, combo: Combo): void {
+    for (const { def } of conflictsFor(id, combo)) {
+      if (!def.fixed) write(def.id, combosFor(def.id).filter((c) => c !== combo))
+    }
+    write(id, [combo])
+  }
+
+  function clear(id: string): void {
+    write(id, [])
+  }
+
+  /**
+   * Back to the defaults - except any another row was given since: those stay with that row
+   * (taking them back silently would break a change made on purpose). Returns them.
+   */
+  function reset(id: string): ShortcutConflict[] {
+    const def = SHORTCUTS_BY_ID.get(id)
+    if (!def || !isOverridden(id)) return []
+    const taken: ShortcutConflict[] = []
+    const kept = def.defaults.filter((combo) => {
+      const hit = conflictsFor(id, combo)
+      taken.push(...hit)
+      return hit.length === 0
+    })
+    write(id, kept)
+    return taken
+  }
+
+  function resetAll(): void {
+    overrides.value = {}
+  }
+
+  /** The keys of shortcut `id` as text for tooltips and menus ("Ctrl+Shift+1"), '' when it has none. */
+  function textFor(id: string): string {
+    const arrows = {
+      left: t('settings.shortcutsList.leftArrow'), right: t('settings.shortcutsList.rightArrow'),
+      up: t('settings.shortcutsList.upArrow'), down: t('settings.shortcutsList.downArrow'),
+    }
+    return combosFor(id).map((c) => comboText(c, arrows)).join(' / ')
+  }
+
+  const hasOverrides = computed(() => Object.keys(overrides.value).length > 0)
+
+  return { capturing, combosFor, idsFor, is, which, isOrphanedDefault, isOverridden, textFor, conflictsFor, assign, clear, reset, resetAll, hasOverrides }
+})
