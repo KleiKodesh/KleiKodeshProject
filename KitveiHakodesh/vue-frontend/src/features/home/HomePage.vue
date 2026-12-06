@@ -12,6 +12,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import ViewModeDropdown from '@/components/ViewModeDropdown.vue'
 import { t } from '@/i18n'
 import GlobalSearchDropdown from '@/features/global-search/GlobalSearchDropdown.vue'
+import InputSpinner from '@/components/InputSpinner.vue'
 import HomePageDateBar from './HomePageDateBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceStore } from '@/stores/userSpaceStore'
@@ -203,6 +204,7 @@ onMounted(focusSearchInput)
               @input="onSearchInput"
               @keydown="searchBar.onKeydown"
             />
+            <InputSpinner v-if="isLoading && homeSearchQuery.trim()" />
             <button
               class="bar-btn home-search-bar__search-button"
               tabindex="-1"
