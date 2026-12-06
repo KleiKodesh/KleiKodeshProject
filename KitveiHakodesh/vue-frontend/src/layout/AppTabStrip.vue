@@ -132,12 +132,15 @@ const stripStyle = computed(() => ({
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
   <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :style="stripStyle" @dblclick.self.prevent>
     <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
+      <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
+      <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
       <div
         v-for="tab in tabs"
         :key="tab.id"
         :data-tab-id="tab.id"
         class="app-tab-strip-tab"
-        :class="{ active: tab.id === activeId }"
+        :class="{ active: tab.id === activeId, dragging: tab.id === drag.draggingId.value }"
+        :style="tab.id === drag.draggingId.value ? { '--drag-x': `${drag.dragX.value}px` } : undefined"
         role="tab"
         :aria-selected="tab.id === activeId"
         :title="tooltipFor(tab)"
@@ -158,6 +161,7 @@ const stripStyle = computed(() => ({
           <IconDismiss12Regular />
         </button>
       </div>
+      </TransitionGroup>
     </div>
     <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
       <IconAdd16Regular />
@@ -204,6 +208,8 @@ const stripStyle = computed(() => ({
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* offsetLeft of the tabs is measured from here (the drag follows the pointer by it). */
+  position: relative;
 }
 .app-tab-strip-tab {
   app-region: no-drag;
@@ -211,14 +217,48 @@ const stripStyle = computed(() => ({
   align-items: center;
   gap: 6px;
   height: 28px;
-  flex: 0 1 220px;
+  /* The old native strip's size: 225px each, shrinking evenly when crowded. An explicit width,
+     not just a flex basis: the scrolling row sizes itself by its tabs' content, so a basis
+     alone gave short titles short tabs. */
+  width: 225px;
+  flex: 0 1 225px;
   min-width: 56px;
-  max-width: 220px;
+  max-width: 225px;
   padding-inline: 8px 4px;
   border-radius: 6px;
   font-size: 12.5px;
   color: var(--text-secondary);
-  transition: background-color 0.12s;
+  /* transform: a dropped tab glides into its slot. */
+  transition: background-color 0.18s, color 0.18s, box-shadow 0.18s, transform 0.2s ease;
+}
+/* The dragged tab follows the pointer, above the tabs it passes. */
+.app-tab-strip-tab.dragging {
+  position: relative;
+  z-index: 1;
+  transform: translateX(var(--drag-x, 0px));
+  /* 0s, not none: the reorder's slide still sees a transition and leaves the others moving. */
+  transition: transform 0s;
+}
+/* Tabs moved by a reorder or by a tab opening / closing beside them slide to their new place. */
+.app-tab-move {
+  transition: transform 0.2s ease;
+}
+.app-tab-enter-active,
+.app-tab-leave-active {
+  overflow: hidden;
+  transition: max-width 0.18s ease, min-width 0.18s ease, padding 0.18s ease, opacity 0.18s ease;
+}
+/* A real width to grow from / shrink to: max-width cannot animate to or from none. */
+.app-tab-enter-to,
+.app-tab-leave-from {
+  max-width: 225px;
+}
+.app-tab-enter-from,
+.app-tab-leave-to {
+  max-width: 0;
+  min-width: 0;
+  padding-inline: 0;
+  opacity: 0;
 }
 .app-tab-strip-tab:hover {
   background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
@@ -234,7 +274,8 @@ const stripStyle = computed(() => ({
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  /* No "...": a long title is simply cut at the tab's edge, every letter of room used. */
+  text-overflow: clip;
 }
 .app-tab-strip-close {
   display: flex;

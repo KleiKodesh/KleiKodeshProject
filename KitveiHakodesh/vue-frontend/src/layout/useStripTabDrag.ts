@@ -1,4 +1,4 @@
-import { onScopeDispose, watch, type Ref } from 'vue'
+import { nextTick, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { reportStripLayout, reportTabDrag } from '@/webview-host/bridge'
@@ -39,13 +39,42 @@ export function useStripTabDrag(options: {
   let dragging = false
   let outside = false
   let movedFrame = 0
+  /** The dragged tab's layout position (offsetLeft) when the drag began. */
+  let startLeft = 0
+  let lastClientX = 0
+  let startScroll = 0
+
+  /** The tab being dragged ('' when none): the strip lets it follow the pointer. */
+  const draggingId = ref('')
+  /** How far the dragged tab is drawn from its slot (CSS px, physical x). */
+  const dragX = ref(0)
+
+  function tabElement(id: string): HTMLElement | undefined {
+    return tabElements().find((el) => el.dataset.tabId === id)
+  }
+
+  /** Keeps the dragged tab under the pointer, measured from its current slot, inside the strip. */
+  function followPointer() {
+    const el = tabElement(tabId)
+    const box = tabsEl.value
+    if (!el || !box || !draggingId.value) return
+    const slot = el.offsetLeft
+    // Bounds = the tabs' own extent (an overflowing RTL strip has negative offsets); a scroll
+    // during the drag moves the slots under the pointer, so it counts too.
+    const all = tabElements()
+    const lo = Math.min(...all.map((t) => t.offsetLeft))
+    const hi = Math.max(...all.map((t) => t.offsetLeft + t.offsetWidth)) - el.offsetWidth
+    const left = Math.min(Math.max(startLeft + (lastClientX - startX) + (box.scrollLeft - startScroll), lo), hi)
+    dragX.value = left - slot
+  }
 
   function isRtl(): boolean {
     return !!tabsEl.value && hostWindow.getComputedStyle(tabsEl.value).direction === 'rtl'
   }
 
   function tabElements(): HTMLElement[] {
-    return tabsEl.value ? [...tabsEl.value.querySelectorAll<HTMLElement>('[data-tab-id]')] : []
+    // A closed tab stays in the DOM while it shrinks away: not a tab any more.
+    return tabsEl.value ? [...tabsEl.value.querySelectorAll<HTMLElement>('[data-tab-id]:not(.app-tab-leave-active)')] : []
   }
 
   /** Called from a tab's pointerdown (left button). */
@@ -57,6 +86,8 @@ export function useStripTabDrag(options: {
     startY = event.clientY
     dragging = false
     outside = false
+    startLeft = tabElement(tab.id)?.offsetLeft ?? 0
+    startScroll = tabsEl.value?.scrollLeft ?? 0
     stripEl.value.setPointerCapture(pointerId)
   }
 
@@ -85,7 +116,9 @@ export function useStripTabDrag(options: {
     if (!dragging) {
       if (Math.abs(event.clientX - startX) < DRAG_START && Math.abs(event.clientY - startY) < DRAG_START) return
       dragging = true
+      draggingId.value = tabId
     }
+    lastClientX = event.clientX
     if (isOffStrip(event)) {
       if (!outside) {
         outside = true
@@ -104,6 +137,9 @@ export function useStripTabDrag(options: {
       reportTabDrag(windowKey, tabId, 'returned')
     }
     tabStore.reorderTab(tabId, positionAt(event.clientX))
+    followPointer()
+    // The slot moves when the reorder renders: measure again then.
+    void nextTick(followPointer)
   }
 
   function finish(phase: 'dropped' | 'cancelled' | null) {
@@ -118,6 +154,9 @@ export function useStripTabDrag(options: {
     if (el?.hasPointerCapture(id)) el.releasePointerCapture(id)
     dragging = false
     outside = false
+    // Dropped: the tab glides from where it is drawn into its slot (the strip's transition).
+    draggingId.value = ''
+    dragX.value = 0
   }
 
   useEventListener(stripEl, 'pointermove', onMove)
@@ -152,5 +191,5 @@ export function useStripTabDrag(options: {
   useEventListener(tabsEl, 'scroll', sendLayout, { passive: true })
   onScopeDispose(() => { if (layoutFrame) hostWindow.cancelAnimationFrame(layoutFrame) })
 
-  return { begin }
+  return { begin, draggingId, dragX, sendLayout }
 }
