@@ -14,6 +14,7 @@ import { isNavSidePanelAvailable, useNavSidePanel } from './useNavSidePanel'
 import { useAppNavigation } from '@/composables/useAppNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useI18n } from 'vue-i18n'
+import { isVstoEnvironment } from '@/webview-host/bridge'
 
 const { t } = useI18n()
 
@@ -97,7 +98,7 @@ watch(hasNavOverflow, (has) => {
 <template>
   <!-- The strip holds the width in the layout; the panel inside it is the docked rail,
        filling it edge to edge. -->
-  <div class="nav-sidebar">
+  <div class="nav-sidebar" :class="{ 'nav-sidebar--compact': isVstoEnvironment }">
     <svg class="nav-gradient-defs" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient v-for="g in navGradients" :id="g.id" :key="g.id" x1="1" y1="1" x2="0" y2="0">
@@ -371,5 +372,14 @@ ${updateItem.text}` : t('layout.moreItems')"
     --nav-glyph-size: 20px;
     --nav-glyph-size-sm: 18px;
   }
+}
+
+/* The Word side pane always draws the compact rail, however wide the pane is dragged. */
+.nav-sidebar.nav-sidebar--compact {
+  --nav-panel-width: 36px;
+  --nav-panel-inline-inset: 4px;
+  --nav-btn-width: 26px;
+  --nav-glyph-size: 20px;
+  --nav-glyph-size-sm: 18px;
 }
 </style>
