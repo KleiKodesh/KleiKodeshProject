@@ -210,10 +210,12 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
       if (!word || !notch) return null
       range.setStartBefore(word)
       // the space after the word may sit in the next text node or inside the element that follows
-      const walker = box.ownerDocument.createTreeWalker(box.parentElement ?? box, NodeFilter.SHOW_TEXT)
+      const walker = box.ownerDocument.createTreeWalker(box.closest('.book-page-line') ?? box.parentElement ?? box, NodeFilter.SHOW_TEXT)
       walker.currentNode = box
-      const after = walker.nextNode()
-      if (after instanceof Text && !box.contains(after) && /^\s/u.test(after.data)) range.setEnd(after, 1); else range.setEndAfter(word)
+      // the first text node after the box (nextNode walks into the box first: its own word text)
+      let after = walker.nextNode()
+      while (after && box.contains(after)) after = walker.nextNode()
+      if (after instanceof Text && /^\s/u.test(after.data)) range.setEnd(after, 1); else range.setEndAfter(word)
       return { notch, width: range.getBoundingClientRect().width / rootScale }
     })
     for (const entry of sized) if (entry) entry.notch.style.width = `${entry.width.toFixed(2)}px`

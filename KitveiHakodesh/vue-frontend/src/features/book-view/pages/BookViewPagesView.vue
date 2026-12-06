@@ -447,8 +447,8 @@ defineExpose({
 }
 /* two columns end level: every line is one line tall: a larger letter (<big>) or a character from a fallback font (the maqaf) made its line a
    fraction taller, and the column with more of them ended lower; inline text never grows the line (the opening word's box
-   is two lines exactly) */
-:is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
+   is two lines exactly; its notch keeps the line's height: its 1lh / 2lh are counted from it) */
+:is([data-book-pages][data-two-columns='true'] .book-page-line .line) :not(.book-opening-word, .book-opening-notch, h1, h2, h3, h4, h5, h6, div, p, table, tbody, thead, tr, td, th, ul, ol, li, center, blockquote, pre, img, hr, dl, dt, dd, section, article, figure, figcaption, caption, header, footer, aside, nav, details, summary) {
   line-height: 0;
 }
 /* a heading inside the columns (one the TOC does not list) keeps the text's line pitch: its lines and gaps whole lines */
@@ -526,20 +526,31 @@ defineExpose({
   text-align-last: center;
 }
 /* the opening word: bold and larger, inline in the paragraph's first row (no box of its own, so it never leaves its row). It adds
-   no height to the row (line-height 0) and is lowered so the tops of its letters meet the row's, not their bottoms. The line
+   no height to the row (line-height 0) and sits on the row's own baseline, as the Talmud Bavli daf sets it. The line
    under it starts after the notch: an empty float two rows tall whose shape starts at the second row (shape-outside), as wide
    as the word and the space after it (set by the page decorator) */
 [data-book-pages][data-opening-word='true'] .book-opening-word > span:not(.book-opening-notch) {
   font-weight: bold;
   font-size: 1.3em;
   line-height: 0;
-  vertical-align: calc(-1cap * 0.2308);
+}
+/* the notch counts rows in the line's own row height, fixed in px on the line (a registered length): an element around the
+   word (a <b>) has line-height 0 in two columns, and the notch's own lh would follow it to 0 */
+@property --book-row-height {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+[data-book-pages] .book-page-line .line {
+  --book-row-height: 1lh;
 }
 [data-book-pages][data-opening-word='true'] .book-opening-notch {
   float: inline-start;
   width: 0;
-  height: 2lh;
-  shape-outside: inset(1lh 0 0 0);
+  height: calc(2 * var(--book-row-height));
+  /* 1px into the second row: exactly at the row's end, a fractional row height (levelled columns) rounded the shape into
+     the first row, and the opening word moved off the margin */
+  shape-outside: inset(calc(var(--book-row-height) + 1px) 0 0 0);
   user-select: none;
   pointer-events: none;
 }
