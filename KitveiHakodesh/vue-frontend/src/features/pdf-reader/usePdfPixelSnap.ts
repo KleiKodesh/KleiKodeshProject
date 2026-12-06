@@ -75,7 +75,10 @@ export function usePdfPixelSnap(container: Ref<HTMLElement | null>, eventBus: Ev
       // Layout positions are whole 1/64ths of a pixel; the transform is not (and reads back inexactly).
       const x = offsetFor(Math.round((rect.left - oldX - oldFix) * 64) / 64, dpr, step)
       const y = offsetFor(rect.top - oldY + el.scrollTop, dpr, step)
-      if (paintFix !== oldFix) page.style.setProperty('--kk-snap-fix-x', paintFix ? `${paintFix}px` : '')
+      if (paintFix !== oldFix) {
+        page.style.setProperty('--kk-snap-fix-x', paintFix ? `${paintFix}px` : '')
+        page.classList.toggle('kk-snap-fix', !!paintFix)
+      }
       if (x === oldX && y === oldY) continue
       page.style.position = 'relative'
       page.style.left = x ? `${x}px` : ''

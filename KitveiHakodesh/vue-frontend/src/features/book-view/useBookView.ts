@@ -869,7 +869,7 @@ export function useBookView(
     prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,
     commentaryTocPaths,
     // export
-    bookTitle,
+    bookTitle, bookTitleFromLibrary,
     // scroll / search state
     currentScrollLineIndex,
     idbResolved, restoredSideEdition, initialLineIndex, initialScrollTop, initialScrollOffset,

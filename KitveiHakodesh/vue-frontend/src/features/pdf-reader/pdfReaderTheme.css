@@ -53,8 +53,10 @@
 /* usePdfPixelSnap: a page's layers move together by under one screen pixel when a right-to-left
    scroller's overflow ends between screen pixels. `translate` composes before PDF.js's own rotate
    transforms, so it stays a screen-space move.
-   Only then: any transform, even a zero one, stops the browser's own pixel snapping of the canvas. */
-.pdf-reader-scroller .pdfViewer .page[style*='--kk-snap-fix-x'] > * {
+   Only then: any transform, even a zero one, stops the browser's own pixel snapping of the canvas.
+   A class, never a [style*=] selector: an attribute selector on `style` makes every inline-style change anywhere in
+   the app (a Pages view zoom transform) re-style all children of that element - 23k daf words per zoom step. */
+.pdf-reader-scroller .pdfViewer .page.kk-snap-fix > * {
   translate: var(--kk-snap-fix-x) 0px;
 }
 

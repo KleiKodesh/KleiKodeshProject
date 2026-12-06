@@ -5,6 +5,7 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import {
   IconSearch20Regular,
+  IconBookOpen20Regular,
   IconInfo20Regular,
   IconPrint20Regular,
   IconLayoutRowTwo20Regular,
@@ -113,8 +114,11 @@ const props = defineProps<{
   pagesSpread?: PagedSpreadMode
   pageNumber?: number
   pageCount?: number
+  /** The app carries this masechet's printed daf layout (talmud-bavli-project), and whether it is shown. */
+  dafLayoutAvailable?: boolean
+  dafLayoutShown?: boolean
 }>()
-const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; printPages: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
+const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; toggleSideCommentary: []; toggleSideLeftCommentary: []; toggleSearch: []; toggleToc: []; exportToWord: []; printPages: []; cancelExportToWord: []; goToNextLine: []; goToPreviousLine: []; navigateToPreviousSection: []; navigateToNextSection: []; selectVersion: [versionId: number | null]; addBookmark: []; toggleNoteTool: []; togglePagesView: []; toggleDafLayout: []; setPagesFit: [fit: PagedFit]; setPagesPaper: [paper: string]; setPagesScroll: [mode: PagedScrollMode]; setPagesSpread: [mode: PagedSpreadMode]; goToPage: [page: number] }>()
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
@@ -589,6 +593,14 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       @click="$emit('toggleSearch')"
     >
       <IconSearch20Regular />
+    </button>
+    <button
+      v-if="dafLayoutAvailable"
+      :class="{ active: dafLayoutShown }"
+      :title="$t('bookView.toolbar.dafLayout')"
+      @click="$emit('toggleDafLayout')"
+    >
+      <IconBookOpen20Regular />
     </button>
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"

@@ -1,0 +1,131 @@
+/* Copied verbatim from talmud-bavli-project demo-website/css/words.css (generated from the app's WORD_SPAN_CSS):
+   every daf file's geometry was measured against these rules. Re-copy, never hand-edit. */
+
+.word-layer {
+  position: absolute;
+  inset: 0;
+  /*
+   * **VISIBLE, NOT CLIPPED -- THE HEADER SITS ABOVE THE CONTENT BOX** (the
+   * user's report, 2026-09-10: the export does not carry the page headers).
+   *
+   * The running header is hung ABOVE the text it heads: runningHeader puts
+   * it at contentTop - gap - fontSize, so on a daf whose content starts
+   * near the page top that is a NEGATIVE y. Measured on the first daf of
+   * חולין, all seven of its words come out at y -13.
+   *
+   * They were collected correctly and then thrown away by overflow: clip on
+   * this element -- drawn, positioned, and cut off by the box they were drawn
+   * into. The app has overflow: visible on its own grid for exactly this
+   * reason, so this now matches it rather than inventing a stricter rule.
+   */
+  overflow: visible;
+  direction: rtl;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+
+  /*
+   * **THE INK IS BLACK, STATED -- NEVER INHERITED.** The daf is printed on
+   * white paper whatever the reader's colour scheme is, so the text colour is
+   * a property of the page and not of the browser's preference.
+   *
+   * **IT WAS MISSING, AND THE WHOLE EXPORT CAME OUT BLANK** (the user's
+   * report, 2026-09-09, and confirmed by screenshot). The document declares
+   * color-scheme: light dark so the ground can follow a dark-mode reader,
+   * and the consequence is that the INHERITED text colour becomes white --
+   * white glyphs on the white leaf. Every geometric check passed while this
+   * was wrong: 1370 spans, all sized, all positioned, none overflowing, and
+   * nothing visible. text-layer.css sets this on .live-grid, which the
+   * placed layer does not use, so nothing carried it over.
+   */
+  color: inherit; /* the paper's text colour (theme) */
+
+  /*
+   * **THE BROWSER'S MINIMUM FONT SIZE, COMPENSATED FOR -- pdf.js's own
+   * mechanism** (pdf_viewer.css:916-919, pdf.mjs:14678).
+   *
+   * A browser refuses to render text below a floor (about 6px in Chrome), so
+   * type set smaller comes out TOO LARGE and lands off its measured position.
+   * **A daf hits this**: the apparatus is set around 4.5pt, well under it.
+   *
+   * The fix is pdf.js's: set the type LARGER by the floor, then scale it back
+   * down in the transform. The rendered size is identical and the CSS size is
+   * clear of the clamp.
+   *
+   * 1 here is the same default the viewer ships, and makes the arithmetic a
+   * no-op. The viewer measures the real figure at runtime and writes it onto
+   * the layer; a static file cannot, so the script at the foot of the document
+   * does it -- and if that never runs, this default leaves the page correct
+   * everywhere the floor is not reached.
+   */
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.word-layer .w {
+  position: absolute;
+  white-space: pre;
+  /* A word box was measured for its own text, so both its edges coincide and
+     PDF.js's left-pin convention holds. */
+  transform-origin: 0% 0%;
+
+  --font-height: 0;
+  --ascent: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  /* --text-scale-factor, NOT --total-scale-factor: it carries the minimum
+     font size the layer above compensates for. */
+  font-size: calc(var(--text-scale-factor) * var(--font-height) * 1px);
+  line-height: 1;
+  /* top is the printed BASELINE; --ascent is the distance from the span's top
+     edge down to where its glyphs rest, so translating up by it drops the
+     letters onto the line. Both are in unscaled page units and ride
+     --total-scale-factor, which is why zooming needs no JS.
+     **THE LIFT USES --total-scale-factor WHILE THE SIZE USES
+     --text-scale-factor**, and the difference is deliberate: the lift is a
+     real page distance, whereas the size was inflated by --min-font-size and
+     is undone by the scale() at the end of this transform. Using the inflated
+     factor here would lift every span by that multiple.
+     ORDER MATTERS -- scale() is LAST, exactly as pdf.js has it
+     (pdf_viewer.css:930), so it undoes the inflation after the squeeze. */
+  transform: translateY(calc(var(--total-scale-factor) * var(--ascent) * -1px))
+    rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+/* THE TRAILING SPACE, CARRIED BUT NOT LAID OUT -- see spanFor for the
+   measurement that found this. It stays in the DOM and in the selection, so a
+   daf still copies with its words separated; taking it out of the inline flow
+   makes a span's box exactly its glyphs again. Without it the framed opening
+   word measured 10.9pt wider than it prints and sat visibly off-centre inside
+   its ornament, while every other word on the page was unaffected. */
+.word-layer .wsp {
+  position: absolute;
+  font-style: inherit;
+}
+/*
+ * NO PER-ROLE RULES, AND THAT IS THE DESIGN. Every size, face and weight this
+ * layer needs is already on the span itself: the font-height and scale-x from
+ * the measurement, the family and weight from what the browser resolved. The
+ * role classes are carried so the file can be read and queried by what the
+ * print INTENDS, and a rule here that set a size from one of them would fight
+ * the measured geometry and lose.
+ *
+ * So text-layer.css is NOT exported and must never be: it is a stylesheet for
+ * FLOWING text -- rows, line boxes, notches, justification -- none of which
+ * exists once every word is placed absolutely.
+ */
+
+.word-layer .region-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: var(--frame-ribbon) solid transparent;
+  /* The ornament as a mask painted in the text colour, so it follows the theme (was a black border-image). */
+  background: currentColor;
+  -webkit-mask-box-image-source: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><g fill="none" stroke="black" stroke-width="0.9"><rect x="1" y="1" width="94" height="94"/></g><g fill="none" stroke="black" stroke-width="0.55"><rect x="14" y="14" width="68" height="68"/><rect x="17.5" y="17.5" width="61" height="61"/></g><g fill="none" stroke="black" stroke-width="0.7" stroke-linejoin="round"><path d="M15 8 L18 4.8 L21 8 L24 4.8 L27 8 L30 4.8 L33 8 L36 4.8 L39 8 L42 4.8 L45 8 L48 4.8 L51 8 L54 4.8 L57 8 L60 4.8 L63 8 L66 4.8 L69 8 L72 4.8 L75 8 L78 4.8 L81 8"/><path d="M15 8 L18 11.2 L21 8 L24 11.2 L27 8 L30 11.2 L33 8 L36 11.2 L39 8 L42 11.2 L45 8 L48 11.2 L51 8 L54 11.2 L57 8 L60 11.2 L63 8 L66 11.2 L69 8 L72 11.2 L75 8 L78 11.2 L81 8"/><path d="M15 88 L18 91.2 L21 88 L24 91.2 L27 88 L30 91.2 L33 88 L36 91.2 L39 88 L42 91.2 L45 88 L48 91.2 L51 88 L54 91.2 L57 88 L60 91.2 L63 88 L66 91.2 L69 88 L72 91.2 L75 88 L78 91.2 L81 88"/><path d="M15 88 L18 84.8 L21 88 L24 84.8 L27 88 L30 84.8 L33 88 L36 84.8 L39 88 L42 84.8 L45 88 L48 84.8 L51 88 L54 84.8 L57 88 L60 84.8 L63 88 L66 84.8 L69 88 L72 84.8 L75 88 L78 84.8 L81 88"/><path d="M8 15 L4.8 18 L8 21 L4.8 24 L8 27 L4.8 30 L8 33 L4.8 36 L8 39 L4.8 42 L8 45 L4.8 48 L8 51 L4.8 54 L8 57 L4.8 60 L8 63 L4.8 66 L8 69 L4.8 72 L8 75 L4.8 78 L8 81"/><path d="M8 15 L11.2 18 L8 21 L11.2 24 L8 27 L11.2 30 L8 33 L11.2 36 L8 39 L11.2 42 L8 45 L11.2 48 L8 51 L11.2 54 L8 57 L11.2 60 L8 63 L11.2 66 L8 69 L11.2 72 L8 75 L11.2 78 L8 81"/><path d="M88 15 L91.2 18 L88 21 L91.2 24 L88 27 L91.2 30 L88 33 L91.2 36 L88 39 L91.2 42 L88 45 L91.2 48 L88 51 L91.2 54 L88 57 L91.2 60 L88 63 L91.2 66 L88 69 L91.2 72 L88 75 L91.2 78 L88 81"/><path d="M88 15 L84.8 18 L88 21 L84.8 24 L88 27 L84.8 30 L88 33 L84.8 36 L88 39 L84.8 42 L88 45 L84.8 48 L88 51 L84.8 54 L88 57 L84.8 60 L88 63 L84.8 66 L88 69 L84.8 72 L88 75 L84.8 78 L88 81"/></g><g fill="none" stroke="black" stroke-width="0.85"><path d="M8 3.4 L12.6 8 L8 12.6 L3.4 8 Z"/><path d="M88 3.4 L92.6 8 L88 12.6 L83.4 8 Z"/><path d="M8 83.4 L12.6 88 L8 92.6 L3.4 88 Z"/><path d="M88 83.4 L92.6 88 L88 92.6 L83.4 88 Z"/></g><g fill="black" stroke="none" fill-opacity="0.85"><circle cx="18" cy="8" r="0.62"/><circle cx="18" cy="88" r="0.62"/><circle cx="8" cy="18" r="0.62"/><circle cx="88" cy="18" r="0.62"/><circle cx="24" cy="8" r="0.62"/><circle cx="24" cy="88" r="0.62"/><circle cx="8" cy="24" r="0.62"/><circle cx="88" cy="24" r="0.62"/><circle cx="30" cy="8" r="0.62"/><circle cx="30" cy="88" r="0.62"/><circle cx="8" cy="30" r="0.62"/><circle cx="88" cy="30" r="0.62"/><circle cx="36" cy="8" r="0.62"/><circle cx="36" cy="88" r="0.62"/><circle cx="8" cy="36" r="0.62"/><circle cx="88" cy="36" r="0.62"/><circle cx="42" cy="8" r="0.62"/><circle cx="42" cy="88" r="0.62"/><circle cx="8" cy="42" r="0.62"/><circle cx="88" cy="42" r="0.62"/><circle cx="48" cy="8" r="0.62"/><circle cx="48" cy="88" r="0.62"/><circle cx="8" cy="48" r="0.62"/><circle cx="88" cy="48" r="0.62"/><circle cx="54" cy="8" r="0.62"/><circle cx="54" cy="88" r="0.62"/><circle cx="8" cy="54" r="0.62"/><circle cx="88" cy="54" r="0.62"/><circle cx="60" cy="8" r="0.62"/><circle cx="60" cy="88" r="0.62"/><circle cx="8" cy="60" r="0.62"/><circle cx="88" cy="60" r="0.62"/><circle cx="66" cy="8" r="0.62"/><circle cx="66" cy="88" r="0.62"/><circle cx="8" cy="66" r="0.62"/><circle cx="88" cy="66" r="0.62"/><circle cx="72" cy="8" r="0.62"/><circle cx="72" cy="88" r="0.62"/><circle cx="8" cy="72" r="0.62"/><circle cx="88" cy="72" r="0.62"/><circle cx="78" cy="8" r="0.62"/><circle cx="78" cy="88" r="0.62"/><circle cx="8" cy="78" r="0.62"/><circle cx="88" cy="78" r="0.62"/></g></svg>');
+  -webkit-mask-box-image-slice: 24 fill;
+  -webkit-mask-box-image-width: var(--frame-ribbon);
+  -webkit-mask-box-image-repeat: round;
+  pointer-events: none;
+}
+

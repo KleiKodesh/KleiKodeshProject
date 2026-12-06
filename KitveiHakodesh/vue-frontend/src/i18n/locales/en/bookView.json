@@ -275,6 +275,7 @@
     "open_left": "Left commentary panel (Ctrl+Alt+J)",
     "open_right": "Right commentary panel (Ctrl+Shift+J)",
     "prevLine": "Previous line",
+    "dafLayout": "Daf layout (as printed)",
     "search": "Search (Ctrl+F)",
     "syncCommentaries": "Sync commentaries",
     "flowTextOn": "Turn on paragraph view",
