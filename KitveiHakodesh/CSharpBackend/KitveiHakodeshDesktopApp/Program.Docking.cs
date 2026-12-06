@@ -4,13 +4,13 @@ using System.Linq;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using FluentChromeTabs;
+using KitveiHakodeshLib.AppWindow;
 using KitveiHakodesh.Core.Settings;
 using KitveiHakodeshLib;
 
 namespace KitveiHakodeshDesktopApp
 {
-    // The app's side of screen docking (FluentChromeTabs.ScreenDocking places the windows): what
+    // The app's side of screen docking (AppWindow/ScreenDocking places the windows): what
     // a tab is and how it moves. A main window (MainForm) has a page of its own; a page window
     // (PageWindowForm) is drawn by its owner's page (the VS Code model). A tab moving between
     // windows of one page moves live; between two pages it is packed and unpacked (Program.TabMoves).

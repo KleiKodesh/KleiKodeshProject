@@ -223,8 +223,8 @@ namespace KitveiHakodeshLib
 
             // A tab-strip window: the one the user is in (the page host itself stays hidden and
             // the page draws every window), same toggle as the strip's full-screen button.
-            var chromeTabsForm = Form.ActiveForm as FluentChromeTabs.FluentChromeTabsForm
-                ?? hostForm as FluentChromeTabs.FluentChromeTabsForm;
+            var chromeTabsForm = Form.ActiveForm as KitveiHakodeshLib.AppWindow.FluentChromeTabsForm
+                ?? hostForm as KitveiHakodeshLib.AppWindow.FluentChromeTabsForm;
             if (chromeTabsForm != null)
             {
                 chromeTabsForm.ToggleFullscreen();

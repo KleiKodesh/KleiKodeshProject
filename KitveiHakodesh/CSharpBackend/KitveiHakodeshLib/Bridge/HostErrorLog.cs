@@ -23,8 +23,8 @@ namespace KitveiHakodeshLib.Bridge
         static HostErrorLog()
         {
             KitveiHakodesh.Core.Common.HandledErrorLog.Sink = Report;
-            FluentChromeTabs.ChromeTabsHandledErrors.Sink = Report;
-            foreach (var early in FluentChromeTabs.ChromeTabsHandledErrors.Drain()) Report(early.Key, early.Value);
+            KitveiHakodeshLib.AppWindow.ChromeTabsHandledErrors.Sink = Report;
+            foreach (var early in KitveiHakodeshLib.AppWindow.ChromeTabsHandledErrors.Drain()) Report(early.Key, early.Value);
         }
 
         /// <summary>Report an exception that is otherwise handled (the caller carries on).</summary>

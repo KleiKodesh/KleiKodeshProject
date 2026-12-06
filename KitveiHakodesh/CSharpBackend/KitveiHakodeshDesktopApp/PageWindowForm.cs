@@ -1,4 +1,4 @@
-using FluentChromeTabs;
+using KitveiHakodeshLib.AppWindow;
 using KitveiHakodeshLib;
 using System.Windows.Forms;
 
@@ -105,16 +105,9 @@ namespace KitveiHakodeshDesktopApp
             Icon = pageOwner.Icon;
             RightToLeftLayout = true;
             RightToLeft = RightToLeft.Yes;
-            // Same strip as the main window (MainForm).
-            StripHeight = 36;
-            TabHeight = 28;
-            ShowTabListButton = true;
             // The startup window shows before its strip glue exists: the saved look now, not the default.
             ChromeTabsMirror.ApplySavedLookTo(this);
 
-            // The page draws the strip from the start: switching later (BecomeWindow) moved the
-            // startup picture up mid-animation and left its old frame on screen.
-            PageDrawsStrip = true;
             Content = new Panel { Dock = DockStyle.Fill };
             Controls.Add(Content);
             // The page's view arrives after the window is shown and active: give it focus, so
