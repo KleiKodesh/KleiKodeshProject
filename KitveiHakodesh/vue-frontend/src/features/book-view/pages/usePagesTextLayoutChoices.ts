@@ -7,9 +7,10 @@ import {
   IconTextBold20Regular,
   IconTextColumnOne20Regular,
   IconTextColumnTwo20Regular,
+  IconDocumentMargins20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { ContextMenuLeafItem, ContextMenuSubmenuItem } from '@/components/ContextMenu.vue'
-import { useSettingsStore, type PagesTextLayout } from '@/stores/settingsStore'
+import { useSettingsStore, type PagesMargins, type PagesTextLayout } from '@/stores/settingsStore'
 
 export function usePagesTextLayoutChoices() {
   const settingsStore = useSettingsStore()
@@ -27,6 +28,11 @@ export function usePagesTextLayoutChoices() {
     { type: 'separator' },
     { type: 'checkbox', icon: IconTextAlignCenter20Regular, label: t('bookView.pagesTextLayout.centerLastLine'), checked: layout.value.centerLastLine, onChange: () => set({ centerLastLine: !layout.value.centerLastLine }) },
     { type: 'checkbox', icon: IconTextBold20Regular, label: t('bookView.pagesTextLayout.openingWord'), title: t('bookView.pagesTextLayout.openingWordTitle'), checked: layout.value.openingWord, onChange: () => set({ openingWord: !layout.value.openingWord }) },
+    { type: 'separator' },
+    { type: 'heading', label: t('bookView.pagesTextLayout.margins') },
+    ...(['narrow', 'normal', 'wide'] as PagesMargins[]).map((margins): ContextMenuLeafItem => ({
+      type: 'checkbox', icon: IconDocumentMargins20Regular, label: t(`bookView.pagesTextLayout.margins_${margins}`), checked: layout.value.margins === margins, onChange: () => set({ margins }),
+    })),
   ])
   /** The "more" menu's row: the same rows, opened in place. */
   const moreMenuRow = computed<ContextMenuSubmenuItem>(() => ({ type: 'submenu', icon: buttonIcon.value, label: menuTitle.value, items: items.value }))

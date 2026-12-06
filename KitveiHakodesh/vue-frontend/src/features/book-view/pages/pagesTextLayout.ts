@@ -5,6 +5,8 @@ import type { PagesTextLayout } from '@/stores/settingsStore'
 
 /** The gap between the two columns (Word's default: half an inch). */
 const COLUMN_GAP_TWIPS = 720
+/** The page margins a layout chooses, on every side (twips; 1440 = 1 in, the engine's default page); a print uses the same. */
+export const PAGE_MARGIN_TWIPS: Record<PagesTextLayout['margins'], number> = { narrow: 720, normal: 1440, wide: 1800 }
 
 /**
  * The page sections of a book (the paging engine's Word sections): one, continuous - one column, or two balanced columns.
@@ -13,7 +15,11 @@ const COLUMN_GAP_TWIPS = 720
  */
 export function bookPageSections(layout: PagesTextLayout): PagedSection[] {
   // page numbers in Hebrew letters (gematria), as a sefer is numbered
-  const oneColumn: PagedSection = { ...DEFAULT_SECTION, isRightToLeft: true, start: 'Continuous', pageNumberFormat: 'hebrew1' }
+  const margin = PAGE_MARGIN_TWIPS[layout.margins] ?? PAGE_MARGIN_TWIPS.normal
+  const oneColumn: PagedSection = {
+    ...DEFAULT_SECTION, isRightToLeft: true, start: 'Continuous', pageNumberFormat: 'hebrew1',
+    topMarginTwips: margin, bottomMarginTwips: margin, columnLeftTwips: margin, textWidthTwips: DEFAULT_SECTION.pageWidthTwips - 2 * margin,
+  }
   if (!layout.twoColumns) return [{ ...oneColumn, firstBlockIndex: 0 }]
   return [{ ...oneColumn, columnCount: 2, columnSpacingTwips: COLUMN_GAP_TWIPS, firstBlockIndex: 0 }]
 }

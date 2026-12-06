@@ -233,7 +233,11 @@
     "headingsSpanTitle": "כותרות בטור אחד משלהן; הטקסט שתחתיהן בשני טורים",
     "centerLastLine": "שורה אחרונה של פסקה במרכז",
     "openingWord": "מילה פותחת",
-    "openingWordTitle": "המילה הראשונה בכל פסקה מודגשת וגדולה, ובשורה שתחתיה רווח ריק ברוחבה"
+    "openingWordTitle": "המילה הראשונה בכל פסקה מודגשת וגדולה, ובשורה שתחתיה רווח ריק ברוחבה",
+    "margins": "שוליים",
+    "margins_narrow": "צרים",
+    "margins_normal": "רגילים",
+    "margins_wide": "רחבים"
   },
   "toolbar": {
     "addNote": "הוספת הערה",

@@ -3,7 +3,7 @@
 // (BookViewPrintDialog): the reader picks paper, margins, text size and layout, then sees the pages being prepared until the
 // browser's print dialog opens. Print pages carry the text only - no word-link markers, notes or the reader's highlights.
 import { computed, ref } from 'vue'
-import { useSettingsStore, type PagesTextLayout } from '@/stores/settingsStore'
+import { useSettingsStore, type PagesNumberPlace, type PagesTextLayout } from '@/stores/settingsStore'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { PrintCancelled, printPagedDocument, type PrintProgress } from '@/components/pagedView/printPagedDocument'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
@@ -12,6 +12,7 @@ import { logged } from '@/utils/errorLog'
 import { useBookViewLineRenderer } from '../lines/useBookViewLineRenderer'
 import type { LinesTable } from '../lines/linesTable'
 import { useBookPagesSource, type BookPagesOverrides } from './useBookPagesSource'
+import { PAGE_MARGIN_TWIPS } from './pagesTextLayout'
 
 export interface PrintBookInput {
   tabId: string
@@ -33,10 +34,6 @@ export const PRINT_PAPERS = {
 } as const
 export type PrintPaper = keyof typeof PRINT_PAPERS
 
-/** The margins on every side (twips). */
-export const PRINT_MARGINS = { narrow: 720, normal: 1440, wide: 1800 } as const
-export type PrintMargin = keyof typeof PRINT_MARGINS
-
 /** Extra room on the binding edge (twips), mirrored on facing pages: the browser's print dialog has no binding option. */
 export const PRINT_BINDINGS = { none: 0, small: 360, medium: 720, large: 1080 } as const
 export type PrintBinding = keyof typeof PRINT_BINDINGS
@@ -44,9 +41,11 @@ export type PrintBinding = keyof typeof PRINT_BINDINGS
 export interface PrintOptions {
   binding: PrintBinding
   paper: PrintPaper
-  margin: PrintMargin
+  /** Where the page number goes (the Pages view's choice to start with). */
+  numberPlace: PagesNumberPlace
   /** The text's size against the reader's own (percent). */
   textSizePercent: number
+  /** The Pages view's text layout, margins included (the dialog starts from the reader's own). */
   layout: PagesTextLayout
 }
 
@@ -61,7 +60,7 @@ export function usePrintBook(input: PrintBookInput) {
 
   const stage = ref<PrintStage>('closed')
   const progress = ref<PrintProgress | null>(null)
-  const options = ref<PrintOptions>({ paper: 'a4', margin: 'normal', binding: 'none', textSizePercent: 100, layout: { ...settingsStore.pagesTextLayout } })
+  const options = ref<PrintOptions>({ paper: 'a4', binding: 'none', textSizePercent: 100, numberPlace: settingsStore.pagesNumberPlace, layout: { ...settingsStore.pagesTextLayout } })
   /** Set only while a print runs: the pages are laid out with these instead of the Pages view's own choices. */
   const active = ref<PrintOptions | null>(null)
   let abort: AbortController | null = null
@@ -77,7 +76,7 @@ export function usePrintBook(input: PrintBookInput) {
     return {
       textLayout: chosen.layout,
       fontPx: (bookViewStore.getBookFont(input.tabId, input.bookId).fontSize / 100) * 15 * chosen.textSizePercent / 100,
-      page: { ...paper, marginTwips: PRINT_MARGINS[chosen.margin], bindingTwips: PRINT_BINDINGS[chosen.binding] },
+      page: { ...paper, marginTwips: PAGE_MARGIN_TWIPS[chosen.layout.margins] ?? PAGE_MARGIN_TWIPS.normal, bindingTwips: PRINT_BINDINGS[chosen.binding] },
     }
   }
   const pages = useBookPagesSource({
@@ -97,10 +96,10 @@ export function usePrintBook(input: PrintBookInput) {
     forgetLines,
   })
 
-  /** The Print row: the dialog opens with the reader's own text layout as the starting point. */
+  /** The Print row: the dialog opens with the reader's own text layout, margins and page number place as the starting point. */
   function openDialog() {
     if (running || stage.value === 'preparing') return
-    options.value = { ...options.value, layout: { ...settingsStore.pagesTextLayout } }
+    options.value = { ...options.value, numberPlace: settingsStore.pagesNumberPlace, layout: { ...settingsStore.pagesTextLayout } }
     stage.value = 'options'
   }
 
@@ -123,7 +122,9 @@ export function usePrintBook(input: PrintBookInput) {
         decorate: pages.pageDecorator.value,
         levelColumnEnds: pages.textLayout.value.twoColumns,
         layoutStore: pages.layoutStore.value,
-        scopeAttributes: pages.pageScope.value,
+        scopeAttributes: { ...pages.pageScope.value, 'data-pages-number-place': active.value.numberPlace },
+        // the page number in Hebrew numerals, as the Pages view writes it
+        markerNumberFormat: 'hebrew1',
         pageWidthPx: PRINT_PAPERS[active.value.paper].widthTwips / 15,
         signal: abort.signal,
         onProgress: next => {

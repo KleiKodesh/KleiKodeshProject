@@ -5,6 +5,8 @@ import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, type PagedDocumentS
 import { logged } from '@/utils/errorLog'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import type { PagedLayoutStore } from './PagedViewHost.vue'
+// the page number's place and marks (the Pages view's own CSS), loaded even when printing from the lines view
+import './paperSurface.css'
 
 /** The width a printed page is drawn at when the caller gives none (CSS px, A4 at 96 dpi); the sheet's height follows the page's aspect. */
 const DEFAULT_PRINT_PAGE_WIDTH = 794
@@ -23,6 +25,8 @@ export interface PrintPagedDocumentOptions {
   layoutStore?: PagedLayoutStore
   /** Attributes the document's stylesheet is scoped by (on the host and on the print container). */
   scopeAttributes?: Record<string, string>
+  /** The format of the page-number marker over each section's own (PagedViewOptions.markerNumberFormat). */
+  markerNumberFormat?: string | null
   /** The paper's width (CSS px); the sheet's height follows the paginator's page aspect. */
   pageWidthPx?: number
   /** Cancels the run: nothing is printed, everything is removed. */
@@ -70,7 +74,7 @@ export async function printPagedDocument(options: PrintPagedDocumentOptions): Pr
   try {
     view = new PagedView(measureHost, source, {
       zoom: 1, decorate: options.decorate, levelColumnEnds: options.levelColumnEnds,
-      fit: null, scrollMode: 'vertical', spread: 'none',
+      fit: null, scrollMode: 'vertical', spread: 'none', markerNumberFormat: options.markerNumberFormat ?? null,
       snapshot: saved,
       layoutWholeDocument: true,
       onLayoutProgress: percent => {

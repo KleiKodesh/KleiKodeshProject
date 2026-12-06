@@ -233,7 +233,11 @@
     "headingsSpanTitle": "Headings stand in one column of their own; the text under them in two columns",
     "centerLastLine": "Centre each paragraph's last line",
     "openingWord": "Opening word",
-    "openingWordTitle": "Each paragraph's first word bold and larger, with an empty notch of its width in the line under it"
+    "openingWordTitle": "Each paragraph's first word bold and larger, with an empty notch of its width in the line under it",
+    "margins": "Page margins",
+    "margins_narrow": "Narrow",
+    "margins_normal": "Normal",
+    "margins_wide": "Wide"
   },
   "toolbar": {
     "addNote": "Add note",

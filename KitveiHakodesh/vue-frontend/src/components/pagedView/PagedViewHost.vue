@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import { logged } from '@/utils/errorLog'
 import { SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
@@ -60,6 +61,8 @@ const props = defineProps<{
   /** Opening failed (the error is logged first). */
   onOpenError?: (caught: unknown) => void
 }>()
+/** Where the page number goes (settingsStore pagesNumberPlace): bound on the scroll host, paperSurface.css places it. */
+const settings = useSettingsStore()
 
 const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
@@ -382,7 +385,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   <div class="paged-view-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('components.pagedView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="paged-view-scroll" :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }" :style="customPaperStyle" v-bind="scopeAttributes ?? {}" tabindex="0" @keydown="onSelectAllKey" />
+    <div ref="host" class="paged-view-scroll" :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }" :style="customPaperStyle" :data-pages-number-place="settings.pagesNumberPlace" v-bind="scopeAttributes ?? {}" tabindex="0" @keydown="onSelectAllKey" />
   </div>
 </template>
 

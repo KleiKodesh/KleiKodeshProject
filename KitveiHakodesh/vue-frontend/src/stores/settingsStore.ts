@@ -157,8 +157,12 @@ export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
  */
 export type LinesLayout = 'rows' | 'flow'
 
+/** The book Pages view's page margins: 0.5 in, Word's 1 in, 1.25 in (a print starts from the same). */
+export type PagesMargins = 'narrow' | 'normal' | 'wide'
 /** How the book's Pages view sets its text (the page layout dropdown). */
 export interface PagesTextLayout {
+  /** The page margins (the Pages view and the print dialog's starting choice). */
+  margins: PagesMargins
   /** The text in two columns. */
   twoColumns: boolean
   /** With two columns: the headings (the TOC's lines) run across both columns, one column of their own. */
@@ -291,7 +295,7 @@ const DEFAULTS = {
   // window, where full-bleed text would otherwise run too far for the eye to track back.
   linesContentMaxWidth: 900,
   linesLayout: 'rows' as LinesLayout,
-  pagesTextLayout: { twoColumns: false, headingsSpan: true, centerLastLine: false, openingWord: false } as PagesTextLayout,
+  pagesTextLayout: { margins: 'normal', twoColumns: false, headingsSpan: true, centerLastLine: false, openingWord: false } as PagesTextLayout,
   titleBarHiddenButtons: ['theme-toggle'] as string[],
   // Scrollbars completely hidden except while scrolling. The DOM effect (root
   // class + per-element scroll activity tracking) is owned by
@@ -409,7 +413,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const pageNumberPlace = ref<PageNumberPlace>(DEFAULTS.pageNumberPlace)
   /** The page numbers are written as Hebrew numerals (א, ב ... טו) instead of digits. */
   const pageNumberHebrew = ref(DEFAULTS.pageNumberHebrew)
-  /** Where the Pages views put the page number (paperSurface.css, data-pages-number-place). */
+  /** Where the Pages views put the page number (paperSurface.css, data-pages-number-place on PagedViewHost). */
   const pagesNumberPlace = ref<PagesNumberPlace>(DEFAULTS.pagesNumberPlace)
   const resumeLastRead = ref(DEFAULTS.resumeLastRead)
   const showClock = ref(DEFAULTS.showClock)
@@ -900,13 +904,12 @@ export const useSettingsStore = defineStore('settings', () => {
     pageNumberHebrew.value = on
     applyPageNumberPlace()
   }
+  /** The Pages views bind it on their own host (PagedViewHost), a print on its own root. */
   function setPagesNumberPlace(place: PagesNumberPlace) {
     pagesNumberPlace.value = place
-    applyPageNumberPlace()
   }
   function applyPageNumberPlace() {
     document.documentElement.setAttribute('data-page-number-place', pageNumberPlace.value)
-    document.documentElement.setAttribute('data-pages-number-place', pagesNumberPlace.value)
     document.documentElement.setAttribute('data-page-number-format', pageNumberHebrew.value ? 'hebrew' : 'arabic')
   }
   /** Mirrored on <html> (every window copies it): CSS drops the shadow around each PDF page (pdfReaderTheme.css). */

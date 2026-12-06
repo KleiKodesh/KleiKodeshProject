@@ -1,16 +1,24 @@
 <script setup lang="ts">
 /**
- * The print dialog: the reader picks the paper, margins, text size and text layout of the printed book, then sees the pages
- * being prepared (laid out, then drawn) until the browser's print dialog opens. Cancel stops the preparation.
+ * The print dialog: the reader picks the paper, margins, binding, text size, text layout and page number place of the
+ * printed book (the Pages view's own choices to start with), then sees the pages being prepared (laid out, then drawn)
+ * until the browser's print dialog opens. Cancel stops the preparation. Drawn as the settings page draws its rows.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DialogShell from '@/components/DialogShell.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
+import AppSelect from '@/components/AppSelect.vue'
+import SettingRow from '@/features/settings/SettingRow.vue'
+import ToggleGroup from '@/features/settings/ToggleGroup.vue'
+import SliderSetting from '@/features/settings/SliderSetting.vue'
+import { provideSettingsCardStyle } from '@/features/settings/settingsCardStyle'
 import type { PrintProgress } from '@/components/pagedView/printPagedDocument'
-import { PRINT_BINDINGS, PRINT_MARGINS, PRINT_PAPERS, type PrintOptions, type PrintPaper, type PrintMargin, type PrintBinding, type PrintStage } from './usePrintBook'
+import type { PagesMargins, PagesNumberPlace, PagesTextLayout } from '@/stores/settingsStore'
+import { PRINT_BINDINGS, PRINT_PAPERS, type PrintOptions, type PrintPaper, type PrintBinding, type PrintStage } from './usePrintBook'
 
 const { t } = useI18n()
+provideSettingsCardStyle()
 
 const props = defineProps<{ stage: PrintStage; progress: PrintProgress | null }>()
 const options = defineModel<PrintOptions>('options', { required: true })
@@ -22,17 +30,26 @@ const phaseLabel = computed(() => (props.progress?.phase === 'drawing' ? t('book
 const percentLabel = computed(() => (Number.isNaN(percent.value) ? '' : `${Math.round(percent.value)}%`))
 
 const paperNames: Record<PrintPaper, string> = { a4: 'A4', letter: 'Letter', a5: 'A5' }
-const marginKeys = Object.keys(PRINT_MARGINS) as PrintMargin[]
-const bindingKeys = Object.keys(PRINT_BINDINGS) as PrintBinding[]
+const paperOptions = (Object.keys(PRINT_PAPERS) as PrintPaper[]).map(value => ({ value, label: paperNames[value] }))
+const marginOptions = computed(() => (['narrow', 'normal', 'wide'] as PagesMargins[]).map(value => ({ value, label: t(`bookView.pagesTextLayout.margins_${value}`) })))
+const bindingOptions = computed(() => (Object.keys(PRINT_BINDINGS) as PrintBinding[]).map(value => ({ value, label: t(`bookView.print.bindingSize.${value}`) })))
+const numberOptions = computed(() => [
+  { value: 'footer' as PagesNumberPlace, label: t('components.pagedView.pagesNumberFooter') },
+  { value: 'header' as PagesNumberPlace, label: t('components.pagedView.pagesNumberHeader') },
+])
+const onOff = computed(() => [{ value: true, label: t('settings.yes') }, { value: false, label: t('settings.no') }])
 
-function setLayout(change: Partial<PrintOptions['layout']>) {
-  options.value = { ...options.value, layout: { ...options.value.layout, ...change } }
+function set<K extends keyof PrintOptions>(key: K, value: PrintOptions[K]) {
+  options.value = { ...options.value, [key]: value }
+}
+function setLayout<K extends keyof PagesTextLayout>(key: K, value: PagesTextLayout[K]) {
+  options.value = { ...options.value, layout: { ...options.value.layout, [key]: value } }
 }
 </script>
 
 <template>
   <DialogShell
-    width="420px"
+    width="520px"
     :aria-label="t('bookView.print.title')"
     :close-on-backdrop="!isPreparing"
     @close="emit('cancel')"
@@ -40,35 +57,19 @@ function setLayout(change: Partial<PrintOptions['layout']>) {
     <h3 class="dlg-title">{{ t('bookView.print.title') }}</h3>
 
     <template v-if="!isPreparing">
-      <label class="print-row">
-        <span>{{ t('bookView.print.paper') }}</span>
-        <select v-model="options.paper">
-          <option v-for="paper in Object.keys(PRINT_PAPERS)" :key="paper" :value="paper">{{ paperNames[paper as PrintPaper] }}</option>
-        </select>
-      </label>
-      <label class="print-row">
-        <span>{{ t('bookView.print.margins') }}</span>
-        <select v-model="options.margin">
-          <option v-for="margin in marginKeys" :key="margin" :value="margin">{{ t(`bookView.print.margin.${margin}`) }}</option>
-        </select>
-      </label>
-      <label class="print-row">
-        <span>{{ t('bookView.print.binding') }}</span>
-        <select v-model="options.binding">
-          <option v-for="binding in bindingKeys" :key="binding" :value="binding">{{ t(`bookView.print.bindingSize.${binding}`) }}</option>
-        </select>
-      </label>
-      <label class="print-row">
-        <span>{{ t('bookView.print.textSize') }}</span>
-        <span class="print-size">
-          <input v-model.number="options.textSizePercent" type="range" min="60" max="200" step="5" />
-          <output>{{ options.textSizePercent }}%</output>
-        </span>
-      </label>
-      <label class="print-check"><input type="checkbox" :checked="options.layout.twoColumns" @change="setLayout({ twoColumns: ($event.target as HTMLInputElement).checked })" />{{ t('bookView.print.twoColumns') }}</label>
-      <label class="print-check"><input type="checkbox" :checked="options.layout.headingsSpan" :disabled="!options.layout.twoColumns" @change="setLayout({ headingsSpan: ($event.target as HTMLInputElement).checked })" />{{ t('bookView.print.headingsSpan') }}</label>
-      <label class="print-check"><input type="checkbox" :checked="options.layout.centerLastLine" @change="setLayout({ centerLastLine: ($event.target as HTMLInputElement).checked })" />{{ t('bookView.print.centerLastLine') }}</label>
-      <label class="print-check"><input type="checkbox" :checked="options.layout.openingWord" @change="setLayout({ openingWord: ($event.target as HTMLInputElement).checked })" />{{ t('bookView.print.openingWord') }}</label>
+      <div class="print-card">
+        <SettingRow :label="t('bookView.print.paper')"><AppSelect :model-value="options.paper" :options="paperOptions" @update:model-value="set('paper', $event)" /></SettingRow>
+        <SettingRow :label="t('bookView.print.margins')"><AppSelect :model-value="options.layout.margins" :options="marginOptions" @update:model-value="setLayout('margins', $event)" /></SettingRow>
+        <SettingRow :label="t('bookView.print.binding')"><AppSelect :model-value="options.binding" :options="bindingOptions" @update:model-value="set('binding', $event)" /></SettingRow>
+        <SliderSetting :label="t('bookView.print.textSize')" :model-value="options.textSizePercent" :min="60" :max="200" :step="5" suffix="%" @update:model-value="set('textSizePercent', $event)" />
+        <SettingRow :label="t('components.pagedView.pagesNumberPlace')"><ToggleGroup :model-value="options.numberPlace" :options="numberOptions" @update:model-value="set('numberPlace', $event)" /></SettingRow>
+      </div>
+      <div class="print-card">
+        <SettingRow :label="t('bookView.print.twoColumns')"><ToggleGroup :model-value="options.layout.twoColumns" :options="onOff" @update:model-value="setLayout('twoColumns', $event)" /></SettingRow>
+        <SettingRow v-if="options.layout.twoColumns" :label="t('bookView.print.headingsSpan')"><ToggleGroup :model-value="options.layout.headingsSpan" :options="onOff" @update:model-value="setLayout('headingsSpan', $event)" /></SettingRow>
+        <SettingRow :label="t('bookView.print.centerLastLine')"><ToggleGroup :model-value="options.layout.centerLastLine" :options="onOff" @update:model-value="setLayout('centerLastLine', $event)" /></SettingRow>
+        <SettingRow :label="t('bookView.print.openingWord')" :hint="t('bookView.pagesTextLayout.openingWordTitle')"><ToggleGroup :model-value="options.layout.openingWord" :options="onOff" @update:model-value="setLayout('openingWord', $event)" /></SettingRow>
+      </div>
       <div class="dlg-actions">
         <button class="dlg-btn" type="button" @click="emit('cancel')">{{ t('bookView.print.cancel') }}</button>
         <button class="dlg-btn primary" type="button" @click="emit('start')">{{ t('bookView.print.start') }}</button>
@@ -87,10 +88,10 @@ function setLayout(change: Partial<PrintOptions['layout']>) {
 </template>
 
 <style scoped>
-.print-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
-.print-row select { height: 28px; min-width: 120px; background: var(--control-bg); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; }
-.print-size { display: flex; align-items: center; gap: 8px; }
-.print-check { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+/* the settings page's card (SettingsPage.vue [data-section]): a soft fill, 12px corners, rows parted by space, not lines */
+.print-card { display: flex; flex-direction: column; flex-shrink: 0; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
+/* a dialog body is a flex column of fixed height: the cards and rows keep their own height (the body scrolls) */
+.print-card > :deep(.setting-row-item) { flex-shrink: 0; min-height: 52px; padding: 8px 18px; box-sizing: border-box; }
 .print-bar { position: relative; height: 4px; overflow: hidden; border-radius: 2px; background: var(--border-color); }
 .print-phase { display: flex; justify-content: space-between; }
 .print-hint { opacity: 0.7; }

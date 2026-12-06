@@ -298,7 +298,7 @@ const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
   // the alt-TOC labels add lines before some blocks: a map that arrives after the first layout lays the pages out again
-  return `${columns}${layout.openingWord ? 'w' : ''}v${PAGES_TEXT_RULES_VERSION}h${props.headingLines?.length ?? 0}a${props.altTocLabelMap?.size ?? 0}`
+  return `${columns}${layout.openingWord ? 'w' : ''}m${layout.margins}v${PAGES_TEXT_RULES_VERSION}h${props.headingLines?.length ?? 0}a${props.altTocLabelMap?.size ?? 0}`
 })
 /** The pages wait for the TOC (laid out once, with the headings: kept with the text under them, across two columns). */
 const isReadyToLayOut = computed(() => props.headingLines != null)

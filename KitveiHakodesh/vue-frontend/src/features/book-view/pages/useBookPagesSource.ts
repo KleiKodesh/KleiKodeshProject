@@ -80,7 +80,7 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   const textLayoutKey = computed(() => {
     const layout = textLayout.value
     const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
-    return `${columns}${layout.openingWord ? 'w2' : ''}hmnos11${input.headingLines()?.length ?? 0}`
+    return `${columns}${layout.openingWord ? 'w2' : ''}m${layout.margins}hmnos11${input.headingLines()?.length ?? 0}`
   })
   const pageKey = () => { const page = input.overrides?.()?.page; return page ? `${page.widthTwips}x${page.heightTwips}m${page.marginTwips}b${page.bindingTwips}` : '' }
   /** Anything that changes the text or where lines break lays the book out again (a new view). */
