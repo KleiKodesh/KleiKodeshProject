@@ -132,6 +132,9 @@ export interface Tab {
   // word): the view lands there, not at the line's first mark - in a long line the
   // search words can appear pages apart.
   searchHighlightOffset?: number
+  // The clicked result's snippet marks in the line's raw text, flat (start, length) pairs:
+  // that line marks only these words, as the snippet did, not every match of the query.
+  searchHighlightMarks?: number[]
   searchHighlightTerms?: string[]
   // A search hit on a footnote (issue #13): the note of the opened line to pop open on
   // arrival (its index in line_note). Consumed and cleared on open.
@@ -254,6 +257,7 @@ const POSITION_FIELDS = [
   'searchHighlightMaxWordDistance',
   'searchHighlightRequireOrdered',
   'searchHighlightOffset',
+  'searchHighlightMarks',
   'searchHighlightTerms',
   'openNoteIndex',
   'searchRestore',

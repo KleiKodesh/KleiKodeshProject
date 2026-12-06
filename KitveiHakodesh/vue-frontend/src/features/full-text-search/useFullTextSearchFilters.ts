@@ -5,7 +5,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
-import type { FullTextSearchResult } from './fullTextSearchTypes'
+import { snippetMarkRanges, type FullTextSearchResult } from './fullTextSearchTypes'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { bookTitleOf } from './fullTextSearchReferences'
 import { noteIndexOf, sourceBookOf, sourceLineOf } from './noteIds'
@@ -447,6 +447,8 @@ export function useFullTextSearchFilters(
         // The snippet's first marked word, in the line's raw text: the view lands there.
         // A footnote hit's offsets count in the note, not the line it opens.
         searchHighlightOffset: noteIndexOf(result.lineId) == null ? result.snippetMarks?.[0] : undefined,
+        // The snippet's marked words: the opened line marks just these, as the snippet did.
+        searchHighlightMarks: noteIndexOf(result.lineId) == null ? snippetMarkRanges(result) : undefined,
         // Use the concrete matched terms from FtsLib (includes fuzzy/wildcard expansions)
         // rather than splitting the raw query, so the book view highlights the actual
         // words that appeared in the line.

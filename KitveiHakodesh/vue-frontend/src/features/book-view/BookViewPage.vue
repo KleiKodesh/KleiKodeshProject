@@ -123,7 +123,7 @@ const {
 
 const {
   toolbarPosition, toolbarVisible,
-  searchHighlightLineIndex, searchHighlightOffset, searchHighlightTerms,
+  searchHighlightLineIndex, searchHighlightOffset, searchHighlightMarks, searchHighlightTerms,
   openNoteIndex,
   searchVisible,
   selectedLineId, searchMode,
@@ -1118,6 +1118,7 @@ function getSideEditionOutlineTarget(): string | undefined {
                     :flash-line-on-open="flashOpenLine"
                     :search-highlight-line-index="searchHighlightLineIndex"
                     :search-highlight-offset="searchHighlightOffset"
+                    :search-highlight-marks="searchHighlightMarks"
                     :search-highlight-terms="searchHighlightTerms"
                     :open-note-index="openNoteIndex"
                     :search-bar-visible="searchVisible"

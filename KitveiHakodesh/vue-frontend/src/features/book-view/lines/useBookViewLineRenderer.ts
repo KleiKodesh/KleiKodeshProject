@@ -30,6 +30,8 @@ interface LineRenderProps {
   searchHighlightLineIndex?: number
   /** Raw-text position of the clicked result's snippet in searchHighlightLineIndex's line. */
   searchHighlightOffset?: number
+  /** The clicked result's snippet marks in that line's raw text, flat (start, length) pairs. */
+  searchHighlightMarks?: number[]
   getHighlightsForLine?: (lineId: number) => Highlight[]
   getNotesForLine?: (lineId: number) => Note[]
   getWordLinkAnchorsForLine?: (lineId: number) => WordLinkAnchor[]
@@ -77,12 +79,37 @@ export const SEARCH_LANDING_CLASS = 'search-landing'
  * inside a tag or entity: the view then lands on the first mark.
  */
 export function withSearchLandingPoint(raw: string, offset: number): string {
-  if (offset < 0 || offset >= raw.length) return raw
-  const lastOpen = raw.lastIndexOf('<', offset - 1)
-  if (lastOpen !== -1 && raw.lastIndexOf('>', offset - 1) < lastOpen) return raw   // inside a tag
-  const lastAmp = raw.lastIndexOf('&', offset - 1)
-  if (lastAmp !== -1 && offset - lastAmp <= 12 && !/[\s;<]/.test(raw.slice(lastAmp + 1, offset))) return raw   // inside an entity
+  if (offset < 0 || offset >= raw.length || insideTagOrEntity(raw, offset)) return raw
   return `${raw.slice(0, offset)}<span class="${SEARCH_LANDING_CLASS}"></span>${raw.slice(offset)}`
+}
+
+/** A raw-text offset that falls inside a tag or an entity: nothing may be inserted there. */
+function insideTagOrEntity(raw: string, offset: number): boolean {
+  const lastOpen = raw.lastIndexOf('<', offset - 1)
+  if (lastOpen !== -1 && raw.lastIndexOf('>', offset - 1) < lastOpen) return true
+  const lastAmp = raw.lastIndexOf('&', offset - 1)
+  return lastAmp !== -1 && offset - lastAmp <= 12 && !/[\s;<]/.test(raw.slice(lastAmp + 1, offset))
+}
+
+/**
+ * Marks exactly the clicked result's snippet words — (start, length) pairs in the stored line's
+ * raw text — instead of every match of the query in the line. Placed before any rewrite, like
+ * the landing point (which it also places, at `landingOffset`): the offsets count raw characters.
+ */
+export function withSnippetMarks(raw: string, marks: readonly number[], landingOffset: number | undefined): string {
+  const inserts: { at: number; html: string; order: number }[] = []
+  for (let i = 0; i + 1 < marks.length; i += 2) {
+    const start = marks[i]!, end = start + marks[i + 1]!
+    if (start < 0 || end > raw.length || end <= start || insideTagOrEntity(raw, start) || insideTagOrEntity(raw, end)) continue
+    inserts.push({ at: start, html: '<mark class="search-match">', order: 1 }, { at: end, html: '</mark>', order: 0 })
+  }
+  if (landingOffset != null && landingOffset >= 0 && landingOffset < raw.length && !insideTagOrEntity(raw, landingOffset))
+    inserts.push({ at: landingOffset, html: `<span class="${SEARCH_LANDING_CLASS}"></span>`, order: 0.5 })
+  if (!inserts.length) return raw
+  inserts.sort((a, b) => a.at - b.at || a.order - b.order)
+  let out = '', from = 0
+  for (const ins of inserts) { out += raw.slice(from, ins.at) + ins.html; from = ins.at }
+  return out + raw.slice(from)
 }
 
 /**
@@ -490,7 +517,7 @@ export function useBookViewLineRenderer(
     const p = getProps()
     // activeVersionId wipes the whole cache on a swap; the per-entry raw text (above)
     // then catches each line whose new text arrives later.
-    return `${p.activeVersionId ?? 0}|${cleanTextFlags.value}|${settings.censorCacheKey}|${p.searchHighlightLineIndex ?? -1}|${p.searchHighlightOffset ?? -1}|${searchWordsKey(p.searchWords)}`
+    return `${p.activeVersionId ?? 0}|${cleanTextFlags.value}|${settings.censorCacheKey}|${p.searchHighlightLineIndex ?? -1}|${p.searchHighlightOffset ?? -1}|${p.searchHighlightMarks?.join(',') ?? ''}|${searchWordsKey(p.searchWords)}`
   }
 
   /** The marked words' identity for the cache key, joined once per word list. */
@@ -563,9 +590,14 @@ export function useBookViewLineRenderer(
     // walker sees it. Lands the view there (useBookViewLinesScroll). Only on the merged
     // text the search read: an alternate version's characters differ, so the view
     // lands on the line's first mark instead.
-    const landed = lineIndex === p.searchHighlightLineIndex && p.searchHighlightOffset != null && p.activeVersionId == null
-      ? withSearchLandingPoint(raw, p.searchHighlightOffset)
-      : raw
+    // The landed line marks the snippet's own words only, not every match of the query in it.
+    const isLandedLine = lineIndex === p.searchHighlightLineIndex && p.activeVersionId == null
+    const snippetMarked = isLandedLine && !!p.searchHighlightMarks?.length
+    const landed = snippetMarked
+      ? withSnippetMarks(raw, p.searchHighlightMarks!, p.searchHighlightOffset)
+      : isLandedLine && p.searchHighlightOffset != null
+        ? withSearchLandingPoint(raw, p.searchHighlightOffset)
+        : raw
     const anchors = p.getWordLinkAnchorsForLine?.(lineId) ?? []
     let content = anchors.length ? applyWordLinkAnchors(landed, anchors) : landed
     content = cleanHebrewText(content, cleanTextFlags.value)
@@ -584,7 +616,7 @@ export function useBookViewLineRenderer(
     }
 
     const lineQuery = searchQueryFor(lineIndex)
-    if (lineQuery) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightMatches(content, lineQuery)
+    if (lineQuery && !snippetMarked) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightMatches(content, lineQuery)
 
     // Inline notes without a marker in the text get one empty marker at the line's end,
     // AFTER every offset walk: it holds no text, so no offset before it moves.

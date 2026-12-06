@@ -78,6 +78,7 @@ const props = defineProps<
     currentMatchOccurrence?: number
     /** Raw-text position of the clicked result's snippet in its line: where the view lands. */
     searchHighlightOffset?: number
+    searchHighlightMarks?: number[]
     searchHighlightTerms?: string[]
     /** The word being read aloud, marked in its line. */
     readAloudWord?: ReadAloudWordMark | null
@@ -264,6 +265,7 @@ const { lineContent, forgetLines: forgetRenderedLines } = useBookViewLineRendere
   searchMatchLines: props.searchMatchLines,
   searchHighlightLineIndex: props.searchHighlightLineIndex,
   searchHighlightOffset: props.searchHighlightOffset,
+  searchHighlightMarks: props.searchHighlightMarks,
   getHighlightsForLine,
   getNotesForLine,
   getWordLinkAnchorsForLine,

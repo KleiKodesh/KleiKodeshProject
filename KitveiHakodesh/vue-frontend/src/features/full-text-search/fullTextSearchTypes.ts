@@ -49,6 +49,14 @@ export const SNIPPET_FLAG_SHORT = 4
 /** Ints per entry of `snippetMarks`: start, length, termId. */
 export const SNIPPET_MARK_STRIDE = 3
 
+/** The hit's marked words as flat (start, length) pairs in its line's raw text, without term ids. */
+export function snippetMarkRanges(hit: FullTextSearchResult): number[] | undefined {
+  const marks = hit.snippetMarks ?? []
+  const ranges: number[] = []
+  for (let i = 0; i + 1 < marks.length; i += SNIPPET_MARK_STRIDE) ranges.push(marks[i]!, marks[i + 1]!)
+  return ranges.length ? ranges : undefined
+}
+
 /**
  * The distinct ids (into the search's term table) of the concrete index terms that occur in
  * this hit's marks — e.g. the one fuzzy expansion of a `~` query word this line contains, not

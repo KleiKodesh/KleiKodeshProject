@@ -130,6 +130,7 @@ export function useBookView(
   if (openedSearchQuery)
     paneNavigation.updateActiveTab({ searchHighlightQuery: undefined, searchHighlightMaxWordDistance: undefined, searchHighlightRequireOrdered: undefined })
   const searchHighlightOffset = paneNavigation.activeTab.searchHighlightOffset
+  const searchHighlightMarks = paneNavigation.activeTab.searchHighlightMarks
   const searchHighlightTerms = paneNavigation.activeTab.searchHighlightTerms
   const openNoteIndex = paneNavigation.activeTab.openNoteIndex
   // One-shot: a later remount of this tab must not pop the note open again.
@@ -152,6 +153,7 @@ export function useBookView(
     paneNavigation.updateActiveTab({
       searchHighlightLineIndex: undefined,
       searchHighlightOffset: undefined,
+      searchHighlightMarks: undefined,
       searchHighlightTerms: undefined,
     })
 
@@ -472,6 +474,7 @@ export function useBookView(
       paneNavigation.updateActiveTab({
         searchHighlightLineIndex: undefined,
         searchHighlightOffset: undefined,
+        searchHighlightMarks: undefined,
         searchHighlightTerms: undefined,
       })
     },
@@ -840,7 +843,7 @@ export function useBookView(
     toolbarPosition,
     toolbarVisible: computed(() => bookViewStore.getToolbarVisible()),
     // tab data
-    searchHighlightLineIndex, searchHighlightOffset, searchHighlightTerms,
+    searchHighlightLineIndex, searchHighlightOffset, searchHighlightMarks, searchHighlightTerms,
     openNoteIndex,
     // book metadata
     bookHasTeamim,
