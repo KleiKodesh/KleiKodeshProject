@@ -224,6 +224,8 @@ defineExpose({ moreMenuRow })
   position: fixed;
   margin: 0;
   overflow-y: auto;
+  /* the pickers reach past the row edge by their padding (officeControls.css): no sideways scroll */
+  overflow-x: hidden;
   /* Office 2024 (Fluent) menu: one light surface, soft rounded corners, a thin edge, a layered shadow */
   background: var(--bg-secondary);
   border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
