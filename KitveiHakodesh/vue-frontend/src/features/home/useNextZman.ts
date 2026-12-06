@@ -16,7 +16,12 @@ const KEYS = { SETTINGS_ZMANIM_CITY: ZMANIM_CITY_KEY } as const
  * chatzotNight of date D is the midpoint of the night ending at D's sunrise, so it opens the day.
  */
 export const ZMAN_ORDER: Array<{ key: keyof CalendarZmanim; label: string }> =
-  ZMAN_NAMES.map((key) => ({ key, label: t(zmanLabelKey(key)) }))
+  ZMAN_NAMES.map((key) => ({ key, label: shortZmanLabel(t(zmanLabelKey(key))) }))
+
+/** Home bar + popup: the opinion only (e.g. "Magen Avraham"), without its bracketed method. */
+function shortZmanLabel(label: string): string {
+  return label.replace(/\s*\([^)]*\)\s*$/, '')
+}
 
 /**
  * Minutes-remaining thresholds that drive the color cue. Kept tight so the
