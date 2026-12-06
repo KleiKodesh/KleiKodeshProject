@@ -44,22 +44,22 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 
 <template>
   <DialogShell width="360px" @close="emit('cancel')">
-        <p class="dlg-title">{{ title }}</p>
-        <p v-if="desc" class="confirm-desc">{{ desc }}</p>
-        <!-- Extra choices the answer carries (e.g. the app reset's "also delete" boxes). -->
-        <slot />
-        <div class="confirm-actions">
-          <button v-if="extraLabel" class="confirm-extra-btn" @click="emit('extra')">{{ extraLabel }}</button>
-          <button v-if="!noConfirm" class="confirm-ok-btn" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
-          <button class="confirm-cancel-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
-        </div>
+    <template #title><p class="dlg-title">{{ title }}</p></template>
+    <p v-if="desc" class="confirm-desc">{{ desc }}</p>
+    <!-- Extra choices the answer carries (e.g. the app reset's "also delete" boxes). -->
+    <slot />
+    <template #actions>
+      <!-- Cancel first, then the extra (safe, accent) choice, then the destructive confirm. -->
+      <div class="dlg-actions">
+        <button class="dlg-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
+        <button v-if="extraLabel" class="dlg-btn primary" @click="emit('extra')">{{ extraLabel }}</button>
+        <button v-if="!noConfirm" class="dlg-btn danger" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
 <style scoped>
-
-
-
 .confirm-desc {
   margin: 0;
   font-size: 12px;
@@ -69,56 +69,5 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   white-space: pre-line;
   text-align: start;
   overflow-wrap: anywhere;
-}
-
-.confirm-actions {
-  display: flex;
-  flex-direction: row-reverse;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 8px;
-  padding-top: 10px;
-  margin-top: 2px;
-  border-top: 1px solid var(--border-color);
-}
-
-.confirm-cancel-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  border-radius: 4px;
-}
-.confirm-cancel-btn:hover {
-  background: var(--control-bg-hover);
-}
-
-.confirm-ok-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  color: var(--status-danger);
-  border: 1px solid color-mix(in srgb, var(--status-danger) 40%, transparent);
-  background: color-mix(in srgb, var(--status-danger) 8%, transparent);
-  border-radius: 4px;
-}
-/* The optional third action (e.g. "שמירה בשם...") — accent-styled: it is the
-   SAFE choice, unlike the danger-styled confirm. */
-.confirm-extra-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  color: var(--accent-color, #3478f6);
-  border: 1px solid color-mix(in srgb, var(--accent-color, #3478f6) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 8%, transparent);
-  border-radius: 4px;
-}
-.confirm-extra-btn:hover {
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 16%, transparent);
-}
-.confirm-ok-btn:hover {
-  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
 }
 </style>

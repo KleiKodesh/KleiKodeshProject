@@ -50,7 +50,7 @@ onMounted(async () => {
 
 <template>
   <DialogShell width="min(560px, calc(100vw - 32px))" :aria-label="$t('bookView.hebrewBooks.addFromHebrewBooks')" @close="emit('close')">
-        <p class="dlg-title">{{ $t('bookView.hebrewBooks.addFromHebrewBooks') }}</p>
+    <template #title><p class="dlg-title">{{ $t('bookView.hebrewBooks.addFromHebrewBooks') }}</p></template>
         <input
           ref="inputRef"
           v-model="term"
@@ -71,9 +71,11 @@ onMounted(async () => {
             {{ $t('bookView.hebrewBooks.noResults') }}
           </p>
         </div>
-        <div class="hb-add-actions">
-          <button class="hb-add-cancel" @click="emit('close')">{{ $t('components.cancel') }}</button>
-        </div>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn" @click="emit('close')">{{ $t('components.cancel') }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
@@ -100,21 +102,5 @@ onMounted(async () => {
   padding: 10px;
   font-size: 12px;
   color: var(--text-secondary);
-}
-.hb-add-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-.hb-add-cancel {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  border-radius: 4px;
-}
-.hb-add-cancel:hover {
-  background: var(--control-bg-hover);
 }
 </style>

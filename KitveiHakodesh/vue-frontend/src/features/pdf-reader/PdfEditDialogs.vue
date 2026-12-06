@@ -9,6 +9,12 @@ import { useI18n } from 'vue-i18n'
 import { onClickOutside, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { SIGNATURE_HEIGHT_IN_PAGE, type PdfEditManagers } from './pdfEditManagers'
+import DialogShell from '@/components/DialogShell.vue'
+import DialogCard from '@/components/DialogCard.vue'
+import AppSelect from '@/components/AppSelect.vue'
+import SettingRow from '@/features/settings/SettingRow.vue'
+import ToggleGroup from '@/features/settings/ToggleGroup.vue'
+import SliderSetting from '@/features/settings/SliderSetting.vue'
 
 /**
  * The dialogs PDF.js's editors ask for, in the app's look (PDF.js's own are in its app, not in
@@ -29,7 +35,10 @@ const TABS: Tab[] = ['type', 'draw', 'image']
 const FONTS = ['Segoe Script', 'Ink Free', 'Gabriola', 'Guttman Yad-Brush', 'David', 'Times New Roman']
 const tab = ref<Tab>('type')
 const typed = ref('')
-const font = ref(FONTS[0])
+const font = ref(FONTS[0]!)
+const tabOptions = computed(() => TABS.map(name => ({ value: name, label: t(`pdfReader.edit.signature.tab.${name}`) })))
+const fontOptions = FONTS.map(f => ({ value: f, label: f }))
+const onOff = computed(() => [{ value: true, label: t('settings.yes') }, { value: false, label: t('settings.no') }])
 const description = ref('')
 const descriptionTouched = ref(false)
 const saveIt = ref(true)
@@ -343,99 +352,102 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 
 <template>
   <Teleport :to="hostWindow.document.body">
-    <!-- New signature -->
-    <div v-if="m.signatureDialog.value" class="kk-backdrop" @click.self="m.closeSignatureDialog()">
-      <div class="kk-dialog sig-dialog" role="dialog" aria-modal="true" :aria-label="$t('pdfReader.edit.signature.title')">
-        <h3 class="kk-title">{{ $t('pdfReader.edit.signature.title') }}</h3>
-        <div class="tabs" role="tablist">
-          <button
-            v-for="name in TABS"
-            :key="name"
-            role="tab"
-            class="tab"
-            :class="{ active: tab === name }"
-            :aria-selected="tab === name"
-            @click="(tab = name), (error = '')"
-          >{{ $t(`pdfReader.edit.signature.tab.${name}`) }}</button>
-        </div>
+    <!-- New signature. DialogShell's own Escape is off: the Escape listener above closes the top dialog. -->
+    <DialogShell
+      v-if="m.signatureDialog.value"
+      width="480px"
+      :z-index="10000"
+      :close-on-escape="false"
+      :aria-label="$t('pdfReader.edit.signature.title')"
+      :card-style="{ maxHeight: '85vh' }"
+      @close="m.closeSignatureDialog()"
+    >
+      <template #title><h3 class="dlg-title">{{ $t('pdfReader.edit.signature.title') }}</h3></template>
+      <DialogCard>
+        <SettingRow>
+          <ToggleGroup :model-value="tab" :options="tabOptions" @update:model-value="(tab = $event), (error = '')" />
+        </SettingRow>
+      </DialogCard>
 
-        <div v-if="tab === 'type'" class="tab-body">
-          <input
-            v-model="typed"
-            class="kk-input type-input"
-            dir="auto"
-            autofocus
-            :style="{ fontFamily: `'${font}'` }"
-            :placeholder="$t('pdfReader.edit.signature.typePlaceholder')"
-          />
-          <label class="row">
-            <span>{{ $t('pdfReader.edit.signature.font') }}</span>
-            <select v-model="font" class="kk-input">
-              <option v-for="f in FONTS" :key="f" :value="f" :style="{ fontFamily: `'${f}'` }">{{ f }}</option>
-            </select>
-          </label>
-        </div>
-
-        <div v-else-if="tab === 'draw'" class="tab-body">
-          <svg
-            ref="pad"
-            class="pad"
-            @pointerdown="padDown"
-            @pointermove="padMove"
-            @pointerup="padUp"
-            @pointercancel="padUp"
-            @contextmenu.prevent
-          >
-            <path :d="drawPath" :stroke-width="thickness" />
-            <text v-if="!drawPath" x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" class="pad-hint">{{ $t('pdfReader.edit.signature.drawHint') }}</text>
-          </svg>
-          <div class="row">
-            <label class="row">
-              <span>{{ $t('pdfReader.edit.thickness') }}</span>
-              <input v-model.number="thickness" type="range" min="1" max="5" step="1" />
-            </label>
-            <button class="kk-btn" :disabled="!drawPath" @click="clearPad">{{ $t('pdfReader.edit.signature.clear') }}</button>
-          </div>
-        </div>
-
-        <div v-else class="tab-body">
-          <div class="image-box" :class="{ waiting: busy }">
-            <svg v-if="imagePreview" class="preview contours" :viewBox="imagePreview.viewBox" preserveAspectRatio="xMidYMid meet"><path :d="imagePreview.path" /></svg>
-            <button v-else class="kk-btn" @click="imageInput?.click()">{{ $t('pdfReader.edit.signature.pickImage') }}</button>
-          </div>
-          <input ref="imageInput" type="file" accept="image/*" hidden @change="pickImage" />
-          <button v-if="imagePreview" class="kk-btn" @click="imageInput?.click()">{{ $t('pdfReader.edit.signature.otherImage') }}</button>
-        </div>
-
-        <div v-if="error" class="error">{{ error }}</div>
-
-        <label class="col">
-          <span>{{ $t('pdfReader.edit.signature.description') }}</span>
-          <input v-model="description" class="kk-input" dir="auto" @input="descriptionTouched = true" />
-        </label>
-        <label class="row check">
-          <input v-model="saveIt" type="checkbox" :disabled="!m.canSaveMore()" />
-          <span>{{ m.canSaveMore() ? $t('pdfReader.edit.signature.save') : $t('pdfReader.edit.signature.storageFull') }}</span>
-        </label>
-
-        <div class="kk-actions">
-          <button class="kk-btn primary" :disabled="!canAdd || busy" @click="addSignature">{{ $t('pdfReader.edit.signature.add') }}</button>
-          <button class="kk-btn" @click="m.closeSignatureDialog()">{{ $t('pdfReader.cancel') }}</button>
-        </div>
+      <div v-if="tab === 'type'" class="tab-body">
+        <input
+          v-model="typed"
+          class="kk-input type-input"
+          dir="auto"
+          autofocus
+          :style="{ fontFamily: `'${font}'` }"
+          :placeholder="$t('pdfReader.edit.signature.typePlaceholder')"
+        />
+        <DialogCard>
+          <SettingRow :label="$t('pdfReader.edit.signature.font')"><AppSelect v-model="font" :options="fontOptions" /></SettingRow>
+        </DialogCard>
       </div>
-    </div>
+
+      <div v-else-if="tab === 'draw'" class="tab-body">
+        <svg
+          ref="pad"
+          class="pad"
+          @pointerdown="padDown"
+          @pointermove="padMove"
+          @pointerup="padUp"
+          @pointercancel="padUp"
+          @contextmenu.prevent
+        >
+          <path :d="drawPath" :stroke-width="thickness" />
+          <text v-if="!drawPath" x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" class="pad-hint">{{ $t('pdfReader.edit.signature.drawHint') }}</text>
+        </svg>
+        <DialogCard>
+          <SliderSetting v-model="thickness" :label="$t('pdfReader.edit.thickness')" :min="1" :max="5" :step="1" />
+        </DialogCard>
+        <button class="dlg-btn tab-side-btn" :disabled="!drawPath" @click="clearPad">{{ $t('pdfReader.edit.signature.clear') }}</button>
+      </div>
+
+      <div v-else class="tab-body">
+        <div class="image-box" :class="{ waiting: busy }">
+          <svg v-if="imagePreview" class="preview contours" :viewBox="imagePreview.viewBox" preserveAspectRatio="xMidYMid meet"><path :d="imagePreview.path" /></svg>
+          <button v-else class="dlg-btn" @click="imageInput?.click()">{{ $t('pdfReader.edit.signature.pickImage') }}</button>
+        </div>
+        <input ref="imageInput" type="file" accept="image/*" hidden @change="pickImage" />
+        <button v-if="imagePreview" class="dlg-btn tab-side-btn" @click="imageInput?.click()">{{ $t('pdfReader.edit.signature.otherImage') }}</button>
+      </div>
+
+      <div v-if="error" class="error">{{ error }}</div>
+
+      <label class="col">
+        <span>{{ $t('pdfReader.edit.signature.description') }}</span>
+        <input v-model="description" class="kk-input" dir="auto" @input="descriptionTouched = true" />
+      </label>
+      <DialogCard>
+        <SettingRow v-if="m.canSaveMore()" :label="$t('pdfReader.edit.signature.save')"><ToggleGroup v-model="saveIt" :options="onOff" /></SettingRow>
+        <SettingRow v-else :label="$t('pdfReader.edit.signature.storageFull')" />
+      </DialogCard>
+
+      <template #actions>
+        <div class="dlg-actions">
+          <button class="dlg-btn" @click="m.closeSignatureDialog()">{{ $t('pdfReader.cancel') }}</button>
+          <button class="dlg-btn primary" :disabled="!canAdd || busy" @click="addSignature">{{ $t('pdfReader.edit.signature.add') }}</button>
+        </div>
+      </template>
+    </DialogShell>
 
     <!-- A placed signature's description -->
-    <div v-if="m.descriptionDialog.value" class="kk-backdrop" @click.self="m.closeDescriptionDialog()">
-      <div class="kk-dialog" role="dialog" aria-modal="true" :aria-label="$t('pdfReader.edit.signature.editDescription')">
-        <h3 class="kk-title">{{ $t('pdfReader.edit.signature.editDescription') }}</h3>
-        <input v-model="descText" class="kk-input" dir="auto" autofocus @keydown.enter="m.closeDescriptionDialog(descText)" />
-        <div class="kk-actions">
-          <button class="kk-btn primary" @click="m.closeDescriptionDialog(descText)">{{ $t('pdfReader.edit.comment.save') }}</button>
-          <button class="kk-btn" @click="m.closeDescriptionDialog()">{{ $t('pdfReader.cancel') }}</button>
+    <DialogShell
+      v-if="m.descriptionDialog.value"
+      width="420px"
+      :z-index="10000"
+      :close-on-escape="false"
+      :aria-label="$t('pdfReader.edit.signature.editDescription')"
+      @close="m.closeDescriptionDialog()"
+    >
+      <template #title><h3 class="dlg-title">{{ $t('pdfReader.edit.signature.editDescription') }}</h3></template>
+      <input v-model="descText" class="kk-input" dir="auto" autofocus @keydown.enter="m.closeDescriptionDialog(descText)" />
+      <template #actions>
+        <div class="dlg-actions">
+          <button class="dlg-btn" @click="m.closeDescriptionDialog()">{{ $t('pdfReader.cancel') }}</button>
+          <button class="dlg-btn primary" @click="m.closeDescriptionDialog(descText)">{{ $t('pdfReader.edit.comment.save') }}</button>
         </div>
-      </div>
-    </div>
+      </template>
+    </DialogShell>
 
     <!-- A comment's text, add or edit (PDF.js's comment dialog): beside the comment button, dragged by its title -->
     <dialog
@@ -461,8 +473,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           @keydown.meta.enter.prevent="saveComment"
         />
         <div class="comment-dialog-buttons">
-          <button type="button" class="kk-btn" @click="m.closeCommentDialog()">{{ $t('pdfReader.cancel') }}</button>
-          <button type="button" class="kk-btn primary" :disabled="commentSaveDisabled" @click="saveComment">
+          <button type="button" class="dlg-btn" @click="m.closeCommentDialog()">{{ $t('pdfReader.cancel') }}</button>
+          <button type="button" class="dlg-btn primary" :disabled="commentSaveDisabled" @click="saveComment">
             {{ m.commentDialog.value.text ? $t('pdfReader.edit.comment.update') : $t('pdfReader.edit.comment.add') }}
           </button>
         </div>
@@ -502,45 +514,14 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 </template>
 
 <style scoped>
-/* The app's dialog look (components/AlertDialog.vue), as PdfPrintChoiceDialog. */
-.kk-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 10000;
-}
-.kk-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 20px 20px 14px;
-  width: 420px;
-  max-width: calc(100vw - 32px);
-  max-height: 85vh;
-  overflow: auto;
-  scrollbar-width: thin;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--text-primary);
-}
-.sig-dialog {
-  width: 480px;
-}
-.kk-title {
-  margin: 0;
-  font-size: 14px;
-}
+/* The dialogs' text boxes (the option rows come from DialogCard). */
 .kk-input {
-  height: 28px;
+  height: 30px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 13px;
+  box-sizing: border-box;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--control-bg);
   color: var(--text-primary);
 }
@@ -603,67 +584,19 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   justify-content: flex-end;
   gap: 8px;
 }
-.kk-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
-}
-.kk-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-  border-radius: 4px;
-}
-.kk-btn:hover:not(:disabled) {
-  background: var(--control-bg-hover);
-}
-.kk-btn:disabled {
-  opacity: 0.5;
-}
-.kk-btn.primary {
-  font-weight: 600;
-}
-.tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border-color);
-}
-.tab {
-  padding: 6px 12px;
-  font-size: 12px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-primary);
-}
-.tab.active {
-  border-bottom-color: var(--accent-color);
-  font-weight: 600;
-}
 .tab-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.tab-side-btn {
+  align-self: flex-start;
 }
 .col {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.check {
-  justify-content: flex-start;
+  font-size: 12px;
 }
 .pad {
   width: 100%;
@@ -706,6 +639,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   fill: #000;
 }
 .error {
+  font-size: 12px;
   color: var(--error-color, #c42b1c);
 }
 

@@ -203,8 +203,9 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 
 <template>
   <DialogShell width="460px" :card-style="{ gap: '12px', maxHeight: 'calc(100vh - 64px)' }" @close="emit('close')">
+    <template #title>
         <div class="report-titlebar">
-          <p class="report-title">{{ $t('bookView.report.title') }}</p>
+          <p class="dlg-title">{{ $t('bookView.report.title') }}</p>
           <button
             class="report-close-btn"
             type="button"
@@ -214,6 +215,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
             &#10005;
           </button>
         </div>
+    </template>
 
         <dl class="report-location">
           <dt>{{ $t('bookView.report.book') }}</dt>
@@ -286,43 +288,26 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
           {{ $t('bookView.report.noEndpoint') }}
         </p>
 
-        <div class="report-actions">
-          <button
-            class="report-send-btn"
-            type="button"
-            :disabled="!hasSomethingToReport || isSending"
-            @click="onSendNow"
-          >
-            {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.sendNow') }}
-          </button>
-          <button
-            class="report-later-btn"
-            type="button"
-            :disabled="!hasSomethingToReport || isSending"
-            @click="onSaveForLater"
-          >
-            {{ $t('bookView.report.saveForLater') }}
-          </button>
-          <button class="report-cancel-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
-        </div>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
+        <button class="dlg-btn" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSaveForLater">
+          {{ $t('bookView.report.saveForLater') }}
+        </button>
+        <button class="dlg-btn primary" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSendNow">
+          {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.sendNow') }}
+        </button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
 <style scoped>
-
-
 .report-titlebar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.report-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
 }
 
 /* Matches the dialog's other dismissals (Escape, backdrop click) — a plain affordance
@@ -465,44 +450,4 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   text-decoration: underline;
 }
 
-.report-actions {
-  display: flex;
-  flex-direction: row-reverse;
-  justify-content: flex-start;
-  gap: 8px;
-  padding-top: 10px;
-  margin-top: 2px;
-  border-top: 1px solid var(--border-color);
-}
-
-.report-actions button {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  border-radius: 4px;
-}
-.report-actions button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.report-send-btn {
-  color: var(--accent-color, #3478f6);
-  border: 1px solid color-mix(in srgb, var(--accent-color, #3478f6) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 8%, transparent);
-}
-.report-send-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 16%, transparent);
-}
-
-.report-later-btn,
-.report-cancel-btn {
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-}
-.report-later-btn:hover:not(:disabled),
-.report-cancel-btn:hover {
-  background: var(--control-bg-hover);
-}
 </style>

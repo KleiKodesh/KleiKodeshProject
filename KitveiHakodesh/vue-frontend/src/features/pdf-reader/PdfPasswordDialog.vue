@@ -28,34 +28,31 @@ function submit() {
 <template>
   <!-- A click beside the card does not cancel: the open waits on this answer. -->
   <DialogShell :z-index="10000" :close-on-backdrop="false" :aria-label="$t('pdfReader.password.title')" @close="emit('cancel')">
-    <form class="pw-form" @submit.prevent="submit">
-      <h3 class="dlg-title">{{ $t('pdfReader.password.title') }}</h3>
-      <p class="dlg-text" :class="{ error: incorrect }">
-        {{ incorrect ? $t('pdfReader.password.incorrect') : $t('pdfReader.password.prompt') }}
-      </p>
-      <input
-        ref="input"
-        v-model="password"
-        class="pw-input"
-        type="password"
-        autocomplete="off"
-        :aria-label="$t('pdfReader.password.label')"
-        :placeholder="$t('pdfReader.password.label')"
-      />
+    <template #title><h3 class="dlg-title">{{ $t('pdfReader.password.title') }}</h3></template>
+    <p class="dlg-text" :class="{ error: incorrect }">
+      {{ incorrect ? $t('pdfReader.password.incorrect') : $t('pdfReader.password.prompt') }}
+    </p>
+    <!-- Enter in the box submits, as the form's submit did before the title and buttons moved into their own slots. -->
+    <input
+      ref="input"
+      v-model="password"
+      class="pw-input"
+      type="password"
+      autocomplete="off"
+      :aria-label="$t('pdfReader.password.label')"
+      :placeholder="$t('pdfReader.password.label')"
+      @keydown.enter.prevent="submit"
+    />
+    <template #actions>
       <div class="dlg-actions">
-        <button type="submit" class="dlg-btn primary" :disabled="!password">{{ $t('pdfReader.password.ok') }}</button>
         <button type="button" class="dlg-btn" @click="emit('cancel')">{{ $t('pdfReader.cancel') }}</button>
+        <button type="button" class="dlg-btn primary" :disabled="!password" @click="submit">{{ $t('pdfReader.password.ok') }}</button>
       </div>
-    </form>
+    </template>
   </DialogShell>
 </template>
 
 <style scoped>
-.pw-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 .dlg-text.error {
   color: var(--status-danger);
 }
@@ -64,7 +61,7 @@ function submit() {
   padding: 0 8px;
   font-size: 13px;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--control-bg);
   color: var(--text-primary);
 }

@@ -15,6 +15,7 @@ import { IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { openUrlInSystemBrowser } from '@/webview-host/bridge'
 import { useI18n } from 'vue-i18n'
+import DialogShell from '@/components/DialogShell.vue'
 
 /** One web address shown as a link: the text to show, and the raw address to open. */
 export interface DetailsLink {
@@ -53,8 +54,9 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const hostWindow = useHostWindow()
 
+// Escape and a click on the backdrop close through DialogShell; Enter closes here.
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (e.code === 'Escape' || e.code === 'Enter') {
+  if (e.code === 'Enter') {
     e.preventDefault()
     emit('close')
   }
@@ -62,15 +64,21 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div class="details-backdrop" @click.self="emit('close')">
-      <div class="details-dialog" role="dialog" aria-modal="true" :aria-label="title">
+  <DialogShell
+    width="380px"
+    :z-index="10000"
+    :aria-label="title"
+    :card-style="{ maxHeight: 'min(480px, calc(100vh - 32px))' }"
+    @close="emit('close')"
+  >
+    <template #title>
         <div class="details-header">
-          <h3 class="details-title">{{ title }}</h3>
+          <h3 class="dlg-title">{{ title }}</h3>
           <button class="details-close-btn" autofocus :title="t('components.close')" :aria-label="t('components.close')" @click="emit('close')">
             <IconDismiss20Regular />
           </button>
         </div>
+    </template>
         <div class="details-body">
         <div v-if="loading" class="details-message">{{ t('components.loading') }}</div>
         <div v-else-if="message" class="details-message">{{ message }}</div>
@@ -101,62 +109,21 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
           </dl>
         </section>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </DialogShell>
 </template>
 
 <style scoped>
-/* The app's dialog look (components/AlertDialog.vue). The thin scrollbar comes from main.css ([role='dialog']). */
-.details-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop-dialog);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 10000;
-}
-.details-dialog {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  /* One padding on every side; the body's scrollbar and the close button sit in it at the end
-     side, the text keeps its distance from the bar by the body's own padding. */
-  padding: 8px;
-  /* Its own width when there is room; on a narrow or short window it shrinks and gives up its
-     margins down to the window's edges rather than cutting anything off. */
-  width: 380px;
-  max-width: 100vw;
-  /* MAX_HEIGHT: a long list scrolls inside instead of the dialog growing to the window's height. */
-  max-height: min(480px, 100vh);
-  box-sizing: border-box;
-  min-width: 0;
-  overflow: hidden;
+.details-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
   text-align: start;
 }
-.details-body {
-  min-height: 0;
-  overflow: auto;
-  /* Room between the text and the scrollbar; with the dialog's small end padding the bar
-     sits near the dialog's edge. */
-  padding-inline-end: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 /* The app sets user-select: none on every element (main.css): everything here can be selected and copied. */
-.details-dialog,
-.details-dialog :is(h3, h4, section, dl, dt, dd, span, a) {
+.details-body,
+.details-header,
+.details-body :is(h3, h4, section, dl, dt, dd, span, a) {
   user-select: text;
-}
-.details-title {
-  margin: 0;
-  font-size: 14px;
-  color: var(--text-primary);
 }
 .details-message {
   padding: 4px 0;

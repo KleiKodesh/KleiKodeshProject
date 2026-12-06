@@ -23,9 +23,11 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
 <template>
   <DialogShell role="alertdialog" width="280px" :z-index="10000" @close="emit('close')">
     <p class="alert-message">{{ message }}</p>
-    <div class="dlg-actions">
-      <button class="dlg-btn alert-ok-btn" autofocus @click="emit('close')">{{ $t('components.ok') }}</button>
-    </div>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn primary" autofocus @click="emit('close')">{{ $t('components.ok') }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
@@ -35,9 +37,5 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   font-size: 13px;
   color: var(--text-primary);
   line-height: 1.6;
-}
-
-.alert-ok-btn {
-  padding: 0 20px;
 }
 </style>

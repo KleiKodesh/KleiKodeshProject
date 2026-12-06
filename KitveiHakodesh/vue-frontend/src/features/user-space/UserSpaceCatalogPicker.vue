@@ -70,7 +70,7 @@ function retry() {
     :aria-label="$t('userSpace.picker.title')"
     @close="emit('cancel')"
   >
-        <p class="dlg-title">{{ $t('userSpace.picker.title') }}</p>
+    <template #title><p class="dlg-title">{{ $t('userSpace.picker.title') }}</p></template>
         <div class="picker-path">
           <button v-if="trail.length" class="bar-btn" :title="$t('userSpace.picker.back')" @click="back">
             <IconArrowRight20Regular />
@@ -85,21 +85,22 @@ function retry() {
             <span class="picker-row-title">{{ node.title }}</span>
           </button>
         </div>
-        <div class="picker-actions">
-          <!-- At the top: the whole catalog is one root of its own. -->
-          <button v-if="!trail.length" class="picker-ok-btn" @click="emit('pickAll')">{{ $t('userSpace.picker.addWholeCatalog') }}</button>
-          <button
-            v-if="trail.length"
-            class="picker-ok-btn"
-            @click="emit('pick', current)"
-          >{{ $t('userSpace.picker.addThis', { title: current.title }) }}</button>
-          <button class="picker-cancel-btn" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
-        </div>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn" @click="emit('cancel')">{{ $t('components.cancel') }}</button>
+        <!-- At the top: the whole catalog is one root of its own. -->
+        <button v-if="!trail.length" class="dlg-btn primary picker-ok-btn" @click="emit('pickAll')">{{ $t('userSpace.picker.addWholeCatalog') }}</button>
+        <button
+          v-if="trail.length"
+          class="dlg-btn primary picker-ok-btn"
+          @click="emit('pick', current)"
+        >{{ $t('userSpace.picker.addThis', { title: current.title }) }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
 <style scoped>
-/* The shared dialog look (ConfirmDialog), taller for a folder list. */
 .picker-path {
   display: flex;
   align-items: center;
@@ -113,9 +114,10 @@ function retry() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Fills the card's height and scrolls itself (the dialog body would otherwise grow with it). */
 .picker-list {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0;
+  min-height: 120px;
   overflow-y: auto;
   scrollbar-width: thin;
   border: 1px solid var(--border-color);
@@ -155,39 +157,10 @@ function retry() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.picker-actions {
-  display: flex;
-  flex-direction: row-reverse;
-  justify-content: flex-start;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
-}
-.picker-cancel-btn,
-.picker-ok-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12px;
-  border-radius: 4px;
-}
-.picker-cancel-btn {
-  border: 1px solid var(--border-color);
-  background: var(--control-bg);
-  color: var(--text-primary);
-}
-.picker-cancel-btn:hover {
-  background: var(--control-bg-hover);
-}
 .picker-ok-btn {
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--accent-color, #3478f6);
-  border: 1px solid color-mix(in srgb, var(--accent-color, #3478f6) 40%, transparent);
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 8%, transparent);
-}
-.picker-ok-btn:hover {
-  background: color-mix(in srgb, var(--accent-color, #3478f6) 16%, transparent);
 }
 </style>

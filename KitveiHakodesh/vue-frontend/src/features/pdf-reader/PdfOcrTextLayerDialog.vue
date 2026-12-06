@@ -6,6 +6,10 @@
  */
 import { computed, ref } from 'vue'
 import DialogShell from '@/components/DialogShell.vue'
+import DialogCard from '@/components/DialogCard.vue'
+import AppSelect from '@/components/AppSelect.vue'
+import SettingRow from '@/features/settings/SettingRow.vue'
+import ToggleGroup from '@/features/settings/ToggleGroup.vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import type { OcrQuality, PdfOcrTextLayer } from './usePdfOcrTextLayer'
@@ -32,71 +36,54 @@ function start() {
   emit('close')
 }
 const close = () => emit('close')
+
+const scopeOptions = computed(() => [
+  { value: 'whole', label: t('pdfViewer.ocr.layer.wholeDoc') },
+  { value: 'pages', label: t('pdfViewer.ocr.layer.pages') },
+])
+const qualityOptions = computed<{ value: OcrQuality; label: string }[]>(() => [
+  { value: 'fast', label: t('pdfViewer.ocr.layer.qualityFast') },
+  { value: 'accurate', label: t('pdfViewer.ocr.layer.qualityAccurate') },
+])
+const onOff = computed(() => [{ value: true, label: t('settings.yes') }, { value: false, label: t('settings.no') }])
 </script>
 
 <template>
-  <DialogShell width="380px" @close="close">
-    <p class="dlg-title">{{ $t('pdfViewer.ocr.layer.title') }}</p>
-    <label class="opt-check">
-      <input v-model="whole" type="radio" :value="true" :disabled="running" />
-      <span>{{ $t('pdfViewer.ocr.layer.wholeDoc') }}</span>
-    </label>
-    <label class="opt-check">
-      <input v-model="whole" type="radio" :value="false" :disabled="running" />
-      <span>{{ $t('pdfViewer.ocr.layer.pages') }}</span>
-      <input v-model="pages" class="range-input" type="text" :placeholder="$t('pdfViewer.ocr.layer.pagesHint')" :disabled="whole || running" />
-    </label>
-    <label class="opt-check">
-      <input v-model="overwrite" type="checkbox" :disabled="running" />
-      <span>{{ $t('pdfViewer.ocr.layer.overwrite') }}</span>
-    </label>
-    <label class="opt-check">
-      <span>{{ $t('pdfViewer.ocr.layer.quality') }}</span>
-      <select v-model="quality" class="range-input" :disabled="running">
-        <option value="fast">{{ $t('pdfViewer.ocr.layer.qualityFast') }}</option>
-        <option value="accurate">{{ $t('pdfViewer.ocr.layer.qualityAccurate') }}</option>
-      </select>
-    </label>
-    <div class="opt-actions">
-      <button class="opt-ok" :disabled="running" @click="start">{{ $t('pdfViewer.ocr.layer.start') }}</button>
-      <button @click="close">{{ $t('pdfViewer.cancel') }}</button>
-    </div>
+  <DialogShell width="420px" @close="close">
+    <template #title><p class="dlg-title">{{ $t('pdfViewer.ocr.layer.title') }}</p></template>
+    <!-- While a run goes on the choices are locked (inert), as the old disabled controls were. -->
+    <DialogCard :inert="running" :class="{ 'opt-locked': running }">
+      <SettingRow>
+        <ToggleGroup :model-value="whole ? 'whole' : 'pages'" :options="scopeOptions" @update:model-value="whole = $event === 'whole'" />
+      </SettingRow>
+      <SettingRow v-if="!whole" :label="$t('pdfViewer.ocr.layer.pages')">
+        <input v-model="pages" class="range-input" type="text" :placeholder="$t('pdfViewer.ocr.layer.pagesHint')" />
+      </SettingRow>
+      <SettingRow :label="$t('pdfViewer.ocr.layer.overwrite')"><ToggleGroup v-model="overwrite" :options="onOff" /></SettingRow>
+      <SettingRow :label="$t('pdfViewer.ocr.layer.quality')"><AppSelect v-model="quality" :options="qualityOptions" /></SettingRow>
+    </DialogCard>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn" @click="close">{{ $t('pdfViewer.cancel') }}</button>
+        <button class="dlg-btn primary" :disabled="running" @click="start">{{ $t('pdfViewer.ocr.layer.start') }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
 
 <style scoped>
-.opt-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .range-input {
-  flex: 1;
-  min-width: 0;
+  width: 160px;
+  max-width: 100%;
   height: 28px;
+  box-sizing: border-box;
   padding: 0 8px;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--bg-primary);
   color: inherit;
 }
-.opt-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-.opt-actions button {
-  padding: 6px 14px;
-  border-radius: 4px;
-  border: 1px solid var(--border-color);
-}
-.opt-actions button:disabled {
+.opt-locked {
   opacity: 0.5;
-}
-.opt-actions .opt-ok {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: #fff;
 }
 </style>

@@ -11,12 +11,14 @@ const emit = defineEmits<{ choose: [choice: 'saveAndPrint' | 'withoutChanges' | 
 
 <template>
   <DialogShell width="420px" :z-index="10000" :aria-label="$t('pdfReader.printChangesTitle')" @close="emit('choose', 'cancel')">
-    <h3 class="dlg-title">{{ $t('pdfReader.printChangesTitle') }}</h3>
+    <template #title><h3 class="dlg-title">{{ $t('pdfReader.printChangesTitle') }}</h3></template>
     <p class="dlg-text">{{ $t('pdfReader.printChangesText') }}</p>
-    <div class="dlg-actions">
-      <button v-if="canSave" class="dlg-btn primary" autofocus @click="emit('choose', 'saveAndPrint')">{{ $t('pdfReader.saveAndPrint') }}</button>
-      <button class="dlg-btn" :class="{ primary: !canSave }" :autofocus="!canSave" @click="emit('choose', 'withoutChanges')">{{ $t('pdfReader.printWithoutChanges') }}</button>
-      <button class="dlg-btn" @click="emit('choose', 'cancel')">{{ $t('pdfReader.cancel') }}</button>
-    </div>
+    <template #actions>
+      <div class="dlg-actions">
+        <button class="dlg-btn" @click="emit('choose', 'cancel')">{{ $t('pdfReader.cancel') }}</button>
+        <button class="dlg-btn" :class="{ primary: !canSave }" :autofocus="!canSave" @click="emit('choose', 'withoutChanges')">{{ $t('pdfReader.printWithoutChanges') }}</button>
+        <button v-if="canSave" class="dlg-btn primary" autofocus @click="emit('choose', 'saveAndPrint')">{{ $t('pdfReader.saveAndPrint') }}</button>
+      </div>
+    </template>
   </DialogShell>
 </template>
