@@ -153,6 +153,10 @@ namespace KleiKodesh.Helpers
             var setPopupOwner = view.GetType().GetMethod("SetPopupOwnerAction");
             setPopupOwner?.Invoke(view, new object[] { new Action<IntPtr>(SetPopupOwner) });
 
+            // Their window: the add-in's own title bar in the Office colours (no dark-mode library in Word).
+            var setPopupWindow = view.GetType().GetMethod("SetPopupWindowFactory");
+            setPopupWindow?.Invoke(view, new object[] { new Func<Control>(() => new PopupWindow().Content) });
+
             // Elevated Word next to a normal one: the view can offer to move this document to a normal Word.
             // The document of the window the view is created for.
             var setReopen = view.GetType().GetMethod("SetReopenUnelevatedAction");

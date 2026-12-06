@@ -310,7 +310,7 @@ namespace KleiKodesh.Ribbon
             AddinUiLanguage.Apply();
             return TaskPaneManager.Show("KitveiHakodesh", () =>
             {
-                var viewer = new KitveiHakodeshLib.AppViewer { IsVstoHost = true };
+                var viewer = new KitveiHakodeshLib.AppViewer(inWord: true);
                 viewer.RequestFullscreenWindow = () => OfficePaneChrome.SidePanes.PopOutFullScreen(viewer);
                 return viewer;
             }, AddinText.Label("KitveiHakodesh"));

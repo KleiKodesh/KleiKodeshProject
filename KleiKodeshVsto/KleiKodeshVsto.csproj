@@ -316,6 +316,9 @@
     <Compile Include="Helpers\OfficePaneChrome\RibbonPanes.cs" />
     <Compile Include="Helpers\OfficePaneChrome\OfficeTitleStrip.cs" />
     <Compile Include="Helpers\OfficePaneChrome\SidePanes.cs" />
+    <Compile Include="Helpers\OfficePaneChrome\PopupWindow.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Helpers\OfficePaneChrome\PopOutWindow.cs">
       <SubType>Form</SubType>
     </Compile>

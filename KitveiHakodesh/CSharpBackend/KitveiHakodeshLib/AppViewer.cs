@@ -277,6 +277,18 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>
+        /// Set by the Word add-in (TaskPaneManager, via reflection): makes a window.open popup's window - one with the
+        /// add-in's own title bar in the Office colours - and returns the control its content goes in (the window is
+        /// that control's form). Null elsewhere: a plain Form themed by the app's dark-mode setting.
+        /// </summary>
+        public Func<Control> CreatePopupWindow { get; private set; }
+
+        public void SetPopupWindowFactory(Func<Control> factory)
+        {
+            CreatePopupWindow = factory;
+        }
+
+        /// <summary>
         /// Opens a file by path, as if the user had picked it via the file picker.
         /// Safe to call immediately after construction — if the Vue app is not yet
         /// ready the path is queued and opened as soon as 'appReady' is received.
@@ -636,18 +648,19 @@ namespace KitveiHakodeshLib
         /// Show the page as it looked when the window last closed instead of the logo
         /// splash (see AppViewerSplash). Off for the VSTO pane.
         /// </param>
-        public AppViewer(string webCacheFolder = "webcache", bool snapshotSplash = false)
+        /// <param name="inWord">The Word add-in's side pane (sets <see cref="IsVstoHost"/>).</param>
+        public AppViewer(string webCacheFolder = "webcache", bool snapshotSplash = false, bool inWord = false)
         {
             _webCacheFolder = webCacheFolder;
             _snapshotSplash = snapshotSplash;
+            IsVstoHost = inWord;
             RightToLeft = RightToLeft.No;
             AutoScaleMode = AutoScaleMode.None;
             BackColorChanged += (_, __) => _SyncSplashBackColor();
             VisibleChanged += OnVisibleChanged;
-            // SetCurrentProcessTheme(Auto) must be called before any window in this
-            // process is shown — do it here unconditionally so it runs in both the
-            // standalone desktop app and the VSTO (Word) process.
-            DarkNet.Instance.SetCurrentProcessTheme(Theme.Auto);
+            // SetCurrentProcessTheme(Auto) must be called before any window in this process is shown. Not in Word:
+            // it would set Word's whole process, and the add-in's windows draw their own title bars (pop-out, popups).
+            if (!inWord) DarkNet.Instance.SetCurrentProcessTheme(Theme.Auto);
             ParentChanged += OnParentChanged;
             Controls.Add(_webView);
             _InitSplash();

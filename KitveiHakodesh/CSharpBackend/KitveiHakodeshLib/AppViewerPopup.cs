@@ -181,6 +181,15 @@ namespace KitveiHakodeshLib
                     keepsPlace = true;
                     foreach (Control c in form.Controls) if (c is SplashOverlay) waitingSplash = c;
                 }
+                bool hostTitleBar = false;   // the host's own title bar (Word): themed by the host, not here
+                if (form == null && CreatePopupWindow?.Invoke() is Control hostContent && hostContent.FindForm() is Form hostWindow)
+                {
+                    form = hostWindow;
+                    contentHost = hostContent;
+                    hostTitleBar = true;
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.ClientSize = new Size(width, height);
+                }
                 if (form == null)
                 form = new Form
                 {
@@ -198,7 +207,7 @@ namespace KitveiHakodeshLib
                 form.Location = x != -1 && y != -1 && IsOnScreen(saved)
                     ? saved.Location
                     : isAppWindow ? CascadeFrom(form.Size) : CenterOnScreen(form.Size);
-                if (!isAppWindow) ApplyPopupTheme(form);
+                if (!isAppWindow && !hostTitleBar) ApplyPopupTheme(form);
 
                 var popupView = new WebView2 { Dock = DockStyle.Fill };
                 (contentHost ?? form).Controls.Add(popupView);
@@ -413,13 +422,11 @@ namespace KitveiHakodeshLib
             foreach (var form in _popupForms) SetPopupTheme(form, isDark);
         }
 
-        // In the Word process DarkNet ignores SetWindowThemeForms
-        // (Light) unless SetCurrentProcessTheme(Auto) runs right before it.
+        // Standalone hosts only: in Word the popup has the add-in's own title bar (CreatePopupWindow).
         private void SetPopupTheme(Form form, bool isDark)
         {
             try
             {
-                if (SetPopupOwner != null) DarkNet.Instance.SetCurrentProcessTheme(Theme.Auto); // VSTO only
                 DarkNet.Instance.SetWindowThemeForms(form, isDark ? Theme.Dark : Theme.Light);
             }
             catch { /* best-effort */ }
