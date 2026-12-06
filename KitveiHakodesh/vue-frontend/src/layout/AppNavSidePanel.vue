@@ -189,6 +189,12 @@ function onSashDoubleClick() {
   border-radius: 0;
   background: transparent;
 }
+/* The full-text search bar sits in its card's slot (4px more above it, FullTextSearchLayout
+   .card-bar-slot); every other page's bar (catalog, HebrewBooks, local files, websites...)
+   has no card: give it the same 4px so all pills sit at one height. */
+.nav-side-panel-body :deep(.top-search-bar:not(.card-bar-slot .top-search-bar)) {
+  padding-top: 8px;
+}
 /* On the edge that faces the main area (inline-end: physical left in RTL). */
 .nav-side-panel-sash {
   position: absolute;

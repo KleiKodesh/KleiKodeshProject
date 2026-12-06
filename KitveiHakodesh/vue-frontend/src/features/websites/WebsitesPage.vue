@@ -33,7 +33,11 @@ const VIEW_LABELS = {
 
 const fileNavigation = useHomeSearchNavigation(() => {})
 
+const searchInput = ref<HTMLInputElement | null>(null)
+
 onMounted(() => {
+  // Opened = looking for a site: the caret starts in the search field (as on the catalog).
+  searchInput.value?.focus({ preventScroll: true })
   void loadWebsites()
   void loadOtzariaAddins()
 })
@@ -126,7 +130,7 @@ const gutter = usePageGutterPx(16)
   <SearchPageLayout class="websites-page" :style="{ '--grid-width': `${gridRef?.width ?? 960}px` }">
     <template #bar>
       <TopSearchBar class="websites-search">
-        <input v-model="query" type="search" :placeholder="$t('websites.searchPlaceholder')" autocomplete="off" @keydown.esc="query = ''" />
+        <input ref="searchInput" v-model="query" type="search" :placeholder="$t('websites.searchPlaceholder')" autocomplete="off" @keydown.esc="query = ''" />
         <template #right>
           <ViewModeDropdown
             v-model="settingsStore.websitesView"

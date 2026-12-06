@@ -654,13 +654,16 @@ onMounted(async () => {
   try {
     await load()
     checkAll()
-    // A restored term is one already searched: select it so typing replaces it (as on the library search).
-    searchBarRef.value?.focus({ silent: true, selectAll: !!searchQuery.value })
   } catch (error) {
     restoring.value = false   // the options card must show even when the load failed
     throw error
   }
   await restoreResults()
+  // Focus only now: while restoring, the options card (and the bar in it) is hidden, and a hidden
+  // input takes no focus. nextTick = the render that shows it again.
+  await nextTick()
+  // A restored term is one already searched: select it so typing replaces it (as on the library search).
+  searchBarRef.value?.focus({ silent: true, selectAll: !!searchQuery.value })
 })
 </script>
 
