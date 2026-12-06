@@ -545,6 +545,8 @@ public sealed class CatalogSearchArgs
 {
     public string? Query { get; set; }
     public int[]? CategoryIds { get; set; }
+    /// <summary>Rows the page draws in its first window: that many come with the answer (0 = the default).</summary>
+    public int FirstRows { get; set; }
 }
 
 /// <summary>Args for <c>globalSearchRows</c>: rows [From, To) of an open quick search, over the segments in Mask.</summary>

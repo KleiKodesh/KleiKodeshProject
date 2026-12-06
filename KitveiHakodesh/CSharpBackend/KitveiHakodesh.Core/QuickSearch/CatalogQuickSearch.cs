@@ -9,10 +9,15 @@ namespace KitveiHakodesh.Core.QuickSearch;
 /// </summary>
 public static class CatalogQuickSearch
 {
+    private const int MaxFirstWindowRows = 1000;
+
     public static async Task<GlobalQuickSearchResult> SearchAsync(
-        string query, int[]? categoryIds, SeforimDbCatalogIndexCoordinator catalog,
+        string query, int[]? categoryIds, int firstRows, SeforimDbCatalogIndexCoordinator catalog,
         GlobalQuickSearchSessions sessions, CancellationToken ct)
     {
+        // The page's whole first window comes with the answer (a tiles view shows hundreds of rows):
+        // a second call for the rest of it made every new list draw late.
+        int firstWindow = Math.Clamp(firstRows, GlobalQuickSearch.FirstWindowRows, MaxFirstWindowRows);
         var result = new GlobalQuickSearchResult();
         var (matches, status) = await Task.Run(() =>
         {
@@ -28,7 +33,7 @@ public static class CatalogQuickSearch
             SegmentOrder = [GlobalQuickSearchSegment.Catalog, GlobalQuickSearchSegment.HebrewBooks, GlobalQuickSearchSegment.Files, 3],
         };
         result.Counts = [session.CountOf(0), 0, 0, 0];
-        try { result.FirstRows = session.Read(1 << GlobalQuickSearchSegment.Catalog, 0, GlobalQuickSearch.FirstWindowRows, ct); }
+        try { result.FirstRows = session.Read(1 << GlobalQuickSearchSegment.Catalog, 0, firstWindow, ct); }
         catch { session.Dispose(); throw; }
         result.SearchId = sessions.Add(session);
         return result;

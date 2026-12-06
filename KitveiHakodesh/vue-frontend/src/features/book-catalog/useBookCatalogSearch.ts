@@ -58,6 +58,8 @@ const INDEX_NOT_READY_RETRY_MS = 1200
 const FETCH_CHUNK = 60
 /** Rows kept either side of the viewport; the rest are dropped. */
 const KEEP_AROUND = 240
+/** Leading rows compared to tell that a new answer is the list already shown. */
+const SAME_LIST_ROWS = 40
 const CATALOG_MASK = 1 << GLOBAL_SEARCH_SEGMENT.catalog
 
 /** One catalog row of the wire as the page's row. The book's details load when the row renders (stores/bookSummaries). */
@@ -89,7 +91,18 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
   let searchId = ''
   let searchGeneration = 0
 
+  // The rows the view draws in its first window (a tiles view: hundreds). Each search asks for that
+  // many with its answer, so a new list draws from one call instead of waiting for a second.
+  let firstWindowRows = 0
+  let topWindowEnd = 0
+  /** Rows past the top were asked for: a later read from row 0 is a scroll back up, not the first window. */
+  let scrolledAway = false
+
   function show(id: string, total: number, first: GlobalSearchRow[]) {
+    // A list shorter than its window says nothing about the window's size: keep the size known so far.
+    if (topWindowEnd && topWindowEnd < count.value) firstWindowRows = topWindowEnd
+    topWindowEnd = 0
+    scrolledAway = false
     searchId = id
     rows.clear()
     first.forEach((row, i) => {
@@ -111,6 +124,11 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
 
   async function ensureRows(start: number, end: number): Promise<void> {
     const id = searchId
+    if (start > 0) scrolledAway = true
+    else if (!scrolledAway && end > topWindowEnd) {
+      topWindowEnd = end
+      if (end > firstWindowRows) firstWindowRows = end
+    }
     const last = Math.min(end, count.value)
     let first = -1
     for (let i = Math.max(0, start); i < last; i++) if (!rows.has(i)) { first = i; break }
@@ -139,7 +157,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     try {
       // Retry while the index is still building - a newer search supersedes the loop.
       for (;;) {
-        const res = await catalogSearch(query, categoryIds?.value ?? [])
+        const res = await catalogSearch(query, categoryIds?.value ?? [], firstWindowRows)
         if (generation !== searchGeneration) return
         const catalog = res.catalog
         reportCatalogTocSearchResponse(catalog)
@@ -150,7 +168,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
           // The same list as the one shown (typing through letters that do not change the matches):
           // keep it, so the list is not redrawn.
           const total = res.counts[GLOBAL_SEARCH_SEGMENT.catalog] ?? 0
-          const same = total === count.value && res.firstRows.every((row, i) => rows.get(i)?.uid === toItem(row)?.uid)
+          const same = total === count.value && res.firstRows.slice(0, SAME_LIST_ROWS).every((row, i) => rows.get(i)?.uid === toItem(row)?.uid)
           if (same) { shown.cancel(); searchId = res.searchId }
           else apply(res.searchId, total, res.firstRows)
           break
