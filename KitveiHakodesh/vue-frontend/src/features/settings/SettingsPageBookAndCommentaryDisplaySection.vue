@@ -106,19 +106,22 @@ const linesContentMaxWidthSlider = computed({
       :default-text-font="DEFAULT_TEXT_FONT_FAMILY"
       :default-teamim-font="DEFAULT_TEAMIM_FONT_FAMILY"
       @close-other="commentaryDisplayRef?.closeDropdowns()"
-    />
+    >
+      <template #before-line-height>
+        <SliderSetting
+          id="nav-lines-max-width"
+          :data-nav-label="$t('settings.book.maxWidthNav')"
+          :label="$t('settings.book.maxWidth')"
+          :hint="$t('settings.book.maxWidthHint')"
+          v-model="linesContentMaxWidthSlider"
+          :min="500"
+          :max="950"
+          :step="50"
+          :format-value="formatMaxWidth"
+        />
+      </template>
+    </FontDisplaySettings>
 
-    <SliderSetting
-      id="nav-lines-max-width"
-      :data-nav-label="$t('settings.book.maxWidthNav')"
-      :label="$t('settings.book.maxWidth')"
-      :hint="$t('settings.book.maxWidthHint')"
-      v-model="linesContentMaxWidthSlider"
-      :min="500"
-      :max="950"
-      :step="50"
-      :format-value="formatMaxWidth"
-    />
 
   </div>
 

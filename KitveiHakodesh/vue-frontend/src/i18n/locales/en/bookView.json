@@ -109,7 +109,9 @@
     "lines": "Book text",
     "commentary": "Commentaries",
     "makeDefault": "Set as default",
-    "makeDefaultHint": "Make this book's fonts the default for every book (Settings)"
+    "makeDefaultHint": "Make this book's fonts the default for every book (Settings)",
+    "reset": "Reset",
+    "resetHint": "Return this book's font and width to your defaults from Settings"
   },
   "markers": {
     "title": "Commentary markers (Ctrl+Shift+U)"

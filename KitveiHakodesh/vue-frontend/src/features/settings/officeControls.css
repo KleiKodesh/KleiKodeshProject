@@ -1,0 +1,265 @@
+/* Office 2024 controls, shared by the book view font dropdown and the settings page
+   (any element with class office-controls): small caption over its control, Office
+   combo-box font pickers and font list, flat sliders, small switches. */
+/* Switches: the clean-text (delete) dropdown's size, 28x16 with a 12px knob. */
+.office-controls .fluent-switch {
+  width: 28px;
+  height: 16px;
+  border-radius: 8px;
+}
+.office-controls .fluent-switch .switch-knob,
+.office-controls .fluent-switch:hover .switch-knob {
+  inset-inline-start: 2px;
+  width: 12px;
+  height: 12px;
+}
+.office-controls .fluent-switch.on .switch-knob,
+.office-controls .fluent-switch.on:hover .switch-knob {
+  inset-inline-start: 14px;
+}
+
+/* Font pickers: an Office combo box - white field, thin outline, 4px corners, accent line on focus */
+.office-controls .select-box,
+.office-controls .select-box.card {
+  width: 180px;
+  height: 24px;
+  padding-inline: 10px 8px;
+  gap: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent !important;
+}
+.office-controls .select-box:hover {
+  background: var(--bg-secondary);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent) !important;
+}
+.office-controls .select-box:focus-visible {
+  outline: none;
+  border-color: var(--accent-color);
+}
+.office-controls .select-box .select-display {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.office-controls .select-box .select-preview {
+  font-size: 12px;
+}
+.office-controls .select-box .select-chevron {
+  width: 12px;
+  height: 12px;
+}
+/* Sliders: Fluent UI v9 medium slider (useSliderStyles.styles.ts) - 4px rail in
+   colorNeutralStrokeAccessible with a hard-stop brand fill, 20px brand thumb with a 4px
+   inset ring in the background colour (12px brand centre) and a 1px neutral outer ring;
+   hover / pressed only darken the brand colour. */
+.office-controls .fluent-range {
+  --slider-brand: var(--accent-color);
+  height: 18px;
+}
+.office-controls .fluent-range:hover {
+  --slider-brand: color-mix(in srgb, var(--accent-color) 88%, #000);
+}
+.office-controls .fluent-range:active {
+  --slider-brand: color-mix(in srgb, var(--accent-color) 76%, #000);
+}
+.office-controls .fluent-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 8px;
+  background: linear-gradient(
+    to right,
+    var(--slider-brand) var(--fill),
+    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
+  );
+}
+.office-controls .fluent-range:dir(rtl)::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to left,
+    var(--slider-brand) var(--fill),
+    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
+  );
+}
+.office-controls .fluent-range::-webkit-slider-thumb,
+.office-controls .fluent-range:hover::-webkit-slider-thumb,
+.office-controls .fluent-range:active::-webkit-slider-thumb {
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--slider-brand);
+  border: none;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+.office-controls .card-slider-value {
+  min-width: 48px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+/* Stacked rows: a small caption with its control under it, full width. */
+.office-controls .setting-row-item,
+.office-controls .card-slider {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  min-height: 0;
+}
+.office-controls .setting-row-item .setting-label,
+.office-controls .card-row .setting-label,
+.office-controls .card-slider .setting-label {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+/* !important: in a column, the rows' own flex-basis (120-280px) became HEIGHT - big empty gaps */
+.office-controls :is(.card-row-text, .card-slider-text, .card-slider-control) {
+  flex: none !important;
+  min-width: 0;
+  width: 100%;
+}
+.office-controls .select-box,
+.office-controls .select-box.card {
+  width: 100%;
+}
+/* switches stay at the start, not stretched */
+.office-controls .fluent-switch {
+  align-self: flex-start;
+}
+
+/* The font list is teleported to <body>: while an .office-controls block is open, it is an Office menu too. */
+body:has(.office-controls) .select-dropdown {
+  background: var(--bg-secondary);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
+  padding: 4px;
+}
+body:has(.office-controls) .select-dropdown .select-option {
+  height: 32px;
+  border-radius: 4px;
+}
+body:has(.office-controls) .select-dropdown .select-option:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+/* chosen font: a soft fill with an accent bar on the start side, as Office menus mark the current item */
+body:has(.office-controls) .select-dropdown .select-option.selected {
+  position: relative;
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+body:has(.office-controls) .select-dropdown .select-option.selected::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent-color);
+}
+body:has(.office-controls) .select-dropdown .select-option.selected .opt-name {
+  color: var(--text-secondary);
+}
+body:has(.office-controls) .select-dropdown .select-option.selected .opt-badge {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+/* Font list rows: the sample on the start (right) side, the font name on the far (left) side. */
+body:has(.office-controls) .select-dropdown .select-option {
+  flex-direction: row-reverse;
+}
+body:has(.office-controls) .select-dropdown .select-option .opt-badge {
+  margin-inline-end: 0;
+  margin-inline-start: auto;
+}
+/* A switch row stays one line: caption on the start side, switch on the far side. */
+.office-controls .setting-row-item:has(> .setting-control > .fluent-switch) {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+.office-controls .setting-row-item:has(.fluent-switch) :is(.card-row-text, .setting-label) {
+  width: auto !important;
+  flex: 1 1 auto !important;
+}
+.office-controls .setting-row-item .fluent-switch {
+  align-self: center;
+}
+/* Slider value on the caption's line (far side), above the slider - not beside it. */
+.office-controls .card-slider {
+  position: relative;
+}
+.office-controls .card-slider .card-slider-value {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 0;
+  min-width: 0;
+  line-height: 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.settings-page.office-controls .card-slider .card-slider-value {
+  top: 10px;
+  inset-inline-end: var(--settings-row-inset);
+}
+/* Tighter font list: less padding around and inside the rows. */
+body:has(.office-controls) .select-dropdown {
+  padding: 2px;
+}
+body:has(.office-controls) .select-dropdown .select-option {
+  padding: 0 6px;
+  gap: 6px;
+}
+.office-controls .select-box,
+.office-controls .select-box.card {
+  padding-inline: 6px 4px !important;
+}
+
+/* Dropdown only: slider rows tighter */
+.font-settings-panel.office-controls .fluent-range { height: 14px; }
+.font-settings-panel.office-controls .card-slider .card-slider-value { top: 2px; }
+/* Dropdown only: items sized like the overflow ("more") menu - 27px rows, 12px text, 10px inline padding. */
+.font-settings-panel.office-controls .setting-row-item .setting-label,
+.font-settings-panel.office-controls .card-slider-value,
+.font-settings-panel.office-controls .select-box .select-display,
+.font-settings-panel.office-controls .select-box::before {
+  font-size: 12px !important;
+}
+.font-settings-panel.office-controls .select-box,
+.font-settings-panel.office-controls .select-box.card {
+  height: 27px;
+  padding-inline: 10px !important;
+}
+.font-settings-panel.office-controls .setting-row-item:has(> .setting-control > .fluent-switch) {
+  min-height: 27px;
+}
+body:has(.font-settings-panel) .select-dropdown .select-option {
+  height: 27px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+/* Font list in the book view dropdown: rows run to the list's edge, like the overflow menu. */
+body:has(.font-settings-panel) .select-dropdown {
+  padding: 2px 0;
+}
+body:has(.font-settings-panel) .select-dropdown .select-option {
+  border-radius: 0;
+}
+/* Book view dropdown: less padding inside the font pickers and the font list rows. */
+.font-settings-panel.office-controls .select-box,
+.font-settings-panel.office-controls .select-box.card {
+  padding-inline: 4px 2px !important;
+  gap: 4px;
+}
+body:has(.font-settings-panel) .select-dropdown .select-option {
+  padding: 0 4px;
+  gap: 4px;
+}

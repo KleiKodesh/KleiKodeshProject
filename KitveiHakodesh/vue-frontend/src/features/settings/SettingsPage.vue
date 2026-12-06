@@ -159,7 +159,7 @@ function clearSearch() {
 </script>
 
 <template>
-  <div class="settings-page" :class="{ searching: isSearching }">
+  <div class="settings-page office-controls" :class="{ searching: isSearching }">
 
     <div ref="sideNavWrapRef" class="side-nav-wrap" :class="{ open: drawerOpen }">
       <SettingsPageSideNav
@@ -430,3 +430,4 @@ function clearSearch() {
 
 <!-- Cards, rows and buttons used by every section component (shared with the book view font dropdown). -->
 <style src="./settingsCards.css"></style>
+<style src="./officeControls.css"></style>

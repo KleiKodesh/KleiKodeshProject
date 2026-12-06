@@ -65,7 +65,7 @@
     "weightHint": "בספרים עם טעמים: רגיל או מודגש בלבד",
     "lineHeight": "ריווח בין שורות",
     "lineHeightHint": "המרחק בין השורות",
-    "lineMode": "אופן חישוב הריווח",
+    "lineMode": "ריווח מדויק בין שורות",
     "lineModeHint": "'מדוייק' שומר ריווח אחיד; מילה גדולה עלולה לחפוף",
     "lineModeNormal": "רגיל",
     "lineModeExact": "מדוייק",

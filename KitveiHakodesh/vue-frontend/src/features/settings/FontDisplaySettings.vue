@@ -158,6 +158,8 @@ function onTeamimToggle() {
       :format-value="formatWeight"
       @update:model-value="emit('update:fontWeight', $event)"
     />
+    <!-- e.g. the text column width: shown before the line spacing -->
+    <slot name="before-line-height" />
     <SliderSetting
       :label="withTarget($t('settings.font.lineHeight'))"
       :model-value="linePadding"

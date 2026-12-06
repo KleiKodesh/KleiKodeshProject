@@ -108,7 +108,7 @@ defineExpose({ isOpen })
     v-bind="cardStyle ? { label, hint } : { class: 'setting-row setting-row-item' }"
   >
     <label v-if="!cardStyle" class="setting-label">{{ label }}<HintIcon v-if="hint" :hint="hint" /></label>
-    <div ref="boxRef" class="select-box" :class="{ card: cardStyle }" @click="toggle" tabindex="0">
+    <div ref="boxRef" class="select-box" :class="{ card: cardStyle }" :data-label="label" @click="toggle" tabindex="0">
       <span class="select-display">{{ displayName }}</span>
       <span class="select-preview" :style="{ fontFamily: modelValue }">אבג דהו</span>
       <component

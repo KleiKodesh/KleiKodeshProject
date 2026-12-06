@@ -34,5 +34,10 @@ export function useBookFont() {
     if (bookId != null) bookViewStore.makeBookFontDefault(tabId, bookId)
   }
 
-  return { values, own, hasOwn, field, makeDefault }
+  /** "Reset": drop the book's own choices; it follows the settings page's values again. */
+  function reset() {
+    if (bookId != null) bookViewStore.resetBookFont(tabId, bookId)
+  }
+
+  return { values, own, hasOwn, field, makeDefault, reset }
 }

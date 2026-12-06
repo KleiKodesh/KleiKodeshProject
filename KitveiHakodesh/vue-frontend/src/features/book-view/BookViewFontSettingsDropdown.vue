@@ -24,6 +24,7 @@ import FontDisplaySettings from '@/features/settings/FontDisplaySettings.vue'
 import SliderSetting from '@/features/settings/SliderSetting.vue'
 import { provideSettingsCardStyle } from '@/features/settings/settingsCardStyle'
 import '@/features/settings/settingsCards.css'
+import '@/features/settings/officeControls.css'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useI18n } from 'vue-i18n'
 
@@ -70,7 +71,7 @@ const { justClosed } = useDropdownClose(panelRef, () => (isOpen.value = false), 
   ignore: ['.select-dropdown'],
 })
 
-const PANEL_WIDTH = 340
+const PANEL_WIDTH = 300
 const MARGIN = 8
 
 /** Place the panel under (or beside) the anchor, kept inside the window. */
@@ -125,7 +126,7 @@ defineExpose({ moreMenuRow })
     </button>
 
     <Teleport :to="hostWindow.document.body">
-      <div v-if="isOpen" ref="panelRef" class="font-settings-panel" data-section :style="panelStyle">
+      <div v-if="isOpen" ref="panelRef" class="font-settings-panel office-controls" data-section :style="panelStyle">
         <div class="tabs" role="tablist">
           <button role="tab" :class="{ selected: tab === 'lines' }" :aria-selected="tab === 'lines'" @click="tab = 'lines'">
             {{ $t('bookView.fontSettings.lines') }}
@@ -148,17 +149,19 @@ defineExpose({ moreMenuRow })
           :default-header-font="DEFAULT_HEADER_FONT_FAMILY"
           :default-text-font="DEFAULT_TEXT_FONT_FAMILY"
           :default-teamim-font="DEFAULT_TEAMIM_FONT_FAMILY"
-        />
-        <SliderSetting
-          v-if="tab === 'lines'"
-          :label="$t('settings.book.maxWidth')"
-          :hint="$t('settings.book.maxWidthHint')"
-          v-model="maxWidthSlider"
-          :min="500"
-          :max="950"
-          :step="50"
-          :format-value="formatMaxWidth"
-        />
+        >
+          <template #before-line-height>
+            <SliderSetting
+              :label="$t('settings.book.maxWidth')"
+              :hint="$t('settings.book.maxWidthHint')"
+              v-model="maxWidthSlider"
+              :min="500"
+              :max="950"
+              :step="50"
+              :format-value="formatMaxWidth"
+            />
+          </template>
+        </FontDisplaySettings>
         <FontDisplaySettings
           v-else
           for-commentary
@@ -171,6 +174,14 @@ defineExpose({ moreMenuRow })
           :default-text-font="DEFAULT_TEXT_FONT_FAMILY"
         />
         <div class="panel-footer">
+          <button
+            class="settings-btn make-default"
+            :disabled="!bookFont.hasOwn.value"
+            :title="$t('bookView.fontSettings.resetHint')"
+            @click="bookFont.reset()"
+          >
+            {{ $t('bookView.fontSettings.reset') }}
+          </button>
           <button
             class="settings-btn make-default"
             :disabled="!bookFont.hasOwn.value"
@@ -214,12 +225,12 @@ defineExpose({ moreMenuRow })
   margin: 0;
   overflow-y: auto;
   /* Office 2024 (Fluent) menu: one light surface, soft rounded corners, a thin edge, a layered shadow */
-  background: var(--bg-primary);
+  background: var(--bg-secondary);
   border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
   border-radius: 8px;
   box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
   z-index: 1000;
-  padding: 4px 16px 10px;
+  padding: 2px 10px 6px;
   direction: rtl;
   animation: none;
   font-family: 'Segoe UI', var(--ui-font, sans-serif);
@@ -257,11 +268,6 @@ defineExpose({ moreMenuRow })
 .font-settings-panel :deep(:is(.card-slider-hint, .card-row-hint, .setting-hint)) {
   display: none;
 }
-.font-settings-panel :deep(.card-slider-text),
-.font-settings-panel :deep(.card-slider-control) {
-  flex-basis: 120px;
-  min-width: 0;
-}
 .font-settings-panel :deep(.card-slider-control) {
   gap: 6px;
 }
@@ -275,9 +281,9 @@ defineExpose({ moreMenuRow })
 }
 .tabs button {
   position: relative;
-  height: 30px;
+  height: 27px;
   padding: 0 4px;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-secondary);
   border: none;
   border-radius: 0;
@@ -299,195 +305,62 @@ defineExpose({ moreMenuRow })
   border-radius: 1px;
   background: var(--accent-color);
 }
-/* Switches: the clean-text (delete) dropdown's size, 28x16 with a 12px knob. */
-.font-settings-panel :deep(.fluent-switch) {
-  width: 28px;
-  height: 16px;
-  border-radius: 8px;
+/* Font pickers: the caption goes inside the picker ("גופן גוף הספר"), the chosen font greyed after it. */
+.font-settings-panel :deep(.setting-row-item:has(.select-box) :is(.card-row-text, .setting-label)) {
+  display: none;
 }
-.font-settings-panel :deep(.fluent-switch .switch-knob),
-.font-settings-panel :deep(.fluent-switch:hover .switch-knob) {
-  inset-inline-start: 2px;
-  width: 12px;
-  height: 12px;
+.font-settings-panel :deep(.select-box)::before {
+  content: attr(data-label);
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--text-primary);
 }
-.font-settings-panel :deep(.fluent-switch.on .switch-knob),
-.font-settings-panel :deep(.fluent-switch.on:hover .switch-knob) {
-  inset-inline-start: 14px;
+.font-settings-panel :deep(.select-box .select-display) {
+  color: var(--text-secondary) !important;
+  font-size: 12px !important;
+  /* the font name sits at the far end, right beside the chevron */
+  text-align: end;
+}
+.font-settings-panel :deep(.select-box .select-preview) {
+  display: none;
 }
 .panel-footer {
   display: flex !important;
   justify-content: flex-end;
-  margin-top: 8px;
-}
-/* Font pickers: an Office combo box - white field, thin outline, 4px corners, accent line on focus */
-.font-settings-panel :deep(.select-box),
-.font-settings-panel :deep(.select-box.card) {
-  width: 180px;
-  height: 26px;
-  padding-inline: 10px 8px;
   gap: 6px;
-  background: var(--bg-primary);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
-  border-bottom-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
-  border-radius: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
-.font-settings-panel :deep(.select-box:hover) {
-  background: var(--bg-primary);
-  border-color: color-mix(in srgb, var(--text-primary) 30%, transparent);
-}
-.font-settings-panel :deep(.select-box:focus-visible) {
-  outline: none;
-  border-bottom: 2px solid var(--accent-color);
-}
-.font-settings-panel :deep(.select-box .select-display) {
-  font-size: 13px;
-  color: var(--text-primary);
-}
-.font-settings-panel :deep(.select-box .select-preview) {
-  font-size: 12px;
-}
-.font-settings-panel :deep(.select-box .select-chevron) {
-  width: 12px;
-  height: 12px;
-}
-/* Sliders: Fluent UI v9 medium slider (useSliderStyles.styles.ts) - 4px rail in
-   colorNeutralStrokeAccessible with a hard-stop brand fill, 20px brand thumb with a 4px
-   inset ring in the background colour (12px brand centre) and a 1px neutral outer ring;
-   hover / pressed only darken the brand colour. */
-.font-settings-panel :deep(.fluent-range) {
-  --slider-brand: var(--accent-color);
-  height: 18px;
-}
-.font-settings-panel :deep(.fluent-range:hover) {
-  --slider-brand: color-mix(in srgb, var(--accent-color) 88%, #000);
-}
-.font-settings-panel :deep(.fluent-range:active) {
-  --slider-brand: color-mix(in srgb, var(--accent-color) 76%, #000);
-}
-.font-settings-panel :deep(.fluent-range::-webkit-slider-runnable-track) {
-  height: 4px;
-  border-radius: 8px;
-  background: linear-gradient(
-    to right,
-    var(--slider-brand) var(--fill),
-    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
-  );
-}
-.font-settings-panel :deep(.fluent-range:dir(rtl)::-webkit-slider-runnable-track) {
-  background: linear-gradient(
-    to left,
-    var(--slider-brand) var(--fill),
-    color-mix(in srgb, var(--text-primary) 18%, transparent) var(--fill)
-  );
-}
-.font-settings-panel :deep(.fluent-range::-webkit-slider-thumb),
-.font-settings-panel :deep(.fluent-range:hover::-webkit-slider-thumb),
-.font-settings-panel :deep(.fluent-range:active::-webkit-slider-thumb) {
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: var(--slider-brand);
-  border: none;
-  box-shadow: none;
-  transform: none;
-  transition: none;
-}
-.font-settings-panel :deep(.card-slider-value) {
-  min-width: 48px;
-  font-size: 13px;
-  color: var(--text-primary);
-}
-/* No section titles in the dropdown: the captions say enough. */
+/* No section titles in the dropdown: each section starts with a thin separator line instead. */
 .font-settings-panel :deep(.settings-group-title) {
+  height: 0;
+  margin: 3px 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+  font-size: 0;
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent) !important;
+}
+.font-settings-panel :deep(.settings-group-title:first-child) {
   display: none;
 }
-/* Stacked rows: a small caption with its control under it, full width. */
+
 .font-settings-panel :deep(.setting-row-item),
 .font-settings-panel :deep(.card-slider) {
-  flex-direction: column;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 2px;
-  min-height: 0;
-  padding: 3px 0 !important;
-}
-.font-settings-panel :deep(.setting-row-item .setting-label),
-.font-settings-panel :deep(.card-row .setting-label),
-.font-settings-panel :deep(.card-slider .setting-label) {
-  flex: none;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-secondary);
-}
-.font-settings-panel :deep(:is(.card-row-text, .card-slider-text, .card-slider-control)) {
-  flex: none;
-  width: 100%;
-}
-.font-settings-panel :deep(.select-box),
-.font-settings-panel :deep(.select-box.card) {
-  width: 100%;
-}
-/* switches stay at the start, not stretched */
-.font-settings-panel :deep(.fluent-switch) {
-  align-self: flex-start;
+  padding: 2px 0 !important;
 }
 /* Office standard button: outlined, 4px corners */
 .panel-footer .make-default {
   min-width: 0;
-  height: 26px;
+  height: 27px;
   margin: 0;
-  padding: 0 16px;
-  font-size: 13px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
+  padding: 0 10px;
+  font-size: 12px;
+  border: none;
   border-radius: 4px;
-  background: var(--bg-primary);
+  background: transparent;
 }
 .panel-footer .make-default:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-primary));
-}
-</style>
-
-<style>
-/* The font list is teleported to <body>: while this panel is open, it is an Office menu too. */
-body:has(.font-settings-panel) .select-dropdown {
-  background: var(--bg-primary);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
-  border-radius: 8px;
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
-  padding: 4px;
-}
-body:has(.font-settings-panel) .select-dropdown .select-option {
-  height: 32px;
-  border-radius: 4px;
-}
-body:has(.font-settings-panel) .select-dropdown .select-option:hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-/* chosen font: a soft fill with an accent bar on the start side, as Office menus mark the current item */
-body:has(.font-settings-panel) .select-dropdown .select-option.selected {
-  position: relative;
-  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
-  color: var(--text-primary);
-}
-body:has(.font-settings-panel) .select-dropdown .select-option.selected::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent-color);
-}
-body:has(.font-settings-panel) .select-dropdown .select-option.selected .opt-name {
-  color: var(--text-secondary);
-}
-body:has(.font-settings-panel) .select-dropdown .select-option.selected .opt-badge {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-secondary));
 }
 </style>

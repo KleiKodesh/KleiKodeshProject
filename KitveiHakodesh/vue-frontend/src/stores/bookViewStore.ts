@@ -195,6 +195,11 @@ export const useBookViewStore = defineStore('bookView', () => {
     bookFontMap.value.delete(zoomKey(tabId, bookId))
   }
 
+  /** "Reset": the book drops its own choices and follows the settings page again. */
+  function resetBookFont(tabId: string, bookId: number) {
+    bookFontMap.value.delete(zoomKey(tabId, bookId))
+  }
+
   // Keyed by tab AND panel: the commentary panels zoom independently, so a reader
   // can enlarge one panel's commentator without touching the others.
   function commentaryZoomKey(tabId: string, bookId: number, slot: CommentarySlot) {
@@ -528,6 +533,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     setBookFontField,
     restoreBookFont,
     makeBookFontDefault,
+    resetBookFont,
     getCommentaryZoom,
     setCommentaryZoom,
     autoSelectTopLine,
