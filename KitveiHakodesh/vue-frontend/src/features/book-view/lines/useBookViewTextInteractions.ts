@@ -82,7 +82,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     // Ctrl+C is intercepted so it takes the same path as the menu's copy: the export
     // warm-up has to be awaited before the clipboard event fires (see prepareAndCopy).
     onCtrlC: () => onCopy(),
-    onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(logged('useBookViewTextInteractions: pasteIntoWord'))),
+    onCtrlV: () => triggerCopy(() => pasteIntoWord().catch(logged('useBookViewTextInteractions: pasteIntoWord')), hostWindow.document),
     onCtrlShiftC: () => onSearchInRepository(),
   })
 
@@ -453,7 +453,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
       pasting = send
         .then((result) => { if (result.error && !result.cancelled) failedHtml = html })
         .catch(() => { failedHtml = html })
-    })
+    }, hostWindow.document)
     hostWindow.getSelection()?.removeAllRanges()
     await pasting
     if (!copied) showToast(t('bookView.exportReady'))

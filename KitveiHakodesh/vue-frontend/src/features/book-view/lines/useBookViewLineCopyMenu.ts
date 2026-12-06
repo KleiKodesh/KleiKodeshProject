@@ -623,7 +623,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     } else if (isSelectAll.value) {
       try { await awaitWithinActivationWindow(wholeBookReady()) } catch { /* copy what is loaded */ }
     }
-    triggerCopy(afterCopy)
+    // The window the book is drawn in, not the hidden page host: execCommand acts on its own document.
+    triggerCopy(afterCopy, scrollerEl.value?.ownerDocument ?? document)
   }
 
   // The whole book's lines, read once per select-all copy (when the copy happens)

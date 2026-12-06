@@ -291,7 +291,8 @@ export const vFastDocViewFontwork = {
 function schedule(element: HTMLElement) {
   if (!element.querySelector('g[data-fontwork-shape]:not([data-fontwork-done])')) return
   const run = () => { if (element.isConnected) layoutFontwork(element) }
-  if (document.fonts?.ready) document.fonts.ready.then(run)
+  const fonts = element.ownerDocument.fonts // the element's own window: an app window is a popup with its own font set
+  if (fonts?.ready) fonts.ready.then(run)
   else run()
 }
 

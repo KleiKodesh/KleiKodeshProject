@@ -305,7 +305,9 @@ function run(element: HTMLElement) {
   layoutTabs(element)
   watchWidth(element)
   // web fonts still loading change every width: once more when they are in
-  if (document.fonts?.status === 'loading') document.fonts.ready.then(() => { if (element.isConnected) layoutTabs(element) })
+  // the element's own window's fonts: an app window is a popup with its own font set
+  const fonts = element.ownerDocument.fonts
+  if (fonts?.status === 'loading') fonts.ready.then(() => { if (element.isConnected) layoutTabs(element) })
 }
 
 const widths = new WeakMap<Element, number>()
