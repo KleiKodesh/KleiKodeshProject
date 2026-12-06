@@ -114,6 +114,12 @@ namespace KitveiHakodeshDesktopApp
 
             Content = new Panel { Dock = DockStyle.Fill };
             Controls.Add(Content);
+            // The page's view arrives after the window is shown and active: give it focus, so
+            // the page's focused element (the home page search box) takes the keyboard.
+            Content.ControlAdded += (s, e) =>
+            {
+                if (e.Control is Microsoft.Web.WebView2.WinForms.WebView2 view && ActiveForm == this) view.Focus();
+            };
             if (windowKey != null) BecomeWindow(windowKey);
             else
             {

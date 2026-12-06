@@ -661,6 +661,8 @@ namespace KitveiHakodeshLib
         // the OS to reclaim the renderer's memory pages.
         // WebView2 resumes automatically when Visible becomes true again, so we
         // only need to handle the hide direction explicitly.
+        private bool _focusedOnFirstShow;
+
         private async void OnVisibleChanged(object sender, EventArgs e)
         {
             if (Visible)
@@ -676,6 +678,14 @@ namespace KitveiHakodeshLib
                 if (_webView.CoreWebView2 != null)
                     _webView.CoreWebView2.MemoryUsageTargetLevel =
                         CoreWebView2MemoryUsageTargetLevel.Normal;
+                // Its FIRST show after the page loaded (Word pane on a cold start) gets focus:
+                // FocusWebContent on NavigationCompleted skipped it while hidden. Only once, or
+                // every pane re-show would take the keyboard from the document.
+                if (!_focusedOnFirstShow && _webView.CoreWebView2 != null)
+                {
+                    _focusedOnFirstShow = true;
+                    FocusWebContent();
+                }
                 return;
             }
 
