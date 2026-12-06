@@ -6,7 +6,7 @@ namespace OfficePaneChrome
 {
     /// <summary>
     /// The title bar of one custom task pane, ours: a control of our own placed as a child inside Office's title
-    /// strip window (the MsoCommandBar), covering the whole strip. It shows the selector (icon + title + chevron),
+    /// strip window (found by position: the first parent covering the area above our pane), covering the whole strip. It shows the selector (icon + title + chevron),
     /// a pop-out button, a hide button and our own X, which closes the side pane for real.
     ///
     ///   - Office's strip is set to clip its children, so Office's own painting (it repaints the strip on
@@ -17,8 +17,9 @@ namespace OfficePaneChrome
     ///   - Our empty areas let the mouse through to Office's strip, so dragging the title still moves / undocks.
     ///
     /// Office destroys the strip window on hide and builds a new one on show (and on width changes): the control
-    /// goes with it, and <see cref="Attach"/> puts a new one into the new strip. Anything unexpected (window chain,
-    /// strip size) leaves the pane stock until its next show (<see cref="Reattach"/>).
+    /// goes with it. Our own content's Layout / SizeChanged / Paint events call <see cref="Attach"/>, which puts a
+    /// new one into the new strip: no timers, no waiting for Office's paint. Only an exception leaves the pane
+    /// stock until its next show (<see cref="Reattach"/>).
     /// </summary>
     public sealed class OfficeTitleStrip : IDisposable
     {
@@ -45,13 +46,13 @@ namespace OfficePaneChrome
         IntPtr _bar, _workPane;
         TitleBar _control;
         Rectangle _placed;
-        Timer _retry;
         bool _failed, _disposed;
 
         public OfficeTitleStrip(Control paneContent)
         {
             _content = paneContent; _proc = BarProc;
             OfficeThemeWatcher.Changed += OnThemeChanged;                // our control covers the strip: it can't be re-read
+            HookContent();
             Attach();
         }
 
@@ -73,54 +74,114 @@ namespace OfficePaneChrome
         /// <summary>The selector shows its open (pressed) look while its menu is open; a press then closes the menu.</summary>
         public void SetMenuOpen(bool open) => _control?.SetMenuOpen(open);
 
-        /// <summary>Puts our title bar into the pane's current strip; Office builds it after Visible = true returns, so retry briefly.</summary>
-        public void Attach()
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+
+        string _lastWhy;
+
+        /// <summary>
+        /// Our own content's events drive everything: when it is laid out or painted, Office has built the pane's
+        /// frame around it, so the strip exists. No timers, no waiting for Office's paint.
+        /// </summary>
+        void HookContent()
         {
-            if (_failed || _disposed || _bar != IntPtr.Zero) return;
-            _retry?.Dispose(); _retry = null;
-            if (TryAttach()) return;
-            int tries = 0;
-            _retry = new Timer { Interval = 50 };
-            _retry.Tick += (s, e) => { if (TryAttach() || ++tries > 60) { _retry?.Dispose(); _retry = null; } };
-            _retry.Start();
+            _content.HandleCreated += OnContentEvent;
+            _content.Layout += OnContentLayout;
+            _content.SizeChanged += OnContentEvent;
+            _content.VisibleChanged += OnContentEvent;
+            _content.Paint += OnContentPaint;
         }
 
-        /// <summary>After the pane is shown again: a strip that failed before gets one new try.</summary>
-        public void Reattach() { _failed = false; Attach(); }
-
-        bool TryAttach()
+        void UnhookContent()
         {
+            _content.HandleCreated -= OnContentEvent;
+            _content.Layout -= OnContentLayout;
+            _content.SizeChanged -= OnContentEvent;
+            _content.VisibleChanged -= OnContentEvent;
+            _content.Paint -= OnContentPaint;
+        }
+
+        void OnContentEvent(object s, EventArgs e) => Attach();
+        void OnContentLayout(object s, LayoutEventArgs e) => Attach();
+        void OnContentPaint(object s, PaintEventArgs e) => Attach();
+
+        /// <summary>Puts our title bar into the pane's current strip, if it isn't there already. Cheap when it is.</summary>
+        public void Attach()
+        {
+            if (_failed || _disposed || _content.IsDisposed || !_content.IsHandleCreated || !_content.Visible) return;
             try
             {
-                if (_content.IsDisposed || !_content.IsHandleCreated) return false;
-                IntPtr bar = IntPtr.Zero, work = IntPtr.Zero;
-                for (var h = Native.GetParent(_content.Handle); h != IntPtr.Zero; h = Native.GetParent(h))
+                if (_bar != IntPtr.Zero && !IsWindow(_bar))
                 {
-                    var cls = Native.ClassName(h);
-                    if (cls == "MsoWorkPane" && work == IntPtr.Zero) work = h;
-                    if (cls == "MsoCommandBar") { bar = h; break; }
-                    if (cls == "OpusApp") return false;                 // frame not built yet
+                    // The strip died without our NCDESTROY reaching us: drop it, find the new one.
+                    SidePanes.Log("title strip vanished 0x" + _bar.ToInt64().ToString("X"));
+                    var dead = _control; _control = null;
+                    try { dead?.Dispose(); } catch { }
+                    _bar = _workPane = IntPtr.Zero;
                 }
-                if (bar == IntPtr.Zero || work == IntPtr.Zero) return false;
-                _bar = bar; _workPane = work;
-                Scale = Native.GetDpiForWindow(_bar) / 96f;
-                var s = StripRect();
-                // Not laid out yet (or a very narrow pane): not a failure, look again shortly.
-                if (s.Height < 16 * Scale || s.Width < 120 * Scale) { _bar = _workPane = IntPtr.Zero; return false; }
-                if (s.Height > 90 * Scale) { _bar = _workPane = IntPtr.Zero; Fail("unexpected strip " + s); return true; }
-
-                RightToLeft = RightToLeftUi();
-                if (!Native.SetWindowSubclass(_bar, _proc, (UIntPtr)1, IntPtr.Zero)) { _bar = _workPane = IntPtr.Zero; Fail("subclass refused"); return true; }
-                // Office's painting of the strip must not cover our control: let the strip clip its children.
-                long style = Native.GetWindowLongPtr(_bar, -16 /*GWL_STYLE*/).ToInt64();
-                if ((style & 0x02000000 /*WS_CLIPCHILDREN*/) == 0) Native.SetWindowLongPtr(_bar, -16, (IntPtr)(style | 0x02000000));
-                // Our control comes after Office's next paint of the strip (BarProc): its colour is read from that
-                // paint, never from a strip Office hasn't painted yet.
-                Native.InvalidateRect(_bar, IntPtr.Zero, false);
-                SidePanes.Log("title strip attached 0x" + _bar.ToInt64().ToString("X"));   // many per window open = rebuild storm
-                return true;
+                if (_bar == IntPtr.Zero && !TryAttach()) return;
+                // Theme not known yet (first pane of the session): its colour is read from the strip, so wait for
+                // Office's paint of it (BarProc) - an unpainted strip would give every pane a wrong colour.
+                if ((_control == null || _control.IsDisposed) && !OfficeThemeWatcher.BackColor.IsEmpty) Build();
+                else if (_control == null) Native.InvalidateRect(_bar, IntPtr.Zero, false);
             }
-            catch (Exception ex) { Fail(ex.Message); return true; }
+            catch (Exception ex) { Fail(ex.Message); }
+        }
+
+        /// <summary>After the pane is shown again: a strip that failed before gets a new try.</summary>
+        public void Reattach() { _failed = false; Attach(); }
+
+        /// <summary>Our control, coloured from the Office theme (sampling the strip only when the theme isn't known yet).</summary>
+        void Build()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            if (!OfficeThemeWatcher.BackColor.IsEmpty) { Background = OfficeThemeWatcher.BackColor; Ink = OfficeThemeWatcher.ForeColor; }
+            else SampleColours(StripRect());
+            _control = new TitleBar(this, _bar);
+            _placed = Rectangle.Empty;
+            Place();
+            SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms");
+        }
+
+        /// <summary>Logs why the strip isn't attached yet, once per reason (the next layout looks again).</summary>
+        void NotYet(string why) { if (why != _lastWhy) { _lastWhy = why; SidePanes.Log("title strip waiting: " + why); } }
+
+        /// <summary>
+        /// Finds the strip by position, not by Office's class names: walking up from our content, the strip is the
+        /// first parent window that also covers the area just above the window below it (the title area); that window
+        /// below is the pane's content area. The class names are only logged, as a check.
+        /// </summary>
+        bool TryAttach()
+        {
+            IntPtr bar = IntPtr.Zero, work = IntPtr.Zero;
+            float scale = Math.Max(1, Native.GetDpiForWindow(_content.Handle)) / 96f;
+            int probe = (int)Math.Round(8 * scale);                       // inside any title area (>= 16 dip tall)
+            for (IntPtr child = _content.Handle, h = Native.GetParent(child); h != IntPtr.Zero; child = h, h = Native.GetParent(h))
+            {
+                Native.GetWindowRect(child, out var c);
+                Native.GetWindowRect(h, out var p);
+                int x = (c.Left + c.Right) / 2, y = c.Top - probe;
+                // The strip's top lies within a title's height above the pane: a padded wrapper or a dock container
+                // reaching far higher is not it.
+                if (x >= p.Left && x < p.Right && y >= p.Top && y < p.Bottom && p.Top >= c.Top - (int)Math.Round(90 * scale)) { bar = h; work = child; break; }
+            }
+            if (bar == IntPtr.Zero) { NotYet("no parent above the pane"); return false; }
+            if (Native.GetParent(bar) == IntPtr.Zero) { NotYet("only the top window covers the title area (" + Native.ClassName(bar) + ")"); return false; }
+
+            _bar = bar; _workPane = work;
+            Scale = Math.Max(1, Native.GetDpiForWindow(_bar)) / 96f;
+            var s = StripRect();
+            // Mid-layout or a very narrow pane: not final, the next layout looks again.
+            if (s.Height < 16 * Scale || s.Width < 120 * Scale || s.Height > 90 * Scale)
+            { _bar = _workPane = IntPtr.Zero; NotYet(s.Width < 120 * Scale ? "pane too narrow" : "strip height out of range"); return false; }
+
+            RightToLeft = RightToLeftUi();
+            if (!Native.SetWindowSubclass(_bar, _proc, (UIntPtr)1, IntPtr.Zero)) { _bar = _workPane = IntPtr.Zero; NotYet("subclass refused"); return false; }
+            _lastWhy = null;
+            // Office's painting of the strip must not cover our control: let the strip clip its children.
+            long style = Native.GetWindowLongPtr(_bar, -16 /*GWL_STYLE*/).ToInt64();
+            if ((style & 0x02000000 /*WS_CLIPCHILDREN*/) == 0) Native.SetWindowLongPtr(_bar, -16, (IntPtr)(style | 0x02000000));
+            SidePanes.Log("title strip attached 0x" + _bar.ToInt64().ToString("X") + " (" + Native.ClassName(_bar) + " over " + Native.ClassName(_workPane) + ")");
+            return true;
         }
 
         /// <summary>The strip's background (its blank middle, right after Office painted it, before our control covers it) and an ink to match.</summary>
@@ -163,16 +224,7 @@ namespace OfficePaneChrome
             var result = Native.DefSubclassProc(hWnd, msg, wParam, lParam);
             try   // never into Office's own window proc
             {
-                if (msg == Native.WM_PAINT && _control == null && !_failed && !_disposed && _bar != IntPtr.Zero)
-                {
-                    // Office has just painted this strip: read its colour, then cover it with ours.
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    SampleColours(StripRect());
-                    _control = new TitleBar(this, _bar);
-                    _placed = Rectangle.Empty;
-                    Place();
-                    SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms");
-                }
+                if (msg == Native.WM_PAINT && _control == null && !_failed && !_disposed && _bar != IntPtr.Zero) Build();   // Office just painted: safe to sample
                 else if (msg == Native.WM_SIZE || msg == 0x0047 /*WM_WINDOWPOSCHANGED*/) Place();
             }
             catch (Exception ex) { Fail(ex.Message); }
@@ -180,7 +232,7 @@ namespace OfficePaneChrome
         }
 
         /// <summary>
-        /// The title area in the strip window's coordinates: above Office's content area (MsoWorkPane) and exactly as
+        /// The title area in the strip window's coordinates: above Office's content area (the window holding our pane) and exactly as
         /// wide as it - the pane frame's own borders at the sides stay Office's (measured: 8 px each side at 150%).
         /// </summary>
         Rectangle StripRect()
@@ -220,14 +272,13 @@ namespace OfficePaneChrome
 
         void Remove()
         {
-            _retry?.Dispose(); _retry = null;
             var control = _control; _control = null;
             if (control != null && !control.IsDisposed) try { control.Dispose(); } catch { }
             if (_bar != IntPtr.Zero) { Native.RemoveWindowSubclass(_bar, _proc, (UIntPtr)1); Native.InvalidateRect(_bar, IntPtr.Zero, true); }
             _bar = _workPane = IntPtr.Zero;
         }
 
-        public void Dispose() { if (!_disposed) { _disposed = true; OfficeThemeWatcher.Changed -= OnThemeChanged; Remove(); } }
+        public void Dispose() { if (!_disposed) { _disposed = true; OfficeThemeWatcher.Changed -= OnThemeChanged; UnhookContent(); Remove(); } }
 
 
         // ================= our title bar =================
