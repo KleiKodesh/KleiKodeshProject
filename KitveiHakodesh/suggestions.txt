@@ -5,17 +5,31 @@ investiage ossiiblty of vst and desktop sharing env by launching one of fteh oth
 is state of bookveow paged ect prssited
 
 when app start in hompage tab it doenst focus on the input
-
 drop down of home oage search jtters due to rts need to use soem debounce?
 
-muit window view closing the athched winows image wil close teh whole app
-next sesing wil restore all winows
-like wise long click on any f teh x buttons will also do this
+website כלי קודש התקנה מלאה confusing
 
+chorme tabs black line apaers on hover over tab
 
-התקנה נקייה checkbox should always be aoable
-@pcinfogmach עשיתי תיקון ולא עזר
-אגב, זה לא איפס לי את התוכנה, ככה זה אמור להיות ?
+chrome tabs if only one tabs then dont open a new tab in its stead when darghing into a docking pos
+
+chrome tabs creat overlow menu when docked and another option for close al windows adn maybe close all tabs to teh dropdown menu
+context menu for chorm tabs?
+
+chrome tbas get rid fo empty space ebrtween wndoes 
+
+chrome tabs unified window will close all
+
+catlog search other results show and then flickers to current results on rapud typing
+
+add sehm hashem filtering to fast doview
+
+vsto default button wil simly load teh alst pane opened
+
+address bar should show toc in bread crumb for fast doc view just like bookview
+ 
+shoudnt be abel to close ufied window
+
 
 
 תצוגת עמודים
