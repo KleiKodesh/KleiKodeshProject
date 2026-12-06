@@ -75,6 +75,9 @@ namespace KleiKodesh.Ribbon
                     case "About":
                         OpenAboutDocument();
                         break;
+                    case "ReportProblem":
+                        BugReportForm.ShowReport();
+                        break;
                     case "Update":
                         AddinUpdateInstall.PromptAndInstall();
                         break;

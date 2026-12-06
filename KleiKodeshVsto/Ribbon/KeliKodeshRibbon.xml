@@ -105,6 +105,14 @@
 									getImage="getImage"
 									onAction="button_Click"/>
 
+							<!-- The problem-report form (Helpers/BugReportForm.cs): logs sent without a GitHub account. -->
+							<button id="ReportProblem"
+									getLabel="getLabel"
+									getScreentip="getLabel"
+									getSupertip="getSupertip"
+									imageMso="ReviewNewComment"
+									onAction="button_Click"/>
+
 							<!-- The submenus, together at the end. -->
 							<menuSeparator id="SubmenusSep"/>
 
