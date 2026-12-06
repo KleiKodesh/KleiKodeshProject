@@ -4,6 +4,7 @@
 // hold the swatch), so it works with the dropdown itself collapsed away.
 import { computed, h, onScopeDispose } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useEventListener } from '@vueuse/core'
 import { IconColor20Regular } from '@iconify-prerendered/vue-fluent'
 import type { IconDropdownOption } from '@/features/pdf-reader/PdfIconDropdown.vue'
 import IconPagedViewPaper from './IconPagedViewPaper.vue'
@@ -37,6 +38,14 @@ export function usePaperChoices(value: () => string, select: (paper: string) => 
 
   /** The window's colour picker, from an input that exists only while it is open (one cancelled is removed by the next). */
   let openInput: HTMLInputElement | null = null
+  // the picker opens below its input: the input sits at the top corner of the menu (panel) that was clicked,
+  // so the picker takes the closed menu's place; outside a menu, at the click itself
+  let lastPointer = { x: 0, y: 0 }
+  useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
+    const menu = (e.target as Element | null)?.closest?.('.context-menu')
+    const rect = menu?.getBoundingClientRect()
+    lastPointer = rect ? { x: rect.left, y: rect.top } : { x: e.clientX, y: e.clientY }
+  }, { capture: true, passive: true })
   function pickCustomColor() {
     openInput?.remove()
     const doc = hostWindow.document
@@ -45,7 +54,7 @@ export function usePaperChoices(value: () => string, select: (paper: string) => 
     input.type = 'color'
     input.value = customColor.value
     input.setAttribute('aria-hidden', 'true')
-    input.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;'
+    input.style.cssText = `position:fixed;left:${lastPointer.x}px;top:${lastPointer.y}px;width:1px;height:1px;opacity:0;pointer-events:none;`
     input.addEventListener('input', () => select(input.value))
     input.addEventListener('change', () => { input.remove(); if (openInput === input) openInput = null }, { once: true })
     doc.body.appendChild(input)

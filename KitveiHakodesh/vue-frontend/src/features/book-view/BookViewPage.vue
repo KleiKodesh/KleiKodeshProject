@@ -148,7 +148,7 @@ const {
   prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,
   commentaryTocPaths,
   currentScrollLineIndex,
-  idbResolved, restoredSideEdition, restoredPagesView, initialLineIndex, initialScrollTop, initialScrollOffset,
+  idbResolved, restoredSideEdition, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
   flashOpenLine,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
@@ -453,6 +453,8 @@ const print = usePrintBook({
 type PagesSettings = NonNullable<BookState['pages']>
 /** The Pages view's fit, paper and arrangement (per book in the tab: BookState.pages). */
 const pagesSettings = ref<PagesSettings>((bookId != null ? peekBookViewState(tabId, bookId)?.pages : undefined) ?? {})
+// after a reload the cache is still empty at setup: the saved choices arrive with the session restore
+watch(restoredPages, (saved) => { if (saved) pagesSettings.value = { ...saved } }, { flush: 'sync' })
 const pagesFit = computed<PagedFit | null>(() => (pagesSettings.value.fit && pagesSettings.value.fit !== 'manual' ? pagesSettings.value.fit : null))
 function setPagesSetting(change: Partial<PagesSettings>) {
   pagesSettings.value = { ...pagesSettings.value, ...change }
