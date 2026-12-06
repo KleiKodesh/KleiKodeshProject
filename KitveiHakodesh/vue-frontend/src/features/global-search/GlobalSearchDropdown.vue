@@ -146,15 +146,10 @@ watch(selectedPillKeys, (keys) => {
 // Pages have no pill: they show only while nothing is picked.
 const visiblePageResults = computed(() => (selectedPillKeys.value.length ? [] : props.pageResults ?? []))
 const visibleWebsiteResults = computed(() => (isShown('websitesAddins') ? props.websiteResults ?? [] : []))
-// Only with a search on screen (results, a pending source, or a pick that emptied them).
-const showPills = computed(
-  () =>
-    selectedPillKeys.value.length > 0 ||
-    props.total > 0 ||
-    (props.pageResults?.length ?? 0) + (props.websiteResults?.length ?? 0) > 0 ||
-    props.isLoading ||
-    catalogIndexStatus.value.kind !== 'ready' || fileIndexStatus.value.kind !== 'ready',
-)
+// Only once search results arrive (or a pick that emptied them, so it can be undone).
+// The instant website/page rows and a not-ready index do not count: those showed the
+// pills on the first letter, before any result, and under the history list.
+const showPills = computed(() => selectedPillKeys.value.length > 0 || props.total > 0)
 
 // Positioning: pin left+right to the anchor so the dropdown spans exactly the
 // anchor width.
