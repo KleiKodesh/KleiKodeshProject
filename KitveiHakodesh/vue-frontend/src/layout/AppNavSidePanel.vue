@@ -39,21 +39,29 @@ watch(panel.route, () => {
   Object.assign(panelTab, newPanelTab())
 })
 
+// Desktop app: anything opened from the panel (a search hit, a catalog book, a user-space
+// file, a website...) gets its own tab, never replaces the tab the reader is on. The VSTO
+// pane and the dev browser keep their one-tab, in-place behaviour.
+const opensNewTabs = !!window.__khsPageHost
+
 const navigation: PaneNavigation = {
   // A patch that keeps the page is the page saving its own state: the stand-in takes it.
   // One that changes the route opens something else (home's search box opening a book),
   // and that belongs in the main area.
   updateActiveTab: (patch) => {
-    if (patch.route && patch.route !== panelTab.route) pane.updateActiveTab(patch)
-    else Object.assign(panelTab, patch, { route: panelTab.route })
+    if (patch.route && patch.route !== panelTab.route) {
+      if (opensNewTabs) pane.openTab(patch as Omit<Tab, 'id'>)
+      else pane.updateActiveTab(patch)
+    } else Object.assign(panelTab, patch, { route: panelTab.route })
   },
   openTab: pane.openTab,
-  openOrUpdateActiveTab: (patch, openInNewTab) => pane.openOrUpdateActiveTab(patch, openInNewTab),
-  openBookTarget: pane.openBookTarget,
-  navigateToDestination: pane.navigateToDestination,
+  openOrUpdateActiveTab: (patch, openInNewTab) => pane.openOrUpdateActiveTab(patch, opensNewTabs || openInNewTab),
+  openBookTarget: (patch) => (opensNewTabs ? pane.openTab(patch) : pane.openBookTarget(patch)),
+  navigateToDestination: (route, openInNewTab) => pane.navigateToDestination(route, opensNewTabs || openInNewTab),
   switchTab: pane.switchTab,
   get activeTabId() { return panelTab.id },
   get openTargetTabId() { return pane.activeTabId.value },
+  opensNewTabs,
   get activeTab() { return panelTab },
   // The stand-in is listed too: pages look their own tab up in this list (the search page
   // reads its saved query that way) - a tab missing from it reads as closed.

@@ -417,6 +417,7 @@ export function useFullTextSearchFilters(
   }
 
   async function handleResultClick(result: FullTextSearchResult, openInNewTab = false) {
+    openInNewTab ||= !!paneNavigation.opensNewTabs
     try {
       // In place, the tab to navigate is the one active NOW: the lookup below awaits,
       // and the active tab may change during that await (same reasoning as AddressBar).

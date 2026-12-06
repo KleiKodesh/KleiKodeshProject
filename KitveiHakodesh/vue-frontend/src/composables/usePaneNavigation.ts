@@ -32,6 +32,8 @@ export interface PaneNavigation {
    * window) has no real tab of its own, so here it is the shell's active tab.
    */
   readonly openTargetTabId: string
+  /** Every open from this page gets a new tab (the desktop app's side panel): never write into openTargetTabId. */
+  readonly opensNewTabs?: boolean
   readonly activeTab: Tab
   readonly tabs: Tab[]
 }

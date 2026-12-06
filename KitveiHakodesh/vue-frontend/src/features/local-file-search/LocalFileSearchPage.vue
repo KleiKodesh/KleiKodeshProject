@@ -125,6 +125,7 @@ function onSearchKeydown(event: KeyboardEvent) {
 // works in both modes (hosted serves it from its virtual host, dev from the service's
 // capability-gated /khs-file proxy — openLocalFile picks the path).
 async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
+  openInNewTab ||= !!paneNavigation.opensNewTabs
   openingFile.value = true
 
   try {

@@ -50,13 +50,14 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
   }
 
   function onSelectHebrewBook(book: HebrewBook, openInNewTab = false) {
+    openInNewTab ||= !!paneNavigation.opensNewTabs
     resetSearch()
     hebrewBooksHistoryStore.trackAccess(book)
     // Download lifecycle is tab-id-driven (see useHebrewBooks.openBook) — for a
     // Ctrl/⌘-click open a fresh placeholder tab and target its id.
     const tabId = openInNewTab
       ? paneNavigation.openTab({ route: '/pdf-view', title: book.title }).id
-      : paneNavigation.activeTabId
+      : paneNavigation.openTargetTabId
     localFileStore.startHbDownload(book.title, tabId, String(book.id))
     triggerHbDownload(
       String(book.id),
@@ -68,6 +69,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
   }
 
   async function onSelectFile(item: FileSearchResult, openInNewTab = false) {
+    openInNewTab ||= !!paneNavigation.opensNewTabs
     resetSearch()
     // Dev opens local files too now: openLocalFile authorizes the path with the service and
     // serves it through the same-origin /khs-file proxy (hosted keeps its C# path).
@@ -92,7 +94,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
     // active tab may change during that await.
     const targetTabId = openInNewTab
       ? paneNavigation.openTab({ route, title: displayTitle }).id
-      : paneNavigation.activeTabId
+      : paneNavigation.openTargetTabId
 
     if (route === '/fast-doc-view') {
       tabStore.updateTab(targetTabId, {

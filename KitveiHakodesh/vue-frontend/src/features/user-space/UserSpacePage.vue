@@ -158,6 +158,7 @@ function onSelectToc(item: TocFsItem, openInNewTab = false) {
 // Same steps as the file-search page's open: FastDocView types open straight off the
 // path; the rest are authorized by the service first and routed by what it serves.
 async function onSelectFile(file: LocalFileItem, openInNewTab = false) {
+  openInNewTab ||= !!paneNavigation.opensNewTabs
   const dot = file.name.lastIndexOf('.')
   const title = file.title || (dot > 0 ? file.name.substring(0, dot) : file.name)
   const ext = dot > 0 ? file.name.substring(dot).toLowerCase() : ''

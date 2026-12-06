@@ -100,7 +100,7 @@ export function useHebrewBooks() {
     // (startHbDownload / finishHbDownload / cancelHbDownload all target the tab
     // via updateTab). For a Ctrl/⌘-click we open a fresh placeholder tab and
     // hand its id to the download so the result lands there instead of here.
-    const tabId = openInNewTab
+    const tabId = openInNewTab || paneNavigation.opensNewTabs
       ? paneNavigation.openTab({ route: '/pdf-view', title: book.title }).id
       : paneNavigation.openTargetTabId
     startBookDownload(book, tabId)
