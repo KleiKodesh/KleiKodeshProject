@@ -50,6 +50,7 @@ function setLayout<K extends keyof PagesTextLayout>(key: K, value: PagesTextLayo
 <template>
   <DialogShell
     width="520px"
+    :card-style="{ overflow: 'hidden', maxHeight: 'calc(100vh - 32px)' }"
     :aria-label="t('bookView.print.title')"
     :close-on-backdrop="!isPreparing"
     @close="emit('cancel')"
@@ -57,6 +58,8 @@ function setLayout<K extends keyof PagesTextLayout>(key: K, value: PagesTextLayo
     <h3 class="dlg-title">{{ t('bookView.print.title') }}</h3>
 
     <template v-if="!isPreparing">
+      <!-- the choices scroll; the buttons under them stay in view -->
+      <div class="print-scroll">
       <div class="print-card">
         <SettingRow :label="t('bookView.print.paper')"><AppSelect :model-value="options.paper" :options="paperOptions" @update:model-value="set('paper', $event)" /></SettingRow>
         <SettingRow :label="t('bookView.print.margins')"><AppSelect :model-value="options.layout.margins" :options="marginOptions" @update:model-value="setLayout('margins', $event)" /></SettingRow>
@@ -70,7 +73,8 @@ function setLayout<K extends keyof PagesTextLayout>(key: K, value: PagesTextLayo
         <SettingRow :label="t('bookView.print.centerLastLine')"><ToggleGroup :model-value="options.layout.centerLastLine" :options="onOff" @update:model-value="setLayout('centerLastLine', $event)" /></SettingRow>
         <SettingRow :label="t('bookView.print.openingWord')" :hint="t('bookView.pagesTextLayout.openingWordTitle')"><ToggleGroup :model-value="options.layout.openingWord" :options="onOff" @update:model-value="setLayout('openingWord', $event)" /></SettingRow>
       </div>
-      <div class="dlg-actions">
+      </div>
+      <div class="dlg-actions print-actions">
         <button class="dlg-btn" type="button" @click="emit('cancel')">{{ t('bookView.print.cancel') }}</button>
         <button class="dlg-btn primary" type="button" @click="emit('start')">{{ t('bookView.print.start') }}</button>
       </div>
@@ -88,10 +92,37 @@ function setLayout<K extends keyof PagesTextLayout>(key: K, value: PagesTextLayo
 </template>
 
 <style scoped>
+/* the choices scroll inside the card; the title and the buttons keep their place */
+.print-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+/* the scrollbar sits in the dialog's own padding (an 8px bar, the gutter always kept): the cards stay flush with the
+   buttons under them, scrollbar or not */
+.print-scroll {
+  scrollbar-gutter: stable;
+  margin-inline-end: -16px;
+  padding-inline-end: 8px;
+}
+.print-scroll::-webkit-scrollbar { width: 8px; }
+.print-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: color-mix(in srgb, var(--text-primary) 25%, transparent); }
+.print-scroll::-webkit-scrollbar-track { background: transparent; }
+/* the buttons as the settings page's choice chips: soft grey, the main one solid accent */
+.print-actions { flex-shrink: 0; border-top: none; }
+.print-actions .dlg-btn { height: 30px; padding: 0 16px; border: none; border-radius: 8px; font-size: 13px; background: color-mix(in srgb, var(--text-primary) 9%, transparent); color: var(--text-primary); }
+.print-actions .dlg-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
+.print-actions .dlg-btn.primary { background: var(--accent-color); color: #fff; }
+.print-actions .dlg-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-color) 88%, #000); }
+.print-actions .dlg-btn:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
 /* the settings page's card (SettingsPage.vue [data-section]): a soft fill, 12px corners, rows parted by space, not lines */
 .print-card { display: flex; flex-direction: column; flex-shrink: 0; margin-bottom: 12px; border-radius: 12px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
 /* a dialog body is a flex column of fixed height: the cards and rows keep their own height (the body scrolls) */
 .print-card > :deep(.setting-row-item) { flex-shrink: 0; min-height: 52px; padding: 8px 18px; box-sizing: border-box; }
+/* a narrow window: label and control wrap onto two lines, and nothing keeps a width wider than the card */
+.print-card :deep(.card-row-text), .print-card :deep(.card-slider-text) { flex-basis: 140px; }
+.print-card :deep(.card-slider-control) { min-width: 0; flex: 1 1 160px; }
+.print-card :deep(.setting-control) { min-width: 0; max-width: 100%; flex-shrink: 1; }
+.print-card :deep(.segmented) { grid-auto-columns: minmax(0, 1fr); max-width: 100%; min-width: 0; }
+/* the segments share the room and their labels wrap, instead of running off the card */
+.print-card :deep(.segmented .segment) { min-width: 0; padding: 4px 8px; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; height: auto; min-height: 28px; }
+@media (max-width: 360px) { .print-card > :deep(.setting-row-item) { padding: 8px 10px; } }
 .print-bar { position: relative; height: 4px; overflow: hidden; border-radius: 2px; background: var(--border-color); }
 .print-phase { display: flex; justify-content: space-between; }
 .print-hint { opacity: 0.7; }
