@@ -156,6 +156,31 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
       if (index !== undefined && !tails[i]) decisions.set(index, results[i]!)
     })
   }
+  /** The paragraph classes by line count, from one height read per paragraph (one layout per call, not one per class). */
+  const PARAGRAPH_CLASSES = [
+    { className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: (lines: number) => lines > 0 && lines < SHORT_PARAGRAPH_LINES + 0.9 },
+    { className: ONE_LINE_PARAGRAPH_CLASS, decisions: oneLineRows, test: (lines: number) => lines > 0 && lines < 1.5 },
+    { className: TWO_LINE_PARAGRAPH_CLASS, decisions: twoLineRows, test: (lines: number) => lines >= 1.5 && lines < 2.5 },
+  ]
+  const decideParagraphs = (paragraphs: HTMLElement[]) => {
+    // only where one is set: a remove always rewrites the class attribute, which makes the browser lay the flow out again
+    for (const paragraph of paragraphs)
+      for (const { className } of PARAGRAPH_CLASSES) if (paragraph.classList.contains(className)) paragraph.classList.remove(className)
+    // reads (one layout), then writes
+    const reads = paragraphs.map(paragraph => {
+      const index = rowIndex(paragraph)
+      const isTail = isCutAtFlowStart(paragraph)
+      return { index, isTail, lines: isTail ? 0 : linesTall(paragraph) }
+    })
+    paragraphs.forEach((paragraph, i) => {
+      const { index, isTail, lines } = reads[i]!
+      for (const { className, decisions, test } of PARAGRAPH_CLASSES) {
+        const result = isTail ? decisions.get(index ?? '') ?? false : test(lines)
+        paragraph.classList.toggle(className, result)
+        if (index !== undefined && !isTail) decisions.set(index, result)
+      }
+    })
+  }
   // one text row only: counted from the text's own boxes (the notch float is empty and holds the paragraph two rows tall)
   const isSingleLine = (word: HTMLElement) => {
     const paragraph = word.closest('.paged-paragraph') ?? word.closest('.book-page-line')
@@ -195,10 +220,6 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     for (const part of paragraph.getClientRects()) height += part.height
     return height / scale / lineHeight
   }
-  // (cut, its parts add up to half a line more than the whole: still under four lines)
-  const isShort = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < SHORT_PARAGRAPH_LINES + 0.9 }
-  const isOneLine = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < 1.5 }
-  const isTwoLines = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines >= 1.5 && lines < 2.5 }
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
@@ -208,11 +229,19 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
       else root.ownerDocument.defaultView?.requestAnimationFrame(() => sizeNotches(root))
     }
     if (getAltTocPaths && root.classList.contains('paged-page')) addPageHeader(root, getAltTocPaths)
-    const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
-      { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
-      { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: ONE_LINE_PARAGRAPH_CLASS, decisions: oneLineRows, test: isOneLine },
-      { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: TWO_LINE_PARAGRAPH_CLASS, decisions: twoLineRows, test: isTwoLines },
-    ]
+    const paragraphs = [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)]
+    if (isMeasuring) decideParagraphs(paragraphs)
+    else {
+      const unknown: HTMLElement[] = []
+      for (const paragraph of paragraphs) {
+        const index = rowIndex(paragraph)
+        if (index === undefined || !shortRows.has(index)) { unknown.push(paragraph); continue }
+        for (const { className, decisions } of PARAGRAPH_CLASSES) paragraph.classList.toggle(className, decisions.get(index) ?? false)
+      }
+      // a line this decorator never measured (the pages came from a saved layout): measured once the page is laid out
+      if (unknown.length > 0) root.ownerDocument.defaultView?.requestAnimationFrame(() => decideParagraphs(unknown))
+    }
+    const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = []
     // after the short paragraphs: a word's notch does not change its paragraph's line count
     if (openingWord) steps.push({ elements: [...root.querySelectorAll<HTMLElement>(`.${OPENING_WORD_CLASS}`)], className: SINGLE_LINE_CLASS, decisions: singleLineRows, test: isSingleLine })
     for (const step of steps) {
