@@ -293,7 +293,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 6
+const PAGES_TEXT_RULES_VERSION = 7
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
@@ -533,6 +533,19 @@ defineExpose({
   pointer-events: none;
 }
 [data-book-pages][data-opening-word='true'] .book-opening-word.is-single-line > .book-opening-notch {
+  display: none;
+}
+/* the opening word only on a paragraph of two lines or more; with the centred last line, of three or more (the page decorator
+   marks the paragraph's line count) */
+[data-book-pages][data-opening-word='true'] .is-one-line .book-opening-word > span:not(.book-opening-notch),
+[data-book-pages][data-opening-word='true'][data-center-last='true'] .is-two-lines .book-opening-word > span:not(.book-opening-notch) {
+  font-weight: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+[data-book-pages][data-opening-word='true'] .is-one-line .book-opening-word > .book-opening-notch,
+[data-book-pages][data-opening-word='true'][data-center-last='true'] .is-two-lines .book-opening-word > .book-opening-notch {
   display: none;
 }
 </style>

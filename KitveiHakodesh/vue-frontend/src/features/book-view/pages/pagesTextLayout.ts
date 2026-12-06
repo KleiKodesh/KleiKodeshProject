@@ -62,6 +62,8 @@ const SINGLE_LINE_CLASS = 'is-single-line'
 const SHORT_PARAGRAPH_CLASS = 'is-short-paragraph'
 /** Added to a paragraph of one line: no last line to centre (pages CSS: the centred last line skips it). */
 const ONE_LINE_PARAGRAPH_CLASS = 'is-one-line'
+/** Added to a paragraph of two lines: with the centred last line on, its opening word is plain (pages CSS: from three lines). */
+const TWO_LINE_PARAGRAPH_CLASS = 'is-two-lines'
 /** A paragraph this short cannot be cut with two lines on each side: the browser would leave its last line alone. */
 const SHORT_PARAGRAPH_LINES = 3
 
@@ -69,6 +71,7 @@ interface PageDecisions {
   singleLineRows: Map<string, boolean>
   shortRows: Map<string, boolean>
   oneLineRows: Map<string, boolean>
+  twoLineRows: Map<string, boolean>
 }
 /** The measuring passes' decisions of the layouts last shown (by layout key). */
 const decisionsByLayout = new Map<string, PageDecisions>()
@@ -76,7 +79,7 @@ const KEPT_LAYOUTS = 12
 function decisionsOf(layoutKey: string): PageDecisions {
   let decisions = decisionsByLayout.get(layoutKey)
   decisionsByLayout.delete(layoutKey)                       // last used = last in the map
-  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map(), oneLineRows: new Map() }
+  if (!decisions) decisions = { singleLineRows: new Map(), shortRows: new Map(), oneLineRows: new Map(), twoLineRows: new Map() }
   decisionsByLayout.set(layoutKey, decisions)
   for (const oldest of [...decisionsByLayout.keys()]) {
     if (decisionsByLayout.size <= KEPT_LAYOUTS) break
@@ -137,11 +140,13 @@ function addPageHeader(page: HTMLElement, getAltTocPaths: (line: number) => stri
 
 export function createBookPageDecorator(layoutKey: string, openingWord: boolean, getAltTocPaths?: (line: number) => string[]): (root: HTMLElement) => void {
   const decisions = decisionsOf(layoutKey)
-  const { singleLineRows, shortRows, oneLineRows } = decisions
+  const { singleLineRows, shortRows, oneLineRows, twoLineRows } = decisions
   const rowIndex = (element: HTMLElement) => (element.closest<HTMLElement>('[data-index]') ?? element.querySelector<HTMLElement>('[data-index]'))?.dataset.index
   /** Reads then writes (one layout pass): `test` on each element, the class set by it, the decision kept by row. */
   const decide = (elements: HTMLElement[], className: string, decisions: Map<string, boolean>, test: (element: HTMLElement) => boolean) => {
-    for (const element of elements) element.classList.remove(className)
+    // the line-count classes together: either one turns the opening word plain, which could change the other's count
+    const cleared = className === ONE_LINE_PARAGRAPH_CLASS || className === TWO_LINE_PARAGRAPH_CLASS ? [ONE_LINE_PARAGRAPH_CLASS, TWO_LINE_PARAGRAPH_CLASS] : [className]
+    for (const element of elements) element.classList.remove(...cleared)
     const paragraphOf = (element: HTMLElement) => element.closest<HTMLElement>(PARAGRAPH_SELECTOR) ?? element
     const tails = elements.map(element => isCutAtFlowStart(paragraphOf(element)))
     const results = elements.map((element, i) => (tails[i] ? decisions.get(rowIndex(element) ?? '') ?? false : test(element)))
@@ -193,6 +198,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
   // (cut, its parts add up to half a line more than the whole: still under four lines)
   const isShort = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < SHORT_PARAGRAPH_LINES + 0.9 }
   const isOneLine = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines > 0 && lines < 1.5 }
+  const isTwoLines = (paragraph: HTMLElement) => { const lines = linesTall(paragraph); return lines >= 1.5 && lines < 2.5 }
   return (root) => {
     scale = root.offsetWidth > 0 ? root.getBoundingClientRect().width / root.offsetWidth || 1 : 1
     const isMeasuring = root.classList.contains('paged-measure')
@@ -205,6 +211,7 @@ export function createBookPageDecorator(layoutKey: string, openingWord: boolean,
     const steps: { elements: HTMLElement[]; className: string; decisions: Map<string, boolean>; test: (element: HTMLElement) => boolean }[] = [
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: SHORT_PARAGRAPH_CLASS, decisions: shortRows, test: isShort },
       { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: ONE_LINE_PARAGRAPH_CLASS, decisions: oneLineRows, test: isOneLine },
+      { elements: [...root.querySelectorAll<HTMLElement>(PARAGRAPH_SELECTOR)], className: TWO_LINE_PARAGRAPH_CLASS, decisions: twoLineRows, test: isTwoLines },
     ]
     // after the short paragraphs: a word's notch does not change its paragraph's line count
     if (openingWord) steps.push({ elements: [...root.querySelectorAll<HTMLElement>(`.${OPENING_WORD_CLASS}`)], className: SINGLE_LINE_CLASS, decisions: singleLineRows, test: isSingleLine })
