@@ -128,8 +128,9 @@ namespace KitveiHakodeshLib
         {
             if (!_form.IsHandleCreated) return;
             Rectangle bounds = _form.CaptionButtonsBounds;
-            double scale = _form.DeviceDpi / 96.0;
-            _viewer.NotifyCaptionArea(_windowKey, bounds.Width / scale, bounds.Height / scale,
+            // Device pixels: the page divides by its own devicePixelRatio (the form's DeviceDpi
+            // can read 96 while the page renders scaled, which left a too-wide corner).
+            _viewer.NotifyCaptionArea(_windowKey, bounds.Width, bounds.Height,
                 _form.WindowState == FormWindowState.Maximized,
                 // A mirrored (right-to-left) window has its caption buttons at the left.
                 _form.IsMirrored);

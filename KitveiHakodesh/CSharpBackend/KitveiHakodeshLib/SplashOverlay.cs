@@ -62,6 +62,25 @@ namespace KitveiHakodeshLib
         /// <paramref name="color"/> and the picture centers in the space below (a window whose
         /// page draws its own tab strip there).
         /// </summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+
+        // Until the page draws the title bar, the splash's top band is it: drag moves the window,
+        // double-click maximizes / restores (the caption corner is cut out, so buttons still work).
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Form form = FindForm();
+            if (form == null || e.Button != MouseButtons.Left || e.Y >= _topInset) return;
+            if (e.Clicks == 2)
+            {
+                form.WindowState = form.WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                return;
+            }
+            ReleaseCapture();
+            SendMessage(form.Handle, 0xA1 /* WM_NCLBUTTONDOWN */, (IntPtr)2 /* HTCAPTION */, IntPtr.Zero);
+        }
+
         public void SetTopInset(int pixels, Color color)
         {
             _topInset = Math.Max(0, pixels);

@@ -12,18 +12,24 @@ import { logged } from '@/utils/errorLog'
 const areas = reactive(new Map<string, CaptionArea>())
 let started = false
 
+/** The host reports device pixels; the strip lays out in CSS pixels. */
+function toCss(area: CaptionArea): CaptionArea {
+  const dpr = window.devicePixelRatio || 1
+  return { ...area, width: area.width / dpr, height: area.height / dpr }
+}
+
 function start(): void {
   if (started || !hasNativeChromeTabs) return
   started = true
   onWebviewEvent((msg) => {
     if (msg.event !== 'captionArea') return
-    const area = msg as unknown as CaptionArea
+    const area = toCss(msg as unknown as CaptionArea)
     areas.set(area.windowKey ?? '', area)
   })
   getCaptionAreas()
     .then((list) => {
       // A push that arrived meanwhile is newer than this answer: keep it.
-      for (const area of list) if (!areas.has(area.windowKey)) areas.set(area.windowKey, area)
+      for (const area of list) if (!areas.has(area.windowKey)) areas.set(area.windowKey, toCss(area))
     })
     .catch(logged('captionArea: captionAreas'))
 }

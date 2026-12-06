@@ -226,11 +226,12 @@ const stripStyle = computed(() => ({
   /* The old native strip's size: 225px each, shrinking evenly when crowded. An explicit width,
      not just a flex basis: the scrolling row sizes itself by its tabs' content, so a basis
      alone gave short titles short tabs. */
-  width: 225px;
-  /* Grows to use spare row space (up to 300px), shrinks evenly when crowded. */
-  flex: 1 1 225px;
+  width: 240px;
+  /* Firefox / Windows 11 Notepad: tabs up to 240px each, shrinking evenly when the row is full.
+     The tab row itself takes the whole title bar; space after the last tab still drags the window. */
+  flex: 0 1 240px;
   min-width: 56px;
-  max-width: 300px;
+  max-width: 240px;
   padding-inline: 8px 4px;
   border-radius: 6px;
   font-size: 12.5px;
@@ -258,7 +259,7 @@ const stripStyle = computed(() => ({
 /* A real width to grow from / shrink to: max-width cannot animate to or from none. */
 .app-tab-enter-to,
 .app-tab-leave-from {
-  max-width: 300px;
+  max-width: 240px;
 }
 .app-tab-enter-from,
 .app-tab-leave-to {
@@ -328,9 +329,10 @@ const stripStyle = computed(() => ({
   flex-shrink: 0;
 }
 .app-tab-strip-fill {
-  flex: 1 1 auto;
+  flex: 0 0 46px;
   align-self: stretch;
-  /* A little caption to grab when the tabs fill the row. */
-  min-width: 8px;
+  /* Grab strip: one caption button wide, beside fullscreen. */
+  min-width: 46px;
+  cursor: move;
 }
 </style>
