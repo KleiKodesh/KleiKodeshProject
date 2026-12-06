@@ -38,6 +38,7 @@ namespace KitveiHakodeshDesktopApp
             if (ScreenDocking.PictureFolder == null)
                 ScreenDocking.PictureFolder = KitveiHakodeshLib.AppViewer.WindowPicturesFolder;
             ScreenDocking.Attach(window, Docking);
+            window.CloseAllWindowsRequested += (s, e) => CloseAllWindows();
         }
 
         /// <summary>A page window was made for <paramref name="owner"/>'s page: it joins the drag and drop.</summary>
@@ -47,6 +48,7 @@ namespace KitveiHakodeshDesktopApp
             if (PageReloadEnded.TryGetValue(owner, out Action reloadEnded)) reloadEnded();
             PageWindows.Add(window);
             ScreenDocking.Attach(window, Docking);
+            window.CloseAllWindowsRequested += (s, e) => CloseAllWindows();
             window.Activated += (s, e) =>
             {
                 owner.LastActiveWindow = window;

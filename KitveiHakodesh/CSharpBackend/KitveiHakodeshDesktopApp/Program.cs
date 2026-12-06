@@ -213,6 +213,19 @@ namespace KitveiHakodeshDesktopApp
         // this pause the others start closing too, so all of them are kept, as on a quit.
         private const int CloseAllGraceMs = 1000;
 
+        // "Close all windows" (the docked title bar's menu): a quit - every window comes back next start.
+        private static bool _closingAllWindows;
+
+        internal static async void CloseAllWindows()
+        {
+            _closingAllWindows = true;
+            foreach (MainForm open in OpenWindows.ToArray())
+                if (!open.IsDisposed) open.Close();
+            // Still running after the grace period: the quit was cancelled (unsaved PDF question).
+            await System.Threading.Tasks.Task.Delay(CloseAllGraceMs * 3);
+            _closingAllWindows = false;
+        }
+
         private static MainForm CreateWindow(string windowId, string initialRequest)
         {
             var form = new MainForm(initialRequest, windowId) { ClosesForGood = ClosesForGood };
@@ -327,7 +340,7 @@ namespace KitveiHakodeshDesktopApp
         private static async System.Threading.Tasks.Task<bool> ClosesForGood(MainForm form, FormClosingEventArgs e)
         {
             if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing
-                || e.CloseReason == CloseReason.ApplicationExitCall)
+                || e.CloseReason == CloseReason.ApplicationExitCall || _closingAllWindows)
                 return false;
             if (!AnotherWindowStays(form)) return false;
             // Its last tab moved to another window (or its torn-off tab never arrived): gone
