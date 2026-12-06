@@ -164,6 +164,8 @@ namespace KitveiHakodeshLib
                         case "toggleFullscreen": HandleToggleFullscreen(id); break;
                         case "getWordSynonyms": HandleGetWordSynonyms(root, id); break;
                         case "getDiagnostics": HandleGetDiagnostics(id); break;
+                        // Settings / About -> "report a problem": logs zipped and sent from this process (Core BugReport, linked).
+                        case "sendBugReport": await HandleSendBugReport(root, id); break;
                         case "getFonts": await HandleGetFonts(id); break;
                         case "exportToWord": await HandleExportToWord(root, id); break;
                         case "pasteIntoWord": await HandlePasteIntoWord(root, id); break;
@@ -449,6 +451,31 @@ namespace KitveiHakodeshLib
         {
             var report = EnvironmentDiagnostics.Collect();
             _bridge.Reply(id, new { diagnostics = report });
+        }
+
+        /// <summary>The "report a problem" form: sends it to the relay, or saves the zip on the Desktop when that fails.
+        /// Never throws: the reply says sent / savedZipPath / failure and the page shows the matching Hebrew text.</summary>
+        private async Task HandleSendBugReport(JsonElement root, string id)
+        {
+            string Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            var request = new KitveiHakodesh.Core.Common.BugReport.BugReportRequest
+            {
+                Description = Str("description"),
+                Email = Str("email"),
+                AttachLogs = !root.TryGetProperty("attachLogs", out var al) || al.ValueKind != JsonValueKind.False,
+                Source = "app",
+                AppVersion = Str("appVersion"),
+            };
+            var result = await Task.Run(() => KitveiHakodeshLib.Common.BugReportHost.SendAsync(request));
+            _bridge.Reply(id, new
+            {
+                sent = result.Sent,
+                ticket = result.Ticket,
+                issue = result.Issue,
+                savedZipPath = result.SavedZipPath,
+                // Not "error": the bridge rejects a reply carrying one, and a report saved on the Desktop is an answer.
+                failure = result.Error,
+            });
         }
 
         // Both Word actions AWAIT the result and report it. They used to reply ok=true
