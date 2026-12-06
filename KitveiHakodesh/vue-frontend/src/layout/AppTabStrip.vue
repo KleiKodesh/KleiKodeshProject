@@ -8,10 +8,11 @@
  *
  * Desktop app only (hasNativeChromeTabs); one per app window, showing that window's tabs.
  */
-import { computed, onScopeDispose, ref, watchEffect } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, watch, watchEffect } from 'vue'
+import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import {
-  IconAdd16Regular, IconChevronDown16Regular, IconDismiss12Regular,
+  IconAdd16Regular, IconChevronDown16Regular, IconChevronLeft16Regular, IconChevronRight16Regular, IconDismiss12Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
@@ -115,6 +116,40 @@ function onWheel(event: WheelEvent) {
   el.scrollBy({ left: (rtl ? -1 : 1) * (event.deltaY || event.deltaX) })
 }
 
+// ── Overflow arrows (old strip's edge chevrons) and the active tab kept in view ──
+
+/** Arrows point outward at the strip's edges: start = right in RTL. */
+const isRtlStrip = computed(() => !!stripEl.value && getComputedStyle(stripEl.value).direction === 'rtl')
+// Both arrows show while the row overflows at all (the one at its end greyed out): showing one
+// by scroll position changed the row's width and made it flicker.
+const overflowing = ref(false)
+const overflowStart = ref(false)
+const overflowEnd = ref(false)
+function updateOverflow() {
+  const el = tabsEl.value
+  if (!el) return
+  // |scrollLeft|: RTL scrolls negative.
+  const pos = Math.abs(el.scrollLeft)
+  const max = el.scrollWidth - el.clientWidth
+  overflowing.value = max > 1
+  overflowStart.value = max > 1 && pos > 1
+  overflowEnd.value = max > 1 && pos < max - 1
+}
+function scrollTabs(dir: number) {
+  const el = tabsEl.value
+  if (!el) return
+  const rtl = getComputedStyle(el).direction === 'rtl'
+  el.scrollBy({ left: dir * (rtl ? -1 : 1) * el.clientWidth * 0.6, behavior: 'smooth' })
+}
+useEventListener(tabsEl, 'scroll', updateOverflow, { passive: true })
+useResizeObserver(tabsEl, updateOverflow)
+watch(tabs, () => void nextTick(updateOverflow), { flush: 'post' })
+watch(activeId, (id) => {
+  void nextTick(() => {
+    tabsEl.value?.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  })
+}, { flush: 'post' })
+
 // Window-wide overlays (the setup wizard) start below the strip: its height as a CSS variable
 // on this window's root, 0 while the strip is hidden (fullscreen).
 watchEffect(() => {
@@ -147,6 +182,7 @@ const stripStyle = computed(() => ({
       </button>
       <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
     </div>
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
     <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
       <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
       <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
@@ -178,10 +214,12 @@ const stripStyle = computed(() => ({
         </button>
       </div>
       </TransitionGroup>
-      <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
-        <IconAdd16Regular />
-      </button>
     </div>
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowEnd" @click="scrollTabs(1)"><IconChevronLeft16Regular v-if="isRtlStrip" /><IconChevronRight16Regular v-else /></button>
+    <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
+      <IconAdd16Regular />
+    </button>
+
     <!-- The rest of the row is caption: it moves the window. -->
     <div class="app-tab-strip-fill" />
     <ContextMenu ref="menuRef" :items="menuItems" />
@@ -208,8 +246,8 @@ const stripStyle = computed(() => ({
   align-items: center;
   gap: 4px;
   min-width: 0;
-  /* Takes the whole row up to the caption buttons: tabs shrink only when it is really full. */
-  flex: 1 1 auto;
+  /* As wide as its tabs, up to the whole row; the + and arrows stay outside it, always visible. */
+  flex: 0 1 auto;
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -230,9 +268,13 @@ const stripStyle = computed(() => ({
   /* Firefox / Windows 11 Notepad: tabs up to 240px each, shrinking evenly when the row is full.
      The tab row itself takes the whole title bar; space after the last tab still drags the window. */
   flex: 0 1 240px;
-  min-width: 56px;
+  /* Old native strip rules: floor 36px (icon whole); the active tab keeps 56px so its close fits;
+     past the floor the row scrolls instead of squeezing. */
+  min-width: 36px;
   max-width: 240px;
   padding-inline: 8px 4px;
+  container-type: inline-size;
+  overflow: hidden;
   border-radius: 6px;
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -273,6 +315,7 @@ const stripStyle = computed(() => ({
 }
 /* The active tab takes the title-bar row's colour: it joins the row below it. */
 .app-tab-strip-tab.active {
+  min-width: 56px;
   background: var(--bg-secondary);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
@@ -303,6 +346,20 @@ const stripStyle = computed(() => ({
 .app-tab-strip-tab.active .app-tab-strip-close {
   opacity: 1;
 }
+/* Narrow tab: icon only - title gone, close shown only on the active tab (old strip: <56px drops it). */
+/* Narrow inactive tabs: icon only (title and close gone). The active tab always keeps icon + close. */
+@container (max-width: 72px) {
+  .app-tab-strip-title { display: none; }
+}
+@container (max-width: 55px) {
+  .app-tab-strip-close { display: none; }
+}
+.app-tab-strip-tab:not(.active) {
+  padding-inline: 10px;
+}
+.app-tab-strip-tab.active .app-tab-strip-close {
+  display: flex !important;
+}
 .app-tab-strip-close:hover {
   background: var(--hover-bg);
 }
@@ -324,12 +381,17 @@ const stripStyle = computed(() => ({
   background: var(--hover-bg);
   color: var(--text-primary);
 }
+.app-tab-strip-arrow:disabled {
+  opacity: 0.3;
+  background: transparent;
+  cursor: default;
+}
 .app-tab-strip-list-anchor {
   position: relative;
   flex-shrink: 0;
 }
 .app-tab-strip-fill {
-  flex: 0 0 46px;
+  flex: 1 0 46px;
   align-self: stretch;
   /* Grab strip: one caption button wide, beside fullscreen. */
   min-width: 46px;
