@@ -53,6 +53,9 @@ export global Installer {
     in property <bool> installed-desktop-shortcut;
     in property <bool> installed-file-associations;
     in property <bool> installed-pdf-preview;
+    // The seforim.db Kitvei Hakodesh reads (empty = the app finds one); and as installed now.
+    in-out property <string> seforim-db;
+    in property <string> installed-seforim-db;
     // Where the install options screen returns to (welcome on install, manage on Modify).
     in-out property <Page> options-back: Page.welcome;
     // Remove the previous install first (offered when already installed).
@@ -85,6 +88,8 @@ export global Installer {
 
     callback toggle-product(int);
     callback toggle-calendar();
+    // Opens the Windows file dialog; a picked file goes into seforim-db.
+    callback pick-seforim-db();
     callback toggle-tool(int);
     callback toggle-website(int);
     callback toggle-macros();

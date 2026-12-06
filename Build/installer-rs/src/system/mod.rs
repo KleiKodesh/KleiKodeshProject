@@ -3,6 +3,7 @@
 
 pub mod cleanup;
 pub mod download;
+pub mod file_picker;
 pub mod launch;
 pub mod processes;
 pub mod registry;

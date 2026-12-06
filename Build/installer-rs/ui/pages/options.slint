@@ -35,6 +35,28 @@ export component OptionsPage inherits VerticalLayout {
             checked: Installer.pdf-preview;
             toggled => { Installer.pdf-preview = !Installer.pdf-preview; }
         }
+        if Installer.kitvei-selected: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: Lang.t("מאגר הספרים (seforim.db)", "Seforim library (seforim.db)");
+                color: Theme.text;
+                horizontal-alignment: Lang.start;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if !Lang.en: Button { text: "עיון..."; min-width: 80px; clicked => { Installer.pick-seforim-db(); } }
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    horizontal-alignment: Lang.start;
+                    overflow: elide;
+                    color: Theme.muted;
+                    text: Installer.seforim-db != "" ? Installer.seforim-db
+                        : Lang.t("ייבחר אוטומטית (אוצריא אם מותקנת, אחרת יורד בהפעלה הראשונה)", "Chosen automatically (Otzaria if installed, otherwise downloaded on first run)");
+                }
+                if Lang.en: Button { text: "Browse..."; min-width: 80px; clicked => { Installer.pick-seforim-db(); } }
+            }
+        }
         if Installer.kitvei-selected: CheckRow {
             text: Lang.t("התקן גם את לוח השנה כתוכנה נפרדת", "Also install the calendar as its own app");
             detail: Lang.t("לוח שנה עם זמני היום ולימוד יומי בחלון משלו, בלי לפתוח את כתבי הקודש. לחיצה על לימוד פותחת אותו בכתבי הקודש.", "The calendar with zmanim and daily learning in its own window, without opening Kitvei Hakodesh. A click on a learning opens it in Kitvei Hakodesh.");
@@ -61,15 +83,18 @@ export component OptionsPage inherits VerticalLayout {
     property <bool> opened-desktop-shortcut;
     property <bool> opened-file-associations;
     property <bool> opened-pdf-preview;
+    property <string> opened-seforim-db;
     init => {
         root.opened-desktop-shortcut = Installer.desktop-shortcut;
         root.opened-file-associations = Installer.file-associations;
         root.opened-pdf-preview = Installer.pdf-preview;
+        root.opened-seforim-db = Installer.seforim-db;
     }
     function discard() {
         Installer.desktop-shortcut = root.opened-desktop-shortcut;
         Installer.file-associations = root.opened-file-associations;
         Installer.pdf-preview = root.opened-pdf-preview;
+        Installer.seforim-db = root.opened-seforim-db;
         Installer.page = Installer.options-back;
     }
 }

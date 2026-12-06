@@ -11,6 +11,7 @@ pub mod edge_app;
 pub mod kitvei;
 pub mod pdf_shell;
 pub mod prereqs;
+pub mod seforim_db;
 pub mod service;
 pub mod state;
 pub mod tutor;
@@ -38,6 +39,8 @@ pub struct Options {
     pub open_with: bool,
     /// Explorer's PDF thumbnail and preview pane (while Kitvei Hakodesh is the default PDF program).
     pub pdf_preview: bool,
+    /// The seforim.db Kitvei Hakodesh reads; empty = let the app find one.
+    pub seforim_db: String,
     pub english: bool,
 }
 
@@ -46,12 +49,13 @@ impl Options {
     /// update keeps the user's choices.
     pub fn current(layout: &Layout, english: bool) -> Self {
         if state::installed(layout).is_empty() {
-            return Self { desktop_shortcut: false, open_with: true, pdf_preview: false, english };
+            return Self { desktop_shortcut: false, open_with: true, pdf_preview: false, seforim_db: seforim_db::current(layout), english };
         }
         Self {
             desktop_shortcut: kitvei::has_desktop_shortcut(layout),
             open_with: kitvei::has_open_with(layout),
             pdf_preview: pdf_shell::is_registered(layout),
+            seforim_db: seforim_db::current(layout),
             english,
         }
     }
@@ -384,6 +388,7 @@ fn register_products(layout: &Layout, wanted: &HashSet<Product>, options: &Optio
     }
     if wanted.contains(&Product::KitveiApp) {
         kitvei::register(layout, options.desktop_shortcut, options.open_with, options.pdf_preview, options.english).map_err(failed)?;
+        seforim_db::save(layout, &options.seforim_db).map_err(failed)?;
     } else {
         kitvei::unregister(layout);
     }

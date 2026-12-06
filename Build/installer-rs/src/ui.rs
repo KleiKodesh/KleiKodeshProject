@@ -176,6 +176,8 @@ pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
     st.set_installed_file_associations(current.open_with);
     st.set_pdf_preview(current.pdf_preview);
     st.set_installed_pdf_preview(current.pdf_preview);
+    st.set_seforim_db(current.seforim_db.as_str().into());
+    st.set_installed_seforim_db(current.seforim_db.as_str().into());
 
     let addin = AddinOptions::new(AddinSettings::load(&ctx.layout));
     addin.show_saved(english);
@@ -245,6 +247,19 @@ fn wire(ui: &AppWindow, products: &Products, ctx: &Rc<Context>, answer: &Arc<Mut
             }
             if let Some(ui) = w.upgrade() {
                 refresh(&ui, &p);
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        st.on_pick_seforim_db(move || {
+            if let Some(ui) = w.upgrade() {
+                let st = ui.global::<Installer>();
+                let title = crate::i18n::Text::new("בחר מאגר ספרים (seforim.db)", "Choose the seforim library (seforim.db)");
+                let english = ui.global::<Lang>().get_en();
+                if let Some(path) = crate::system::file_picker::pick_file(native_handle(&ui), title.get(english), ("seforim.db", "*.db")) {
+                    st.set_seforim_db(path.into());
+                }
             }
         });
     }
@@ -339,6 +354,7 @@ fn start_engine(
                 desktop_shortcut: st.get_desktop_shortcut(),
                 open_with: st.get_file_associations(),
                 pdf_preview: st.get_pdf_preview(),
+                seforim_db: st.get_seforim_db().to_string(),
                 english,
             },
             clean: action == Action::Apply && st.get_clean_install(),
@@ -390,6 +406,7 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
         st.set_installed_desktop_shortcut(request.options.desktop_shortcut);
         st.set_installed_file_associations(request.options.open_with);
         st.set_installed_pdf_preview(request.options.pdf_preview);
+        st.set_installed_seforim_db(request.options.seforim_db.as_str().into());
         st.set_has_changes(false);
     }
     st.set_back_to_manage(from_manage && request.action != Action::Uninstall);
