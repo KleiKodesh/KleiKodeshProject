@@ -14,6 +14,13 @@ const ccSrc = readFileSync(new URL('chofetzChaimBase.js', nm), 'utf8')
 const tmp = new URL('./.cc-tmp.mjs', import.meta.url)
 writeFileSync(tmp, ccSrc)
 const cc = await import(tmp)
+// shemiratHaLashonBase.js likewise keeps its schedule private.
+const shlSrc = readFileSync(new URL('shemiratHaLashonBase.js', nm), 'utf8')
+  .replace(/^import .*$/m, 'import { months, HDate } from "@hebcal/hdate";')
+  .replace(/export \{/, 'export { schedule,')
+const tmp2 = new URL('./.shl-tmp.mjs', import.meta.url)
+writeFileSync(tmp2, shlSrc)
+const shl = await import(tmp2)
 const version = JSON.parse(readFileSync(new URL('../../package.json', nm), 'utf8')).version
 
 const q = (s) => JSON.stringify(String(s))
@@ -34,6 +41,9 @@ writeFileSync(new URL('../../src/learning_data.rs', import.meta.url),
   `/// Sefer Chofetz Chaim, common years.\n` +
   `pub(crate) static CC_SIMPLE: &[CcRow] = &[\n` + ccTable(cc.simple) + `];\n\n` +
   `/// Sefer Chofetz Chaim, leap years.\n` +
-  `pub(crate) static CC_LEAP: &[CcRow] = &[\n` + ccTable(cc.leap) + `];\n`)
-import('node:fs').then((fs) => fs.unlinkSync(tmp))
+  `pub(crate) static CC_LEAP: &[CcRow] = &[\n` + ccTable(cc.leap) + `];\n\n` +
+  `/// Shemirat HaLashon: (day, month) in a common year, in a leap year; book, section, first.\n` +
+  `pub(crate) static SHEMIRAT_HALASHON: &[((i32, i32), (i32, i32), u32, &str, f64)] = &[\n` +
+  shl.schedule.map((r) => `    ((${r[0][0]}, ${r[0][1]}), (${r[1][0]}, ${r[1][1]}), ${r[2]}, ${q(r[3])}, ${Number.isNaN(Number(r[4])) ? "f64::NAN" : Number.isInteger(Number(r[4])) ? Number(r[4]) + ".0" : Number(r[4])}),\n`).join('') + `];\n`)
+import('node:fs').then((fs) => { fs.unlinkSync(tmp); fs.unlinkSync(tmp2) })
 console.log('learning_data.rs written')

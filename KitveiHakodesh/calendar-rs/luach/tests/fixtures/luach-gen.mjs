@@ -6,7 +6,8 @@
 // useWeeklyView.ts buildWeek, MonthlyView.vue, isShownModernHoliday.ts, the label helpers), without
 // the times, and hebrewCalendarLearning.ts getDailyLearning; with one fix: on Yom Kippur Katan the day's name is shown, not the fast's end time.
 import { writeFileSync } from 'node:fs'
-import { HDate, HebrewCalendar, Location, flags, Event, gematriya } from '@hebcal/core'
+import { HDate, HebrewCalendar, Location, flags, Event, gematriya, getSedra, Locale } from '@hebcal/core'
+import * as learning from '@hebcal/learning'
 import {
   DafYomi, MishnaYomiIndex, NachYomiIndex, NachYomiEvent, YerushalmiYomiEvent, yerushalmiYomi, vilna,
   DailyRambamEvent, dailyRambam1, DailyRambam3Event, dailyRambam3, KitzurShulchanAruchEvent, kitzurShulchanAruch,
@@ -74,6 +75,118 @@ function getDailyLearning(hd) {
     perekYomi: tryOr(() => clean(new PerekYomiEvent(hd, perekYomi(hd)).render('he'))),
     dirshuAmudYomi: tryOr(() => clean(new DirshuAmudYomiEvent(hd).renderBrief('he'))),
   }
+}
+
+// The app's daily-learning list (features/home/homeDailyLearningItems.ts, labels from
+// i18n/locales/he/home.json "daily"): what the calendar shows and writes to the learning log.
+// Copied without the book targets; a builder that throws or returns null gives no item.
+const HOME_LABEL = {
+  parsha: 'פרשת השבוע', nach: 'נ"ך יומי', tehillim: 'תהילים יומי', mishnaYomit: 'משנה יומית', perekYomi: 'פרק יומי',
+  avot: 'פרקי אבות', dafYomi: 'דף יומי', dafWeekly: 'דף שבועי', amudYomi: 'עמוד יומי', yerushalmi: 'ירושלמי יומי',
+  chofetzChaim: 'חפץ חיים', shmirasHalashon: 'שמירת הלשון', kitzur: 'קיצור שולחן ערוך', rambam1: 'רמב"ם פרק אחד',
+  rambam3: 'רמב"ם שלושה פרקים',
+}
+const heading = (t) => t.replace(/־/g, ' ').replace(/[֑-ֽֿ-ׇ]/g, '').replace(/[׳״'"]/g, '').replace(/\s+/g, ' ').trim()
+function parseDafYomiString(dafYomi) {
+  const dafIndex = dafYomi.lastIndexOf('דף')
+  if (dafIndex === -1) return null
+  const tractate = dafYomi.slice(0, dafIndex).trim()
+  const dafLetters = dafYomi.slice(dafIndex + 2).trim().replace(/[.:׃]+$/, '').trim()
+  return tractate && dafLetters ? { tractate, dafLetters } : null
+}
+const SHL_GATE = { Hakdamah: 'הקדמה', 'Shar Hazechira': 'שער הזכירה', 'Shar Hatvuna': 'שער התבונה', 'Shar Hatorah': 'שער התורה', 'Chasimas Hasefer': 'חתימת הספר' }
+const CC_SECTION = { HilchosLH: 'הלכות לשון הרע', HilchosRechilus: 'הלכות רכילות' }
+function homeItems(hebrewDate) {
+  const toLetters = (value) => heading(gematriya(value))
+  const items = []
+  const add = (key, build) => { try { const r = build(); if (r) items.push({ key, label: r[0], location: r[1] }) } catch {} }
+  add('weekly-parsha', () => {
+    const sedra = getSedra(hebrewDate.getFullYear(), true).lookup(hebrewDate)
+    const parshaNumber = Array.isArray(sedra.num) ? sedra.num[0] : sedra.num
+    if (sedra.chag || !sedra.parsha[0] || !parshaNumber) return null
+    return [HOME_LABEL.parsha, sedra.parsha.map((name) => heading(Locale.gettext(name, 'he'))).join('-')]
+  })
+  add('nach-yomi', () => {
+    const reading = new learning.NachYomiIndex().lookup(hebrewDate)
+    const rendered = heading(new learning.NachYomiEvent(hebrewDate, reading).render('he'))
+    const lastSpace = rendered.lastIndexOf(' ')
+    if (lastSpace <= 0) return null
+    return [HOME_LABEL.nach, `${rendered.slice(0, lastSpace)} ${toLetters(reading.v)}`]
+  })
+  add('daily-psalms', () => {
+    const [a, b] = learning.dailyPsalms(hebrewDate)
+    return [HOME_LABEL.tehillim, `תהילים ${toLetters(a)}-${toLetters(b)}`]
+  })
+  add('mishnah-yomit', () => {
+    const first = new learning.MishnaYomiIndex().lookup(hebrewDate)[0]
+    if (!first) return null
+    const tractate = TRACTATE_HE[first.k] ?? first.k
+    const [chapter, mishnah] = first.v.split(':').map((part) => parseInt(part, 10))
+    if (!chapter) return null
+    return [HOME_LABEL.mishnaYomit, `${tractate} ${toLetters(chapter)}${mishnah ? `:${toLetters(mishnah)}` : ''}`]
+  })
+  add('perek-yomi', () => {
+    const reading = learning.perekYomi(hebrewDate)
+    return [HOME_LABEL.perekYomi, `${TRACTATE_HE[reading.k] ?? reading.k} ${toLetters(reading.v)}`]
+  })
+  add('pirkei-avot', () => {
+    const chapters = learning.pirkeiAvot(hebrewDate, false)
+    if (!chapters?.length) return null
+    return [HOME_LABEL.avot, `פרקי אבות ${chapters.map(toLetters).join('-')}`]
+  })
+  add('daf-yomi', () => {
+    const dafText = heading(new learning.DafYomi(hebrewDate).render('he'))
+    return parseDafYomiString(dafText) ? [HOME_LABEL.dafYomi, dafText] : null
+  })
+  add('daf-weekly', () => {
+    const dafText = heading(learning.dafWeekly(hebrewDate).render('he'))
+    return parseDafYomiString(dafText) ? [HOME_LABEL.dafWeekly, dafText] : null
+  })
+  add('amud-yomi', () => {
+    const rendered = heading(new learning.DirshuAmudYomiEvent(hebrewDate).render('he'))
+    const hebrewPart = rendered.slice(rendered.indexOf(':') + 1).trim()
+    return /^(.+?) דף (\S+)(?: ע(א|ב))?$/.exec(hebrewPart) ? [HOME_LABEL.amudYomi, hebrewPart] : null
+  })
+  add('yerushalmi-yomi', () => {
+    const reading = learning.yerushalmiYomi(hebrewDate, learning.vilna)
+    if (!reading) return null
+    return [HOME_LABEL.yerushalmi, `${TRACTATE_HE[reading.name] ?? reading.name} דף ${toLetters(reading.blatt)}`]
+  })
+  const rambam = (label, readings) => {
+    if (!readings[0]) return null
+    const toPerekText = (perek) => (typeof perek === 'number' ? toLetters(perek) : String(perek))
+    return [label, readings.reduce((groups, reading) => {
+      const name = heading(Locale.gettext(reading.name, 'he'))
+      const perek = toPerekText(reading.perek)
+      const last = groups[groups.length - 1]
+      if (last?.name === name) { if (!last.perakim.includes(perek)) last.perakim.push(perek) }
+      else groups.push({ name, perakim: [perek] })
+      return groups
+    }, []).map((g) => `${g.name} ${g.perakim.join(' ')}`).join(', ')]
+  }
+  add('rambam-1', () => rambam(HOME_LABEL.rambam1, [learning.dailyRambam1(hebrewDate)]))
+  add('rambam-3', () => rambam(HOME_LABEL.rambam3, learning.dailyRambam3(hebrewDate)))
+  add('chofetz-chaim', () => {
+    const reading = learning.chofetzChaim(hebrewDate)
+    const section = CC_SECTION[reading.k]
+    const [klal = NaN] = String(reading.b ?? '').split('.').map((part) => parseInt(part, 10))
+    const klalLetters = klal > 0 ? toLetters(klal) : null
+    return [HOME_LABEL.chofetzChaim, section && klalLetters ? `${section} כלל ${klalLetters}` : `חפץ חיים ${reading.b}-${reading.e}`]
+  })
+  add('shemirat-halashon', () => {
+    const reading = learning.shemiratHaLashon(hebrewDate)
+    if (!reading) return null
+    const chapter = Math.floor(Number(reading.b))
+    const chapterLetters = chapter > 0 ? toLetters(chapter) : null
+    const gate = SHL_GATE[reading.k]
+    return [HOME_LABEL.shmirasHalashon, [`חלק ${toLetters(reading.bk)}`, gate, chapterLetters && gate !== 'הקדמה' ? `פרק ${chapterLetters}` : null].filter(Boolean).join(' ')]
+  })
+  add('kitzur-shulchan-aruch', () => {
+    const reading = learning.kitzurShulchanAruch(hebrewDate)
+    if (!reading) return null
+    return [HOME_LABEL.kitzur, heading(new learning.KitzurShulchanAruchEvent(hebrewDate, reading).renderBrief('he'))]
+  })
+  return items
 }
 
 const LOCATIONS = { true: Location.lookup('Jerusalem'), false: Location.lookup('New York') }
@@ -146,7 +259,7 @@ function days(a, b, keep, out) {
         if (!keep(abs)) continue
         const hd = new HDate(abs)
         out.push({ abs, il, week: weekDay(hd, week.get(abs) ?? []), month: monthCell(month.get(abs) ?? []),
-          dayGem: dayGem(hd), yearGem: yearGem(hd), learning: il ? getDailyLearning(hd) : undefined })
+          dayGem: dayGem(hd), yearGem: yearGem(hd), learning: il ? getDailyLearning(hd) : undefined, items: il ? homeItems(hd) : undefined })
       }
     }
   }

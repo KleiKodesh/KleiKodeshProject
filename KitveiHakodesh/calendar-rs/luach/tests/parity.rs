@@ -47,6 +47,13 @@ struct Learning {
 }
 
 #[derive(Deserialize)]
+struct Item {
+    key: String,
+    label: String,
+    location: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Day {
     abs: i64,
@@ -57,6 +64,8 @@ struct Day {
     year_gem: String,
     /// On the Israel entry of each day only.
     learning: Option<Learning>,
+    /// The app's daily-learning list, on the Israel entry of each day only.
+    items: Option<Vec<Item>>,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +147,29 @@ fn calendar_matches_hebcal() {
                     failures.push(format!("{hd:?} greg={:?} learning\n  rust {got:?}\n  js   {want_l:?}", hd.greg()));
                 }
                 learning_days += 1;
+            }
+            if let Some(items) = &d.items {
+                let got: Vec<(String, String, String)> = luach::learning_items(hd)
+                    .into_iter()
+                    .map(|i| (i.key.to_string(), i.label.to_string(), i.location))
+                    .collect();
+                let want: Vec<(String, String, String)> =
+                    items.iter().map(|i| (i.key.clone(), i.label.clone(), i.location.clone())).collect();
+                if got != want {
+                    let diff: Vec<String> = want
+                        .iter()
+                        .zip(&got)
+                        .filter(|(w, g)| w != g)
+                        .map(|(w, g)| format!("    js {w:?}\n    rs {g:?}"))
+                        .collect();
+                    failures.push(format!(
+                        "{hd:?} greg={:?} items ({} js, {} rust)\n{}",
+                        hd.greg(),
+                        want.len(),
+                        got.len(),
+                        diff.join("\n")
+                    ));
+                }
             }
             if w != want || m != want_m || gem != d.day_gem || year != d.year_gem {
                 failures.push(format!(

@@ -12,6 +12,7 @@ pub mod event;
 pub mod hdate;
 mod he_po;
 pub mod holidays;
+pub mod home_learning;
 pub mod learning;
 mod learning_data;
 pub mod molad;
@@ -20,4 +21,5 @@ pub mod text;
 
 pub use day::{Fast, FastEdge, MonthCell, WeekDay, month_cell, week_day};
 pub use hdate::HDate;
+pub use home_learning::{LearningItem, learning_items};
 pub use learning::{DailyLearning, daily_learning};

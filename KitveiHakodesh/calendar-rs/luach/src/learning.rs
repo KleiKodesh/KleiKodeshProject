@@ -93,13 +93,13 @@ fn parse_int(s: &str) -> Option<u32> {
     digits.parse().ok().filter(|n| *n > 0)
 }
 
-fn start(y: i32, m: u32, d: u32) -> i64 {
+pub(crate) fn start(y: i32, m: u32, d: u32) -> i64 {
     greg_to_abs(y, m, d)
 }
 
 // ── Daf Yomi ──────────────────────────────────────────────────────────────────
 
-const SHAS: [(&str, u32); 40] = [
+pub(crate) const SHAS: [(&str, u32); 40] = [
     ("Berachot", 64),
     ("Shabbat", 157),
     ("Eruvin", 105),
@@ -142,7 +142,7 @@ const SHAS: [(&str, u32); 40] = [
     ("Niddah", 73),
 ];
 
-fn daf_yomi(cday: i64) -> Option<(&'static str, u32)> {
+pub(crate) fn daf_yomi(cday: i64) -> Option<(&'static str, u32)> {
     let osday = start(1923, 9, 11);
     let nsday = start(1975, 6, 24);
     if cday < osday {
@@ -157,6 +157,11 @@ fn daf_yomi(cday: i64) -> Option<(&'static str, u32)> {
     if cno <= 7 {
         shas[4].1 = 13;
     }
+    Some(find_daf(&shas, dno))
+}
+
+/// hebcal's findDaf: the daf `dno` days into a cycle of `shas`.
+pub(crate) fn find_daf(shas: &[(&'static str, u32); 40], dno: i64) -> (&'static str, u32) {
     let (mut total, mut blatt, mut count) = (0i64, 0i64, -1i64);
     let mut j = 0;
     while j < 40 {
@@ -174,13 +179,13 @@ fn daf_yomi(cday: i64) -> Option<(&'static str, u32)> {
         }
         j += 1;
     }
-    Some((shas[count as usize].0, blatt as u32))
+    (shas[count as usize].0, blatt as u32)
 }
 
 // ── Mishna Yomi, Perek Yomi ───────────────────────────────────────────────────
 
 /// The widget's own tractate names (TRACTATE_HE), by hebcal's name.
-fn tractate_he(k: &str) -> &str {
+pub(crate) fn tractate_he(k: &str) -> &str {
     const T: [(&str, &str); 63] = [
         ("Berakhot", "ברכות"),
         ("Peah", "פאה"),
@@ -250,7 +255,7 @@ fn tractate_he(k: &str) -> &str {
 }
 
 /// The two mishnayot of the day: (tractate, chapter, mishna) each.
-fn mishna_yomi(cday: i64) -> Option<[(&'static str, u32, u32); 2]> {
+pub(crate) fn mishna_yomi(cday: i64) -> Option<[(&'static str, u32, u32); 2]> {
     let first = start(1947, 5, 20);
     if cday < first {
         return None;
@@ -278,7 +283,7 @@ fn format_mishna_yomi(m: [(&str, u32, u32); 2]) -> String {
     if c1 == c2 { format!("{tractate} {c1}:{v1}-{v2}") } else { format!("{tractate} {c1}:{v1}, {c2}:{v2}") }
 }
 
-fn perek_yomi(cday: i64) -> Option<(&'static str, u32)> {
+pub(crate) fn perek_yomi(cday: i64) -> Option<(&'static str, u32)> {
     let first = start(2002, 2, 9);
     if cday < first {
         return None;
@@ -332,7 +337,7 @@ const NACH: [(&str, u32); 34] = [
     ("II Chronicles", 36),
 ];
 
-fn nach_yomi(cday: i64) -> Option<(&'static str, u32)> {
+pub(crate) fn nach_yomi(cday: i64) -> Option<(&'static str, u32)> {
     let first = start(2007, 11, 1);
     if cday < first {
         return None;
@@ -410,7 +415,7 @@ fn special_days(a: i64, b: i64) -> i64 {
     n
 }
 
-fn yerushalmi_vilna(hd: HDate) -> Option<(&'static str, u32)> {
+pub(crate) fn yerushalmi_vilna(hd: HDate) -> Option<(&'static str, u32)> {
     let first = start(1980, 2, 2);
     let cday = hd.abs();
     if cday < first {
@@ -443,7 +448,7 @@ fn yerushalmi_vilna(hd: HDate) -> Option<(&'static str, u32)> {
 
 /// A chapter, or a range of chapters / mitzvot written out.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Perek {
+pub(crate) enum Perek {
     Num(u32),
     Text(String),
 }
@@ -458,9 +463,9 @@ impl std::fmt::Display for Perek {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Reading {
-    name: &'static str,
-    perek: Perek,
+pub(crate) struct Reading {
+    pub(crate) name: &'static str,
+    pub(crate) perek: Perek,
 }
 
 const FIRST4: [[&str; 3]; 4] = [
@@ -483,7 +488,7 @@ fn chapter(idx: u32, books: &[(&'static str, u16)]) -> Reading {
     unreachable!("rambam chapter")
 }
 
-fn rambam1(cday: i64) -> Option<Reading> {
+pub(crate) fn rambam1(cday: i64) -> Option<Reading> {
     let first = start(1984, 4, 29);
     if cday < first {
         return None;
@@ -510,7 +515,8 @@ fn combine(r1: &Reading, r2: &Reading) -> Option<Reading> {
     Some(Reading { name: r1.name, perek: Perek::Text(perek) })
 }
 
-fn rambam3(cday: i64) -> Option<Vec<Reading>> {
+/// hebcal's dailyRambam3: the day's three chapters, as they are.
+pub(crate) fn rambam3_chapters(cday: i64) -> Option<[Reading; 3]> {
     let first = start(1984, 4, 29);
     if cday < first {
         return None;
@@ -523,7 +529,12 @@ fn rambam3(cday: i64) -> Option<Vec<Reading>> {
     if r1.name == "Leavened and Unleavened Bread" && r1.perek == Perek::Num(8) {
         r1.perek = Perek::Text("8-9".into());
     }
-    let r = [r1, chapter(idx + 1, &books), chapter(idx + 2, &books)];
+    Some([r1, chapter(idx + 1, &books), chapter(idx + 2, &books)])
+}
+
+/// DailyRambam3Event's readings: chapters of the same book combined.
+fn rambam3(cday: i64) -> Option<Vec<Reading>> {
+    let r = rambam3_chapters(cday)?;
     Some(if r[0].name == r[1].name && r[1].name == r[2].name {
         vec![combine(&r[0], &r[2])?]
     } else if r[0].name == r[1].name {
@@ -547,7 +558,7 @@ fn render_rambam(r: &Reading) -> String {
 
 /// The day's reading, rendered as hebcal's `renderBrief('he')`; `None` on the 30th of Adar I and
 /// Cheshvan and where hebcal fails.
-fn kitzur(hd: HDate) -> Option<String> {
+pub(crate) fn kitzur(hd: HDate) -> Option<String> {
     let (dd, mm) = (hd.day, hd.month);
     if dd == 30 && (mm == ADAR_I || mm == CHESHVAN) {
         return None;
@@ -615,10 +626,10 @@ pub(crate) struct CcRow {
     pub e: E,
 }
 
-struct CcReading {
-    k: &'static str,
-    b: Option<&'static str>,
-    e: E,
+pub(crate) struct CcReading {
+    pub(crate) k: &'static str,
+    pub(crate) b: Option<&'static str>,
+    pub(crate) e: E,
 }
 
 fn cc_lookup(rows: &[CcRow], day: i32, month: i32) -> CcReading {
@@ -641,7 +652,8 @@ fn cc_lookup(rows: &[CcRow], day: i32, month: i32) -> CcReading {
     r
 }
 
-fn chofetz_chaim(hd: HDate) -> Option<String> {
+/// hebcal's chofetzChaim(): the day's reading.
+pub(crate) fn cc_reading(hd: HDate) -> Option<CcReading> {
     if hd.abs() < HDate::new(1, TISHREI, 5634).abs() {
         return None;
     }
@@ -651,6 +663,11 @@ fn chofetz_chaim(hd: HDate) -> Option<String> {
     if day == 29 && (month == KISLEV || month == CHESHVAN) && days_in_month(month, hd.year) == 29 {
         r.e = cc_lookup(rows, 30, month).e;
     }
+    Some(r)
+}
+
+fn chofetz_chaim(hd: HDate) -> Option<String> {
+    let r = cc_reading(hd)?;
     let mut s = gettext(&r.k.replace("Hilchos", "Hilchos "));
     if let Some(b) = r.b {
         s.push(' ');
@@ -672,40 +689,51 @@ fn chofetz_chaim(hd: HDate) -> Option<String> {
 
 // ── Tehillim by the day of the month ──────────────────────────────────────────
 
+/// hebcal's dailyPsalms() as the app's list reads it: the 25th and 26th ("119:1"-"119:96",
+/// "119:97"-"119:176") through parseInt, i.e. 119-119.
+pub(crate) fn psalms_range(hd: HDate) -> (u32, u32) {
+    match hd.day {
+        25 | 26 => (119, 119),
+        29 if days_in_month(hd.month, hd.year) == 29 => (140, 150),
+        d => PSALMS[d as usize],
+    }
+}
+
+const PSALMS: [(u32, u32); 31] = [
+    (0, 0),
+    (1, 9),
+    (10, 17),
+    (18, 22),
+    (23, 28),
+    (29, 34),
+    (35, 38),
+    (39, 43),
+    (44, 48),
+    (49, 54),
+    (55, 59),
+    (60, 65),
+    (66, 68),
+    (69, 71),
+    (72, 76),
+    (77, 78),
+    (79, 82),
+    (83, 87),
+    (88, 89),
+    (90, 96),
+    (97, 103),
+    (104, 105),
+    (106, 107),
+    (108, 112),
+    (113, 118),
+    (0, 0),
+    (0, 0),
+    (120, 134),
+    (135, 139),
+    (140, 144),
+    (145, 150),
+];
+
 fn psalms(hd: HDate) -> String {
-    const SCHEDULE: [(u32, u32); 31] = [
-        (0, 0),
-        (1, 9),
-        (10, 17),
-        (18, 22),
-        (23, 28),
-        (29, 34),
-        (35, 38),
-        (39, 43),
-        (44, 48),
-        (49, 54),
-        (55, 59),
-        (60, 65),
-        (66, 68),
-        (69, 71),
-        (72, 76),
-        (77, 78),
-        (79, 82),
-        (83, 87),
-        (88, 89),
-        (90, 96),
-        (97, 103),
-        (104, 105),
-        (106, 107),
-        (108, 112),
-        (113, 118),
-        (0, 0),
-        (0, 0),
-        (120, 134),
-        (135, 139),
-        (140, 144),
-        (145, 150),
-    ];
     let book = gettext("Psalms");
     let dd = hd.day;
     if dd == 25 {
@@ -714,7 +742,7 @@ fn psalms(hd: HDate) -> String {
     if dd == 26 {
         return format!("{book} 119:97-119:176");
     }
-    let (a, b) = if dd == 29 && days_in_month(hd.month, hd.year) == 29 { (140, 150) } else { SCHEDULE[dd as usize] };
+    let (a, b) = if dd == 29 && days_in_month(hd.month, hd.year) == 29 { (140, 150) } else { PSALMS[dd as usize] };
     format!("{book} {}-{}", gematriya(a), gematriya(b))
 }
 
@@ -763,7 +791,7 @@ const DIRSHU: [(&str, u32); 40] = [
     ("Niddah", 143),
 ];
 
-fn dirshu(cday: i64) -> Option<(&'static str, u32, char)> {
+pub(crate) fn dirshu(cday: i64) -> Option<(&'static str, u32, char)> {
     let first = start(2023, 10, 16);
     if cday < first {
         return None;
