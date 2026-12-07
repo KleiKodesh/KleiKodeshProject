@@ -17,14 +17,12 @@
     "generic": "Error"
   },
   "storage": {
-    "title": "Where should downloaded books be kept?",
-    "subtitle": "Choose once; you can change it any time.",
-    "recentTitle": "Recent books only",
-    "recentDesc": "The app keeps the last 10 books you opened. Nothing to set up.",
-    "recommended": "Recommended",
-    "folderTitle": "My own folder",
-    "folderDesc": "Every book you download stays in a folder you choose.",
-    "pickTitle": "Choose a folder for HebrewBooks books",
-    "changeLater": "You can change this later in Settings > HebrewBooks."
+    "title": "Where should books downloaded from HebrewBooks be saved?",
+    "recentTitle": "Keep only the last 10 books",
+    "recentDesc": "Older books are deleted automatically",
+    "folderTitle": "Save all books in a folder",
+    "folderDesc": "You choose the folder",
+    "pickTitle": "Folder for HebrewBooks books",
+    "changeLater": "You can change this later in Settings."
   }
 }
