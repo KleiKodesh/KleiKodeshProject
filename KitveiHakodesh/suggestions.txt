@@ -1,7 +1,52 @@
 ned to make sure proper lock in search engine
 
+fts need to eplcore more hwo filter by doc works today
+letr on plug in the new engine with lock etc so that we can use same engine as otzria 
+add option for izria to use th khs service if it exists for its indexing so it can run in background
+creat otzria plugin for teh local file sarch through khs
+
 investiage ossiiblty of vst and desktop sharing env by launching one of fteh other probably bad isea
 
 is state of bookveow paged ect prssited
 s
 swithing tabs while calculating pges wont cause it restart retehr oick up frm where was holding
+
+why not spli view ush aside the adres bar and have sit side by side?
+
+מהדורות סרוקות ned doption o open in new tab maye buton on hover and cnrtl clik plus toggle siwthc baout default bhaviour
+
+default sixe of new calnder app will be same as teh isnatller widnow
+also can teh isnatller siwthc to taolly native lik ethe celndar that wil make it samller
+also can teh calendar be defined as windows widget
+
+bug!!!!!!!!!!!
+evry instance of teh app launches it own khs even though one i salready running!
+caps at 2 though!
+khs is kept running even though lla apss have exited!!!!!
+i thought we had logic covring all this!!!!!!
+check if stil exits i new vareion!!!!
+check if its due to updates
+or debug
+
+
+isnatlelr should show also teh calendar icon when it being isntalles
+
+hmm i just cheked and now it sgone after a while
+maybe it hangs around fo too long though
+
+also its showin as 100 mb in memry even though all indexing is doen
+
+in teh very least closing the ap wil cancel whatever the app requsted like serches etc
+and trigger a cleanup
+
+anlyze exe to export all its books
+so i can use thme as exteendesion in teh db but first extrat to rtf
+
+add compression for pdf files (no qaulty loss is imprtanat)
+meyeb also xps reader
+or maybe invent our own compressed seekable format ike we have with fast DocView that has rndom acces with indexes
+
+remve deletion of ehrbew books opening in exploere is enough
+add fts for ehbrew books 
+and option for users own index 
+prompt user first tie he opens Hebrew books page wehtehr he wasn't to dfine a folder
