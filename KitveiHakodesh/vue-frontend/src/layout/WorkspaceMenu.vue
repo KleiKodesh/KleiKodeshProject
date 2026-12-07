@@ -291,6 +291,8 @@ async function switchTo(id: string) {
     return
   }
   await wsStore.switchWorkspace(id)
+  // The whole page, on purpose (not this window): every window's tabs belong to the workspace, and the
+  // page host closes and reopens its windows across a reload (PageReloading).
   window.location.reload()
 }
 

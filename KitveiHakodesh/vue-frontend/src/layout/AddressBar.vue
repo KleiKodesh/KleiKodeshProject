@@ -50,6 +50,7 @@ import { useAppNavigation } from '@/composables/useAppNavigation'
 import { asWebAddress, displayHost, loadWebsites, matchWebsites, websiteForUrl, websiteName, type Website } from '@/features/websites/websitesList'
 import { addressBarPath, locationPath, fileFromAddress, parseBookAddress, isDiskPath, looksLikeFile, normalizePastedPath, resolveCatalogPath } from './addressBarPath'
 import { logged } from '@/utils/errorLog'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
 const hostWindow = useHostWindow()
 
@@ -180,17 +181,14 @@ function onClearAllLocations() {
   pane.closeAllPages()
 }
 
-// Tooltip text for the dismiss buttons varies by environment so the user knows
-// which keyboard shortcut to use.
-//
-//   Native strip host  — Ctrl+W closes a real tab, so the history-aware close is Alt+W / Alt+X
-//   VSTO + dev         — Ctrl+W / Ctrl+X do the history-aware close (and Alt+W/X also work)
-const removeLocationTitle = hasNativeChromeTabs
-  ? t('layout.removeFromHistory', { key: 'Alt+W' })
-  : t('layout.removeFromHistory', { key: 'Ctrl+W' })
-const clearAllLocationsTitle = hasNativeChromeTabs
-  ? t('layout.clearHistory', { key: 'Alt+X' })
-  : t('layout.clearHistory', { key: 'Ctrl+X' })
+// Tooltip text for the dismiss buttons names the key that does the same, as bound now:
+//   Native strip host  — the tab keys close real tabs, so the history-aware close is pages.close / pages.closeAll
+//   VSTO + dev         — the tab keys do the history-aware close too (one tab by construction)
+const shortcuts = useShortcutsStore()
+const removeLocationTitle = computed(() =>
+  t('layout.removeFromHistory', { key: shortcuts.textFor(hasNativeChromeTabs ? 'pages.close' : 'tabs.close') }))
+const clearAllLocationsTitle = computed(() =>
+  t('layout.clearHistory', { key: shortcuts.textFor(hasNativeChromeTabs ? 'pages.closeAll' : 'tabs.closeAll') }))
 
 // ── Dropdown anchor (positioned under the field, like the home page) ──────────
 // Width rule: on a narrow ("android-width") shell the dropdown fills the whole

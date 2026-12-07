@@ -115,7 +115,7 @@ export function useAppTitleBarShortcuts(options: {
 
   const PANE_IDS = [
     'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
-    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'view.toolbar', 'nav.addressBar', 'nav.home',
+    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'view.toolbar', 'nav.addressBar', 'nav.home',
     'view.appBar', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
   ] as const
   const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers'] as const
@@ -222,8 +222,9 @@ export function useAppTitleBarShortcuts(options: {
         else pane.closeCurrentPage()
         return true
       case 'tabs.closeAll':
-        // A place that owns Ctrl+X (the PDF thumbnails panel with pages selected: cut them) keeps it.
-        if (e.code === 'KeyX' && hostWindow.document.activeElement?.closest('[data-ctrlx-enabled]')) return false
+        // A place that owns Ctrl+X (the PDF thumbnails panel with pages selected: cut them) keeps it,
+        // and a text field keeps it for Cut, should the reader have bound this to Ctrl+X.
+        if (e.code === 'KeyX' && hostWindow.document.activeElement?.closest('[data-ctrlx-enabled], input, textarea, [contenteditable="true"]')) return false
         if (hasNativeChromeTabs) pane.closeAllTabs()
         else pane.closeAllPages()
         return true
@@ -234,6 +235,18 @@ export function useAppTitleBarShortcuts(options: {
       case 'tabs.list':
         toggleTabList(appWindowKey)
         return true
+      case 'tabs.reopenClosed':
+        useTabStore().reopenClosedTab()
+        return true
+      // Strip order, wrapping at the ends, like a browser (no switcher list).
+      case 'tabs.next':
+      case 'tabs.previous': {
+        const list = useTabStore().tabsIn(appWindowKey)
+        const at = list.findIndex((tab) => tab.id === pane.activeTabId.value)
+        const next = at < 0 ? list[0] : list[(at + (id === 'tabs.next' ? 1 : -1) + list.length) % list.length]
+        if (next) useTabStore().switchTab(next.id)
+        return true
+      }
       case 'view.toolbar':
         // A field that owns Ctrl+B (the PDF outline's "add entry" while editable) keeps it.
         if (e.code === 'KeyB' && hostWindow.document.activeElement?.closest('[data-ctrlb-enabled]')) return false
