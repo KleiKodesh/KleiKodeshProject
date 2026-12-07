@@ -50,7 +50,7 @@ internal static class UserSpaceFolderIndexSearch
         public static Live Open(UserSpaceIndexSet set, IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
             UserSpaceFolderIndexSearchOptions request, CancellationToken token)
         {
-            var options = new SearchOptions(request.Query ?? "")
+            var options = new SearchOptions(FtsLib.Index.FtsQuerySyntax.Terms(request.Query ?? ""))
             {
                 PathPrefixes = pathPrefixes,
                 MaxWordDistance = request.MaxWordDistance,

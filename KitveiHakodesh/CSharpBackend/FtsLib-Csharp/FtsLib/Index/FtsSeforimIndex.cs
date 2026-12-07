@@ -300,7 +300,7 @@ namespace FtsLib.Index
         /// variants on '^' words), no snippet filter (LocateSnippetWindow applies them).</summary>
         static SearchOptions ToRequest(string query)
         {
-            var request = new SearchOptions(query)
+            var request = new SearchOptions(FtsQuerySyntax.Terms(query))
             {
                 IgnoreQuotes = true,
                 KtivRules = KtivRules.FtsLib,
@@ -309,22 +309,6 @@ namespace FtsLib.Index
                 // has one cap for every kind, so a host setting the two apart is not followed.
                 MaxExpandedTerms = HebrewWildcardExpander.MaxExpandedTerms,
             };
-            if (query.IndexOf('^') >= 0)
-            {
-                int index = 0;
-                foreach (string token in query.Replace("|", " | ").Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (token == "|") continue;
-                    WordMarkers.Split(token, out bool ketiv, out _, out _, out _);
-                    if (ketiv)
-                    {
-                        if (!request.Words.TryGetValue(index, out var w)) request.Words[index] = w = new WordOptions();
-                        w.KtivMaleHaser = true;
-                        w.KtivRules = KtivRules.FtsLib;
-                    }
-                    index++;
-                }
-            }
             return request;
         }
 
@@ -602,7 +586,9 @@ namespace FtsLib.Index
             var engineRanges = new List<(long First, long Last)>(ranges.Count);
             foreach (var (first, last) in ranges)
                 if (last >= 1 && last >= first) engineRanges.Add((Math.Max(first, 1) - 1, last - 1));
-            var options = new SearchOptions(query)
+            // the substring is plain text, no syntax: one literal word per whitespace part
+            var words = (query ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            var options = new SearchOptions(words.Select(w => new WordSpec(w)))
             {
                 Substring = true,
                 DeclineOverCap = true,
