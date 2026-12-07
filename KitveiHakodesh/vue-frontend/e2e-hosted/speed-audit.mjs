@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Speed rig (issue #403): the REAL desktop app, built twice (two commits), started and searched in turns
+ * Speed rig (issue #403): the REAL desktop app, built at several commits, started and searched in turns
  * on one machine, so every number has a before and an after from the same run.
  *
  *   node e2e-hosted/speed-audit.mjs --side base=<app folder> --side head=<app folder>
@@ -29,6 +29,11 @@
  *   - user space quick search (userSpaceSearch) and indexed folder text search (userSpaceFolderIndexSearchStream);
  *   - dictionary lookup (dictLookup);
  *   - after 150 s idle: home quick search and full-text search again.
+ * Book view (what the reader sees; times from the action to the text drawn in its window):
+ *   - open a book (the openTab a result or catalog click makes) -> its lines on screen;
+ *   - click a line (a real mouse click) -> its commentaries on screen;
+ *   - the full-text search page opened -> its search box on screen;
+ *   - a start with the last session's book restored (desktop and Word pane): spawn -> lines, -> commentaries.
  * Output: RESULT lines (median, quartiles, samples) and one TABLE at the end.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -266,6 +271,165 @@ const HOME_BOX = { inputSelector: '.home-search-bar__field', listSelector: '.glo
 const FTS_ARGS = (query) => ({ query, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
 const GLOBAL_ARGS = (q) => ({ query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })
 
+// ── book view: what the reader sees ─────────────────────────────────────────
+const BOOK_LINE = '.lines-content .line'
+const COMMENTARY_LINE = '.commentary-view .scroller-host .line'
+const BOOKS = ['ברכות', 'בראשית', 'משנה ברורה', 'רמבם הלכות']
+
+/**
+ * In the page: resolves with performance.now() when an element matching `selector` with text shows in one of the
+ * app's windows and its text is not `notText` (5 ms checks; the page's timers run unthrottled). `atStart` = it was
+ * there at the first check (then the time is only an upper bound).
+ */
+const waitDrawn = (page, selector, notText = null, timeoutMs = 60_000) => page.evaluate(([sel, not, limit]) => new Promise((resolve, reject) => {
+  const t0 = performance.now()
+  let first = true
+  const check = () => {
+    for (const w of window.__khTest.allHostWindows()) {
+      for (const e of w.document.querySelectorAll(sel)) {
+        const text = (e.textContent ?? '').trim()
+        if (text && e.offsetParent && text !== not) { resolve({ at: performance.now(), atStart: first, text }); return }
+      }
+    }
+    first = false
+    if (performance.now() - t0 > limit) reject(new Error(`${sel} not drawn in ${limit} ms`))
+    else setTimeout(check, 5)
+  }
+  check()
+}), [selector, notText, timeoutMs])
+
+const firstText = (page, selector) => page.evaluate((sel) => {
+  for (const w of window.__khTest.allHostWindows()) for (const e of w.document.querySelectorAll(sel)) { const t = (e.textContent ?? '').trim(); if (t && e.offsetParent) return t }
+  return null
+}, selector)
+
+async function bookIdOf(page, title) {
+  const r = await call(page, 'catalogSearch', { query: title, categoryIds: [], firstRows: 1 })
+  const id = r.r.firstRows?.[0]?.bookId
+  if (!id) throw new Error(`no book for ${title}`)
+  return id
+}
+
+/** The window (Playwright page) that draws `selector`, and the screen point on the text of its `n`th match. */
+async function textPoint(browser, selector, n) {
+  for (const pg of browser.contexts().flatMap((c) => c.pages())) {
+    const pt = await pg.evaluate(([sel, i]) => {
+      const lines = [...document.querySelectorAll(sel)].filter((e) => (e.textContent ?? '').trim() && e.offsetParent)
+      const line = lines[Math.min(i, lines.length - 1)]
+      if (!line) return null
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        if (!t.textContent.trim()) continue
+        const range = document.createRange(); range.setStart(t, 0); range.setEnd(t, Math.min(2, t.textContent.length))
+        const r = range.getBoundingClientRect()
+        if (r.width > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      return null
+    }, [selector, n]).catch(() => null)
+    if (pt) return { pg, pt }
+  }
+  throw new Error(`no text of ${selector} on screen`)
+}
+
+/** Clicks the `n`th book line (a real mouse click in its window); ms from the click to new commentary text drawn. */
+async function clickLineForCommentary(browser, page, n) {
+  const before = await firstText(page, COMMENTARY_LINE)
+  const { pg, pt } = await textPoint(browser, BOOK_LINE, n)
+  const clicked = page.evaluate(() => new Promise((resolve) => {
+    for (const w of window.__khTest.allHostWindows()) w.addEventListener('mousedown', () => resolve(performance.now()), { once: true, capture: true })
+  }))
+  await pg.mouse.click(pt.x, pt.y)
+  const t0 = await clicked
+  const drawn = await waitDrawn(page, COMMENTARY_LINE, before, 30_000)
+  return drawn.at - t0
+}
+
+/**
+ * Book view as a reader uses it: open a book (the same openTab a search result or catalog click makes) until its
+ * lines are on screen, then click lines until their commentaries are on screen; the full-text search page opened
+ * until its box shows. Leaves ברכות open with a line chosen and the commentary panel shown, for the restored start.
+ */
+async function bookSession(side) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  try {
+    await openRoute(page, '/', HOME_BOX.inputSelector)
+    const ids = {}
+    for (const title of BOOKS) await attempt(`book id ${title}`, async () => { ids[title] = await bookIdOf(page, title) })
+    for (const round of [0, 1]) {
+      for (const title of [...BOOKS].reverse()) {
+        if (!ids[title]) continue
+        await attempt(`open ${title}`, async () => {
+          await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route === '/book-view') s.closeTab(t.id) })
+          await waitFor('no book lines', async () => (await firstText(page, BOOK_LINE)) == null, 10_000, 20)
+          const t0 = await page.evaluate(([id, title]) => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId: id }); return t }, [ids[title], title])
+          const drawn = await waitDrawn(page, BOOK_LINE)
+          record(`book view: open a book -> lines on screen${round === 0 ? ' (first open)' : ''}`, side.name, drawn.at - t0)
+          if (!(await page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))))) {
+            await page.evaluate(() => window.__khTest.bookViewStore.toggleCommentaryPanel('bottom'))
+            await waitFor('commentary panel', () => page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))), 10_000, 20)
+          }
+          for (const n of [2, 5]) record('book view: click a line -> commentaries on screen', side.name, await clickLineForCommentary(browser, page, n))
+        })
+      }
+    }
+    await attempt('full-text search page', async () => {
+      const t0 = await page.evaluate(() => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/search', title: '/search' }); return t })
+      const shown = await page.evaluate(() => new Promise((resolve) => {
+        const check = () => window.__khTest.allHostWindows().some((w) => [...w.document.querySelectorAll('.search-input')].some((e) => e.offsetParent)) ? resolve(performance.now()) : setTimeout(check, 5)
+        check()
+      }))
+      record('full-text search page: open -> search box on screen', side.name, shown - t0)
+    })
+    // the restored start opens ברכות with a line chosen
+    await attempt('leave ברכות open', async () => {
+      await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route !== '/') s.closeTab(t.id) })
+      await page.evaluate(([id]) => window.__khTest.tabStore.openTab({ route: '/book-view', title: 'ברכות', bookId: id }), [ids['ברכות']])
+      await waitDrawn(page, BOOK_LINE)
+      await clickLineForCommentary(browser, page, 3)
+    })
+  } finally {
+    await browser.close().catch(() => {})
+    await closeGracefully(side)
+  }
+}
+
+/** Closes the app the way a user does (the window's close, so the session is saved), then makes sure all is gone. */
+async function closeGracefully(side) {
+  spawnSync('taskkill', ['/T', '/IM', path.basename(hostExe(side))], { stdio: 'ignore' })
+  const until = Date.now() + 20_000
+  while (Date.now() < until) {
+    const r = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${path.basename(hostExe(side))}`], { encoding: 'utf8' })
+    if (!r.stdout.includes(path.basename(hostExe(side)))) break
+    await sleep(250)
+  }
+  killAll()
+}
+
+/** A start with the last session's book restored: ms from the spawn until its lines, then its commentaries, are on screen. */
+async function timeBookStartup(side, wordPane = false) {
+  const stage = wordPane ? 'word pane, book restored: ' : 'startup, book restored: '
+  const run = await launch(side, wordPane)
+  // attach as early as the browser allows, so the page is watched while it draws
+  const { browser, page } = await attach(run)
+  try {
+    if (!(await page.evaluate(() => window.__khTest.tabStore.tabs.some((t) => t.route === '/book-view')))) throw new Error('no book tab restored')
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin)
+    const page0 = timeOrigin - run.t0
+    const lines = await waitDrawn(page, BOOK_LINE, null, 120_000)
+    const commentary = await waitDrawn(page, COMMENTARY_LINE, null, 60_000).catch(() => null)
+    if (lines.atStart) log(`  ${side.name}: lines were drawn before the rig could watch (time is an upper bound)`)
+    record(stage + 'lines on screen', side.name, page0 + lines.at)
+    if (commentary) record(stage + 'commentaries on screen', side.name, page0 + commentary.at)
+    await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 60_000, 25)
+    record(stage + 'snapshot hidden (contentReady)', side.name, hostStages(run)['page contentReady'])
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
 async function searchSession(side, docsFolder) {
   const run = await launch(side)
   await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
@@ -445,6 +609,16 @@ try {
       const side = sides[(i + r) % sides.length]
       log(`word pane round ${r} ${side.name}`)
       await attempt(`word pane ${side.name}`, () => timeStartup(side, true))
+    }
+  }
+  // book view: open, commentaries, the full-text page; then starts with that book restored
+  for (const side of sides) { log(`book session ${side.name}`); await attempt(`book session ${side.name}`, () => bookSession(side)) }
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(i + r) % sides.length]
+      log(`book startup round ${r} ${side.name}`)
+      await attempt(`book startup ${side.name}`, () => timeBookStartup(side))
+      await attempt(`word pane book startup ${side.name}`, () => timeBookStartup(side, true))
     }
   }
   // searches: one session per side, twice, in the order A B B A
