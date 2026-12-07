@@ -129,6 +129,8 @@ pub struct App {
     side_scroll: i32,
     /// A narrow window: what the selected day's row shows opened (0 = זמני היום, 1 = לימוד יומי).
     open: Option<usize>,
+    /// Scroll the opened day into view at the next paint.
+    reveal: bool,
     side_content: i32,
     settings_dlg: Option<dialogs::SettingsDialog>,
     reminders_dlg: Option<dialogs::RemindersDialog>,
@@ -459,6 +461,7 @@ impl App {
                     self.open = None;
                 } else {
                     self.open = Some(i);
+                    self.reveal = true;
                     if self.selected != d {
                         self.go_to(d);
                     }
@@ -1006,6 +1009,7 @@ pub fn run() {
             side_scroll: 0,
             // The screenshots show a day opened.
             open: shot.is_some().then_some(0),
+            reveal: false,
             side_content: 0,
             settings_dlg: None,
             reminders_dlg: None,

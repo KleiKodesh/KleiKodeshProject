@@ -80,6 +80,7 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
         let mut y = start;
         let pad = c.px(12.0);
         let line = mix(t.bg, t.border, 0.8);
+        let mut opened = None;
         for row in app.week.clone() {
             // The seven days fill the window's height (no shorter than the pills need).
             let rh = ((area.bottom - area.top) / 7).max(c.px(72.0));
@@ -131,10 +132,27 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
                 y = panel_body(app, c, area.left + pad, area.right - area.left - 2 * pad, y + pad, i) + pad;
                 // The open part belongs to the day: its tint, its accent edge.
                 c.fill(rect(area.right - c.px(3.0), body_top, c.px(3.0), y - body_top), t.accent);
+                opened = Some((body_top - rh, y));
                 c.fill(rect(area.left, y - 1, area.right - area.left, 1), line);
             }
         }
         app.side_content = y - start;
+        // A day just opened: scroll so its row and what opened are in view (the row first).
+        if std::mem::take(&mut app.reveal)
+            && let Some((top, bottom)) = opened
+        {
+            let view = area.bottom - area.top;
+            let (top, bottom) = (top - start, bottom - start);
+            let mut s = app.side_scroll;
+            if bottom - s > view {
+                s = bottom - view;
+            }
+            s = s.min(top).max(0);
+            if s != app.side_scroll {
+                app.side_scroll = s;
+                app.invalidate();
+            }
+        }
         for hit in app.hits[first_hit..].iter_mut() {
             hit.0.top = hit.0.top.max(area.top);
             hit.0.bottom = hit.0.bottom.min(area.bottom);
