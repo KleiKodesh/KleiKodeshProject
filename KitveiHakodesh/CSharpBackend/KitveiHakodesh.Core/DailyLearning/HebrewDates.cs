@@ -40,6 +40,9 @@ public static class HebrewDates
         bool thousands = yearWord.Length > 2 && yearWord[0] == 'ה';
         if (Value(words[0]) is not int day || Value(thousands ? yearWord[1..] : yearWord) is not int year) return null;
         if (year < 1000) year += 5000;
+        // .NET's HebrewCalendar knows 5343-5999 only and throws outside them (IsLeapYear too): a note
+        // line of three Hebrew words ("שלום עולם ומלואו" = year 5089) failed the whole log.
+        if (year < 5343 || year > 5999) return null;
         string monthText = string.Join(' ', words[1..^1]);
         if (MonthNumber(monthText, year) is not int month) return null;
         if (year < 5001 || year > 6999 || month > Calendar.GetMonthsInYear(year) || day < 1 || day > Calendar.GetDaysInMonth(year, month)) return null;
