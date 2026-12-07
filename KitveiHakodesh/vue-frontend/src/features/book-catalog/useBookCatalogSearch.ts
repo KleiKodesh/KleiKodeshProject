@@ -14,7 +14,6 @@
  */
 
 import { ref, shallowReactive, watch, type Ref } from 'vue'
-import { uiThrottle } from '@/composables/uiThrottle'
 import { summaryBook, type SearchBook } from '@/stores/bookSummaries'
 import { catalogSearch, globalSearchRows, GLOBAL_SEARCH_SEGMENT, type GlobalSearchRow } from '@/webview-host/bridge'
 import { reportCatalogTocSearchResponse, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
@@ -113,15 +112,6 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     listKey.value++
   }
 
-  // The search runs on every keystroke; the LIST on screen changes only when answers stop arriving
-  // (leading + trailing debounce, composables/uiThrottle). Same as useGlobalSearch.
-  type Shown = { id: string; total: number; first: GlobalSearchRow[] }
-  const shown = uiThrottle<Shown>((v) => show(v.id, v.total, v.first))
-  function apply(id: string, total: number, first: GlobalSearchRow[], immediate = false) {
-    if (immediate) shown.immediate({ id, total, first })
-    else shown.push({ id, total, first })
-  }
-
   async function ensureRows(start: number, end: number): Promise<void> {
     const id = searchId
     if (start > 0) scrolledAway = true
@@ -149,7 +139,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
   async function run(query: string): Promise<void> {
     const generation = ++searchGeneration
     if (!query) {
-      apply('', 0, [], true)
+      show('', 0, [])
       searching.value = false
       return
     }
@@ -163,14 +153,14 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
         reportCatalogTocSearchResponse(catalog)
         // Terminal failure (index unreadable, or no seforim DB) - stop polling; the
         // shared index status tells the user why.
-        if (catalog.error || catalog.dbMissing || catalog.buildFailure) { apply('', 0, [], true); break }
+        if (catalog.error || catalog.dbMissing || catalog.buildFailure) { show('', 0, []); break }
         if (catalog.ready && !catalog.superseded) {
           // The same list as the one shown (typing through letters that do not change the matches):
           // keep it, so the list is not redrawn.
           const total = res.counts[GLOBAL_SEARCH_SEGMENT.catalog] ?? 0
           const same = total === count.value && res.firstRows.slice(0, SAME_LIST_ROWS).every((row, i) => rows.get(i)?.uid === toItem(row)?.uid)
-          if (same) { shown.cancel(); searchId = res.searchId }
-          else apply(res.searchId, total, res.firstRows)
+          if (same) searchId = res.searchId
+          else show(res.searchId, total, res.firstRows)
           break
         }
         // superseded (requests raced on the pipe) -> re-issue promptly; not ready (index still building) -> poll slowly.
@@ -180,7 +170,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     } catch {
       if (generation === searchGeneration) {
         reportSearchIndexStatus('catalogToc', { kind: 'unavailable', reason: 'serviceError' })
-        apply('', 0, [], true)
+        show('', 0, [])
       }
     } finally {
       if (generation === searchGeneration) searching.value = false

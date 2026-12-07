@@ -21,7 +21,6 @@
 import { t } from '@/i18n'
 import { ref, watch, computed, onUnmounted } from 'vue'
 import { refDebounced } from '@vueuse/core'
-import { uiThrottle } from '@/composables/uiThrottle'
 import { fileSystemSearch, fileSystemSearchWarmup, localFileIndexStatus } from '@/webview-host/bridge'
 import { reportLocalFileIndexState, reportLocalFileSearchFailure, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -132,7 +131,8 @@ export function useLocalFileSearch(
   const debouncedQuery = refDebounced(searchQuery, DEBOUNCE_MS)
   let generation = 0
   type Shown = { total: number; items: typeof rawResults.value }
-  const shown = uiThrottle<Shown>((v) => { totalCount.value = v.total; rawResults.value = v.items })
+  // Each answer shows as it lands (an older one is dropped by `generation`).
+  const show = (v: Shown) => { totalCount.value = v.total; rawResults.value = v.items }
 
   async function runSearch(rawQuery: string) {
     const thisGeneration = ++generation
@@ -140,7 +140,7 @@ export function useLocalFileSearch(
 
     const trimmed = (rawQuery ?? '').trim()
     if (!trimmed) {
-      shown.immediate({ total: 0, items: [] })
+      show({ total: 0, items: [] })
       searching.value = false
       stopIndexStatusPolling()
       return
@@ -159,12 +159,12 @@ export function useLocalFileSearch(
       if (response.error) {
         void reportLocalFileSearchFailure()
         errorMessage.value = response.error
-        shown.immediate({ total: 0, items: [] })
+        show({ total: 0, items: [] })
         return
       }
 
       reportSearchIndexStatus('localFiles', { kind: 'ready' })
-      shown.push({ total: response.total ?? 0, items: (response.results ?? []).map((item) => ({
+      show({ total: response.total ?? 0, items: (response.results ?? []).map((item) => ({
         fileName: item.fileName,
         path: item.path,
         fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
@@ -177,7 +177,7 @@ export function useLocalFileSearch(
       if (thisGeneration !== generation) return
       void reportLocalFileSearchFailure()
       errorMessage.value = error instanceof Error ? error.message : t('localFileSearch.searchError')
-      shown.immediate({ total: 0, items: [] })
+      show({ total: 0, items: [] })
     } finally {
       if (thisGeneration === generation) {
         searching.value = false
