@@ -12,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       base_ref:
-        description: "The 'before' commit (master + the stage marks)"
-        default: "0e743a70da8c87cfd2952f7de9ec42f17d442dc2"
+        description: "The 'before' commit (default: this branch's stage-marks commit, master + the marks)"
+        default: ""
       rounds:
         description: "Startup launches per side"
         default: "7"
@@ -28,8 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive, path: head, fetch-depth: 60 }
-      - uses: actions/checkout@v4
-        with: { submodules: recursive, path: base, ref: "${{ inputs.base_ref || '0e743a70da8c87cfd2952f7de9ec42f17d442dc2' }}" }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - uses: actions/setup-node@v4
@@ -39,8 +37,13 @@ jobs:
       - name: Sides (base, then each commit that changes the app)
         shell: bash
         run: |
-          base=$(git -C base rev-parse HEAD)
-          echo "base $base $(git -C base log -1 --format=%s)"
+          base="${{ inputs.base_ref }}"
+          [ -n "$base" ] || base=$(git -C head log -1 --format=%H --grep='^Speed rig: startup stage marks')
+          [ -n "$base" ] || { echo "no stage-marks commit found"; exit 1; }
+          git -C head fetch -q --depth=1 origin "$base" 2>/dev/null || true
+          echo "base $base $(git -C head log -1 --format=%s $base)"
+          git -C head worktree add -f ../base "$base" >/dev/null
+          git -C base submodule update --init --recursive --depth 1 >/dev/null || git -C base submodule update --init --recursive
           sides="base"
           for c in $(git -C head log --reverse --format=%H "$base"..HEAD -- . ':!.github' ':!KitveiHakodesh/vue-frontend/e2e-hosted'); do
             name=${c:0:8}; sides="$sides $name"
