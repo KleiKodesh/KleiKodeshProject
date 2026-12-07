@@ -164,7 +164,6 @@ impl Fonts {
     pub fn len(&self) -> usize {
         self.map.len()
     }
-
 }
 
 /// A dropped cache deletes its fonts (a dialog's owner-drawn rows make one per draw).
