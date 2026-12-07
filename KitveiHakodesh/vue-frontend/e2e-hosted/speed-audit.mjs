@@ -96,7 +96,7 @@ const appRootOf = (side) => path.join(work, side.name, 'app-root')
 const startupLogOf = (side) => path.join(appRootOf(side), 'logs', 'pdf-open.log')
 
 /** Starts the host as a user does (nothing running before), returns the spawn time and the DevTools port. */
-async function launch(side) {
+async function launch(side, wordPane = false) {
   killAll()
   await waitFor('no service pipe before a launch', async () => !pipeUp(), 20_000, 100)
   const port = await freePort()
@@ -106,6 +106,8 @@ async function launch(side) {
     KH_TEST_PROFILE_DIR: path.join(work, side.name, 'profile'),
     KH_TEST_FULL_START: '1',
     KHS_APP_ROOT: appRootOf(side),
+    // The Word pane's start: the viewer brings up the browser and the service itself.
+    ...(wordPane ? { KH_TEST_WORD_PANE: '1' } : {}),
   }
   const exe = hostExe(side)
   const logBefore = fs.existsSync(startupLogOf(side)) ? fs.statSync(startupLogOf(side)).size : 0
@@ -137,8 +139,9 @@ async function attach(run) {
 }
 
 /** One launch timed stage by stage, everything relative to the spawn. */
-async function timeStartup(side) {
-  const run = await launch(side)
+async function timeStartup(side, wordPane = false) {
+  const run = await launch(side, wordPane)
+  const stage = wordPane ? 'word pane: ' : 'startup: '
   let pipeAt = null
   const pipePoll = (async () => { while (pipeAt == null && Date.now() - run.t0 < 60_000) { if (pipeUp()) pipeAt = Date.now() - run.t0; else await sleep(10) } })()
   await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
@@ -158,17 +161,17 @@ async function timeStartup(side) {
     })
     const page0 = p.timeOrigin - run.t0 // the page's navigation start, from the spawn
     const at = (v) => (v == null ? null : page0 + v)
-    record('startup: host main', side.name, host['main'])
-    record('startup: service pipe listening', side.name, pipeAt)
-    record('startup: browser environment ready', side.name, host['browser environment ready'])
-    record('startup: webview ready', side.name, host['webview ready'])
-    record('startup: navigate', side.name, host['navigate'])
-    record('startup: page loaded (html)', side.name, host['page loaded'])
-    record('startup: bundle ran (kh:main)', side.name, at(p.main))
-    record('startup: mounted', side.name, at(p.mounted))
-    record('startup: first service reply', side.name, at(p.firstReply))
-    record('startup: first usable UI (contentReady)', side.name, at(p.contentReady))
-    record('startup: service calls before contentReady (count)', side.name, p.startupCalls)
+    record(stage + 'host main', side.name, host['main'])
+    record(stage + 'service pipe listening', side.name, pipeAt)
+    record(stage + 'browser environment ready', side.name, host['browser environment ready'])
+    record(stage + 'webview ready', side.name, host['webview ready'])
+    record(stage + 'navigate', side.name, host['navigate'])
+    record(stage + 'page loaded (html)', side.name, host['page loaded'])
+    record(stage + 'bundle ran (kh:main)', side.name, at(p.main))
+    record(stage + 'mounted', side.name, at(p.mounted))
+    record(stage + 'first service reply', side.name, at(p.firstReply))
+    record(stage + 'first usable UI (contentReady)', side.name, at(p.contentReady))
+    record(stage + 'service calls before contentReady (count)', side.name, p.startupCalls)
   } finally {
     await browser.close().catch(() => {})
     killAll()
@@ -435,6 +438,13 @@ try {
       const side = sides[(i + r) % sides.length]
       log(`startup round ${r} ${side.name}`)
       await timeStartup(side)
+    }
+  }
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(i + r) % sides.length]
+      log(`word pane round ${r} ${side.name}`)
+      await attempt(`word pane ${side.name}`, () => timeStartup(side, true))
     }
   }
   // searches: one session per side, twice, in the order A B B A
