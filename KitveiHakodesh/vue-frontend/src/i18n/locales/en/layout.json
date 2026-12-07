@@ -132,6 +132,11 @@
     "closeTab": "Close tab",
     "openTabs": "Open tabs",
     "closeOthers": "Close other tabs",
+    "pinTab": "Pin tab",
+    "unpinTab": "Unpin tab",
+    "duplicateTab": "Duplicate tab",
+    "reopenClosedTab": "Reopen closed tab",
+    "moveToNewWindow": "Move tab to new window",
     "closeToStart": "Close tabs to the start",
     "closeToEnd": "Close tabs to the end"
   }

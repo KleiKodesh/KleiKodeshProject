@@ -191,6 +191,8 @@ export interface Tab {
    * window this page opened and draws itself (AppWindowLayer.vue - the VS Code model).
    */
   windowKey?: string
+  /** Persisted - pinned on the strip: icon only, kept at the start of its window's tabs, spared by "close others". */
+  pinned?: boolean
 }
 
 /**
@@ -296,6 +298,7 @@ const TRANSIENT_FIELDS = [
 const WATCHED_FIELDS = [
   'id',
   'windowKey',
+  'pinned',
   'title',
   'route',
   'localFileName',
@@ -432,9 +435,13 @@ export const useTabStore = defineStore('tabs', () => {
     // tab then got 404 for its own file in the new window.
     const rest = tabs.value.filter((t) => t !== tab)
     const moved: Tab = { ...tab }
+    // A tab carried to another window leaves its pin behind, and lands after that window's pinned tabs.
+    delete moved.pinned
     if (to === '') delete moved.windowKey
     else moved.windowKey = to
     const inTarget = rest.filter((t) => (t.windowKey ?? '') === to)
+    const pinnedInTarget = inTarget.filter((t) => t.pinned).length
+    if (position >= 0) position = Math.max(position, pinnedInTarget)
     const before = position >= 0 && position < inTarget.length ? inTarget[position] : undefined
     rest.splice(before ? rest.indexOf(before) : rest.length, 0, moved)
     tabs.value = rest
@@ -450,12 +457,82 @@ export const useTabStore = defineStore('tabs', () => {
     if (!tab) return
     const windowKey = tab.windowKey ?? ''
     const siblings = tabsIn(windowKey).filter((t) => t !== tab)
-    const clamped = Math.max(0, Math.min(position, siblings.length))
+    // Pinned tabs stay at the start: each kind moves only among its own.
+    const pinnedCount = siblings.filter((t) => t.pinned).length
+    const clamped = tab.pinned
+      ? Math.max(0, Math.min(position, pinnedCount))
+      : Math.max(pinnedCount, Math.min(position, siblings.length))
     if (tabsIn(windowKey).indexOf(tab) === clamped) return
     const rest = tabs.value.filter((t) => t !== tab)
     const before = siblings[clamped]
     rest.splice(before ? rest.indexOf(before) : rest.indexOf(siblings[siblings.length - 1]!) + 1, 0, tab)
     tabs.value = rest
+  }
+
+  /** Pins or unpins a tab: a pinned tab goes to the end of its window's pinned tabs, an unpinned one right after them. */
+  function togglePinTab(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const pinnedCount = tabsIn(tab.windowKey ?? '').filter((t) => t.pinned && t !== tab).length
+    if (tab.pinned) delete tab.pinned
+    else tab.pinned = true
+    reorderTab(tabId, pinnedCount)
+  }
+
+  /** Settings and the like hold app-wide state: one tab each, never a copy. */
+  function canDuplicateTab(tabId: string): boolean {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    return !!tab && !SINGLE_TAB_ROUTES.includes(tab.route)
+  }
+
+  /**
+   * Opens `entry` (a tab's saved fields) as a new tab in `windowKey`, at `index` among its tabs, where its reader
+   * left it; `keepPin` keeps it pinned (placed among the pinned tabs). Only with a tab strip: without one (or in
+   * fullscreen) openTab would replace the tab being read.
+   */
+  function openTabAt(entry: Tab, position: LocationPosition | undefined, windowKey: string, index: number, keepPin = false) {
+    if (!hasNativeChromeTabs || isWindowFullscreen()) return
+    const { id: _id, pinned, windowKey: _window, ...fields } = entry
+    const patch: Omit<Tab, 'id'> = { ...fields, windowKey }
+    if (keepPin && pinned) patch.pinned = true
+    if (position) applyLocationPosition(patch, locationFromTab(entry, 0, position))
+    const tab = openTab(patch)
+    reorderTab(tab.id, index)
+    // A local file is served under a per-tab address (not saved with the tab): the new tab gets its own.
+    if ((tab.route === '/pdf-view' || tab.route === '/html-view') && (tab.localFilePath || tab.localFileHbBookId))
+      void useLocalFileStore().restoreTab(tab.id)
+  }
+
+  /** Opens a copy of the tab right after it, at the same place in the same document. */
+  function duplicateTab(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab || !canDuplicateTab(tabId)) return
+    const windowKey = tab.windowKey ?? ''
+    openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1)
+  }
+
+  // Tabs the reader closed, newest last: "Reopen closed tab" brings them back in order.
+  interface ClosedTab { entry: Tab; position?: LocationPosition; windowKey: string; index: number }
+  const closedTabs = ref<ClosedTab[]>([])
+  const MAX_CLOSED_TABS = 25
+
+  function rememberClosedTab(tab: Tab) {
+    // A blank home tab is nothing to bring back; settings is reached from its own button.
+    if ((tab.route === '/' && !tab.pinned) || SINGLE_TAB_ROUTES.includes(tab.route)) return
+    const windowKey = tab.windowKey ?? ''
+    closedTabs.value = [
+      ...closedTabs.value.slice(-(MAX_CLOSED_TABS - 1)),
+      { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab) },
+    ]
+  }
+
+  /** Brings back the last closed tab, into its own window when that is still open, else the one in use. */
+  function reopenClosedTab() {
+    const last = closedTabs.value[closedTabs.value.length - 1]
+    if (!last) return
+    closedTabs.value = closedTabs.value.slice(0, -1)
+    const windowKey = last.windowKey in activeByWindow.value && !(last.windowKey === '' && mainWindowClosed) ? last.windowKey : focusedWindow.value
+    openTabAt(last.entry, last.position, windowKey, last.index, true)
   }
 
   // After `goneTabId` left `windowKey`: an emptied extra window closes; an emptied main
@@ -1303,13 +1380,18 @@ export const useTabStore = defineStore('tabs', () => {
     approvedPdfClose.delete(id)
   }
 
-  /** `withWindow`: the tab closes because its window was closed (closeWindow), not on its own. */
-  function closeTab(id: string, withWindow = false) {
+  /**
+   * `withWindow`: the tab closes because its window was closed (closeWindow), not on its own.
+   * `byReader`: the reader closed it (strip, menu, Ctrl+W): "Reopen closed tab" can bring it back.
+   */
+  function closeTab(id: string, withWindow = false, byReader = false) {
     const idx = tabs.value.findIndex((t) => t.id === id)
     if (idx === -1) return
     const tab = tabs.value[idx]!
-    if (guardPdfClose([tab], () => closeTab(id, withWindow))) return
+    if (guardPdfClose([tab], () => closeTab(id, withWindow, byReader))) return
     releasePdfCloseState(id)
+    // Read the tab's place before its per-tab state is dropped.
+    if (byReader) rememberClosedTab(tab)
     disposeClosedTab(id)
     // The next active tab is the closed tab's neighbour in its own window.
     const windowKey = tab.windowKey ?? ''
@@ -1575,6 +1657,11 @@ export const useTabStore = defineStore('tabs', () => {
     activeIdIn,
     focusWindow,
     moveTabToWindow,
+    togglePinTab,
+    canDuplicateTab,
+    duplicateTab,
+    closedTabs,
+    reopenClosedTab,
     reorderTab,
     openNewWindow,
     openWindowForWaitingTabs,

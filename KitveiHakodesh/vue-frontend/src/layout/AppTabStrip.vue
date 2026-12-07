@@ -12,7 +12,8 @@ import { computed, nextTick, onScopeDispose, ref, watch, watchEffect } from 'vue
 import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import {
-  IconAdd16Regular, IconChevronDown16Regular, IconChevronLeft16Regular, IconChevronRight16Regular, IconDismiss12Regular,
+  IconAdd16Regular, IconArrowUndo20Regular, IconChevronDown16Regular, IconChevronLeft16Regular, IconChevronRight16Regular,
+  IconDismiss12Regular, IconDismiss20Regular, IconDocumentCopy20Regular, IconPin20Regular, IconPinOff20Regular, IconWindowNew20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
@@ -76,27 +77,41 @@ function onTabList() {
   toggleTabList(windowKey)
 }
 
-// ── Right-click menu: close, close others, close to the left / right ──────────
+// ── Right-click menu: pin, duplicate, new window, close (pinned tabs are spared by the group closes), reopen ──
 
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 const menuTabId = ref<string | null>(null)
 
-/** Closes every tab of this window matching `pick`, the ones furthest from the clicked tab first. */
-function closeWhere(pick: (index: number, clicked: number) => boolean) {
+/** The unpinned tabs of this window matching `pick` (index in the window, clicked tab's index). */
+function tabsWhere(pick: (index: number, clicked: number) => boolean): Tab[] {
   const list = tabs.value
   const clicked = list.findIndex((tab) => tab.id === menuTabId.value)
-  if (clicked < 0) return
-  for (const [index, tab] of [...list.entries()].reverse()) if (pick(index, clicked)) closeStripTab(tab.id)
+  if (clicked < 0) return []
+  return list.filter((tab, index) => !tab.pinned && pick(index, clicked))
+}
+
+/** Closes them, the ones furthest from the clicked tab first. */
+function closeWhere(pick: (index: number, clicked: number) => boolean) {
+  for (const tab of tabsWhere(pick).reverse()) closeStripTab(tab.id)
 }
 
 const menuItems = computed<ContextMenuItem[]>(() => {
-  const list = tabs.value
-  const clicked = list.findIndex((tab) => tab.id === menuTabId.value)
+  const id = menuTabId.value
+  const tab = tabs.value.find((x) => x.id === id)
+  if (!id || !tab) return []
   return [
-    { label: t('layout.tabStrip.closeTab'), action: () => menuTabId.value && closeStripTab(menuTabId.value) },
-    { label: t('layout.tabStrip.closeOthers'), disabled: list.length < 2, action: () => closeWhere((i, c) => i !== c) },
-    { label: t('layout.tabStrip.closeToStart'), disabled: clicked <= 0, action: () => closeWhere((i, c) => i < c) },
-    { label: t('layout.tabStrip.closeToEnd'), disabled: clicked < 0 || clicked >= list.length - 1, action: () => closeWhere((i, c) => i > c) },
+    tab.pinned
+      ? { label: t('layout.tabStrip.unpinTab'), icon: IconPinOff20Regular, action: () => tabStore.togglePinTab(id) }
+      : { label: t('layout.tabStrip.pinTab'), icon: IconPin20Regular, action: () => tabStore.togglePinTab(id) },
+    { label: t('layout.tabStrip.duplicateTab'), icon: IconDocumentCopy20Regular, disabled: !tabStore.canDuplicateTab(id), action: () => tabStore.duplicateTab(id) },
+    { label: t('layout.tabStrip.moveToNewWindow'), icon: IconWindowNew20Regular, disabled: tabs.value.length < 2, action: () => tabStore.moveTabToWindow(id, null) },
+    { type: 'separator' },
+    { label: t('layout.tabStrip.closeTab'), icon: IconDismiss20Regular, action: () => closeStripTab(id) },
+    { label: t('layout.tabStrip.closeOthers'), disabled: tabsWhere((i, c) => i !== c).length === 0, action: () => closeWhere((i, c) => i !== c) },
+    { label: t('layout.tabStrip.closeToStart'), disabled: tabsWhere((i, c) => i < c).length === 0, action: () => closeWhere((i, c) => i < c) },
+    { label: t('layout.tabStrip.closeToEnd'), disabled: tabsWhere((i, c) => i > c).length === 0, action: () => closeWhere((i, c) => i > c) },
+    { type: 'separator' },
+    { label: t('layout.tabStrip.reopenClosedTab'), icon: IconArrowUndo20Regular, disabled: tabStore.closedTabs.length === 0, action: () => tabStore.reopenClosedTab() },
   ]
 })
 
@@ -191,7 +206,7 @@ const stripStyle = computed(() => ({
         :key="tab.id"
         :data-tab-id="tab.id"
         class="app-tab-strip-tab"
-        :class="{ active: tab.id === activeId, dragging: tab.id === drag.draggingId.value }"
+        :class="{ active: tab.id === activeId, pinned: tab.pinned, dragging: tab.id === drag.draggingId.value }"
         :style="tab.id === drag.draggingId.value ? { '--drag-x': `${drag.dragX.value}px` } : undefined"
         role="tab"
         :aria-selected="tab.id === activeId"
@@ -202,8 +217,9 @@ const stripStyle = computed(() => ({
         @contextmenu.prevent="onTabContextMenu($event, tab)"
       >
         <AppTabIcon :tab="tab" />
-        <span class="app-tab-strip-title">{{ catalogBookTitle(tab) }}</span>
+        <span v-if="!tab.pinned" class="app-tab-strip-title">{{ catalogBookTitle(tab) }}</span>
         <button
+          v-if="!tab.pinned"
           type="button"
           class="app-tab-strip-close"
           :title="t('layout.tabStrip.closeTab')"
@@ -359,6 +375,14 @@ const stripStyle = computed(() => ({
 }
 .app-tab-strip-tab.active .app-tab-strip-close {
   display: flex !important;
+}
+/* Pinned: icon only, no close button, a fixed small width that never shrinks. */
+.app-tab-strip-tab.pinned {
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  padding-inline: 0;
+  justify-content: center;
 }
 .app-tab-strip-close:hover {
   background: var(--hover-bg);

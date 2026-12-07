@@ -132,6 +132,11 @@
     "closeTab": "סגור לשונית זו",
     "openTabs": "לשוניות פתוחות",
     "closeOthers": "סגור את כל הלשוניות האחרות",
+    "pinTab": "נעץ לשונית",
+    "unpinTab": "בטל נעיצת לשונית",
+    "duplicateTab": "שכפל לשונית",
+    "reopenClosedTab": "פתח מחדש לשונית שנסגרה",
+    "moveToNewWindow": "העבר לשונית לחלון חדש",
     "closeToStart": "סגור את כל הלשוניות שמימין",
     "closeToEnd": "סגור את כל הלשוניות שמשמאל"
   }

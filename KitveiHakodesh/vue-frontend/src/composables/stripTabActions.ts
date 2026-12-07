@@ -15,7 +15,7 @@ export function activateStripTab(tabId: string) {
 
 /** Close a strip tab. */
 export function closeStripTab(tabId: string) {
-  useTabStore().closeTab(tabId)
+  useTabStore().closeTab(tabId, false, true)
 }
 
 // Mirrors ROUTE_MAP in useAppShellPane.ts — the user's configured new-tab page.
