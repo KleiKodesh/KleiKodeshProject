@@ -356,11 +356,18 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
         return Err(Failure::apps_open(Text::new("ההתקנה בוטלה.", "Setup was cancelled."), "user kept apps open"));
     }
     reporter.step(Text::new("סוגר תוכנות פתוחות", "Closing open programs"));
-    if !apps::close(&open) {
-        return Err(Failure::apps_open(
-            Text::new("לא ניתן היה לסגור את התוכנות הפתוחות. סגרו אותן ונסו שוב.", "The open programs could not be closed. Close them and try again."),
-            "apps did not exit",
-        ));
+    let stuck = apps::close(&open);
+    if !stuck.is_empty() {
+        // Named: "Word could not be closed", "Word, the calendar could not be closed". One message
+        // per failed install, so leaking it for the 'static Text is harmless.
+        let names = |english: bool| stuck.iter().map(|a| a.name().get(english)).collect::<Vec<_>>().join(", ");
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let text = Text::new(
+            leak(format!("לא ניתן היה לסגור את: {}. סגרו ונסו שוב.", names(false))),
+            leak(format!("Could not close: {}. Close {} and try again.", names(true), if stuck.len() > 1 { "them" } else { "it" })),
+        );
+        let exes = stuck.iter().map(|a| a.exe_name()).collect::<Vec<_>>().join(", ");
+        return Err(Failure::apps_open(text, format!("did not exit: {exes}")));
     }
     Ok(())
 }

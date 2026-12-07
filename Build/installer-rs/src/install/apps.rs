@@ -23,6 +23,10 @@ impl RunningApp {
         }
     }
 
+    pub fn exe_name(self) -> &'static str {
+        self.exe()
+    }
+
     pub fn name(self) -> Text {
         match self {
             RunningApp::Word => Text::new("וורד", "Word"),
@@ -36,7 +40,7 @@ pub fn running(candidates: &[RunningApp]) -> Vec<RunningApp> {
     candidates.iter().copied().filter(|app| processes::is_running(app.exe())).collect()
 }
 
-/// Closes them and waits (generously: the user may be saving a document).
-pub fn close(apps: &[RunningApp]) -> bool {
-    apps.iter().all(|app| processes::close_gracefully(app.exe(), Duration::from_secs(90)))
+/// Closes them and waits (generously: the user may be saving a document). Returns the ones still open.
+pub fn close(apps: &[RunningApp]) -> Vec<RunningApp> {
+    apps.iter().copied().filter(|app| !processes::close_gracefully(app.exe(), Duration::from_secs(90))).collect()
 }
