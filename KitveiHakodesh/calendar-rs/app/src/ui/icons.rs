@@ -38,6 +38,10 @@ pub const CHECKMARK_CIRCLE_20_REGULAR: Icon = Icon {
     view: 20.0,
     paths: &[Path { d: "M10 2a8 8 0 1 1 0 16a8 8 0 0 1 0-16m0 1a7 7 0 1 0 0 14a7 7 0 0 0 0-14m3.358 4.646a.5.5 0 0 1 .058.638l-.058.07l-4.004 4.004a.5.5 0 0 1-.638.058l-.07-.058l-2-2a.5.5 0 0 1 .638-.765l.07.058L9 11.298l3.651-3.652a.5.5 0 0 1 .707 0", evenodd: false, paint: Paint::Current }],
 };
+pub const CHEVRON_DOWN_20_REGULAR: Icon = Icon {
+    view: 20.0,
+    paths: &[Path { d: "M15.854 7.646a.5.5 0 0 1 .001.707l-5.465 5.484a.55.55 0 0 1-.78 0L4.147 8.353a.5.5 0 1 1 .708-.706L10 12.812l5.147-5.165a.5.5 0 0 1 .707-.001", evenodd: false, paint: Paint::Current }],
+};
 pub const CHEVRON_LEFT_20_REGULAR: Icon = Icon {
     view: 20.0,
     paths: &[Path { d: "M12.353 15.854a.5.5 0 0 1-.707.001L6.162 10.39a.55.55 0 0 1 0-.78l5.484-5.464a.5.5 0 1 1 .706.708L7.188 10l5.164 5.147a.5.5 0 0 1 .001.707", evenodd: false, paint: Paint::Current }],
@@ -45,6 +49,10 @@ pub const CHEVRON_LEFT_20_REGULAR: Icon = Icon {
 pub const CHEVRON_RIGHT_20_REGULAR: Icon = Icon {
     view: 20.0,
     paths: &[Path { d: "M7.646 4.147a.5.5 0 0 1 .707-.001l5.484 5.465a.55.55 0 0 1 0 .779l-5.484 5.465a.5.5 0 0 1-.706-.708L12.812 10L7.647 4.854a.5.5 0 0 1-.001-.707", evenodd: false, paint: Paint::Current }],
+};
+pub const CHEVRON_UP_20_REGULAR: Icon = Icon {
+    view: 20.0,
+    paths: &[Path { d: "M4.147 12.353a.5.5 0 0 1-.001-.707L9.61 6.162a.55.55 0 0 1 .779 0l5.465 5.484a.5.5 0 0 1-.708.706L10 7.188l-5.146 5.164a.5.5 0 0 1-.707.001", evenodd: false, paint: Paint::Current }],
 };
 pub const DELETE_20_REGULAR: Icon = Icon {
     view: 20.0,

@@ -50,17 +50,70 @@ pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
     c.fill(rect(0, 0, w, h), t.bg);
     header(app, c, w);
     let top = c.px(HEADER);
+    if app.compact() {
+        compact(app, c, rect(0, top, w, h - top));
+        tooltip(app, c, w, h);
+        return;
+    }
     let side = if app.settings.hide_side_panel { 0 } else { c.px(SIDE).min(w / 2) };
     if side > 0 {
         side_panel(app, c, rect(0, top, side, h - top));
     }
     let area = rect(side, top, w - side, h - top);
-    if app.settings.weekly {
+    if app.weekly() {
         week(app, c, area)
     } else {
         month(app, c, area)
     }
     tooltip(app, c, w, h);
+}
+
+/// A narrow window: the week, then זמני היום and לימוד יומי as sections that open and close,
+/// all in one scrolling column.
+fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
+    let t = app.theme;
+    let first_hit = app.hits.len();
+    unsafe {
+        let saved = SaveDC(c.dc);
+        IntersectClipRect(c.dc, area.left, area.top, area.right, area.bottom);
+        let start = area.top - app.side_scroll;
+        let rows = app.week.len().max(1) as i32;
+        let mut y = start + rows * c.px(68.0);
+        week(app, c, RECT { left: area.left, top: start, right: area.right, bottom: y });
+        let pad = c.px(12.0);
+        let x = area.left + pad;
+        let wdt = area.right - area.left - 2 * pad;
+        let line = mix(t.bg, t.border, 0.8);
+        for (i, label) in ["זמני היום", "לימוד יומי"].iter().enumerate() {
+            let open = app.expanded[i];
+            let r = rect(area.left, y, area.right - area.left, c.px(TABS));
+            if contains(&r, app.mouse.0, app.mouse.1) {
+                c.fill(r, t.hover);
+            }
+            c.fill(rect(r.left, r.bottom - 1, r.right - r.left, 1), line);
+            c.text(
+                rect(x, r.top, wdt - c.px(28.0), r.bottom - r.top),
+                label,
+                SECTION,
+                if open { t.accent } else { t.text },
+                LINE | RTL,
+            );
+            let chev = if open { &icons::CHEVRON_UP_20_REGULAR } else { &icons::CHEVRON_DOWN_20_REGULAR };
+            c.icon(rect(x + wdt - c.px(24.0), r.top, c.px(24.0), r.bottom - r.top), chev, t.muted, 16.0);
+            app.hits.push((r, Action::Expand(i)));
+            y = r.bottom;
+            if open {
+                y = panel_body(app, c, x, wdt, y + pad, i) + pad;
+                c.fill(rect(area.left, y - 1, area.right - area.left, 1), line);
+            }
+        }
+        app.side_content = y - start;
+        for hit in app.hits[first_hit..].iter_mut() {
+            hit.0.top = hit.0.top.max(area.top);
+            hit.0.bottom = hit.0.bottom.min(area.bottom);
+        }
+        let _ = RestoreDC(c.dc, saved);
+    }
 }
 
 /// The hover text in a flat box below the mouse, kept inside the window.
@@ -131,7 +184,8 @@ fn header(app: &mut App, c: &mut Canvas, w: i32) {
     // Physical left to right. Time runs right to left: "next" on the left (pointing left).
     let dark = app.theme.dark;
     let panel = !app.settings.hide_side_panel;
-    let weekly = app.settings.weekly;
+    let weekly = app.weekly();
+    let compact = app.compact();
     // "Open Kitvei Hakodesh" only where it is installed (beside the calendar or one folder up).
     let kitvei = app.has_kitvei;
     let buttons: Vec<(Option<&'static Icon>, bool, Action)> = [
@@ -157,6 +211,8 @@ fn header(app: &mut App, c: &mut Canvas, w: i32) {
     ]
     .into_iter()
     .filter(|(_, _, a)| kitvei || *a != Action::OpenApp)
+    // A narrow window is always the week, with no side panel.
+    .filter(|(_, _, a)| !compact || !matches!(a, Action::Weekly | Action::Monthly | Action::TogglePanel))
     .collect();
     let b = c.px(30.0);
     let sep = c.px(9.0);
@@ -428,198 +484,7 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
         let mut y = start;
         let first_hit = app.hits.len();
 
-        let b = c.px(28.0);
-        if app.side_tab == 0 {
-            icon_button(app, c, rect(x, y, b, b), &icons::SETTINGS_20_REGULAR, false, t.muted, Action::Settings);
-            let path = app.place_path.clone();
-            let path_r = rect(x + b + c.px(6.0), y, wdt - b - c.px(6.0), b);
-            c.text(path_r, &path, LABEL_BOLD, t.text, LINE | RTL);
-            app.tips.push((path_r, path.clone()));
-            y += b;
-            let title = app.day_title.clone();
-            let (_, th) = c.measure(wdt, &title, LABEL, RTL | WRAP);
-            c.text(rect(x, y, wdt, th), &title, LABEL, t.muted, RTL | WRAP);
-            y += th + c.px(4.0);
-            // The day's candle lighting, havdalah, fasts, omer (from the week).
-            let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
-            for e in extras {
-                let text = with_sign(&e.text, e.sign);
-                let font = if e.strong { NORMAL_BOLD } else { NORMAL };
-                let (_, th) = c.measure(wdt, &text, font, RTL | WRAP);
-                c.text(rect(x, y, wdt, th), &text, font, if e.strong { t.accent } else { t.muted }, RTL | WRAP);
-                y += th + c.px(2.0);
-            }
-            let row_h = c.px(20.0);
-            // Special lines (erev Pesach, a fast, kiddush levana) above the day's.
-            for (label, time, sign) in app.specials.clone() {
-                let (tw, _) = c.measure(wdt, &time, NORMAL, LINE);
-                c.text(rect(x, y, tw + 1, row_h), &time, NORMAL, t.warning, LINE);
-                if !sign.is_empty() {
-                    c.text(
-                        rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
-                        sign,
-                        Font(10, 600, false),
-                        if sign == "+" { t.earlier } else { t.later },
-                        LINE,
-                    );
-                }
-                c.text(
-                    rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h),
-                    label,
-                    NORMAL,
-                    t.warning,
-                    LINE | RTL,
-                );
-                y += row_h;
-            }
-            if app.tomorrow {
-                c.text(rect(x, y, wdt, row_h), "זמני מחר", LABEL_BOLD, t.muted, LINE | RTL);
-                y += row_h;
-            }
-            for z in app.zmanim.clone() {
-                let color = if z.next {
-                    t.accent
-                } else if z.passed {
-                    t.muted
-                } else {
-                    t.text
-                };
-                let font = if z.next { NORMAL_BOLD } else { NORMAL };
-                let (tw, _) = c.measure(wdt, &z.time, font, LINE);
-                c.text(rect(x, y, tw + 1, row_h), &z.time, font, color, LINE);
-                let time_r = rect(x, y, tw + c.px(12.0), row_h);
-                if z.missing {
-                    app.tips.push((time_r, "השמש אינה מגיעה לזווית זו הלילה".into()));
-                } else if !z.sign.is_empty() {
-                    let tip =
-                        if z.sign == "+" { "בעיגול כלפי מטה" } else { "בעיגול כלפי מעלה" };
-                    app.tips.push((time_r, tip.into()));
-                }
-                if !z.sign.is_empty() {
-                    c.text(
-                        rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
-                        z.sign,
-                        Font(10, 600, false),
-                        if z.sign == "+" { t.earlier } else { t.later },
-                        LINE,
-                    );
-                }
-                c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), &z.label, font, color, LINE | RTL);
-                y += row_h;
-            }
-            let disclaimer = kleikodesh_zmanim::DISCLAIMER.1;
-            let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
-            c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
-            y += th;
-        } else {
-            let mut bx = x;
-            if app.has_log {
-                icon_button(app, c, rect(bx, y, b, b), &icons::EXCEL, false, t.muted, Action::OpenLog);
-                bx += b + c.px(2.0);
-                icon_button(app, c, rect(bx, y, b, b), &icons::FOLDER_OPEN_20_REGULAR, false, t.muted, Action::ShowLog);
-                bx += b + c.px(2.0);
-            }
-            icon_button(
-                app,
-                c,
-                rect(bx, y, b, b),
-                &icons::FOLDER_ARROW_RIGHT_20_REGULAR,
-                false,
-                t.muted,
-                Action::ChooseFolder,
-            );
-            bx += b + c.px(2.0);
-            let reviews = app.settings.show_reviews;
-            icon_button(
-                app,
-                c,
-                rect(bx, y, b, b),
-                if reviews { &icons::ARROW_REPEAT_ALL_OFF_20_REGULAR } else { &icons::ARROW_REPEAT_ALL_20_REGULAR },
-                reviews,
-                t.muted,
-                Action::ToggleReviews,
-            );
-            y += b + c.px(2.0);
-            if !app.log_error.is_empty() {
-                let e = app.log_error.clone();
-                let (_, th) = c.measure(wdt, &e, LABEL, RTL | WRAP);
-                c.text(rect(x, y, wdt, th), &e, LABEL, t.danger, RTL | WRAP);
-                y += th + c.px(2.0);
-            }
-            let lh = c.px(28.0);
-            for i in 0..app.lines.len() {
-                let line = app.lines[i].clone();
-                let times = app.marks.get(i).copied().unwrap_or(0);
-                let right = x + wdt - if line.review > 0 { c.px(16.0) } else { 0 };
-                // The mark button on the right, then "unmark", then the line itself.
-                let mark = rect(right - b, y, b, lh);
-                icon_button(
-                    app,
-                    c,
-                    mark,
-                    if times > 0 { &icons::CHECKMARK_CIRCLE_20_FILLED } else { &icons::CHECKMARK_CIRCLE_20_REGULAR },
-                    false,
-                    if times > 0 { t.accent } else { t.muted },
-                    Action::Mark(i),
-                );
-                if times > 1 {
-                    c.text(
-                        rect(mark.left, mark.bottom - c.px(13.0), c.px(12.0), c.px(12.0)),
-                        &times.to_string(),
-                        Font(9, 700, false),
-                        t.accent,
-                        LINE,
-                    );
-                }
-                let mut row_right = mark.left - c.px(2.0);
-                if times > 0 {
-                    let u = c.px(24.0);
-                    icon_button(
-                        app,
-                        c,
-                        rect(row_right - u, y + (lh - u) / 2, u, u),
-                        &icons::SUBTRACT_16_REGULAR,
-                        false,
-                        t.muted,
-                        Action::Unmark(i),
-                    );
-                    row_right -= u + c.px(2.0);
-                }
-                let row = RECT { left: x, top: y, right: row_right, bottom: y + lh };
-                if contains(&row, app.mouse.0, app.mouse.1) {
-                    c.round(row, Some(t.hover), None, 4.0);
-                }
-                let ip = c.px(8.0);
-                let label = if line.review == 0 { line.label } else { model::REVIEW_LABELS[line.review - 1] };
-                let font = if line.review == 0 { NORMAL_BOLD } else { NORMAL };
-                let (lw, _) = c.measure(row.right - row.left, label, font, LINE);
-                let lw = lw.min((row.right - row.left) * 2 / 3);
-                c.text(
-                    rect(row.right - ip - lw, y, lw, lh),
-                    label,
-                    font,
-                    if line.review == 0 { t.text } else { t.muted },
-                    LINE | RTL,
-                );
-                c.text(
-                    rect(row.left + ip, y, row.right - row.left - lw - 3 * ip, lh),
-                    &line.location,
-                    NORMAL,
-                    t.text,
-                    LINE | RTL_LEFT,
-                );
-                app.hits.push((row, Action::OpenLine(i)));
-                y += lh;
-            }
-            let caption = if app.has_log {
-                "הסימונים נשמרים בקובץ שאפשר לפתוח ולערוך באקסל או בליברה אופיס"
-            } else {
-                "בחר תיקייה לשמירת הסימונים (אפשר לערוך אותם באקסל או בליברה אופיס)"
-            };
-            let (_, th) = c.measure(wdt, caption, SMALL, RTL | WRAP);
-            c.text(rect(x, y + c.px(4.0), wdt, th), caption, SMALL, t.muted, RTL | WRAP);
-            y += th + c.px(4.0);
-        }
+        y = panel_body(app, c, x, wdt, y, app.side_tab);
         y += pad;
         app.side_content = y - start + pad;
         // Targets scrolled out of the panel cannot be clicked.
@@ -629,4 +494,195 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
         }
         let _ = RestoreDC(c.dc, saved);
     }
+}
+
+/// A tab's content (0 = זמני היום, 1 = לימוד יומי) from `y` down; returns where it ends.
+fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: usize) -> i32 {
+    let t = app.theme;
+    let b = c.px(28.0);
+    if tab == 0 {
+        icon_button(app, c, rect(x, y, b, b), &icons::SETTINGS_20_REGULAR, false, t.muted, Action::Settings);
+        let path = app.place_path.clone();
+        let path_r = rect(x + b + c.px(6.0), y, wdt - b - c.px(6.0), b);
+        c.text(path_r, &path, LABEL_BOLD, t.text, LINE | RTL);
+        app.tips.push((path_r, path.clone()));
+        y += b;
+        let title = app.day_title.clone();
+        let (_, th) = c.measure(wdt, &title, LABEL, RTL | WRAP);
+        c.text(rect(x, y, wdt, th), &title, LABEL, t.muted, RTL | WRAP);
+        y += th + c.px(4.0);
+        // The day's candle lighting, havdalah, fasts, omer (from the week).
+        let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
+        for e in extras {
+            let text = with_sign(&e.text, e.sign);
+            let font = if e.strong { NORMAL_BOLD } else { NORMAL };
+            let (_, th) = c.measure(wdt, &text, font, RTL | WRAP);
+            c.text(rect(x, y, wdt, th), &text, font, if e.strong { t.accent } else { t.muted }, RTL | WRAP);
+            y += th + c.px(2.0);
+        }
+        let row_h = c.px(20.0);
+        // Special lines (erev Pesach, a fast, kiddush levana) above the day's.
+        for (label, time, sign) in app.specials.clone() {
+            let (tw, _) = c.measure(wdt, &time, NORMAL, LINE);
+            c.text(rect(x, y, tw + 1, row_h), &time, NORMAL, t.warning, LINE);
+            if !sign.is_empty() {
+                c.text(
+                    rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
+                    sign,
+                    Font(10, 600, false),
+                    if sign == "+" { t.earlier } else { t.later },
+                    LINE,
+                );
+            }
+            c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), label, NORMAL, t.warning, LINE | RTL);
+            y += row_h;
+        }
+        if app.tomorrow {
+            c.text(rect(x, y, wdt, row_h), "זמני מחר", LABEL_BOLD, t.muted, LINE | RTL);
+            y += row_h;
+        }
+        for z in app.zmanim.clone() {
+            let color = if z.next {
+                t.accent
+            } else if z.passed {
+                t.muted
+            } else {
+                t.text
+            };
+            let font = if z.next { NORMAL_BOLD } else { NORMAL };
+            let (tw, _) = c.measure(wdt, &z.time, font, LINE);
+            c.text(rect(x, y, tw + 1, row_h), &z.time, font, color, LINE);
+            let time_r = rect(x, y, tw + c.px(12.0), row_h);
+            if z.missing {
+                app.tips.push((time_r, "השמש אינה מגיעה לזווית זו הלילה".into()));
+            } else if !z.sign.is_empty() {
+                let tip = if z.sign == "+" { "בעיגול כלפי מטה" } else { "בעיגול כלפי מעלה" };
+                app.tips.push((time_r, tip.into()));
+            }
+            if !z.sign.is_empty() {
+                c.text(
+                    rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
+                    z.sign,
+                    Font(10, 600, false),
+                    if z.sign == "+" { t.earlier } else { t.later },
+                    LINE,
+                );
+            }
+            c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), &z.label, font, color, LINE | RTL);
+            y += row_h;
+        }
+        let disclaimer = kleikodesh_zmanim::DISCLAIMER.1;
+        let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
+        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
+        y += th;
+    } else {
+        let mut bx = x;
+        if app.has_log {
+            icon_button(app, c, rect(bx, y, b, b), &icons::EXCEL, false, t.muted, Action::OpenLog);
+            bx += b + c.px(2.0);
+            icon_button(app, c, rect(bx, y, b, b), &icons::FOLDER_OPEN_20_REGULAR, false, t.muted, Action::ShowLog);
+            bx += b + c.px(2.0);
+        }
+        icon_button(
+            app,
+            c,
+            rect(bx, y, b, b),
+            &icons::FOLDER_ARROW_RIGHT_20_REGULAR,
+            false,
+            t.muted,
+            Action::ChooseFolder,
+        );
+        bx += b + c.px(2.0);
+        let reviews = app.settings.show_reviews;
+        icon_button(
+            app,
+            c,
+            rect(bx, y, b, b),
+            if reviews { &icons::ARROW_REPEAT_ALL_OFF_20_REGULAR } else { &icons::ARROW_REPEAT_ALL_20_REGULAR },
+            reviews,
+            t.muted,
+            Action::ToggleReviews,
+        );
+        y += b + c.px(2.0);
+        if !app.log_error.is_empty() {
+            let e = app.log_error.clone();
+            let (_, th) = c.measure(wdt, &e, LABEL, RTL | WRAP);
+            c.text(rect(x, y, wdt, th), &e, LABEL, t.danger, RTL | WRAP);
+            y += th + c.px(2.0);
+        }
+        let lh = c.px(28.0);
+        for i in 0..app.lines.len() {
+            let line = app.lines[i].clone();
+            let times = app.marks.get(i).copied().unwrap_or(0);
+            let right = x + wdt - if line.review > 0 { c.px(16.0) } else { 0 };
+            // The mark button on the right, then "unmark", then the line itself.
+            let mark = rect(right - b, y, b, lh);
+            icon_button(
+                app,
+                c,
+                mark,
+                if times > 0 { &icons::CHECKMARK_CIRCLE_20_FILLED } else { &icons::CHECKMARK_CIRCLE_20_REGULAR },
+                false,
+                if times > 0 { t.accent } else { t.muted },
+                Action::Mark(i),
+            );
+            if times > 1 {
+                c.text(
+                    rect(mark.left, mark.bottom - c.px(13.0), c.px(12.0), c.px(12.0)),
+                    &times.to_string(),
+                    Font(9, 700, false),
+                    t.accent,
+                    LINE,
+                );
+            }
+            let mut row_right = mark.left - c.px(2.0);
+            if times > 0 {
+                let u = c.px(24.0);
+                icon_button(
+                    app,
+                    c,
+                    rect(row_right - u, y + (lh - u) / 2, u, u),
+                    &icons::SUBTRACT_16_REGULAR,
+                    false,
+                    t.muted,
+                    Action::Unmark(i),
+                );
+                row_right -= u + c.px(2.0);
+            }
+            let row = RECT { left: x, top: y, right: row_right, bottom: y + lh };
+            if contains(&row, app.mouse.0, app.mouse.1) {
+                c.round(row, Some(t.hover), None, 4.0);
+            }
+            let ip = c.px(8.0);
+            let label = if line.review == 0 { line.label } else { model::REVIEW_LABELS[line.review - 1] };
+            let font = if line.review == 0 { NORMAL_BOLD } else { NORMAL };
+            let (lw, _) = c.measure(row.right - row.left, label, font, LINE);
+            let lw = lw.min((row.right - row.left) * 2 / 3);
+            c.text(
+                rect(row.right - ip - lw, y, lw, lh),
+                label,
+                font,
+                if line.review == 0 { t.text } else { t.muted },
+                LINE | RTL,
+            );
+            c.text(
+                rect(row.left + ip, y, row.right - row.left - lw - 3 * ip, lh),
+                &line.location,
+                NORMAL,
+                t.text,
+                LINE | RTL_LEFT,
+            );
+            app.hits.push((row, Action::OpenLine(i)));
+            y += lh;
+        }
+        let caption = if app.has_log {
+            "הסימונים נשמרים בקובץ שאפשר לפתוח ולערוך באקסל או בליברה אופיס"
+        } else {
+            "בחר תיקייה לשמירת הסימונים (אפשר לערוך אותם באקסל או בליברה אופיס)"
+        };
+        let (_, th) = c.measure(wdt, caption, SMALL, RTL | WRAP);
+        c.text(rect(x, y + c.px(4.0), wdt, th), caption, SMALL, t.muted, RTL | WRAP);
+        y += th + c.px(4.0);
+    }
+    y
 }
