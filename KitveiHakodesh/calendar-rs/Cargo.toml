@@ -7,8 +7,8 @@ edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
 
-# The shipped calendar exe (Build/build.ps1: cargo build --profile dist -p kleikodesh-calendar), as the
-# installer's own release profile: smallest size, but full speed where the screen is drawn.
+# The shipped calendar exe (Build/build.ps1: cargo build --profile dist -p kleikodesh-calendar):
+# smallest size (GDI draws the screen, so speed is not at stake).
 [profile.dist]
 inherits = "release"
 opt-level = "z"
@@ -16,19 +16,3 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
-[profile.dist.package.i-slint-core]
-opt-level = 3
-[profile.dist.package.i-slint-renderer-software]
-opt-level = 3
-[profile.dist.package.tiny-skia]
-opt-level = 3
-[profile.dist.package.swash]
-opt-level = 3
-[profile.dist.package.skrifa]
-opt-level = 3
-[profile.dist.package.read-fonts]
-opt-level = 3
-[profile.dist.package.zeno]
-opt-level = 3
-[profile.dist.package.parley]
-opt-level = 3

@@ -1,0 +1,704 @@
+//! The calendar window: plain Win32 (GDI drawing, Windows' own controls in the dialogs), so the
+//! program stays small. The state lives in one `App` per thread; every window procedure borrows
+//! it, and a message that arrives while it is borrowed (a nested message) gets Windows' default.
+
+mod dialogs;
+mod gfx;
+mod view;
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+
+use kleikodesh_zmanim::{Assets, Place, PlaceTree};
+use learning_log::{Log, LogError, iso_day_key};
+use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
+    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, HBRUSH, InvalidateRect, PAINTSTRUCT,
+    ReleaseDC, SRCCOPY, ScreenToClient, SelectObject,
+};
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_HOME, VK_NEXT, VK_PRIOR,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, w};
+
+use crate::model::{self, Line, Settings, Ymd, ZmanRow};
+use crate::system;
+use gfx::{Canvas, Fonts, Theme};
+
+const SETTINGS_FILE: &str = "calendar-settings.json";
+const TIMER_NOW: usize = 1;
+const TIMER_SHOT: usize = 2;
+const WM_MOUSELEAVE: u32 = 0x2A3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Prev,
+    Next,
+    Today,
+    TogglePanel,
+    ToggleTheme,
+    OpenApp,
+    Reminders,
+    Select(usize),
+    Settings,
+    ToggleReviews,
+    OpenLog,
+    ShowLog,
+    ChooseFolder,
+    Mark(usize),
+    Unmark(usize),
+    OpenLine(usize),
+}
+
+pub struct App {
+    hwnd: HWND,
+    hinstance: HINSTANCE,
+    s: f32,
+    theme: Theme,
+    brush: HBRUSH,
+    fonts: Fonts,
+    settings: Settings,
+    settings_path: PathBuf,
+    assets: &'static Assets,
+    tree: Option<PlaceTree>,
+    place: Option<Place>,
+    month: (i32, u32),
+    selected: Ymd,
+    today: Ymd,
+    cells: Vec<model::Cell>,
+    zmanim: Vec<ZmanRow>,
+    place_path: String,
+    day_title: String,
+    lines: Vec<Line>,
+    marks: Vec<i32>,
+    has_log: bool,
+    log_error: String,
+    log: Log,
+    hits: Vec<(RECT, Action)>,
+    mouse: (i32, i32),
+    side_scroll: i32,
+    side_content: i32,
+    settings_dlg: Option<dialogs::SettingsDialog>,
+    reminders_dlg: Option<dialogs::RemindersDialog>,
+    /// `--shot <folder>`: screenshots of each screen, then exit (GitHub Actions).
+    shot: Option<PathBuf>,
+    shot_step: u32,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// The open dialog (0 = none), outside the RefCell: the message loop needs it.
+    static DIALOG: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Runs `f` on the state, unless it is borrowed already (a nested message).
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+fn today() -> Ymd {
+    let d = jiff::ZonedDateTime::now().date();
+    (d.year() as i32, d.month() as u32, d.day() as u32)
+}
+
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+fn log_error_text(e: &LogError) -> &'static str {
+    match e {
+        LogError::NoFolder => "",
+        LogError::Locked => "קובץ הלימוד פתוח בתוכנה אחרת (אקסל או ליברה אופיס). סגור אותו ונסה שוב",
+        LogError::Exists => "בתיקייה זו כבר יש קובץ לימוד",
+        _ => "לא הצלחנו לשמור את קובץ הלימוד",
+    }
+}
+
+fn loword(v: usize) -> i32 {
+    (v & 0xffff) as i16 as i32
+}
+
+fn hiword(v: usize) -> i32 {
+    ((v >> 16) & 0xffff) as i16 as i32
+}
+
+/// The title bar in the program's theme (Windows 10 2004 and later).
+fn dark_title(hwnd: HWND, dark: bool) {
+    let on = BOOL::from(dark);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWINDOWATTRIBUTE(20),
+            &on as *const BOOL as *const _,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+    }
+}
+
+impl App {
+    fn invalidate(&self) {
+        unsafe {
+            let _ = InvalidateRect(self.hwnd, None, false);
+        }
+    }
+
+    fn save_settings(&self) {
+        if self.shot.is_none() {
+            let _ = self.settings.save(&self.settings_path);
+        }
+    }
+
+    fn load_place(&mut self) {
+        let id = self.settings.place();
+        self.place = self.assets.get_place(id).or_else(|_| self.assets.get_place(model::JERUSALEM)).ok();
+    }
+
+    fn set_theme(&mut self, dark: bool) {
+        self.theme = gfx::theme(dark);
+        unsafe {
+            let _ = DeleteObject(self.brush);
+            self.brush = CreateSolidBrush(COLORREF(self.theme.bg));
+        }
+        dark_title(self.hwnd, dark);
+    }
+
+    fn refresh_month(&mut self) {
+        self.cells = model::month_grid(self.month.0, self.month.1);
+    }
+
+    fn refresh_zmanim(&mut self) {
+        self.day_title = model::day_title(self.selected);
+        let Some(place) = &self.place else { return };
+        self.place_path = self.tree.as_ref().map(|t| model::place_path(t, place.id)).unwrap_or_default();
+        let day = model::day_zmanim(self.assets, place, self.selected);
+        let shown = model::shown_lines(self.assets, &self.settings, place.id);
+        let now = (self.selected == self.today).then(now_ms);
+        self.zmanim = model::zman_rows(&day, self.selected, &shown, now);
+    }
+
+    /// The lines with their marks, read from the log (only the days on screen).
+    fn refresh_learning(&mut self, error: Option<&LogError>) {
+        self.lines = model::learning_lines(self.selected, self.settings.show_reviews);
+        let mut days: Vec<Ymd> = self.lines.iter().map(|l| l.date).collect();
+        days.sort();
+        days.dedup();
+        let keys: Vec<i32> = days.iter().map(|d| iso_day_key(&model::iso(*d)).unwrap_or(0)).collect();
+        let results = self.log.days(&keys);
+        let path = results.first().and_then(|r| r.path.clone()).or_else(|| self.log.current_path());
+        let read_error = results.iter().find_map(|r| r.error.as_ref().filter(|e| **e != LogError::NoFolder));
+        self.marks =
+            self.lines
+                .iter()
+                .map(|l| {
+                    let marks = days.iter().position(|d| *d == l.date).and_then(|i| results.get(i)).map(|r| &r.marks);
+                    let mark = marks.and_then(|m| m.iter().find(|m| m.cycle == l.label));
+                    mark.map_or(0, |m| {
+                        if l.review == 0 { m.times } else { m.reviews.get(l.review - 1).copied().unwrap_or(0) }
+                    })
+                })
+                .collect();
+        self.has_log = path.is_some();
+        self.log_error = error.or(read_error).map_or("", log_error_text).to_string();
+    }
+
+    fn refresh_day(&mut self) {
+        self.refresh_zmanim();
+        self.refresh_learning(None);
+        self.invalidate();
+    }
+
+    fn paint(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+            let (w, h) = (rc.right, rc.bottom);
+            let mem = CreateCompatibleDC(hdc);
+            let bmp = CreateCompatibleBitmap(hdc, w.max(1), h.max(1));
+            let old = SelectObject(mem, bmp);
+            let mut fonts = std::mem::take(&mut self.fonts);
+            {
+                let mut c = Canvas { dc: mem, s: self.s, fonts: &mut fonts };
+                view::paint(self, &mut c, w, h);
+            }
+            self.fonts = fonts;
+            let _ = BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+        }
+    }
+
+    fn hit(&self, x: i32, y: i32) -> Option<Action> {
+        self.hits.iter().rev().find(|(r, _)| gfx::contains(r, x, y)).map(|(_, a)| *a)
+    }
+
+    /// Everything but what opens a Windows dialog of its own (see `act`).
+    fn act(&mut self, a: Action) {
+        match a {
+            Action::Prev => {
+                let (y, m) = self.month;
+                self.month = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+                self.refresh_month();
+            }
+            Action::Next => {
+                let (y, m) = self.month;
+                self.month = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+                self.refresh_month();
+            }
+            Action::Today => {
+                self.today = today();
+                self.month = (self.today.0, self.today.1);
+                self.selected = self.today;
+                self.refresh_month();
+                self.refresh_day();
+            }
+            Action::Select(i) => {
+                let Some(c) = self.cells.get(i) else { return };
+                self.selected = c.date;
+                // A day of the next or previous month turns the page to it.
+                if (c.date.0, c.date.1) != self.month {
+                    self.month = (c.date.0, c.date.1);
+                    self.refresh_month();
+                }
+                self.refresh_day();
+            }
+            Action::TogglePanel => {
+                self.settings.hide_side_panel = !self.settings.hide_side_panel;
+                self.save_settings();
+            }
+            Action::ToggleTheme => {
+                self.settings.dark = !self.settings.dark;
+                self.save_settings();
+                self.set_theme(self.settings.dark);
+            }
+            Action::ToggleReviews => {
+                self.settings.show_reviews = !self.settings.show_reviews;
+                self.save_settings();
+                self.refresh_learning(None);
+            }
+            Action::Unmark(i) => {
+                let Some(l) = self.lines.get(i).cloned() else { return };
+                let r = self.log.unmark(iso_day_key(&model::iso(l.date)).unwrap_or(0), l.label, l.review);
+                self.refresh_learning(r.error.as_ref());
+            }
+            Action::Settings => dialogs::open_settings(self),
+            Action::Reminders => dialogs::open_reminders(self),
+            Action::OpenApp => {
+                system::open_in_app("");
+            }
+            Action::OpenLine(i) => {
+                if let Some(l) = self.lines.get(i) {
+                    system::open_in_app(&model::learning_link(l.key, l.date));
+                }
+            }
+            Action::OpenLog => {
+                if let Some(p) = self.log.current_path() {
+                    system::open_path(&p.to_string_lossy());
+                }
+            }
+            Action::ShowLog => {
+                if let Some(p) = self.log.current_path() {
+                    system::show_in_folder(&p);
+                }
+            }
+            Action::Mark(_) | Action::ChooseFolder => {}
+        }
+        self.invalidate();
+    }
+
+    /// Marks a line; false when the log has no folder yet.
+    fn mark(&mut self, i: usize) -> bool {
+        let Some(l) = self.lines.get(i).cloned() else { return true };
+        let r = self.log.mark(iso_day_key(&model::iso(l.date)).unwrap_or(0), l.label, &l.location, l.review);
+        if r.error == Some(LogError::NoFolder) {
+            return false;
+        }
+        self.refresh_learning(r.error.as_ref());
+        self.invalidate();
+        true
+    }
+
+    fn tick(&mut self) {
+        let now = today();
+        if now != self.today {
+            self.today = now;
+            self.refresh_month();
+        }
+        if self.selected == self.today {
+            self.refresh_zmanim();
+        }
+        self.invalidate();
+    }
+}
+
+/// The folder dialog runs its own message loop, so the state is not borrowed while it is open.
+fn choose_folder() -> bool {
+    let Some((owner, has_log)) = with_app(|app| (app.hwnd.0 as isize, app.log.current_path().is_some())) else {
+        return false;
+    };
+    let title = if has_log {
+        "העבר את הקובץ לתיקייה אחרת"
+    } else {
+        "בחר תיקייה לקובץ הלימוד"
+    };
+    let Some(folder) = system::pick_folder(Some(owner), title) else { return false };
+    with_app(|app| {
+        let error = if has_log {
+            app.log.move_to(&folder).error
+        } else {
+            use learning_log::FolderSetting;
+            app.log.setting.set(&folder).err().map(|e| LogError::Other(e.to_string()))
+        };
+        app.refresh_learning(error.as_ref());
+        app.invalidate();
+        error.is_none()
+    })
+    .unwrap_or(false)
+}
+
+fn act(a: Action) {
+    match a {
+        Action::ChooseFolder => {
+            choose_folder();
+        }
+        Action::Mark(i) => {
+            // No folder yet: ask for one, then mark.
+            if with_app(|app| app.mark(i)) == Some(false) && choose_folder() {
+                with_app(|app| app.mark(i));
+            }
+        }
+        a => {
+            with_app(|app| app.act(a));
+        }
+    }
+}
+
+/// The window (or dialog) as a 32-bit BMP, drawn by the window itself (PrintWindow).
+fn capture(hwnd: HWND, path: &std::path::Path) {
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut r);
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(screen);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let Ok(bmp) = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
+        let old = SelectObject(mem, bmp);
+        let _ = PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(2));
+        let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+        let mut file = Vec::with_capacity(54 + pixels.len());
+        let size = 54 + pixels.len() as u32;
+        file.extend_from_slice(b"BM");
+        file.extend_from_slice(&size.to_le_bytes());
+        file.extend_from_slice(&[0, 0, 0, 0]);
+        file.extend_from_slice(&54u32.to_le_bytes());
+        file.extend_from_slice(&40u32.to_le_bytes());
+        file.extend_from_slice(&w.to_le_bytes());
+        file.extend_from_slice(&(-h).to_le_bytes());
+        file.extend_from_slice(&1u16.to_le_bytes());
+        file.extend_from_slice(&32u16.to_le_bytes());
+        file.extend_from_slice(&[0; 24]);
+        file.extend_from_slice(pixels);
+        let _ = std::fs::write(path, file);
+        SelectObject(mem, old);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+    }
+}
+
+/// `--shot`: main window, the settings, the reminders; then the same dark; then exit.
+fn shot_step() {
+    let Some((dir, step, main)) = with_app(|app| {
+        app.shot_step += 1;
+        (app.shot.clone().unwrap_or_default(), app.shot_step, app.hwnd)
+    }) else {
+        return;
+    };
+    let dialog = HWND(DIALOG.get() as *mut _);
+    let suffix = if step > 3 { "-dark" } else { "" };
+    match step {
+        1 | 4 => {
+            capture(main, &dir.join(format!("main{suffix}.bmp")));
+            act(Action::Settings);
+        }
+        2 | 5 => {
+            capture(dialog, &dir.join(format!("settings{suffix}.bmp")));
+            dialogs::close();
+            act(Action::Reminders);
+        }
+        3 | 6 => {
+            capture(dialog, &dir.join(format!("reminders{suffix}.bmp")));
+            dialogs::close();
+            if step == 3 {
+                act(Action::ToggleTheme);
+                act(Action::ToggleReviews);
+            } else {
+                unsafe { PostQuitMessage(0) };
+            }
+        }
+        _ => {}
+    }
+}
+
+extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                with_app(|app| app.paint(hdc));
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            WM_SIZE => {
+                with_app(|app| app.invalidate());
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                with_app(|app| {
+                    let before = app.hit(app.mouse.0, app.mouse.1);
+                    app.mouse = (x, y);
+                    if app.hit(x, y) != before {
+                        app.invalidate();
+                    }
+                });
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                with_app(|app| {
+                    app.mouse = (-1, -1);
+                    app.invalidate();
+                });
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                if let Some(Some(a)) = with_app(|app| app.hit(x, y)) {
+                    act(a);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let delta = hiword(wp.0);
+                let mut p = POINT { x: loword(lp.0 as usize), y: hiword(lp.0 as usize) };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let month = with_app(|app| {
+                    let side = if app.settings.hide_side_panel { 0 } else { (view::SIDE * app.s) as i32 };
+                    if p.x < side {
+                        let mut rc = RECT::default();
+                        let _ = GetClientRect(hwnd, &mut rc);
+                        let visible = rc.bottom - (view::HEADER * app.s) as i32;
+                        let max = (app.side_content - visible).max(0);
+                        app.side_scroll = (app.side_scroll - delta * (48.0 * app.s) as i32 / 120).clamp(0, max);
+                        app.invalidate();
+                        None
+                    } else {
+                        Some(if delta > 0 { Action::Prev } else { Action::Next })
+                    }
+                });
+                if let Some(Some(a)) = month {
+                    act(a);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN => {
+                let a = match wp.0 as u16 {
+                    k if k == VK_PRIOR.0 => Some(Action::Prev),
+                    k if k == VK_NEXT.0 => Some(Action::Next),
+                    k if k == VK_HOME.0 => Some(Action::Today),
+                    _ => None,
+                };
+                if let Some(a) = a {
+                    act(a);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                match wp.0 {
+                    TIMER_NOW => {
+                        with_app(|app| app.tick());
+                    }
+                    TIMER_SHOT => shot_step(),
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let dpi = loword(wp.0);
+                with_app(|app| {
+                    app.s = dpi as f32 / 96.0;
+                    app.fonts.clear();
+                });
+                let r = &*(lp.0 as *const RECT);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                LRESULT(0)
+            }
+            WM_GETMINMAXINFO => {
+                let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+                let info = &mut *(lp.0 as *mut MINMAXINFO);
+                info.ptMinTrackSize = POINT { x: (720.0 * s) as i32, y: (520.0 * s) as i32 };
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+pub fn run() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let class = w!("KleiKodeshCalendar");
+        let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinstance,
+            hIcon: LoadIconW(hinstance, PCWSTR(1 as _)).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: class,
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        dialogs::register(hinstance);
+
+        let args: Vec<String> = std::env::args().collect();
+        let shot = args.iter().position(|a| a == "--shot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+        let settings_path = system::exe_dir().join(SETTINGS_FILE);
+        let settings = if shot.is_some() { Settings::default() } else { Settings::load(&settings_path) };
+        let assets = Assets::bundled();
+        let start = today();
+        let mut app = App {
+            hwnd: HWND::default(),
+            hinstance,
+            s: 1.0,
+            theme: gfx::theme(settings.dark),
+            brush: CreateSolidBrush(COLORREF(gfx::theme(settings.dark).bg)),
+            fonts: Fonts::default(),
+            settings,
+            settings_path,
+            assets,
+            tree: model::place_tree(assets),
+            place: None,
+            month: (start.0, start.1),
+            selected: start,
+            today: start,
+            cells: Vec::new(),
+            zmanim: Vec::new(),
+            place_path: String::new(),
+            day_title: String::new(),
+            lines: Vec::new(),
+            marks: Vec::new(),
+            has_log: false,
+            log_error: String::new(),
+            log: Log::default(),
+            hits: Vec::new(),
+            mouse: (-1, -1),
+            side_scroll: 0,
+            side_content: 0,
+            settings_dlg: None,
+            reminders_dlg: None,
+            shot,
+            shot_step: 0,
+        };
+        app.load_place();
+        app.refresh_month();
+        let dark = app.settings.dark;
+        let shooting = app.shot.is_some();
+        APP.with(|a| *a.borrow_mut() = Some(app));
+
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            class,
+            w!("לוח שנה כתבי הקודש"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            1180,
+            760,
+            None,
+            None,
+            hinstance,
+            None,
+        ) else {
+            return;
+        };
+        let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        // The window's size in this screen's pixels, centred on the work area.
+        let (w, h) = ((1180.0 * s) as i32, (760.0 * s) as i32);
+        let mut work = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut work as *mut RECT as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let (w, h) = (w.min(work.right - work.left), h.min(work.bottom - work.top));
+        let x = work.left + (work.right - work.left - w) / 2;
+        let y = work.top + (work.bottom - work.top - h) / 2;
+        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER);
+        with_app(|app| {
+            app.hwnd = hwnd;
+            app.s = s;
+            app.refresh_day();
+        });
+        dark_title(hwnd, dark);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        SetTimer(hwnd, TIMER_NOW, 30_000, None);
+        if shooting {
+            SetTimer(hwnd, TIMER_SHOT, 1500, None);
+        }
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let dialog = HWND(DIALOG.get() as *mut _);
+            // Tab between the dialog's controls, Enter = save, Escape = close.
+            if !dialog.0.is_null() && IsDialogMessageW(dialog, &msg).as_bool() {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = EnableWindow(hwnd, true);
+    }
+}

@@ -9,6 +9,8 @@
 #    reference current; and every day of 1583-2239 for the Hebrew dates).
 # 4. rust: on Linux and Windows, fmt + clippy, the unit tests, and both against those files; on Windows
 #    also the reminders' notification XML against Core's WindowsReminders.cs.
+# 5. preview: the shipped exe (dist) on Windows, screenshots of each screen (--shot), and on master a
+#    prerelease "calendar-preview" with the zipped exe and the screenshots.
 name: calendar-rs
 on:
   workflow_dispatch:
@@ -18,6 +20,9 @@ on:
     paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/vue-frontend/src/i18n/locales/he/hebrewCalendar.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
 permissions:
   contents: read
+concurrency:
+  group: calendar-rs-${{ github.ref }}
+  cancel-in-progress: true
 defaults:
   run:
     shell: bash
@@ -126,9 +131,6 @@ jobs:
       - name: The zmanim library (submodule; the app's dependency)
         working-directory: .
         run: git submodule update --init KitveiHakodesh/kleikodesh-zmanim.js
-      - name: Slint's font lookup (fontconfig headers)
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -170,3 +172,72 @@ jobs:
           out="$RUNNER_TEMP/reminders.txt"
           dotnet run -c Release --project reminders/tests/fixtures/cs -- reminders/tests/fixtures/cases.txt "$out"
           REMINDERS_REFERENCE="$out" cargo test --release -p reminders --test parity -- --nocapture
+
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: KitveiHakodesh/calendar-rs
+    steps:
+      - uses: actions/checkout@v4
+      - name: The zmanim library (submodule)
+        working-directory: .
+        run: git submodule update --init KitveiHakodesh/kleikodesh-zmanim.js
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: KitveiHakodesh/calendar-rs
+      - name: The shipped exe
+        run: |
+          cargo build --profile dist -p kleikodesh-calendar
+          ls -l target/dist/kleikodesh-calendar.exe
+          echo "SIZE=$(stat -c %s target/dist/kleikodesh-calendar.exe)" >> "$GITHUB_ENV"
+      - name: Screenshots of each screen
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          timeout 60 target/dist/kleikodesh-calendar.exe --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
+          ls -l "$RUNNER_TEMP/shots"
+          test -n "$(ls "$RUNNER_TEMP/shots"/*.bmp 2>/dev/null)"
+      - name: BMP to PNG
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/shots
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem *.bmp | ForEach-Object {
+            $img = [System.Drawing.Image]::FromFile($_.FullName)
+            $img.Save(($_.FullName -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            Remove-Item $_.FullName
+          }
+      - name: Zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/zip"
+          cp target/dist/kleikodesh-calendar.exe "$RUNNER_TEMP/zip/"
+          (cd "$RUNNER_TEMP/zip" && 7z a -tzip ../kleikodesh-calendar.zip kleikodesh-calendar.exe)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calendar-preview
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/kleikodesh-calendar.zip
+          retention-days: 14
+      - name: Prerelease (master only)
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=calendar-preview
+          notes="The standalone calendar, built from ${GITHUB_SHA::7}: kleikodesh-calendar.exe, $SIZE bytes. Unzip and run (not the installer)."
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --prerelease --title "Calendar preview" --notes "$notes"
+          else
+            gh release create "$tag" --prerelease --title "Calendar preview" --notes "$notes"
+          fi
+          gh release upload "$tag" --clobber "$RUNNER_TEMP/kleikodesh-calendar.zip" "$RUNNER_TEMP"/shots/*.png
