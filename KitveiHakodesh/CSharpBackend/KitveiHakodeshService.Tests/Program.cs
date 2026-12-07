@@ -99,6 +99,7 @@ for (int i = 0; i < args.Length; i++)
         case "--expander-selftest": expanderSelfTest = true; break;
         case "--treeorder-dump": treeOrderDump = args[++i]; break;
         case "--golden": goldenDir = args[++i]; goldenTag = args[++i]; break;
+        case "--catalog-engine-build": return KitveiHakodeshService.Tests.CatalogEngineBuildCheck.Run(dbPath ?? throw new ArgumentException("--db first"), args[++i], args[++i], args[++i]);
         case "--golden-cold": goldenDir = args[++i]; goldenTag = args[++i]; goldenCold = args[++i]; break;
         case "--golden-explain": goldenDir = args[++i]; goldenTag = args[++i]; goldenExplain = args[++i]; break;
         case "--exhaustive": exhaustiveOut = args[++i]; break;
