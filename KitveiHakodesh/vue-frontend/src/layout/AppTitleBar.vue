@@ -336,7 +336,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     return items
   }
   if (isTitleBarButtonVisible('split-view'))
-    items.push({ label: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: isSplit.value ? IconSplitVertical20Filled : IconSplitVertical20Regular, action: toggleSplit })
+    // Short label in the menu (as the tab menu's); the long explanation is its tooltip.
+    items.push({ label: isSplit.value ? t('layout.tabStrip.unsplitTab') : t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: isSplit.value ? IconSplitVertical20Filled : IconSplitVertical20Regular, action: toggleSplit })
   if (isTitleBarButtonVisible('widgets'))
     items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
   if (isTitleBarButtonVisible('workspaces'))
