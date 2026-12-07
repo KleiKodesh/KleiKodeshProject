@@ -51,33 +51,9 @@ internal static class UserSpaceSearchCheck
                 var entries = index.Search(q, null, [folder], 0, out int total);
                 long luceneMs = sw.ElapsedMilliseconds;
                 var hits = UserSpaceSearch.Rank(q, roots, null, entries, CancellationToken.None);
-                Console.WriteLine($"  q={Ascii(q),-14} round {round}: matches {total,6}  window {hits.Count,5}  lucene {luceneMs,4} ms  total {sw.ElapsedMilliseconds,4} ms");
+                Console.WriteLine($"  q={Ascii(q),-14} round {round}: matches {total,6}  window {hits.Count,5}  search {luceneMs,4} ms  total {sw.ElapsedMilliseconds,4} ms");
             }
         }
-        return 0;
-    }
-
-    /// <summary>
-    /// --userspace-copyindex &lt;oldIndexDir&gt; &lt;newIndexDir&gt;: writes a fresh, current-format
-    /// file index from the paths stored in another one (any format) - for benchmarking the
-    /// current format on a real machine's paths without crawling the drive. Dev only.
-    /// </summary>
-    public static int CopyIndex(string oldDir, string newDir)
-    {
-        var paths = new List<string>();
-        using (var dir = Lucene.Net.Store.FSDirectory.Open(oldDir))
-        using (var reader = Lucene.Net.Index.DirectoryReader.Open(dir))
-        {
-            var live = Lucene.Net.Index.MultiFields.GetLiveDocs(reader);
-            for (int d = 0; d < reader.MaxDoc; d++)
-                if (live == null || live.Get(d))
-                    paths.Add(reader.Document(d).Get("path"));
-        }
-        Console.WriteLine($"read {paths.Count} paths");
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        using var index = new LocalFileIndex(newDir);
-        index.RebuildFrom(paths);
-        Console.WriteLine($"wrote {index.Count()} docs in {sw.ElapsedMilliseconds} ms");
         return 0;
     }
 
@@ -90,7 +66,7 @@ internal static class UserSpaceSearchCheck
         FolderCheck();
         Console.WriteLine("== UserSpaceSearch ranking");
         Ranking();
-        Console.WriteLine("== LocalFileIndex Lucene pre-cap window");
+        Console.WriteLine("== LocalFileIndex pre-cap window");
         Window();
         Console.WriteLine(_failures == 0 ? "USERSPACE: PASS" : $"USERSPACE: FAIL ({_failures})");
         return _failures;

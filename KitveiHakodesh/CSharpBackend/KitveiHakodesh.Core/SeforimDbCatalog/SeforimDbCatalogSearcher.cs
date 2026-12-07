@@ -211,7 +211,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>
     /// Contains-all search: every query token (same normalization pipeline as indexing)
     /// must appear in ONE of the document's indexed fields — TOC path, catalog path, or
-    /// author. Matching and ranking are NEVER capped. Lucene relevance is ignored: every
+    /// author. Matching and ranking are NEVER capped. Engine scores are ignored: every
     /// match is collected with its ranking keys read from index data alone (postings,
     /// positions, doc-values — see <see cref="RankCollector"/>), ordered by
     /// <see cref="SeforimDbCatalogRankingKeys.Compare"/> and then catalog position (Level,

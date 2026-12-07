@@ -82,7 +82,7 @@ SeforimDb/            SQL strings, queries, models — the ONE reader for sefori
 SeforimLibraryDownload/  downloads Otzaria's library when none is installed, resumably, and
                       keeps that copy current with update patches (the ONE writer of seforim.db)
 SeforimDbFullTextSearch/   feeds and searches the FTS index (engine logic is FtsLib's)
-SeforimDbCatalog/     Lucene TOC index over the same corpus
+SeforimDbCatalog/     TOC index (search engine documents API) over the same corpus
 Dictionary/  HebrewBooks/
 UserAnnotations/      highlights + notes — user CONTENT, the only write path here.
                       (Preferences are Settings/; the DB file keeps its old

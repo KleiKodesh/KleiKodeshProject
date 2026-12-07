@@ -48,7 +48,7 @@ public sealed class UserSpaceSearchResult
 /// folders — ranked as ONE list by the catalog search's own rules, as if each file were a
 /// book in the catalog.
 ///
-/// Both halves filter at the Lucene level (category-ancestor clause on the catalog index,
+/// Both halves filter at the index level (category-ancestor clause on the catalog index,
 /// folder-prefix clause on the file index) and run concurrently. Catalog hits come back
 /// keyed by the catalog searcher; each file hit comes back keyed by the file index with the
 /// SAME keys (<see cref="RankKeys"/>), measured inside its collector as a book-title hit:

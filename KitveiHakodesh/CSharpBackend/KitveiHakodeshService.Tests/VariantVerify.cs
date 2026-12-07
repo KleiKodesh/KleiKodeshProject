@@ -2,7 +2,7 @@
 //   1. ה-prefix stripping (הרמבן ↔ רמבן)
 //   2. חסר/מלא skeleton variant matching (נידה ↔ נדה)
 // Builds a minimal synthetic seforim.db (just enough schema for CatalogTocIndex to
-// build from) and runs real Search() calls through the real Lucene index.
+// build from) and runs real Search() calls through the real catalog index.
 using System;
 using System.IO;
 using System.Linq;

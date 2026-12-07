@@ -6,7 +6,7 @@
     This used to multi-target net48 as well, for the WebView2 host (KitveiHakodeshLib), the
     Word VSTO add-in and KitveiHakodeshDesktopApp. Those reach the data through the service's
     named pipe now (KitveiHakodesh.ServiceClient) and reference nothing in here - which is the
-    point: SQLite, Lucene, FtsLib and MessagePack are referenced by the service alone. The
+    point: SQLite, the search engine, FtsLib and MessagePack are referenced by the service alone. The
     host-only pieces that lived on the net48 leg (Word COM finder + thesaurus, the environment
     probes) moved to KitveiHakodeshLib; self-update is the service's (KitveiHakodeshService/KitveiHakodesh/Updater*).
 
@@ -150,12 +150,6 @@
          THIS compilation, which is why Core declares its own resolver (CoreMessagePackResolver)
          rather than relying on the Service's - a generator cannot see across assemblies. -->
     <PackageReference Include="MessagePack" Version="3.1.12" />
-    <!-- The catalog index (SeforimDbCatalog/). Same version as the Service. NOTE FOR AOT
-         PUBLISHERS: Lucene discovers codecs via reflection (NamedSPILoader +
-         Activator.CreateInstance), so the APP that publishes native AOT must root the
-         assembly - <TrimmerRootAssembly Include="Lucene.Net" /> - as KitveiHakodeshService
-         already does. A library cannot do that for its consumers. -->
-    <PackageReference Include="Lucene.Net" Version="4.8.0-beta00018" />
   </ItemGroup>
 
 </Project>

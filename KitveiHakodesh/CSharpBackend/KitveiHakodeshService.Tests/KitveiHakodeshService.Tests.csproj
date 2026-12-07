@@ -20,10 +20,6 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 
-  <!-- AOT publish of this harness (golden-cold latency as the native service sees it). -->
-  <ItemGroup>
-    <TrimmerRootAssembly Include="Lucene.Net" />
-  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\KitveiHakodeshService\KitveiHakodeshService.csproj" />

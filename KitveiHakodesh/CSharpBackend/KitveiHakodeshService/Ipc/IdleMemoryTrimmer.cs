@@ -17,7 +17,7 @@ namespace KitveiHakodeshService.Ipc;
 ///   1. drops the SQLite connection pools (frees every per-connection page cache),
 ///   2. asks Core to release every idle-time cache/handle — each reloads lazily and
 ///      correctly on next use, and each skips itself if that component is busy:
-///        - catalog TOC index: Lucene reader + its variant lookup tables,
+///        - catalog TOC index: open index + its variant lookup tables,
 ///        - local-file index: engine writer + reader and the live USN watcher threads
 ///          (reopened on the next search, catching up from the saved USN cursors),
 ///        - FTS: engine handle + the enrichment's cached book/category catalog,
@@ -135,8 +135,8 @@ public sealed class IdleMemoryTrimmer(
         //    transparently on the next query.
         SqliteConnection.ClearAllPools();
 
-        // 1b. Drop the catalog TOC index's long-lived Lucene reader/searcher (segment
-        //     term indexes, doc-values, stored-field buffers). Unlike the FTS reader
+        // 1b. Drop the catalog TOC index's long-lived open index (segment
+        //     term indexes, fast fields, stored-field buffers). Unlike the FTS reader
         //     (opened per search session, closed with it), this one stays open across
         //     idle periods by design, so it must be released explicitly. Reopens lazily
         //     on the next catalog search. No-op while a build holds the reader.

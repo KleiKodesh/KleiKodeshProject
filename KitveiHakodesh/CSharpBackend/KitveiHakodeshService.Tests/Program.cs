@@ -10,7 +10,7 @@
 //                             (FullTocPath + authors), same pipeline both sides
 //   5. Ordering             — results are sorted by (Level, TreeOrder) — nothing else
 //
-// --compare "<query>" prints the OLD manual pipeline's results next to the Lucene
+// --compare "<query>" prints the OLD manual pipeline's results next to the index's
 // results for eyeballing (informational — the simplified design intentionally differs).
 //
 // Usage: dotnet run -c Release [-- --db <seforim.db>] [--books 300] [--entries 3] [--rebuild]
@@ -79,7 +79,6 @@ for (int i = 0; i < args.Length; i++)
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
-        case "--userspace-copyindex": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.CopyIndex(args[++i], args[++i]);
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
         case "--files-golden-engine": return KitveiHakodeshService.Tests.FilesGoldenRig.RunEngine(args[++i], args[++i]);
@@ -100,7 +99,6 @@ for (int i = 0; i < args.Length; i++)
         case "--expander-selftest": expanderSelfTest = true; break;
         case "--treeorder-dump": treeOrderDump = args[++i]; break;
         case "--golden": goldenDir = args[++i]; goldenTag = args[++i]; break;
-        case "--catalog-engine-build": return KitveiHakodeshService.Tests.CatalogEngineBuildCheck.Run(dbPath ?? throw new ArgumentException("--db first"), args[++i], args[++i], args[++i]);
         case "--golden-cold": goldenDir = args[++i]; goldenTag = args[++i]; goldenCold = args[++i]; break;
         case "--golden-explain": goldenDir = args[++i]; goldenTag = args[++i]; goldenExplain = args[++i]; break;
         case "--exhaustive": exhaustiveOut = args[++i]; break;
@@ -571,7 +569,7 @@ long tocRowCount = rowsByBook.Values.Sum(r => (long)r.Count);
 Console.WriteLine($"loaded: {books.Count} books, {categories.Count} categories, {tocRowCount} toc rows, " +
                   $"{altRowsByStructure.Count} alt structures in {swLoad.Elapsed.TotalSeconds:F1}s");
 
-// ── Build (or reuse) the Lucene index ───────────────────────────────────────────
+// ── Build (or reuse) the catalog index ───────────────────────────────────────────
 
 string dbHash = CatalogTocIndex.ComputeDbHash(dbPath);
 var index = new CatalogTocIndex(indexPath, dbPath);
@@ -584,11 +582,11 @@ if (forceRebuild || !index.TryOpenActive() || !string.Equals(index.ActiveHash, d
         if (done % 1000 == 0 || done == total) Console.Write($"\r  indexing books {done}/{total}");
     });
     Console.WriteLine();
-    Console.WriteLine($"lucene index built: {docs} docs in {swBuild.Elapsed.TotalSeconds:F1}s");
+    Console.WriteLine($"catalog index built: {docs} docs in {swBuild.Elapsed.TotalSeconds:F1}s");
 }
 else
 {
-    Console.WriteLine($"lucene index reused: {index.DocCount()} docs (hash match)");
+    Console.WriteLine($"catalog index reused: {index.DocCount()} docs (hash match)");
 }
 
 // ── Helpers for expected paths ──────────────────────────────────────────────────
@@ -638,7 +636,7 @@ if (benchMode)
     return 0;
 }
 
-// ── --compare mode: old manual pipeline vs Lucene (informational) ───────────────
+// ── --compare mode: old manual pipeline vs the index (informational) ───────────────
 
 if (compareQuery is not null)
 {
@@ -654,7 +652,7 @@ if (compareQuery is not null)
 
     Console.WriteLine();
     Console.WriteLine($"MANUAL ({manual.Trigger} trigger): {manual.MatchedBooks.Count} books, " +
-                      $"{manual.TocItems.Count} toc items — with each item's Lucene rank:");
+                      $"{manual.TocItems.Count} toc items — with each item's index rank:");
     for (int i = 0; i < Math.Min(30, manual.TocItems.Count); i++)
     {
         var it = manual.TocItems[i];
@@ -666,7 +664,7 @@ if (compareQuery is not null)
     if (manual.TocItems.Count > 30) Console.WriteLine($"  … {manual.TocItems.Count - 30} more");
 
     Console.WriteLine();
-    Console.WriteLine($"LUCENE: {lucene.Count} hits — top 30 (ordered by Level, book, word-order, TreeOrder):");
+    Console.WriteLine($"INDEX: {lucene.Count} hits — top 30 (ordered by Level, book, word-order, TreeOrder):");
     for (int i = 0; i < Math.Min(30, lucene.Count); i++)
     {
         var h = lucene[i];
