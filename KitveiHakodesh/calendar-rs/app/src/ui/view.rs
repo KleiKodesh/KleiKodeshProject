@@ -78,7 +78,6 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
         IntersectClipRect(c.dc, area.left, area.top, area.right, area.bottom);
         let start = area.top - app.side_scroll;
         let mut y = start;
-        let pad = c.px(12.0);
         let line = mix(t.bg, t.border, 0.8);
         let mut opened = None;
         for row in app.week.clone() {
@@ -86,50 +85,12 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
             let rh = ((area.bottom - area.top) / 7).max(c.px(72.0));
             let r = rect(area.left, y, area.right - area.left, rh);
             day_row(app, c, r, &row);
-            // The pills, bottom left of the row's middle (after the Gregorian date).
-            let ph = c.px(24.0);
-            let mut x = r.left + c.px(14.0 + 78.0 + 14.0);
-            for (i, label) in ["זמני היום", "לימוד יומי"].iter().enumerate() {
-                let on = app.selected == row.date && app.open == Some(i);
-                let (tw, _) = c.measure(1000, label, NORMAL_BOLD, LINE | RTL);
-                let pr = rect(x, r.bottom - ph - c.px(8.0), tw + c.px(34.0), ph);
-                let hover = contains(&pr, app.mouse.0, app.mouse.1);
-                c.round(
-                    pr,
-                    Some(mix(
-                        t.bg,
-                        t.muted,
-                        if on {
-                            0.0
-                        } else if hover {
-                            0.2
-                        } else {
-                            0.12
-                        },
-                    )),
-                    None,
-                    4.0,
-                );
-                if on {
-                    c.round(pr, Some(mix(t.bg, t.accent, 0.18)), None, 4.0);
-                }
-                let col = if on { t.accent } else { t.text };
-                let chev = if on { &icons::CHEVRON_UP_20_REGULAR } else { &icons::CHEVRON_DOWN_20_REGULAR };
-                c.icon(rect(pr.left + c.px(4.0), pr.top, c.px(16.0), ph), chev, col, 12.0);
-                c.text(
-                    rect(pr.left + c.px(20.0), pr.top, tw + c.px(10.0), ph),
-                    label,
-                    NORMAL_BOLD,
-                    col,
-                    LINE | DT_CENTER | RTL_LEFT,
-                );
-                app.hits.push((pr, Action::Expand(row.date, i)));
-                x = pr.right + c.px(6.0);
-            }
             y = r.bottom;
             if let Some(i) = app.open.filter(|_| app.selected == row.date) {
                 let body_top = y;
-                y = panel_body(app, c, area.left + pad, area.right - area.left - 2 * pad, y + pad, i) + pad;
+                c.fill(rect(area.left, y, area.right - area.left, 1), mix(t.bg, t.border, 0.4));
+                y = day_panel(app, c, area.left + c.px(14.0), area.right - area.left - c.px(28.0), y + c.px(6.0), i)
+                    + c.px(10.0);
                 // The open part belongs to the day: its tint, its accent edge.
                 c.fill(rect(area.right - c.px(3.0), body_top, c.px(3.0), y - body_top), t.accent);
                 opened = Some((body_top - rh, y));
@@ -195,7 +156,8 @@ fn split_year(label: &str, year: &str) -> (String, Option<String>) {
 fn header(app: &mut App, c: &mut Canvas, w: i32) {
     let t = app.theme;
     let hh = c.px(HEADER);
-    c.fill(rect(0, 0, w, hh), t.bg);
+    // The widget's header: the secondary background over a border.
+    c.fill(rect(0, 0, w, hh), mix(t.bg, t.muted, 0.05));
     c.fill(rect(0, hh - 1, w, 1), t.border);
     let pad = c.px(10.0);
     let gap = c.px(2.0);
@@ -287,97 +249,110 @@ fn with_sign(text: &str, sign: &str) -> String {
     }
 }
 
-const DOW: [&str; 7] = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+/// The widget's day names over the Gregorian dates (GREG_DAY_ABBR).
+const GREG_DOW: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /// A day's background: flat tints for the selected day, hover, holidays and Shabbat.
 fn day_fill(t: &Theme, selected: bool, hover: bool, holiday: bool, shabbat: bool) -> Color {
     if selected {
-        mix(t.bg, t.accent, if hover { 0.16 } else { 0.11 })
+        mix(t.bg, t.accent, 0.14)
     } else if hover {
-        t.hover
+        mix(t.bg, t.text, 0.06)
     } else if holiday {
-        mix(t.bg, t.warning, 0.07)
+        mix(t.bg, t.warning, 0.06)
     } else if shabbat {
-        mix(t.bg, t.muted, 0.07)
+        mix(t.bg, t.muted, 0.05)
     } else {
         t.bg
     }
 }
 
-/// The month: a flat grid, one hairline between days, Sunday on the right.
+/// The month as the widget's separate-app grid (MonthlyView.vue, `fill`): a card per day with a
+/// 1px gap, the Gregorian number on the right and the Hebrew on the left, sizes following the cell.
 fn month(app: &mut App, c: &mut Canvas, area: RECT) {
     let t = app.theme;
-    let head = c.px(28.0);
+    let area = RECT {
+        left: area.left + c.px(4.0),
+        top: area.top + c.px(4.0),
+        right: area.right - c.px(4.0),
+        bottom: area.bottom - c.px(4.0),
+    };
+    let head = c.px(18.0);
     let x0 = area.left;
     let width = area.right - area.left;
-    let cw = width as f32 / 7.0;
-    let top = area.top + head;
-    let ch = (area.bottom - top) as f32 / 6.0;
-    let col_x = |col: usize| x0 + (width as f32 - (col + 1) as f32 * cw).round() as i32;
-    for (i, name) in DOW.iter().enumerate() {
-        let r = rect(col_x(i), area.top, cw.round() as i32, head);
-        c.text(r, name, LABEL_BOLD, if i == 6 { t.accent } else { t.muted }, LINE | DT_CENTER);
+    let gap = c.px(1.0).max(1);
+    let cw = (width + gap) as f32 / 7.0;
+    let top = area.top + head + c.px(2.0);
+    let rows = (app.cells.len() / 7).max(1);
+    let ch = (area.bottom - top + gap) as f32 / rows as f32;
+    let col_x = |col: usize| x0 + (width as f32 + gap as f32 - (col + 1) as f32 * cw).round() as i32;
+    for (i, name) in GREG_DOW.iter().enumerate() {
+        let r = rect(col_x(i), area.top, cw.round() as i32 - gap, head);
+        c.text(r, name, Font(11, 700, false), t.muted, LINE | DT_CENTER);
     }
-    let line = mix(t.bg, t.border, 0.8);
-    c.fill(rect(area.left, top - 1, width, 1), line);
+    // The cell's container size in logical pixels (CSS cqmin).
+    let cq = (cw.min(ch) - gap as f32) / c.s;
+    let clamp = |lo: f32, v: f32, hi: f32| v.clamp(lo, hi).round() as i32;
+    let num_size = clamp(11.0, cq * 0.18, 20.0);
+    let heb_size = clamp(9.0, cq * 0.12, 14.0);
+    let ev_size = clamp(9.0, cq * 0.10, 12.0);
     for i in 0..app.cells.len() {
         let cell = app.cells[i].clone();
         let (col, row) = (i % 7, i / 7);
         let left = col_x(col);
-        let right = if col == 0 { area.right } else { col_x(col - 1) };
         let r = RECT {
             left,
             top: top + (row as f32 * ch).round() as i32,
-            right,
-            bottom: top + ((row + 1) as f32 * ch).round() as i32,
+            right: left + cw.round() as i32 - gap,
+            bottom: top + ((row + 1) as f32 * ch).round() as i32 - gap,
         };
         let today = cell.date == app.today;
         let selected = cell.date == app.selected;
         let hover = contains(&r, app.mouse.0, app.mouse.1);
-        let fade = |col: Color| if cell.in_month { col } else { mix(col, t.bg, 0.55) };
+        // Outside the month: the whole cell at 35% (selected: in full).
+        let fade = |col: Color| if cell.in_month || selected { col } else { mix(t.bg, col, 0.35) };
         let shabbat = model::day_of_week(cell.date) == 6;
-        c.fill(r, fade(day_fill(&t, selected, hover, !cell.holidays.is_empty(), shabbat)));
-        // Hairlines: below and on the left of each day.
-        c.fill(rect(r.left, r.bottom - 1, r.right - r.left, 1), line);
-        if col != 6 {
-            c.fill(rect(r.left, r.top, 1, r.bottom - r.top), line);
-        }
-        if selected {
-            c.fill(rect(r.left, r.top, r.right - r.left, c.px(3.0)), t.accent);
-        }
+        let fill = day_fill(&t, selected, hover, !cell.holidays.is_empty(), shabbat);
+        let border = if today { (t.accent, c.px(2.0).max(2)) } else { (fade(mix(t.bg, t.border, 0.5)), 1) };
+        c.round(r, Some(fade(fill)), Some(border), 3.0);
         unsafe {
             let saved = SaveDC(c.dc);
             IntersectClipRect(c.dc, r.left, r.top, r.right, r.bottom);
-            let p = c.px(7.0);
-            let inner = RECT { left: r.left + p, top: r.top + c.px(5.0), right: r.right - p, bottom: r.bottom - p };
-            let num_h = c.px(26.0);
+            let inner = RECT {
+                left: r.left + c.px(3.0) + 1,
+                top: r.top + c.px(2.0) + 1,
+                right: r.right - c.px(3.0) - 1,
+                bottom: r.bottom - c.px(2.0),
+            };
             let wdt = inner.right - inner.left;
+            let num_h = c.px(num_size as f32 * 1.15);
             let num = cell.date.2.to_string();
-            // Today: the number bold in the accent colour (as the app's widget).
             c.text(
                 rect(inner.left, inner.top, wdt, num_h),
                 &num,
-                if today { DAY_BOLD } else { DAY },
+                Font(num_size, if today { 600 } else { 300 }, false),
                 fade(if today { t.accent } else { t.text }),
                 LINE | DT_RIGHT,
             );
+            // The Hebrew letters on the number's baseline.
+            let heb_h = c.px(heb_size as f32 * 1.15);
             c.text(
-                rect(inner.left, inner.top, wdt, num_h),
+                rect(inner.left, inner.top + num_h - heb_h, wdt, heb_h),
                 &cell.hebrew,
-                if today { LABEL_BOLD } else { Font(13, 400, false) },
-                fade(if today { t.accent } else { t.muted }),
+                Font(heb_size, 400, false),
+                fade(t.muted),
                 LINE | RTL_LEFT,
             );
-            let mut y = inner.top + num_h + c.px(2.0);
+            let mut y = inner.top + num_h + c.px(1.0);
+            let ev_h = c.px(ev_size as f32 * 1.2);
             let lines = cell
                 .parasha
                 .iter()
-                .map(|p| (p.as_str(), t.accent))
+                .map(|p| (p.as_str(), t.text))
                 .chain(cell.holidays.iter().map(|h| (h.as_str(), t.warning)));
             for (text, color) in lines {
-                let (_, th) = c.measure(wdt, text, EVENT, RTL | WRAP);
-                c.text(rect(inner.left, y, wdt, th), text, EVENT, fade(color), RTL | WRAP);
-                y += th;
+                c.text(rect(inner.left, y, wdt, ev_h), text, Font(ev_size, 600, false), fade(color), LINE | RTL);
+                y += ev_h + c.px(1.0);
             }
             let _ = RestoreDC(c.dc, saved);
         }
@@ -402,98 +377,200 @@ fn week(app: &mut App, c: &mut Canvas, area: RECT) {
     }
 }
 
-/// One day of the week view in `r`.
+/// One day of the week view in `r` (DayRow.vue): the Hebrew date on the right, the Gregorian on
+/// the left, the parasha and holidays centred between them; in a narrow window also the pills
+/// that open the day's zmanim and learning.
 fn day_row(app: &mut App, c: &mut Canvas, r: RECT, row: &model::WeekRow) {
     let t = app.theme;
-    let line = mix(t.bg, t.border, 0.8);
     let today = row.date == app.today;
     let selected = row.date == app.selected;
     let hover = contains(&r, app.mouse.0, app.mouse.1);
-    let shabbat = model::day_of_week(row.date) == 6;
-    c.fill(r, day_fill(&t, selected, hover, !row.holidays.is_empty(), shabbat));
-    c.fill(rect(r.left, r.bottom - 1, r.right - r.left, 1), line);
-    if selected {
+    let dow = model::day_of_week(row.date);
+    let shabbat = dow == 6;
+    c.fill(r, day_fill(&t, selected, hover, !row.holidays.is_empty(), dow >= 5));
+    c.fill(rect(r.left, r.bottom - 1, r.right - r.left, 1), mix(t.bg, t.border, 0.6));
+    if today {
         c.fill(rect(r.right - c.px(3.0), r.top, c.px(3.0), r.bottom - r.top), t.accent);
     }
+    app.hits.push((r, Action::Pick(row.date)));
     unsafe {
         let saved = SaveDC(c.dc);
         IntersectClipRect(c.dc, r.left, r.top, r.right, r.bottom);
-        let p = c.px(14.0);
-        let date_w = c.px(78.0);
-        // DayRow.vue: the Hebrew number accented on Shabbat (not today); the Gregorian on today or Shabbat.
-        let accent_day = shabbat && !today;
-        // Hebrew date (right): the day's name over its letters.
-        let hr = rect(r.right - p - date_w, r.top, date_w, r.bottom - r.top);
+        let p = c.px(8.0 + 4.0);
+        let date_w = c.px(44.0);
         let mid = (r.top + r.bottom) / 2;
-        c.text(rect(hr.left, mid - c.px(30.0), date_w, c.px(20.0)), row.day_name, LABEL, t.muted, LINE | RTL);
+        let (name_h, num_h) = (c.px(11.0), c.px(28.0));
+        let top = mid - (name_h + num_h) / 2;
+        // Hebrew (right): the day's name over its letters; accented on Shabbat (not today).
+        let hx = r.right - p - date_w;
+        c.text(rect(hx, top, date_w, name_h), row.day_name, Font(9, 700, false), t.muted, LINE | RTL);
+        let accent_heb = shabbat && !today;
         c.text(
-            rect(hr.left, mid - c.px(12.0), date_w, c.px(34.0)),
+            rect(hx - c.px(20.0), top + name_h, date_w + c.px(20.0), num_h),
             &row.hebrew,
-            Font(24, if today { 700 } else { 400 }, false),
-            if accent_day { t.accent } else { t.text },
+            Font(26, if accent_heb { 500 } else { 300 }, false),
+            if accent_heb { t.accent } else { t.text },
             LINE | RTL,
         );
-        // Gregorian date (left).
-        let gr = rect(r.left + p, r.top, date_w, r.bottom - r.top);
+        // Gregorian (left): the English day's name over the number; accented today and on Shabbat.
+        let gx = r.left + p;
+        c.text(rect(gx, top, date_w, name_h), GREG_DOW[dow], Font(9, 700, false), t.muted, LINE);
+        let accent_greg = today || shabbat;
         c.text(
-            rect(gr.left, mid - c.px(30.0), date_w, c.px(20.0)),
-            DOW[model::day_of_week(row.date)],
-            LABEL,
-            t.muted,
-            LINE,
-        );
-        c.text(
-            rect(gr.left, mid - c.px(12.0), date_w, c.px(34.0)),
+            rect(gx, top + name_h, date_w + c.px(20.0), num_h),
             &row.date.2.to_string(),
-            Font(24, if today { 700 } else { 300 }, false),
-            if today || shabbat { t.accent } else { t.text },
+            Font(26, if accent_greg { 500 } else { 300 }, false),
+            if accent_greg { t.accent } else { t.text },
             LINE,
         );
-        // The middle: chips, then the extras.
-        let cx = gr.right + p;
-        let cw = hr.left - p - cx;
-        let mut y = r.top + c.px(10.0);
-        let chips: Vec<(&str, Color)> = row
+        // The middle: centred chips, wrapping.
+        let cx = gx + date_w + c.px(26.0);
+        let cw = hx - c.px(26.0) - cx;
+        let green = rgb(0x3a, 0x9e, 0x6e);
+        let mut chips: Vec<(String, Color, Option<Action>)> = row
             .parasha
             .iter()
-            .map(|s| (s.as_str(), t.accent))
-            .chain(row.holidays.iter().map(|s| (s.as_str(), t.warning)))
-            .chain(row.chanukah.iter().map(|s| (s.as_str(), t.warning)))
+            .map(|s| (s.clone(), t.muted, None))
+            .chain(row.holidays.iter().map(|s| (s.clone(), t.warning, None)))
+            .chain(row.chanukah.iter().map(|s| (s.clone(), rgb(0xe8, 0xa0, 0x20), None)))
             .collect();
-        let mut x = cx + cw;
-        let chip_h = c.px(24.0);
-        for (text, color) in chips {
-            let (tw, _) = c.measure(1000, text, NORMAL_BOLD, LINE | RTL);
-            let w = (tw + c.px(18.0)).min(cw);
-            if x - w < cx && x != cx + cw {
-                x = cx + cw;
-                y += chip_h + c.px(4.0);
-            }
-            let chip = rect(x - w, y, w, chip_h);
-            c.round(chip, Some(mix(t.bg, color, 0.13)), None, 4.0);
-            c.text(chip, text, NORMAL_BOLD, color, LINE | DT_CENTER | RTL_LEFT);
-            x -= w + c.px(6.0);
+        if app.compact() {
+            chips.push(("זמני היום".into(), t.accent, Some(Action::Expand(row.date, 0))));
+            chips.push(("לימוד יומי".into(), green, Some(Action::Expand(row.date, 1))));
         }
-        if x != cx + cw {
-            y += chip_h + c.px(6.0);
-        }
-        let mut x = cx + cw;
-        let eh = c.px(20.0);
-        for e in &row.extras {
-            let text = with_sign(&e.text, e.sign);
-            let font = if e.strong { NORMAL_BOLD } else { NORMAL };
-            let (tw, _) = c.measure(1000, &text, font, LINE | RTL);
-            if x - tw < cx && x != cx + cw {
-                x = cx + cw;
-                y += eh;
+        let font = Font(11, 600, false);
+        let (chip_h, gap) = (c.px(16.0), c.px(3.0));
+        let widths: Vec<i32> =
+            chips.iter().map(|(s, _, _)| (c.measure(1000, s, font, LINE | RTL).0 + c.px(10.0)).min(cw)).collect();
+        // Lines of chips (right to left), then each line centred.
+        let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut used = 0;
+        for (i, w) in widths.iter().enumerate() {
+            if used > 0 && used + gap + w > cw {
+                lines.push(Vec::new());
+                used = 0;
             }
-            let color = if e.strong { t.accent } else { t.muted };
-            c.text(rect(x - tw, y, tw, eh), &text, font, color, LINE | RTL);
-            x -= tw + c.px(18.0);
+            used += if used > 0 { gap } else { 0 } + w;
+            lines.last_mut().unwrap().push(i);
+        }
+        let total_h = lines.len() as i32 * chip_h + (lines.len() as i32 - 1) * gap;
+        let mut y = mid - total_h / 2;
+        for line in lines {
+            let lw: i32 = line.iter().map(|&i| widths[i]).sum::<i32>() + gap * (line.len() as i32 - 1).max(0);
+            let mut x = cx + (cw + lw) / 2;
+            for i in line {
+                let (text, color, action) = &chips[i];
+                let chip = rect(x - widths[i], y, widths[i], chip_h);
+                if let Some(a) = action {
+                    let on = matches!(a, Action::Expand(_, k) if selected && app.open == Some(*k));
+                    if on || contains(&chip, app.mouse.0, app.mouse.1) {
+                        c.round(chip, Some(mix(t.bg, *color, 0.10)), None, 4.0);
+                    }
+                    app.hits.push((chip, *a));
+                }
+                c.text(chip, text, font, *color, LINE | DT_CENTER | RTL_LEFT);
+                x -= widths[i] + gap;
+            }
+            y += chip_h + gap;
         }
         let _ = RestoreDC(c.dc, saved);
     }
-    app.hits.push((r, Action::Pick(row.date)));
+}
+
+/// A narrow window's opened day (DayRow.vue's panels): 0 = the day's extras over a zmanim table
+/// (label right, time left, the community's main zmanim bold) and the disclaimer; 1 = the
+/// learning, a line each. Returns where it ends.
+fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: usize) -> i32 {
+    let t = app.theme;
+    let sep = mix(t.bg, t.border, 0.4);
+    let thin = mix(t.bg, t.border, 0.2);
+    let f = Font(12, 400, false);
+    let fb = Font(12, 600, false);
+    let fp = Font(12, 700, false);
+    let rh = c.px(21.0);
+    if tab == 0 {
+        if app.tomorrow {
+            c.text(rect(x, y, wdt, rh), "זמני מחר", fp, t.muted, LINE | RTL);
+            y += rh;
+        }
+        let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
+        if !extras.is_empty() {
+            for e in &extras {
+                let text = with_sign(&e.text, e.sign);
+                let color = if e.strong { t.accent } else { t.muted };
+                c.text(
+                    rect(x, y, wdt, c.px(16.0)),
+                    &text,
+                    Font(11, if e.strong { 600 } else { 400 }, false),
+                    color,
+                    LINE | RTL,
+                );
+                y += c.px(16.0);
+            }
+            y += c.px(4.0);
+            c.fill(rect(x, y, wdt, 1), sep);
+            y += c.px(6.0);
+        }
+        let mut rows: Vec<(String, String, &'static str, bool, Color)> =
+            app.specials.iter().map(|(l, tm, s)| (l.to_string(), tm.clone(), *s, false, t.warning)).collect();
+        for z in &app.zmanim {
+            let primary = app.primary.contains(&z.name);
+            let color = if z.next {
+                t.accent
+            } else if primary {
+                t.text
+            } else {
+                t.muted
+            };
+            let time = if z.missing { "—".to_string() } else { z.time.clone() };
+            rows.push((z.label.clone(), time, z.sign, primary || z.next, color));
+        }
+        for (label, time, sign, strong, color) in rows {
+            let lf = if strong { fp } else { f };
+            let vf = if strong { fp } else { fb };
+            let vcolor = if color == t.muted { t.text } else { color };
+            let (tw, _) = c.measure(wdt, &time, vf, LINE);
+            c.text(rect(x, y, tw + 1, rh), &time, vf, vcolor, LINE);
+            if !sign.is_empty() {
+                c.text(
+                    rect(x + tw + c.px(1.0), y, c.px(10.0), rh / 2 + c.px(3.0)),
+                    sign,
+                    Font(10, 600, false),
+                    if sign == "+" { t.earlier } else { t.later },
+                    LINE,
+                );
+            }
+            c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), rh), &label, lf, color, LINE | RTL);
+            c.fill(rect(x, y + rh - 1, wdt, 1), thin);
+            y += rh;
+        }
+        let disclaimer = kleikodesh_zmanim::DISCLAIMER.1;
+        y += c.px(4.0);
+        let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
+        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
+        y += th;
+    } else {
+        let green = rgb(0x3a, 0x9e, 0x6e);
+        let lh = c.px(20.0);
+        for i in 0..app.lines.len() {
+            let line = app.lines[i].clone();
+            if line.review > 0 {
+                continue;
+            }
+            let label = format!("{}\u{a0}", line.label);
+            let (lw, _) = c.measure(wdt, &label, fb, LINE | RTL);
+            let (vw, _) = c.measure(wdt, &line.location, f, LINE | RTL);
+            let row = rect(x + wdt - lw - vw - c.px(8.0), y, lw + vw + c.px(8.0), lh);
+            if contains(&row, app.mouse.0, app.mouse.1) {
+                c.round(row, Some(mix(t.bg, green, 0.10)), None, 4.0);
+            }
+            c.text(rect(x + wdt - c.px(4.0) - lw, y, lw, lh), &label, fb, t.text, LINE | RTL);
+            c.text(rect(x + wdt - c.px(4.0) - lw - vw, y, vw, lh), &line.location, f, t.muted, LINE | RTL);
+            app.hits.push((row, Action::OpenLine(i)));
+            y += lh + c.px(2.0);
+        }
+    }
+    y
 }
 
 /// The side panel's tabs, flat: the chosen one in the accent colour over an accent line.

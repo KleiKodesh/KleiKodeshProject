@@ -81,11 +81,8 @@ pub const NORMAL: Font = Font(13, 400, false);
 pub const NORMAL_BOLD: Font = Font(13, 600, false);
 pub const LABEL: Font = Font(12, 400, false);
 pub const LABEL_BOLD: Font = Font(12, 700, false);
-pub const TITLE: Font = Font(18, 600, false);
+pub const TITLE: Font = Font(15, 700, false);
 pub const SECTION: Font = Font(14, 700, false);
-pub const DAY: Font = Font(18, 300, false);
-pub const DAY_BOLD: Font = Font(18, 700, false);
-pub const EVENT: Font = Font(11, 600, false);
 
 /// The text face: Segoe UI, else the first installed of Tahoma, Arial, Microsoft Sans Serif (all
 /// with Hebrew), else whatever Windows maps to its default; chosen once.

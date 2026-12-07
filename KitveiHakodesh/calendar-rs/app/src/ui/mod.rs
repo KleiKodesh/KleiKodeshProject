@@ -96,6 +96,8 @@ pub struct App {
     assets: &'static Assets,
     tree: Option<PlaceTree>,
     place: Option<Place>,
+    /// The community's main zmanim (bold in the opened day).
+    primary: Vec<kleikodesh_zmanim::ZmanName>,
     month: (i32, u32),
     selected: Ymd,
     today: Ymd,
@@ -227,6 +229,7 @@ impl App {
         self.place_path = self.tree.as_ref().map(|t| model::place_path(t, place.id)).unwrap_or_default();
         let day = model::day_zmanim(self.assets, place, self.selected);
         let shown = model::shown_lines(self.assets, &self.settings, place.id);
+        self.primary = model::primary_lines(self.assets, &self.settings, place.id).into_values().collect();
         let now = (self.selected == self.today).then(now_ms);
         self.zmanim = model::zman_rows(&day, self.selected, &shown, now);
         // After the day's last zman: tomorrow's table, its first zman next (useNextZman.ts).
@@ -748,6 +751,15 @@ fn shot_step() {
         }
         7 => {
             capture(main, &dir.join("week-dark.bmp"));
+            // A very narrow window: the week with the opened day.
+            unsafe {
+                let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
+                let _ =
+                    SetWindowPos(main, None, 0, 0, (480.0 * s) as i32, (720.0 * s) as i32, SWP_NOZORDER | SWP_NOMOVE);
+            }
+        }
+        8 => {
+            capture(main, &dir.join("small-dark.bmp"));
             unsafe { PostQuitMessage(0) };
         }
         _ => {}
@@ -983,6 +995,7 @@ pub fn run() {
             assets,
             tree: model::place_tree(assets),
             place: None,
+            primary: Vec::new(),
             month: (start.0, start.1),
             selected: start,
             today: start,

@@ -9,8 +9,8 @@ const json = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 const names = [
   'add-20-regular', 'alert-20-regular', 'arrow-repeat-all-20-regular', 'arrow-repeat-all-off-20-regular',
   'brightness-high-20-regular', 'calendar-agenda-20-regular', 'calendar-month-20-regular',
-  'checkmark-circle-20-filled', 'checkmark-circle-20-regular', 'chevron-down-20-regular', 'chevron-left-20-regular',
-  'chevron-right-20-regular', 'chevron-up-20-regular', 'delete-20-regular', 'dismiss-20-regular', 'folder-arrow-right-20-regular',
+  'checkmark-circle-20-filled', 'checkmark-circle-20-regular', 'chevron-left-20-regular',
+  'chevron-right-20-regular', 'delete-20-regular', 'dismiss-20-regular', 'folder-arrow-right-20-regular',
   'folder-open-20-regular', 'home-20-regular', 'panel-left-20-filled', 'panel-left-20-regular',
   'settings-20-regular', 'speaker-mute-20-regular', 'subtract-16-regular', 'weather-moon-20-regular',
 ]
