@@ -14,11 +14,10 @@ use learning_log::{Log, LogError, iso_day_key};
 use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, HBRUSH, InvalidateRect, PAINTSTRUCT,
-    ReleaseDC, SRCCOPY, ScreenToClient, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, HBRUSH,
+    InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
 };
-use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -381,7 +380,8 @@ fn act(a: Action) {
     }
 }
 
-/// The window (or dialog) as a 32-bit BMP, drawn by the window itself (PrintWindow).
+/// The window (or dialog) as a 32-bit BMP, copied from the screen (PrintWindow mirrors
+/// right-to-left windows).
 fn capture(hwnd: HWND, path: &std::path::Path) {
     unsafe {
         let mut r = RECT::default();
@@ -403,7 +403,8 @@ fn capture(hwnd: HWND, path: &std::path::Path) {
         let mut bits = std::ptr::null_mut();
         let Ok(bmp) = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
         let old = SelectObject(mem, bmp);
-        let _ = PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(2));
+        let _ = UpdateWindow(hwnd);
+        let _ = BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
         let pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
         let mut file = Vec::with_capacity(54 + pixels.len());
         let size = 54 + pixels.len() as u32;
