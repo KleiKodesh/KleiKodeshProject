@@ -112,20 +112,13 @@ internal static class FilesGoldenRig
         return failures == 0 ? 0 : 1;
     }
 
-    public static int RunSynthetic(string workDir, string tag)
+    /// <summary>Dates: a few hundred of the paths exist as REAL files with set mtimes while
+    /// <paramref name="build"/> runs. Off Windows a file name may hold ':' and '\', so each
+    /// Windows-shaped path is one file name in &lt;workDir&gt;/dated, and the build runs with that
+    /// folder as the current directory (the index reads a date through the path as given). On
+    /// Windows the subset is skipped.</summary>
+    private static void WithDatedFiles(string workDir, IReadOnlyList<string> paths, Action build)
     {
-        Directory.CreateDirectory(workDir);
-        string pathFile = Path.Combine(workDir, "paths.txt");
-        if (!File.Exists(pathFile))
-            File.WriteAllLines(pathFile, SyntheticPaths(), new UTF8Encoding(false));
-        var paths = File.ReadAllLines(pathFile, Encoding.UTF8);
-        string indexDir = Path.Combine(workDir, "index-" + tag);
-        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
-        var sw = Stopwatch.StartNew();
-        // Dates: a few hundred of the paths exist as REAL files with set mtimes. Off Windows a
-        // file name may hold ':' and '\', so each Windows-shaped path is one file name in
-        // <workDir>/dated, and the build runs with that folder as the current directory (the
-        // index reads a date through the path as given). On Windows the subset is skipped.
         string datedDir = Path.Combine(workDir, "dated");
         string oldCwd = Environment.CurrentDirectory;
         if (!OperatingSystem.IsWindows())
@@ -142,12 +135,134 @@ internal static class FilesGoldenRig
             }
             Environment.CurrentDirectory = datedDir;
         }
+        try { build(); }
+        finally { Environment.CurrentDirectory = oldCwd; }
+    }
+
+    /// <summary>--files-engine-terms &lt;workDir&gt;: the writer port's check. The same paths
+    /// (&lt;workDir&gt;/paths.txt, see --files-golden-synth) and the same writer operations (full
+    /// build, updates of existing and new paths, removes by path, by name and under a folder)
+    /// go into the Lucene index and into the engine index (LocalFileIndex.EngineWriter); then
+    /// every field's terms with their doc counts, name_seq's positions per term, and every
+    /// document's path, date and name shape must be equal. Exit 0 when they are.</summary>
+    public static int EngineTerms(string workDir)
+    {
+        var paths = File.ReadAllLines(Path.Combine(workDir, "paths.txt"), Encoding.UTF8);
+        string luceneDir = Path.Combine(workDir, "terms-lucene"), engineDir = Path.Combine(workDir, "terms-engine");
+        foreach (var d in new[] { luceneDir, engineDir }) if (Directory.Exists(d)) Directory.Delete(d, true);
+        var rnd = new Random(11);
+        var files = paths.Where(p => p.LastIndexOf('.') > p.LastIndexOf('\\')).ToList();
+        var updated = Enumerable.Range(0, 50).Select(_ => files[rnd.Next(files.Count)]).ToList();
+        var added = Enumerable.Range(0, 20).Select(i => @"c:\users\admin\new" + i + @"\" + (char)(0x05D0 + i) + " added " + i + ".pdf").ToList();
+        var removed = Enumerable.Range(0, 30).Select(_ => files[rnd.Next(files.Count)]).ToList();
+        string byName = files[rnd.Next(files.Count)];
+        string name = byName.Substring(byName.LastIndexOf('\\') + 1), nameDrive = byName.Substring(0, 2);
+        string underDir = paths.First(p => p.StartsWith(@"d:\seforim\", StringComparison.Ordinal) && p.Count(c => c == '\\') >= 3);
+        string dirName = underDir.Split('\\')[2];
+        Console.WriteLine($"ops: build {paths.Length}, update {updated.Count}, add {added.Count}, remove {removed.Count}, by name, under folder");
+
+        var sw = Stopwatch.StartNew();
+        LocalFileIndex lucene = null!;
+        WithDatedFiles(workDir, paths, () =>
+        {
+            lucene = new LocalFileIndex(luceneDir);
+            lucene.RebuildFrom(paths);
+            foreach (var p in updated.Concat(added)) lucene.AddOrUpdate(p);
+            foreach (var p in removed) lucene.Remove(p);
+            lucene.RemoveByName(nameDrive, name);
+            lucene.RemoveByPathPrefix("d:", dirName);
+            lucene.Remove(@"c:\no such file");   // commits the two above
+        });
+        Console.WriteLine($"lucene: {sw.ElapsedMilliseconds} ms");
+        sw.Restart();
+        using var engine = SeforimSearch.Engine.DocumentsIndex.Create(engineDir, LocalFileIndex.EngineSchemaSpec);
+        WithDatedFiles(workDir, paths, () =>
+        {
+            using var w = new LocalFileIndex.EngineWriter(engine.OpenWriter(64L << 20, 1));
+            w.DeleteAll();
+            foreach (var p in paths) w.AddDocument(LocalFileIndex.DocumentParts.Of(p, null));
+            w.Commit();
+            foreach (var p in updated.Concat(added)) { w.UpdateDocument(p.ToLowerInvariant(), LocalFileIndex.DocumentParts.Of(p, null)); w.Commit(); }
+            foreach (var p in removed) { w.DeletePath(p.ToLowerInvariant()); w.Commit(); }
+            w.DeleteWildcard(LocalFileIndex.RemoveByNamePattern(nameDrive, name));
+            w.DeleteWildcard(LocalFileIndex.RemoveByPathPrefixPattern("d:", dirName));
+            w.Commit();
+        });
+        using (var m = engine.OpenWriter(64L << 20, 1)) m.Merge();   // terms count deleted docs until a merge
+        engine.Reload();
+        Console.WriteLine($"engine: {sw.ElapsedMilliseconds} ms");
+
+        int failures = 0;
+        void Check(bool ok, string what) { if (!ok) failures++; Console.WriteLine((ok ? "  ok:   " : "  FAIL: ") + what); }
         try
+        {
+        // File names of Windows paths on any OS (= .NET's Windows Path.GetFileName).
+        Check(LocalFileNameWords.FileName(@"c:\a\b.txt") == "b.txt" && LocalFileNameWords.FileName("c:a.txt") == "a.txt"
+              && LocalFileNameWords.FileName(@"c:\a\file.txt:stream") == "file.txt:stream" && LocalFileNameWords.FileName("c:/a/b") == "b"
+              && LocalFileNameWords.FileName("file.txt:stream") == "file.txt:stream" && LocalFileNameWords.FileStem(@"d:\x\.gitignore") == "",
+              "file name of a Windows path (separators, drive-relative, stream suffix kept)");
+        var info = engine.Info();
+        var luceneDocs = lucene.DocumentValues();
+        Check(info.NumDocs == luceneDocs.Count, $"doc count {info.NumDocs} vs lucene {luceneDocs.Count}");
+        Check(info.Payload == LocalFileIndex.EnginePayload, "format stamp in the commit payload");
+
+        string[] fields = { "path", "name_words", "folder_words", "alias_terms", "name_alias_terms", "path_trigrams", "name_seq", "quoted_keys", "addin_name" };
+        foreach (var field in fields)
+        {
+            var l = lucene.TermsOfField(field).Select(t => t.Term + "\t" + t.Docs).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var e = engine.Terms(field).Select(t => t.Key + "\t" + t.Value).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            int diff = l.Except(e, StringComparer.Ordinal).Count() + e.Except(l, StringComparer.Ordinal).Count();
+            Check(diff == 0, $"{field}: {e.Count} terms vs lucene {l.Count}, {diff} differ");
+        }
+
+        // Per document: path, date, name shape.
+        using (var all = engine.Search("{\"type\":\"all\"}", "{\"fast\":[\"path\",\"date\",\"name_shape\"]}"))
+        {
+            var p = all.Strings(0); var d = all.Numbers(1); var s = all.Numbers(2);
+            var e = Enumerable.Range(0, all.Count).Select(i => (p[i][0], (long)d.Values[i], (long)s.Values[i]))
+                .OrderBy(x => x.Item1, StringComparer.Ordinal).ToList();
+            int diff = e.Zip(luceneDocs, (a, b) => a == b ? 0 : 1).Sum() + Math.Abs(e.Count - luceneDocs.Count);
+            Check(diff == 0, $"path / date / name shape per document: {diff} differ ({luceneDocs.Count(x => x.Date != 0)} dated)");
+        }
+
+        // name_seq positions: every term's positions in every document, as one checksum per term.
+        var luceneSeq = lucene.PositionsChecksums("name_seq");
+        int seqDiff = 0;
+        foreach (var (term, sum) in luceneSeq)
+        {
+            using var m = engine.Search("{\"type\":\"term\",\"field\":\"name_seq\",\"value\":" + LocalFileIndex.JsonString(term) + "}",
+                "{\"fast\":[\"path\"],\"positions\":[{\"field\":\"name_seq\",\"value\":" + LocalFileIndex.JsonString(term) + "}]}");
+            var pos = m.Positions(0); var mp = m.Strings(0);
+            long es = 0; int at = 0;
+            for (int i = 0; i < m.Count; i++)
+                for (int k = 0; k < pos.Counts[i]; k++) es += Checksum(mp[i][0], pos.Values[at++]);
+            if (es != sum) seqDiff++;
+        }
+        Check(seqDiff == 0, $"name_seq positions: {luceneSeq.Count} terms, {seqDiff} differ");
+        }
+        finally { lucene.Dispose(); }
+        Console.WriteLine(failures == 0 ? "engine terms: ok" : $"engine terms: {failures} failure(s)");
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>One position of a term in a document, as a checksum term (shared with LocalFileIndex.PositionsChecksums).</summary>
+    internal static long Checksum(string path, uint position) => LocalFileIndex.PositionChecksum(path, position);
+
+    public static int RunSynthetic(string workDir, string tag)
+    {
+        Directory.CreateDirectory(workDir);
+        string pathFile = Path.Combine(workDir, "paths.txt");
+        if (!File.Exists(pathFile))
+            File.WriteAllLines(pathFile, SyntheticPaths(), new UTF8Encoding(false));
+        var paths = File.ReadAllLines(pathFile, Encoding.UTF8);
+        string indexDir = Path.Combine(workDir, "index-" + tag);
+        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        var sw = Stopwatch.StartNew();
+        WithDatedFiles(workDir, paths, () =>
         {
             using var index = new LocalFileIndex(indexDir);
             index.RebuildFrom(paths);
-        }
-        finally { Environment.CurrentDirectory = oldCwd; }
+        });
         Console.WriteLine($"synthetic build: {paths.Length} paths in {sw.ElapsedMilliseconds} ms");
 
         string queryFile = Path.Combine(workDir, "queries.txt");
@@ -234,6 +349,15 @@ internal static class FilesGoldenRig
         for (int i = 0; i < 250; i++) vocab.Add(LatWord());
         for (int i = 0; i < 60; i++) vocab.Add(Acronym());
         for (int i = 0; i < 40; i++) vocab.Add(rnd.Next(1, 2000).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Real acronyms (the catalog's abbreviation keys, one word) with the quote put back, so
+        // quoted_keys and the quoted-form ranking key get documents.
+        var abbrev = global::KitveiHakodesh.Core.SeforimDbCatalog.SeforimDbCatalogTextNormalizer.AbbreviationEntries
+            .Select(e => e.Key).Where(k => k.Length >= 2 && !k.Contains(' ')).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        for (int i = 0; i < 40 && abbrev.Count > 0; i++)
+        {
+            string k = abbrev[rnd.Next(abbrev.Count)];
+            vocab.Add(k.Substring(0, k.Length - 1) + (rnd.Next(4) == 0 ? "'" : "\"") + k[^1]);
+        }
         string V() => vocab[rnd.Next(vocab.Count)];
         string[] seps = { " ", " ", " ", "_", "-", ".", " - " };
         string Name(int words)

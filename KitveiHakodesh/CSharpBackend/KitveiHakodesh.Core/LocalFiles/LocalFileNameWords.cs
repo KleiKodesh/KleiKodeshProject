@@ -13,7 +13,26 @@ internal static class LocalFileNameWords
 {
     /// <summary>The file name without extension, tokenized.</summary>
     public static List<string> NameTokens(string path)
-        => SeforimDbCatalogTextNormalizer.Tokenize(SeparatorsToSpaces(Path.GetFileNameWithoutExtension(path)));
+        => SeforimDbCatalogTextNormalizer.Tokenize(SeparatorsToSpaces(FileStem(path)));
+
+    /// <summary>The file name of a Windows path, on every OS (System.IO.Path splits on "\\"
+    /// only on Windows): what follows the last "\\" or "/", or the drive "c:" of a drive-relative
+    /// path ("c:a.txt"). As on Windows, a colon anywhere else stays in the name ("a.txt:stream").</summary>
+    public static string FileName(string path)
+    {
+        int cut = path.LastIndexOfAny(new[] { '\\', '/' });
+        if (cut < 1 && path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0])) cut = 1;
+        return path.Substring(cut + 1);
+    }
+
+    /// <summary><see cref="FileName"/> without its extension: Path.GetFileNameWithoutExtension's
+    /// rule (the last "." and what follows it) on a Windows path, on every OS.</summary>
+    public static string FileStem(string path)
+    {
+        string name = FileName(path);
+        int dot = name.LastIndexOf('.');
+        return dot < 0 ? name : name.Substring(0, dot);
+    }
 
     /// <summary>Folder names (a "\"-separated run of them, e.g. "c:\talmud\bavli"), tokenized.</summary>
     public static List<string> FolderTokens(string folders)
