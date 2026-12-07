@@ -354,6 +354,7 @@ async function clickLineForCommentary(browser, page, n) {
  * until its box shows. Leaves ברכות open with a line chosen and the commentary panel shown, for the restored start.
  */
 async function bookSession(side) {
+  coldDisk()
   const run = await launch(side)
   await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
   const { browser, page } = await attach(run)
@@ -374,7 +375,7 @@ async function bookSession(side) {
           calls = []
           const t0 = await page.evaluate(([id, title]) => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId: id }); return t }, [ids[title], title])
           const drawn = await waitDrawn(page, BOOK_LINE)
-          record(`book view: open a book -> lines on screen${round === 0 ? ' (first open)' : ''}`, side.name, drawn.at - t0)
+          record(`book view: open a book -> lines on screen${round === 0 ? ' (first open, cold disk)' : ''}`, side.name, drawn.at - t0)
           showCalls(`open ${title} ${(drawn.at - t0).toFixed(0)} ms`)
           if (!(await page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))))) {
             await page.evaluate(() => window.__khTest.bookViewStore.toggleCommentaryPanel('bottom'))
@@ -408,6 +409,12 @@ async function bookSession(side) {
     await browser.close().catch(() => {})
     await closeGracefully(side)
   }
+}
+
+/** Empties Windows' file cache (cold-disk.ps1): each side's first opens read the disk like after a reboot. */
+function coldDisk() {
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'cold-disk.ps1')], { encoding: 'utf8' })
+  log(`  ${(r.stdout || r.stderr || '').trim()}`)
 }
 
 /** Closes the app the way a user does (the window's close, so the session is saved), then makes sure all is gone. */

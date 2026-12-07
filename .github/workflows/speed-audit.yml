@@ -9,6 +9,7 @@ name: Speed audit
 on:
   push:
     branches: [speed-audit-403]
+    paths-ignore: ['.github/scripts/seforim-db-probe.py', '.github/workflows/db-probe.yml']
   workflow_dispatch:
     inputs:
       base_ref:
