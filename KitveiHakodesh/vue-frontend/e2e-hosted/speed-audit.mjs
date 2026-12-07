@@ -254,73 +254,126 @@ const FTS_EXPANSION = ['ברכה+', 'שמחה=', 'הלך+', 'אמונה=']
 const USER_QUERIES = ['תורה', 'שבת', 'table', 'picture', 'document', 'chapter', 'footnote']
 const DICT_WORDS = ['אב', 'בית', 'שלום', 'נפש', 'דרך', 'חסד', 'אמת']
 
+/** One measurement; a failure is logged and the run goes on (the metric just has no sample). */
+async function attempt(what, fn) {
+  try { await fn() } catch (e) { log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) }
+}
+
+const HOME_BOX = { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', gapMs: 90, quietMs: 1500 }
+const FTS_ARGS = (query) => ({ query, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
+const GLOBAL_ARGS = (q) => ({ query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })
+
 async function searchSession(side, docsFolder) {
   const run = await launch(side)
   await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
   const { browser, page } = await attach(run)
   try {
     // the first search right after startup: what a user does first
-    {
-      await openRoute(page, '/', '.home-search-bar__field')
-      const r = await typeAndWatch(page, { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', text: 'רשי', gapMs: 90, quietMs: 1500 })
+    await attempt('first home search', async () => {
+      await openRoute(page, '/', HOME_BOX.inputSelector)
+      const r = await typeAndWatch(page, { ...HOME_BOX, text: 'רשי' })
       record('search: first home search right after startup, final rows after last key (typed)', side.name, r.final)
-    }
+    })
     await sleep(45_000) // startup's background work (the file index warm-up waits 30 s)
     for (const [i, q] of HOME_QUERIES.entries()) {
-      const r = await typeAndWatch(page, { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', text: q, gapMs: 90, quietMs: 1500 })
-      record('search: home quick search, final rows after last key (typed)', side.name, r.final)
-      record('search: home quick search, first row after first key (typed)', side.name, r.firstRow)
-      const api = await call(page, 'globalSearch', { query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })
-      record('search: globalSearch call', side.name, api.ms)
-      record('search: globalSearch service catalog part', side.name, api.r.sourceMs?.[0])
-      record('search: globalSearch service HebrewBooks part', side.name, api.r.sourceMs?.[1])
-      record('search: globalSearch service files part', side.name, api.r.sourceMs?.[2])
-      record('search: catalogSearch call (catalog page)', side.name, (await call(page, 'catalogSearch', { query: q, categoryIds: [], firstRows: 0 })).ms)
-      record('search: catalogTocSearch call', side.name, (await call(page, 'catalogTocSearch', { query: q })).ms)
-      if (i === 0) log(`  ${side.name} home "${q}": ${r.rows} rows, counts ${JSON.stringify(api.r.counts)}`)
+      await attempt(`home "${q}"`, async () => {
+        const r = await typeAndWatch(page, { ...HOME_BOX, text: q })
+        record('search: home quick search, final rows after last key (typed)', side.name, r.final)
+        record('search: home quick search, first row after first key (typed)', side.name, r.firstRow)
+      })
+      await attempt(`globalSearch "${q}"`, async () => {
+        const api = await call(page, 'globalSearch', GLOBAL_ARGS(q))
+        record('search: globalSearch call', side.name, api.ms)
+        record('search: globalSearch service catalog part', side.name, api.r.sourceMs?.[0])
+        record('search: globalSearch service HebrewBooks part', side.name, api.r.sourceMs?.[1])
+        record('search: globalSearch service files part', side.name, api.r.sourceMs?.[2])
+        if (i === 0) log(`  ${side.name} home "${q}": counts ${JSON.stringify(api.r.counts)}`)
+      })
+      await attempt(`catalogSearch "${q}"`, async () => record('search: catalogSearch call (catalog page)', side.name, (await call(page, 'catalogSearch', { query: q, categoryIds: [], firstRows: 0 })).ms))
+      await attempt(`catalogTocSearch "${q}"`, async () => record('search: catalogTocSearch call', side.name, (await call(page, 'catalogTocSearch', { query: q })).ms))
     }
     for (const q of FTS_QUERIES) {
-      // a fresh search tab each time: no rows of the last search on screen
-      await openRoute(page, '/search', '.search-input')
-      const ui = await typeAndWatch(page, { inputSelector: '.search-input', listSelector: 'body', rowSelector: '.result-item .book-title', text: q, gapMs: 0, quietMs: 400, enter: true })
-      record('search: full-text, first result row painted after Enter (UI)', side.name, ui.firstRow)
-      const s = await stream(page, 'ftsSearchStream', { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
-      record('search: full-text stream, first hits', side.name, s.first)
-      record('search: full-text stream, all hits', side.name, s.all)
-      log(`  ${side.name} fts "${q}": ${s.hits} hits, ${s.frames} frames`)
+      await attempt(`full-text UI "${q}"`, async () => {
+        // a fresh search tab each time: no rows of the last search on screen
+        await openRoute(page, '/search', '.search-input')
+        const ui = await typeAndWatch(page, { inputSelector: '.search-input', listSelector: 'body', rowSelector: '.result-item .book-title', text: q, gapMs: 0, quietMs: 400, enter: true })
+        record('search: full-text, first result row painted after Enter (UI)', side.name, ui.firstRow)
+      })
+      await attempt(`full-text stream "${q}"`, async () => {
+        const s = await stream(page, 'ftsSearchStream', FTS_ARGS(q))
+        record('search: full-text stream, first hits', side.name, s.first)
+        record('search: full-text stream, all hits', side.name, s.all)
+        log(`  ${side.name} fts "${q}": ${s.hits} hits, ${s.frames} frames`)
+      })
     }
     for (const q of FTS_EXPANSION) {
-      const s = await stream(page, 'ftsSearchStream', { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
-      record('search: full-text with expansion, first hits', side.name, s.first)
-      record('search: full-text with expansion, all hits', side.name, s.all)
-      log(`  ${side.name} fts "${q}": ${s.hits} hits`)
+      await attempt(`full-text expansion "${q}"`, async () => {
+        const s = await stream(page, 'ftsSearchStream', FTS_ARGS(q))
+        record('search: full-text with expansion, first hits', side.name, s.first)
+        record('search: full-text with expansion, all hits', side.name, s.all)
+        log(`  ${side.name} fts "${q}": ${s.hits} hits`)
+      })
     }
     if (docsFolder) {
       for (const q of USER_QUERIES) {
-        record('search: user space quick search (userSpaceSearch)', side.name, (await call(page, 'userSpaceSearch', { query: q, roots: [{ folder: docsFolder }] })).ms)
-        const s = await stream(page, 'userSpaceFolderIndexSearchStream', { options: { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12 }, folders: [docsFolder] })
-        record('search: user space folder text search, first hits', side.name, s.first)
-        record('search: user space folder text search, all hits', side.name, s.all)
+        await attempt(`userSpaceSearch "${q}"`, async () => record('search: user space quick search (userSpaceSearch)', side.name, (await call(page, 'userSpaceSearch', { query: q, roots: [{ folder: docsFolder }] })).ms))
+        await attempt(`folder index search "${q}"`, async () => {
+          const s = await stream(page, 'userSpaceFolderIndexSearchStream', { options: { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12 }, folders: [docsFolder] })
+          record('search: user space folder text search, first hits', side.name, s.first)
+          record('search: user space folder text search, all hits', side.name, s.all)
+          log(`  ${side.name} folder "${q}": ${s.hits} hits`)
+        })
       }
     }
-    for (const w of DICT_WORDS) record('search: dictionary lookup (dictLookup)', side.name, (await call(page, 'dictLookup', { term: w })).ms)
+    for (const w of DICT_WORDS) await attempt(`dictLookup "${w}"`, async () => record('search: dictionary lookup (dictLookup)', side.name, (await call(page, 'dictLookup', { term: w })).ms))
     // after an idle pause (the service's idle trim releases its indexes after 120 s without calls)
-    for (const q of ['גמרא']) {
-      log(`  ${side.name}: idle ${idleSeconds} s`)
-      await sleep(idleSeconds * 1000)
-      record('search: globalSearch call after idle', side.name, (await call(page, 'globalSearch', { query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })).ms)
-      await sleep(idleSeconds * 1000)
-      const s = await stream(page, 'ftsSearchStream', { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
-      record('search: full-text stream after idle, first hits', side.name, s.first)
-    }
+    log(`  ${side.name}: idle ${idleSeconds} s`)
+    await sleep(idleSeconds * 1000)
+    await attempt('globalSearch after idle', async () => record('search: globalSearch call after idle', side.name, (await call(page, 'globalSearch', GLOBAL_ARGS('גמרא'))).ms))
+    log(`  ${side.name}: idle ${idleSeconds} s`)
+    await sleep(idleSeconds * 1000)
+    await attempt('full-text after idle', async () => record('search: full-text stream after idle, first hits', side.name, (await stream(page, 'ftsSearchStream', FTS_ARGS('גמרא'))).first))
   } finally {
     await browser.close().catch(() => {})
     killAll()
   }
 }
 
-/** First launch of a side: first-run settings, every index built, the user folder indexed. */
-async function prepare(side, docsFolder) {
+/**
+ * Which service calls the page makes before it is usable: a reload with DevTools attached, the page's own
+ * "[service] <- op N ms" console lines, until kh:contentReady. A list, not a timing claim (a reload is not a cold start).
+ */
+async function bootCalls(side) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  try {
+    const seen = []
+    const t0 = Date.now()
+    page.on('console', (m) => { const t = m.text(); if (t.startsWith('[service] <-')) seen.push(`${String(Date.now() - t0).padStart(5)} ms  ${t}`) })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitFor('contentReady after reload', () => page.evaluate(() => performance.getEntriesByName('kh:contentReady').length > 0), 60_000, 25)
+    const at = Date.now() - t0
+    log(`${side.name}: service calls answered during a reload, contentReady at ${at} ms:`)
+    for (const line of seen) log(`  BOOTCALL ${side.name} ${line}`)
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+/** First launch of a side: first-run settings, every index built, the user folder indexed. A side after
+ *  the first starts from a copy of the first side's app root (its indexes), so the library is indexed once. */
+async function prepare(side, docsFolder, from) {
+  if (from) {
+    fs.rmSync(appRootOf(side), { recursive: true, force: true })
+    fs.cpSync(appRootOf(from), appRootOf(side), { recursive: true, filter: (src) => !src.includes(`${path.sep}logs`) })
+    // the indexes kept beside the service (AppFileLocator.DataRoot): every folder the build did not make
+    const svcFrom = path.join(from.dir, 'KitveiHakodeshService'), svcTo = path.join(side.dir, 'KitveiHakodeshService')
+    for (const e of fs.readdirSync(svcFrom, { withFileTypes: true }))
+      if (e.isDirectory() && !fs.existsSync(path.join(svcTo, e.name))) fs.cpSync(path.join(svcFrom, e.name), path.join(svcTo, e.name), { recursive: true })
+    log(`${side.name}: app root and service data copied from ${from.name}`)
+  }
   const run = await launch(side)
   const { browser, page } = await attach(run)
   try {
@@ -338,14 +391,15 @@ async function prepare(side, docsFolder) {
     }), 40 * 60_000, 5_000)
     log(`${side.name}: full-text index ready after ${((Date.now() - t) / 1000).toFixed(0)} s`)
     await waitFor('catalog index ready', async () => { const s = (await call(page, 'catalogTocStatus', {})).r; return s.ready && !s.indexing }, 20 * 60_000, 3_000)
+    await sleep(35_000) // the file index starts 30 s after the service
     await waitFor('file index built', async () => !(await call(page, 'localFileIndexStatus', {})).r.isBuilding, 20 * 60_000, 3_000)
     if (docsFolder) {
       await call(page, 'userSpaceFolderIndexAdd', { folder: docsFolder })
       await waitFor('user folder index built', async () => {
         const s = (await call(page, 'userSpaceFolderIndexStatus', {})).r
-        return !JSON.stringify(s).match(/"(building|queued|isBuilding)":\s*true/i)
-      }, 20 * 60_000, 3_000)
-      log(`${side.name}: folder index status ${JSON.stringify((await call(page, 'userSpaceFolderIndexStatus', {})).r).slice(0, 300)}`)
+        return (s.indexes ?? []).length > 0 && s.indexes.every((x) => !/build|queue|check|wait/i.test(x.phase ?? ''))
+      }, 30 * 60_000, 5_000)
+      log(`${side.name}: folder index status ${JSON.stringify((await call(page, 'userSpaceFolderIndexStatus', {})).r).slice(0, 400)}`)
     }
     log(`${side.name}: prepared in ${((Date.now() - t) / 1000).toFixed(0)} s`)
     await sleep(5_000) // the tabs session is saved
@@ -373,7 +427,8 @@ function report() {
 let failed = false
 try {
   fs.mkdirSync(work, { recursive: true })
-  for (const side of sides) await prepare(side, docs)
+  for (const [i, side] of sides.entries()) await prepare(side, docs, i > 0 ? sides[0] : null)
+  for (const side of sides) await attempt(`boot calls ${side.name}`, () => bootCalls(side))
   // startup: rotate the order each round, so no side always goes first
   for (let r = 0; r < rounds; r++) {
     for (let i = 0; i < sides.length; i++) {

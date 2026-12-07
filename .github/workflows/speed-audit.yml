@@ -1,5 +1,7 @@
-# Speed rig (issue #403): the real desktop app built at two commits ("base" and "head"), with the Otzaria
-# library, started and searched in turns on one runner (KitveiHakodesh/vue-frontend/e2e-hosted/speed-audit.mjs).
+# Speed rig (issue #403): the real desktop app built at several commits, with the Otzaria library, started
+# and searched in turns on one runner (KitveiHakodesh/vue-frontend/e2e-hosted/speed-audit.mjs). The sides are
+# "base" (the stage marks alone) and then every commit after it on this branch that changes the app (each one
+# holds the fixes before it), so each fix gets its before/after from the same run.
 # Read the TABLE at the end of the "Run the speed rig" step (median ms per stage, per side); RESULT lines
 # hold every sample.
 name: Speed audit
@@ -25,7 +27,7 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
-        with: { submodules: recursive, path: head }
+        with: { submodules: recursive, path: head, fetch-depth: 60 }
       - uses: actions/checkout@v4
         with: { submodules: recursive, path: base, ref: "${{ inputs.base_ref || '0e743a70da8c87cfd2952f7de9ec42f17d442dc2' }}" }
       - uses: actions/setup-dotnet@v4
@@ -34,19 +36,26 @@ jobs:
         with: { node-version: 22 }
       - uses: microsoft/setup-msbuild@v3
 
-      - name: Commits
+      - name: Sides (base, then each commit that changes the app)
         shell: bash
         run: |
-          echo "base $(git -C base rev-parse HEAD) $(git -C base log -1 --format=%s)"
-          echo "head $(git -C head rev-parse HEAD) $(git -C head log -1 --format=%s)"
+          base=$(git -C base rev-parse HEAD)
+          echo "base $base $(git -C base log -1 --format=%s)"
+          sides="base"
+          for c in $(git -C head log --reverse --format=%H "$base"..HEAD -- . ':!.github' ':!KitveiHakodesh/vue-frontend/e2e-hosted'); do
+            name=${c:0:8}; sides="$sides $name"
+            echo "$name $(git -C head log -1 --format=%s $c)"
+            git -C head worktree add -f "../$name" "$c" >/dev/null
+            git -C "$name" submodule update --init --recursive --depth 1 >/dev/null || git -C "$name" submodule update --init --recursive
+          done
+          echo "SIDES=$sides" >> "$GITHUB_ENV"
 
-      - name: hb-mirror.json (both sides)
+      - name: hb-mirror.json (every side)
         shell: pwsh
         env:
           HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
         run: |
-          ./head/Build/seal-hb-mirror.ps1
-          ./base/Build/seal-hb-mirror.ps1
+          foreach ($side in $env:SIDES.Split(' ')) { & "./$side/Build/seal-hb-mirror.ps1" }
 
       - name: Download Otzaria seforim.db to the place the service probes (%APPDATA%\otzaria\books)
         shell: bash
@@ -59,11 +68,11 @@ jobs:
           for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o "$dest/seforim.db"
           echo "Otzaria release: $tag"; ls -l "$dest/seforim.db"
 
-      - name: Build both sides (Release, native AOT service, page with the rig's test hooks)
+      - name: Build every side (Release, native AOT service, page with the rig's test hooks)
         shell: pwsh
         env: { VITE_KH_TEST_HOOKS: "1" }
         run: |
-          foreach ($side in 'base', 'head') {
+          foreach ($side in $env:SIDES.Split(' ')) {
             Push-Location $side
             foreach ($config in git ls-files '*packages.config') {
               nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
@@ -88,7 +97,10 @@ jobs:
 
       - name: Run the speed rig
         working-directory: head/KitveiHakodesh/vue-frontend
-        run: node e2e-hosted/speed-audit.mjs --side base=C:\speed-rig\base\app --side head=C:\speed-rig\head\app --rounds ${{ inputs.rounds || '7' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
+        shell: pwsh
+        run: |
+          $sideArgs = $env:SIDES.Split(' ') | ForEach-Object { '--side'; "$_=C:\speed-rig\$_\app" }
+          node e2e-hosted/speed-audit.mjs @sideArgs --rounds ${{ inputs.rounds || '7' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
 
       - name: Logs
         if: always()
