@@ -1,8 +1,9 @@
 # The standalone calendar app (KitveiHakodesh/calendar-rs): checks that its Hebrew calendar shows what
 # the app's calendar widget shows, string for string, from hebcal itself.
 # 1. versions: calendar-rs/luach/tests/fixtures uses the hebcal versions of vue-frontend/package-lock.json,
-#    and luach/src/he_po.rs is what that hebcal generates.
-# 2. generate: hebcal's text for every day of 1800-2400, Israel and abroad (6 shards, one century each).
+#    and luach/src/he_po.rs and learning_data.rs are what that hebcal generates.
+# 2. generate: hebcal's text for every day of 1800-2400, Israel and abroad, and the daily learning
+#    (6 shards, one century each).
 # 3. rust: on Linux and Windows, fmt + clippy, the unit tests, and every day against those files.
 name: calendar-rs
 on:
@@ -37,12 +38,13 @@ jobs:
               if (a !== b) bad++
             }
             process.exit(bad)'
-      - name: he_po.rs is hebcal's
+      - name: he_po.rs and learning_data.rs are hebcal's
         working-directory: KitveiHakodesh/calendar-rs/luach/tests/fixtures
         run: |
           npm ci
           node gen-he-po.mjs
-          git diff --exit-code -- ../../src/he_po.rs
+          node gen-learning-data.mjs
+          git diff --exit-code -- ../../src/he_po.rs ../../src/learning_data.rs
 
   generate:
     needs: versions

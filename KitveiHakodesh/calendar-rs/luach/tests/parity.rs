@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use luach::{Fast, FastEdge, HDate, day};
+use luach::{DailyLearning, Fast, FastEdge, HDate, daily_learning, day};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -32,6 +32,22 @@ struct Month {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct Learning {
+    daf_yomi: Option<String>,
+    mishna_yomi: Option<String>,
+    nach_yomi: Option<String>,
+    yerushalmi_vilna: Option<String>,
+    rambam1: Option<String>,
+    rambam3: Option<String>,
+    kitzur_shulchan_aruch: Option<String>,
+    chofetz_chaim: Option<String>,
+    psalms: Option<String>,
+    perek_yomi: Option<String>,
+    dirshu_amud_yomi: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Day {
     abs: i64,
     il: bool,
@@ -39,6 +55,8 @@ struct Day {
     month: Month,
     day_gem: String,
     year_gem: String,
+    /// On the Israel entry of each day only.
+    learning: Option<Learning>,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +96,7 @@ fn fast(f: &Option<(String, String)>) -> Option<Fast> {
 #[test]
 fn calendar_matches_hebcal() {
     let mut checked = 0;
+    let mut learning_days = 0;
     let mut failures = Vec::new();
     for file in files() {
         let r: Reference = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -100,6 +119,26 @@ fn calendar_matches_hebcal() {
             };
             let want_m = day::MonthCell { holidays: d.month.holidays.clone(), parasha: d.month.parasha.clone() };
             let (gem, year) = (day::day_letters(hd), day::year_letters(hd.year));
+            if let Some(l) = &d.learning {
+                let want_l = DailyLearning {
+                    daf_yomi: l.daf_yomi.clone(),
+                    mishna_yomi: l.mishna_yomi.clone(),
+                    nach_yomi: l.nach_yomi.clone(),
+                    yerushalmi_vilna: l.yerushalmi_vilna.clone(),
+                    rambam1: l.rambam1.clone(),
+                    rambam3: l.rambam3.clone(),
+                    kitzur_shulchan_aruch: l.kitzur_shulchan_aruch.clone(),
+                    chofetz_chaim: l.chofetz_chaim.clone(),
+                    psalms: l.psalms.clone(),
+                    perek_yomi: l.perek_yomi.clone(),
+                    dirshu_amud_yomi: l.dirshu_amud_yomi.clone(),
+                };
+                let got = daily_learning(hd);
+                if got != want_l {
+                    failures.push(format!("{hd:?} greg={:?} learning\n  rust {got:?}\n  js   {want_l:?}", hd.greg()));
+                }
+                learning_days += 1;
+            }
             if w != want || m != want_m || gem != d.day_gem || year != d.year_gem {
                 failures.push(format!(
                     "{:?} il={} greg={:?}\n  week rust {w:?}\n       js   {want:?}\n  month rust {m:?}\n        js   {want_m:?}\n  labels rust {gem} {year} js {} {}",
@@ -113,10 +152,13 @@ fn calendar_matches_hebcal() {
             checked += 1;
         }
     }
-    println!("luach parity: {checked} days, {} differ", failures.len());
+    println!(
+        "luach parity: {checked} day entries ({learning_days} with the daily learning), {} differ",
+        failures.len()
+    );
     for f in failures.iter().take(20) {
         println!("{f}");
     }
-    assert!(checked > 0);
+    assert!(checked > 0 && learning_days > 0);
     assert!(failures.is_empty(), "{} of {checked} days differ from hebcal", failures.len());
 }

@@ -4,9 +4,14 @@
 //   MODE=full SHARD=0..5: every day of one century, 1800-2400 (GitHub Actions)
 // OUT = output file. The logic below copies the widget's (vue-frontend/src/features/hebrew-calendar:
 // useWeeklyView.ts buildWeek, MonthlyView.vue, isShownModernHoliday.ts, the label helpers), without
-// the times, with one fix: on Yom Kippur Katan the day's name is shown, not the fast's end time.
+// the times, and hebrewCalendarLearning.ts getDailyLearning; with one fix: on Yom Kippur Katan the day's name is shown, not the fast's end time.
 import { writeFileSync } from 'node:fs'
-import { HDate, HebrewCalendar, Location, flags, Event } from '@hebcal/core'
+import { HDate, HebrewCalendar, Location, flags, Event, gematriya } from '@hebcal/core'
+import {
+  DafYomi, MishnaYomiIndex, NachYomiIndex, NachYomiEvent, YerushalmiYomiEvent, yerushalmiYomi, vilna,
+  DailyRambamEvent, dailyRambam1, DailyRambam3Event, dailyRambam3, KitzurShulchanAruchEvent, kitzurShulchanAruch,
+  ChofetzChaimEvent, chofetzChaim, PsalmsEvent, dailyPsalms, PerekYomiEvent, perekYomi, DirshuAmudYomiEvent,
+} from '@hebcal/learning'
 
 const MODE = process.env.MODE || 'small'
 const SHARD = Number(process.env.SHARD || 0)
@@ -18,6 +23,58 @@ const strip = (s) => s.replace(/[֑-ֽֿ-ׇ]/g, '')
 const dayGem = (hd) => (hd.renderGematriya().split(' ')[0] ?? String(hd.getDate())).replace(/[׳״]/g, '')
 const yearGem = (hd) => hd.renderGematriya().split(' ').pop()
 const YK_FAST_BEGINS = strip(new Event(new HDate(), 'Fast begins', flags.MAJOR_FAST).render('he'))
+
+// ── hebrewCalendarLearning.ts (copied; errors give null, as there) ──────────────
+const TRACTATE_HE = {
+  Berakhot: 'ברכות', Peah: 'פאה', Demai: 'דמאי', Kilayim: 'כלאים', Sheviit: 'שביעית', Terumot: 'תרומות',
+  Maasrot: 'מעשרות', 'Maaser Sheni': 'מעשר שני', Challah: 'חלה', Orlah: 'ערלה', Bikkurim: 'ביכורים', Shabbat: 'שבת',
+  Eruvin: 'עירובין', Pesachim: 'פסחים', Shekalim: 'שקלים', Yoma: 'יומא', Sukkah: 'סוכה', Beitzah: 'ביצה',
+  'Rosh Hashanah': 'ראש השנה', Taanit: 'תענית', Megillah: 'מגילה', 'Moed Katan': 'מועד קטן', Chagigah: 'חגיגה',
+  Yevamot: 'יבמות', Ketubot: 'כתובות', Nedarim: 'נדרים', Nazir: 'נזיר', Sotah: 'סוטה', Gittin: 'גיטין',
+  Kiddushin: 'קידושין', 'Bava Kamma': 'בבא קמא', 'Bava Metzia': 'בבא מציעא', 'Bava Batra': 'בבא בתרא',
+  Sanhedrin: 'סנהדרין', Makkot: 'מכות', Shevuot: 'שבועות', Eduyot: 'עדויות', 'Avodah Zarah': 'עבודה זרה',
+  Avot: 'אבות', Horayot: 'הוריות', Zevachim: 'זבחים', Menachot: 'מנחות', Chullin: 'חולין', Bekhorot: 'בכורות',
+  Arakhin: 'ערכין', Temurah: 'תמורה', Keritot: 'כריתות', Meilah: 'מעילה', Tamid: 'תמיד', Middot: 'מידות',
+  Kinnim: 'קינים', Kelim: 'כלים', Oholot: 'אהלות', Negaim: 'נגעים', Parah: 'פרה', Tahorot: 'טהרות',
+  Mikvaot: 'מקוואות', Niddah: 'נידה', Makhshirin: 'מכשירין', Zavim: 'זבים', 'Tevul Yom': 'טבול יום',
+  Yadayim: 'ידיים', Oktzin: 'עוקצין',
+}
+const stripNiqqud = (s) => s.replace(/[֑-ֽֿ-ׇ]/g, '')
+const stripGeresh = (s) => s.replace(/[׳״]/g, '')
+const clean = (s) => stripGeresh(stripNiqqud(s))
+const numToHe = (n) => { try { return gematriya(n).replace(/[׳״]/g, '') } catch { return String(n) } }
+const convertVerseHe = (v) => v.replace(/\d+/g, (m) => numToHe(parseInt(m)))
+const numsToGem = (s) => clean(s).replace(/\d+/g, (m) => numToHe(parseInt(m)))
+function formatMishnaYomi(entry) {
+  if (!entry.length) return ''
+  const tractate = TRACTATE_HE[entry[0].k] ?? entry[0].k
+  const verses = entry.map((e) => convertVerseHe(e.v))
+  if (verses.length === 2) {
+    const [ch1, v1] = verses[0].split(':')
+    const [ch2, v2] = verses[1].split(':')
+    if (ch1 === ch2) return `${tractate} ${ch1}:${v1}-${v2}`
+    return `${tractate} ${verses.join(', ')}`
+  }
+  return `${tractate} ${verses[0]}`
+}
+const myIdx = new MishnaYomiIndex()
+const nyIdx = new NachYomiIndex()
+const tryOr = (f) => { try { return f() } catch { return null } }
+function getDailyLearning(hd) {
+  return {
+    dafYomi: tryOr(() => clean(new DafYomi(hd).render('he'))),
+    mishnaYomi: tryOr(() => formatMishnaYomi(myIdx.lookup(hd))),
+    nachYomi: tryOr(() => clean(new NachYomiEvent(hd, nyIdx.lookup(hd)).render('he'))),
+    yerushalmiVilna: tryOr(() => { const r = yerushalmiYomi(hd, vilna); return r ? clean(new YerushalmiYomiEvent(hd, r).renderBrief('he')) : null }),
+    rambam1: tryOr(() => clean(new DailyRambamEvent(hd, dailyRambam1(hd)).render('he'))),
+    rambam3: tryOr(() => numsToGem(new DailyRambam3Event(hd, dailyRambam3(hd)).render('he'))),
+    kitzurShulchanAruch: tryOr(() => { const r = kitzurShulchanAruch(hd); return r ? clean(new KitzurShulchanAruchEvent(hd, r).renderBrief('he')) : null }),
+    chofetzChaim: tryOr(() => numsToGem(new ChofetzChaimEvent(hd, chofetzChaim(hd)).renderBrief('he'))),
+    psalms: tryOr(() => numsToGem(new PsalmsEvent(hd, dailyPsalms(hd)).render('he'))),
+    perekYomi: tryOr(() => clean(new PerekYomiEvent(hd, perekYomi(hd)).render('he'))),
+    dirshuAmudYomi: tryOr(() => clean(new DirshuAmudYomiEvent(hd).renderBrief('he'))),
+  }
+}
 
 const LOCATIONS = { true: Location.lookup('Jerusalem'), false: Location.lookup('New York') }
 
@@ -89,7 +146,7 @@ function days(a, b, keep, out) {
         if (!keep(abs)) continue
         const hd = new HDate(abs)
         out.push({ abs, il, week: weekDay(hd, week.get(abs) ?? []), month: monthCell(month.get(abs) ?? []),
-          dayGem: dayGem(hd), yearGem: yearGem(hd) })
+          dayGem: dayGem(hd), yearGem: yearGem(hd), learning: il ? getDailyLearning(hd) : undefined })
       }
     }
   }

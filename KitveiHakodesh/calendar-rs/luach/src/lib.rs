@@ -2,7 +2,8 @@
 //!
 //! A port of the parts of hebcal (<https://github.com/hebcal>: `@hebcal/hdate`, `@hebcal/core`,
 //! GPL-2.0-or-later, Danny Sadinoff, Michael J. Radwin and others) that the app's calendar widget
-//! uses, plus the widget's own choices of what to show ([`day`]). `tests/parity.rs` checks every
+//! uses, the daily-learning cycles of `@hebcal/learning` (BSD-2-Clause), and the widget's own choices
+//! of what to show ([`day`], [`learning`]). `tests/parity.rs` checks every
 //! string against hebcal itself (the versions in `vue-frontend/package-lock.json`).
 
 pub mod calendar;
@@ -11,9 +12,12 @@ pub mod event;
 pub mod hdate;
 mod he_po;
 pub mod holidays;
+pub mod learning;
+mod learning_data;
 pub mod molad;
 pub mod sedra;
 pub mod text;
 
 pub use day::{Fast, FastEdge, MonthCell, WeekDay, month_cell, week_day};
 pub use hdate::HDate;
+pub use learning::{DailyLearning, daily_learning};
