@@ -14,9 +14,9 @@ use learning_log::{Log, LogError, iso_day_key};
 use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
-    CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, HBRUSH,
-    InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
+    BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
+    HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -47,6 +47,11 @@ pub enum Action {
     OpenApp,
     Reminders,
     Select(usize),
+    /// A day of the week view.
+    Pick(Ymd),
+    Monthly,
+    Weekly,
+    Menu(Menu),
     Settings,
     ToggleReviews,
     OpenLog,
@@ -55,6 +60,15 @@ pub enum Action {
     Mark(usize),
     Unmark(usize),
     OpenLine(usize),
+}
+
+/// The header's pickers: a menu of months or years.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Menu {
+    HebMonth,
+    HebYear,
+    GregMonth,
+    GregYear,
 }
 
 pub struct App {
@@ -73,7 +87,13 @@ pub struct App {
     selected: Ymd,
     today: Ymd,
     cells: Vec<model::Cell>,
+    /// The selected day's week (the week view; the side panel's candle lighting and fasts).
+    week: Vec<model::WeekRow>,
+    /// The selected day's special lines (erev Pesach, a fast, kiddush levana).
+    specials: Vec<(&'static str, String, &'static str)>,
     zmanim: Vec<ZmanRow>,
+    /// The week must be computed again (place or community changed).
+    week_stale: bool,
     place_path: String,
     day_title: String,
     lines: Vec<Line>,
@@ -170,7 +190,8 @@ impl App {
     }
 
     fn refresh_month(&mut self) {
-        self.cells = model::month_grid(self.month.0, self.month.1);
+        let il = self.place.as_ref().is_none_or(model::in_israel);
+        self.cells = model::month_grid(self.month.0, self.month.1, il);
     }
 
     fn refresh_zmanim(&mut self) {
@@ -181,6 +202,66 @@ impl App {
         let shown = model::shown_lines(self.assets, &self.settings, place.id);
         let now = (self.selected == self.today).then(now_ms);
         self.zmanim = model::zman_rows(&day, self.selected, &shown, now);
+        self.specials = model::special_rows(self.assets, place, self.selected);
+        let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
+        if self.week.first().map(|r| r.date) != Some(start) || self.week_stale {
+            self.week = model::week_rows(self.assets, place, &self.settings, start);
+            self.week_stale = false;
+        }
+    }
+
+    /// The header's label: the month's, or in the week view the week's.
+    fn labels(&self) -> (String, String) {
+        if self.settings.weekly {
+            let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
+            let end = model::add_days(start, 6);
+            (model::hebrew_range_label(start, end), model::greg_range_label(start, end))
+        } else {
+            (model::hebrew_label(self.month.0, self.month.1), model::greg_label(self.month.0, self.month.1))
+        }
+    }
+
+    /// Selects a day, turning the month to it.
+    fn go_to(&mut self, d: Ymd) {
+        self.selected = d;
+        if (d.0, d.1) != self.month {
+            self.month = (d.0, d.1);
+            self.refresh_month();
+        }
+        self.refresh_day();
+    }
+
+    /// The menu's items (label, the day it goes to) and the current one.
+    fn menu_items(&self, m: Menu) -> (Vec<(String, Ymd)>, usize) {
+        let d = self.selected;
+        let (hd, hm, hy) = model::hebrew_parts(d);
+        let dim = |y: i32, m: u32| model::add_days(if m == 12 { (y + 1, 1, 1) } else { (y, m + 1, 1) }, -1).2;
+        match m {
+            Menu::HebMonth => {
+                let months = model::hebrew_months(hy);
+                let cur = months.iter().position(|(n, _)| *n == hm).unwrap_or(0);
+                (months.into_iter().map(|(n, name)| (name.to_string(), model::from_hebrew(hd, n, hy))).collect(), cur)
+            }
+            Menu::HebYear => {
+                let items = (hy - 10..=hy + 10)
+                    .map(|y| {
+                        let month = if hm == 13 && !luach::hdate::is_leap_year(y) { 12 } else { hm };
+                        (model::year_label(y), model::from_hebrew(hd, month, y))
+                    })
+                    .collect();
+                (items, 10)
+            }
+            Menu::GregMonth => {
+                let items = (1..=12u32)
+                    .map(|m| (model::GREG_MONTHS[m as usize - 1].to_string(), (d.0, m, d.2.min(dim(d.0, m)))))
+                    .collect();
+                (items, d.1 as usize - 1)
+            }
+            Menu::GregYear => {
+                let items = (d.0 - 10..=d.0 + 10).map(|y| (y.to_string(), (y, d.1, d.2.min(dim(y, d.1))))).collect();
+                (items, 10)
+            }
+        }
     }
 
     /// The lines with their marks, read from the log (only the days on screen).
@@ -262,6 +343,10 @@ impl App {
     /// Everything but what opens a Windows dialog of its own (see `act`).
     fn act(&mut self, a: Action) {
         match a {
+            Action::Prev | Action::Next if self.settings.weekly => {
+                let by = if a == Action::Prev { -7 } else { 7 };
+                self.go_to(model::add_days(self.selected, by));
+            }
             Action::Prev => {
                 let (y, m) = self.month;
                 self.month = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
@@ -271,6 +356,13 @@ impl App {
                 let (y, m) = self.month;
                 self.month = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
                 self.refresh_month();
+            }
+            Action::Pick(d) => self.go_to(d),
+            Action::Monthly | Action::Weekly => {
+                self.settings.weekly = a == Action::Weekly;
+                self.save_settings();
+                // The month view shows the selected day's month.
+                self.go_to(self.selected);
             }
             Action::Today => {
                 self.today = today();
@@ -328,7 +420,7 @@ impl App {
                     system::show_in_folder(&p);
                 }
             }
-            Action::Mark(_) | Action::ChooseFolder => {}
+            Action::Mark(_) | Action::ChooseFolder | Action::Menu(_) => {}
         }
         self.invalidate();
     }
@@ -383,11 +475,43 @@ fn choose_folder() -> bool {
     .unwrap_or(false)
 }
 
+/// A month or year picker under its label (a popup menu runs its own message loop).
+fn menu(m: Menu) {
+    let Some((hwnd, items, current, at)) = with_app(|app| {
+        let at = app.hits.iter().find(|(_, a)| *a == Action::Menu(m)).map(|(r, _)| *r).unwrap_or_default();
+        let (items, current) = app.menu_items(m);
+        (app.hwnd, items, current, at)
+    }) else {
+        return;
+    };
+    let chosen = unsafe {
+        let Ok(h) = CreatePopupMenu() else { return };
+        for (i, (label, _)) in items.iter().enumerate() {
+            let flags = if i == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(h, flags, i + 1, &windows::core::HSTRING::from(label.as_str()));
+        }
+        let mut p = POINT { x: at.right, y: at.bottom };
+        let _ = ClientToScreen(hwnd, &mut p);
+        let flags = TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_LAYOUTRTL | TPM_TOPALIGN;
+        let cmd = TrackPopupMenuEx(h, flags.0, p.x, p.y, hwnd, None);
+        let _ = DestroyMenu(h);
+        cmd.0 as usize
+    };
+    if let Some((_, d)) = chosen.checked_sub(1).and_then(|i| items.get(i)) {
+        let d = *d;
+        with_app(|app| {
+            app.go_to(d);
+            app.invalidate();
+        });
+    }
+}
+
 fn act(a: Action) {
     match a {
         Action::ChooseFolder => {
             choose_folder();
         }
+        Action::Menu(m) => menu(m),
         Action::Mark(i) => {
             // No folder yet: ask for one, then mark.
             if with_app(|app| app.mark(i)) == Some(false) && choose_folder() {
@@ -474,14 +598,11 @@ fn shot_step() {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
             } else {
-                // A big window: the content grows with it.
-                unsafe {
-                    let _ = SetWindowPos(main, None, 0, 0, 1700, 1050, SWP_NOZORDER);
-                }
+                act(Action::Weekly);
             }
         }
         7 => {
-            capture(main, &dir.join("main-large-dark.bmp"));
+            capture(main, &dir.join("week-dark.bmp"));
             unsafe { PostQuitMessage(0) };
         }
         _ => {}
@@ -671,6 +792,9 @@ pub fn run() {
             selected: start,
             today: start,
             cells: Vec::new(),
+            week: Vec::new(),
+            week_stale: false,
+            specials: Vec::new(),
             zmanim: Vec::new(),
             place_path: String::new(),
             day_title: String::new(),

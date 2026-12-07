@@ -28,7 +28,6 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 pub struct Theme {
     pub dark: bool,
     pub bg: Color,
-    pub panel: Color,
     pub border: Color,
     pub text: Color,
     pub muted: Color,
@@ -45,7 +44,6 @@ pub fn theme(dark: bool) -> Theme {
         Theme {
             dark,
             bg: rgb(0x20, 0x20, 0x20),
-            panel: rgb(0x27, 0x27, 0x27),
             border: rgb(0x3a, 0x3a, 0x3a),
             text: rgb(0xf3, 0xf3, 0xf3),
             muted: rgb(0xa0, 0xa0, 0xa0),
@@ -60,7 +58,6 @@ pub fn theme(dark: bool) -> Theme {
         Theme {
             dark,
             bg: rgb(0xff, 0xff, 0xff),
-            panel: rgb(0xf7, 0xf7, 0xf7),
             border: rgb(0xe0, 0xe0, 0xe0),
             text: rgb(0x1b, 0x1b, 0x1b),
             muted: rgb(0x61, 0x61, 0x61),

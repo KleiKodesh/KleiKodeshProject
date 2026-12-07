@@ -375,6 +375,8 @@ fn pick_place(app: &mut App, id: u32) {
         d.country.clear();
     }
     fill_settings(app);
+    app.week_stale = true;
+    app.refresh_month();
     app.refresh_zmanim();
     app.invalidate();
 }
@@ -431,6 +433,7 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
             app.settings.shown = None;
             app.save_settings();
             fill_settings(app);
+            app.week_stale = true;
             app.refresh_zmanim();
             app.invalidate();
         }
@@ -447,6 +450,7 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
                 Some(ZmanName::ALL.iter().filter(|n| shown.contains(n)).map(|n| n.as_str().to_string()).collect());
             app.save_settings();
             fill_settings(app);
+            app.week_stale = true;
             app.refresh_zmanim();
             app.invalidate();
         }
@@ -454,6 +458,7 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
             app.settings.shown = None;
             app.save_settings();
             fill_settings(app);
+            app.week_stale = true;
             app.refresh_zmanim();
             app.invalidate();
         }

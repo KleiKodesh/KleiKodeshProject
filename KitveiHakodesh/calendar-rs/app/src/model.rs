@@ -5,9 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kleikodesh_zmanim::{
-    Assets, CivilDate, CommunityChoice, DEFAULT_SHOWN, Lang, Place, PlaceTree, Rounding, ZmanName, format_time,
-    is_candle_line, zman_instants,
+    Assets, CivilDate, CommunityChoice, DEFAULT_COMMUNITY, DEFAULT_SHOWN, Lang, Place, PlaceTree, Rounding,
+    SpecialKind, SpecialZmanName, ZmanGroup, ZmanName, format_time, is_candle_line, special_zman_instants,
+    zman_instants,
 };
+use luach::FastEdge;
 use luach::HDate;
 use luach::day::{day_letters, month_label, year_letters};
 use luach::hdate::{abs_to_greg, greg_to_abs};
@@ -50,13 +52,14 @@ pub struct Cell {
 }
 
 /// Six weeks from the Sunday on or before the 1st (the grid keeps one shape every month).
-pub fn month_grid(year: i32, month: u32) -> Vec<Cell> {
+/// `il`: the place is in Israel (its holidays and parasha).
+pub fn month_grid(year: i32, month: u32, il: bool) -> Vec<Cell> {
     let first = (year, month, 1);
     let start = add_days(first, -(day_of_week(first) as i64));
     (0..42)
         .map(|i| {
             let date = add_days(start, i);
-            let c = luach::month_cell(hdate(date), true);
+            let c = luach::month_cell(hdate(date), il);
             Cell {
                 date,
                 hebrew: day_letters(hdate(date)),
@@ -70,8 +73,13 @@ pub fn month_grid(year: i32, month: u32) -> Vec<Cell> {
 
 /// The Hebrew months the Gregorian month spans: "כסלו – טבת תשפ״ז" ("אלול תשפ״ו – תשרי תשפ״ז" across a year).
 pub fn hebrew_label(year: i32, month: u32) -> String {
-    let first = hdate((year, month, 1));
-    let last = hdate(add_days(if month == 12 { (year + 1, 1, 1) } else { (year, month + 1, 1) }, -1));
+    let last = add_days(if month == 12 { (year + 1, 1, 1) } else { (year, month + 1, 1) }, -1);
+    hebrew_range_label((year, month, 1), last)
+}
+
+/// The Hebrew months from `from` to `to`: "כסלו – טבת תשפ״ז".
+pub fn hebrew_range_label(from: Ymd, to: Ymd) -> String {
+    let (first, last) = (hdate(from), hdate(to));
     let (a, b) = (month_label(first.month), month_label(last.month));
     if first.year != last.year {
         format!("{a} {} – {b} {}", year_letters(first.year), year_letters(last.year))
@@ -84,6 +92,41 @@ pub fn hebrew_label(year: i32, month: u32) -> String {
 
 pub fn greg_label(year: i32, month: u32) -> String {
     format!("{} {year}", GREG_MONTHS[month as usize - 1])
+}
+
+/// The Gregorian months from `from` to `to`: "דצמבר 2026", "נובמבר – דצמבר 2026".
+pub fn greg_range_label(from: Ymd, to: Ymd) -> String {
+    let m = |d: Ymd| GREG_MONTHS[d.1 as usize - 1];
+    if from.0 != to.0 {
+        format!("{} {} – {} {}", m(from), from.0, m(to), to.0)
+    } else if from.1 != to.1 {
+        format!("{} – {} {}", m(from), m(to), to.0)
+    } else {
+        greg_label(to.0, to.1)
+    }
+}
+
+/// The Hebrew date's parts: (day, month, year) as the calendar names them; months 1 = Nisan.
+pub fn hebrew_parts(d: Ymd) -> (i32, i32, i32) {
+    let h = hdate(d);
+    (h.day, h.month, h.year)
+}
+
+/// The civil date of a Hebrew date (the day clamped to the month's length).
+pub fn from_hebrew(day: i32, month: i32, year: i32) -> Ymd {
+    let day = day.min(luach::hdate::days_in_month(month, year)).max(1);
+    HDate::new(day, month, year).greg()
+}
+
+/// The Hebrew months of `year` in the year's order (Tishrei first), with their names.
+pub fn hebrew_months(year: i32) -> Vec<(i32, &'static str)> {
+    let leap = luach::hdate::is_leap_year(year);
+    let n = luach::hdate::months_in_year(year);
+    (7..=n).chain(1..=6).map(|m| (m, if leap && m == 12 { "אדר א׳" } else { month_label(m) })).collect()
+}
+
+pub fn year_label(year: i32) -> String {
+    year_letters(year)
 }
 
 /// "יום שני, כ״ו כסלו תשפ״ז · 7 בדצמבר 2026"
@@ -260,6 +303,194 @@ pub fn place_path(tree: &PlaceTree, id: u32) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" › ")
 }
 
+// ── The week (vue-frontend useWeeklyView.ts, DayRow.vue, fastTimes.ts, specialDayZmanim.ts) ──
+
+/// The place is in Israel (its holidays, parasha and days of Yom Tov).
+pub fn in_israel(place: &Place) -> bool {
+    place.tzid == "Asia/Jerusalem"
+}
+
+/// The community's line per group (candles from the place's custom when it names none).
+pub fn primary_lines(assets: &Assets, settings: &Settings, place_id: u32) -> BTreeMap<ZmanGroup, ZmanName> {
+    let id = match settings.community.as_str() {
+        "" => Some(DEFAULT_COMMUNITY),
+        "none" => None,
+        c => Some(c),
+    };
+    assets.primary_zmanim(id, Some(place_id)).unwrap_or_default()
+}
+
+/// One line of a day's extras: the text and its rounding sign ('+', '-' or '').
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extra {
+    pub text: String,
+    pub sign: &'static str,
+    /// Candle lighting / havdalah (drawn in the accent colour).
+    pub strong: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeekRow {
+    pub date: Ymd,
+    pub day_name: &'static str,
+    pub hebrew: String,
+    pub parasha: Option<String>,
+    pub holidays: Vec<String>,
+    pub chanukah: Option<String>,
+    pub extras: Vec<Extra>,
+}
+
+fn timed(day: &BTreeMap<ZmanName, Option<Zman>>, name: ZmanName) -> Option<&Zman> {
+    day.get(&name).and_then(Option::as_ref)
+}
+
+fn edge_line(edge: FastEdge, primary: &BTreeMap<ZmanGroup, ZmanName>) -> ZmanName {
+    match edge {
+        FastEdge::MinorStart => primary.get(&ZmanGroup::Alot).copied().unwrap_or(ZmanName::Alot90),
+        FastEdge::MajorStart => primary.get(&ZmanGroup::Sunset).copied().unwrap_or(ZmanName::Sunset),
+        FastEdge::End => primary.get(&ZmanGroup::Tzeit).copied().unwrap_or(ZmanName::Tzeit18Sun),
+    }
+}
+
+/// A fast edge's time: the starts round down (a deadline), the end up (nightfall).
+fn edge_time(
+    day: &BTreeMap<ZmanName, Option<Zman>>,
+    edge: FastEdge,
+    name: ZmanName,
+    tz: &str,
+) -> Option<(String, &'static str)> {
+    let r = if edge == FastEdge::End { Rounding::Up } else { Rounding::Down };
+    let z = timed(day, name)?;
+    Some((format_time(z.ms as f64, r, tz).ok()?, round_sign(z.ms, r)))
+}
+
+/// The seven days from Sunday `start`, with the times of candle lighting, havdalah and fasts.
+pub fn week_rows(assets: &Assets, place: &Place, settings: &Settings, start: Ymd) -> Vec<WeekRow> {
+    let il = in_israel(place);
+    let primary = primary_lines(assets, settings, place.id);
+    (0..7)
+        .map(|i| {
+            let date = add_days(start, i);
+            let day = day_zmanim(assets, place, date);
+            let sun_sets = timed(&day, ZmanName::Sunset).is_some();
+            let w = luach::week_day(hdate(date), il, sun_sets);
+            let mut extras = Vec::new();
+            let mut push = |text: String, sign: &'static str, strong: bool| extras.push(Extra { text, sign, strong });
+            if w.havdalah {
+                let line = primary.get(&ZmanGroup::TzeitShabbat).copied().unwrap_or(ZmanName::Tzeit18Sun);
+                if let Some(z) = timed(&day, line) {
+                    push(format!("צאת שבת: {}", z.printed), z.sign, true);
+                }
+            }
+            if let Some(z) = primary.get(&ZmanGroup::Candles).and_then(|&n| timed(&day, n)).filter(|_| w.candles) {
+                push(format!("הדלקת נרות: {}", z.printed), z.sign, true);
+            }
+            if let Some(o) = &w.omer {
+                push(o.clone(), "", false);
+            }
+            if let Some(y) = &w.yom_kippur_katan {
+                push(y.clone(), "", false);
+            }
+            for fast in [&w.fast_start, &w.fast_end].into_iter().flatten() {
+                let line = edge_line(fast.edge, &primary);
+                if let Some((t, sign)) = edge_time(&day, fast.edge, line, &place.tzid) {
+                    push(format!("{}: {t}", fast.label), sign, false);
+                }
+                // The other common opinion, as a second line.
+                let alt = match fast.edge {
+                    FastEdge::MinorStart => Some(ZmanName::Alot),
+                    FastEdge::End => Some(ZmanName::Tzeit7083),
+                    FastEdge::MajorStart => None,
+                };
+                if let Some((alt, (t, sign))) =
+                    alt.filter(|&a| a != line).and_then(|a| Some((a, edge_time(&day, fast.edge, a, &place.tzid)?)))
+                {
+                    push(format!("{}: {t}", zman_label(alt)), sign, false);
+                }
+            }
+            if let Some(m) = &w.shabbat_mevarchim {
+                push(m.clone(), "", false);
+            }
+            if let Some(m) = &w.molad {
+                push(m.clone(), "", false);
+            }
+            WeekRow {
+                date,
+                day_name: DAY_NAMES[day_of_week(date)],
+                hebrew: day_letters(hdate(date)),
+                parasha: w.parasha,
+                holidays: w.holidays,
+                chanukah: w.chanukah_candles,
+                extras,
+            }
+        })
+        .collect()
+}
+
+/// The special-day lines of `date` (erev Pesach, a minor fast, kiddush levana): (label, time, sign).
+pub fn special_rows(assets: &Assets, place: &Place, date: Ymd) -> Vec<(&'static str, String, &'static str)> {
+    let hd = hdate(date);
+    let mut kinds = Vec::new();
+    if hd.month == 1 && hd.day == 14 {
+        kinds.push(SpecialKind::ErevPesach);
+    }
+    if luach::week_day(hd, in_israel(place), true).fast_start.as_ref().is_some_and(|f| f.edge == FastEdge::MinorStart) {
+        kinds.push(SpecialKind::FastDay);
+    }
+    kinds.push(SpecialKind::KiddushLevana);
+    let mut c = place.coordinates.clone();
+    if c.atmospheres.is_none() {
+        c.atmospheres = assets.get_atmospheres().ok();
+    }
+    let civil = CivilDate::new(date.0, date.1, date.2);
+    let mut rows = Vec::new();
+    for kind in kinds {
+        let Ok(instants) = special_zman_instants(&c, civil, kind) else { continue };
+        for &name in kind.zmanim() {
+            let ms = instants.get(&name).copied().flatten();
+            let printed = ms.and_then(|ms| {
+                let t = format_time(ms as f64, name.rounding(), &place.tzid).ok()?;
+                Some((t, round_sign(ms, name.rounding()), local_date(ms, &place.tzid)))
+            });
+            match (kind, printed) {
+                // Kiddush levana: only the lines that fall on this day.
+                (SpecialKind::KiddushLevana, Some((t, sign, d))) if d == Some(date) => {
+                    rows.push((special_label(name), t, sign))
+                }
+                (SpecialKind::KiddushLevana, _) => {}
+                (_, Some((t, sign, _))) => rows.push((special_label(name), t, sign)),
+                (_, None) => rows.push((special_label(name), "—".into(), "")),
+            }
+        }
+    }
+    rows
+}
+
+fn local_date(ms: i64, tz: &str) -> Option<Ymd> {
+    let d = jiff::Timestamp::from_millisecond(ms).ok()?.in_tz(tz).ok()?.date();
+    Some((d.year() as i32, d.month() as u32, d.day() as u32))
+}
+
+/// The app's he/hebrewCalendar.json specialZmanim labels.
+pub fn special_label(name: SpecialZmanName) -> &'static str {
+    use SpecialZmanName as S;
+    match name {
+        S::SofAchilatChametzMga => "סוף זמן אכילת חמץ – מגן אברהם (72 דקות קבועות)",
+        S::SofAchilatChametzMga16 => "סוף זמן אכילת חמץ – מגן אברהם (72 דקות)",
+        S::SofAchilatChametzGra => "סוף זמן אכילת חמץ – הגר״א",
+        S::SofBiurChametzMga => "סוף זמן ביעור חמץ – מגן אברהם (72 דקות קבועות)",
+        S::SofBiurChametzMga16 => "סוף זמן ביעור חמץ – מגן אברהם (72 דקות)",
+        S::SofBiurChametzGra => "סוף זמן ביעור חמץ – הגר״א",
+        S::FastStart90 => "תחילת הצום – 90 דקות לפני הנץ",
+        S::FastStart72 => "תחילת הצום – 72 דקות לפני הנץ",
+        S::FastStart16 => "תחילת הצום – 72 דקות",
+        S::KiddushLevanaStart3 => "קידוש לבנה מ־(3 ימים)",
+        S::KiddushLevanaStart7 => "קידוש לבנה מ־(7 ימים)",
+        S::KiddushLevanaEndHalf => "סוף קידוש לבנה (חצי החודש)",
+        S::KiddushLevanaEnd15 => "סוף קידוש לבנה (15 יום)",
+    }
+}
+
 // ── Daily learning ────────────────────────────────────────────────────────
 
 /// Reviews ("chavruta shas"): each portion again 1, 8, 37 and 127 days later. Daily cycles only.
@@ -331,6 +562,8 @@ pub struct Settings {
     pub hide_side_panel: bool,
     /// The user's zoom (Ctrl+wheel, Ctrl +/-/0) on top of the fit to the window; None = 1.
     pub zoom: Option<f32>,
+    /// The week view instead of the month.
+    pub weekly: bool,
 }
 
 pub const JERUSALEM: u32 = 1;
@@ -355,7 +588,7 @@ mod tests {
 
     #[test]
     fn grid_starts_on_sunday_and_has_six_weeks() {
-        let g = month_grid(2026, 12);
+        let g = month_grid(2026, 12, true);
         assert_eq!(g.len(), 42);
         assert_eq!(g[0].date, (2026, 11, 29));
         assert_eq!(day_of_week(g[0].date), 0);
@@ -411,5 +644,27 @@ mod tests {
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().place(), JERUSALEM);
+    }
+
+    #[test]
+    fn week_of_chanukah_in_jerusalem() {
+        let assets = Assets::bundled();
+        let place = assets.get_place(JERUSALEM).unwrap();
+        let rows = week_rows(assets, &place, &Settings::default(), (2026, 12, 6));
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].date, (2026, 12, 6));
+        let friday = &rows[5];
+        assert!(friday.extras.iter().any(|e| e.strong && e.text.starts_with("הדלקת נרות: ")), "{friday:?}");
+        let shabbat = &rows[6];
+        assert!(shabbat.extras.iter().any(|e| e.strong && e.text.starts_with("צאת שבת: ")), "{shabbat:?}");
+        assert!(shabbat.parasha.is_some());
+        assert!(rows.iter().any(|r| r.chanukah.is_some()));
+        // Asara b'Tevet, 2026-12-20: the fast's start and end.
+        let fast = week_rows(assets, &place, &Settings::default(), (2026, 12, 20));
+        assert!(fast[0].extras.len() >= 2, "{:?}", fast[0]);
+        assert!(special_rows(assets, &place, (2026, 12, 20)).iter().any(|r| r.0.starts_with("תחילת הצום")));
+        assert_eq!(hebrew_range_label((2026, 12, 6), (2026, 12, 12)), "כסלו – טבת תשפ״ז");
+        assert_eq!(greg_range_label((2026, 11, 29), (2026, 12, 5)), "נובמבר – דצמבר 2026");
+        assert_eq!(hebrew_months(5787)[0].1, "תשרי");
     }
 }
