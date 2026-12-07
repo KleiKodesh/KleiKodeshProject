@@ -8,7 +8,7 @@
        bin\Release, the service payload), so nothing left from earlier builds or from
        running the app there (caches, indexes, WebView2 profiles, old DLLs) can reach the
        setup or the zip. Other bin\ and obj\ folders are left alone.
-    2. Restores packages, stamps the version, and builds: Vue frontend, typing tutor,
+    2. Restores packages, stamps the version, and builds: Vue frontend, typing tutor, calendar,
        Kitvei Hakodesh service (native AOT), the Word add-in (Release; includes the
        Kitvei Hakodesh app) and the portable app.
     3. Builds the setup exe (Rust), with the release notes built in for its
@@ -44,6 +44,7 @@ $PortableOutput  = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHa
 $PortableInfo    = Join-Path $ProjectRoot "KitveiHakodesh\CSharpBackend\KitveiHakodeshDesktopApp\Properties\AssemblyInfo.cs"
 $VueDir       = Join-Path $ProjectRoot "KitveiHakodesh\vue-frontend"
 $TutorDir     = Join-Path $ProjectRoot "hebrew-typing-tutor"
+$CalendarDir  = Join-Path $ProjectRoot "KitveiHakodesh\calendar-rs"
 $CoreOutput   = Join-Path $ProjectRoot "KleiKodeshVsto\bin\Release"
 $SetupFile    = Join-Path $ReleasesDir "KleiKodeshSetup-v$Version.exe"
 $PortableZip  = Join-Path $ReleasesDir "KitveiHakodeshPortable-v$Version.zip"
@@ -186,6 +187,18 @@ try {
     } finally { Pop-Location }
     Copy-Item (Join-Path $BuildDir "pdf-shell\target\release\KitveiPdfShell.dll") $CoreOutput -Force
 
+    # The calendar program (the installer's calendar option), with the version in its details.
+    Step "Calendar (Rust)"
+    Push-Location $CalendarDir
+    try {
+        $env:KK_VERSION = $Version
+        cargo build --profile dist -p kleikodesh-calendar
+        Assert-Success "cargo build (calendar)"
+    } finally {
+        Pop-Location
+        Remove-Item Env:KK_VERSION -ErrorAction SilentlyContinue
+    }
+
     Step "Setup exe (Rust)"
     Push-Location $InstallerDir
     try {
@@ -202,7 +215,8 @@ try {
     New-Item -ItemType Directory -Force $ReleasesDir | Out-Null
     & (Join-Path $InstallerDir "target\release\pack-payload.exe") `
         --exe (Join-Path $InstallerDir "target\release\kleikodesh-setup.exe") `
-        --core $CoreOutput --tutor (Join-Path $TutorDir "dist") --out $SetupFile
+        --core $CoreOutput --tutor (Join-Path $TutorDir "dist") `
+        --calendar (Join-Path $CalendarDir "target\dist\kleikodesh-calendar.exe") --out $SetupFile
     Assert-Success "Pack"
     if (Test-Path $PortableZip) { Remove-Item $PortableZip }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

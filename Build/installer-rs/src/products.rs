@@ -10,8 +10,8 @@ pub enum Product {
     KitveiApp,
     /// The Hebrew typing tutor: a single offline page opened as an Edge app window.
     TypingTutor,
-    /// The calendar (zmanim, daily learning) in a window of its own: a shortcut that opens
-    /// Kitvei Hakodesh's calendar widget. Offered among Kitvei Hakodesh's options, not in the main list.
+    /// The calendar program (month, zmanim, daily learning, reminders; calendar-rs/app) in
+    /// `Calendar\`. Offered among Kitvei Hakodesh's options, not in the main list.
     CalendarApp,
 }
 
@@ -67,8 +67,8 @@ impl Product {
                 "Learn Hebrew touch typing. Opens in its own window and works offline.",
             ),
             Product::CalendarApp => Text::new(
-                "קיצור דרך ללוח השנה של כתבי הקודש, עם זמני היום ולימוד יומי, בחלון משלו.",
-                "A shortcut to Kitvei Hakodesh's calendar, with zmanim and daily learning, in a window of its own.",
+                "תוכנת לוח שנה קטנה, עם זמני היום, לימוד יומי ותזכורות. נפתחת מהר, גם בלי כתבי הקודש.",
+                "A small calendar program with zmanim, daily learning and reminders. Opens fast, even without Kitvei Hakodesh.",
             ),
         }
     }
@@ -78,7 +78,7 @@ impl Product {
             Product::WordAddin => Text::new("כ־120 MB", "about 120 MB"),
             Product::KitveiApp => Text::new("כ־180 MB", "about 180 MB"),
             Product::TypingTutor => Text::new("פחות מ־1 MB", "under 1 MB"),
-            Product::CalendarApp => Text::new("כ־1 MB", "about 1 MB"),
+            Product::CalendarApp => Text::new("כ־10 MB", "about 10 MB"),
         }
     }
 

@@ -1,7 +1,7 @@
 //! Build tool: packs the product files and appends them to the bare setup exe.
 //!
 //!   pack-payload --exe <bare kleikodesh-setup.exe> --core <add-in build output folder>
-//!                --tutor <typing tutor dist folder>
+//!                --tutor <typing tutor dist folder> --calendar <kleikodesh-calendar.exe>
 //!                --out <KleiKodeshSetup.exe>
 //!
 //! Core files go to the archive root, the tutor under `TypingTutor\`, the calendar under `Calendar\`.
@@ -48,10 +48,12 @@ fn run() -> io::Result<()> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {name}")))
     };
     let (exe, core, tutor, out) = (arg("--exe")?, arg("--core")?, arg("--tutor")?, arg("--out")?);
+    let calendar = arg("--calendar")?;
 
     let mut files = Vec::new();
     collect(&core, &core, "", &mut files)?;
     collect(&tutor, &tutor, "TypingTutor", &mut files)?;
+    files.push((calendar, r"Calendar\kleikodesh-calendar.exe".to_string()));
     let total_bytes: u64 = files.iter().map(|(source, _)| fs::metadata(source).map(|m| m.len()).unwrap_or(0)).sum();
 
     // One handle from start to finish: copying the exe and reopening it to append lets

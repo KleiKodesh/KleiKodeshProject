@@ -23,6 +23,8 @@ pub const SERVICE_DIR: &str = "KitveiHakodeshService";
 pub const SERVICE_EXE: &str = "KitveiHakodeshService.exe";
 pub const TUTOR_DIR: &str = "TypingTutor";
 pub const CALENDAR_DIR: &str = "Calendar";
+/// The calendar program, in CALENDAR_DIR (calendar-rs/app).
+pub const CALENDAR_EXE: &str = "kleikodesh-calendar.exe";
 pub const LOG_FILE: &str = "setup.log";
 
 #[derive(Clone, Debug)]

@@ -156,7 +156,12 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     }
 
     reporter.step(Text::new("מעתיק קבצים", "Copying files"));
-    let selection = Selection { core, kitvei, tutor: wanted.contains(&Product::TypingTutor) };
+    let selection = Selection {
+        core,
+        kitvei,
+        tutor: wanted.contains(&Product::TypingTutor),
+        calendar: wanted.contains(&Product::CalendarApp),
+    };
     copy_files(layout, payload, selection, repair, reporter)?;
     reporter.progress(0.75);
 
@@ -355,10 +360,11 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
     let missing_core = selection.core
         && (!layout.file(crate::layout::VSTO_MANIFEST).exists() || (selection.kitvei && !layout.service_exe().exists()));
     let missing_tutor = selection.tutor && !tutor::is_installed(layout);
+    let missing_calendar = selection.calendar && !calendar::has_program(layout);
     let Some(payload) = payload else {
         // The setup copy kept in the install folder carries no files: fine for changing
         // registrations, not for adding files that are not there.
-        if missing_core || missing_tutor {
+        if missing_core || missing_tutor || missing_calendar {
             let text = if repair {
                 Text::new("חסרים קבצים. כדי לתקן הריצו את קובץ ההתקנה המלא של כלי קודש.", "Files are missing. To repair, run the full Klei Kodesh setup file.")
             } else {

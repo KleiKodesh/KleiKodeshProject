@@ -16,7 +16,7 @@ One native setup exe (`installer-rs/`, Rust + Slint) and one build script.
    and the service payload (`KitveiHakodeshService\bin\LibPayload`), so files left there by
    running the app never ship. Other `bin\` and `obj\` folders are left alone.
 2. Restores packages; stamps the version (put back afterwards); fresh add-in signing key.
-3. Builds the Vue frontend, typing tutor, Kitvei Hakodesh service (AOT), Word add-in and
+3. Builds the Vue frontend, typing tutor, calendar (`KitveiHakodesh\calendar-rs`, Rust), Kitvei Hakodesh service (AOT), Word add-in and
    portable app (Release).
 4. Builds the setup exe with the release notes built in, and packs the product files into it.
 
