@@ -95,6 +95,23 @@ namespace KitveiHakodeshLib.Service
         }
 
         /// <summary>
+        /// Starts the service in the background, first thing in a start, so it is up (~170 ms) long
+        /// before the page asks for data; started only after WebView2 is ready, the page's first
+        /// requests waited for it. Never elevates: the viewer's own call, after its window exists, is
+        /// the one that may show the install prompt, and it returns at once when this start already
+        /// succeeded (the launcher serialises both).
+        /// </summary>
+        public static void StartEarly()
+        {
+            var launcher = new KitveiHakodeshServiceLauncher();
+            Task.Run(async () =>
+            {
+                try { await launcher.EnsureRunningAsync(CancellationToken.None, allowElevation: false); }
+                catch { /* the viewer's own attempt reports it */ }
+            });
+        }
+
+        /// <summary>
         /// Makes sure a service instance is listening (see the class remarks for the order).
         /// Throws <see cref="KitveiHakodeshServiceUnavailableException"/> with the reason when it
         /// cannot.

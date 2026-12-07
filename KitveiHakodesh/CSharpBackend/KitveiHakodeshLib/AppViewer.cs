@@ -920,6 +920,9 @@ namespace KitveiHakodeshLib
 
         private async Task InitAsyncCore()
         {
+            // The Word pane has no launcher process that started the service before it (the desktop
+            // app's Program does): start it now, beside the browser, not after it.
+            if (IsVstoHost) KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.StartEarly();
             var env = await GetSharedEnv(UserDataFolderFor(_webCacheFolder));
             PdfOpenLog.Startup("browser environment ready");
 

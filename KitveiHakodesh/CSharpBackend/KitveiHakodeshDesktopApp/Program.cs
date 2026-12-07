@@ -419,20 +419,8 @@ namespace KitveiHakodeshDesktopApp
         }
 
         // The service stops itself soon after the last window closes, so a normal launch has to
-        // start it again. Started here, first thing, it is up (~170 ms) long before the page asks
-        // for data; started only after WebView2 is ready, as the viewer does, the page's first
-        // requests waited ~1.3 s for it. Never elevates: the viewer's own call, after the window
-        // exists, is the one that may show the install prompt, and it returns at once when this
-        // start already succeeded (the launcher serialises both).
-        private static void StartServiceEarly()
-        {
-            var launcher = new KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher();
-            System.Threading.Tasks.Task.Run(async () =>
-            {
-                try { await launcher.EnsureRunningAsync(System.Threading.CancellationToken.None, allowElevation: false); }
-                catch { /* the viewer's own attempt reports it */ }
-            });
-        }
+        // start it again: here, first thing (KitveiHakodeshServiceLauncher.StartEarly).
+        private static void StartServiceEarly() => KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.StartEarly();
 
         // BCL only, like the rest of Main before the first-instance check (HostTestMode.IsOn
         // would load KitveiHakodeshLib on every second launch).
