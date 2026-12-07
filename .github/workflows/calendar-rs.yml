@@ -128,7 +128,7 @@ jobs:
         run: git submodule update --init KitveiHakodesh/kleikodesh-zmanim.js
       - name: Slint's font lookup (fontconfig headers)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get install -y libfontconfig1-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
