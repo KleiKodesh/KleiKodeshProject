@@ -15,6 +15,27 @@ fn is_shown(e: &Event) -> bool {
     e.flags & MODERN_HOLIDAY == 0 || SHOWN_MODERN.contains(&e.basename().as_str())
 }
 
+/// Days of the Torah calendar only: no state days and no Chag HaBanot (the standalone calendar).
+fn is_torah(e: &Event) -> bool {
+    e.flags & MODERN_HOLIDAY == 0 && e.basename() != "Chag HaBanot"
+}
+
+/// Which days the calendar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// As the app's widget (four state days).
+    Widget,
+    /// The Torah calendar only.
+    Torah,
+}
+
+fn shown(e: &Event, which: Shown) -> bool {
+    match which {
+        Shown::Widget => is_shown(e),
+        Shown::Torah => is_torah(e),
+    }
+}
+
 pub const DAY_NAMES: [&str; 7] = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 
 /// The widget's month names: Adar I is "אדר" too.
@@ -77,6 +98,11 @@ fn parasha_text(e: &Event) -> String {
 
 /// The weekly view's day. `il`: the place is in Israel; `sun_sets`: the sun sets there that day.
 pub fn week_day(hd: HDate, il: bool, sun_sets: bool) -> WeekDay {
+    week_day_of(hd, il, sun_sets, Shown::Widget)
+}
+
+/// [`week_day`] with the chosen days.
+pub fn week_day_of(hd: HDate, il: bool, sun_sets: bool, which: Shown) -> WeekDay {
     let o = Options {
         il,
         sedrot: true,
@@ -87,7 +113,7 @@ pub fn week_day(hd: HDate, il: bool, sun_sets: bool) -> WeekDay {
         yom_kippur_katan: true,
     };
     let mut d = WeekDay::default();
-    for e in day_events(hd, &o, sun_sets).iter().filter(|e| is_shown(e)) {
+    for e in day_events(hd, &o, sun_sets).iter().filter(|e| shown(e, which)) {
         let f = e.flags;
         if f & PARSHA_HASHAVUA != 0 {
             d.parasha = Some(parasha_text(e));
@@ -139,9 +165,14 @@ pub struct MonthCell {
 
 /// The monthly grid's day (holidays and parasha only).
 pub fn month_cell(hd: HDate, il: bool) -> MonthCell {
+    month_cell_of(hd, il, Shown::Widget)
+}
+
+/// [`month_cell`] with the chosen days.
+pub fn month_cell_of(hd: HDate, il: bool, which: Shown) -> MonthCell {
     let o = Options { il, sedrot: true, ..Options::default() };
     let mut c = MonthCell::default();
-    for e in day_events(hd, &o, true).iter().filter(|e| is_shown(e)) {
+    for e in day_events(hd, &o, true).iter().filter(|e| shown(e, which)) {
         let f = e.flags;
         if f & PARSHA_HASHAVUA != 0 {
             c.parasha = Some(parasha_text(e));

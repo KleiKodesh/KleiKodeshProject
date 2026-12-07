@@ -20,7 +20,7 @@ pub mod molad;
 pub mod sedra;
 pub mod text;
 
-pub use day::{Fast, FastEdge, MonthCell, WeekDay, month_cell, week_day};
+pub use day::{Fast, FastEdge, MonthCell, Shown, WeekDay, month_cell, month_cell_of, week_day, week_day_of};
 pub use hdate::HDate;
 pub use home_learning::{LearningItem, learning_items};
 pub use learning::{DailyLearning, daily_learning};

@@ -48,7 +48,7 @@ public sealed class UserSpaceSearchResult
 /// folders — ranked as ONE list by the catalog search's own rules, as if each file were a
 /// book in the catalog.
 ///
-/// Both halves filter at the Lucene level (category-ancestor clause on the catalog index,
+/// Both halves filter at the index level (category-ancestor clause on the catalog index,
 /// folder-prefix clause on the file index) and run concurrently. Catalog hits come back
 /// keyed by the catalog searcher; each file hit comes back keyed by the file index with the
 /// SAME keys (<see cref="RankKeys"/>), measured inside its collector as a book-title hit:
@@ -57,7 +57,7 @@ public sealed class UserSpaceSearchResult
 /// dictionary, so file keys use literal word matching only.
 ///
 /// Like the catalog half, the file half is a WINDOW: the file index matches and orders every
-/// file under the folders inside Lucene (see <see cref="LocalFileIndex.SearchUnderFolders"/>)
+/// file under the folders inside the file index (see <see cref="LocalFileIndex.SearchUnderFolders"/>)
 /// and hands back only its ordered top <see cref="LocalFileIndex.MaterializeCap"/>. Nothing
 /// is measured here: this is a merge of two ranked lists on their keys.
 ///

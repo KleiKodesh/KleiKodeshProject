@@ -434,8 +434,8 @@ internal static class RelatedBooksEquivalence
             int? start = entry.LineIndex;
             if (start == null)
             {
-                var children = new Dictionary<int, List<TocEntryRow>>();
-                foreach (var e in entries) if (e.ParentId is int p) { if (!children.TryGetValue(p, out var l)) children[p] = l = new(); l.Add(e); }
+                var children = new Dictionary<long, List<TocEntryRow>>();
+                foreach (var e in entries) if (e.ParentId is long p) { if (!children.TryGetValue(p, out var l)) children[p] = l = new(); l.Add(e); }
                 var stack = new Stack<TocEntryRow>(children.TryGetValue(entry.Id, out var k) ? k : new());
                 while (stack.Count > 0)
                 {
@@ -454,13 +454,13 @@ internal static class RelatedBooksEquivalence
             return (start.Value, end);
         }
 
-        private static string Pair(TocEntryRow e, Dictionary<int, TocEntryRow> byId) =>
-            (e.ParentId is int p && byId.TryGetValue(p, out var parent) ? Trim(parent.Text) : "") + " / " + Trim(e.Text);
+        private static string Pair(TocEntryRow e, Dictionary<long, TocEntryRow> byId) =>
+            (e.ParentId is long p && byId.TryGetValue(p, out var parent) ? Trim(parent.Text) : "") + " / " + Trim(e.Text);
 
         private static (int Start, int? End)? Cascade(List<TocEntryRow> current, List<TocEntryRow> target, int li)
         {
-            var curById = new Dictionary<int, TocEntryRow>(); foreach (var e in current) curById[e.Id] = e;
-            var tgtById = new Dictionary<int, TocEntryRow>(); foreach (var e in target) tgtById[e.Id] = e;
+            var curById = new Dictionary<long, TocEntryRow>(); foreach (var e in current) curById[e.Id] = e;
+            var tgtById = new Dictionary<long, TocEntryRow>(); foreach (var e in target) tgtById[e.Id] = e;
             var heading = HeadingAt(current, li);
             while (heading != null)
             {
@@ -469,7 +469,7 @@ internal static class RelatedBooksEquivalence
                 string pair = Pair(heading, curById);
                 var matches = same.Count > 1 ? same.Where(e => Pair(e, tgtById) == pair).ToList() : same;
                 if (matches.Count == 1 && Range(matches[0], target) is { } r) return r;
-                heading = heading.ParentId is int p && curById.TryGetValue(p, out var parent) ? parent : null;
+                heading = heading.ParentId is long p && curById.TryGetValue(p, out var parent) ? parent : null;
             }
             return null;
         }
@@ -500,8 +500,8 @@ internal static class RelatedBooksEquivalence
             Rpcs++;
             var probes = _db.GetLinesPaged(targetBookId, count, section.Start);
             Rpcs += 1 + probes.Count;
-            var rev = probes.Count == 0 ? new List<ReverseLineRow>() : _db.GetReverseLineData(probes.Select(p => p.Id).ToList(), _baseTypeIds);
-            var fwd = probes.SelectMany(p => LinkTarget(p.Id, position.Book)).ToList();
+            var rev = probes.Count == 0 ? new List<ReverseLineRow>() : _db.GetReverseLineData(probes.Select(p => (int)p.Id).ToList(), _baseTypeIds);
+            var fwd = probes.SelectMany(p => LinkTarget((int)p.Id, position.Book)).ToList();
             return rev.Any(r => r.SourceBookId == position.Book && In(r.LineIndex)) || fwd.Any(r => In(r.LineIndex));
         }
 

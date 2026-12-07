@@ -4,6 +4,8 @@
 
 mod dialogs;
 mod gfx;
+#[rustfmt::skip]
+mod icons;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -20,7 +22,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+    SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
@@ -34,6 +37,10 @@ use crate::system;
 use gfx::{Canvas, Fonts, Theme};
 
 const SETTINGS_FILE: &str = "calendar-settings.json";
+/// Narrower than this (logical pixels) the window shows the week with the zmanim below it.
+const COMPACT_WIDTH: f32 = 560.0;
+/// The default client size: the installer's window (Build/installer-rs/ui/app.slint).
+const DEFAULT_SIZE: (i32, i32) = (640, 460);
 const TIMER_NOW: usize = 1;
 const TIMER_SHOT: usize = 2;
 const TIMER_TIP: usize = 3;
@@ -56,6 +63,8 @@ pub enum Action {
     Menu(Menu),
     /// The side panel's tab: 0 = זמני היום (the default), 1 = לימוד יומי.
     Tab(usize),
+    /// A narrow window's day pill (זמני היום = 0 / לימוד יומי = 1): open or close it under that day.
+    Expand(Ymd, usize),
     Settings,
     ToggleReviews,
     OpenLog,
@@ -114,8 +123,12 @@ pub struct App {
     /// All of today's zmanim passed: the side panel shows tomorrow's.
     tomorrow: bool,
     side_tab: usize,
+    /// Kitvei Hakodesh is installed (the "open" button shows only then).
+    has_kitvei: bool,
     mouse: (i32, i32),
     side_scroll: i32,
+    /// A narrow window: what the selected day's row shows opened (0 = זמני היום, 1 = לימוד יומי).
+    open: Option<usize>,
     side_content: i32,
     settings_dlg: Option<dialogs::SettingsDialog>,
     reminders_dlg: Option<dialogs::RemindersDialog>,
@@ -232,7 +245,7 @@ impl App {
 
     /// The header's label: the month's, or in the week view the week's.
     fn labels(&self) -> (String, String) {
-        if self.settings.weekly {
+        if self.weekly() {
             let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
             let end = model::add_days(start, 6);
             (model::hebrew_range_label(start, end), model::greg_range_label(start, end))
@@ -318,14 +331,34 @@ impl App {
     /// Logical to device pixels: the screen's DPI, times the fit to the window's size (content
     /// grows and shrinks with the window, in 5% steps), times the user's zoom.
     fn scale(&self) -> f32 {
+        let (w, h) = self.logical_size();
+        let fit = if self.compact() {
+            (w / COMPACT_WIDTH).min(h / 460.0).clamp(0.6, 1.0)
+        } else {
+            (w / 1180.0).min(h / 760.0).clamp(0.55, 1.6)
+        };
+        let fit = (fit * 20.0).round() / 20.0;
+        self.s * fit * self.settings.zoom.unwrap_or(1.0)
+    }
+
+    /// The client area in DPI-independent pixels.
+    fn logical_size(&self) -> (f32, f32) {
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
         }
-        let (w, h) = (rc.right as f32 / self.s, rc.bottom as f32 / self.s);
-        let fit = (w / 1180.0).min(h / 760.0).clamp(0.85, 1.6);
-        let fit = (fit * 20.0).round() / 20.0;
-        self.s * fit * self.settings.zoom.unwrap_or(1.0)
+        (rc.right as f32 / self.s, rc.bottom as f32 / self.s)
+    }
+
+    /// A very narrow window: the week with the zmanim and the
+    /// learning below it instead of beside it.
+    fn compact(&self) -> bool {
+        self.logical_size().0 < COMPACT_WIDTH
+    }
+
+    /// The week view: chosen, or a narrow window.
+    fn weekly(&self) -> bool {
+        self.settings.weekly || self.compact()
     }
 
     fn zoom(&mut self, by: Option<f32>) {
@@ -401,7 +434,7 @@ impl App {
     /// Everything but what opens a Windows dialog of its own (see `act`).
     fn act(&mut self, a: Action) {
         match a {
-            Action::Prev | Action::Next if self.settings.weekly => {
+            Action::Prev | Action::Next if self.weekly() => {
                 let by = if a == Action::Prev { -7 } else { 7 };
                 self.go_to(model::add_days(self.selected, by));
             }
@@ -416,6 +449,16 @@ impl App {
                 self.refresh_month();
             }
             Action::Pick(d) => self.go_to(d),
+            Action::Expand(d, i) => {
+                if self.selected == d && self.open == Some(i) {
+                    self.open = None;
+                } else {
+                    self.open = Some(i);
+                    if self.selected != d {
+                        self.go_to(d);
+                    }
+                }
+            }
             Action::Tab(i) => {
                 self.side_tab = i;
                 self.side_scroll = 0;
@@ -676,8 +719,21 @@ fn shot_step() {
             if step == 3 {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
-                // The dark main window shows the learning tab.
+                // The dark main window is wide (month and side panel) and shows the learning tab;
+                // the light one is the default (installer) size.
                 act(Action::Tab(1));
+                unsafe {
+                    let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
+                    let _ = SetWindowPos(
+                        main,
+                        None,
+                        0,
+                        0,
+                        (1180.0 * s) as i32,
+                        (760.0 * s) as i32,
+                        SWP_NOZORDER | SWP_NOMOVE,
+                    );
+                }
             } else {
                 act(Action::Weekly);
             }
@@ -770,11 +826,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         return None;
                     }
                     let s = app.scale();
+                    let compact = app.compact();
                     let side = if app.settings.hide_side_panel { 0 } else { (view::SIDE * s) as i32 };
-                    if p.x < side {
+                    if compact || p.x < side {
                         let mut rc = RECT::default();
                         let _ = GetClientRect(hwnd, &mut rc);
-                        let visible = rc.bottom - ((view::HEADER + view::TABS) * s) as i32;
+                        let chrome = if compact { view::HEADER } else { view::HEADER + view::TABS };
+                        let visible = rc.bottom - (chrome * s) as i32;
                         let max = (app.side_content - visible).max(0);
                         app.side_scroll = (app.side_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
                         app.invalidate();
@@ -809,7 +867,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 // Arrows pick a day: left = the next day (right to left), up/down a week; in the
                 // week view up/down is a day and left/right a week.
-                let weekly = with_app(|app| app.settings.weekly).unwrap_or(false);
+                let weekly = with_app(|app| app.weekly()).unwrap_or(false);
                 let by = match (wp.0 as u16, weekly) {
                     (k, false) if k == VK_LEFT.0 => Some(1),
                     (k, false) if k == VK_RIGHT.0 => Some(-1),
@@ -870,7 +928,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_GETMINMAXINFO => {
                 let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
-                info.ptMinTrackSize = POINT { x: (720.0 * s) as i32, y: (520.0 * s) as i32 };
+                info.ptMinTrackSize = POINT { x: (380.0 * s) as i32, y: (400.0 * s) as i32 };
                 LRESULT(0)
             }
             WM_DESTROY => {
@@ -938,8 +996,11 @@ pub fn run() {
             tip: None,
             tomorrow: false,
             side_tab: 0,
+            has_kitvei: system::kitvei_exe().is_some(),
             mouse: (-1, -1),
             side_scroll: 0,
+            // The screenshots show a day opened.
+            open: shot.is_some().then_some(0),
             side_content: 0,
             settings_dlg: None,
             reminders_dlg: None,
@@ -959,8 +1020,8 @@ pub fn run() {
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1180,
-            760,
+            DEFAULT_SIZE.0,
+            DEFAULT_SIZE.1,
             None,
             None,
             hinstance,
@@ -969,8 +1030,21 @@ pub fn run() {
             return;
         };
         let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        // The window's size in this screen's pixels, centred on the work area.
-        let (w, h) = ((1180.0 * s) as i32, (760.0 * s) as i32);
+        // The installer's size in this screen's pixels (client area plus frame), centred on the work area.
+        let mut frame = RECT {
+            left: 0,
+            top: 0,
+            right: (DEFAULT_SIZE.0 as f32 * s) as i32,
+            bottom: (DEFAULT_SIZE.1 as f32 * s) as i32,
+        };
+        let _ = AdjustWindowRectExForDpi(
+            &mut frame,
+            WS_OVERLAPPEDWINDOW,
+            false,
+            WINDOW_EX_STYLE::default(),
+            GetDpiForWindow(hwnd),
+        );
+        let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(
             SPI_GETWORKAREA,

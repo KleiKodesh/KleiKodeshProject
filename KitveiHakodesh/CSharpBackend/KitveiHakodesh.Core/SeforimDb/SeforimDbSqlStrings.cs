@@ -1434,7 +1434,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             " AND (l.lineIndex < @li OR (l.lineIndex = @li AND (l.id < @id OR (l.id = @id AND n.noteIndex < @ni))))";
 
         // ── Catalog index build (SeforimDbCatalogIndex) ───────────────────────────────
-        // The reads the Lucene catalog index is built from. Here rather than beside the
+        // The reads the catalog index is built from. Here rather than beside the
         // indexer because SQL belongs to the DATABASE, not the feature (rule 9) — these read
         // the same seforim.db as everything above.
 

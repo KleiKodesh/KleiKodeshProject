@@ -11,7 +11,7 @@ internal static class DailyLearningTocCheck
     public static int Run()
     {
         int failures = 0;
-        void Expect(string what, int? got, int? want)
+        void Expect(string what, long? got, long? want)
         {
             bool ok = got == want;
             if (!ok) failures++;
@@ -20,7 +20,7 @@ internal static class DailyLearningTocCheck
         static TocEntryRow E(int id, int? parent, string text, int line) => new() { Id = id, ParentId = parent, Text = text, LineIndex = line };
         static DailyLearningTocStep S(params string[] p) => new() { Patterns = p.ToList() };
         static DailyLearningTocStep Any(params string[] p) => new() { Patterns = p.ToList(), AnySpelling = true };
-        static int? Find(List<TocEntryRow> toc, params DailyLearningTocStep[] path) => SeforimDbDailyLearningTargets.FindTocPathEntry(toc, path)?.Id;
+        static long? Find(List<TocEntryRow> toc, params DailyLearningTocStep[] path) => SeforimDbDailyLearningTargets.FindTocPathEntry(toc, path)?.Id;
 
         var toc = new List<TocEntryRow>
         {
@@ -66,7 +66,7 @@ internal static class DailyLearningTocCheck
             // The batched line reads: lines by index, then their positions back by id.
             int book = places[0].BookId, at = Math.Max(0, places[0].LineIndex);
             var lines = queries.GetLinesByIndexes(book, [at, at + 1, at + 2], 0);
-            var positions = queries.GetLinePositions(lines.Select(l => l.Id).ToList());
+            var positions = queries.GetLinePositions(lines.Select(l => (int)l.Id).ToList());
             bool sameBack = lines.Count == 3 && positions.Count == 3
                 && lines.All(l => positions.Any(p => p.LineId == l.Id && p.BookId == book && p.LineIndex == l.LineIndex));
             Console.WriteLine($"  lines by index {lines.Count}, positions {positions.Count}: {(sameBack ? "ok" : "MISMATCH")}");

@@ -1,10 +1,4 @@
-using Lucene.Net.Analysis;
-using Lucene.Net.Analysis.TokenAttributes;
-using Lucene.Net.Documents;
-using Lucene.Net.Index;
-using Lucene.Net.Search;
-using Lucene.Net.Store;
-using Lucene.Net.Util;
+using SeforimSearch.Engine;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodesh.Core.Settings;
@@ -12,7 +6,8 @@ using KitveiHakodesh.Core.Settings;
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 
 /// <summary>
-/// Lucene.NET (4.8) disk index over FULL TOC PATHS — the engine behind the catalog
+/// The catalog index over FULL TOC PATHS, on the search engine's generic documents API
+/// (the schema and every token are this host's: SeforimDbCatalogEngineDocs.cs) — the engine behind the catalog
 /// "file-system" search.
 ///
 /// DESIGN (deliberately simple):
@@ -26,25 +21,23 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 ///     author), plus ה-prefix and חסר/מלא skeleton variants found in the actual
 ///     indexed vocabulary (see VariantIndex — ported from the Vue frontend's
 ///     book-catalog search, always active) and, only as a last-resort fallback when
-///     the exact search finds nothing, Lucene FuzzyQuery on catalog/author. No
+///     the exact search finds nothing, fuzzy terms on catalog/author. No
 ///     scoring, no boosting, no phrase/proximity/wildcard queries, and results are
 ///     NEVER capped.
-///   - Ordering ignores Lucene relevance entirely: Level ascending (book title = 0,
+///   - Ordering ignores relevance scores entirely: Level ascending (book title = 0,
 ///     then TOC depth), then TreeOrder ascending (catalog tree order, then the
 ///     original TOC order within the book). Nothing else affects ordering.
 ///   - After ordering, each book's each TOC structure (per literal block) is truncated
 ///     to its shallowest matched level: a shallower hit is the more accurate address,
 ///     so the deeper ones under it are dropped (see Search).
 ///
-/// SEARCH-WHILE-BUILDING (near-real-time): there is ONE in-place index directory. A
-/// rebuild writes into it with the writer kept open, and a near-real-time reader is
-/// opened off that live writer (DirectoryReader.Open(writer, …)) and refreshed on an
-/// interval — so documents become searchable AS they are indexed, and partial results
-/// appear immediately instead of waiting for the whole build to finish. When the build
-/// completes the writer commits, the ver file (source-DB hash) is written, and the
-/// reader is refreshed one last time. When no build is running the reader is a plain
-/// DirectoryReader on the committed index. Either way the reader is reused across
-/// queries and only reopened to pick up new documents.
+/// SEARCH-WHILE-BUILDING: there is ONE in-place index directory. A rebuild closes the old
+/// index (paged results dropped, searches in flight waited for), recreates it and commits as
+/// it goes (at every progress tick), each commit searchable at once, so
+/// partial results appear immediately instead of waiting for the whole build to finish.
+/// The final commit carries the source-DB hash as its payload: an index whose last commit
+/// has no payload (an interrupted build) is never taken as complete. The open index is
+/// reused across queries.
 ///
 /// ONE CLASS, TWO FILES (the SeforimDbQueries / SeforimDbConnection precedent): the
 /// indexer half (this file) BUILDS and owns provenance; SeforimDbCatalogSearcher.cs is
@@ -66,8 +59,6 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         this.rootPath = rootPath;
         this.dbPath = dbPath;
     }
-
-    private const LuceneVersion Ver = LuceneVersion.LUCENE_48;
 
     // Field names. THREE indexed fields: the full TOC path (also stored — it is the
     // display path AND the text the query-token-order rule runs against), the catalog
@@ -115,10 +106,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     private const int MaterializeCap = 1000;
 
     private readonly object _lock = new();
-    private FSDirectory? _dir;
-    private DirectoryReader? _reader;
-    private IndexSearcher? _searcher;
-    private IndexWriter? _writer;   // non-null only while a build is in flight
+    private IndexLease? _lease;     // the open index (null = none open)
+    private bool _building;         // a build is writing into the open index
+    private readonly List<CatalogOrderedMatches> _paged = [];   // ordered results held for paging (dropped by a rebuild)
 
     public string RootPath => rootPath;
 
@@ -226,7 +216,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     // v31: quoted-acronym keys on every row, not only book titles.
     // v32: the "query names the book" word count leaves out the generic word "sefer".
     // v33: authors' quoted acronyms also indexed bare (no glued he-prefix) in the author field.
-    public const string IndexFormatVersion = "v33";
+    // v34: the index moves from Lucene to the search engine's documents API (same fields, plus
+    //      docSeq; the DB hash is the final commit's payload, no ver file).
+    public const string IndexFormatVersion = "v34";
 
     /// <summary>Fingerprint of the seforim DB the index answers for — the shared
     /// <see cref="SeforimDbContentFingerprint"/>, prefixed with this index's format version so a
@@ -254,78 +246,125 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         return suffix.Length == 0 ? suffix : suffix + "|rank=merged1";
     }
 
-    private string VerFile => Path.Combine(rootPath, "catalogtoc.ver");
-
-    /// <summary>Ver file: a single line = the DB hash the committed index was built from.
-    /// Written only after a build fully completes, so a hash match means the on-disk
-    /// index is complete and fresh (a build interrupted mid-way leaves no/stale ver).</summary>
-    private string? ReadVer()
+    /// <summary>The payload of the index's last commit: the DB hash, set only by a build's
+    /// final commit, so a hash means the on-disk index is complete (an interrupted build's
+    /// interim commits carry none).</summary>
+    private string? ReadCommittedHash()
     {
+        if (TryAcquireIndex(out var lease))
+        {
+            try { return NullIfBlank(lease.Index.Info().Payload); }
+            finally { lease.Release(); }
+        }
         try
         {
-            if (!File.Exists(VerFile)) return null;
-            var lines = File.ReadAllLines(VerFile);
-            return lines.Length >= 1 && !string.IsNullOrWhiteSpace(lines[0]) ? lines[0].Trim() : null;
+            if (!File.Exists(Path.Combine(rootPath, "meta.json"))) return null;
+            using var index = DocumentsIndex.Open(rootPath);
+            return NullIfBlank(index.Info().Payload);
         }
         catch { return null; }
     }
 
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
     /// <summary>The DB hash the committed on-disk index was built from, or null when no
     /// complete index exists.</summary>
-    public string? ActiveHash => ReadVer();
+    public string? ActiveHash => ReadCommittedHash();
 
     // ── Build (in-place, searchable while building) ─────────────────────────────
 
-    /// <summary>How often (in indexed books) to refresh the near-real-time reader so
-    /// partial results appear during a build. Cheap when nothing changed.</summary>
-    private const int NrtRefreshEveryBooks = 1000;
+    /// <summary>How often (in indexed books) the build commits, so partial results appear
+    /// during a build.</summary>
+    private const int CommitEveryBooks = 1000;
 
     /// <summary>
     /// Rebuild the whole index from the seforim DB IN PLACE, keeping it searchable the
-    /// whole time via a near-real-time reader that refreshes as documents are added.
-    /// On completion the writer commits, the ver file (DB hash) is written, and the
-    /// reader is refreshed one last time. Returns the number of documents written.
+    /// whole time: the build commits at every progress tick and each commit is searchable.
+    /// The final commit carries <paramref name="dbHash"/> as its payload, then the index is
+    /// merged to one segment. Returns the number of documents written.
     /// (Name kept for API compatibility; there is no longer a slot swap.)
     /// </summary>
     public int BuildAndSwitch(string dbHash, Action<int, int>? onProgress = null, CancellationToken ct = default)
     {
-        System.IO.Directory.CreateDirectory(rootPath);
-
-        // A completed index is only claimed by the ver file; clear it up front so a
-        // build interrupted midway is never mistaken for fresh on the next run.
-        try { if (File.Exists(VerFile)) File.Delete(VerFile); } catch { /* best effort */ }
-
-        // Sweep any pre-v9 slot directories (a/b) left by the old two-slot layout.
-        foreach (var slot in new[] { "a", "b" })
+        IndexLease lease;
+        lock (_lock)
         {
-            string old = Path.Combine(rootPath, slot);
-            try { if (System.IO.Directory.Exists(old)) System.IO.Directory.Delete(old, recursive: true); }
-            catch { /* harmless leftovers */ }
+            // The rebuild is in place: the old index must be closed everywhere first. Paged
+            // results are dropped, the owner's reference goes, and the build waits (bounded)
+            // for searches in flight; a search still holding it means "retry later".
+            CloseForRebuildLocked();
+            WipeIndexFiles();
+            lease = new IndexLease(DocumentsIndex.Create(rootPath, EngineSchemaSpec));
+            _lease = lease;
+            _building = true;
         }
-
         try
         {
-            int docCount = BuildInPlace(onProgress, ct);
-
-            // Build finished: publish the hash, then refresh once more so the final
-            // documents (the Tanach verse pass) are visible on the NRT reader.
-            File.WriteAllText(VerFile, dbHash);
-            lock (_lock) RefreshNrtLocked();
+            using var writer = lease.Index.OpenWriter(BuildHeapBytes);
+            var sink = new EngineCatalogDocSink(writer);
+            int docCount = BuildInPlace(sink, onProgress, ct);
+            // Build finished: publish the hash with the last documents (the Tanach verse
+            // pass), then merge to one segment.
+            sink.Flush();
+            writer.Commit(dbHash);
+            writer.Merge();
+            lease.Index.Reload();
             return docCount;
         }
         finally
         {
-            // Always release the writer (and its lock). Whatever it committed stays on
-            // disk; the NRT reader opened off it remains valid after the writer closes.
-            lock (_lock)
-            {
-                _writer?.Dispose();
-                _writer = null;
-            }
+            lock (_lock) _building = false;
         }
     }
 
-    private int BuildInPlace(Action<int, int>? onProgress, CancellationToken ct)
+    /// <summary>The build writer's heap (Lucene's RAM buffer was the same).</summary>
+    private const long BuildHeapBytes = 128L * 1024 * 1024;
+
+    /// <summary>How long a rebuild waits for searches in flight to let go of the old index.</summary>
+    private static readonly TimeSpan RebuildCloseWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>Closes the open index for a rebuild: every paged result is dropped, the owner's
+    /// reference released, then a bounded wait for searches in flight. Throws an IOException
+    /// (the coordinator's "retry later") when one still holds it.</summary>
+    private void CloseForRebuildLocked()
+    {
+        foreach (var paged in _paged.ToArray()) paged.Dispose();
+        _paged.Clear();
+        var old = _lease;
+        _lease = null;
+        if (old is null) return;
+        old.Release();
+        if (!old.WaitClosed(RebuildCloseWait))
+            // A sharing violation (HRESULT 0x80070020): the coordinator retries later.
+            throw new IOException("the catalog index is still in use by a search; rebuild later", unchecked((int)0x80070020));
+    }
+
+    /// <summary>Deletes the engine index files in the index folder (meta.json, the managed-files
+    /// list, the lock files and the segment files, named by a 32-hex segment id); nothing else
+    /// in the folder is touched.</summary>
+    private void WipeIndexFiles()
+    {
+        System.IO.Directory.CreateDirectory(rootPath);
+        foreach (var file in System.IO.Directory.EnumerateFiles(rootPath))
+        {
+            string name = Path.GetFileName(file);
+            bool engine = name == "meta.json" || name == ".managed.json"
+                || (name.StartsWith(".tantivy-", StringComparison.Ordinal) && name.EndsWith(".lock", StringComparison.Ordinal))
+                || IsSegmentFile(name);
+            if (engine) File.Delete(file);
+        }
+    }
+
+    private static bool IsSegmentFile(string name)
+    {
+        int dot = name.IndexOf('.');
+        if (dot != 32) return false;
+        for (int i = 0; i < 32; i++)
+            if (!Uri.IsHexDigit(name[i])) return false;
+        return true;
+    }
+
+    private int BuildInPlace(ICatalogDocSink writer, Action<int, int>? onProgress, CancellationToken ct)
     {
         using var session = SeforimDbQueries.OpenScanSession(dbPath, scanTuning: false);
         var categoryList = session.ReadCatalogIndexCategories();
@@ -335,7 +374,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // two catalog queries, milliseconds against the build.
         var (treeOrderCategories, treeOrderBooks) = session.ReadTreeOrderInputs();
         var bookRank = SeforimDbBookTreeOrder.Compute(treeOrderCategories, treeOrderBooks);
-        _mainWorkByBook = SeforimDbBookTreeOrder.MainWorkTiers(treeOrderBooks);
+        // Local to this build, not instance state.
+        var mainWorkByBook = SeforimDbBookTreeOrder.MainWorkTiers(treeOrderBooks);
         var altStructures = session.ReadCatalogIndexAltStructures();
 
         // Full catalog (category) path per book — part of SearchText so a query can
@@ -358,44 +398,17 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         if (libraryScans.Count > 0)
         {
             books = new List<(int Id, string Title, int CategoryId, string? Authors)>(mainBooks);
-            AddLibraryBooks(libraryScans, books, firstLines, catalogPathByBook, ancestorsByBook);
+            AddLibraryBooks(libraryScans, books, firstLines, catalogPathByBook, ancestorsByBook, mainWorkByBook);
             // ONE order over the merged catalog: an extra library's books sit among the main ones where the
             // merged tree puts them (the main books keep their relative order).
             bookRank = new SeforimDbQueries(dbPath).GetMergedBookTreeOrder();
         }
 
-        // Reuse the already-open directory handle if one exists (a committed reader may
-        // be serving off it); otherwise open one. A single handle per index path avoids
-        // write-lock contention from two FSDirectory instances on the same folder.
-        FSDirectory fsDir;
-        lock (_lock) fsDir = _dir ??= FSDirectory.Open(rootPath);
-
-        var analyzer = new SeforimDbCatalogAnalyzer();
-        var config = new IndexWriterConfig(Ver, analyzer)
-        {
-            OpenMode = OpenMode.CREATE,
-            // Fewer, larger flushes: analysis dominates the build, and every flush of a
-            // small segment feeds merges later. Bounded, well under the build's budget.
-            RAMBufferSizeMB = 128,
-        };
-        var writer = new IndexWriter(fsDir, config);
-        // Publish the writer, drop any committed reader, and open the first NRT reader so
-        // searches hit the (empty, then filling) index immediately. OpenMode.CREATE has
-        // marked the old segments for deletion; disposing the old reader releases them.
-        lock (_lock)
-        {
-            _reader?.Dispose();
-            _reader = null;
-            _searcher = null;
-            _writer = writer;
-            RefreshNrtLocked();
-        }
-
-        // The NRT reader refreshes on the same cadence as the progress callback.
+        // Every progress tick commits what was added so far: searches see it at once.
         void Progress(int done, int total)
         {
             onProgress?.Invoke(done, total);
-            lock (_lock) RefreshNrtLocked();
+            writer.Commit();
         }
 
         var bookMeta = books.ToDictionary(b => b.Id, b => b);
@@ -422,8 +435,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             ct.ThrowIfCancellationRequested();
             // Refresh the live reader during the title pass too, so book titles are
             // searchable long before the first 1000 TOC books are done.
-            if (docCount > 0 && docCount % 2000 == 0) lock (_lock) RefreshNrtLocked();
-            writer.AddDocument(MakeDoc(
+            if (docCount > 0 && docCount % 2000 == 0) writer.Commit();
+            writer.Add(new CatalogDocInput(
                 catalogPath: catalogPathByBook.GetValueOrDefault(b.Id, ""),
                 authors: b.Authors,
                 bookId: b.Id,
@@ -434,7 +447,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 treeOrder: TreeOrder(b.Id),
                 structureId: RegularTocStructureId,
                 categoryAncestors: ancestorsByBook.GetValueOrDefault(b.Id, []),
-                mainWork: _mainWorkByBook.GetValueOrDefault(b.Id)));
+                mainWork: mainWorkByBook.GetValueOrDefault(b.Id)));
             docCount++;
         }
 
@@ -444,8 +457,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             ct.ThrowIfCancellationRequested();
             if (!bookMeta.TryGetValue(group.BookId, out var book)) continue;
             docCount += IndexTocTree(writer, group.Rows, book, TreeOrder,
-                catalogPathByBook.GetValueOrDefault(group.BookId, ""), ancestorsByBook.GetValueOrDefault(group.BookId, []), RegularTocStructureId);
-            if (++bookNo % NrtRefreshEveryBooks == 0) Progress(bookNo, books.Count);
+                catalogPathByBook.GetValueOrDefault(group.BookId, ""), ancestorsByBook.GetValueOrDefault(group.BookId, []), RegularTocStructureId, mainWorkByBook);
+            if (++bookNo % CommitEveryBooks == 0) Progress(bookNo, books.Count);
         }
 
         // Extra libraries' regular TOC docs (their alt structures are not read: the community libraries have none).
@@ -458,8 +471,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, group.BookId);
                 if (!bookMeta.TryGetValue(globalId, out var book)) continue;
                 docCount += IndexTocTree(writer, group.Rows, book, TreeOrder,
-                    catalogPathByBook.GetValueOrDefault(globalId, ""), ancestorsByBook.GetValueOrDefault(globalId, []), RegularTocStructureId);
-                if (++bookNo % NrtRefreshEveryBooks == 0) Progress(bookNo, books.Count);
+                    catalogPathByBook.GetValueOrDefault(globalId, ""), ancestorsByBook.GetValueOrDefault(globalId, []), RegularTocStructureId, mainWorkByBook);
+                if (++bookNo % CommitEveryBooks == 0) Progress(bookNo, books.Count);
             }
         }
 
@@ -470,7 +483,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             if (!altStructures.TryGetValue(group.StructureId, out var st)) continue;
             if (!bookMeta.TryGetValue(st.BookId, out var book)) continue;
             docCount += IndexTocTree(writer, group.Rows, book, TreeOrder,
-                catalogPathByBook.GetValueOrDefault(st.BookId, ""), ancestorsByBook.GetValueOrDefault(st.BookId, []), group.StructureId);
+                catalogPathByBook.GetValueOrDefault(st.BookId, ""), ancestorsByBook.GetValueOrDefault(st.BookId, []), group.StructureId, mainWorkByBook);
         }
 
         // 1+2. The normal index is complete — commit it before the slower verse pass,
@@ -483,7 +496,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // documents (same fields, analyzer, ordering). 6. Final commit here. The writer
         // is left OPEN — the caller writes the ver file, does the final NRT refresh (so
         // the verses become visible), then disposes it.
-        docCount += IndexTanachVerses(writer, session, mainBooks, TreeOrder, catalogPathByBook, ancestorsByBook, _mainWorkByBook, ct);
+        docCount += IndexTanachVerses(writer, session, mainBooks, TreeOrder, catalogPathByBook, ancestorsByBook, mainWorkByBook, ct);
         writer.Commit();
         return docCount;
     }
@@ -496,7 +509,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         List<(int Id, string Title, int CategoryId, string? Authors)> books,
         Dictionary<int, (long LineId, int LineIndex)> firstLines,
         Dictionary<int, string> catalogPathByBook,
-        Dictionary<int, int[]> ancestorsByBook)
+        Dictionary<int, int[]> ancestorsByBook,
+        Dictionary<int, int> mainWorkByBook)
     {
         var graph = new SeforimDbQueries(dbPath).MergedCategoryGraph();
         // The main-work tier of each library book: its own flags, else judged from the merged catalog path.
@@ -511,7 +525,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, book.Id);
                 books.Add((globalId, book.Title, book.CategoryId, book.Authors));
                 if (libraryFirstLines.TryGetValue(book.Id, out var first)) firstLines[globalId] = first;
-                _mainWorkByBook[globalId] = tiers.TryGetValue(globalId, out var judged) ? judged.Tier : 1;
+                mainWorkByBook[globalId] = tiers.TryGetValue(globalId, out var judged) ? judged.Tier : 1;
                 var titles = graph.PathTitles(library.Slot, book.CategoryId);
                 catalogPathByBook[globalId] = titles == null ? "" : string.Join(" ", titles.Where(t => !string.IsNullOrWhiteSpace(t)));
                 var chain = graph.ChainIds(library.Slot, book.CategoryId);
@@ -554,7 +568,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// LineIndex = the marker's line.
     /// </summary>
     private static int IndexTanachVerses(
-        IndexWriter writer, SeforimDbQueries.ScanSession session,
+        ICatalogDocSink writer, SeforimDbQueries.ScanSession session,
         List<(int Id, string Title, int CategoryId, string? Authors)> books,
         Func<int, long> treeOrder, Dictionary<int, string> catalogPathByBook, Dictionary<int, int[]> ancestorsByBook,
         Dictionary<int, int> mainWorkByBook, CancellationToken ct)
@@ -615,7 +629,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                     if (Gematria(letters) != expectedVerse) continue; // (פ)/(ס)/quotes etc.
 
                     string path = chapterPath + " / פסוק " + letters;
-                    writer.AddDocument(MakeDoc(
+                    writer.Add(new CatalogDocInput(
                         catalogPath: catalogPath,
                         authors: book.Authors,
                         bookId: book.Id,
@@ -666,119 +680,6 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         return value;
     }
 
-    /// <summary>Indexed, tokenized, unstored, docs-only, no norms: the search-side fields that
-    /// are only ever matched (term existence / postings), never scored or displayed.</summary>
-    private static readonly FieldType DocsOnlyText = CreateDocsOnlyText(stored: false);
-
-    /// <summary>Catalog path and author: stored for display, and indexed docs-only — every
-    /// query on them is term/prefix/fuzzy matching whose score is ignored, so positions, freqs
-    /// and norms were pure build cost.</summary>
-    private static readonly FieldType StoredDocsOnlyText = CreateDocsOnlyText(stored: true);
-
-    /// <summary>The TOC path: stored for display, indexed with frequencies and positions. The
-    /// ranking reads a hit's word order, word proximity and repeat counts straight off these
-    /// postings, so no key is ever measured on the stored text. No norms: scores are ignored.</summary>
-    private static readonly FieldType StoredPositionedText = CreateDocsOnlyText(stored: true, IndexOptions.DOCS_AND_FREQS_AND_POSITIONS);
-
-    private static FieldType CreateDocsOnlyText(bool stored, IndexOptions options = IndexOptions.DOCS_ONLY)
-    {
-        var type = new FieldType
-        {
-            IsIndexed = true,
-            IsTokenized = true,
-            IsStored = stored,
-            OmitNorms = true,
-            IndexOptions = options,
-        };
-        type.Freeze();
-        return type;
-    }
-
-    /// <summary>The TOC path is one field doing double duty: indexed (searchable, and
-    /// the order rule's reference text) and stored (the display path). Catalog path and
-    /// author are separate fields, each indexed (matchable, order-exempt) + stored.</summary>
-    private static Document MakeDoc(
-        string catalogPath, string? authors, int bookId, int lineIndex, string fullTocPath, int titleLength, int level,
-        long treeOrder, int structureId, int[] categoryAncestors, int mainWork)
-    {
-        var doc = new Document
-        {
-            // The book's main-work tier on every row (RankKeys.MainWork).
-            new NumericDocValuesField(FieldMainWorkDv, mainWork),
-            new Field(FieldFullTocPath, fullTocPath, StoredPositionedText),
-            new StoredField(FieldBookId, bookId),
-            new StoredField(FieldLineIndex, lineIndex),
-            new Int32Field(FieldLevel, level, Field.Store.YES), // indexed: the book-title search filters level 0
-            new StoredField(FieldTreeOrder, treeOrder),
-            new StoredField(FieldTitleLength, titleLength),
-            // Level + TreeOrder ALSO as numeric doc-values: column-stored, so the sort
-            // that decides which docs to materialize can read them per-doc without
-            // decompressing the (expensive) stored-fields blob. This is what lets the
-            // fetch be bounded — see Search().
-            new NumericDocValuesField(FieldLevelDv, level),
-            new NumericDocValuesField(FieldTreeOrderDv, treeOrder),
-            // Which TOC structure this entry belongs to (0 = the regular TOC). Read
-            // alongside the sort keys so the per-book level truncation can scope itself
-            // to one structure without materializing stored fields.
-            new NumericDocValuesField(FieldStructureDv, structureId),
-            // The book, per row: the grouping key of the search's per-book passes (the tree
-            // order is not one - every book the rank map lacks shares one rank).
-            new NumericDocValuesField(FieldBookIdDv, bookId),
-        };
-        // Each indexed text once more into the skeleton field (the analyzer maps every word
-        // to "skeleton + U+0001 + word"), one value per text so each tokenizes on its own.
-        doc.Add(new Field(FieldVariantSkeleton, fullTocPath, DocsOnlyText));
-        if (catalogPath.Length > 0)
-        {
-            doc.Add(new Field(FieldCatalog, catalogPath, StoredDocsOnlyText));
-            doc.Add(new Field(FieldVariantSkeleton, catalogPath, DocsOnlyText));
-        }
-        if (!string.IsNullOrWhiteSpace(authors))
-        {
-            doc.Add(new Field(FieldAuthor, authors, StoredDocsOnlyText));
-            doc.Add(new Field(FieldVariantSkeleton, authors, DocsOnlyText));
-            // The author's quoted acronym once more WITHOUT a glued he-prefix ("[haRambam]" ->
-            // "Rambam"), so typing the bare acronym is an exact author match.
-            var authorKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(authors);
-            if (authorKeys is not null)
-                doc.Add(new Field(FieldAuthor, string.Join(" ", authorKeys), DocsOnlyText));
-        }
-        // One untokenized term per ancestor category: a scoped search filters any-of these,
-        // and the stored values tell it which scope root a hit fell under.
-        foreach (int categoryId in categoryAncestors)
-            doc.Add(new StringField(FieldCategoryAncestor, categoryId.ToString(System.Globalization.CultureInfo.InvariantCulture), Field.Store.YES));
-        if (level == 0)
-        {
-            var titleWords = SeforimDbCatalogTextNormalizer.Tokenize(fullTocPath);
-            doc.Add(new Field(FieldBookTitle, fullTocPath, DocsOnlyText));
-            doc.Add(new StringField(FieldBookTitleJoined, string.Join(" ", titleWords), Field.Store.NO));
-            // Distinct title words the query must cover, the generic "sefer" left out
-            // (GenericTitleWord) unless it is the whole title.
-            var neededWords = new HashSet<string>(titleWords, StringComparer.Ordinal);
-            if (neededWords.Count > 1) neededWords.Remove(SeforimDbCatalogRankingKeys.GenericTitleWord);
-            doc.Add(new NumericDocValuesField(FieldBookTitleWordsDv, neededWords.Count));
-            doc.Add(new NumericDocValuesField(FieldBookTitleWordCountDv, titleWords.Count));
-        }
-        else
-        {
-            // The entry's own segment and how it relates to the title: both ranking keys the
-            // search reads per hit (LeafCovered / LeafAddsWord), now index data.
-            string leaf = SeforimDbCatalogRankingKeys.LastSegment(fullTocPath);
-            var leafWords = SeforimDbCatalogTextNormalizer.Tokenize(leaf);
-            var titleWords = SeforimDbCatalogTextNormalizer.Tokenize(titleLength > 0 && titleLength <= fullTocPath.Length ? fullTocPath.Substring(0, titleLength) : fullTocPath);
-            doc.Add(new Field(FieldLeafWords, leaf, DocsOnlyText));
-            doc.Add(new NumericDocValuesField(FieldLeafDistinctWordsDv, new HashSet<string>(leafWords, StringComparer.Ordinal).Count));
-            doc.Add(new NumericDocValuesField(FieldLeafAddsTitleWordDv, leafWords.Exists(w => !titleWords.Contains(w)) ? 1 : 0));
-        }
-        // The quoted acronyms the row's texts carry (the stored strings keep their quote
-        // glyphs; the indexed words have them stripped), one term each, so a search can tell
-        // a hit written as the typed acronym (Ro"sh) from the ordinary word it strips to
-        // (Rosh Hashanah). Every row: a TOC line carries its book's title and author too.
-        foreach (string key in QuotedKeysOf(fullTocPath, catalogPath, authors))
-            doc.Add(new StringField(FieldQuotedKey, key, Field.Store.NO));
-        return doc;
-    }
-
     /// <summary>The distinct quoted-acronym keys of the given texts (null entries skipped).</summary>
     private static HashSet<string> QuotedKeysOf(params string?[] texts)
     {
@@ -796,13 +697,10 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// each entry gets a doc with its full path, its depth as Level, and the next
     /// per-book sequence number as TreeOrder. <paramref name="catalogPath"/> is folded
     /// into SearchText only — never into the display path.</summary>
-    /// <summary>bookId -> main-work tier, for the build in progress (<see cref="SeforimDbBookTreeOrder.MainWorkTiers"/>).</summary>
-    private Dictionary<int, int> _mainWorkByBook = new();
-
     private int IndexTocTree(
-        IndexWriter writer, List<TocRow> rows,
+        ICatalogDocSink writer, List<TocRow> rows,
         (int Id, string Title, int CategoryId, string? Authors) book,
-        Func<int, long> treeOrder, string catalogPath, int[] categoryAncestors, int structureId)
+        Func<int, long> treeOrder, string catalogPath, int[] categoryAncestors, int structureId, Dictionary<int, int> mainWorkByBook)
     {
         rows = StripTitleRoots(rows, book.Title, book.Id);
         rows = ExpandDafAmudim(rows);
@@ -833,7 +731,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         {
             if (row.DupOfRegular) continue;   // the regular TOC already indexed this address
             var (path, level) = GetChain(row);
-            writer.AddDocument(MakeDoc(
+            writer.Add(new CatalogDocInput(
                 catalogPath: catalogPath,
                 authors: book.Authors,
                 bookId: book.Id,
@@ -844,7 +742,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 treeOrder: treeOrder(book.Id),
                 structureId: structureId,
                 categoryAncestors: categoryAncestors,
-                mainWork: _mainWorkByBook.GetValueOrDefault(book.Id)));
+                mainWork: mainWorkByBook.GetValueOrDefault(book.Id)));
             added++;
         }
         return added;

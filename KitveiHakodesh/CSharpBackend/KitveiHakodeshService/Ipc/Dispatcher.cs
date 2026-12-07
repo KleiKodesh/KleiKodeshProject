@@ -1532,7 +1532,7 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new FtsSetBookOrderResult { BookOrder = fts.SetBookOrder(a.BookOrder) }));
                 }
 
-                // ── Catalog TOC-path search (Lucene) ───────────────────────────
+                // ── Catalog TOC-path search (engine) ───────────────────────────
                 case "catalogTocSearch":
                 {
                     var a = MsgPack.De<CatalogTocSearchArgs>(req.Args);

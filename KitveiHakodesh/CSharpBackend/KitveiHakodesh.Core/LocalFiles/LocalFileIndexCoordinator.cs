@@ -30,7 +30,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     // ── Index path ────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The on-disk Lucene index directory, and the excluded-folders list beside it:
+    /// The on-disk file index directory, and the excluded-folders list beside it:
     /// <see cref="LocalFileIndex.DefaultIndexPath"/>, i.e. "filesystemindex" beside this exe. For
     /// the installed service that is the KitveiHakodeshService folder under the install root,
     /// which the installer leaves alone on update.
@@ -317,7 +317,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             if (ex is not OperationCanceledException) _lastBuildFailure = ex.Message;
             // The index is already published and searches may be running on it, so a published
             // index is never disposed here: it stays searchable (without live updates), and the
-            // failure is only logged. An index nobody holds is disposed, or its Lucene write lock
+            // failure is only logged. An index nobody holds is disposed, or its engine write lock
             // would be held for the process lifetime.
             bool published;
             lock (_useLock) published = ReferenceEquals(_index, index);
@@ -433,7 +433,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             lock (_useLock) _activeSearches--;
         }
 
-        // Apply user-defined folder exclusions AFTER the Lucene query, via the library so
+        // Apply user-defined folder exclusions AFTER the index query, via the library so
         // this matches the net48 host exactly. Adjusts `total` for the dropped entries.
         entries = LocalFileIndexExcludedFolders.Filter(
             entries, GetSearchExcludedFolders(), ref total);
@@ -475,7 +475,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
     /// <summary>
     /// <see cref="LocateAsync"/>'s match set scoped to files under any of
-    /// <paramref name="folders"/> (a Lucene-level prefix filter), with the user's excluded
+    /// <paramref name="folders"/> (an index-level prefix filter), with the user's excluded
     /// folders applied in the query. Matching and ordering are uncapped; only the ordered
     /// top <see cref="LocalFileIndex.MaterializeCap"/> entries come back (see
     /// <see cref="LocalFileIndex.SearchUnderFolders"/>) and the caller re-ranks them. Like
@@ -544,7 +544,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     public string DescribeResidentState() => _index is null ? "closed" : "open (writer + reader + live watchers)";
 
     /// <summary>
-    /// Idle memory release: closes the Lucene writer + reader (segment term indexes, stored-field
+    /// Idle memory release: closes the engine writer + reader (segment term indexes, stored-field
     /// buffers, the writer's RAM buffer) and stops the live USN watcher threads. Returns true if
     /// an index was released.
     ///
@@ -580,7 +580,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             }
 
             // Disposed while still holding the build gate, so a concurrent search's rebuild
-            // cannot open a new writer before this one has released the Lucene write lock.
+            // cannot open a new writer before this one has released the engine write lock.
             detached.Dispose();
         }
         finally

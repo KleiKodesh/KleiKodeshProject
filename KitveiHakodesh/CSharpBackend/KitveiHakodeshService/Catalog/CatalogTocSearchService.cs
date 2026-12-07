@@ -9,7 +9,7 @@ using CatalogIndexLogLevel = global::KitveiHakodesh.Core.SeforimDbCatalog.Catalo
 
 /// <summary>
 /// Transport wrapper over <see cref="CatalogIndexCoordinator"/> — the catalog TOC-path index
-/// (Lucene). Core owns the index, its lifecycle, the search with latest-wins supersession and
+/// (the search engine's documents index). Core owns the index, its lifecycle, the search with latest-wins supersession and
 /// the status/result shapes. What stays here: DI lifetime, the log hookup, resolving the
 /// database once per process, and the CATALOG_TOC_INDEX_PATH override.
 ///
@@ -62,7 +62,7 @@ public sealed class CatalogTocSearchService
 
     public string DescribeResidentState() => _coordinator.DescribeResidentState();
 
-    /// <summary>Release the idle Lucene reader during an idle memory trim (see Core).</summary>
+    /// <summary>Release the idle catalog index during an idle memory trim (see Core).</summary>
     public void ReleaseIdleResources()
     {
         try

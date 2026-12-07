@@ -59,7 +59,7 @@ pub fn month_grid(year: i32, month: u32, il: bool) -> Vec<Cell> {
     (0..42)
         .map(|i| {
             let date = add_days(start, i);
-            let c = luach::month_cell(hdate(date), il);
+            let c = luach::month_cell_of(hdate(date), il, luach::Shown::Torah);
             Cell {
                 date,
                 hebrew: day_letters(hdate(date)),
@@ -373,7 +373,7 @@ pub fn week_rows(assets: &Assets, place: &Place, settings: &Settings, start: Ymd
             let date = add_days(start, i);
             let day = day_zmanim(assets, place, date);
             let sun_sets = timed(&day, ZmanName::Sunset).is_some();
-            let w = luach::week_day(hdate(date), il, sun_sets);
+            let w = luach::week_day_of(hdate(date), il, sun_sets, luach::Shown::Torah);
             let mut extras = Vec::new();
             let mut push = |text: String, sign: &'static str, strong: bool| extras.push(Extra { text, sign, strong });
             if w.havdalah {
@@ -434,7 +434,11 @@ pub fn special_rows(assets: &Assets, place: &Place, date: Ymd) -> Vec<(&'static 
     if hd.month == 1 && hd.day == 14 {
         kinds.push(SpecialKind::ErevPesach);
     }
-    if luach::week_day(hd, in_israel(place), true).fast_start.as_ref().is_some_and(|f| f.edge == FastEdge::MinorStart) {
+    if luach::week_day_of(hd, in_israel(place), true, luach::Shown::Torah)
+        .fast_start
+        .as_ref()
+        .is_some_and(|f| f.edge == FastEdge::MinorStart)
+    {
         kinds.push(SpecialKind::FastDay);
     }
     kinds.push(SpecialKind::KiddushLevana);
@@ -666,5 +670,13 @@ mod tests {
         assert_eq!(hebrew_range_label((2026, 12, 6), (2026, 12, 12)), "כסלו – טבת תשפ״ז");
         assert_eq!(greg_range_label((2026, 11, 29), (2026, 12, 5)), "נובמבר – דצמבר 2026");
         assert_eq!(hebrew_months(5787)[0].1, "תשרי");
+        // Torah days only: no Chag HaBanot (Rosh Chodesh Tevet), no state days (Yom HaAtzma'ut 5787).
+        let tevet = month_grid(2026, 12, true).into_iter().find(|c| c.date == (2026, 12, 10)).unwrap();
+        assert!(!tevet.holidays.iter().any(|h| h.contains("הבנות")), "{tevet:?}");
+        assert!(
+            month_grid(2027, 5, true)
+                .iter()
+                .all(|c| !c.holidays.iter().any(|h| h.contains("העצמאות") || h.contains("ירושלים")))
+        );
     }
 }

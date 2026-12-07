@@ -10,7 +10,7 @@
 //                             (FullTocPath + authors), same pipeline both sides
 //   5. Ordering             — results are sorted by (Level, TreeOrder) — nothing else
 //
-// --compare "<query>" prints the OLD manual pipeline's results next to the Lucene
+// --compare "<query>" prints the OLD manual pipeline's results next to the index's
 // results for eyeballing (informational — the simplified design intentionally differs).
 //
 // Usage: dotnet run -c Release [-- --db <seforim.db>] [--books 300] [--entries 3] [--rebuild]
@@ -79,9 +79,12 @@ for (int i = 0; i < args.Length; i++)
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
-        case "--userspace-copyindex": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.CopyIndex(args[++i], args[++i]);
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
+        case "--files-golden-engine": return KitveiHakodeshService.Tests.FilesGoldenRig.RunEngine(args[++i], args[++i]);
+        case "--files-addin-check": return KitveiHakodeshService.Tests.FilesGoldenRig.AddinCheck(args[++i]);
+        case "--files-engine-smoke": return KitveiHakodeshService.Tests.FilesGoldenRig.EngineSmoke(args[++i]);
+        case "--files-golden-synth":return KitveiHakodeshService.Tests.FilesGoldenRig.RunSynthetic(args[++i], args[++i]);
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
@@ -365,13 +368,13 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
     Directory.CreateDirectory(dir);
     try
     {
-        // No ver file yet (never built) → no ActiveHash → the service must build.
+        // No index yet (never built) → no ActiveHash → the service must build.
         using (var idx = new CatalogTocIndex(dir, dbPath))
             if (idx.ActiveHash != null) Fail("decision: unbuilt index reported a non-null ActiveHash");
 
-        // Simulate a completed build for the current stamp by writing the ver file.
+        // Simulate a completed build for the current stamp: an index whose last commit carries it.
         string stamp = CatalogTocIndex.ComputeDbHash(dbPath);
-        File.WriteAllText(Path.Combine(dir, "catalogtoc.ver"), stamp);
+        CommitCatalogPayload(dir, stamp, fresh: true);
 
         using (var idx = new CatalogTocIndex(dir, dbPath))
         {
@@ -383,12 +386,12 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
                 Fail("decision: a changed stamp was wrongly treated as up-to-date");
         }
 
-        // A blank/garbage ver file (interrupted build) → treated as no complete index.
-        File.WriteAllText(Path.Combine(dir, "catalogtoc.ver"), "   ");
+        // A later commit without the hash (an interrupted build's interim commit) → no complete index.
+        CommitCatalogPayload(dir, null, fresh: false);
         using (var idx = new CatalogTocIndex(dir, dbPath))
             if (idx.ActiveHash != null) Fail("decision: blank ver file did not read as null (would skip rebuild)");
 
-        Console.WriteLine("rebuild-decision check: OK (unbuilt→build, fresh→skip, changed→rebuild, blank→build)");
+        Console.WriteLine("rebuild-decision check: OK (unbuilt→build, fresh→skip, changed→rebuild, interrupted→build)");
     }
     finally
     {
@@ -566,7 +569,7 @@ long tocRowCount = rowsByBook.Values.Sum(r => (long)r.Count);
 Console.WriteLine($"loaded: {books.Count} books, {categories.Count} categories, {tocRowCount} toc rows, " +
                   $"{altRowsByStructure.Count} alt structures in {swLoad.Elapsed.TotalSeconds:F1}s");
 
-// ── Build (or reuse) the Lucene index ───────────────────────────────────────────
+// ── Build (or reuse) the catalog index ───────────────────────────────────────────
 
 string dbHash = CatalogTocIndex.ComputeDbHash(dbPath);
 var index = new CatalogTocIndex(indexPath, dbPath);
@@ -579,11 +582,11 @@ if (forceRebuild || !index.TryOpenActive() || !string.Equals(index.ActiveHash, d
         if (done % 1000 == 0 || done == total) Console.Write($"\r  indexing books {done}/{total}");
     });
     Console.WriteLine();
-    Console.WriteLine($"lucene index built: {docs} docs in {swBuild.Elapsed.TotalSeconds:F1}s");
+    Console.WriteLine($"catalog index built: {docs} docs in {swBuild.Elapsed.TotalSeconds:F1}s");
 }
 else
 {
-    Console.WriteLine($"lucene index reused: {index.DocCount()} docs (hash match)");
+    Console.WriteLine($"catalog index reused: {index.DocCount()} docs (hash match)");
 }
 
 // ── Helpers for expected paths ──────────────────────────────────────────────────
@@ -633,7 +636,7 @@ if (benchMode)
     return 0;
 }
 
-// ── --compare mode: old manual pipeline vs Lucene (informational) ───────────────
+// ── --compare mode: old manual pipeline vs the index (informational) ───────────────
 
 if (compareQuery is not null)
 {
@@ -649,7 +652,7 @@ if (compareQuery is not null)
 
     Console.WriteLine();
     Console.WriteLine($"MANUAL ({manual.Trigger} trigger): {manual.MatchedBooks.Count} books, " +
-                      $"{manual.TocItems.Count} toc items — with each item's Lucene rank:");
+                      $"{manual.TocItems.Count} toc items — with each item's index rank:");
     for (int i = 0; i < Math.Min(30, manual.TocItems.Count); i++)
     {
         var it = manual.TocItems[i];
@@ -661,7 +664,7 @@ if (compareQuery is not null)
     if (manual.TocItems.Count > 30) Console.WriteLine($"  … {manual.TocItems.Count - 30} more");
 
     Console.WriteLine();
-    Console.WriteLine($"LUCENE: {lucene.Count} hits — top 30 (ordered by Level, book, word-order, TreeOrder):");
+    Console.WriteLine($"INDEX: {lucene.Count} hits — top 30 (ordered by Level, book, word-order, TreeOrder):");
     for (int i = 0; i < Math.Min(30, lucene.Count); i++)
     {
         var h = lucene[i];
@@ -1044,3 +1047,15 @@ Console.WriteLine($"total failures:          {failures}");
 
 Console.WriteLine(failures == 0 ? "\nSPEC: PASS" : "\nSPEC: FAIL");
 return failures == 0 ? 0 : 1;
+
+// A catalog index directory whose last commit carries `payload` (null = none): what a finished
+// (or an interrupted) build leaves, without running one.
+static void CommitCatalogPayload(string dir, string? payload, bool fresh)
+{
+    using var index = fresh
+        ? SeforimSearch.Engine.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
+        : SeforimSearch.Engine.DocumentsIndex.Open(dir);
+    using var writer = index.OpenWriter(16L * 1024 * 1024, 1);
+    writer.Add("[{\"n\":1}]");
+    writer.Commit(payload);
+}

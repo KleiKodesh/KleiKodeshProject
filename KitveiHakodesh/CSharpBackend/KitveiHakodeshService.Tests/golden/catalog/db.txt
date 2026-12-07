@@ -1,0 +1,3 @@
+catalog index ver (format + seforim.db fingerprint) the Lucene baseline was built from:
+v33|c1|<seforim.db>|schema=115|line=1:10903006|book=1:8571|tail=649|dbv=41
+docs: 2029847; queries: 622; built with KitveiHakodeshService.Tests --golden <dir> lucene (Lucene.Net 4.8, format v33)

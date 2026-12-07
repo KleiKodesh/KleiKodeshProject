@@ -1,13 +1,10 @@
-using Lucene.Net.Index;
-using Lucene.Net.Search;
-using Lucene.Net.Util;
-using KitveiHakodesh.Core.Common;
+using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 
 /// <summary>
 /// The catalog search's collector: every match comes out with its FULL <see cref="RankKeys"/>,
-/// read while collecting from index data alone — the path field's postings (presence,
+/// read from one engine search over index data alone — the path field's postings (presence,
 /// frequency, positions), the author / leaf-word / quoted-key postings, the doc-values and
 /// the per-search book-title table. Nothing is capped here and no stored field is read; the
 /// searcher orders the whole entry list and materializes only the top of it.
@@ -17,7 +14,11 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>One collected match: its doc, the catalog-order keys and the ranking keys.</summary>
     internal struct RankedEntry
     {
+        /// <summary>The document's docSeq: the order the build added it (Lucene's doc id).</summary>
         public int DocId;
+        /// <summary>Where the engine search that found it holds it (for the stored fields).</summary>
+        public ulong Address;
+        public DocumentMatches? Source;
         /// <summary>The book: the grouping key of the per-book passes (the catalog rank is not
         /// one - every book the tree order does not know shares the same rank).</summary>
         public int BookId;
@@ -25,6 +26,8 @@ public sealed partial class SeforimDbCatalogIndex
         public long TreeOrder;
         public int StructureId;
         public RankKeys Keys;
+        /// <summary>Its index in <see cref="Source"/> (the search's per-match arrays).</summary>
+        public int Match;
     }
 
     /// <summary>What the query's words make of one book's title: filled for the books the
@@ -40,46 +43,38 @@ public sealed partial class SeforimDbCatalogIndex
     /// hit's book: a late-catalog book typed by name is never cut off behind a thousand earlier
     /// hits that merely share its words.
     /// </summary>
-    private static Dictionary<int, CoveredTitle> CoveredTitles(IndexReader reader, HashSet<string> queryWords, int queryWordCount)
+    private static Dictionary<int, CoveredTitle> CoveredTitles(DocumentsIndex index, HashSet<string> queryWords, int queryWordCount, CancellationToken ct)
     {
         var covered = new Dictionary<int, CoveredTitle>();
-        var counts = new Dictionary<int, int>();
-        foreach (var leaf in reader.Leaves)
+        // "sefer" is not counted on the book side either (see GenericTitleWord).
+        var words = queryWords.Where(w => !string.Equals(w, SeforimDbCatalogRankingKeys.GenericTitleWord, StringComparison.Ordinal)).ToList();
+        if (words.Count == 0) return covered;
+        using var matches = index.Search(Q.Terms(FieldBookTitle, words),
+            Q.Request([FieldBookTitleWordsDv, FieldBookTitleWordCountDv, FieldBookIdDv], words.Select(w => (FieldBookTitle, w))), ct);
+        if (matches.Count == 0) return covered;
+        var needed = Column(matches, 0);
+        var wordCounts = Column(matches, 1);
+        var bookIds = Column(matches, 2);
+        var counts = new int[matches.Count];
+        for (int t = 0; t < words.Count; t++)
         {
-            var atomic = leaf.AtomicReader;
-            var terms = atomic.GetTerms(FieldBookTitle);
-            if (terms is null) continue;
-            counts.Clear();
-            var te = terms.GetEnumerator();
-            DocsEnum? docs = null;
-            foreach (var word in queryWords)
-            {
-                // "sefer" is not counted on the book side either (see GenericTitleWord).
-                if (string.Equals(word, SeforimDbCatalogRankingKeys.GenericTitleWord, StringComparison.Ordinal)) continue;
-                if (!te.SeekExact(new BytesRef(word))) continue;
-                docs = te.Docs(atomic.LiveDocs, docs, DocsFlags.NONE);
-                int d;
-                while ((d = docs.NextDoc()) != DocIdSetIterator.NO_MORE_DOCS)
-                    counts[d] = counts.GetValueOrDefault(d) + 1;
-            }
-            if (counts.Count == 0) continue;
-            var needed = atomic.GetNumericDocValues(FieldBookTitleWordsDv);
-            var wordCounts = atomic.GetNumericDocValues(FieldBookTitleWordCountDv);
-            var bookIds = atomic.GetNumericDocValues(FieldBookIdDv);
-            if (needed is null || wordCounts is null || bookIds is null) continue;
-            foreach (var (doc, found) in counts)
-                if (found == needed.Get(doc))
-                    covered[(int)bookIds.Get(doc)] = new CoveredTitle(found, Math.Abs((int)wordCounts.Get(doc) - queryWordCount));
+            ct.ThrowIfCancellationRequested();
+            var present = matches.Positions(t).Counts;
+            for (int i = 0; i < counts.Length; i++)
+                if (present[i] > 0) counts[i]++;
         }
+        for (int i = 0; i < counts.Length; i++)
+            if (counts[i] == (int)needed[i])
+                covered[(int)bookIds[i]] = new CoveredTitle(counts[i], Math.Abs((int)wordCounts[i] - queryWordCount));
         return covered;
     }
 
-    private sealed class RankCollector : ICollector
+    private sealed class RankCollector
     {
         // ── Per search ─────────────────────────────────────────────────────────────
         private readonly CancellationToken _ct;
         private readonly List<SeforimDbCatalogTextNormalizer.QueryToken> _tokens;
-        private readonly FixedBitSet? _literalDocIds;
+        private readonly string? _literalQuery;
         private readonly Dictionary<int, CoveredTitle> _coveredTitles;
         private readonly HashSet<string> _queryWords;
         private readonly List<string> _quotedKeys;
@@ -100,14 +95,19 @@ public sealed partial class SeforimDbCatalogIndex
         private readonly Func<string, bool> _presentInAuthor;
         private readonly Func<int, List<int>> _positionsOfOrderWord;
 
-        // ── Per segment ────────────────────────────────────────────────────────────
-        private int _docBase;
-        private DocsEnum?[] _path = [];                // positions-capable when the field has them
-        private DocsEnum?[] _author = [];
-        private DocsEnum?[] _catalog = [];
-        private DocsEnum?[] _leaf = [];
-        private DocsEnum?[] _quoted = [];
-        private NumericDocValues? _bookIds, _mainWork, _levels, _structures, _leafDistinct, _leafAdds;
+        // ── Per search result (one engine search; arrays indexed by match) ──────────
+        // The requested terms: per word slot its path (with positions); presence bits per word
+        // slot for leaf, author and catalog, then the quoted keys; flag 0 = the literal query.
+        private const int LeafTerm = 0, AuthorTerm = 1, CatalogTerm = 2, TermsPerWord = 3;
+        private const int LiteralFlag = 0;
+        private const int ColBook = 0, ColLevel = 1, ColStructure = 2, ColLeafDistinct = 3, ColLeafAdds = 4, ColMainWork = 5, ColTreeOrder = 6, ColSeq = 7;
+        private DocumentMatches? _matches;
+        private ulong[] _addresses = [];
+        private ulong[][] _columns = [];
+        private DocumentPositions[] _pathPositions = [];
+        private int[][] _pathStarts = [];               // per word: each match's first value index in its positions
+        private DocumentPresence _presence = new(), _flags = new();
+        private bool Present(int m, int word, int kind) => _presence.Holds(m, word * TermsPerWord + kind);
 
         // ── Per doc ────────────────────────────────────────────────────────────────
         private readonly bool[] _onPath, _onAuthor, _onLeaf, _onCatalog;
@@ -126,12 +126,12 @@ public sealed partial class SeforimDbCatalogIndex
 
         public RankCollector(
             CancellationToken ct, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, VariantLookup? variants,
-            FixedBitSet? literalDocIds, Dictionary<int, CoveredTitle> coveredTitles,
+            string? literalQuery, Dictionary<int, CoveredTitle> coveredTitles,
             HashSet<string> queryWords, Dictionary<string, int> queryCounts, List<string> orderWords, HashSet<string>? queryQuotedKeys)
         {
             _ct = ct;
             _tokens = tokens;
-            _literalDocIds = literalDocIds;
+            _literalQuery = literalQuery;
             _coveredTitles = coveredTitles;
             _queryWords = queryWords;
             _quotedKeys = queryQuotedKeys is null ? [] : [.. queryQuotedKeys];
@@ -186,46 +186,89 @@ public sealed partial class SeforimDbCatalogIndex
             return _words.Count - 1;
         }
 
-        public void SetScorer(Scorer scorer) { /* scores are ignored by design */ }
-
-        /// <summary>In doc order: the postings enums below are forward-only.</summary>
-        public bool AcceptsDocsOutOfOrder => false;
-
-        public void SetNextReader(AtomicReaderContext context)
+        /// <summary>The search request: the columns; the path terms' positions; the leaf, author,
+        /// catalog and quoted-key terms' presence bits; and the literal query as flag
+        /// <see cref="LiteralFlag"/>.</summary>
+        public string Request()
         {
-            var reader = context.AtomicReader;
-            _docBase = context.DocBase;
-            _path = LucenePostings.Open(reader, FieldFullTocPath, _words, positions: true);
-            _leaf = LucenePostings.Open(reader, FieldLeafWords, _words, positions: false);
-            _bookIds = reader.GetNumericDocValues(FieldBookIdDv);
-            _levels = reader.GetNumericDocValues(FieldLevelDv);
-            _structures = reader.GetNumericDocValues(FieldStructureDv);
-            _leafDistinct = reader.GetNumericDocValues(FieldLeafDistinctWordsDv);
-            _leafAdds = reader.GetNumericDocValues(FieldLeafAddsTitleWordDv);
+            var paths = new List<(string, string)>();
+            var presence = new List<(string, string)>();
+            foreach (var word in _words)
+            {
+                paths.Add((FieldFullTocPath, word));
+                presence.Add((FieldLeafWords, word));
+                presence.Add((FieldAuthor, word));
+                presence.Add((FieldCatalog, word));
+            }
+            foreach (var key in _quotedKeys) presence.Add((FieldQuotedKey, key));
+            return Q.Request(
+                [FieldBookIdDv, FieldLevelDv, FieldStructureDv, FieldLeafDistinctWordsDv, FieldLeafAddsTitleWordDv, FieldMainWorkDv, FieldTreeOrderDv, FieldDocSeq],
+                paths, presence: presence, flags: _literalQuery is null ? null : [_literalQuery]);
         }
 
-        public void Collect(int doc)
+        /// <summary>PHASE 1, every match of <paramref name="matches"/>, in the order the build added
+        /// them (Lucene's doc order): only what the order discard and the per-structure truncation
+        /// read (path words and positions, level, book, structure, literal, leaf coverage, words
+        /// matched, proximity). The other keys are built for the survivors, in CompleteKeys.</summary>
+        public List<RankedEntry> Collect(DocumentMatches matches)
         {
-            if ((Entries.Count & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
+            _matches = matches;
+            int n = matches.Count;
+            _addresses = matches.Addresses();
+            _columns = new ulong[8][];
+            for (int c = 0; c < _columns.Length; c++) _columns[c] = Column(matches, c);
+            _pathPositions = new DocumentPositions[_words.Count];
+            _pathStarts = new int[_words.Count][];
+            for (int w = 0; w < _words.Count; w++)
+            {
+                _ct.ThrowIfCancellationRequested();
+                var path = matches.Positions(w);
+                _pathPositions[w] = path;
+                var starts = new int[n];
+                int at = 0;
+                for (int i = 0; i < n; i++) { starts[i] = at; at += (int)path.Counts[i]; }
+                _pathStarts[w] = starts;
+            }
+            _presence = matches.Presence();
+            _flags = matches.Flags();
 
-            // PHASE 1, every match: only what the order discard and the per-structure truncation read
-            // (path words and positions, level, book, structure, literal, leaf coverage, words matched,
-            // proximity). The other keys are built for the survivors, in CompleteKeys.
+            var order = new int[n];
+            for (int i = 0; i < n; i++) order[i] = i;
+            var seqs = _columns[ColSeq];
+            Array.Sort(order, (x, y) => seqs[x].CompareTo(seqs[y]));
+            int visited = 0;
+            foreach (int i in order)
+            {
+                if ((visited++ & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
+                CollectOne(i);
+            }
+            return Entries;
+        }
+
+        private void CollectOne(int m)
+        {
+
             for (int i = 0; i < _words.Count; i++)
             {
-                _pathFreq[i] = LucenePostings.FreqAndPositions(_path[i], doc, _positions[i]);
-                _onPath[i] = _pathFreq[i] > 0;
+                var path = _pathPositions[i];
+                int freq = (int)path.Counts[m];
+                _pathFreq[i] = freq;
+                _onPath[i] = freq > 0;
+                var list = _positions[i];
+                list.Clear();
+                int start = _pathStarts[i][m];
+                for (int k = 0; k < freq; k++) list.Add((int)path.Values[start + k]);
             }
 
-            int level = (int)(_levels?.Get(doc) ?? 0);
-            int bookId = (int)(_bookIds?.Get(doc) ?? 0);
-            int globalDoc = _docBase + doc;
-            int structureId = (int)(_structures?.Get(doc) ?? RegularTocStructureId);
+            int level = (int)_columns[ColLevel][m];
+            int bookId = (int)_columns[ColBook][m];
+            int docSeq = (int)_columns[ColSeq][m];
+            int structureId = (int)_columns[ColStructure][m];
             var keys = new RankKeys
             {
-                // Literal when there is no literal set (variant search never ran, so every hit
-                // is by definition literal) or the doc is in it.
-                IsLiteral = _literalDocIds is null || _literalDocIds.Get(globalDoc),
+                // Literal when there is no literal query (every hit is by definition literal)
+                // or the doc also matches it.
+                IsLiteral = _literalQuery is null || _flags.Holds(m, LiteralFlag),
                 Level = level,
                 IsAltToc = level > 0 && structureId != RegularTocStructureId,
             };
@@ -246,9 +289,9 @@ public sealed partial class SeforimDbCatalogIndex
             }
             else
             {
-                foreach (int w in _leafWord) _onLeaf[w] = LucenePostings.At(_leaf[w], doc);
-                keys.LeafCovered = LeafCovered(doc);
-                keys.LeafAddsWord = keys.LeafCovered && (_leafAdds?.Get(doc) ?? 0) != 0;
+                foreach (int w in _leafWord) _onLeaf[w] = Present(m, w, LeafTerm);
+                keys.LeafCovered = LeafCovered(m);
+                keys.LeafAddsWord = keys.LeafCovered && _columns[ColLeafAdds][m] != 0;
             }
             keys.WordsMatched = WordsMatched();
             _proximity?.Measure(_positionsOfOrderWord, ref keys);
@@ -271,51 +314,37 @@ public sealed partial class SeforimDbCatalogIndex
 
             Entries.Add(new RankedEntry
             {
-                DocId = globalDoc,
+                DocId = docSeq,
+                Address = _addresses[m],
+                Source = _matches,
                 BookId = bookId,
                 Level = level,
-                TreeOrder = 0,   // filled by FillTreeOrders for the survivors only
+                TreeOrder = (long)_columns[ColTreeOrder][m],
                 StructureId = structureId,
                 Keys = keys,
+                Match = m,
             });
         }
 
         /// <summary>
         /// PHASE 2, the survivors of the set rules only: the keys that need the author, category and
-        /// quoted-form postings and the main-work column. Read in doc order through each segment, the
-        /// postings enums being forward-only.
+        /// quoted-form presence and the main-work column.
         /// </summary>
-        public void CompleteKeys(IndexSearcher searcher, List<RankedEntry> entries)
+        public void CompleteKeys(List<RankedEntry> entries)
         {
-            var leaves = searcher.IndexReader.Leaves;
-            var order = new int[entries.Count];
-            for (int i = 0; i < order.Length; i++) order[i] = i;
-            Array.Sort(order, (x, y) => entries[x].DocId.CompareTo(entries[y].DocId));
-            int opened = -1, leaf = 0, done = 0;
-            foreach (int idx in order)
+            for (int idx = 0; idx < entries.Count; idx++)
             {
-                if ((done++ & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
+                if ((idx & 0x3FFF) == 0) _ct.ThrowIfCancellationRequested();
                 var entry = entries[idx];
-                while (leaf + 1 < leaves.Count && entry.DocId >= leaves[leaf + 1].DocBase) leaf++;
-                if (leaf != opened)
-                {
-                    var reader = leaves[leaf].AtomicReader;
-                    _path = LucenePostings.Open(reader, FieldFullTocPath, _words, positions: false);
-                    _author = LucenePostings.Open(reader, FieldAuthor, _words, positions: false);
-                    _catalog = LucenePostings.Open(reader, FieldCatalog, _words, positions: false);
-                    _quoted = LucenePostings.Open(reader, FieldQuotedKey, _quotedKeys, positions: false);
-                    _mainWork = reader.GetNumericDocValues(FieldMainWorkDv);
-                    opened = leaf;
-                }
-                int doc = entry.DocId - leaves[leaf].DocBase;
+                int m = entry.Match;
                 for (int i = 0; i < _words.Count; i++)
                 {
-                    _onPath[i] = LucenePostings.At(_path[i], doc);
-                    _onAuthor[i] = LucenePostings.At(_author[i], doc);
-                    _onCatalog[i] = LucenePostings.At(_catalog[i], doc);
+                    _onPath[i] = _pathPositions[i].Counts[m] > 0;
+                    _onAuthor[i] = Present(m, i, AuthorTerm);
+                    _onCatalog[i] = Present(m, i, CatalogTerm);
                 }
                 var keys = entry.Keys;
-                keys.MainWork = (int)(_mainWork?.Get(doc) ?? 0);
+                keys.MainWork = (int)_columns[ColMainWork][m];
                 // A covered title has every typed word on the book's own title.
                 keys.MatchesTitleOrAuthor = keys.TitleCovered || EveryToken(PathOrAuthor);
                 // A base text whose category supplies the typed words the title lacks: the query
@@ -327,8 +356,8 @@ public sealed partial class SeforimDbCatalogIndex
                     keys.CollectionNamed = true;
                     keys.MatchesTitleOrAuthor = true;
                 }
-                foreach (var q in _quoted)
-                    if (LucenePostings.At(q, doc)) { keys.QuotedFormMatch = true; break; }
+                for (int k = 0; k < _quotedKeys.Count; k++)
+                    if (_presence.Holds(m, _words.Count * TermsPerWord + k)) { keys.QuotedFormMatch = true; break; }
                 keys.AuthorNamed = EveryToken(AuthorOnly);
                 entry.Keys = keys;
                 entries[idx] = entry;
@@ -392,9 +421,9 @@ public sealed partial class SeforimDbCatalogIndex
 
         /// <summary>Every distinct leaf word is a query word: as many distinct query words on
         /// the leaf as the leaf has distinct words.</summary>
-        private bool LeafCovered(int doc)
+        private bool LeafCovered(int m)
         {
-            int needed = (int)(_leafDistinct?.Get(doc) ?? 0);
+            int needed = (int)_columns[ColLeafDistinct][m];
             if (needed == 0) return false;
             int found = 0;
             foreach (int w in _leafWord)

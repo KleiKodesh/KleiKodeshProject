@@ -14,6 +14,13 @@ internal static class UserSpaceSearchCheck
 {
     private static int _failures;
 
+    /// <summary>The engine index's last commit payload (the file index's format stamp).</summary>
+    private static string? Stamp(string dir)
+    {
+        using var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine"));
+        return raw.Info().Payload;
+    }
+
     private static void Check(bool ok, string name)
     {
         if (ok) Console.WriteLine("  PASS " + name);
@@ -44,33 +51,9 @@ internal static class UserSpaceSearchCheck
                 var entries = index.Search(q, null, [folder], 0, out int total);
                 long luceneMs = sw.ElapsedMilliseconds;
                 var hits = UserSpaceSearch.Rank(q, roots, null, entries, CancellationToken.None);
-                Console.WriteLine($"  q={Ascii(q),-14} round {round}: matches {total,6}  window {hits.Count,5}  lucene {luceneMs,4} ms  total {sw.ElapsedMilliseconds,4} ms");
+                Console.WriteLine($"  q={Ascii(q),-14} round {round}: matches {total,6}  window {hits.Count,5}  search {luceneMs,4} ms  total {sw.ElapsedMilliseconds,4} ms");
             }
         }
-        return 0;
-    }
-
-    /// <summary>
-    /// --userspace-copyindex &lt;oldIndexDir&gt; &lt;newIndexDir&gt;: writes a fresh, current-format
-    /// file index from the paths stored in another one (any format) - for benchmarking the
-    /// current format on a real machine's paths without crawling the drive. Dev only.
-    /// </summary>
-    public static int CopyIndex(string oldDir, string newDir)
-    {
-        var paths = new List<string>();
-        using (var dir = Lucene.Net.Store.FSDirectory.Open(oldDir))
-        using (var reader = Lucene.Net.Index.DirectoryReader.Open(dir))
-        {
-            var live = Lucene.Net.Index.MultiFields.GetLiveDocs(reader);
-            for (int d = 0; d < reader.MaxDoc; d++)
-                if (live == null || live.Get(d))
-                    paths.Add(reader.Document(d).Get("path"));
-        }
-        Console.WriteLine($"read {paths.Count} paths");
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        using var index = new LocalFileIndex(newDir);
-        index.RebuildFrom(paths);
-        Console.WriteLine($"wrote {index.Count()} docs in {sw.ElapsedMilliseconds} ms");
         return 0;
     }
 
@@ -83,7 +66,7 @@ internal static class UserSpaceSearchCheck
         FolderCheck();
         Console.WriteLine("== UserSpaceSearch ranking");
         Ranking();
-        Console.WriteLine("== LocalFileIndex Lucene pre-cap window");
+        Console.WriteLine("== LocalFileIndex pre-cap window");
         Window();
         Console.WriteLine(_failures == 0 ? "USERSPACE: PASS" : $"USERSPACE: FAIL ({_failures})");
         return _failures;
@@ -216,15 +199,43 @@ internal static class UserSpaceSearchCheck
                     "AddOrUpdate doc carries the ordering fields (exact title in the top 3)");
             }
 
-            // An index stamped with another format starts over.
-            File.WriteAllText(Path.Combine(dir, "format-version.txt"), "1");
+            // An index stamped with another format starts over (the stamp is the commit payload).
+            using (var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine")))
+            using (var w = raw.OpenWriter(32L << 20, 1))
+                w.Commit(LocalFileIndex.EnginePayloadPrefix + "1");
             File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin"))
-                      && File.ReadAllText(Path.Combine(dir, "format-version.txt")) == LocalFileIndex.IndexFormatVersion,
-                    "old format: index emptied, cursors dropped, stamp rewritten");
+                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin")),
+                    "old format: index emptied, cursors dropped");
             }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "old format: stamp rewritten");
+
+            // A folder holding no engine index (an old Lucene index) starts over too.
+            Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "segments_1"), "lucene");
+            File.WriteAllText(Path.Combine(dir, "_0.cfs"), "lucene");
+            File.WriteAllText(Path.Combine(dir, "format-version.txt"), "6");
+            File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
+            File.WriteAllText(Path.Combine(dir, "keep-me.txt"), "x");
+            string siblingExclusions = LocalFileIndexExcludedFolders.FilePath(dir);
+            if (File.Exists(siblingExclusions)) File.Delete(siblingExclusions);
+            LocalFileIndexExcludedFolders.Save(dir, new[] { @"C:\Legacy\Excluded" });
+            File.Move(siblingExclusions, Path.Combine(dir, "excluded_folders.json"));   // the legacy place
+            using (var index = new LocalFileIndex(dir))
+            {
+                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin"))
+                      && !File.Exists(Path.Combine(dir, "segments_1")) && !File.Exists(Path.Combine(dir, "_0.cfs"))
+                      && !File.Exists(Path.Combine(dir, "format-version.txt")),
+                    "Lucene folder: Lucene files and cursors dropped");
+            }
+            Check(File.Exists(Path.Combine(dir, "keep-me.txt")), "Lucene folder: other files kept");
+            var exclusions = LocalFileIndexExcludedFolders.Load(dir);
+            Check(exclusions.Count == 1 && exclusions[0].Equals(@"C:\Legacy\Excluded", StringComparison.OrdinalIgnoreCase),
+                "Lucene folder: legacy excluded_folders.json survives the migration");
+            try { File.Delete(siblingExclusions); } catch { }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "Lucene folder: stamped");
 
             // Reopening a current-format index keeps it and the stamp.
             using (var index = new LocalFileIndex(dir))
@@ -233,9 +244,9 @@ internal static class UserSpaceSearchCheck
             }
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 1 && File.Exists(Path.Combine(dir, "format-version.txt")),
-                    "current format: reopened index kept");
+                Check(index.Count() == 1, "current format: reopened index kept");
             }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "current format: stamp kept");
         }
         finally
         {
