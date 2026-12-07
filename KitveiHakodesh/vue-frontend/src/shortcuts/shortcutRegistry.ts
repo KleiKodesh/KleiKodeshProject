@@ -66,8 +66,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Browser keys: Ctrl+Shift+T reopens a closed tab, Ctrl+Shift+A lists the tabs (Chrome's tab search).
   { id: 'tabs.reopenClosed', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'reopenClosedTab', available: native },
   { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyA'], label: L + 'openTabList', available: native },
-  // Alt, not the browsers' Ctrl: Ctrl+1..9 open the app's pages. Alt+9 = the last tab, as in browsers.
-  { id: 'tabs.goTo', group: 'tabs', scope: 'app', defaults: ['Alt+Digit1', 'Alt+Digit9'], label: L + 'goToTabN', fixed: true, available: native },
+  // Ctrl+1..8 that tab, Ctrl+9 the last, as in browsers (the app's pages are on Alt+1..9).
+  { id: 'tabs.goTo', group: 'tabs', scope: 'app', defaults: ['Ctrl+Digit1', 'Ctrl+Digit9'], label: L + 'goToTabN', fixed: true, available: native },
   { id: 'tabs.next', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageDown'], label: L + 'nextTab', available: native },
   { id: 'tabs.previous', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageUp'], label: L + 'previousTab', available: native },
   { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'holdCtrlAndCycleThroughTabs', fixed: true, available: native },
@@ -91,15 +91,15 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'workspaces.delete', group: 'navigation', scope: 'workspaceList', defaults: ['Delete'], label: L + 'deleteWorkspaceInList', fixed: true },
   { id: 'view.theme', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyL'], label: L + 'toggleTheme' },
 
-  // ── Quick navigation (each in a new tab, useAppNavigation) ──
-  { id: 'go.catalog', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit1'], label: L + 'bookCatalog' },
-  { id: 'go.search', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit2'], label: L + 'search' },
-  { id: 'go.hebrewBooks', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit3'], label: L + 'hebrewbooks' },
-  { id: 'go.openFile', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit4'], label: L + 'openFile' },
-  { id: 'go.fileSearch', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit5'], label: L + 'fileSearch' },
-  { id: 'go.userSpace', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit6'], label: L + 'userSpace' },
-  { id: 'go.userSpaceSearch', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit7'], label: L + 'userSpaceSearch' },
-  { id: 'go.websites', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+Digit9'], label: L + 'websites' },
+  // ── Quick navigation (each in a new tab, useAppNavigation) ── Alt+digit: Ctrl+digit is the tabs'.
+  { id: 'go.catalog', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit1'], label: L + 'bookCatalog' },
+  { id: 'go.search', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit2'], label: L + 'search' },
+  { id: 'go.hebrewBooks', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit3'], label: L + 'hebrewbooks' },
+  { id: 'go.openFile', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit4'], label: L + 'openFile' },
+  { id: 'go.fileSearch', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit5'], label: L + 'fileSearch' },
+  { id: 'go.userSpace', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit6'], label: L + 'userSpace' },
+  { id: 'go.userSpaceSearch', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit7'], label: L + 'userSpaceSearch' },
+  { id: 'go.websites', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit9'], label: L + 'websites' },
   // Fixed: unbound, Ctrl+U would be view-source.
   { id: 'go.userSpaceU', group: 'quickNav', scope: 'pane', defaults: ['Ctrl+KeyU'], label: L + 'userSpace', fixed: true },
   { id: 'go.settings', group: 'quickNav', scope: 'pane', defaults: ['F1'], label: L + 'settings' },

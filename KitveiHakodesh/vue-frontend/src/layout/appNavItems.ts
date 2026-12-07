@@ -35,16 +35,16 @@ function navItem(label: string, iconKey: DocumentIconKey, shortcut: string): App
 }
 
 const ALL_NAV_ITEMS: AppNavItem[] = [
-  navItem('קטלוג הספרים', 'library', 'Ctrl+1'),
-  navItem('חיפוש', 'search', 'Ctrl+2'),
-  navItem('היברו-בוקס', 'hbooks', 'Ctrl+3'),
-  navItem('פתח קובץ', 'folder', 'Ctrl+4'),
-  navItem('חיפוש קבצים', 'fileSearch', 'Ctrl+5'),
-  navItem('אזור אישי', 'userSpace', 'Ctrl+6'),
-  navItem('חיפוש תוכן בקבצים אישיים', 'userSpaceSearch', 'Ctrl+7'),
+  navItem('קטלוג הספרים', 'library', 'Alt+1'),
+  navItem('חיפוש', 'search', 'Alt+2'),
+  navItem('היברו-בוקס', 'hbooks', 'Alt+3'),
+  navItem('פתח קובץ', 'folder', 'Alt+4'),
+  navItem('חיפוש קבצים', 'fileSearch', 'Alt+5'),
+  navItem('אזור אישי', 'userSpace', 'Alt+6'),
+  navItem('חיפוש תוכן בקבצים אישיים', 'userSpaceSearch', 'Alt+7'),
   // Dictionary, calendar and halachic units are not destinations any more: they are
   // widgets (features/widgets) and open from the title bar's widgets & tools menu.
-  navItem('אתרים ותוספים', 'globe', 'Ctrl+9'),
+  navItem('אתרים ותוספים', 'globe', 'Alt+9'),
 ]
 
 

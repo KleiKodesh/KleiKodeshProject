@@ -73,7 +73,7 @@ const FIND_KEYS: Record<string, keyof PdfFindOptionsModel> = { KeyA: 'highlightA
  *
  * Not taken from PDF.js: Ctrl+G / Ctrl+Shift+G (find again - the app's go-home key; Enter in the
  * search bar steps matches), F4 (side panel - the app's keep-screen-on key; Ctrl+K here),
- * Ctrl+O (open file - the app's Ctrl+4), Shift+Up/Down (caret browsing).
+ * Ctrl+O (open file - the app's Alt+4), Shift+Up/Down (caret browsing).
  */
 export function usePdfReaderShortcuts(
   root: Ref<HTMLElement | null>,
