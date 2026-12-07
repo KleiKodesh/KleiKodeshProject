@@ -6,22 +6,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
-using Lucene.Net.Analysis;
-using Lucene.Net.Analysis.TokenAttributes;
-using Lucene.Net.Documents;
-using Lucene.Net.Index;
-using Lucene.Net.Search;
-using Lucene.Net.Store;
-using Lucene.Net.Util;
 using KitveiHakodesh.Core.SeforimDbCatalog;
 using KitveiHakodesh.Core.Common;
+using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.LocalFiles
 {
     /// <summary>
-    /// On-disk Lucene index over full file paths from the NTFS MFT.
+    /// On-disk index over full file paths from the NTFS MFT, on the search engine's generic
+    /// documents API (schema: <see cref="EngineSchemaSpec"/>).
     ///
-    /// Each document stores a single field: the full path lowercased.
+    /// Each document holds the full path lowercased plus the word fields the ranking reads.
     ///
     /// Searching splits the query on whitespace and requires every word to appear
     /// somewhere in the path as a substring — equivalent to:
@@ -31,7 +26,6 @@ namespace KitveiHakodesh.Core.LocalFiles
     /// </summary>
     public sealed partial class LocalFileIndex : IDisposable
     {
-        private const LuceneVersion VERSION        = LuceneVersion.LUCENE_48;
         private const string        FLD_PATH      = "path";
         private const string        FLD_DATE      = "date";       // last-write time as Unix ms (stored, not indexed)
         private const string        FLD_ALIAS_TERMS = "alias_terms"; // indexed only: extra search words of a path (Torat Emet Hebrew names), one term each, lower-cased
@@ -40,35 +34,17 @@ namespace KitveiHakodesh.Core.LocalFiles
         private const string        FLD_ADDIN_NAME_DISPLAY = "addin_name_display"; // same value, original case, stored only
 
         // Ordering fields for the folder-scoped (UserSpace) search - see SearchUnderFolders.
-        // Indexed only, never stored; written by MakeDocument, so every writer carries them.
+        // Indexed only, never stored; written by MakeEngineDocument, so every writer carries them.
         private const string FLD_NAME_WORDS   = "name_words";    // file-name words (LocalFileNameWords), one term each, DOCS_ONLY
         private const string FLD_FOLDER_WORDS = "folder_words";  // every folder name's words on the path, one term each
-        private const string FLD_NAME_SHAPE_DV = "name_shape_dv"; // NumericDocValues: name word count | distinct count << 16
-        private const string FLD_PATH_SORT_DV = "path_sort_dv";  // SortedDocValues: the path UPPER-cased (see PathSortKey)
-        private const string FLD_DATE_DV      = "date_dv";       // NumericDocValues: FLD_DATE as a number
         private const string FLD_PATH_TRIGRAMS = "path_trigrams"; // every distinct 3-char piece of the lower-cased path, one term each (see PathTrigrams)
         private const string FLD_NAME_SEQ     = "name_seq";       // the file-name words in order, WITH frequencies and positions (repeats, typed order, proximity)
         private const string FLD_QUOTED_KEYS  = "quoted_keys";    // every quoted acronym key the file name carries, one term each (QuotedFormMatch)
-        private const long   ShapeStoredRead  = 1L << 32;        // name_shape_dv flag: window reads stored fields
+        private const long   ShapeStoredRead  = 1L << 32;        // name_shape flag: window reads stored fields
 
-        /// <summary>
-        /// The on-disk document format. A different (or missing) stamp in the index folder makes
-        /// the constructor start the index over and drop the USN cursors, so the next Build
-        /// re-crawls every drive and every document gets the current fields. Bump it whenever
-        /// MakeDocument changes what it writes.
-        /// v2: name_words / folder_words / name_shape_dv / path_sort_dv / date_dv (Lucene-side
-        /// ordering and a doc-values window).
-        /// v3: alias_terms (extra search terms: the Hebrew names of Torat Emet files, see ToratEmetNames).
-        /// v4: no new fields - more skipped folders (browser storage, dev caches); the re-crawl drops
-        /// what the older index still held from them.
-        /// v5: path_trigrams (substring search by exact term lookups instead of a *word* scan);
-        /// name_seq and quoted_keys, so every ranking key is index data (no re-rank on paths).
-        /// v6: name_alias_terms (a Torat Emet book found by its Hebrew title ranks as a name match).
-        /// </summary>
-        internal const string IndexFormatVersion = "6";
-        // No "_" in the name: Lucene.Net's writer deletes, as a stale index file, any file whose
-        // name CONTAINS "_x.y" (its codec-file pattern is not anchored) - "index_format.txt" went.
-        private const string IndexFormatFileName = "format-version.txt";
+        // The on-disk document format is EngineIndexFormatVersion, stamped in every commit's
+        // payload (LocalFileIndex.Engine.cs). The Lucene stamps v2-v6 lived in format-version.txt;
+        // a folder without a current stamp (an old Lucene index too) starts over.
 
         /// <summary>
         /// How many folder-scoped hits are MATERIALIZED (stored fields read). A PERFORMANCE
@@ -99,10 +75,14 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // the hosted rig's test index (KHS_TEST_INDEX_FOLDER) lives apart: it must never touch a real index
                 string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KHS_TEST_INDEX_FOLDER")) ? "filesystemindex" : "filesystemindex-rig-test");
 
-        private readonly string          _indexPath;
-        private readonly FSDirectory     _directory;
-        private readonly IndexWriter     _writer;
-        private          SearcherManager _searcherManager;
+        private readonly string            _indexPath;
+        private readonly DocumentsIndex    _docs;
+        private readonly EngineWriter      _writer;
+        private readonly EngineSearchView  _view;
+
+        // Indexing memory of the one writer (the engine needs at least 15 MB per thread).
+        private const long WriterHeapBytes = 64L << 20;
+        private const int  WriterThreads   = 2;
 
         // ── Live update threads ───────────────────────────────────────────────────
         // One thread per NTFS drive, each blocking on FSCTL_READ_USN_JOURNAL with
@@ -126,14 +106,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <summary>True while a live USN delta or a periodic rescan is writing the index.</summary>
         public bool IsWriting => Volatile.Read(ref _backgroundWrites) > 0;
 
-        // True while Build runs: searches keep the snapshot from before the build (see Build).
-        private volatile bool _searchViewFrozen;
-
-        /// <summary>Refreshes the search view to the latest writes, unless a build is running.</summary>
-        private void RefreshSearchView()
-        {
-            if (!_searchViewFrozen) _searcherManager.MaybeRefresh();
-        }
+        // While Build runs, searches keep the snapshot from before the build (_view.Frozen, see Build).
 
         // Drives indexed WITHOUT a live USN watcher (volume handle refused — not elevated).
         // Guarded by the _liveThreads lock, which already serialises live-update state.
@@ -158,36 +131,67 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             _indexPath = indexPath;
             System.IO.Directory.CreateDirectory(indexPath);
-            _directory = FSDirectory.Open(new DirectoryInfo(indexPath));
 
-            // An index written by another document format starts over: CREATE empties it, and
-            // without the USN cursors Build crawls every drive in full (see IndexFormatVersion).
-            string formatFile = System.IO.Path.Combine(indexPath, IndexFormatFileName);
-            bool formatCurrent;
-            try { formatCurrent = File.Exists(formatFile) && File.ReadAllText(formatFile).Trim() == IndexFormatVersion; }
-            catch { formatCurrent = false; }
+            // The user's exclusions first: a legacy excluded_folders.json inside the index folder is
+            // moved beside it before any reset can touch the folder.
+            try { LocalFileIndexExcludedFolders.Load(indexPath); }
+            catch (Exception ex) { HandledErrorLog.Report("LocalFileIndex.ExcludedFoldersMigration", ex); }
+
+            // The engine index lives in its own subfolder (Create empties the folder it is given),
+            // beside the USN cursors. It starts over only when there is no engine index there
+            // (first run, or an old Lucene index) or its stamp is another format; any other open
+            // error propagates, so a transient failure never wipes the index.
+            string engineDir = System.IO.Path.Combine(indexPath, EngineSubfolder);
+            DocumentsIndex docs = null;
+            if (File.Exists(System.IO.Path.Combine(engineDir, EngineSchemaFile)))
+            {
+                docs = DocumentsIndex.Open(engineDir);
+                if (docs.Info().Payload != EnginePayload) { docs.Dispose(); docs = null; }
+            }
+            bool formatCurrent = docs != null;
             if (!formatCurrent)
             {
+                // Without the cursors Build crawls every drive in full (see EngineIndexFormatVersion).
                 foreach (var cursor in System.IO.Directory.GetFiles(indexPath, "usn_cursor_*.bin"))
                     File.Delete(cursor);
+                DeleteLuceneFiles(indexPath);
+                docs = DocumentsIndex.Create(engineDir, EngineSchemaSpec);
             }
-
-            // PathAnalyzer — each path is one token, stored exactly as-is.
-            // Searching uses WildcardQuery so no tokenization is needed at query time.
-            var config = new IndexWriterConfig(VERSION, new PathAnalyzer())
+            _docs = docs;
+            try
             {
-                OpenMode = formatCurrent ? OpenMode.CREATE_OR_APPEND : OpenMode.CREATE
-            };
-
-            _writer          = new IndexWriter(_directory, config);
-            if (!formatCurrent)
-            {
+                _writer = new EngineWriter(_docs.OpenWriter(WriterHeapBytes, WriterThreads));
                 // Stamped once the emptied index is committed. A build interrupted after this
                 // point is safe: drives without a saved cursor are re-crawled in full next time.
-                _writer.Commit();
-                File.WriteAllText(formatFile, IndexFormatVersion);
+                if (!formatCurrent) _writer.Commit();
             }
-            _searcherManager = new SearcherManager(_writer, applyAllDeletes: true, searcherFactory: null);
+            catch
+            {
+                _writer?.Dispose();
+                _docs.Dispose();
+                throw;
+            }
+            _view = new EngineSearchView(_docs);
+        }
+
+        private const string EngineSubfolder = "engine";
+        private const string EngineSchemaFile = "schema_spec.json";   // written by the engine's Create
+
+        /// <summary>Deletes an old Lucene index's own files from <paramref name="indexPath"/> (its
+        /// segments files, write lock, codec files "_N.ext"), never anything else there.</summary>
+        private static void DeleteLuceneFiles(string indexPath)
+        {
+            foreach (var file in System.IO.Directory.GetFiles(indexPath))
+            {
+                string name = System.IO.Path.GetFileName(file);
+                bool lucene = name.StartsWith("segments", StringComparison.Ordinal)
+                              || name == "write.lock"
+                              || name == "format-version.txt"
+                              || (name.StartsWith("_", StringComparison.Ordinal) && name.IndexOf('.') > 1);
+                if (!lucene) continue;
+                try { File.Delete(file); }
+                catch (Exception ex) { HandledErrorLog.Report("LocalFileIndex.DeleteLuceneFiles", ex); }
+            }
         }
 
         // ── Build / Update ────────────────────────────────────────────────────────
@@ -222,9 +226,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             // snapshot the index had when Build started (a drive rebuild deletes then re-adds,
             // so a mid-build refresh would show it half empty). Build's own blocking refresh at
             // the end swaps every search to the finished index at once.
-            _searchViewFrozen = true;
+            _view.Frozen = true;
             try { BuildCore(progress, ct, fullCrawlReason, progressPercent); }
-            finally { _searchViewFrozen = false; }
+            finally { _view.Frozen = false; }
         }
 
         private void BuildCore(Action<string> progress, CancellationToken ct,
@@ -236,10 +240,10 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 _writer.DeleteAll();
                 foreach (var path in LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(onlyFolder, null, ct))
-                    _writer.AddDocument(MakeDocument(path));
+                    _writer.AddDocument(DocumentParts.Of(path, null));
                 progressPercent?.Invoke(100);
                 _writer.Commit();
-                _searcherManager.MaybeRefreshBlocking();
+                _view.RefreshBlocking();
                 progress?.Invoke($"Index ready - {Count():N0} total paths (test folder)");
                 return;
             }
@@ -272,6 +276,9 @@ namespace KitveiHakodesh.Core.LocalFiles
                 progressPercent(percent);
             }
 
+            // A drive's USN cursor is saved only once its changes are committed (as ApplyDelta
+            // does): a cursor saved before the commit would skip those changes after a crash.
+            var pendingCursors = new List<(char Letter, LocalFileIndexUsnJournal.Cursor Cursor)>();
             ReportProgress(0);
             foreach (var drive in drives)
             {
@@ -301,7 +308,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                     if (ok)
                     {
-                        LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, advancedCursor);
+                        pendingCursors.Add((letter, advancedCursor));   // saved after the commit
                         progress?.Invoke($"✓ {letter}: updated incrementally");
                         drivesDone++;
                         ReportProgress(0);
@@ -333,8 +340,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                 try
                 {
-                    var newCursor = LocalFileIndexUsnJournal.GetCurrentCursor(letter);
-                    LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, newCursor);
+                    pendingCursors.Add((letter, LocalFileIndexUsnJournal.GetCurrentCursor(letter)));   // saved after the commit
                 }
                 catch
                 {
@@ -349,7 +355,12 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             progressPercent?.Invoke(100);
             _writer.Commit();
-            _searcherManager.MaybeRefreshBlocking();
+            foreach (var (letter, cursor) in pendingCursors)
+            {
+                try { LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, cursor); }
+                catch (Exception ex) { HandledErrorLog.Report("LocalFileIndex.SaveCursor", ex); }
+            }
+            _view.RefreshBlocking();
             progress?.Invoke($"Index ready — {Count():N0} total paths");
 
             // Post-build: enrich Otzaria addin entry points with their display names.
@@ -441,9 +452,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     string fullPath = LocalFileIndexMftCrawler.ResolvePath(
                         rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
                     if (fullPath != null)
-                        _writer.UpdateDocument(
-                            new Term(FLD_PATH, fullPath.ToLowerInvariant()),
-                            MakeDocument(fullPath));
+                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
                 }
             }
 
@@ -460,9 +469,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             _writer.DeleteAll();
             foreach (var path in paths)
-                _writer.AddDocument(MakeDocument(path));
+                _writer.AddDocument(DocumentParts.Of(path, null));
             _writer.Commit();
-            _searcherManager.MaybeRefreshBlocking();
+            _view.RefreshBlocking();
         }
 
         /// <summary>
@@ -473,26 +482,26 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             // Delete everything on this drive: paths start with "c:\" etc.
             string prefix = char.ToLower(driveLetter) + ":";
-            _writer.DeleteDocuments(new WildcardQuery(new Term(FLD_PATH, prefix + "*")));
+            _writer.DeleteWildcard(prefix + "*");
             foreach (var path in paths)
-                _writer.AddDocument(MakeDocument(path));
+                _writer.AddDocument(DocumentParts.Of(path, null));
             // Caller commits after all drives are processed
         }
 
         /// <summary>Adds or updates a single path (used by USN journal upsert).</summary>
         public void AddOrUpdate(string fullPath)
         {
-            _writer.UpdateDocument(new Term(FLD_PATH, fullPath.ToLowerInvariant()), MakeDocument(fullPath));
+            _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
             _writer.Commit();
-            _searcherManager.MaybeRefreshBlocking();
+            _view.RefreshBlocking();
         }
 
         /// <summary>Removes a path (used by USN journal delete).</summary>
         public void Remove(string fullPath)
         {
-            _writer.DeleteDocuments(new Term(FLD_PATH, fullPath.ToLowerInvariant()));
+            _writer.DeletePath(fullPath.ToLowerInvariant());
             _writer.Commit();
-            _searcherManager.MaybeRefreshBlocking();
+            _view.RefreshBlocking();
         }
 
         /// <summary>
@@ -501,7 +510,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// Used when a file is deleted and we only know its name, not its full path.
         /// </summary>
         internal void RemoveByName(string drive, string name)
-            => _writer.DeleteDocuments(new WildcardQuery(new Term(FLD_PATH, RemoveByNamePattern(drive, name))));
+            => _writer.DeleteWildcard(RemoveByNamePattern(drive, name));
 
         /// <summary>The path wildcard of <see cref="RemoveByName"/>: *\name on the drive.
         /// Backslash is the wildcard ESCAPE character, so every literal separator has to be
@@ -514,7 +523,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// called <paramref name="dirName"/>. Used when a directory is deleted.
         /// </summary>
         internal void RemoveByPathPrefix(string drive, string dirName)
-            => _writer.DeleteDocuments(new WildcardQuery(new Term(FLD_PATH, RemoveByPathPrefixPattern(drive, dirName))));
+            => _writer.DeleteWildcard(RemoveByPathPrefixPattern(drive, dirName));
 
         /// <summary>The path wildcard of <see cref="RemoveByPathPrefix"/>: anything containing
         /// \dirName\ on the drive. The separators must be doubled — a single trailing "\*" would
@@ -524,7 +533,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             => drive.ToLowerInvariant() + "*\\\\" + EscapeWildcard(dirName.ToLowerInvariant()) + "\\\\*";
 
         /// <summary>
-        /// Escapes a literal string for use inside a Lucene <see cref="WildcardQuery"/>
+        /// Escapes a literal string for use inside a path wildcard
         /// pattern: backslash is the escape character and <c>*</c>/<c>?</c> are wildcards,
         /// so all three must be prefixed with a backslash to match literally.
         /// </summary>
@@ -538,76 +547,6 @@ namespace KitveiHakodesh.Core.LocalFiles
                 sb.Append(c);
             }
             return sb.ToString();
-        }
-
-        // Pre-built field types:
-        //   PathFieldType      — indexed (DOCS_ONLY) + stored, no norms, no frequencies, no positions.
-        //   DateFieldType      — stored only (not indexed); holds the last-write Unix ms as a string.
-        //   AddinNameFieldType — indexed (DOCS_ONLY) + stored; same shape as PathFieldType.
-        //                        Only added to Otzaria addin documents — Lucene fields are optional
-        //                        per-document so non-addin docs simply have no addin_name field.
-        //   AddinNameDisplayFieldType — stored only (not indexed); the manifest's name in its
-        //                        ORIGINAL case. addin_name itself must stay lower-cased because
-        //                        WildcardQuery matches the raw term, but that value then reaches
-        //                        the UI as a tab title, where "MyTool" must not read "mytool".
-        //                        Paths have the same lower-casing but are a separate concern.
-        private static readonly FieldType PathFieldType      = BuildPathFieldType();
-        private static readonly FieldType DateFieldType      = BuildDateFieldType();
-        private static readonly FieldType AddinNameFieldType = BuildAddinNameFieldType();
-        private static readonly FieldType AddinNameDisplayFieldType = BuildAddinNameDisplayFieldType();
-
-        private static FieldType BuildPathFieldType()
-        {
-            var ft = new FieldType();
-            ft.IsIndexed        = true;
-            ft.IsStored         = true;
-            ft.IsTokenized      = false;
-            ft.IndexOptions     = IndexOptions.DOCS_ONLY;  // no TF, no positions
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
-        }
-
-        private static FieldType BuildDateFieldType()
-        {
-            var ft = new FieldType();
-            ft.IsIndexed        = false;
-            ft.IsStored         = true;
-            ft.IsTokenized      = false;
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
-        }
-
-        private static FieldType BuildAddinNameDisplayFieldType()
-        {
-            // Stored only — never searched. addin_name carries the searchable copy.
-            var ft = new FieldType();
-            ft.IsIndexed        = false;
-            ft.IsStored         = true;
-            ft.IsTokenized      = false;
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
-        }
-
-        private static FieldType BuildAddinNameFieldType()
-        {
-            // Same as PathFieldType — indexed (DOCS_ONLY) + stored, no norms.
-            // The search loop wraps each query word with *word* WildcardQuery against
-            // BOTH path and addin_name, so addin names are searched automatically.
-            var ft = new FieldType();
-            ft.IsIndexed        = true;
-            ft.IsStored         = true;
-            ft.IsTokenized      = false;
-            ft.IndexOptions     = IndexOptions.DOCS_ONLY;
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
         }
 
         private static readonly DateTime UnixEpoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -627,50 +566,11 @@ namespace KitveiHakodesh.Core.LocalFiles
             return "0";
         }
 
-        // Indexed-only word terms (name_words / folder_words): untokenized, so the PathAnalyzer
-        // never sees them - each Field instance is exactly one term. No norms, no frequencies.
-        private static readonly FieldType WordFieldType = BuildWordFieldType();
-
-        // name_seq: tokenized (on spaces, by PathAnalyzer) with frequencies and positions, so the
-        // ranking reads repeats, typed order and proximity straight off the postings. No norms.
-        private static readonly FieldType PositionedWordsFieldType = BuildPositionedWordsFieldType();
-
-        private static FieldType BuildPositionedWordsFieldType()
-        {
-            var ft = new FieldType();
-            ft.IsIndexed        = true;
-            ft.IsStored         = false;
-            ft.IsTokenized      = true;
-            ft.IndexOptions     = IndexOptions.DOCS_AND_FREQS_AND_POSITIONS;
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
-        }
-
-        private static FieldType BuildWordFieldType()
-        {
-            var ft = new FieldType();
-            ft.IsIndexed        = true;
-            ft.IsStored         = false;
-            ft.IsTokenized      = false;
-            ft.IndexOptions     = IndexOptions.DOCS_ONLY;
-            ft.OmitNorms        = true;
-            ft.StoreTermVectors = false;
-            ft.Freeze();
-            return ft;
-        }
-
-        /// <summary>The path_sort_dv value: the lower-cased path upper-cased, so the doc-values'
-        /// byte order is the ranking's OrdinalIgnoreCase path order (which compares upper-cased
-        /// chars: "\" sorts AFTER letters there, before them in raw lower-case order).</summary>
-        private static BytesRef PathSortKey(string lowerPath) => new BytesRef(lowerPath.ToUpperInvariant());
-
         /// <summary>Every distinct 3-char piece of <paramref name="text"/>. A path holding a word
         /// of 3+ chars holds all of the word's pieces, so requiring them all finds every match
         /// by exact term lookups (a *word* wildcard walks every path in the index instead).
         /// Words longer than 3 can still give false candidates ("abcd" vs "abc..bcd");
-        /// PathContainsCheck drops those.</summary>
+        /// the path check (EngineFolderRanker.PathContains) drops those.</summary>
         private static HashSet<string> PathTrigrams(string text)
         {
             var set = new HashSet<string>(StringComparer.Ordinal);
@@ -678,46 +578,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             return set;
         }
 
-        private static Document MakeDocument(string fullPath, string addinName = null)
-            => MakeDocument(DocumentParts.Of(fullPath, addinName));
-
-        private static Document MakeDocument(DocumentParts parts)
-        {
-            var doc = new Document();
-            doc.Add(new Field(FLD_PATH, parts.LowerPath, PathFieldType));
-            doc.Add(new Field(FLD_DATE, parts.DateMs, DateFieldType));
-            foreach (var word in parts.NameWords)
-                doc.Add(new Field(FLD_NAME_WORDS, word, WordFieldType));
-            foreach (var word in parts.FolderWords)
-                doc.Add(new Field(FLD_FOLDER_WORDS, word, WordFieldType));
-            foreach (var term in parts.AliasTerms)
-                doc.Add(new Field(FLD_ALIAS_TERMS, term, WordFieldType));
-            foreach (var term in parts.NameAliasTerms)
-                doc.Add(new Field(FLD_NAME_ALIAS_TERMS, term, WordFieldType));
-            foreach (var trigram in parts.Trigrams)
-                doc.Add(new Field(FLD_PATH_TRIGRAMS, trigram, WordFieldType));
-            // The same name words once more as ONE positioned sequence (the analyzer splits it
-            // on spaces): word counts, typed order and proximity are read off its postings.
-            if (parts.NameTokens.Count > 0)
-                doc.Add(new Field(FLD_NAME_SEQ, string.Join(" ", parts.NameTokens), PositionedWordsFieldType));
-            foreach (var key in parts.QuotedKeys)
-                doc.Add(new Field(FLD_QUOTED_KEYS, key, WordFieldType));
-            doc.Add(new NumericDocValuesField(FLD_NAME_SHAPE_DV, parts.Shape));
-            doc.Add(new SortedDocValuesField(FLD_PATH_SORT_DV, PathSortKey(parts.LowerPath)));
-            doc.Add(new NumericDocValuesField(FLD_DATE_DV, parts.Date));
-            // addin_name is only added for Otzaria addin entry-point files.
-            // Non-addin documents simply have no addin_name field — Lucene fields are
-            // per-document optional so this costs nothing for the vast majority of docs.
-            if (!string.IsNullOrEmpty(parts.AddinName))
-            {
-                doc.Add(new Field(FLD_ADDIN_NAME, parts.AddinName.ToLowerInvariant(), AddinNameFieldType));
-                doc.Add(new Field(FLD_ADDIN_NAME_DISPLAY, parts.AddinName, AddinNameDisplayFieldType));
-            }
-            return doc;
-        }
-
-        /// <summary>Everything a document of one path holds, computed once: the Lucene document and
-        /// the engine document are both written from it, so the two indexes hold the same terms.</summary>
+        /// <summary>Everything a document of one path holds, computed once (the engine document is
+        /// written from it, <see cref="MakeEngineDocument"/>).</summary>
         internal sealed class DocumentParts
         {
             public string LowerPath = "";
@@ -734,11 +596,11 @@ namespace KitveiHakodesh.Core.LocalFiles
             /// <summary>The quoted acronyms the ORIGINAL file name carries (the indexed words have
             /// the quote glyphs stripped).</summary>
             public IReadOnlyCollection<string> QuotedKeys = Array.Empty<string>();
-            /// <summary>name_shape_dv: name word count | distinct count &lt;&lt; 16 | ShapeStoredRead.</summary>
+            /// <summary>name_shape: name word count | distinct count &lt;&lt; 16 | ShapeStoredRead.</summary>
             public long Shape;
             public string AddinName;
 
-            /// <summary>The path as path_sort_dv spells it, read back (UTF-8 round trip, as BytesRef).</summary>
+            /// <summary>The path as the sort key spells it, read back (UTF-8 round trip).</summary>
             internal static string SortKeyText(string lowerPath)
                 => System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(lowerPath.ToUpperInvariant()));
 
@@ -777,7 +639,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// Files whose path holds EVERY word of <paramref name="input"/> as a substring —
         /// equivalent to paths.Where(p => p.Contains(word1) &amp;&amp; p.Contains(word2) &amp;&amp; ...) — or
         /// matches it through the add-in name / alias terms, optionally on one drive. Ordered by
-        /// the catalog's ranking keys (<see cref="FolderRankCollector"/>), then the path.
+        /// the catalog's ranking keys (<see cref="EngineFolderRanker"/>), then the path.
         ///
         /// <paramref name="limit"/> caps the entries returned (0 = every match); <paramref name="total"/>
         /// is always the full match count, so callers can say "showing X of Y".
@@ -803,7 +665,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// its parents included — as a catalog category's whole chain matches a scoped catalog
         /// search.
         ///
-        /// UNCAPPED matching and ordering: <see cref="FolderRankCollector"/> visits EVERY match
+        /// UNCAPPED matching and ordering: <see cref="EngineFolderRanker"/> visits EVERY match
         /// (dropping the trigram false candidates) and orders it by the catalog's ranking keys,
         /// read from index data alone: literal (every query token a whole word of the name or of
         /// a folder on the path), every token in the name, name covered by the query (then more
@@ -819,669 +681,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         public List<PathEntry> SearchUnderFolders(
             string input, char? drive, IReadOnlyCollection<string> folders, IList<string> excludedFolders,
             int limit, out int total)
-        {
-            total = 0;
-            var results = new List<PathEntry>();
-            if (string.IsNullOrWhiteSpace(input) || (folders != null && folders.Count == 0)) return results;
+            => _view.SearchUnderFolders(input, drive, folders, excludedFolders, limit, out total);
 
-            string[] words = input.Trim().Split(
-                new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-
-            var query = new BooleanQuery();
-            // Words of 4+ chars: their trigrams can match a path that lacks the word itself,
-            // so PathContainsCheck re-checks those candidates.
-            var checkWords = new List<string>();
-            foreach (var word in words)
-            {
-                string lower = word.ToLowerInvariant();
-                // Backslash is the ESCAPE character in Lucene wildcard syntax, so a literal
-                // path separator has to be doubled. Without this, a query like
-                // "otzaria\plugins" escapes the 'p' and silently matches nothing — even
-                // though both "otzaria" and "plugins" match on their own.
-                var wordPattern = "*" + EscapeWildcard(lower) + "*";
-                // Each word must appear somewhere in the path, the addin_name OR an alias term.
-                // addin_name / alias_terms hold few terms, so a wildcard over them stays cheap;
-                // the path uses its trigrams (a *word* wildcard there walks every path).
-                var perWord = new BooleanQuery();
-                perWord.Add(PathSubstringQuery(lower), Occur.SHOULD);
-                perWord.Add(new WildcardQuery(new Term(FLD_ADDIN_NAME, wordPattern)), Occur.SHOULD);
-                perWord.Add(new WildcardQuery(new Term(FLD_ALIAS_TERMS, wordPattern)), Occur.SHOULD);
-                query.Add(perWord, Occur.MUST);
-                if (lower.Length > 3) checkWords.Add(lower);
-            }
-
-            var prefixes = new List<string>();
-            if (folders != null)
-            {
-                // The folder any-of is ONE required clause: beside a MUST, bare SHOULDs turn optional.
-                var anyFolder = new BooleanQuery();
-                foreach (var folder in folders)
-                {
-                    prefixes.Add(FolderPrefix(folder));
-                    anyFolder.Add(new PrefixQuery(new Term(FLD_PATH, FolderPrefix(folder))), Occur.SHOULD);
-                }
-                query.Add(anyFolder, Occur.MUST);
-            }
-            // Scope to drive: require path to start with "c:\" etc.
-            if (drive.HasValue)
-                query.Add(new PrefixQuery(new Term(FLD_PATH, char.ToLower(drive.Value) + ":")), Occur.MUST);
-            if (excludedFolders != null)
-                foreach (var excluded in excludedFolders)
-                {
-                    if (string.IsNullOrWhiteSpace(excluded)) continue;
-                    string lower = excluded.ToLowerInvariant().Replace('/', '\\').TrimEnd('\\');
-                    if (lower.Length == 0) continue;
-                    // Same boundary as LocalFileIndexExcludedFolders.IsExcluded: the folder itself
-                    // and what lies under "folder\", never a sibling "folderBar".
-                    query.Add(new TermQuery(new Term(FLD_PATH, lower)), Occur.MUST_NOT);
-                    query.Add(new PrefixQuery(new Term(FLD_PATH, lower + "\\")), Occur.MUST_NOT);
-                }
-
-            int cap = limit > 0 ? limit : folders != null ? MaterializeCap : int.MaxValue;
-
-            RefreshSearchView();
-            var searcher = _searcherManager.Acquire();
-            try
-            {
-                // Per check word: the docs the word reaches through addin_name / alias_terms.
-                // Those pass the re-check whatever their path holds. Few docs have either field.
-                // Kept for EVERY word, apart, for the ranking: an add-in name or a name alias
-                // (name_alias_terms) is the file's own name; any other alias term names a folder
-                // above it (Torat Emet), so it counts like a folder word.
-                var lowerWords = Array.ConvertAll(words, w => w.ToLowerInvariant());
-                var ownNameDocsOfWord = new HashSet<int>[lowerWords.Length];
-                var aliasDocsOfWord = new HashSet<int>[lowerWords.Length];
-                var otherFieldDocs = new List<HashSet<int>>(checkWords.Count);
-                for (int w = 0; w < lowerWords.Length; w++)
-                {
-                    string lower = lowerWords[w];
-                    var pattern = "*" + EscapeWildcard(lower) + "*";
-                    var addinDocs = new DocSetCollector();
-                    searcher.Search(new BooleanQuery
-                    {
-                        { new WildcardQuery(new Term(FLD_ADDIN_NAME, pattern)), Occur.SHOULD },
-                        { new WildcardQuery(new Term(FLD_NAME_ALIAS_TERMS, pattern)), Occur.SHOULD },
-                    }, addinDocs);
-                    var aliasDocs = new DocSetCollector();
-                    searcher.Search(new WildcardQuery(new Term(FLD_ALIAS_TERMS, pattern)), aliasDocs);
-                    ownNameDocsOfWord[w] = addinDocs.Docs;
-                    aliasDocsOfWord[w] = aliasDocs.Docs;
-                    if (lower.Length > 3)   // same order as checkWords
-                    {
-                        var either = new HashSet<int>(addinDocs.Docs);
-                        either.UnionWith(aliasDocs.Docs);
-                        otherFieldDocs.Add(either);
-                    }
-                }
-
-                var collector = new FolderRankCollector(input,
-                    SeforimDbCatalog.SeforimDbCatalogTextNormalizer.TokenizeQuery(input), prefixes,
-                    checkWords.Count > 0 ? new PathContainsCheck(checkWords, otherFieldDocs) : null,
-                    lowerWords, ownNameDocsOfWord, aliasDocsOfWord);
-                searcher.Search(query, collector);
-                total = collector.Count;
-                Materialize(searcher, collector.Top(cap, searcher.IndexReader.Leaves), results);
-            }
-            finally
-            {
-                _searcherManager.Release(searcher);
-            }
-            return results;
-        }
-
-
-        /// <summary>Reads <paramref name="top"/> into entries, in order, each carrying its ranking
-        /// keys: from doc-values, and from stored fields only for flagged docs (ShapeStoredRead:
-        /// add-ins, odd casing).</summary>
-        private static void Materialize(IndexSearcher searcher, List<(int Doc, RankKeys Keys)> top, List<PathEntry> results)
-        {
-            var leaves = searcher.IndexReader.Leaves;
-            var scratch = new BytesRef();
-            foreach (var (docId, keys) in top)
-            {
-                int leaf = ReaderUtil.SubIndex(docId, leaves);
-                var reader = leaves[leaf].AtomicReader;
-                int local = docId - leaves[leaf].DocBase;
-                var shape = reader.GetNumericDocValues(FLD_NAME_SHAPE_DV);
-                var pathSort = reader.GetSortedDocValues(FLD_PATH_SORT_DV);
-                var date = reader.GetNumericDocValues(FLD_DATE_DV);
-                if (shape == null || pathSort == null || date == null || (shape.Get(local) & ShapeStoredRead) != 0)
-                {
-                    var doc = searcher.Doc(docId);
-                    // Prefer the original-case add-in name; the lower-cased searchable copy is the fallback.
-                    results.Add(new PathEntry(doc.Get(FLD_PATH), doc.Get(FLD_DATE) ?? "0",
-                        doc.Get(FLD_ADDIN_NAME_DISPLAY) ?? doc.Get(FLD_ADDIN_NAME) ?? "") { Keys = keys });
-                    continue;
-                }
-                pathSort.Get(local, scratch);
-                results.Add(new PathEntry(scratch.Utf8ToString().ToLowerInvariant(),
-                    date.Get(local).ToString(System.Globalization.CultureInfo.InvariantCulture)) { Keys = keys });
-            }
-        }
-
-        /// <summary>Docs whose path holds <paramref name="lowerWord"/>: words of 3+ chars by
-        /// their trigrams (exact term lookups), shorter ones by a *word* wildcard (no trigram to
-        /// look up). For 4+ chars this over-matches; PathContainsCheck re-checks.</summary>
-        private static Query PathSubstringQuery(string lowerWord)
-        {
-            if (lowerWord.Length < 3)
-                return new WildcardQuery(new Term(FLD_PATH, "*" + EscapeWildcard(lowerWord) + "*"));
-            var all = new BooleanQuery();
-            foreach (var trigram in PathTrigrams(lowerWord))
-                all.Add(new TermQuery(new Term(FLD_PATH_TRIGRAMS, trigram)), Occur.MUST);
-            return all;
-        }
-
-        /// <summary>Collects the global doc ids of every match (scores ignored).</summary>
-        private sealed class DocSetCollector : ICollector
-        {
-            public readonly HashSet<int> Docs = new HashSet<int>();
-            private int _docBase;
-            public void SetScorer(Scorer scorer) { }
-            public bool AcceptsDocsOutOfOrder => true;
-            public void SetNextReader(AtomicReaderContext context) => _docBase = context.DocBase;
-            public void Collect(int doc) => Docs.Add(_docBase + doc);
-        }
-
-        /// <summary>
-        /// Drops trigram false candidates of the unscoped search: a doc passes when every check
-        /// word is in its path, or reaches it through addin_name / alias_terms. The path comes
-        /// from path_sort_dv (no stored-field read), or from the stored path when the doc-values
-        /// copy does not lower-case back to it (ShapeStoredRead).
-        /// </summary>
-        private sealed class PathContainsCheck
-        {
-            private readonly List<string> _words;
-            private readonly List<HashSet<int>> _otherFieldDocs;
-            private readonly BytesRef _scratch = new BytesRef();
-            private AtomicReader _reader;
-            private SortedDocValues _pathSort;
-            private NumericDocValues _shape;
-            private int _docBase;
-
-            public PathContainsCheck(List<string> words, List<HashSet<int>> otherFieldDocs)
-            {
-                _words = words;
-                _otherFieldDocs = otherFieldDocs;
-                _upperWords = new byte[words.Count][];
-                for (int i = 0; i < words.Count; i++)
-                    _upperWords[i] = System.Text.Encoding.UTF8.GetBytes(words[i].ToUpperInvariant());
-            }
-
-            private readonly byte[][] _upperWords;   // each word as the sort key spells it (see PathSortKey)
-
-            public void SetNextReader(AtomicReaderContext context)
-            {
-                _reader = context.AtomicReader;
-                _docBase = context.DocBase;
-                _pathSort = _reader.GetSortedDocValues(FLD_PATH_SORT_DV);
-                _shape = _reader.GetNumericDocValues(FLD_NAME_SHAPE_DV);
-            }
-
-            public bool Matches(int doc)
-            {
-                // The doc-values path is the UPPER-cased path's UTF-8: the words are compared as
-                // upper-cased bytes, with no string decoded per candidate. A doc whose sort key
-                // does not lower-case back to its path (ShapeStoredRead) is checked on the
-                // stored path instead.
-                bool fromDocValues = _pathSort != null && _shape != null && (_shape.Get(doc) & ShapeStoredRead) == 0;
-                string storedPath = null;
-                if (fromDocValues) _pathSort.Get(doc, _scratch);
-                for (int i = 0; i < _words.Count; i++)
-                {
-                    if (_otherFieldDocs[i].Contains(_docBase + doc)) continue;
-                    if (fromDocValues)
-                    {
-                        if (!ContainsBytes(_scratch, _upperWords[i])) return false;
-                        continue;
-                    }
-                    storedPath ??= _reader.Document(doc).Get(FLD_PATH);
-                    if (storedPath == null || storedPath.IndexOf(_words[i], StringComparison.Ordinal) < 0) return false;
-                }
-                return true;
-            }
-
-            private static bool ContainsBytes(BytesRef hay, byte[] needle)
-            {
-                int last = hay.Offset + hay.Length - needle.Length;
-                for (int start = hay.Offset; start <= last; start++)
-                {
-                    int k = 0;
-                    while (k < needle.Length && hay.Bytes[start + k] == needle[k]) k++;
-                    if (k == needle.Length) return true;
-                }
-                return false;
-            }
-        }
-        /// <summary>
-        /// Collects every match with its FULL catalog ranking keys (<see cref="RankKeys"/>),
-        /// read from index data alone: per-segment word bit sets (name_words / folder_words
-        /// postings of the query's words), the name_seq postings (word counts and positions:
-        /// repeats, typed order, proximity), the quoted_keys postings and the doc-values.
-        /// Nothing is capped here; <see cref="Top"/> orders every match - keys, then the first
-        /// matching folder in the caller's order, then the path - and hands back the best few.
-        /// </summary>
-        private sealed class FolderRankCollector : ICollector
-        {
-            private struct Entry
-            {
-                public int Doc;        // global doc id
-                public int Root;       // first matching folder's index in the caller's order (0xFF = none)
-                public int Ord;        // path_sort_dv ord in the segment: path order there
-                public RankKeys Keys;
-            }
-
-            private const int MaxWords = 64;
-
-            private readonly List<string> _words = new List<string>();  // distinct, index = bit
-            private readonly Dictionary<string, int> _wordIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-            private readonly int[][][] _tokenAlternatives;              // per token, per alt: word bits
-            private readonly ulong _queryWordMask;                      // QueryWordSet
-            private readonly int[] _countWord;                          // per QueryWordCounts entry: the word's index
-            private readonly int[] _countWanted;                        //   ...and how many times it was typed
-            private readonly int _queryWordCount;
-            private readonly int[] _orderWord;                          // per order word: the word's index
-            private readonly List<string> _quotedKeys;
-            private readonly SeforimDbCatalog.SeforimDbCatalogRankingKeys.ProximityScratch _proximity;
-            private readonly bool _measureProximity;
-            private readonly List<string> _prefixes;
-            private readonly PathContainsCheck _check;   // null: every match is real (no trigram query)
-            private readonly string[] _lowerSearchWords;   // the typed words, lower-cased (MeasureWordsInsideName)
-            private readonly byte[][] _upperSearchWords;   // the same as the sort key spells them (see PathSortKey)
-            private readonly ulong[] _searchWordBit;       // each typed word's index words, as bits in the name / folder word sets
-            private readonly HashSet<int>[] _ownNameDocsOfWord;   // per typed word: docs whose add-in name or name alias holds it (null: none)
-            private readonly HashSet<int>[] _aliasDocsOfWord;       // per typed word: docs with an alias term holding it (null: none)
-            private readonly BytesRef _nameScratch = new BytesRef();
-            private AtomicReader _reader;
-
-            private readonly List<List<Entry>> _segments = new List<List<Entry>>();
-            private readonly List<int> _segmentLeaves = new List<int>();   // leaf ord of each segment
-
-            // Per segment.
-            private int _docBase;
-            private List<Entry> _entries;
-            private FixedBitSet[] _nameBits;
-            private FixedBitSet[] _folderBits;
-            private DocsEnum[] _nameSeq;     // per word: name_seq postings (freq + positions)
-            private DocsEnum[] _quoted;      // per quoted key: quoted_keys postings
-            private NumericDocValues _shape;
-            private SortedDocValues _pathSort;
-            private int[] _prefixLo, _prefixHi;
-
-            // Per doc.
-            private readonly int[] _nameFreq;
-            private readonly List<int>[] _positions;
-            private readonly Func<int, List<int>> _positionsOfOrderWord;
-
-            public int Count { get; private set; }
-
-            public FolderRankCollector(string query, List<SeforimDbCatalog.SeforimDbCatalogTextNormalizer.QueryToken> tokens, List<string> prefixes,
-                PathContainsCheck check = null, string[] lowerSearchWords = null,
-                HashSet<int>[] ownNameDocsOfWord = null, HashSet<int>[] aliasDocsOfWord = null)
-            {
-                _prefixes = prefixes;
-                _check = check;
-                _lowerSearchWords = lowerSearchWords ?? Array.Empty<string>();
-                _ownNameDocsOfWord = ownNameDocsOfWord;
-                _aliasDocsOfWord = aliasDocsOfWord;
-                _upperSearchWords = new byte[_lowerSearchWords.Length][];
-                _searchWordBit = new ulong[_lowerSearchWords.Length];
-                for (int i = 0; i < _lowerSearchWords.Length; i++)
-                {
-                    _upperSearchWords[i] = System.Text.Encoding.UTF8.GetBytes(_lowerSearchWords[i].ToUpperInvariant());
-                    // The word as the index spells it: "bava-kamma" is the name words bava + kamma.
-                    foreach (var word in SeforimDbCatalog.SeforimDbCatalogTextNormalizer.Tokenize(
-                                 LocalFileNameWords.SeparatorsToSpaces(_lowerSearchWords[i])))
-                        _searchWordBit[i] |= Bit(WordIndex(word));
-                }
-                _tokenAlternatives = new int[tokens.Count][][];
-                for (int t = 0; t < tokens.Count; t++)
-                {
-                    var alts = tokens[t].Alternatives;
-                    _tokenAlternatives[t] = new int[alts.Length][];
-                    for (int a = 0; a < alts.Length; a++)
-                    {
-                        _tokenAlternatives[t][a] = new int[alts[a].Length];
-                        for (int w = 0; w < alts[a].Length; w++) _tokenAlternatives[t][a][w] = WordIndex(alts[a][w]);
-                    }
-                }
-                // No VariantLookup: it reads the catalog index's term dictionary, which knows
-                // nothing of file names - file keys match words literally.
-                foreach (var word in SeforimDbCatalog.SeforimDbCatalogRankingKeys.QueryWordSet(tokens, null))
-                    _queryWordMask |= Bit(WordIndex(word));
-                var counts = SeforimDbCatalog.SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
-                _countWord = new int[counts.Count];
-                _countWanted = new int[counts.Count];
-                int c = 0;
-                foreach (var pair in counts)
-                {
-                    _countWord[c] = WordIndex(pair.Key);
-                    _countWanted[c++] = pair.Value;
-                    _queryWordCount += pair.Value;
-                }
-                var orderWords = SeforimDbCatalog.SeforimDbCatalogRankingKeys.OrderWords(tokens);
-                _orderWord = new int[orderWords.Count];
-                for (int i = 0; i < orderWords.Count; i++) _orderWord[i] = WordIndex(orderWords[i]);
-                _measureProximity = orderWords.Count >= 2;
-                _proximity = new SeforimDbCatalog.SeforimDbCatalogRankingKeys.ProximityScratch(orderWords);
-                var quoted = SeforimDbCatalog.SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(query);
-                _quotedKeys = quoted == null ? new List<string>() : new List<string>(quoted);
-
-                _nameFreq = new int[_words.Count];
-                _positions = new List<int>[_words.Count];
-                for (int i = 0; i < _positions.Length; i++) _positions[i] = new List<int>();
-                _positionsOfOrderWord = i => _positions[_orderWord[i]];
-            }
-
-            private int WordIndex(string word)
-            {
-                int i;
-                if (_wordIndex.TryGetValue(word, out i)) return i;
-                _wordIndex[word] = _words.Count;
-                _words.Add(word);
-                return _words.Count - 1;
-            }
-
-            // A word past the 64th never sets a bit: treated as absent (a 65-word query).
-            private static ulong Bit(int index) => index < MaxWords ? 1UL << index : 0;
-
-            public void SetScorer(Scorer scorer) { /* scores are ignored by design */ }
-
-            /// <summary>In doc order: the name_seq / quoted_keys postings enums are forward-only.</summary>
-            public bool AcceptsDocsOutOfOrder => false;
-
-            public void SetNextReader(AtomicReaderContext context)
-            {
-                var reader = context.AtomicReader;
-                _reader = reader;
-                _docBase = context.DocBase;
-                _check?.SetNextReader(context);
-                _entries = new List<Entry>();
-                _segments.Add(_entries);
-                _segmentLeaves.Add(context.Ord);
-                int n = Math.Min(_words.Count, MaxWords);
-                _nameBits = new FixedBitSet[n];
-                _folderBits = new FixedBitSet[n];
-                for (int i = 0; i < n; i++)
-                {
-                    _nameBits[i] = TermBits(reader, FLD_NAME_WORDS, _words[i]);
-                    _folderBits[i] = TermBits(reader, FLD_FOLDER_WORDS, _words[i]);
-                }
-                _nameSeq = Common.LucenePostings.Open(reader, FLD_NAME_SEQ, _words, positions: true);
-                _quoted = Common.LucenePostings.Open(reader, FLD_QUOTED_KEYS, _quotedKeys, positions: false);
-                _shape = reader.GetNumericDocValues(FLD_NAME_SHAPE_DV);
-                _pathSort = reader.GetSortedDocValues(FLD_PATH_SORT_DV);
-
-                // Each folder is one contiguous ord range of the sorted path keys.
-                _prefixLo = new int[_prefixes.Count];
-                _prefixHi = new int[_prefixes.Count];
-                for (int i = 0; i < _prefixes.Count && _pathSort != null; i++)
-                {
-                    var lo = PathSortKey(_prefixes[i]);
-                    var hi = BytesRef.DeepCopyOf(lo);
-                    hi.Bytes[hi.Offset + hi.Length - 1]++;   // the prefix ends in '\' - never 0xFF
-                    _prefixLo[i] = InsertionPoint(_pathSort.LookupTerm(lo));
-                    _prefixHi[i] = InsertionPoint(_pathSort.LookupTerm(hi));
-                }
-            }
-
-            private static int InsertionPoint(int lookup) => lookup >= 0 ? lookup : -lookup - 1;
-
-            private static FixedBitSet TermBits(AtomicReader reader, string field, string word)
-            {
-                var docs = reader.GetTermDocsEnum(new Term(field, word));
-                if (docs == null) return null;
-                var bits = new FixedBitSet(reader.MaxDoc);
-                int d;
-                while ((d = docs.NextDoc()) != DocIdSetIterator.NO_MORE_DOCS) bits.Set(d);
-                return bits;
-            }
-
-            public void Collect(int doc)
-            {
-                if (_check != null && !_check.Matches(doc)) return;
-                ulong inName = 0, inFolders = 0;
-                for (int i = 0; i < _nameBits.Length; i++)
-                {
-                    if (_nameBits[i] != null && _nameBits[i].Get(doc)) inName |= 1UL << i;
-                    if (_folderBits[i] != null && _folderBits[i].Get(doc)) inFolders |= 1UL << i;
-                }
-                // name_seq holds the same words as name_words: no query word in the name (a
-                // substring-only match, the common case) means nothing to read there.
-                for (int i = 0; i < _words.Count; i++)
-                    _nameFreq[i] = inName == 0 ? ClearPositions(i) : Common.LucenePostings.FreqAndPositions(_nameSeq[i], doc, _positions[i]);
-
-                // No query word in the name (a substring-only match, the common case): the name
-                // shape cannot matter, so its doc-value is not read.
-                long shape = inName == 0 ? 0 : _shape?.Get(doc) ?? 0;
-                int titleWords = (int)(shape & 0xFFFF);
-                int titleDistinct = (int)((shape >> 16) & 0xFFFF);
-                int distinctFound = PopCount(inName & _queryWordMask);
-                // Covered: every distinct name word is a query word.
-                bool covered = titleDistinct > 0 && distinctFound == titleDistinct;
-
-                // The name HOLDS a typed word when the word is inside it ("shas" in "shasnotes",
-                // "pdf" in "a.pdf") or inside its add-in name / Hebrew name alias. A file whose
-                // name holds every word ranks as a title match, above a file that only sits in a
-                // folder named by the words; whole words still lead within the title matches
-                // (TitleCovered / WordsMatched below).
-                bool nameHoldsEveryWord = EveryToken(inName);
-                bool everyWordPlaced = false;
-                int partlyMatched = 0;
-                if (!nameHoldsEveryWord)
-                    nameHoldsEveryWord = MeasureWordsInsideName(doc, inName, inFolders, out partlyMatched, out everyWordPlaced);
-
-                var keys = new RankKeys
-                {
-                    // Literal = every query word is a whole word of the name or of a folder on the
-                    // path, or is held by the name; a file matched by a substring of a folder
-                    // name is a non-literal match.
-                    IsLiteral = nameHoldsEveryWord || everyWordPlaced || EveryToken(inName | inFolders),
-                    // The file's name plays the title; there is no author.
-                    MatchesTitleOrAuthor = nameHoldsEveryWord,
-                    WordsPartlyMatched = partlyMatched,
-                    TitleCovered = covered,
-                    TitleDistinctWords = distinctFound,
-                    TitleLengthGap = Math.Abs(titleWords - _queryWordCount),
-                    LeafCovered = covered,   // a file is a level-0 hit: the leaf IS the title
-                    WordsMatched = WordsMatched(),
-                };
-                foreach (var q in _quoted)
-                    if (Common.LucenePostings.At(q, doc)) { keys.QuotedFormMatch = true; break; }
-                if (_measureProximity) _proximity.Measure(_positionsOfOrderWord, ref keys);
-
-                int root = 0xFF, ord = -1;
-                if (_pathSort != null)
-                {
-                    ord = _pathSort.GetOrd(doc);
-                    for (int i = 0; i < _prefixLo.Length; i++)
-                        if (ord >= _prefixLo[i] && ord < _prefixHi[i]) { root = Math.Min(i, 0xFF); break; }
-                }
-
-                _entries.Add(new Entry { Doc = _docBase + doc, Root = root, Ord = ord, Keys = keys });
-                Count++;
-            }
-
-            /// <summary>
-            /// Which typed words the file's name HOLDS: inside the name, extension included
-            /// ("pdf" holds for "a.pdf"), or inside the file's add-in name or name alias (its
-            /// Torat Emet Hebrew title).
-            /// Returns whether it holds them all. <paramref name="partlyMatched"/> counts the held
-            /// words that are not a whole word of the name; <paramref name="everyWordPlaced"/> is
-            /// true when each word is held, is a whole word of the name or of a folder, or is in
-            /// an alias term (the Torat Emet Hebrew name of a folder above the file).
-            /// The name is read from path_sort_dv - the UPPER-cased path's UTF-8, compared as
-            /// bytes - or from the stored path when the doc-values copy does not lower-case back
-            /// to it (ShapeStoredRead).
-            /// </summary>
-            private bool MeasureWordsInsideName(int doc, ulong inName, ulong inFolders, out int partlyMatched, out bool everyWordPlaced)
-            {
-                partlyMatched = 0;
-                everyWordPlaced = false;
-                int n = _upperSearchWords.Length;
-                if (n == 0) return false;
-
-                bool fromDocValues = _pathSort != null && _shape != null && (_shape.Get(doc) & ShapeStoredRead) == 0;
-                string storedName = null;
-                byte[] bytes = null;
-                int start = 0, end = 0;
-                if (fromDocValues)
-                {
-                    _pathSort.Get(doc, _nameScratch);
-                    bytes = _nameScratch.Bytes;
-                    end = _nameScratch.Offset + _nameScratch.Length;
-                    // '\' is a single byte that never occurs inside a multi-byte UTF-8 char.
-                    start = end;
-                    while (start > _nameScratch.Offset && bytes[start - 1] != (byte)'\\') start--;
-                }
-                else
-                {
-                    storedName = LocalFileNameWords.FileName(_reader.Document(doc).Get(FLD_PATH) ?? "");
-                }
-
-                int held = 0;
-                everyWordPlaced = true;
-                for (int i = 0; i < n; i++)
-                {
-                    bool holds = _ownNameDocsOfWord != null && _ownNameDocsOfWord[i].Contains(_docBase + doc);
-                    if (!holds && fromDocValues)
-                    {
-                        var needle = _upperSearchWords[i];
-                        for (int at = start; at + needle.Length <= end && !holds; at++)
-                        {
-                            int k = 0;
-                            while (k < needle.Length && bytes[at + k] == needle[k]) k++;
-                            holds = k == needle.Length;
-                        }
-                    }
-                    else if (!holds)
-                    {
-                        holds = storedName.IndexOf(_lowerSearchWords[i], StringComparison.Ordinal) >= 0;
-                    }
-
-                    if (holds)
-                    {
-                        held++;
-                        if (!WholeWordsIn(inName, _searchWordBit[i])) partlyMatched++;
-                    }
-                    else if (!WholeWordsIn(inName | inFolders, _searchWordBit[i])
-                             &&(_aliasDocsOfWord == null || !_aliasDocsOfWord[i].Contains(_docBase + doc)))
-                    {
-                        everyWordPlaced = false;
-                    }
-                }
-                return held == n;
-            }
-
-            /// <summary>Every index word of one typed word (<paramref name="wordBits"/>) is in
-            /// <paramref name="present"/>. A typed word with no index word (only signs) never is.</summary>
-            private static bool WholeWordsIn(ulong present, ulong wordBits)
-                => wordBits != 0 && (present & wordBits) == wordBits;
-
-            private int ClearPositions(int word)
-            {
-                _positions[word].Clear();
-                return 0;
-            }
-
-            /// <summary>Per typed word, min(times typed, times in the name).</summary>
-            private int WordsMatched()
-            {
-                int matched = 0;
-                for (int c = 0; c < _countWord.Length; c++)
-                    matched += Math.Min(_nameFreq[_countWord[c]], _countWanted[c]);
-                return matched;
-            }
-
-            /// <summary>Per token, SOME alternative has all its words in <paramref name="present"/>
-            /// (SeforimDbCatalogRankingKeys.EveryTokenPresent, on bits).</summary>
-            private bool EveryToken(ulong present)
-            {
-                if (_tokenAlternatives.Length == 0) return false;
-                foreach (var alts in _tokenAlternatives)
-                {
-                    bool any = false;
-                    foreach (var alt in alts)
-                    {
-                        bool all = true;
-                        foreach (int w in alt)
-                            if ((present & Bit(w)) == 0 || w >= MaxWords) { all = false; break; }
-                        if (all) { any = true; break; }
-                    }
-                    if (!any) return false;
-                }
-                return true;
-            }
-
-            private static int PopCount(ulong x)
-            {
-                int c = 0;
-                while (x != 0) { x &= x - 1; c++; }
-                return c;
-            }
-
-            /// <summary>The ranking keys, then the first matching folder in the caller's order.
-            /// 0 = tie, which the path order decides.</summary>
-            private int CompareRank(Entry a, Entry b)
-            {
-                int c = SeforimDbCatalog.SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, _measureProximity);
-                return c != 0 ? c : a.Root.CompareTo(b.Root);
-            }
-
-            /// <summary>The best <paramref name="cap"/> matches, best first, each with its keys.
-            /// Each segment's entries are sorted by rank, then by path ord (path order there);
-            /// the segments are then merged on rank and, on a tie, the path bytes - read only
-            /// for the current head of each segment, so about cap + segments path reads however
-            /// many matches tie.</summary>
-            public List<(int Doc, RankKeys Keys)> Top(int cap, IList<AtomicReaderContext> leaves)
-            {
-                int segments = _segments.Count;
-                var heads = new int[segments];
-                var sortValues = new SortedDocValues[segments];
-                var headPaths = new BytesRef[segments];
-                int n = 0;
-                for (int s = 0; s < segments; s++)
-                {
-                    _segments[s].Sort((a, b) =>
-                    {
-                        int c = CompareRank(a, b);
-                        return c != 0 ? c : a.Ord.CompareTo(b.Ord);
-                    });
-                    n += _segments[s].Count;
-                    sortValues[s] = leaves[_segmentLeaves[s]].AtomicReader.GetSortedDocValues(FLD_PATH_SORT_DV);
-                    headPaths[s] = new BytesRef();
-                    ReadHeadPath(s);
-                }
-
-                void ReadHeadPath(int s)
-                {
-                    if (segments < 2 || heads[s] >= _segments[s].Count) return;   // one segment: never compared
-                    int ord = _segments[s][heads[s]].Ord;
-                    if (ord < 0 || sortValues[s] == null) headPaths[s].Length = 0;
-                    else sortValues[s].LookupOrd(ord, headPaths[s]);
-                }
-
-                var top = new List<(int Doc, RankKeys Keys)>(Math.Min(cap, n));
-                while (top.Count < cap)
-                {
-                    int best = -1;
-                    for (int s = 0; s < segments; s++)
-                    {
-                        if (heads[s] >= _segments[s].Count) continue;
-                        if (best < 0) { best = s; continue; }
-                        int c = CompareRank(_segments[s][heads[s]], _segments[best][heads[best]]);
-                        if (c == 0) c = headPaths[s].CompareTo(headPaths[best]);
-                        if (c < 0) best = s;
-                    }
-                    if (best < 0) break;
-                    var e = _segments[best][heads[best]];
-                    top.Add((e.Doc, e.Keys));
-                    heads[best]++;
-                    ReadHeadPath(best);
-                }
-                return top;
-            }
-        }
+        /// <summary>A folder as a path prefix (the form <see cref="SearchUnderFolders"/> matches):
         /// lower-cased, one trailing backslash.</summary>
         internal static string FolderPrefix(string folder)
             => folder.ToLowerInvariant().Replace('/', '\\').TrimEnd('\\') + "\\";
@@ -1504,105 +706,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         public static List<DriveInfo> GetNtfsDrives() => LocalFileIndexMftCrawler.GetNtfsDrives();
 
         /// <summary>Returns the number of documents currently in the index.</summary>
-        public int Count()
-        {
-            RefreshSearchView();
-            var searcher = _searcherManager.Acquire();
-            try   { return searcher.IndexReader.NumDocs; }
-            finally { _searcherManager.Release(searcher); }
-        }
-
-        /// <summary>Every term of <paramref name="field"/> with its live doc count, in term
-        /// order (the port's check: the engine index must list the same).</summary>
-        internal List<(string Term, int Docs)> TermsOfField(string field)
-        {
-            RefreshSearchView();
-            var searcher = _searcherManager.Acquire();
-            try
-            {
-                var reader = searcher.IndexReader;
-                var live = MultiFields.GetLiveDocs(reader);
-                var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
-                var terms = MultiFields.GetTerms(reader, field);
-                if (terms == null) return new List<(string, int)>();
-                var te = terms.GetEnumerator();
-                DocsEnum docs = null;
-                while (te.MoveNext())
-                {
-                    string term = te.Term.Utf8ToString();
-                    docs = te.Docs(live, docs, DocsFlags.NONE);
-                    int n = 0;
-                    while (docs.NextDoc() != DocIdSetIterator.NO_MORE_DOCS) n++;
-                    if (n > 0) counts[term] = n;
-                }
-                return counts.Select(kv => (kv.Key, kv.Value)).ToList();
-            }
-            finally { _searcherManager.Release(searcher); }
-        }
-
-        /// <summary>Per term of <paramref name="field"/> (a positioned field): the sum of
-        /// <see cref="PositionChecksum"/> over every position in every live document (the port's check).</summary>
-        internal List<(string Term, long Sum)> PositionsChecksums(string field)
-        {
-            RefreshSearchView();
-            var searcher = _searcherManager.Acquire();
-            try
-            {
-                var reader = searcher.IndexReader;
-                var live = MultiFields.GetLiveDocs(reader);
-                var list = new List<(string, long)>();
-                var terms = MultiFields.GetTerms(reader, field);
-                if (terms == null) return list;
-                var te = terms.GetEnumerator();
-                var paths = new Dictionary<int, string>();
-                while (te.MoveNext())
-                {
-                    var pe = te.DocsAndPositions(live, null);
-                    long sum = 0;
-                    int d;
-                    while ((d = pe.NextDoc()) != DocIdSetIterator.NO_MORE_DOCS)
-                    {
-                        if (!paths.TryGetValue(d, out var path)) paths[d] = path = reader.Document(d).Get(FLD_PATH);
-                        for (int k = 0; k < pe.Freq; k++) sum += PositionChecksum(path, (uint)pe.NextPosition());
-                    }
-                    list.Add((te.Term.Utf8ToString(), sum));
-                }
-                return list;
-            }
-            finally { _searcherManager.Release(searcher); }
-        }
-
-        /// <summary>A position of a term in the document of <paramref name="path"/>, as a number to sum (FNV-1a).</summary>
-        internal static long PositionChecksum(string path, uint position)
-        {
-            ulong h = 14695981039346656037UL;
-            foreach (char c in path) { h ^= c; h *= 1099511628211UL; }
-            h ^= position; h *= 1099511628211UL;
-            return (long)(h >> 1);
-        }
-
-        /// <summary>Every live document's path, date and name shape, ordered by path (the port's check).</summary>
-        internal List<(string Path, long Date, long Shape)> DocumentValues()
-        {
-            RefreshSearchView();
-            var searcher = _searcherManager.Acquire();
-            try
-            {
-                var reader = searcher.IndexReader;
-                var live = MultiFields.GetLiveDocs(reader);
-                var shape = MultiDocValues.GetNumericValues(reader, FLD_NAME_SHAPE_DV);
-                var date = MultiDocValues.GetNumericValues(reader, FLD_DATE_DV);
-                var list = new List<(string, long, long)>();
-                for (int d = 0; d < reader.MaxDoc; d++)
-                {
-                    if (live != null && !live.Get(d)) continue;
-                    list.Add((reader.Document(d).Get(FLD_PATH), date?.Get(d) ?? 0, shape?.Get(d) ?? 0));
-                }
-                list.Sort((a, b) => string.CompareOrdinal(a.Item1, b.Item1));
-                return list;
-            }
-            finally { _searcherManager.Release(searcher); }
-        }
+        public int Count() => _view.Count();
 
         // ── Otzaria addin enrichment ──────────────────────────────────────────────
 
@@ -1626,7 +730,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         ///      users can find addins by searching any word in that string.
         ///   6. Commit once after all updates so the enriched documents are visible.
         /// </summary>
-        private void EnrichOtzariaAddins(Action<string> progress)
+        internal void EnrichOtzariaAddins(Action<string> progress)
         {
             // The index stores paths lower-cased; search for the plugins folder segment.
             int ignored;
@@ -1652,19 +756,19 @@ namespace KitveiHakodesh.Core.LocalFiles
                 string stopAt = fullPath.Substring(0, pluginsIdx + "\\plugins".Length);
 
                 string dir;
-                try { dir = System.IO.Path.GetDirectoryName(fullPath); }
+                try { dir = ParentFolder(fullPath); }
                 catch { continue; }
 
                 while (!string.IsNullOrEmpty(dir) &&
                        dir.Length > stopAt.Length &&
                        dir.StartsWith(stopAt, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (System.IO.File.Exists(System.IO.Path.Combine(dir, "manifest.json")))
+                    if (System.IO.File.Exists(JoinPath(dir, "manifest.json")))
                     {
                         pluginFolders.Add(dir);
                         break;
                     }
-                    try { dir = System.IO.Path.GetDirectoryName(dir); }
+                    try { dir = ParentFolder(dir); }
                     catch { break; }
                 }
             }
@@ -1672,7 +776,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             int enriched = 0;
             foreach (var pluginFolder in pluginFolders)
             {
-                string manifestPath = System.IO.Path.Combine(pluginFolder, "manifest.json");
+                string manifestPath = JoinPath(pluginFolder, "manifest.json");
                 if (!System.IO.File.Exists(manifestPath)) continue;
 
                 string json;
@@ -1696,7 +800,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     ? "index.html"
                     : entry.Replace('/', '\\').TrimStart('\\');
 
-                string entryPointPath = System.IO.Path.Combine(pluginFolder, entryPointRelative)
+                string entryPointPath = JoinPath(pluginFolder, entryPointRelative)
                                                        .ToLowerInvariant();
 
                 // The addin_name value is baked with the prefix so every word is searchable.
@@ -1710,9 +814,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     !System.IO.File.Exists(entryPointPath.Replace('/', '\\')))
                     continue;
 
-                _writer.UpdateDocument(
-                    new Term(FLD_PATH, entryPointPath),
-                    MakeDocument(entryPointPath, addinName));
+                _writer.UpdateDocument(entryPointPath, DocumentParts.Of(entryPointPath, addinName));
 
                 enriched++;
             }
@@ -1720,9 +822,33 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (enriched > 0)
             {
                 _writer.Commit();
-                _searcherManager.MaybeRefreshBlocking();
+                _view.RefreshBlocking();
                 progress?.Invoke($"Otzaria addins enriched: {enriched}");
             }
+        }
+
+        /// <summary>The folder holding <paramref name="path"/>, cut at the last '\' or '/' on every
+        /// OS (indexed paths are Windows paths; Path.GetDirectoryName splits only on '/' off
+        /// Windows). Null at a root ("c:\", "c:") or for a bare name, as GetDirectoryName gives.</summary>
+        internal static string ParentFolder(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            int cut = path.LastIndexOfAny(new[] { '\\', '/' });
+            if (cut < 0) return null;
+            if (cut == path.Length - 1 && (cut == 0 || (cut == 2 && path[1] == ':'))) return null;   // a root
+            if (cut == 2 && path[1] == ':') return path.Substring(0, 3);   // "c:\x" -> "c:\"
+            if (cut == 0) return path.Substring(0, 1);
+            return path.Substring(0, cut);
+        }
+
+        /// <summary><paramref name="folder"/> + <paramref name="name"/> with the folder's own
+        /// separator ('\' for a Windows path on every OS; Path.Combine would put '/' off Windows).</summary>
+        internal static string JoinPath(string folder, string name)
+        {
+            char sep = folder.IndexOf('\\') >= 0 ? '\\' : System.IO.Path.DirectorySeparatorChar;
+            return folder.Length > 0 && (folder[folder.Length - 1] == '\\' || folder[folder.Length - 1] == '/')
+                ? folder + name
+                : folder + sep + name;
         }
 
         /// <summary>
@@ -1875,24 +1001,24 @@ namespace KitveiHakodesh.Core.LocalFiles
                         // The watcher cannot tell whether a deleted path was a file or a
                         // folder, so drop both the path itself and anything under it.
                         string lower = change.Path.ToLowerInvariant();
-                        _writer.DeleteDocuments(new Term(FLD_PATH, lower));
-                        _writer.DeleteDocuments(new WildcardQuery(new Term(FLD_PATH, EscapeWildcard(lower + "\\") + "*")));
+                        _writer.DeletePath(lower);
+                        _writer.DeleteWildcard(EscapeWildcard(lower + "\\") + "*");
                     }
                     else if (System.IO.Directory.Exists(change.Path))
                     {
                         // A folder created or moved in: its files raise no events of their own.
                         foreach (var path in LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(change.Path, ct: ct))
-                            _writer.UpdateDocument(new Term(FLD_PATH, path), MakeDocument(path));
+                            _writer.UpdateDocument(path.ToLowerInvariant(), DocumentParts.Of(path, null));
                     }
                     else if (File.Exists(change.Path)
                              && LocalFileIndexMftCrawler.IsAllowedExtension(Path.GetFileName(change.Path))
                              && !LocalFileIndexMftCrawler.IsInSkippedDirectory(change.Path))
                     {
-                        _writer.UpdateDocument(new Term(FLD_PATH, change.Path.ToLowerInvariant()), MakeDocument(change.Path));
+                        _writer.UpdateDocument(change.Path.ToLowerInvariant(), DocumentParts.Of(change.Path, null));
                     }
                 }
                 _writer.Commit();
-                _searcherManager.MaybeRefreshBlocking();
+                _view.RefreshBlocking();
             }
             finally { Interlocked.Decrement(ref _backgroundWrites); }
         }
@@ -1910,7 +1036,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     ct.ThrowIfCancellationRequested();
                     RebuildDrive(driveLetter, paths);
                     _writer.Commit();
-                    _searcherManager.MaybeRefreshBlocking();
+                    _view.RefreshBlocking();
                 }
             }
             finally { Interlocked.Decrement(ref _backgroundWrites); }
@@ -2186,14 +1312,12 @@ namespace KitveiHakodesh.Core.LocalFiles
                     string fullPath = LocalFileIndexMftCrawler.ResolvePath(
                         rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
                     if (fullPath != null)
-                        _writer.UpdateDocument(
-                            new Term(FLD_PATH, fullPath.ToLowerInvariant()),
-                            MakeDocument(fullPath));
+                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
                 }
             }
 
             _writer.Commit();
-            _searcherManager.MaybeRefreshBlocking();
+            _view.RefreshBlocking();
             return true;
         }
 
@@ -2223,15 +1347,18 @@ namespace KitveiHakodesh.Core.LocalFiles
                 if (t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(2));
             }
 
-            _searcherManager?.Dispose();
-            _writer?.Dispose();
-            _directory?.Dispose();
+            try
+            {
+                _view?.Dispose();
+                _writer?.Dispose();   // commits what is pending, as Lucene's writer did on close
+            }
+            finally { _docs?.Dispose(); }
         }
     }
 
     // ── PathEntry ─────────────────────────────────────────────────────────────
     // Carries a full path and its last-write time (Unix ms as a string) out of
-    // the Lucene index. The string representation avoids a long→string conversion
+    // the index. The string representation avoids a long→string conversion
     // at every layer — callers embed it directly into JSON.
 
     public sealed class PathEntry
@@ -2250,89 +1377,5 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <summary>The entry's catalog ranking keys, read from the index while collecting
         /// (the order the search returned it in; the UserSpace merge reuses them).</summary>
         internal RankKeys Keys { get; set; }
-    }
-
-    // ── PathAnalyzer ──────────────────────────────────────────────────────────
-    // Treats each field value as a single token — identical to KeywordAnalyzer
-    // but defined here so we don't need Lucene.Net.Analysis.Common (5 MB).
-
-    internal sealed class PathAnalyzer : Analyzer
-    {
-        // The one field that is a word SEQUENCE (name_seq: positions) splits on spaces.
-        private const string WordSequenceField = "name_seq";
-
-        public PathAnalyzer() : base(PER_FIELD_REUSE_STRATEGY) { }
-
-        protected override TokenStreamComponents CreateComponents(
-            string fieldName, System.IO.TextReader reader)
-        {
-            Tokenizer tok = fieldName == WordSequenceField
-                ? new SpaceTokenizer(Lucene.Net.Util.AttributeSource.AttributeFactory.DEFAULT_ATTRIBUTE_FACTORY, reader)
-                : new PathTokenizer(Lucene.Net.Util.AttributeSource.AttributeFactory.DEFAULT_ATTRIBUTE_FACTORY, reader);
-            return new TokenStreamComponents(tok, tok);
-        }
-    }
-
-    /// <summary>One token per space-separated word, in order (positions follow). The words
-    /// come pre-normalized from LocalFileNameWords, so nothing else is done to them.</summary>
-    internal sealed class SpaceTokenizer : Tokenizer
-    {
-        private readonly ICharTermAttribute _termAtt;
-        private string[] _words;
-        private int _next;
-
-        public SpaceTokenizer(Lucene.Net.Util.AttributeSource.AttributeFactory factory, System.IO.TextReader input)
-            : base(factory, input)
-        {
-            _termAtt = AddAttribute<ICharTermAttribute>();
-        }
-
-        public override bool IncrementToken()
-        {
-            _words ??= m_input.ReadToEnd().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (_next >= _words.Length) return false;
-            ClearAttributes();
-            _termAtt.SetEmpty().Append(_words[_next++]);
-            return true;
-        }
-
-        public override void Reset()
-        {
-            base.Reset();
-            _words = null;
-            _next = 0;
-        }
-    }
-
-    internal sealed class PathTokenizer : Tokenizer
-    {
-        private readonly ICharTermAttribute _termAtt;
-        private bool _done;
-
-        public PathTokenizer(Lucene.Net.Util.AttributeSource.AttributeFactory factory, System.IO.TextReader input)
-            : base(factory, input)
-        {
-            _termAtt = AddAttribute<ICharTermAttribute>();
-        }
-
-        public override bool IncrementToken()
-        {
-            if (_done) return false;
-            _done = true;
-            ClearAttributes();
-            var sb  = new System.Text.StringBuilder();
-            var buf = new char[256];
-            int n;
-            while ((n = m_input.Read(buf, 0, buf.Length)) > 0)
-                sb.Append(buf, 0, n);
-            _termAtt.SetEmpty().Append(sb);
-            return true;
-        }
-
-        public override void Reset()
-        {
-            base.Reset();
-            _done = false;
-        }
     }
 }

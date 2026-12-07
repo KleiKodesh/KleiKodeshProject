@@ -57,7 +57,7 @@ public sealed class UserSpaceSearchResult
 /// dictionary, so file keys use literal word matching only.
 ///
 /// Like the catalog half, the file half is a WINDOW: the file index matches and orders every
-/// file under the folders inside Lucene (see <see cref="LocalFileIndex.SearchUnderFolders"/>)
+/// file under the folders inside the file index (see <see cref="LocalFileIndex.SearchUnderFolders"/>)
 /// and hands back only its ordered top <see cref="LocalFileIndex.MaterializeCap"/>. Nothing
 /// is measured here: this is a merge of two ranked lists on their keys.
 ///

@@ -12,8 +12,8 @@ namespace KitveiHakodesh.Core.LocalFiles
     // same ranking keys (FolderRankCollector) and the same order (keys, first matching folder,
     // then the path as path_sort_dv spelled it: the upper-cased path's UTF-8 bytes).
     // Lucene's per-segment doc-values and postings become the match columns the engine returns
-    // with the search: the path and name shape columns, and per word its name_seq positions and
-    // its presence in name_words / folder_words; quoted_keys presence per quoted key.
+    // with the search: the path and name shape columns, per word its name_seq positions, and one
+    // presence bit set per match for the words in name_words / folder_words and the quoted keys.
     // EngineSearchView runs it under a read lock and reloads only under the write side: the
     // add-in / alias searches and the main search see one view (the reader reloads only when
     // told), so the addresses they return name the same documents.
@@ -34,9 +34,25 @@ namespace KitveiHakodesh.Core.LocalFiles
             public void Refresh()
             {
                 if (Frozen) return;
+                RefreshBlocking();
+            }
+
+            /// <summary>Shows the last commit even while frozen (Lucene's MaybeRefreshBlocking after
+            /// a write's commit: the build's own final swap, a live delta).</summary>
+            public void RefreshBlocking()
+            {
                 _lock.EnterWriteLock();
                 try { Index.Reload(); }
                 finally { _lock.ExitWriteLock(); }
+            }
+
+            /// <summary>Count: the live documents of the latest view (unless frozen).</summary>
+            public int Count()
+            {
+                Refresh();
+                _lock.EnterReadLock();
+                try { return checked((int)Index.Info().NumDocs); }
+                finally { _lock.ExitReadLock(); }
             }
 
             /// <summary>SearchUnderFolders on the latest view, every step of it on that one view.</summary>
@@ -108,27 +124,13 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             int cap = limit > 0 ? limit : folders != null ? MaterializeCap : int.MaxValue;
 
-            // Per typed word: the docs the word reaches through addin_name / name_alias_terms (the
-            // file's own name) and through alias_terms (a folder above it, Torat Emet).
+            // Per typed word, as match flags of the main search: whether the word reaches the doc
+            // through addin_name / name_alias_terms (the file's own name) and through alias_terms
+            // (a folder above it, Torat Emet).
             var lowerWords = Array.ConvertAll(words, w => w.ToLowerInvariant());
-            var ownNameDocsOfWord = new HashSet<ulong>[lowerWords.Length];
-            var aliasDocsOfWord = new HashSet<ulong>[lowerWords.Length];
-            var otherFieldDocs = new List<HashSet<ulong>>(checkWords.Count);
-            for (int w = 0; w < lowerWords.Length; w++)
-            {
-                string pattern = "*" + EscapeWildcard(lowerWords[w]) + "*";
-                ownNameDocsOfWord[w] = Addresses(index, Bool(should: new[] { Wildcard(FLD_ADDIN_NAME, pattern), Wildcard(FLD_NAME_ALIAS_TERMS, pattern) }));
-                aliasDocsOfWord[w] = Addresses(index, Wildcard(FLD_ALIAS_TERMS, pattern));
-                if (lowerWords[w].Length > 3)   // same order as checkWords
-                {
-                    var either = new HashSet<ulong>(ownNameDocsOfWord[w]);
-                    either.UnionWith(aliasDocsOfWord[w]);
-                    otherFieldDocs.Add(either);
-                }
-            }
 
             var ranker = new EngineFolderRanker(input, SeforimDbCatalogTextNormalizer.TokenizeQuery(input), prefixes,
-                checkWords, otherFieldDocs, lowerWords, ownNameDocsOfWord, aliasDocsOfWord);
+                checkWords, lowerWords);
             using (var matches = index.Search(Bool(must: must, mustNot: mustNot), ranker.RequestJson()))
             {
                 ranker.Collect(matches);
@@ -195,12 +197,6 @@ namespace KitveiHakodesh.Core.LocalFiles
             return sb.Append('}').ToString();
         }
 
-        private static HashSet<ulong> Addresses(DocumentsIndex index, string queryJson)
-        {
-            using var m = index.Search(queryJson);
-            return new HashSet<ulong>(m.Addresses());
-        }
-
         /// <summary>
         /// FolderRankCollector over the engine's match columns: every match with its FULL catalog
         /// ranking keys, read from index data alone, then ordered (keys, first matching folder in
@@ -237,12 +233,15 @@ namespace KitveiHakodesh.Core.LocalFiles
             private readonly byte[][] _prefixKeys;            // each folder prefix as the sort key spells it
             private readonly List<string> _checkWords;         // PathContainsCheck's words (null list = no check)
             private readonly string[] _upperCheckWords;
-            private readonly List<HashSet<ulong>> _otherFieldDocs;
+            private readonly int[] _checkWordOf;              // check word -> its typed word (flags)
             private readonly string[] _lowerSearchWords;
             private readonly byte[][] _upperSearchWords;
             private readonly ulong[] _searchWordBit;
-            private readonly HashSet<ulong>[] _ownNameDocsOfWord;
-            private readonly HashSet<ulong>[] _aliasDocsOfWord;
+            // Flags of the doc being collected: typed word w is bit 2w (own name), 2w + 1 (alias).
+            private DocumentPresence _flags = null!;
+            private int _doc;
+            private bool OwnName(int w) => _flags.Holds(_doc, 2 * w);
+            private bool Alias(int w) => _flags.Holds(_doc, 2 * w + 1);
 
             private readonly List<Entry> _entries = new List<Entry>();
 
@@ -254,16 +253,16 @@ namespace KitveiHakodesh.Core.LocalFiles
             public int Count { get; private set; }
 
             public EngineFolderRanker(string query, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, List<string> prefixes,
-                List<string> checkWords, List<HashSet<ulong>> otherFieldDocs, string[] lowerSearchWords,
-                HashSet<ulong>[] ownNameDocsOfWord, HashSet<ulong>[] aliasDocsOfWord)
+                List<string> checkWords, string[] lowerSearchWords)
             {
                 _prefixKeys = prefixes.Select(p => Encoding.UTF8.GetBytes(p.ToUpperInvariant())).ToArray();
                 _checkWords = checkWords;
                 _upperCheckWords = checkWords.Select(w => w.ToUpperInvariant()).ToArray();
-                _otherFieldDocs = otherFieldDocs;
                 _lowerSearchWords = lowerSearchWords;
-                _ownNameDocsOfWord = ownNameDocsOfWord;
-                _aliasDocsOfWord = aliasDocsOfWord;
+                // checkWords are the typed words longer than 3, in order.
+                _checkWordOf = new int[checkWords.Count];
+                for (int w = 0, cw = 0; w < lowerSearchWords.Length && cw < _checkWordOf.Length; w++)
+                    if (lowerSearchWords[w].Length > 3) _checkWordOf[cw++] = w;
                 _upperSearchWords = new byte[_lowerSearchWords.Length][];
                 _searchWordBit = new ulong[_lowerSearchWords.Length];
                 for (int i = 0; i < _lowerSearchWords.Length; i++)
@@ -324,18 +323,27 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             private int BitWords => Math.Min(_words.Count, MaxWords);
 
-            /// <summary>Columns: path, name_shape, date. Terms, in order: name_seq per word,
-            /// name_words and folder_words per word (the first 64), quoted_keys per key.</summary>
+            /// <summary>Columns: path, name_shape, date. Positions: name_seq per word. Presence, in
+            /// order: name_words and folder_words per word (the first 64), quoted_keys per key. Flags: per typed word, addin_name or
+            /// name_alias_terms contains it, then alias_terms contains it.</summary>
             public string RequestJson()
             {
-                var terms = new List<string>();
-                void Term(string field, string value)
-                    => terms.Add("{\"field\":\"" + field + "\",\"value\":" + JsonString(value) + "}");
-                foreach (var w in _words) Term(FLD_NAME_SEQ, w);
-                for (int i = 0; i < BitWords; i++) { Term(FLD_NAME_WORDS, _words[i]); Term(FLD_FOLDER_WORDS, _words[i]); }
-                foreach (var k in _quotedKeys) Term(FLD_QUOTED_KEYS, k);
+                static string Term(string field, string value)
+                    => "{\"field\":\"" + field + "\",\"value\":" + JsonString(value) + "}";
+                var positions = _words.Select(w => Term(FLD_NAME_SEQ, w));
+                var presence = new List<string>();
+                for (int i = 0; i < BitWords; i++) { presence.Add(Term(FLD_NAME_WORDS, _words[i])); presence.Add(Term(FLD_FOLDER_WORDS, _words[i])); }
+                presence.AddRange(_quotedKeys.Select(k => Term(FLD_QUOTED_KEYS, k)));
+                var flags = new List<string>();
+                foreach (var word in _lowerSearchWords)
+                {
+                    string pattern = "*" + EscapeWildcard(word) + "*";
+                    flags.Add(Bool(should: new[] { Wildcard(FLD_ADDIN_NAME, pattern), Wildcard(FLD_NAME_ALIAS_TERMS, pattern) }));
+                    flags.Add(Wildcard(FLD_ALIAS_TERMS, pattern));
+                }
                 return "{\"fast\":[\"" + FLD_PATH + "\",\"" + ENG_NAME_SHAPE + "\",\"" + FLD_DATE + "\"],\"positions\":["
-                       + string.Join(",", terms) + "]}";
+                       + string.Join(",", positions) + "],\"presence\":[" + string.Join(",", presence)
+                       + "],\"flags\":[" + string.Join(",", flags) + "]}";
             }
 
             /// <summary>Every match of the main query, in the engine's order (as Lucene collected in doc order).</summary>
@@ -352,11 +360,9 @@ namespace KitveiHakodesh.Core.LocalFiles
                 var seq = new DocumentPositions[words];
                 var seqAt = new int[words];
                 for (int i = 0; i < words; i++) seq[i] = matches.Positions(i);
-                var nameP = new DocumentPositions[bitWords];
-                var folderP = new DocumentPositions[bitWords];
-                for (int i = 0; i < bitWords; i++) { nameP[i] = matches.Positions(words + 2 * i); folderP[i] = matches.Positions(words + 2 * i + 1); }
-                var quotedP = new DocumentPositions[_quotedKeys.Count];
-                for (int q = 0; q < quotedP.Length; q++) quotedP[q] = matches.Positions(words + 2 * bitWords + q);
+                var presence = matches.Presence();
+                _flags = matches.Flags();
+                int quotedAt = 2 * bitWords, quotedCount = _quotedKeys.Count;
 
                 for (int d = 0; d < n; d++)
                 {
@@ -370,6 +376,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                         seqAt[i] += cnt;
                     }
                     ulong address = addresses[d];
+                    _doc = d;
                     // A missing column value: Lucene read 0 from absent doc-values and the stored
                     // fields for the path.
                     bool hasShape = shapes.Counts[d] > 0, hasDate = dates.Counts[d] > 0;
@@ -389,8 +396,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                     ulong inName = 0, inFolders = 0;
                     for (int i = 0; i < bitWords; i++)
                     {
-                        if (nameP[i].Counts[d] > 0) inName |= 1UL << i;
-                        if (folderP[i].Counts[d] > 0) inFolders |= 1UL << i;
+                        if (presence.Holds(d, 2 * i)) inName |= 1UL << i;
+                        if (presence.Holds(d, 2 * i + 1)) inFolders |= 1UL << i;
                     }
                     // name_seq holds the same words as name_words: no query word in the name
                     // means nothing to read there (Lucene skipped the postings then).
@@ -423,8 +430,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                         LeafCovered = covered,
                         WordsMatched = WordsMatched(),
                     };
-                    for (int q = 0; q < quotedP.Length; q++)
-                        if (quotedP[q].Counts[d] > 0) { keys.QuotedFormMatch = true; break; }
+                    for (int q = 0; q < quotedCount; q++)
+                        if (presence.Holds(d, quotedAt + q)) { keys.QuotedFormMatch = true; break; }
                     if (_measureProximity) _proximity.Measure(_positionsOfOrderWord, ref keys);
 
                     int root = 0xFF;
@@ -443,7 +450,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 for (int i = 0; i < _checkWords.Count; i++)
                 {
-                    if (_otherFieldDocs[i].Contains(address)) continue;
+                    int w = _checkWordOf[i];
+                    if (OwnName(w) || Alias(w)) continue;
                     if (fromSortKey)
                     {
                         if (upperPath.IndexOf(_upperCheckWords[i], StringComparison.Ordinal) < 0) return false;
@@ -480,7 +488,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 everyWordPlaced = true;
                 for (int i = 0; i < n; i++)
                 {
-                    bool holds = _ownNameDocsOfWord[i].Contains(address);
+                    bool holds = OwnName(i);
                     if (!holds && fromSortKey)
                         holds = IndexOf(sortKey, start, end, _upperSearchWords[i]) >= 0;
                     else if (!holds)
@@ -491,7 +499,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                         held++;
                         if (!WholeWordsIn(inName, _searchWordBit[i])) partlyMatched++;
                     }
-                    else if (!WholeWordsIn(inName | inFolders, _searchWordBit[i]) && !_aliasDocsOfWord[i].Contains(address))
+                    else if (!WholeWordsIn(inName | inFolders, _searchWordBit[i]) && !Alias(i))
                     {
                         everyWordPlaced = false;
                     }

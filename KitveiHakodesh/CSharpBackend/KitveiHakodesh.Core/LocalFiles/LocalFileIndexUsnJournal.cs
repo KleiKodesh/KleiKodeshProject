@@ -400,7 +400,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>
         /// Returns the path where the USN cursor for a given drive is stored,
-        /// alongside the Lucene index.
+        /// alongside the index.
         /// </summary>
         public static string CursorPath(string indexPath, char driveLetter)
             => Path.Combine(indexPath, $"usn_cursor_{char.ToUpper(driveLetter)}.bin");

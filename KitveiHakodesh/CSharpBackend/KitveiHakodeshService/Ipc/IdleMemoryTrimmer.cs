@@ -18,7 +18,7 @@ namespace KitveiHakodeshService.Ipc;
 ///   2. asks Core to release every idle-time cache/handle — each reloads lazily and
 ///      correctly on next use, and each skips itself if that component is busy:
 ///        - catalog TOC index: Lucene reader + its variant lookup tables,
-///        - local-file index: Lucene writer + reader and the live USN watcher threads
+///        - local-file index: engine writer + reader and the live USN watcher threads
 ///          (reopened on the next search, catching up from the saved USN cursors),
 ///        - FTS: engine handle + the enrichment's cached book/category catalog,
 ///        - SeforimDbService's cached book/category catalog,

@@ -7,7 +7,7 @@ namespace KitveiHakodesh.Core.LocalFiles;
 /// and the folder names, split on file-name separators and run through the catalog's own
 /// tokenizer. ONE copy, used both when the file index writes a document (its name_words /
 /// folder_words fields) and when the UserSpace search measures a file's ranking keys - so the
-/// words Lucene orders by are exactly the words the final ranking compares.
+/// words the index orders by are exactly the words the final ranking compares.
 /// </summary>
 internal static class LocalFileNameWords
 {

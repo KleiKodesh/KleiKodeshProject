@@ -14,6 +14,13 @@ internal static class UserSpaceSearchCheck
 {
     private static int _failures;
 
+    /// <summary>The engine index's last commit payload (the file index's format stamp).</summary>
+    private static string? Stamp(string dir)
+    {
+        using var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine"));
+        return raw.Info().Payload;
+    }
+
     private static void Check(bool ok, string name)
     {
         if (ok) Console.WriteLine("  PASS " + name);
@@ -216,15 +223,43 @@ internal static class UserSpaceSearchCheck
                     "AddOrUpdate doc carries the ordering fields (exact title in the top 3)");
             }
 
-            // An index stamped with another format starts over.
-            File.WriteAllText(Path.Combine(dir, "format-version.txt"), "1");
+            // An index stamped with another format starts over (the stamp is the commit payload).
+            using (var raw = SeforimSearch.Engine.DocumentsIndex.Open(Path.Combine(dir, "engine")))
+            using (var w = raw.OpenWriter(32L << 20, 1))
+                w.Commit(LocalFileIndex.EnginePayloadPrefix + "1");
             File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin"))
-                      && File.ReadAllText(Path.Combine(dir, "format-version.txt")) == LocalFileIndex.IndexFormatVersion,
-                    "old format: index emptied, cursors dropped, stamp rewritten");
+                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin")),
+                    "old format: index emptied, cursors dropped");
             }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "old format: stamp rewritten");
+
+            // A folder holding no engine index (an old Lucene index) starts over too.
+            Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "segments_1"), "lucene");
+            File.WriteAllText(Path.Combine(dir, "_0.cfs"), "lucene");
+            File.WriteAllText(Path.Combine(dir, "format-version.txt"), "6");
+            File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
+            File.WriteAllText(Path.Combine(dir, "keep-me.txt"), "x");
+            string siblingExclusions = LocalFileIndexExcludedFolders.FilePath(dir);
+            if (File.Exists(siblingExclusions)) File.Delete(siblingExclusions);
+            LocalFileIndexExcludedFolders.Save(dir, new[] { @"C:\Legacy\Excluded" });
+            File.Move(siblingExclusions, Path.Combine(dir, "excluded_folders.json"));   // the legacy place
+            using (var index = new LocalFileIndex(dir))
+            {
+                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin"))
+                      && !File.Exists(Path.Combine(dir, "segments_1")) && !File.Exists(Path.Combine(dir, "_0.cfs"))
+                      && !File.Exists(Path.Combine(dir, "format-version.txt")),
+                    "Lucene folder: Lucene files and cursors dropped");
+            }
+            Check(File.Exists(Path.Combine(dir, "keep-me.txt")), "Lucene folder: other files kept");
+            var exclusions = LocalFileIndexExcludedFolders.Load(dir);
+            Check(exclusions.Count == 1 && exclusions[0].Equals(@"C:\Legacy\Excluded", StringComparison.OrdinalIgnoreCase),
+                "Lucene folder: legacy excluded_folders.json survives the migration");
+            try { File.Delete(siblingExclusions); } catch { }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "Lucene folder: stamped");
 
             // Reopening a current-format index keeps it and the stamp.
             using (var index = new LocalFileIndex(dir))
@@ -233,9 +268,9 @@ internal static class UserSpaceSearchCheck
             }
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 1 && File.Exists(Path.Combine(dir, "format-version.txt")),
-                    "current format: reopened index kept");
+                Check(index.Count() == 1, "current format: reopened index kept");
             }
+            Check(Stamp(dir) == LocalFileIndex.EnginePayload, "current format: stamp kept");
         }
         finally
         {

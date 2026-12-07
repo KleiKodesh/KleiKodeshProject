@@ -105,42 +105,54 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// DeleteDocuments by path term or path wildcard, Commit). Adds are buffered and sent in
         /// batches; every delete first flushes, so operations keep their order (an update is a
         /// delete of the path, then the add: the engine's delete reaches only earlier documents).
+        /// Thread-safe as Lucene's IndexWriter is: live USN threads, folder watchers, the rescan and
+        /// the build write through the one writer, each call under one lock.
         /// </summary>
         internal sealed class EngineWriter : IDisposable
         {
             private const int Batch = 2000;
             private readonly DocumentsWriter _writer;
             private readonly List<Dictionary<string, object?>> _pending = new();
+            private readonly object _lock = new();
 
             public EngineWriter(DocumentsWriter writer) => _writer = writer;
 
-            public void DeleteAll() { _pending.Clear(); _writer.Delete("{\"type\":\"all\"}"); }
+            public void DeleteAll() { lock (_lock) { _pending.Clear(); _writer.Delete("{\"type\":\"all\"}"); } }
 
             public void AddDocument(DocumentParts parts)
             {
-                _pending.Add(MakeEngineDocument(parts));
-                if (_pending.Count >= Batch) Flush();
+                var doc = MakeEngineDocument(parts);
+                lock (_lock)
+                {
+                    _pending.Add(doc);
+                    if (_pending.Count >= Batch) Flush();
+                }
             }
 
             public void UpdateDocument(string lowerPath, DocumentParts parts)
             {
-                DeleteDocuments(EnginePathTermQuery(lowerPath));
-                AddDocument(parts);
+                var doc = MakeEngineDocument(parts);
+                lock (_lock)
+                {
+                    DeleteDocuments(EnginePathTermQuery(lowerPath));
+                    _pending.Add(doc);
+                    if (_pending.Count >= Batch) Flush();
+                }
             }
 
             public void DeletePath(string lowerPath) => DeleteDocuments(EnginePathTermQuery(lowerPath));
 
             public void DeleteWildcard(string pattern) => DeleteDocuments(EnginePathWildcardQuery(pattern));
 
-            private void DeleteDocuments(string queryJson) { Flush(); _writer.Delete(queryJson); }
+            private void DeleteDocuments(string queryJson) { lock (_lock) { Flush(); _writer.Delete(queryJson); } }
 
-            public void Commit() { Flush(); _writer.Commit(EnginePayload); }
+            public void Commit() { lock (_lock) { Flush(); _writer.Commit(EnginePayload); } }
 
             private void Flush()
             {
                 if (_pending.Count == 0) return;
-                _writer.Add(_pending.Select(d => (IEnumerable<KeyValuePair<string, object?>>)d));
-                _pending.Clear();
+                try { _writer.Add(_pending.Select(d => (IEnumerable<KeyValuePair<string, object?>>)d)); }
+                finally { _pending.Clear(); }
             }
 
             /// <summary>Commits pending work, then closes the writer: Lucene's IndexWriter.Dispose
