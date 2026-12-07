@@ -7,7 +7,7 @@ import { buildSelectedResultsHtml, resultReference } from '@/features/full-text-
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { teamimFontStyle } from '@/utils/teamimFont'
 import SearchResultRow from '@/features/full-text-search/SearchResultRow.vue'
-import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
+import { wantsNewTab } from '@/composables/useOpenInNewTab'
 import FullTextSearchSnippet from '@/features/full-text-search/FullTextSearchSnippet.vue'
 import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fastDocViewSearchHighlight'
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
@@ -230,7 +230,7 @@ function markedHtml(row: number): string {
           v-if="index < rowCount && snippetsVersion >= 0"
           :title="fileName(results.pathOf(index))"
           :path="folderText(results.pathOf(index))"
-          :tooltip="withNewTabHint(tooltipOf(results.pathOf(index)))"
+          :tooltip="tooltipOf(results.pathOf(index))"
           path-is-file-path
           path-as-subtitle
           :focused="focused"

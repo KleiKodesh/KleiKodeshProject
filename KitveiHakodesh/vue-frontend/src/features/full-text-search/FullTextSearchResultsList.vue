@@ -8,7 +8,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import type { WindowedScrollerApi, WindowedScrollerScrollToOptions } from 'vue-windowed-scroller'
-import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
+import { wantsNewTab } from '@/composables/useOpenInNewTab'
 import { useFullTextSearchPreview } from './useFullTextSearchPreview'
 import { wantsPreviewToggle } from './resultsKeyboard'
 import FullTextSearchBookInfo from './FullTextSearchBookInfo.vue'
@@ -258,7 +258,8 @@ function resultTitle(result: FullTextSearchResult): string {
   // Shares resultReference with the copy path so a citation reads the same whether it
   // is hovered or pasted.
   const library = bookLibraryOf(result)
-  return withNewTabHint(library ? `${referenceOf(result)}\n${library}` : referenceOf(result))
+  // No current-tab / new-tab hint: FTS results always open a new tab in the desktop app.
+  return library ? `${referenceOf(result)}\n${library}` : referenceOf(result)
 }
 
 function captureScrollPos() {

@@ -1,4 +1,5 @@
 import { t } from '@/i18n'
+import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { filterBooksBySelection, getLinePosition } from '@/webview-host/seforimApi'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -418,7 +419,8 @@ export function useFullTextSearchFilters(
   }
 
   async function handleResultClick(result: FullTextSearchResult, openInNewTab = false) {
-    openInNewTab ||= !!paneNavigation.opensNewTabs
+    // FTS results always open their own tab in the desktop app (OPENS_ALWAYS_IN_NEW_TAB).
+    openInNewTab ||= OPENS_ALWAYS_IN_NEW_TAB || !!paneNavigation.opensNewTabs
     try {
       // In place, the tab to navigate is the one active NOW: the lookup below awaits,
       // and the active tab may change during that await (same reasoning as AddressBar).

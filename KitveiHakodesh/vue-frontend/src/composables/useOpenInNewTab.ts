@@ -22,6 +22,15 @@ export function wantsNewTab(event?: MouseEvent | KeyboardEvent | null): boolean 
 }
 
 /**
+ * App policy: the Ctrl choice (current tab vs new tab) exists only on navigation
+ * pages drawn as a tab - home (tiles, its search dropdown), the address-bar dropdown,
+ * catalog, user space, HebrewBooks, file search. Everywhere else (library FTS and
+ * user space FTS results, calendar, widgets) every open makes a new tab in the
+ * desktop app. VSTO and dev have no tab strip, so there it stays in place.
+ */
+export const OPENS_ALWAYS_IN_NEW_TAB = hasNativeChromeTabs
+
+/**
  * Hover-tooltip hint (Hebrew) teaching how to open an item, one gesture per line
  * so the current-tab vs new-tab distinction is explicit. Appended below the
  * content tooltip of every clickable item that can open a document, so the

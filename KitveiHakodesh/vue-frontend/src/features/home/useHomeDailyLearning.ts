@@ -2,6 +2,7 @@ import { computed, inject, shallowRef, watch, type InjectionKey } from 'vue'
 import { documentIcon } from '@/utils/documentIcons'
 import { useNow } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
 import { dbReady } from '@/webview-host/seforimDb'
 import { computeHomeDailyLearningItems } from './homeDailyLearningItems'
 import { resolveHomeDailyLearningTarget, resolveHomeDailyLearningTargets, type HomeDailyLearningResolvedTarget } from './homeDailyLearningResolver'
@@ -78,8 +79,9 @@ export function useDailyLearningOpener(): DailyLearningOpener {
   const provided = inject(DAILY_LEARNING_OPENER_KEY, null)
   if (provided) return provided
   const paneNavigation = usePaneNavigation()
+  // Calendar and widget only (not nav pages): always a new tab in the desktop app (OPENS_ALWAYS_IN_NEW_TAB).
   return (date, key, openInNewTab) => {
-    void dailyLearningTab(date, key).then((tab) => tab && paneNavigation.openOrUpdateActiveTab(tab, openInNewTab))
+    void dailyLearningTab(date, key).then((tab) => tab && paneNavigation.openOrUpdateActiveTab(tab, OPENS_ALWAYS_IN_NEW_TAB || openInNewTab))
   }
 }
 

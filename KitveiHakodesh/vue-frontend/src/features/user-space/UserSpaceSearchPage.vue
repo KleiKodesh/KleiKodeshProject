@@ -5,6 +5,7 @@ import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { watchDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -226,6 +227,8 @@ async function openHit(path: string, blockIndex: number, isNote = false, isPdfPa
 }
 
 async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean, openInNewTab: boolean) {
+  // User space FTS hits always open their own tab in the desktop app (OPENS_ALWAYS_IN_NEW_TAB).
+  openInNewTab ||= OPENS_ALWAYS_IN_NEW_TAB
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
