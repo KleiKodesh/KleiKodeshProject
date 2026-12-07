@@ -177,11 +177,11 @@ fn header(app: &mut App, c: &mut Canvas, w: i32) {
     }
 }
 
-/// "הדלקת נרות: 15:55" with its rounding mark after the time (the time kept left to right, so
-/// the mark does not jump to its left in Hebrew text).
+/// "הדלקת נרות: 15:55" with its rounding mark after the time: left-to-right marks (which GDI
+/// draws, unlike the isolates) keep the mark to the right of the time in Hebrew text.
 fn with_sign(text: &str, sign: &str) -> String {
     match text.rfind(": ") {
-        Some(i) if !sign.is_empty() => format!("{}: \u{2066}{}{sign}\u{2069}", &text[..i], &text[i + 2..]),
+        Some(i) if !sign.is_empty() => format!("{}: \u{200E}{}{sign}\u{200E}", &text[..i], &text[i + 2..]),
         _ => text.to_string(),
     }
 }
