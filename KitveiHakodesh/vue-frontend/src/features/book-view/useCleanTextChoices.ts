@@ -1,5 +1,5 @@
 import { computed } from 'vue'
-import { useBookCleanTextOptions } from './useBookCleanTextOptions'
+import { useBookCleanTextSwitches } from './useBookCleanTextOptions'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { ALL_PUNCTUATION, MODERN_PUNCTUATION, PUNCTUATION_MASK, QUOTES_MASK, QUOTES_REMOVED } from '@/utils/punctuationModes'
 
@@ -10,7 +10,8 @@ import { ALL_PUNCTUATION, MODERN_PUNCTUATION, PUNCTUATION_MASK, QUOTES_MASK, QUO
  * quotes. Shared by the toolbar's clean-text combo and the display-settings bar. Call it in setup.
  */
 export function useCleanTextChoices() {
-  const cleanTextOptions = useBookCleanTextOptions()
+  // The switches show the saved choice even while the cleaning is paused (Ctrl+D).
+  const { savedOptions: cleanTextOptions, paused } = useBookCleanTextSwitches()
 
   /** Punctuation bits other than quotes - what picks "all" vs "modern only". */
   const punctuation = computed(() => cleanTextOptions.value & PUNCTUATION_MASK & ~QUOTES_MASK)
@@ -32,5 +33,5 @@ export function useCleanTextChoices() {
   const toggleModern = () => setPunctuation(removeModern.value ? 0 : MODERN_PUNCTUATION, !removeModern.value)
   const toggleQuotes = () => { cleanTextOptions.value ^= QUOTES_REMOVED }
 
-  return { cleanTextOptions, removeAll, removeModern, removeQuotes, toggleFlag, toggleAll, toggleModern, toggleQuotes }
+  return { cleanTextOptions, paused, removeAll, removeModern, removeQuotes, toggleFlag, toggleAll, toggleModern, toggleQuotes }
 }

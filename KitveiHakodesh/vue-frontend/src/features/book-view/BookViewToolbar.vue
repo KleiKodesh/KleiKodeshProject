@@ -466,9 +466,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   return items
 })
 
-/** Ctrl+D: opens the clean-text options dropdown. */
+/** Ctrl+D: pauses / resumes the cleaning (opens the options while no switch is on). */
 function openCleanText() {
-  cleanTextRef.value?.open()
+  cleanTextRef.value?.toggleCleaning()
 }
 
 defineExpose({ tocBtnRef, createBookmark, openCleanText })

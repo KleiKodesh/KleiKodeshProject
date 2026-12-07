@@ -254,6 +254,7 @@
     "cleanMenuAllPunctuation": "Remove punctuation",
     "cleanMenuModernPunctuation": "Remove only modern punctuation",
     "cleanMenuQuotes": "Remove quotation marks",
+    "cleanResume": "Enable cleaning",
     "cleanText": "Clean text",
     "cleanTextOptions": "What to clean",
     "displaySettings": "Display settings (font, size, spacing)",

@@ -137,10 +137,29 @@ export const useBookViewStore = defineStore('bookView', () => {
   // in a book's dropdown pins it to that book and becomes the "last choice" for the rest.
   const cleanOptionsMap = ref<Map<string, number>>(new Map())
 
-  /** bookId null (FastDocView, windows without a book) = the global last choice. */
-  function getCleanOptions(tabId: string, bookId: number | null | undefined): number {
+  // Tab+book keys whose cleaning is paused (Ctrl+D): the text shows raw while the switches keep
+  // their choice. Session only - never saved, so a reopened book cleans again.
+  const cleanPausedSet = ref<Set<string>>(new Set())
+  const pauseKey = (tabId: string, bookId: number | null | undefined) => bookId == null ? `${tabId}:-` : zoomKey(tabId, bookId)
+
+  /** The switches' choice, ignoring a pause. bookId null (FastDocView, windows without a book) = the global last choice. */
+  function getSavedCleanOptions(tabId: string, bookId: number | null | undefined): number {
     if (bookId == null) return settings.cleanTextOptions
     return cleanOptionsMap.value.get(zoomKey(tabId, bookId)) ?? settings.cleanTextOptions
+  }
+
+  /** The options in force for the text: 0 while the cleaning is paused. */
+  function getCleanOptions(tabId: string, bookId: number | null | undefined): number {
+    return cleanPausedSet.value.has(pauseKey(tabId, bookId)) ? 0 : getSavedCleanOptions(tabId, bookId)
+  }
+
+  function isCleanPaused(tabId: string, bookId: number | null | undefined): boolean {
+    return cleanPausedSet.value.has(pauseKey(tabId, bookId))
+  }
+
+  function setCleanPaused(tabId: string, bookId: number | null | undefined, paused: boolean) {
+    if (paused) cleanPausedSet.value.add(pauseKey(tabId, bookId))
+    else cleanPausedSet.value.delete(pauseKey(tabId, bookId))
   }
 
   /** The book's own choice, or undefined while it still follows the global last choice (saved only when set). */
@@ -149,6 +168,8 @@ export const useBookViewStore = defineStore('bookView', () => {
   }
 
   function setCleanOptions(tabId: string, bookId: number | null | undefined, value: number) {
+    // Flipping a switch while paused means "clean like this": the pause ends.
+    setCleanPaused(tabId, bookId, false)
     if (bookId != null) cleanOptionsMap.value.set(zoomKey(tabId, bookId), value)
     settings.cleanTextOptions = value
   }
@@ -525,6 +546,9 @@ export const useBookViewStore = defineStore('bookView', () => {
     getLinesZoom,
     setLinesZoom,
     getCleanOptions,
+    getSavedCleanOptions,
+    isCleanPaused,
+    setCleanPaused,
     ownCleanOptions,
     setCleanOptions,
     restoreCleanOptions,
