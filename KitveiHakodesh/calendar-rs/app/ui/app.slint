@@ -1,0 +1,777 @@
+// The calendar window: the month (right) and the picked day's zmanim and daily learning (left),
+// as Kitvei Hakodesh's extended calendar widget lays them out. Hebrew, laid out right to left by
+// hand: in every row the first item is the leftmost.
+
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in-out property <bool> dark: false;
+    out property <color> bg: dark ? #202020 : #ffffff;
+    out property <color> panel: dark ? #272727 : #f7f7f7;
+    out property <color> border: dark ? #3a3a3a : #e0e0e0;
+    out property <color> text: dark ? #f3f3f3 : #1b1b1b;
+    out property <color> muted: dark ? #a0a0a0 : #616161;
+    out property <color> accent: dark ? #a57bff : #7333ff;
+    out property <color> warning: dark ? #ffb454 : #b35c00;
+    out property <color> danger: dark ? #ff99a4 : #c42b1c;
+    out property <color> hover: dark ? #ffffff14 : #0000000d;
+    out property <color> earlier: dark ? #6ccb5f : #107c10;
+    out property <color> later: dark ? #ff99a4 : #c42b1c;
+}
+
+export struct CellData {
+    greg: int,
+    heb: string,
+    parasha: string,
+    holidays: [string],
+    today: bool,
+    shabbat: bool,
+    outside: bool,
+    selected: bool,
+}
+
+export struct ZmanData {
+    label: string,
+    time: string,
+    sign: string,
+    missing: bool,
+    next: bool,
+    passed: bool,
+}
+
+export struct LineData {
+    label: string,
+    location: string,
+    review: bool,
+    times: int,
+}
+
+export struct OpinionData {
+    header: bool,
+    text: string,
+    checked: bool,
+}
+
+export struct ReminderData {
+    title: string,
+    note: string,
+    time: string,
+}
+
+export global Cal {
+    // Header
+    in property <string> hebrew-label;
+    in property <string> greg-label;
+    in property <bool> side-panel: true;
+    callback prev();
+    callback next();
+    callback today();
+    callback toggle-panel();
+    callback toggle-theme();
+    callback open-app();
+
+    // Month
+    in property <[CellData]> cells;
+    callback select(int);
+
+    // Zmanim
+    in property <string> day-title;
+    in property <string> place-path;
+    in property <[ZmanData]> zmanim;
+    in property <string> disclaimer;
+    callback open-settings();
+
+    // Daily learning
+    in property <[LineData]> lines;
+    in property <bool> show-reviews;
+    in property <bool> has-log;
+    in property <string> log-path;
+    in property <string> log-error;
+    callback toggle-reviews();
+    callback mark(int);
+    callback unmark(int);
+    callback open-line(int);
+    callback open-log();
+    callback show-log();
+    callback choose-folder();
+
+    // Zmanim settings
+    in-out property <bool> settings-open;
+    in property <[string]> countries;
+    in property <int> country-index;
+    in property <[string]> cities;
+    in property <int> city-index: -1;
+    in property <[string]> places;
+    in property <int> place-index;
+    in property <[string]> search-results;
+    in property <[string]> communities;
+    in property <int> community-index;
+    in property <[OpinionData]> opinions;
+    in property <bool> custom-opinions;
+    callback pick-country(int);
+    callback pick-city(int);
+    callback pick-place(int);
+    callback search(string);
+    callback pick-search(int);
+    callback pick-community(int);
+    callback toggle-opinion(int);
+    callback reset-opinions();
+
+    // Reminders
+    in-out property <bool> reminders-open;
+    in property <[ReminderData]> reminders;
+    in-out property <bool> form-open;
+    in-out property <string> form-title;
+    in-out property <string> form-time: "20:00";
+    in-out property <string> form-note;
+    in-out property <int> form-style: 1;
+    in-out property <int> form-sound;
+    in-out property <bool> form-snooze;
+    in property <[string]> styles;
+    in property <[string]> sounds;
+    in property <string> reminder-error;
+    callback open-reminders();
+    callback new-reminder();
+    callback edit-reminder(int);
+    callback delete-reminder(int);
+    callback save-reminder();
+    callback style-changed(int);
+}
+
+// A Segoe icon (glyph) button.
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <length> size: 28px;
+    in property <color> tint: Theme.muted;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: 4px;
+    background: ta.has-hover && enabled ? Theme.hover : transparent;
+    border-width: on ? 1px : 0;
+    border-color: Theme.border;
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-action-default => { clicked(); }
+    Text {
+        text: icon;
+        font-family: "Segoe MDL2 Assets";
+        font-size: 14px;
+        color: enabled ? (on ? Theme.text : root.tint) : Theme.border;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Header inherits Rectangle {
+    height: 48px;
+    background: Theme.panel;
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 2px;
+        alignment: space-between;
+        Text {
+            text: Cal.greg-label;
+            font-size: 18px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            min-width: 160px;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: center;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            IconButton { icon: "\u{E8A7}"; tip: "פתח את כתבי הקודש"; clicked => { Cal.open-app(); } }
+            IconButton {
+                icon: Theme.dark ? "\u{E706}" : "\u{E708}";
+                tip: Theme.dark ? "מצב בהיר" : "מצב כהה";
+                clicked => {
+                    Theme.dark = !Theme.dark;
+                    Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+                    Cal.toggle-theme();
+                }
+            }
+            IconButton {
+                icon: "\u{E90C}";
+                on: Cal.side-panel;
+                tip: Cal.side-panel ? "הסתר את חלונית זמני היום והלימוד היומי" : "הצג זמני היום ולימוד יומי לצד לוח השנה";
+                clicked => { Cal.toggle-panel(); }
+            }
+            IconButton { icon: "\u{EA8F}"; tip: "תזכורות Windows ליום שנבחר"; clicked => { Cal.open-reminders(); } }
+            IconButton { icon: "\u{E80F}"; tip: "היום"; clicked => { Cal.today(); } }
+            Rectangle { width: 9px; Rectangle { width: 1px; height: 18px; background: Theme.border; } }
+            IconButton { icon: "\u{E76C}"; tip: "הקודם"; clicked => { Cal.prev(); } }
+            IconButton { icon: "\u{E76B}"; tip: "הבא"; clicked => { Cal.next(); } }
+        }
+        Text {
+            text: Cal.hebrew-label;
+            font-size: 18px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            min-width: 160px;
+        }
+    }
+}
+
+component DayCell inherits Rectangle {
+    in property <CellData> cell;
+    callback clicked();
+    border-radius: 3px;
+    border-width: cell.selected ? 2px : (cell.today ? 2px : 1px);
+    border-color: cell.selected ? Theme.accent : (cell.today ? Theme.accent.with-alpha(0.55) : Theme.border.with-alpha(0.6));
+    background: cell.selected ? Theme.accent.with-alpha(0.10) : ta.has-hover ? Theme.hover
+        : cell.holidays.length > 0 ? Theme.warning.with-alpha(0.06)
+        : cell.shabbat ? Theme.muted.with-alpha(0.06) : Theme.bg;
+    opacity: cell.outside ? 0.45 : 1;
+    clip: true;
+    accessible-role: button;
+    accessible-label: cell.heb + " " + cell.greg;
+    accessible-action-default => { clicked(); }
+    VerticalLayout {
+        padding: 4px;
+        spacing: 1px;
+        HorizontalLayout {
+            Text {
+                text: cell.heb;
+                font-size: 13px;
+                color: cell.today ? Theme.accent : Theme.muted;
+                font-weight: cell.today ? 700 : 400;
+            }
+            Text {
+                text: cell.greg;
+                font-size: 18px;
+                font-weight: cell.today ? 700 : 300;
+                color: cell.today ? Theme.accent : Theme.text;
+                horizontal-alignment: right;
+            }
+        }
+        if cell.parasha != "": Text {
+            text: cell.parasha;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.accent;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        for h in cell.holidays: Text {
+            text: h;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.warning;
+            horizontal-alignment: right;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Month inherits Rectangle {
+    property <length> head: 24px;
+    property <length> cw: (self.width - 8px) / 7;
+    property <length> ch: (self.height - head - 8px) / 6;
+    for name[i] in ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"]: Text {
+        x: root.width - 4px - (i + 1) * cw;
+        y: 4px;
+        width: cw;
+        height: head;
+        text: name;
+        font-size: 12px;
+        font-weight: 600;
+        color: i == 6 ? Theme.accent : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    for c[i] in Cal.cells: DayCell {
+        x: root.width - 4px - (mod(i, 7) + 1) * cw + 2px;
+        y: 4px + head + floor(i / 7) * ch + 2px;
+        width: cw - 4px;
+        height: ch - 4px;
+        cell: c;
+        clicked => { Cal.select(i); }
+    }
+}
+
+component SectionTitle inherits HorizontalLayout {
+    in property <string> text;
+    alignment: end;
+    Text { text: root.text; font-size: 14px; font-weight: 700; color: Theme.text; }
+}
+
+component ZmanimPanel inherits VerticalLayout {
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 6px;
+        IconButton { icon: "\u{E713}"; tip: "הגדרות זמני היום"; clicked => { Cal.open-settings(); } }
+        Text {
+            text: Cal.place-path;
+            font-size: 12px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: Cal.day-title;
+        font-size: 12px;
+        color: Theme.muted;
+        horizontal-alignment: right;
+    }
+    Rectangle { height: 4px; }
+    for z in Cal.zmanim: HorizontalLayout {
+        padding-top: 1px;
+        padding-bottom: 1px;
+        HorizontalLayout {
+            spacing: 1px;
+            alignment: start;
+            Text {
+                text: z.time;
+                font-size: 13px;
+                font-weight: z.next ? 700 : 400;
+                color: z.next ? Theme.accent : z.passed ? Theme.muted : Theme.text;
+                vertical-alignment: center;
+            }
+            if z.sign != "": Text {
+                text: z.sign;
+                font-size: 10px;
+                font-weight: 600;
+                color: z.sign == "+" ? Theme.earlier : Theme.later;
+                vertical-alignment: top;
+            }
+        }
+        Text {
+            text: z.label;
+            font-size: 13px;
+            font-weight: z.next ? 700 : 400;
+            color: z.next ? Theme.accent : z.passed ? Theme.muted : Theme.text;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: Cal.disclaimer;
+        font-size: 10px;
+        color: Theme.muted;
+        horizontal-alignment: right;
+        wrap: word-wrap;
+    }
+}
+
+component LearningPanel inherits VerticalLayout {
+    spacing: 1px;
+    HorizontalLayout {
+        spacing: 2px;
+        if Cal.has-log: IconButton { icon: "\u{E8A5}"; tip: "פתח בתוכנת הגיליונות (אקסל, ליברה אופיס)"; clicked => { Cal.open-log(); } }
+        if Cal.has-log: IconButton { icon: "\u{E838}"; tip: "הצג את הקובץ בתיקייה"; clicked => { Cal.show-log(); } }
+        IconButton {
+            icon: "\u{E8DE}";
+            tip: Cal.has-log ? "העבר את הקובץ לתיקייה אחרת" : "בחר תיקייה לקובץ הלימוד";
+            clicked => { Cal.choose-folder(); }
+        }
+        IconButton {
+            icon: "\u{E8EE}";
+            on: Cal.show-reviews;
+            tip: Cal.show-reviews ? "הסתר חזרות" : "הצג חזרות (שיטת חבורת ש״ס: שוב אחרי יום, שבוע, חודש ושלושה חודשים)";
+            clicked => { Cal.toggle-reviews(); }
+        }
+        SectionTitle { text: "לימוד יומי"; horizontal-stretch: 1; }
+    }
+    if Cal.log-error != "": Text {
+        text: Cal.log-error;
+        font-size: 12px;
+        color: Theme.danger;
+        horizontal-alignment: right;
+        wrap: word-wrap;
+    }
+    for l[i] in Cal.lines: HorizontalLayout {
+        spacing: 2px;
+        padding-right: l.review ? 16px : 0;
+        row := Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            background: rta.has-hover ? Theme.hover : transparent;
+            min-height: 28px;
+            accessible-role: button;
+            accessible-label: l.label + " " + l.location;
+            accessible-action-default => { Cal.open-line(i); }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 12px;
+                Text {
+                    text: l.location;
+                    font-size: 13px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: l.label;
+                    font-size: 13px;
+                    font-weight: l.review ? 400 : 600;
+                    color: l.review ? Theme.muted : Theme.text;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+            rta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Cal.open-line(i); }
+            }
+        }
+        if l.times > 0: IconButton { icon: "\u{E738}"; tip: "הסר סימון אחד"; size: 24px; clicked => { Cal.unmark(i); } }
+        Rectangle {
+            width: 28px;
+            IconButton {
+                icon: l.times > 0 ? "\u{EC61}" : "\u{EA3A}";
+                tint: l.times > 0 ? Theme.accent : Theme.muted;
+                tip: "סמן כנלמד (לחיצה נוספת – פעם נוספת)";
+                clicked => { Cal.mark(i); }
+            }
+            if l.times > 1: Text {
+                x: 0;
+                y: parent.height - 12px;
+                text: l.times;
+                font-size: 9px;
+                font-weight: 700;
+                color: Theme.accent;
+            }
+        }
+    }
+    Text {
+        text: Cal.has-log ? "הסימונים נשמרים בקובץ שאפשר לפתוח ולערוך באקסל או בליברה אופיס" : "בחר תיקייה לשמירת הסימונים (אפשר לערוך אותם באקסל או בליברה אופיס)";
+        font-size: 11px;
+        color: Theme.muted;
+        horizontal-alignment: right;
+        wrap: word-wrap;
+    }
+}
+
+component SidePanel inherits Rectangle {
+    background: Theme.bg;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+    ScrollView {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 14px;
+            ZmanimPanel { }
+            Rectangle { height: 1px; background: Theme.border; }
+            LearningPanel { }
+        }
+    }
+}
+
+// A modal card over the window.
+component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 560px;
+    callback close();
+    background: #00000066;
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { keys.focus(); }
+    Rectangle {
+        width: min(root.card-width, root.width - 32px);
+        height: root.height - 48px;
+        background: Theme.bg;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                IconButton { icon: "\u{E711}"; tip: "סגור"; clicked => { root.close(); } }
+                Text {
+                    text: root.title;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            @children
+        }
+    }
+}
+
+component Label inherits Text {
+    font-size: 12px;
+    font-weight: 600;
+    color: Theme.text;
+    horizontal-alignment: right;
+}
+
+component ZmanimSettings inherits Dialog {
+    title: "הגדרות זמני היום";
+    close => { Cal.settings-open = false; }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 6px;
+            padding-left: 4px;
+            padding-right: 8px;
+            Label { text: "עיר לזמני היום"; }
+            search := LineEdit {
+                placeholder-text: "חיפוש מקום";
+                horizontal-alignment: right;
+                edited(t) => { Cal.search(t); }
+            }
+            for r[i] in Cal.search-results: Rectangle {
+                height: 24px;
+                border-radius: 4px;
+                background: sta.has-hover ? Theme.hover : transparent;
+                Text {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    text: r;
+                    font-size: 12px;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Cal.pick-search(i);
+                        search.text = "";
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                if Cal.places.length > 1: ComboBox {
+                    horizontal-stretch: 1;
+                    model: Cal.places;
+                    current-index: Cal.place-index;
+                    selected => { Cal.pick-place(self.current-index); }
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: Cal.cities;
+                    current-index: Cal.city-index;
+                    selected => { Cal.pick-city(self.current-index); }
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: Cal.countries;
+                    current-index: Cal.country-index;
+                    selected => { Cal.pick-country(self.current-index); }
+                }
+            }
+            Label { text: "מנהג הקהילה"; }
+            ComboBox {
+                model: Cal.communities;
+                current-index: Cal.community-index;
+                selected => { Cal.pick-community(self.current-index); }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 16px;
+                Text { text: "18:05- בעיגול כלפי מעלה"; font-size: 11px; color: Theme.muted; }
+                Text { text: "18:05+ בעיגול כלפי מטה"; font-size: 11px; color: Theme.muted; }
+            }
+            HorizontalLayout {
+                if Cal.custom-opinions: Button { text: "חזרה לרשימה הרגילה"; clicked => { Cal.reset-opinions(); } }
+                Label { text: "בחירת שיטות"; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            for o[i] in Cal.opinions: HorizontalLayout {
+                padding-top: o.header ? 6px : 0;
+                alignment: end;
+                if o.header: Label { text: o.text; }
+                if !o.header: Rectangle {
+                    height: 22px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: o.text;
+                            font-size: 12px;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            y: 3px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: o.checked ? Theme.accent : Theme.muted;
+                            background: o.checked ? Theme.accent : transparent;
+                            Text {
+                                text: o.checked ? "\u{E73E}" : "";
+                                font-family: "Segoe MDL2 Assets";
+                                font-size: 10px;
+                                color: #ffffff;
+                            }
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Cal.toggle-opinion(i); }
+                    }
+                }
+            }
+            Text {
+                text: Cal.disclaimer;
+                font-size: 11px;
+                color: Theme.muted;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component Reminders inherits Dialog {
+    title: "תזכורות Windows · " + Cal.day-title;
+    card-width: 520px;
+    close => {
+        Cal.reminders-open = false;
+        Cal.form-open = false;
+    }
+    Text {
+        text: "נשמרות ב-Windows ולא בכתבי הקודש: Windows מציג כל תזכורת בזמנה, גם כשהתוכנה סגורה.";
+        font-size: 11px;
+        color: Theme.muted;
+        horizontal-alignment: right;
+        wrap: word-wrap;
+    }
+    if !Cal.form-open: VerticalLayout {
+        spacing: 4px;
+        vertical-stretch: 1;
+        if Cal.reminders.length == 0: Text {
+            text: "אין תזכורות Windows ביום זה";
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-alignment: right;
+        }
+        for r[i] in Cal.reminders: HorizontalLayout {
+            spacing: 4px;
+            IconButton { icon: "\u{E74D}"; tip: "מחיקה"; clicked => { Cal.delete-reminder(i); } }
+            IconButton { icon: "\u{E70F}"; tip: "עריכה"; clicked => { Cal.edit-reminder(i); } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text { text: r.time + "  " + r.title; font-size: 13px; color: Theme.text; horizontal-alignment: right; }
+                if r.note != "": Text { text: r.note; font-size: 11px; color: Theme.muted; horizontal-alignment: right; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            alignment: end;
+            Button { text: "הוסף תזכורת Windows"; clicked => { Cal.new-reminder(); } }
+        }
+    }
+    if Cal.form-open: VerticalLayout {
+        spacing: 6px;
+        vertical-stretch: 1;
+        LineEdit {
+            placeholder-text: "מה להזכיר";
+            horizontal-alignment: right;
+            text <=> Cal.form-title;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit {
+                width: 80px;
+                text <=> Cal.form-time;
+                input-type: text;
+            }
+            LineEdit {
+                horizontal-stretch: 1;
+                placeholder-text: "שורה נוספת (לא חובה)";
+                horizontal-alignment: right;
+                text <=> Cal.form-note;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            ComboBox { horizontal-stretch: 1; model: Cal.sounds; current-index <=> Cal.form-sound; }
+            Label { text: "צליל"; vertical-alignment: center; }
+            ComboBox {
+                horizontal-stretch: 1;
+                model: Cal.styles;
+                current-index <=> Cal.form-style;
+                selected => { Cal.style-changed(self.current-index); }
+            }
+            Label { text: "סגנון"; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            CheckBox { text: "כפתור נודניק (מ-5 דקות עד שעה)"; checked <=> Cal.form-snooze; }
+        }
+        if Cal.reminder-error != "": Text {
+            text: Cal.reminder-error;
+            font-size: 12px;
+            color: Theme.danger;
+            horizontal-alignment: right;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Button { text: "ביטול"; clicked => { Cal.form-open = false; } }
+            Button { text: "שמור"; primary: true; clicked => { Cal.save-reminder(); } }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "לוח שנה כתבי הקודש";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 720px;
+    min-height: 520px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+    icon: @image-url("../assets/calendar.svg");
+    public function set-dark(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        Header { }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            if Cal.side-panel: SidePanel { width: 340px; }
+            Month { horizontal-stretch: 1; }
+        }
+    }
+    if Cal.settings-open: ZmanimSettings { }
+    if Cal.reminders-open: Reminders { }
+}

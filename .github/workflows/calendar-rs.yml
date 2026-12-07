@@ -1,7 +1,8 @@
 # The standalone calendar app (KitveiHakodesh/calendar-rs): checks that its Hebrew calendar shows what
 # the app's calendar widget shows, string for string, from hebcal itself.
 # 1. versions: calendar-rs/luach/tests/fixtures uses the hebcal versions of vue-frontend/package-lock.json,
-#    and luach/src/he_po.rs and learning_data.rs are what that hebcal generates.
+#    luach/src/he_po.rs and learning_data.rs are what that hebcal generates, and app/src/zman_labels.rs
+#    is the app's he/hebrewCalendar.json.
 # 2. generate: hebcal's text for every day of 1800-2400, Israel and abroad, and the daily learning
 #    (6 shards, one century each).
 # 3. learning-log: Core's own DailyLearningLog.cs / HebrewDates.cs run the log scenario (committed
@@ -12,9 +13,9 @@ name: calendar-rs
 on:
   workflow_dispatch:
   push:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/vue-frontend/src/i18n/locales/he/hebrewCalendar.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
   pull_request:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/vue-frontend/src/i18n/locales/he/hebrewCalendar.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
 permissions:
   contents: read
 defaults:
@@ -48,6 +49,11 @@ jobs:
           node gen-he-po.mjs
           node gen-learning-data.mjs
           git diff --exit-code -- ../../src/he_po.rs ../../src/learning_data.rs
+      - name: The app's zman labels are the app's (he/hebrewCalendar.json)
+        working-directory: KitveiHakodesh/calendar-rs/app
+        run: |
+          node gen-names.mjs
+          git diff --exit-code -- src/zman_labels.rs
 
   generate:
     needs: versions
@@ -115,6 +121,9 @@ jobs:
         working-directory: KitveiHakodesh/calendar-rs
     steps:
       - uses: actions/checkout@v4
+      - name: The zmanim library (submodule; the app's dependency)
+        working-directory: .
+        run: git submodule update --init KitveiHakodesh/kleikodesh-zmanim.js
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -152,8 +161,7 @@ jobs:
           dotnet-version: 8.0.x
       - name: Reminders against Core's WindowsReminders.cs
         if: matrix.os == 'windows-latest'
-        env:
-          REMINDERS_REFERENCE: ${{ runner.temp }}/reminders.txt
         run: |
-          dotnet run -c Release --project reminders/tests/fixtures/cs -- reminders/tests/fixtures/cases.txt "$REMINDERS_REFERENCE"
-          cargo test --release -p reminders --test parity -- --nocapture
+          out="$RUNNER_TEMP/reminders.txt"
+          dotnet run -c Release --project reminders/tests/fixtures/cs -- reminders/tests/fixtures/cases.txt "$out"
+          REMINDERS_REFERENCE="$out" cargo test --release -p reminders --test parity -- --nocapture

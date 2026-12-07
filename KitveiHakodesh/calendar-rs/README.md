@@ -1,6 +1,6 @@
 # calendar-rs
 
-The standalone Kitvei Hakodesh calendar: a small Slint app that shows the month, the week, zmanim and
+The standalone Kitvei Hakodesh calendar: a small Slint app that shows the month, zmanim and
 the daily learning, without the main app. The only things it shares with the main app are the
 daily-learning log (`לימוד יומי.csv`, in the folder the user picked) and the Windows reminders.
 
@@ -9,6 +9,7 @@ daily-learning log (`לימוד יומי.csv`, in the folder the user picked) an
 | `luach` | The Hebrew calendar: dates, holidays, parasha, omer, molad, Shabbat Mevarchim, fasts. A port of the parts of hebcal (`@hebcal/hdate`, `@hebcal/core`, GPL-2.0-or-later) the calendar widget uses, the daily-learning cycles of `@hebcal/learning` (BSD-2-Clause), plus the widget's own choices of what to show (`luach/src/day.rs`, `learning.rs`, after `vue-frontend/src/features/hebrew-calendar/useWeeklyView.ts`, `MonthlyView.vue`, `hebrewCalendarLearning.ts`), and the app's daily-learning list (`home_learning.rs`, after `features/home/homeDailyLearningItems.ts`: the labels and places the shared learning log is written with). |
 | `learning-log` | The daily-learning log shared with the app (`לימוד יומי.csv`, its folder in the app's registry value `KitveiHakodesh\DailyLearning\LogFolder`): a port of Core's `DailyLearning/DailyLearningLog.cs` and `HebrewDates.cs`. |
 | `reminders` | The calendar reminders shared with the app: Windows scheduled notifications under its id (`KleiKodesh.KitveiHakodesh`), no file of their own; a port of Core's `Reminders/WindowsReminders.cs`. On Windows, CI checks the notification XML against Core's own (`reminders/tests/fixtures/cs`). |
+| `app` | The program (`kleikodesh-calendar.exe`, Slint): the month grid, the picked day's zmanim (place, community and lines as in the app's zmanim settings) and daily learning (marks in the shared log, reviews), Windows reminders for the day. A click on a learning line opens it in Kitvei Hakodesh: `kitveihakodeshapp://daily-learning/<cycle>?date=YYYY-MM-DD` over the app's open-request pipe when it is running, else `כתבי הקודש.exe <link>` (beside the calendar or one folder up). Its own settings: `calendar-settings.json` beside the exe. `src/zman_labels.rs` (the app's he/hebrewCalendar.json labels; CI checks it) and `src/countries.rs` (Node's Intl country names) come from `app/gen-names.mjs`. |
 
 ## Parity with the app
 
