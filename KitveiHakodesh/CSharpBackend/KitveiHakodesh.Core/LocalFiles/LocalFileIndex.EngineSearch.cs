@@ -1,0 +1,601 @@
+#nullable enable
+using System.Text;
+using System.Text.Json;
+using KitveiHakodesh.Core.SeforimDbCatalog;
+using SeforimSearch.Engine;
+
+namespace KitveiHakodesh.Core.LocalFiles
+{
+    // SearchUnderFolders on the engine's documents index, step for step with the Lucene search:
+    // the same query (per word: path trigrams or a path wildcard, OR the add-in name / alias
+    // wildcards; folders, drive, exclusions), the same trigram re-check (PathContainsCheck), the
+    // same ranking keys (FolderRankCollector) and the same order (keys, first matching folder,
+    // then the path as path_sort_dv spelled it: the upper-cased path's UTF-8 bytes).
+    // Lucene's per-segment doc-values and postings become the match columns the engine returns
+    // with the search: the path and name shape columns, and per word its name_seq positions and
+    // its presence in name_words / folder_words; quoted_keys presence per quoted key.
+    // EngineSearchView runs it under a read lock and reloads only under the write side: the
+    // add-in / alias searches and the main search see one view (the reader reloads only when
+    // told), so the addresses they return name the same documents.
+    public sealed partial class LocalFileIndex
+    {
+        /// <summary>The engine index as the searches see it: one consistent view per search.
+        /// <see cref="Frozen"/> keeps the current view (Lucene's _searchViewFrozen) while a
+        /// rebuild deletes and re-adds.</summary>
+        internal sealed class EngineSearchView : IDisposable
+        {
+            private readonly ReaderWriterLockSlim _lock = new ReaderWriterLockSlim();
+            public DocumentsIndex Index { get; }
+            public volatile bool Frozen;
+
+            public EngineSearchView(DocumentsIndex index) => Index = index;
+
+            /// <summary>RefreshSearchView: shows the last commit unless frozen.</summary>
+            public void Refresh()
+            {
+                if (Frozen) return;
+                _lock.EnterWriteLock();
+                try { Index.Reload(); }
+                finally { _lock.ExitWriteLock(); }
+            }
+
+            /// <summary>SearchUnderFolders on the latest view, every step of it on that one view.</summary>
+            public List<PathEntry> SearchUnderFolders(string input, char? drive, IReadOnlyCollection<string>? folders,
+                IList<string>? excludedFolders, int limit, out int total)
+            {
+                Refresh();
+                _lock.EnterReadLock();
+                try { return EngineSearchUnderFolders(Index, input, drive, folders, excludedFolders, limit, out total); }
+                finally { _lock.ExitReadLock(); }
+            }
+
+            public void Dispose() => _lock.Dispose();
+        }
+
+        private static List<PathEntry> EngineSearchUnderFolders(
+            DocumentsIndex index, string input, char? drive, IReadOnlyCollection<string>? folders, IList<string>? excludedFolders,
+            int limit, out int total)
+        {
+            total = 0;
+            var results = new List<PathEntry>();
+            if (string.IsNullOrWhiteSpace(input) || (folders != null && folders.Count == 0)) return results;
+
+            string[] words = input.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+
+            var must = new List<string>();
+            var mustNot = new List<string>();
+            // Words of 4+ chars: their trigrams can match a path that lacks the word itself,
+            // so the path check re-checks those candidates.
+            var checkWords = new List<string>();
+            foreach (var word in words)
+            {
+                string lower = word.ToLowerInvariant();
+                var wordPattern = "*" + EscapeWildcard(lower) + "*";
+                // Each word must appear somewhere in the path, the addin_name OR an alias term.
+                must.Add(Bool(should: new[]
+                {
+                    EnginePathSubstringQuery(lower),
+                    Wildcard(FLD_ADDIN_NAME, wordPattern),
+                    Wildcard(FLD_ALIAS_TERMS, wordPattern),
+                }));
+                if (lower.Length > 3) checkWords.Add(lower);
+            }
+
+            var prefixes = new List<string>();
+            if (folders != null)
+            {
+                // The folder any-of is ONE required clause.
+                var anyFolder = new List<string>();
+                foreach (var folder in folders)
+                {
+                    prefixes.Add(FolderPrefix(folder));
+                    anyFolder.Add(Prefix(FLD_PATH, FolderPrefix(folder)));
+                }
+                must.Add(Bool(should: anyFolder));
+            }
+            if (drive.HasValue)
+                must.Add(Prefix(FLD_PATH, char.ToLower(drive.Value) + ":"));
+            if (excludedFolders != null)
+                foreach (var excluded in excludedFolders)
+                {
+                    if (string.IsNullOrWhiteSpace(excluded)) continue;
+                    string lower = excluded.ToLowerInvariant().Replace('/', '\\').TrimEnd('\\');
+                    if (lower.Length == 0) continue;
+                    // The folder itself and what lies under "folder\", never a sibling "folderBar".
+                    mustNot.Add(EnginePathTermQuery(lower));
+                    mustNot.Add(Prefix(FLD_PATH, lower + "\\"));
+                }
+
+            int cap = limit > 0 ? limit : folders != null ? MaterializeCap : int.MaxValue;
+
+            // Per typed word: the docs the word reaches through addin_name / name_alias_terms (the
+            // file's own name) and through alias_terms (a folder above it, Torat Emet).
+            var lowerWords = Array.ConvertAll(words, w => w.ToLowerInvariant());
+            var ownNameDocsOfWord = new HashSet<ulong>[lowerWords.Length];
+            var aliasDocsOfWord = new HashSet<ulong>[lowerWords.Length];
+            var otherFieldDocs = new List<HashSet<ulong>>(checkWords.Count);
+            for (int w = 0; w < lowerWords.Length; w++)
+            {
+                string pattern = "*" + EscapeWildcard(lowerWords[w]) + "*";
+                ownNameDocsOfWord[w] = Addresses(index, Bool(should: new[] { Wildcard(FLD_ADDIN_NAME, pattern), Wildcard(FLD_NAME_ALIAS_TERMS, pattern) }));
+                aliasDocsOfWord[w] = Addresses(index, Wildcard(FLD_ALIAS_TERMS, pattern));
+                if (lowerWords[w].Length > 3)   // same order as checkWords
+                {
+                    var either = new HashSet<ulong>(ownNameDocsOfWord[w]);
+                    either.UnionWith(aliasDocsOfWord[w]);
+                    otherFieldDocs.Add(either);
+                }
+            }
+
+            var ranker = new EngineFolderRanker(input, SeforimDbCatalogTextNormalizer.TokenizeQuery(input), prefixes,
+                checkWords, otherFieldDocs, lowerWords, ownNameDocsOfWord, aliasDocsOfWord);
+            using (var matches = index.Search(Bool(must: must, mustNot: mustNot), ranker.RequestJson()))
+            {
+                ranker.Collect(matches);
+                total = ranker.Count;
+                foreach (var (entry, keys) in ranker.Top(cap))
+                {
+                    if (!entry.HasColumns || !entry.HasDate || (entry.Shape & ShapeStoredRead) != 0)
+                    {
+                        // Prefer the original-case add-in name; the lower-cased searchable copy is the fallback.
+                        using var doc = JsonDocument.Parse(matches.Document(entry.Address));
+                        results.Add(new PathEntry(StoredText(doc, FLD_PATH)!, StoredNumber(doc, FLD_DATE) ?? "0",
+                            StoredText(doc, FLD_ADDIN_NAME_DISPLAY) ?? StoredText(doc, FLD_ADDIN_NAME) ?? "") { Keys = keys });
+                        continue;
+                    }
+                    // The sort key lower-cases back to the path exactly (else ShapeStoredRead is set).
+                    results.Add(new PathEntry(entry.Path,
+                        entry.Date.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Keys = keys });
+                }
+            }
+            return results;
+        }
+
+        private static string StoredPath(DocumentMatches matches, ulong address)
+        {
+            using var doc = JsonDocument.Parse(matches.Document(address));
+            return StoredText(doc, FLD_PATH) ?? "";
+        }
+
+        private static string? StoredText(JsonDocument doc, string field)
+            => doc.RootElement.TryGetProperty(field, out var v) && v.GetArrayLength() > 0 ? v[0].GetString() : null;
+
+        private static string? StoredNumber(JsonDocument doc, string field)
+            => doc.RootElement.TryGetProperty(field, out var v) && v.GetArrayLength() > 0 ? v[0].GetRawText() : null;
+
+        /// <summary>Docs whose path holds <paramref name="lowerWord"/>: words of 3+ chars by their
+        /// trigrams (exact term lookups), shorter ones by a *word* wildcard (as PathSubstringQuery).</summary>
+        private static string EnginePathSubstringQuery(string lowerWord)
+        {
+            if (lowerWord.Length < 3)
+                return Wildcard(FLD_PATH, "*" + EscapeWildcard(lowerWord) + "*");
+            var all = new List<string>();
+            foreach (var trigram in PathTrigrams(lowerWord))
+                all.Add("{\"type\":\"term\",\"field\":\"" + FLD_PATH_TRIGRAMS + "\",\"value\":" + JsonString(trigram) + "}");
+            return Bool(must: all);
+        }
+
+        private static string Wildcard(string field, string pattern)
+            => "{\"type\":\"wildcard\",\"field\":\"" + field + "\",\"pattern\":" + JsonString(pattern) + "}";
+
+        private static string Prefix(string field, string value)
+            => "{\"type\":\"prefix\",\"field\":\"" + field + "\",\"value\":" + JsonString(value) + "}";
+
+        private static string Bool(IEnumerable<string>? must = null, IEnumerable<string>? should = null, IEnumerable<string>? mustNot = null)
+        {
+            var sb = new StringBuilder("{\"type\":\"bool\"");
+            void List(string name, IEnumerable<string>? items)
+            {
+                if (items == null) return;
+                sb.Append(",\"").Append(name).Append("\":[").Append(string.Join(",", items)).Append(']');
+            }
+            List("must", must);
+            List("should", should);
+            List("must_not", mustNot);
+            return sb.Append('}').ToString();
+        }
+
+        private static HashSet<ulong> Addresses(DocumentsIndex index, string queryJson)
+        {
+            using var m = index.Search(queryJson);
+            return new HashSet<ulong>(m.Addresses());
+        }
+
+        /// <summary>
+        /// FolderRankCollector over the engine's match columns: every match with its FULL catalog
+        /// ranking keys, read from index data alone, then ordered (keys, first matching folder in
+        /// the caller's order, then the path's sort key bytes). Nothing is capped while collecting.
+        /// </summary>
+        private sealed class EngineFolderRanker
+        {
+            internal struct Entry
+            {
+                public ulong Address;
+                public bool HasColumns; // path and name shape columns present (Lucene: both doc-values)
+                public bool HasDate;
+                public string Path;     // the path column, or the stored path when the column is missing
+                public byte[] SortKey;  // path_sort_dv: the upper-cased path's UTF-8
+                public long Shape;
+                public long Date;
+                public int Root;        // first matching folder's index in the caller's order (0xFF = none)
+                public RankKeys Keys;
+            }
+
+            private const int MaxWords = 64;
+
+            private readonly List<string> _words = new List<string>();  // distinct, index = bit
+            private readonly Dictionary<string, int> _wordIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            private readonly int[][][] _tokenAlternatives;
+            private readonly ulong _queryWordMask;
+            private readonly int[] _countWord;
+            private readonly int[] _countWanted;
+            private readonly int _queryWordCount;
+            private readonly int[] _orderWord;
+            private readonly List<string> _quotedKeys;
+            private readonly SeforimDbCatalogRankingKeys.ProximityScratch _proximity;
+            private readonly bool _measureProximity;
+            private readonly byte[][] _prefixKeys;            // each folder prefix as the sort key spells it
+            private readonly List<string> _checkWords;         // PathContainsCheck's words (null list = no check)
+            private readonly string[] _upperCheckWords;
+            private readonly List<HashSet<ulong>> _otherFieldDocs;
+            private readonly string[] _lowerSearchWords;
+            private readonly byte[][] _upperSearchWords;
+            private readonly ulong[] _searchWordBit;
+            private readonly HashSet<ulong>[] _ownNameDocsOfWord;
+            private readonly HashSet<ulong>[] _aliasDocsOfWord;
+
+            private readonly List<Entry> _entries = new List<Entry>();
+
+            // Per doc.
+            private readonly int[] _nameFreq;
+            private readonly List<int>[] _positions;
+            private readonly Func<int, List<int>> _positionsOfOrderWord;
+
+            public int Count { get; private set; }
+
+            public EngineFolderRanker(string query, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, List<string> prefixes,
+                List<string> checkWords, List<HashSet<ulong>> otherFieldDocs, string[] lowerSearchWords,
+                HashSet<ulong>[] ownNameDocsOfWord, HashSet<ulong>[] aliasDocsOfWord)
+            {
+                _prefixKeys = prefixes.Select(p => Encoding.UTF8.GetBytes(p.ToUpperInvariant())).ToArray();
+                _checkWords = checkWords;
+                _upperCheckWords = checkWords.Select(w => w.ToUpperInvariant()).ToArray();
+                _otherFieldDocs = otherFieldDocs;
+                _lowerSearchWords = lowerSearchWords;
+                _ownNameDocsOfWord = ownNameDocsOfWord;
+                _aliasDocsOfWord = aliasDocsOfWord;
+                _upperSearchWords = new byte[_lowerSearchWords.Length][];
+                _searchWordBit = new ulong[_lowerSearchWords.Length];
+                for (int i = 0; i < _lowerSearchWords.Length; i++)
+                {
+                    _upperSearchWords[i] = Encoding.UTF8.GetBytes(_lowerSearchWords[i].ToUpperInvariant());
+                    // The word as the index spells it: "bava-kamma" is the name words bava + kamma.
+                    foreach (var word in SeforimDbCatalogTextNormalizer.Tokenize(LocalFileNameWords.SeparatorsToSpaces(_lowerSearchWords[i])))
+                        _searchWordBit[i] |= Bit(WordIndex(word));
+                }
+                _tokenAlternatives = new int[tokens.Count][][];
+                for (int t = 0; t < tokens.Count; t++)
+                {
+                    var alts = tokens[t].Alternatives;
+                    _tokenAlternatives[t] = new int[alts.Length][];
+                    for (int a = 0; a < alts.Length; a++)
+                    {
+                        _tokenAlternatives[t][a] = new int[alts[a].Length];
+                        for (int w = 0; w < alts[a].Length; w++) _tokenAlternatives[t][a][w] = WordIndex(alts[a][w]);
+                    }
+                }
+                // No VariantLookup: file keys match words literally.
+                foreach (var word in SeforimDbCatalogRankingKeys.QueryWordSet(tokens, null))
+                    _queryWordMask |= Bit(WordIndex(word));
+                var counts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
+                _countWord = new int[counts.Count];
+                _countWanted = new int[counts.Count];
+                int c = 0;
+                foreach (var pair in counts)
+                {
+                    _countWord[c] = WordIndex(pair.Key);
+                    _countWanted[c++] = pair.Value;
+                    _queryWordCount += pair.Value;
+                }
+                var orderWords = SeforimDbCatalogRankingKeys.OrderWords(tokens);
+                _orderWord = new int[orderWords.Count];
+                for (int i = 0; i < orderWords.Count; i++) _orderWord[i] = WordIndex(orderWords[i]);
+                _measureProximity = orderWords.Count >= 2;
+                _proximity = new SeforimDbCatalogRankingKeys.ProximityScratch(orderWords);
+                var quoted = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(query);
+                _quotedKeys = quoted == null ? new List<string>() : new List<string>(quoted);
+
+                _nameFreq = new int[_words.Count];
+                _positions = new List<int>[_words.Count];
+                for (int i = 0; i < _positions.Length; i++) _positions[i] = new List<int>();
+                _positionsOfOrderWord = i => _positions[_orderWord[i]];
+            }
+
+            private int WordIndex(string word)
+            {
+                if (_wordIndex.TryGetValue(word, out int i)) return i;
+                _wordIndex[word] = _words.Count;
+                _words.Add(word);
+                return _words.Count - 1;
+            }
+
+            // A word past the 64th never sets a bit: treated as absent (a 65-word query).
+            private static ulong Bit(int index) => index < MaxWords ? 1UL << index : 0;
+
+            private int BitWords => Math.Min(_words.Count, MaxWords);
+
+            /// <summary>Columns: path, name_shape, date. Terms, in order: name_seq per word,
+            /// name_words and folder_words per word (the first 64), quoted_keys per key.</summary>
+            public string RequestJson()
+            {
+                var terms = new List<string>();
+                void Term(string field, string value)
+                    => terms.Add("{\"field\":\"" + field + "\",\"value\":" + JsonString(value) + "}");
+                foreach (var w in _words) Term(FLD_NAME_SEQ, w);
+                for (int i = 0; i < BitWords; i++) { Term(FLD_NAME_WORDS, _words[i]); Term(FLD_FOLDER_WORDS, _words[i]); }
+                foreach (var k in _quotedKeys) Term(FLD_QUOTED_KEYS, k);
+                return "{\"fast\":[\"" + FLD_PATH + "\",\"" + ENG_NAME_SHAPE + "\",\"" + FLD_DATE + "\"],\"positions\":["
+                       + string.Join(",", terms) + "]}";
+            }
+
+            /// <summary>Every match of the main query, in the engine's order (as Lucene collected in doc order).</summary>
+            public void Collect(DocumentMatches matches)
+            {
+                int n = matches.Count;
+                if (n == 0) return;
+                var addresses = matches.Addresses();
+                var paths = matches.Strings(0);
+                var shapes = matches.Numbers(1);
+                var dates = matches.Numbers(2);
+                int shapeAt = 0, dateAt = 0;
+                int words = _words.Count, bitWords = BitWords;
+                var seq = new DocumentPositions[words];
+                var seqAt = new int[words];
+                for (int i = 0; i < words; i++) seq[i] = matches.Positions(i);
+                var nameP = new DocumentPositions[bitWords];
+                var folderP = new DocumentPositions[bitWords];
+                for (int i = 0; i < bitWords; i++) { nameP[i] = matches.Positions(words + 2 * i); folderP[i] = matches.Positions(words + 2 * i + 1); }
+                var quotedP = new DocumentPositions[_quotedKeys.Count];
+                for (int q = 0; q < quotedP.Length; q++) quotedP[q] = matches.Positions(words + 2 * bitWords + q);
+
+                for (int d = 0; d < n; d++)
+                {
+                    // Positions arrive flattened per term: advance every word's cursor past this doc
+                    // even when the doc is dropped below.
+                    for (int i = 0; i < words; i++)
+                    {
+                        int cnt = (int)seq[i].Counts[d];
+                        _positions[i].Clear();
+                        for (int k = 0; k < cnt; k++) _positions[i].Add((int)seq[i].Values[seqAt[i] + k]);
+                        seqAt[i] += cnt;
+                    }
+                    ulong address = addresses[d];
+                    // A missing column value: Lucene read 0 from absent doc-values and the stored
+                    // fields for the path.
+                    bool hasShape = shapes.Counts[d] > 0, hasDate = dates.Counts[d] > 0;
+                    long shape = hasShape ? (long)shapes.Values[shapeAt] : 0;
+                    long date = hasDate ? (long)dates.Values[dateAt] : 0;
+                    shapeAt += (int)shapes.Counts[d];
+                    dateAt += (int)dates.Counts[d];
+                    bool hasPath = paths[d].Length > 0;
+                    string path = hasPath ? paths[d][0] : StoredPath(matches, address);
+                    bool fromSortKey = hasPath && hasShape && (shape & ShapeStoredRead) == 0;
+                    // The check on the upper-cased string: for a doc read from the sort key it is
+                    // the same as the sort key's bytes (the key round-trips, else the flag is set).
+                    string upperPath = fromSortKey ? path.ToUpperInvariant() : "";
+                    if (!PathContains(address, path, upperPath, fromSortKey)) continue;
+                    byte[] sortKey = Encoding.UTF8.GetBytes(fromSortKey ? upperPath : path.ToUpperInvariant());
+
+                    ulong inName = 0, inFolders = 0;
+                    for (int i = 0; i < bitWords; i++)
+                    {
+                        if (nameP[i].Counts[d] > 0) inName |= 1UL << i;
+                        if (folderP[i].Counts[d] > 0) inFolders |= 1UL << i;
+                    }
+                    // name_seq holds the same words as name_words: no query word in the name
+                    // means nothing to read there (Lucene skipped the postings then).
+                    for (int i = 0; i < words; i++)
+                    {
+                        if (inName == 0) _positions[i].Clear();
+                        _nameFreq[i] = _positions[i].Count;
+                    }
+
+                    long nameShape = inName == 0 ? 0 : shape;
+                    int titleWords = (int)(nameShape & 0xFFFF);
+                    int titleDistinct = (int)((nameShape >> 16) & 0xFFFF);
+                    int distinctFound = PopCount(inName & _queryWordMask);
+                    bool covered = titleDistinct > 0 && distinctFound == titleDistinct;
+
+                    bool nameHoldsEveryWord = EveryToken(inName);
+                    bool everyWordPlaced = false;
+                    int partlyMatched = 0;
+                    if (!nameHoldsEveryWord)
+                        nameHoldsEveryWord = MeasureWordsInsideName(address, path, sortKey, fromSortKey, inName, inFolders, out partlyMatched, out everyWordPlaced);
+
+                    var keys = new RankKeys
+                    {
+                        IsLiteral = nameHoldsEveryWord || everyWordPlaced || EveryToken(inName | inFolders),
+                        MatchesTitleOrAuthor = nameHoldsEveryWord,
+                        WordsPartlyMatched = partlyMatched,
+                        TitleCovered = covered,
+                        TitleDistinctWords = distinctFound,
+                        TitleLengthGap = Math.Abs(titleWords - _queryWordCount),
+                        LeafCovered = covered,
+                        WordsMatched = WordsMatched(),
+                    };
+                    for (int q = 0; q < quotedP.Length; q++)
+                        if (quotedP[q].Counts[d] > 0) { keys.QuotedFormMatch = true; break; }
+                    if (_measureProximity) _proximity.Measure(_positionsOfOrderWord, ref keys);
+
+                    int root = 0xFF;
+                    for (int i = 0; i < _prefixKeys.Length; i++)
+                        if (StartsWith(sortKey, _prefixKeys[i])) { root = Math.Min(i, 0xFF); break; }
+
+                    _entries.Add(new Entry { Address = address, HasColumns = hasPath && hasShape, HasDate = hasDate, Path = path, SortKey = sortKey, Shape = shape, Date = date, Root = root, Keys = keys });
+                    Count++;
+                }
+            }
+
+            /// <summary>PathContainsCheck: every check word is in the path (as the sort key's
+            /// upper-cased bytes, or the stored path when flagged) or reaches the doc through
+            /// addin_name / alias_terms.</summary>
+            private bool PathContains(ulong address, string path, string upperPath, bool fromSortKey)
+            {
+                for (int i = 0; i < _checkWords.Count; i++)
+                {
+                    if (_otherFieldDocs[i].Contains(address)) continue;
+                    if (fromSortKey)
+                    {
+                        if (upperPath.IndexOf(_upperCheckWords[i], StringComparison.Ordinal) < 0) return false;
+                        continue;
+                    }
+                    if (path.IndexOf(_checkWords[i], StringComparison.Ordinal) < 0) return false;
+                }
+                return true;
+            }
+
+            /// <summary>FolderRankCollector.MeasureWordsInsideName: which typed words the file's
+            /// name HOLDS (inside the name, or its add-in name / name alias).</summary>
+            private bool MeasureWordsInsideName(ulong address, string path, byte[] sortKey, bool fromSortKey,
+                ulong inName, ulong inFolders, out int partlyMatched, out bool everyWordPlaced)
+            {
+                partlyMatched = 0;
+                everyWordPlaced = false;
+                int n = _upperSearchWords.Length;
+                if (n == 0) return false;
+
+                int start = sortKey.Length, end = sortKey.Length;
+                string? storedName = null;
+                if (fromSortKey)
+                {
+                    // '\' is a single byte that never occurs inside a multi-byte UTF-8 char.
+                    while (start > 0 && sortKey[start - 1] != (byte)'\\') start--;
+                }
+                else
+                {
+                    storedName = LocalFileNameWords.FileName(path);
+                }
+
+                int held = 0;
+                everyWordPlaced = true;
+                for (int i = 0; i < n; i++)
+                {
+                    bool holds = _ownNameDocsOfWord[i].Contains(address);
+                    if (!holds && fromSortKey)
+                        holds = IndexOf(sortKey, start, end, _upperSearchWords[i]) >= 0;
+                    else if (!holds)
+                        holds = storedName!.IndexOf(_lowerSearchWords[i], StringComparison.Ordinal) >= 0;
+
+                    if (holds)
+                    {
+                        held++;
+                        if (!WholeWordsIn(inName, _searchWordBit[i])) partlyMatched++;
+                    }
+                    else if (!WholeWordsIn(inName | inFolders, _searchWordBit[i]) && !_aliasDocsOfWord[i].Contains(address))
+                    {
+                        everyWordPlaced = false;
+                    }
+                }
+                return held == n;
+            }
+
+            private static int IndexOf(byte[] hay, int from, int to, byte[] needle)
+            {
+                for (int at = from; at + needle.Length <= to; at++)
+                {
+                    int k = 0;
+                    while (k < needle.Length && hay[at + k] == needle[k]) k++;
+                    if (k == needle.Length) return at;
+                }
+                return -1;
+            }
+
+            private static bool StartsWith(byte[] key, byte[] prefix)
+            {
+                if (key.Length < prefix.Length) return false;
+                for (int i = 0; i < prefix.Length; i++) if (key[i] != prefix[i]) return false;
+                return true;
+            }
+
+            private static bool WholeWordsIn(ulong present, ulong wordBits)
+                => wordBits != 0 && (present & wordBits) == wordBits;
+
+            private int WordsMatched()
+            {
+                int matched = 0;
+                for (int c = 0; c < _countWord.Length; c++)
+                    matched += Math.Min(_nameFreq[_countWord[c]], _countWanted[c]);
+                return matched;
+            }
+
+            private bool EveryToken(ulong present)
+            {
+                if (_tokenAlternatives.Length == 0) return false;
+                foreach (var alts in _tokenAlternatives)
+                {
+                    bool any = false;
+                    foreach (var alt in alts)
+                    {
+                        bool all = true;
+                        foreach (int w in alt)
+                            if ((present & Bit(w)) == 0 || w >= MaxWords) { all = false; break; }
+                        if (all) { any = true; break; }
+                    }
+                    if (!any) return false;
+                }
+                return true;
+            }
+
+            private static int PopCount(ulong x)
+            {
+                int c = 0;
+                while (x != 0) { x &= x - 1; c++; }
+                return c;
+            }
+
+            private static int CompareBytes(byte[] a, byte[] b)
+            {
+                int n = Math.Min(a.Length, b.Length);
+                for (int i = 0; i < n; i++) if (a[i] != b[i]) return a[i] - b[i];
+                return a.Length - b.Length;
+            }
+
+            /// <summary>The best <paramref name="cap"/> matches, best first: ranking keys, first
+            /// matching folder, then the path's sort key bytes (Lucene: path ord in a segment,
+            /// path bytes across segments - the same order).</summary>
+            public List<(Entry Entry, RankKeys Keys)> Top(int cap)
+            {
+                var all = _entries;
+                int Compare(int x, int y)
+                {
+                    var a = all[x]; var b = all[y];
+                    int c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, _measureProximity);
+                    if (c == 0) c = a.Root.CompareTo(b.Root);
+                    if (c == 0) c = CompareBytes(a.SortKey, b.SortKey);
+                    return c != 0 ? c : x.CompareTo(y);   // a total order: the same top whichever way it is selected
+                }
+                int[] order;
+                if (cap >= all.Count)
+                {
+                    order = Enumerable.Range(0, all.Count).ToArray();
+                }
+                else
+                {
+                    // The best cap only: a bounded heap whose root is the worst kept entry.
+                    var heap = new PriorityQueue<int, int>(cap + 1, Comparer<int>.Create((x, y) => Compare(y, x)));
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        if (heap.Count < cap) heap.Enqueue(i, i);
+                        else if (cap > 0 && Compare(i, heap.Peek()) < 0) heap.EnqueueDequeue(i, i);
+                    }
+                    order = new int[heap.Count];
+                    for (int k = 0; heap.Count > 0; k++) order[k] = heap.Dequeue();
+                }
+                Array.Sort(order, Compare);
+                var top = new List<(Entry, RankKeys)>(order.Length);
+                foreach (int i in order) top.Add((all[i], all[i].Keys));
+                return top;
+            }
+        }
+    }
+}

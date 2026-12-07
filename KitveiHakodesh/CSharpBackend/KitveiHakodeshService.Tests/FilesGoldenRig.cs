@@ -31,6 +31,14 @@ internal static class FilesGoldenRig
         using var index = new LocalFileIndex(indexDir);
         var paths = AllPaths(index);
         Console.WriteLine($"docs: {paths.Count}");
+        return RunQueries(paths, outDir, tag, (q, folders) => (index.Search(q, null, folders, 0, out int total), total));
+    }
+
+    /// <summary>The rig's query loop over any search with LocalFileIndex.Search's contract
+    /// (folders null = unscoped): the Lucene index or the engine port.</summary>
+    private static int RunQueries(List<string> paths, string outDir, string tag,
+        Func<string, IReadOnlyCollection<string>?, (List<PathEntry> Entries, int Total)> search)
+    {
 
         string folderFile = Path.Combine(outDir, "folders.txt");
         if (!File.Exists(folderFile))
@@ -50,13 +58,13 @@ internal static class FilesGoldenRig
         for (int q = 0; q < queries.Length; q++)
         {
             var sw = Stopwatch.StartNew();
-            var entries = index.Search(queries[q], null, 0, out int total);
+            var (entries, total) = search(queries[q], null);
             unscopedMs.Add(sw.Elapsed.TotalMilliseconds);
             sb.Append(q).Append("\tU\t").Append(total).Append('\t');
             AppendPaths(sb, entries.Select(e => e.DateMs == "0" ? e.Path : e.Path + "@" + e.DateMs));   // a real file's date with it
 
             sw.Restart();
-            var scoped = index.Search(queries[q], null, folders, 0, out int scopedTotal);
+            var (scoped, scopedTotal) = search(queries[q], folders);
             var ranked = UserSpaceSearch.Rank(queries[q], roots, null, scoped, CancellationToken.None);
             scopedMs.Add(sw.Elapsed.TotalMilliseconds);
             sb.Append(q).Append("\tF\t").Append(scopedTotal).Append('\t');
@@ -247,6 +255,31 @@ internal static class FilesGoldenRig
 
     /// <summary>One position of a term in a document, as a checksum term (shared with LocalFileIndex.PositionsChecksums).</summary>
     internal static long Checksum(string path, uint position) => LocalFileIndex.PositionChecksum(path, position);
+
+    /// <summary>--files-golden-engine &lt;workDir&gt; &lt;tag&gt;: the search port's check. Builds the
+    /// engine index from &lt;workDir&gt;/paths.txt (with the dated subset) through EngineWriter and
+    /// runs the rig's queries (&lt;workDir&gt;/queries.txt, folders.txt) through
+    /// LocalFileIndex.EngineSearchView.SearchUnderFolders into results-&lt;tag&gt;.txt, to diff against the
+    /// Lucene baseline (golden/files/results-lucene.txt).</summary>
+    public static int RunEngine(string workDir, string tag)
+    {
+        var paths = File.ReadAllLines(Path.Combine(workDir, "paths.txt"), Encoding.UTF8);
+        string indexDir = Path.Combine(workDir, "engine-" + tag);
+        if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        var sw = Stopwatch.StartNew();
+        using var engine = SeforimSearch.Engine.DocumentsIndex.Create(indexDir, LocalFileIndex.EngineSchemaSpec);
+        WithDatedFiles(workDir, paths, () =>
+        {
+            using var w = new LocalFileIndex.EngineWriter(engine.OpenWriter(64L << 20, 1));
+            foreach (var p in paths) w.AddDocument(LocalFileIndex.DocumentParts.Of(p, null));
+        });
+        engine.Reload();
+        Console.WriteLine($"engine build: {paths.Length} paths in {sw.ElapsedMilliseconds} ms");
+        var indexed = paths.Select(p => p.ToLowerInvariant()).ToList();
+        using var view = new LocalFileIndex.EngineSearchView(engine);
+        return RunQueries(indexed, workDir, tag, (q, folders) =>
+            (view.SearchUnderFolders(q, null, folders, null, 0, out int total), total));
+    }
 
     public static int RunSynthetic(string workDir, string tag)
     {
