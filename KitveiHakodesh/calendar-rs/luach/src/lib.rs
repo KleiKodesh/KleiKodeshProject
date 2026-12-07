@@ -14,6 +14,7 @@ mod he_po;
 pub mod holidays;
 pub mod home_learning;
 pub mod learning;
+#[rustfmt::skip]
 mod learning_data;
 pub mod molad;
 pub mod sedra;
