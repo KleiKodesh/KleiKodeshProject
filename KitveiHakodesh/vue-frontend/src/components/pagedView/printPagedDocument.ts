@@ -76,7 +76,6 @@ export async function printPagedDocument(options: PrintPagedDocumentOptions): Pr
       zoom: 1, decorate: options.decorate, levelColumnEnds: options.levelColumnEnds,
       fit: null, scrollMode: 'vertical', spread: 'none', markerNumberFormat: options.markerNumberFormat ?? null,
       snapshot: saved,
-      layoutWholeDocument: true,
       onLayoutProgress: percent => {
         if (percent !== null) options.onProgress?.({ phase: 'layout', percent })
         if (percent === null) resolveFinished()

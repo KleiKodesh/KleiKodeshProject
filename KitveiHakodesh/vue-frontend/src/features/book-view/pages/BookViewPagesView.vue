@@ -163,7 +163,9 @@ const lineDecorations: LineDecorations = {
 }
 
 // ── Reading on the pages: the lines view's own select / copy / highlight / note / tooltip / menu wiring ──
-const pagesElement = ref<HTMLElement | null>(null)
+const host = ref<InstanceType<typeof PagedViewHost> | null>(null)
+/** The pages' scrolling element: there once the Pages view opened (its scroller is made at the reading position). */
+const pagesElement = computed(() => host.value?.hostElement() ?? null)
 /** Bumped by a highlight or note edit: the pages are drawn again from fresh HTML, the layout kept (same document key). */
 const annotationsRevision = ref(0)
 const bookTitle = paneNavigation.activeTab.title
@@ -316,7 +318,6 @@ const currentMatch = computed(() => props.currentMatchLineIndex != null && highl
   : null)
 
 // ── The reading position ──
-const host = ref<InstanceType<typeof PagedViewHost> | null>(null)
 const startLine = props.initialLineIndex ?? props.initialScrollIndex ?? 0
 let topLine = startLine
 function onTopBlock(line: number, byJump = false) {
@@ -435,7 +436,6 @@ defineExpose({
     @top-block="onTopBlock"
     @page-info="emit('pageInfo', $event)"
     @zoom-change="(percent: number) => (fitZoom = percent)"
-    @vue:mounted="pagesElement = host?.hostElement() ?? null"
     @click="interactions.onMarkerClick"
     @contextmenu="interactions.contextMenuRef.value?.show($event)"
   />
