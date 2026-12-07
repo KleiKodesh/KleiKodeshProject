@@ -54,15 +54,6 @@ public sealed partial class SeforimDbCatalogIndex
         void Commit();
     }
 
-    /// <summary>The Lucene writer (until the search half moves to the engine).</summary>
-    private sealed class LuceneCatalogDocSink(Lucene.Net.Index.IndexWriter writer) : ICatalogDocSink
-    {
-        public void Add(in CatalogDocInput d) => writer.AddDocument(MakeDoc(
-            d.catalogPath, d.authors, d.bookId, d.lineIndex, d.fullTocPath, d.titleLength, d.level,
-            d.treeOrder, d.structureId, d.categoryAncestors, d.mainWork));
-        public void Commit() => writer.Commit();
-    }
-
     /// <summary>The engine writer: documents are buffered and sent in batches.</summary>
     internal sealed class EngineCatalogDocSink(DocumentsWriter writer) : ICatalogDocSink
     {
@@ -184,29 +175,5 @@ public sealed partial class SeforimDbCatalogIndex
             if (keys.Count > 0) doc[FieldQuotedKey] = keys;
             return doc;
         }
-    }
-
-    /// <summary>Builds the catalog index on the engine into <paramref name="directory"/> from
-    /// the same build pass as the Lucene index. The final commit carries <paramref name="dbHash"/>
-    /// as its payload: an index whose payload is missing or different is incomplete or stale.
-    /// Returns the number of documents written.</summary>
-    public int BuildEngineIndex(string directory, string dbHash, CancellationToken ct = default)
-    {
-        // Never wipe the live index or a folder holding it.
-        string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        string live = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootPath));
-        if (string.Equals(target, live, StringComparison.Ordinal)
-            || live.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            throw new ArgumentException("the engine index directory must not be the live index or one of its parents", nameof(directory));
-        if (System.IO.Directory.Exists(directory)) System.IO.Directory.Delete(directory, recursive: true);
-        System.IO.Directory.CreateDirectory(directory);
-        using var index = DocumentsIndex.Create(directory, EngineSchemaSpec);
-        using var writer = index.OpenWriter(128L * 1024 * 1024);
-        var sink = new EngineCatalogDocSink(writer);
-        int docs = BuildInPlace(onProgress: null, ct, sink);
-        sink.Flush();
-        writer.Commit(dbHash);
-        writer.Merge();
-        return docs;
     }
 }

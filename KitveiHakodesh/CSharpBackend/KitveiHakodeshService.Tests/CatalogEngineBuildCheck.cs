@@ -5,7 +5,7 @@ using SeforimSearch.Engine;
 namespace KitveiHakodeshService.Tests;
 
 /// <summary>
-/// Catalog port, stage 2: builds the catalog index on the engine (&lt;outDir&gt;/engine-&lt;tag&gt;)
+/// Catalog port: builds the catalog index (&lt;outDir&gt;/engine-&lt;tag&gt;, if missing)
 /// and compares it with the Lucene golden index (&lt;outDir&gt;/index-&lt;luceneTag&gt;): document
 /// count, and per text field every term with its document count (both dictionaries are in
 /// UTF-8 byte order). Prints counts and the first differences only (no term text).
@@ -24,11 +24,16 @@ internal static class CatalogEngineBuildCheck
     {
         string luceneDir = Path.Combine(outDir, "index-" + luceneTag);
         string engineDir = Path.Combine(outDir, "engine-" + tag);
-        var catalog = new CatalogTocIndex(luceneDir, dbPath);
-        var sw = Stopwatch.StartNew();
-        int built = catalog.BuildEngineIndex(engineDir, CatalogTocIndex.ComputeDbHash(dbPath));
-        Console.WriteLine($"engine build: {built} docs in {sw.Elapsed.TotalMinutes:F2} min");
-        catalog.Dispose();
+        Directory.CreateDirectory(engineDir);
+        using (var catalog = new CatalogTocIndex(engineDir, dbPath))
+        {
+            if (catalog.ActiveHash is null)
+            {
+                var sw = Stopwatch.StartNew();
+                int built = catalog.BuildAndSwitch(CatalogTocIndex.ComputeDbHash(dbPath));
+                Console.WriteLine($"engine build: {built} docs in {sw.Elapsed.TotalMinutes:F2} min");
+            }
+        }
 
         int failures = 0;
         using var engine = DocumentsIndex.Open(engineDir);

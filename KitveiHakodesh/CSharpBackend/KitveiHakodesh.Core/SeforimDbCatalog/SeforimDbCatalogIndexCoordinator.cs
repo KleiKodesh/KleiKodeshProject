@@ -415,15 +415,20 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             }, null, delay, Timeout.InfiniteTimeSpan);
         }
 
-        /// <summary>Lucene could not take its write lock (or Windows reported a sharing/lock
-        /// violation on an index file): someone else is writing, so this is "retry later".
-        /// Matched by type NAME so this file needs no Lucene type.</summary>
+        /// <summary>The index could not take its write lock (or Windows reported a sharing/lock
+        /// violation on an index file): someone else is writing, so this is "retry later".</summary>
         private static bool IsIndexLockContention(Exception ex)
         {
             for (Exception? e = ex; e != null; e = e.InnerException)
             {
                 if (string.Equals(e.GetType().Name, "LockObtainFailedException", StringComparison.Ordinal))
                     return true;
+                // The engine's index writer lock is held by another writer.
+                if (e is SeforimSearch.Engine.SeforimEngineException
+                    && (e.Message.Contains("LockBusy", StringComparison.Ordinal) || e.Message.Contains("Lockfile", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                // Windows refuses to delete an index file another process (or a mapping) holds.
+                if (e is UnauthorizedAccessException) return true;
                 if (e is IOException)
                 {
                     int code = e.HResult & 0xFFFF;

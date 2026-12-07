@@ -370,13 +370,13 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
     Directory.CreateDirectory(dir);
     try
     {
-        // No ver file yet (never built) → no ActiveHash → the service must build.
+        // No index yet (never built) → no ActiveHash → the service must build.
         using (var idx = new CatalogTocIndex(dir, dbPath))
             if (idx.ActiveHash != null) Fail("decision: unbuilt index reported a non-null ActiveHash");
 
-        // Simulate a completed build for the current stamp by writing the ver file.
+        // Simulate a completed build for the current stamp: an index whose last commit carries it.
         string stamp = CatalogTocIndex.ComputeDbHash(dbPath);
-        File.WriteAllText(Path.Combine(dir, "catalogtoc.ver"), stamp);
+        CommitCatalogPayload(dir, stamp, fresh: true);
 
         using (var idx = new CatalogTocIndex(dir, dbPath))
         {
@@ -388,12 +388,12 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
                 Fail("decision: a changed stamp was wrongly treated as up-to-date");
         }
 
-        // A blank/garbage ver file (interrupted build) → treated as no complete index.
-        File.WriteAllText(Path.Combine(dir, "catalogtoc.ver"), "   ");
+        // A later commit without the hash (an interrupted build's interim commit) → no complete index.
+        CommitCatalogPayload(dir, null, fresh: false);
         using (var idx = new CatalogTocIndex(dir, dbPath))
             if (idx.ActiveHash != null) Fail("decision: blank ver file did not read as null (would skip rebuild)");
 
-        Console.WriteLine("rebuild-decision check: OK (unbuilt→build, fresh→skip, changed→rebuild, blank→build)");
+        Console.WriteLine("rebuild-decision check: OK (unbuilt→build, fresh→skip, changed→rebuild, interrupted→build)");
     }
     finally
     {
@@ -1049,3 +1049,15 @@ Console.WriteLine($"total failures:          {failures}");
 
 Console.WriteLine(failures == 0 ? "\nSPEC: PASS" : "\nSPEC: FAIL");
 return failures == 0 ? 0 : 1;
+
+// A catalog index directory whose last commit carries `payload` (null = none): what a finished
+// (or an interrupted) build leaves, without running one.
+static void CommitCatalogPayload(string dir, string? payload, bool fresh)
+{
+    using var index = fresh
+        ? SeforimSearch.Engine.DocumentsIndex.Create(dir, "{\"fields\":[{\"name\":\"n\",\"type\":\"u64\",\"fast\":true}]}")
+        : SeforimSearch.Engine.DocumentsIndex.Open(dir);
+    using var writer = index.OpenWriter(16L * 1024 * 1024, 1);
+    writer.Add("[{\"n\":1}]");
+    writer.Commit(payload);
+}

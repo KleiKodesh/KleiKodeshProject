@@ -1,128 +1,117 @@
-using Lucene.Net.Analysis;
-using Lucene.Net.Analysis.TokenAttributes;
-using Lucene.Net.Documents;
-using Lucene.Net.Index;
-using Lucene.Net.Search;
-using Lucene.Net.Store;
-using Lucene.Net.Util;
-using Microsoft.Data.Sqlite;
+using System.Text;
+using System.Text.Json;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDb;
+using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 
 /// <summary>
-/// The SEARCH half of <see cref="SeforimDbCatalogIndex"/> - and the reader lifecycle,
-/// because a reader is not a job, it is how the searcher holds its resource. The build
+/// The SEARCH half of <see cref="SeforimDbCatalogIndex"/> - and the open index's lifecycle,
+/// because an open index is not a job, it is how the searcher holds its resource. The build
 /// half and the class doc live in SeforimDbCatalogIndexer.cs; one type, two files,
-/// because both halves share one lock, one directory handle and one reader.
+/// because both halves share one lock and one open index.
 /// </summary>
 public sealed partial class SeforimDbCatalogIndex
 {
-    // ── Open / refresh ──────────────────────────────────────────────────────────
+    // ── Open / release ──────────────────────────────────────────────────────────
 
-    /// <summary>Open a reader on the committed on-disk index if one exists. Idempotent;
-    /// the reader is opened once and reused. (During a build the reader is a near-real-
-    /// time reader off the live writer instead — see <see cref="RefreshNrtLocked"/>.)</summary>
+    /// <summary>The open index with a reference count: the owner holds one reference and
+    /// every search in flight (or ordered result held for paging) one more, so releasing the
+    /// owner's reference while idle, or a rebuild replacing the index, never closes it under
+    /// a search. The index closes when the last reference goes.</summary>
+    internal sealed class IndexLease(DocumentsIndex index)
+    {
+        private int _refs = 1;
+        private readonly ManualResetEventSlim _closed = new(false);
+        public DocumentsIndex Index { get; } = index;
+
+        /// <summary>Waits until the last reference is gone and the index closed.</summary>
+        public bool WaitClosed(TimeSpan timeout) => _closed.Wait(timeout);
+
+        public bool TryAcquire()
+        {
+            lock (this)
+            {
+                if (_refs == 0) return false;
+                _refs++;
+                return true;
+            }
+        }
+
+        public void Release()
+        {
+            bool close;
+            lock (this) close = --_refs == 0;
+            if (!close) return;
+            Index.Dispose();
+            _closed.Set();
+        }
+    }
+
+    /// <summary>Open the committed on-disk index if one exists. Idempotent; the index is
+    /// opened once and reused. (During a build the open index is the one being built.)</summary>
     public bool TryOpenActive()
     {
         lock (_lock)
         {
-            if (_searcher is not null) return true;
-            return OpenCommittedLocked();
-        }
-    }
-
-    private bool OpenCommittedLocked()
-    {
-        FSDirectory? dir = null;
-        try
-        {
-            if (!System.IO.Directory.Exists(rootPath)) return false;
-            dir = _dir ?? FSDirectory.Open(rootPath);
-            if (!DirectoryReader.IndexExists(dir))
+            if (_lease is not null) return true;
+            try
             {
-                if (!ReferenceEquals(dir, _dir)) dir.Dispose();
+                if (!File.Exists(Path.Combine(rootPath, "meta.json"))) return false;
+                _lease = new IndexLease(DocumentsIndex.Open(rootPath));
+                return true;
+            }
+            catch
+            {
                 return false;
             }
-            var reader = DirectoryReader.Open(dir);
-            SwapReaderLocked(dir, reader);
-            return true;
-        }
-        catch
-        {
-            if (!ReferenceEquals(dir, _dir)) dir?.Dispose();
-            return false;
         }
     }
 
-    /// <summary>Open (or reopen) a near-real-time reader off the live build writer so
-    /// documents added so far become searchable mid-build. Cheap when nothing changed
-    /// (OpenIfChanged returns null and the current reader is kept). No-op if no build
-    /// is running.</summary>
-    private void RefreshNrtLocked()
+    /// <summary>A reference on the open index, released by the caller; false when none is open.</summary>
+    private bool TryAcquireIndex(out IndexLease lease)
     {
-        if (_writer is null) return;
-        try
+        lock (_lock)
         {
-            DirectoryReader reader = _reader is not null
-                ? DirectoryReader.OpenIfChanged(_reader, _writer, applyAllDeletes: true) ?? _reader
-                : DirectoryReader.Open(_writer, applyAllDeletes: true);
-            if (!ReferenceEquals(reader, _reader))
-                SwapReaderLocked(_dir, reader);
+            lease = _lease!;
+            return _lease is not null && _lease.TryAcquire();
         }
-        catch { /* keep serving the current reader */ }
-    }
-
-    /// <summary>Install a new reader/searcher, disposing the previous reader. The
-    /// directory handle is kept alive for the index's lifetime.</summary>
-    private void SwapReaderLocked(FSDirectory? dir, DirectoryReader reader)
-    {
-        var old = _reader;
-        _dir = dir;
-        _reader = reader;
-        _searcher = new IndexSearcher(reader);
-        if (!ReferenceEquals(old, reader)) old?.Dispose();
     }
 
     /// <summary>Total docs in the open index (0 when none is open).</summary>
     public int DocCount()
     {
         TryOpenActive();
-        lock (_lock) return _reader?.NumDocs ?? 0;
+        if (!TryAcquireIndex(out var lease)) return 0;
+        try { return (int)lease.Index.Info().NumDocs; }
+        finally { lease.Release(); }
     }
 
     /// <summary>What this index keeps resident right now (diagnostics).</summary>
     public string DescribeResidentState()
     {
         lock (_lock)
-            return $"reader={(_reader is null ? "closed" : "open")} writer={(_writer is null ? "none" : "open")}";
+            return $"reader={(_lease is null ? "closed" : "open")} writer={(_building ? "open" : "none")}";
     }
 
     /// <summary>
-    /// Drop the open reader/searcher so their retained state (segment term indexes,
-    /// doc-values, materialized stored-field buffers) is freed while the service is idle
-    /// — the catalog counterpart to clearing the SQLite pools. The next search reopens
-    /// the committed reader lazily via <see cref="TryOpenActive"/>; the OS file cache
-    /// still holds the hot index pages, so the reopen is cheap.
-    ///
-    /// A near-real-time reader off a LIVE build writer is left untouched — releasing it
-    /// mid-build would abandon partial results and the writer is still growing. So this
-    /// is a no-op while a build is in flight (the caller also gates on IsBusy). The
-    /// directory handle is kept: it is a handful of bytes and avoids re-probing the FS.
-    /// Returns true if a reader was actually released.
+    /// Drop the open index so its retained state (term dictionaries, columns, caches) is freed
+    /// while the service is idle — the catalog counterpart to clearing the SQLite pools. The
+    /// next search reopens it lazily via <see cref="TryOpenActive"/>; the OS file cache still
+    /// holds the hot index pages, so the reopen is cheap. A no-op while a build is writing
+    /// into it. Returns true if the index was actually released.
     /// </summary>
     public bool ReleaseIdleReader()
     {
         lock (_lock)
         {
-            if (_writer is not null) return false; // build in flight — keep the NRT reader
-            if (_reader is null) return false;     // nothing open
-            // Dispose drops only the OWNER's reference: a search that took its own
-            // reference (TryAcquireSearcher) keeps the reader open until it finishes.
-            _reader.Dispose();
-            _reader = null;
-            _searcher = null;
+            if (_building) return false;      // build in flight — keep the index it writes
+            if (_lease is null) return false; // nothing open
+            // Drops only the OWNER's reference: a search that took its own keeps the index
+            // open until it finishes.
+            _lease.Release();
+            _lease = null;
             return true;
         }
     }
@@ -131,14 +120,96 @@ public sealed partial class SeforimDbCatalogIndex
     {
         lock (_lock)
         {
-            _reader?.Dispose();
-            _reader = null;
-            _searcher = null;
-            _writer?.Dispose();
-            _writer = null;
-            _dir?.Dispose();
-            _dir = null;
+            _lease?.Release();
+            _lease = null;
         }
+    }
+
+    // ── Query trees (the engine's DocQuery JSON) ─────────────────────────────────
+
+    /// <summary>Builds the engine's query JSON. Each method returns one node.</summary>
+    internal static class Q
+    {
+        public static string Term(string field, string value) => $"{{\"type\":\"term\",\"field\":{Str(field)},\"value\":{Str(value)}}}";
+        public static string TermU64(string field, ulong value) => $"{{\"type\":\"term\",\"field\":{Str(field)},\"value\":{value}}}";
+        public static string Terms(string field, IEnumerable<string> values) => $"{{\"type\":\"terms\",\"field\":{Str(field)},\"values\":[{string.Join(",", values.Select(Str))}]}}";
+        public static string Prefix(string field, string value) => $"{{\"type\":\"prefix\",\"field\":{Str(field)},\"value\":{Str(value)}}}";
+        /// <summary>Lucene's FuzzyQuery(term, maxEdits): transpositions count one edit, no prefix.</summary>
+        public static string Fuzzy(string field, string value, int distance) =>
+            $"{{\"type\":\"fuzzy\",\"field\":{Str(field)},\"value\":{Str(value)},\"distance\":{distance},\"transposition\":true}}";
+        public static string Const(string query, float score) =>
+            $"{{\"type\":\"const\",\"score\":{score.ToString("R", System.Globalization.CultureInfo.InvariantCulture)},\"query\":{query}}}";
+        public static string Bool(IEnumerable<string>? must = null, IEnumerable<string>? should = null, IEnumerable<string>? mustNot = null)
+        {
+            var sb = new StringBuilder("{\"type\":\"bool\"");
+            void Part(string name, IEnumerable<string>? clauses)
+            {
+                if (clauses is null) return;
+                var list = clauses.ToList();
+                if (list.Count == 0) return;
+                sb.Append(",\"").Append(name).Append("\":[").Append(string.Join(",", list)).Append(']');
+            }
+            Part("must", must);
+            Part("should", should);
+            Part("must_not", mustNot);
+            return sb.Append('}').ToString();
+        }
+
+        /// <summary>The search's request: fast columns and the terms whose positions (or presence) to read.</summary>
+        public static string Request(IEnumerable<string> fast, IEnumerable<(string Field, string Value)>? positions = null, bool scores = false)
+        {
+            var sb = new StringBuilder("{\"fast\":[").Append(string.Join(",", fast.Select(Str))).Append("],\"positions\":[");
+            if (positions is not null)
+                sb.Append(string.Join(",", positions.Select(p => $"{{\"field\":{Str(p.Field)},\"value\":{Str(p.Value)}}}")));
+            return sb.Append("],\"scores\":").Append(scores ? "true" : "false").Append('}').ToString();
+        }
+
+        public static string Str(string s)
+        {
+            var sb = new StringBuilder(s.Length + 2).Append('"');
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    default:
+                        if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            return sb.Append('"').ToString();
+        }
+    }
+
+    /// <summary>A u64 column as one value per match (a match without a value reads 0, as
+    /// Lucene's numeric doc-values did).</summary>
+    internal static ulong[] Column(DocumentMatches matches, int column)
+    {
+        var numbers = matches.Numbers(column);
+        var values = new ulong[matches.Count];
+        int at = 0;
+        for (int i = 0; i < values.Length; i++)
+        {
+            uint n = numbers.Counts[i];
+            if (n > 0) values[i] = numbers.Values[at];
+            at += (int)n;
+        }
+        return values;
+    }
+
+    /// <summary>The ids of the matches (docSeq: the order the build added them), for a set test.</summary>
+    private static HashSet<int> MatchSeqs(DocumentMatches matches, int seqColumn, CancellationToken ct)
+    {
+        var set = new HashSet<int>(matches.Count);
+        var seqs = Column(matches, seqColumn);
+        for (int i = 0; i < seqs.Length; i++)
+        {
+            if ((i & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
+            set.Add((int)seqs[i]);
+        }
+        return set;
     }
 
     // ── Search ──────────────────────────────────────────────────────────────────
@@ -190,51 +261,62 @@ public sealed partial class SeforimDbCatalogIndex
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
         if (tokens.Count == 0) return [];
 
-        // A reference is held on the reader (see TryAcquireSearcher), so an idle release or
-        // a reader swap landing mid-search cannot close it under us. Variants are looked up
-        // in that same reader's term dictionary — nothing is built per reader.
-        if (!TryAcquireSearcher(out var searcher))
+        // A reference is held on the index (see TryAcquireIndex), so an idle release or a
+        // rebuild landing mid-search cannot close it under us. Variants are looked up in that
+        // same index's term dictionary — nothing is built per index.
+        if (!TryAcquireIndex(out var lease))
         {
-            if (!TryOpenActive() || !TryAcquireSearcher(out searcher)) return [];
+            if (!TryOpenActive() || !TryAcquireIndex(out lease)) return [];
         }
         try
         {
-            return SearchOnSearcher(searcher, new VariantLookup(searcher.IndexReader), tokens, query, CategoryFilter(categoryIds), CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct);
+            var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, CategoryFilter(categoryIds),
+                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources);
+            try
+            {
+                return MaterializeRange(entries, 0, Math.Min(MaterializeCap, entries.Count), categoryIds is not null, ct);
+            }
+            finally
+            {
+                DisposeAll(sources);
+            }
         }
         finally
         {
-            searcher.IndexReader.DecRef();
+            lease.Release();
         }
     }
 
-    /// <summary>
-    /// Snapshot the current searcher under the lock and take a reference on the reader
-    /// (<see cref="IndexReader.TryIncRef"/>) so it stays open until the caller's
-    /// <see cref="IndexReader.DecRef"/> even if <see cref="ReleaseIdleReader"/> or a reader
-    /// swap disposes it meanwhile (Dispose only drops the owner's reference). False when no
-    /// reader is open.
-    /// </summary>
-    private bool TryAcquireSearcher(out IndexSearcher searcher)
+    private static void DisposeAll(List<DocumentMatches> sources)
     {
-        lock (_lock)
-        {
-            searcher = _searcher!;
-            return _searcher is not null && _searcher.IndexReader.TryIncRef();
-        }
-    }
-
-    private List<CatalogTocHit> SearchOnSearcher(
-        IndexSearcher searcher, VariantLookup variants,
-        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, Query? exclude, CancellationToken ct)
-    {
-        var entries = RankOnSearcher(searcher, variants, tokens, query, scope, exclude, ct);
-        return MaterializeRange(searcher, entries, 0, Math.Min(MaterializeCap, entries.Count), scope is not null, ct);
+        foreach (var m in sources) m.Dispose();
+        sources.Clear();
     }
 
     /// <summary>The whole search up to the ordered thin list: both passes, every match, set rules and order applied, no stored field read. Nothing here is capped.</summary>
-    private List<RankedEntry> RankOnSearcher(
-        IndexSearcher searcher, VariantLookup variants,
-        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, Query? scope, Query? exclude, CancellationToken ct)
+    private List<RankedEntry> RankOnIndex(
+        DocumentsIndex index, VariantLookup variants,
+        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
+        out List<DocumentMatches> sources)
+    {
+        // Every match set the passes open: the entries read their stored fields through them,
+        // so the caller frees them (all of them, on any path) when it is done with the entries.
+        sources = [];
+        try
+        {
+            return RankOnIndexCore(index, variants, tokens, query, scope, exclude, ct, sources);
+        }
+        catch
+        {
+            DisposeAll(sources);
+            throw;
+        }
+    }
+
+    private List<RankedEntry> RankOnIndexCore(
+        DocumentsIndex index, VariantLookup variants,
+        List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
+        List<DocumentMatches> sources)
     {
         // The query-side word sets every key is measured against, decided once per search.
         var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
@@ -252,20 +334,21 @@ public sealed partial class SeforimDbCatalogIndex
         // books, and a book outside the scope never reaches the collector to be marked.
         // The books the query names, the title's he-prefix and spelling taken together
         // ("Zohar" names "Sefer haZohar"): see VariantLookup.LookupTitleForms.
-        var coveredTitles = CoveredTitles(searcher.IndexReader,
-            SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryWordCount);
+        var coveredTitles = CoveredTitles(index,
+            SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryWordCount, ct);
 
         // Accuracy-first ranking: literal (exact / non-variant) matches rank ahead of
         // variant/fuzzy-only ones. To tag each hit, run the strict literal query (no
         // variants, no fuzzy) into a doc-ID set; a hit is literal iff it is in that set.
-        var litCollector = new DocIdSetCollector(ct, searcher.IndexReader.MaxDoc);
-        searcher.Search(Scoped(BuildQuery(tokens, fuzzy: false, variants: null), scope, exclude), litCollector);
-        FixedBitSet? literalDocIds = litCollector.Ids;
+        ct.ThrowIfCancellationRequested();
+        HashSet<int> literalDocIds;
+        using (var literal = index.Search(Scoped(BuildQuery(tokens, fuzzy: false, variants: null), scope, exclude), Q.Request([FieldDocSeq])))
+            literalDocIds = MatchSeqs(literal, 0, ct);
 
         var pass = new PassInputs(tokens, variants, literalDocIds, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
 
         // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
-        var hits = RankPass(searcher, pass, fuzzy: false, ct);
+        var hits = RankPass(index, pass, fuzzy: false, ct, sources);
 
         // SPARSE-FUZZY APPEND: when the normal result set is sparse (fewer than
         // SparseFuzzyThreshold hits — which subsumes the old "exact found nothing"
@@ -278,7 +361,7 @@ public sealed partial class SeforimDbCatalogIndex
         // confident results above it.
         if (hits.Count < SparseFuzzyThreshold && tokens.Any(HasFuzzyableWord))
         {
-            var fuzzyHits = RankPass(searcher, pass, fuzzy: true, ct);
+            var fuzzyHits = RankPass(index, pass, fuzzy: true, ct, sources);
             // A doc is one (book, TOC path): its id is the identity the append dedupes on.
             var seen = new HashSet<int>(hits.Count);
             foreach (var h in hits) seen.Add(h.DocId);
@@ -301,20 +384,22 @@ public sealed partial class SeforimDbCatalogIndex
         if (categoryIds is { Count: 0 }) return CatalogOrderedMatches.Empty(this);
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
         if (tokens.Count == 0) return CatalogOrderedMatches.Empty(this);
-        if (!TryAcquireSearcher(out var searcher))
+        if (!TryAcquireIndex(out var lease))
         {
-            if (!TryOpenActive() || !TryAcquireSearcher(out searcher)) return null;
+            if (!TryOpenActive() || !TryAcquireIndex(out lease)) return null;
         }
         try
         {
             var scope = CategoryFilter(categoryIds);
-            var entries = RankOnSearcher(searcher, new VariantLookup(searcher.IndexReader), tokens, query, scope,
-                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct);
-            return new CatalogOrderedMatches(this, searcher, entries, scope is not null);
+            var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, scope,
+                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources);
+            var paged = new CatalogOrderedMatches(this, lease, entries, sources, scope is not null);
+            lock (_lock) _paged.Add(paged);
+            return paged;
         }
         catch
         {
-            searcher.IndexReader.DecRef();
+            lease.Release();
             throw;
         }
     }
@@ -323,25 +408,29 @@ public sealed partial class SeforimDbCatalogIndex
     public sealed class CatalogOrderedMatches : IDisposable
     {
         private readonly SeforimDbCatalogIndex _index;
-        private readonly IndexSearcher? _searcher;
+        private readonly IndexLease? _lease;
         private readonly List<RankedEntry> _entries;
+        private readonly List<DocumentMatches> _sources;
         private readonly bool _scoped;
         private int _disposed;
 
-        internal CatalogOrderedMatches(SeforimDbCatalogIndex index, IndexSearcher? searcher, List<RankedEntry> entries, bool scoped)
-        { _index = index; _searcher = searcher; _entries = entries; _scoped = scoped; }
+        internal CatalogOrderedMatches(SeforimDbCatalogIndex index, IndexLease? lease, List<RankedEntry> entries, List<DocumentMatches> sources, bool scoped)
+        { _index = index; _lease = lease; _entries = entries; _sources = sources; _scoped = scoped; }
 
-        internal static CatalogOrderedMatches Empty(SeforimDbCatalogIndex index) => new(index, null, [], false);
+        internal static CatalogOrderedMatches Empty(SeforimDbCatalogIndex index) => new(index, null, [], [], false);
 
         public int Count => _entries.Count;
 
         /// <summary>The rows [from, to) in order, read from stored fields now.</summary>
         public List<CatalogTocHit> Read(int from, int to, CancellationToken ct = default)
-            => _searcher is null ? [] : _index.MaterializeRange(_searcher, _entries, from, to, _scoped, ct);
+            => _lease is null || Volatile.Read(ref _disposed) != 0 ? [] : _index.MaterializeRange(_entries, from, to, _scoped, ct);
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0) _searcher?.IndexReader.DecRef();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            lock (_index._lock) _index._paged.Remove(this);
+            DisposeAll(_sources);
+            _lease?.Release();
         }
     }
 
@@ -352,9 +441,9 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>What both passes of one search share: the query-side sets and the per-search
     /// index tables, built once.</summary>
     private sealed record PassInputs(
-        List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, FixedBitSet? LiteralDocIds,
+        List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, HashSet<int>? LiteralDocIds,
         Dictionary<int, CoveredTitle> CoveredTitles, HashSet<string> QueryWords, Dictionary<string, int> QueryCounts,
-        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, Query? Scope, Query? Exclude);
+        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude);
 
     /// <summary>
     /// One search pass: run the query (optionally fuzzy) through <see cref="RankCollector"/>,
@@ -368,12 +457,14 @@ public sealed partial class SeforimDbCatalogIndex
     /// one scrolls past ~1000). Used for both the normal pass and the fuzzy append pass.
     /// </summary>
     /// <summary>The thin, fully ordered match list of one pass (doc id, book, level, tree order, keys): matching, both per-book set rules and the ordering, all uncapped. No stored field is read.</summary>
-    private List<RankedEntry> RankPass(IndexSearcher searcher, PassInputs pass, bool fuzzy, CancellationToken ct)
+    private List<RankedEntry> RankPass(DocumentsIndex index, PassInputs pass, bool fuzzy, CancellationToken ct, List<DocumentMatches> sources)
     {
         var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralDocIds, pass.CoveredTitles,
             pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
-        searcher.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector);
-        var entries = collector.Entries;
+        ct.ThrowIfCancellationRequested();
+        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector.Request());
+        sources.Add(matches);   // freed with the search's other match sets, whatever survives
+        var entries = collector.Collect(matches);
         if (entries.Count == 0) return entries;
 
         // Query-token-order discard: within each (level, book) group that has at least one
@@ -436,8 +527,7 @@ public sealed partial class SeforimDbCatalogIndex
         // the query's words sit together in the path, below the accuracy keys so a variant
         // match never overtakes a literal one however tightly its words cluster), then the
         // catalog's own order (Level, then TreeOrder) among hits that tie on every key.
-        collector.CompleteKeys(searcher, entries);
-        FillTreeOrders(searcher, entries);
+        collector.CompleteKeys(entries);
         bool proximity = pass.OrderWords.Count >= 2;
         entries.Sort((a, b) =>
         {
@@ -450,27 +540,8 @@ public sealed partial class SeforimDbCatalogIndex
         return entries;
     }
 
-    /// <summary>The catalog tree order (the last sort tie-break) of the entries that survived the set rules, read in doc order from the column; the matches dropped before never pay for it.</summary>
-    private static void FillTreeOrders(IndexSearcher searcher, List<RankedEntry> entries)
-    {
-        var leaves = searcher.IndexReader.Leaves;
-        var sorted = new List<int>(entries.Count);
-        for (int i = 0; i < entries.Count; i++) sorted.Add(i);
-        sorted.Sort((x, y) => entries[x].DocId.CompareTo(entries[y].DocId));
-        int leaf = 0;
-        NumericDocValues? values = null;
-        foreach (int i in sorted)
-        {
-            var e = entries[i];
-            while (leaf + 1 < leaves.Count && e.DocId >= leaves[leaf + 1].DocBase) { leaf++; values = null; }
-            values ??= leaves[leaf].AtomicReader.GetNumericDocValues(FieldTreeOrderDv);
-            e.TreeOrder = values?.Get(e.DocId - leaves[leaf].DocBase) ?? long.MaxValue;
-            entries[i] = e;   // RankedEntry is a struct: write the copy back
-        }
-    }
-
     /// <summary>Reads the stored fields of the ordered entries [from, to) into hits - the only expensive step, done for the rows asked for and nothing else.</summary>
-    internal List<CatalogTocHit> MaterializeRange(IndexSearcher searcher, List<RankedEntry> entries, int from, int to, bool scoped, CancellationToken ct)
+    internal List<CatalogTocHit> MaterializeRange(List<RankedEntry> entries, int from, int to, bool scoped, CancellationToken ct)
     {
         to = Math.Min(to, entries.Count);
         var hits = new List<CatalogTocHit>(Math.Max(0, to - from));
@@ -478,24 +549,32 @@ public sealed partial class SeforimDbCatalogIndex
         {
             ct.ThrowIfCancellationRequested();
             var e = entries[i];
-            var doc = searcher.Doc(e.DocId);
-            string fullTocPath = doc.Get(FieldFullTocPath) ?? "";
+            using var doc = JsonDocument.Parse(e.Source!.Document(e.Address));
+            var root = doc.RootElement;
+            string fullTocPath = StoredString(root, FieldFullTocPath) ?? "";
             hits.Add(new CatalogTocHit
             {
-                BookId = doc.GetField(FieldBookId)?.GetInt32Value() ?? 0,
-                LineIndex = doc.GetField(FieldLineIndex)?.GetInt32Value() ?? -1,
+                BookId = (int)(StoredLong(root, FieldBookId) ?? 0),
+                LineIndex = (int)(StoredLong(root, FieldLineIndex) ?? -1),
                 FullTocPath = fullTocPath,
-                TocPath = PathWithoutTitle(doc, fullTocPath, e.Level),
+                TocPath = PathWithoutTitle(root, fullTocPath, e.Level),
                 Level = e.Level,
                 TreeOrder = e.TreeOrder,
                 StructureId = e.StructureId,
                 Keys = e.Keys,
                 // Read only for a scoped search (UserSpace needs it to find the hit's root).
-                CategoryAncestors = scoped ? CategoryAncestorsOf(doc) : [],
+                CategoryAncestors = scoped ? CategoryAncestorsOf(root) : [],
             });
         }
         return hits;
     }
+
+    /// <summary>A stored document is <c>{field: [values]}</c>: the field's first value.</summary>
+    private static string? StoredString(JsonElement doc, string field)
+        => doc.TryGetProperty(field, out var values) && values.GetArrayLength() > 0 ? values[0].GetString() : null;
+
+    private static long? StoredLong(JsonElement doc, string field)
+        => doc.TryGetProperty(field, out var values) && values.GetArrayLength() > 0 ? values[0].GetInt64() : null;
 
     /// <summary>
     /// Build the contains-all query from the structured query tokens.
@@ -514,95 +593,100 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>Words a query may drop: a title without them still matches.</summary>
     private static readonly HashSet<string> OptionalWords = new(StringComparer.Ordinal) { "פרשת" };
 
-    private static BooleanQuery BuildQuery(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, bool fuzzy, VariantLookup? variants)
+    private static string BuildQuery(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, bool fuzzy, VariantLookup? variants, string? lastPrefix = null, string? extraMust = null)
     {
-        var bq = new BooleanQuery();
+        // The clauses in order, each a MUST or an optional SHOULD (Lucene's BooleanQuery).
+        var clauses = new List<(bool Must, string Clause)>();
         foreach (var token in tokens)
         {
             if (token.IsPlain)
             {
-                // "פרשת וירא" also finds titles that say just "וירא": the word פרשת is
+                // "parashat vayera" also finds titles that say just "vayera": the word parashat is
                 // optional when other words are typed (it still lifts rows that have it).
-                var occur = tokens.Count > 1 && OptionalWords.Contains(token.Word) ? Occur.SHOULD : Occur.MUST;
-                bq.Add(WordClause(token.Word, fuzzy, variants), occur);
+                clauses.Add((!(tokens.Count > 1 && OptionalWords.Contains(token.Word)), WordClause(token.Word, fuzzy, variants)));
                 continue;
             }
 
             // Abbreviation: MUST( OR over alternatives ). One alternative that fully
-            // matches satisfies the clause.
-            var anyAlt = new BooleanQuery();
+            // matches satisfies the clause. Alternative = AND of its words.
+            var anyAlt = new List<string>();
             foreach (var alt in token.Alternatives)
-            {
-                // Alternative = AND of its words. A single-word alternative collapses to
-                // one word clause; Lucene flattens the one-child BooleanQuery.
-                var altAnd = new BooleanQuery();
-                foreach (var word in alt)
-                    altAnd.Add(WordClause(word, fuzzy, variants), Occur.MUST);
-                anyAlt.Add(altAnd, Occur.SHOULD);
-            }
-            bq.Add(anyAlt, Occur.MUST);
+                anyAlt.Add(Q.Bool(must: alt.Select(word => WordClause(word, fuzzy, variants))));
+            clauses.Add((true, Q.Bool(should: anyAlt)));
         }
-        return bq;
+        if (lastPrefix != null && clauses.Count > 0)
+        {
+            // The title search's prefix pass: the last clause also accepts the last word as a
+            // prefix on any field, he-prefixed both ways.
+            var either = new List<string> { clauses[^1].Clause };
+            var stems = new List<string> { lastPrefix, "\u05D4" + lastPrefix };
+            if (SeforimDbCatalogTextNormalizer.StripHePrefix(lastPrefix) is { } stripped) stems.Add(stripped);
+            foreach (var field in IndexedFields)
+                foreach (var stem in stems)
+                    either.Add(Q.Prefix(field, stem));
+            clauses[^1] = (clauses[^1].Must, Q.Bool(should: either));
+        }
+        // One flat query, as Lucene's: an extra MUST (the title search's level 0) makes the
+        // optional words optional there too.
+        if (extraMust != null) clauses.Add((true, extraMust));
+        return Q.Bool(must: clauses.Where(c => c.Must).Select(c => c.Clause), should: clauses.Where(c => !c.Must).Select(c => c.Clause));
     }
 
     /// <summary>One word matched on any indexed field: (path OR catalog OR author), plus
-    /// ה-prefix and חסר/מלא skeleton variants found in the actual index vocabulary (see
+    /// he-prefix and full/short skeleton variants found in the actual index vocabulary (see
     /// <see cref="VariantLookup"/> — ported from the Vue frontend's book-catalog search,
     /// always active, not gated on the fuzzy fallback), plus fuzzy catalog/author when
     /// requested and the word is long enough.</summary>
-    private static BooleanQuery WordClause(string word, bool fuzzy, VariantLookup? variants)
+    private static string WordClause(string word, bool fuzzy, VariantLookup? variants)
     {
-        var perWord = new BooleanQuery();
+        var perWord = new List<string>();
         foreach (var field in IndexedFields)
-            perWord.Add(new TermQuery(new Term(field, word)), Occur.SHOULD);
+            perWord.Add(Q.Term(field, word));
 
         if (variants is not null)
         {
             foreach (var variant in variants.Lookup(word))
                 foreach (var field in IndexedFields)
-                    perWord.Add(new TermQuery(new Term(field, variant)), Occur.SHOULD);
+                    perWord.Add(Q.Term(field, variant));
         }
 
         if (fuzzy && word.Length >= 3)
         {
             int maxEdits = word.Length <= 5 ? 1 : 2;
-            perWord.Add(new FuzzyQuery(new Term(FieldCatalog, word), maxEdits), Occur.SHOULD);
-            perWord.Add(new FuzzyQuery(new Term(FieldAuthor, word), maxEdits), Occur.SHOULD);
+            perWord.Add(Q.Fuzzy(FieldCatalog, word, maxEdits));
+            perWord.Add(Q.Fuzzy(FieldAuthor, word, maxEdits));
         }
-        return perWord;
+        return Q.Bool(should: perWord);
     }
 
     /// <summary>The any-of category clause for a scoped search; null when unscoped.
     /// <see cref="CoveredTitles"/> stays unscoped on purpose: it only marks books the query
     /// names, and a book outside the scope never reaches the collector to be marked.</summary>
-    internal static Query? CategoryFilter(IReadOnlyCollection<int>? categoryIds)
+    internal static string? CategoryFilter(IReadOnlyCollection<int>? categoryIds)
     {
         if (categoryIds is null) return null;
-        var anyOf = new BooleanQuery();
-        foreach (int id in categoryIds)
-            anyOf.Add(new TermQuery(new Term(FieldCategoryAncestor, id.ToString(System.Globalization.CultureInfo.InvariantCulture))), Occur.SHOULD);
-        return anyOf;
+        if (categoryIds.Count == 0) return Q.Term(FieldCategoryAncestor, ""); // matches nothing (no category id is empty), as an empty Lucene BooleanQuery
+        return Q.Terms(FieldCategoryAncestor, categoryIds.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     /// <summary>The words query AND the scope, minus the excluded categories: the scope is a
     /// MUST and the exclusion a MUST_NOT that only filter — scores are ignored by every
-    /// collector here anyway.</summary>
-    internal static Query Scoped(Query query, Query? scope, Query? exclude = null)
+    /// search here anyway.</summary>
+    internal static string Scoped(string query, string? scope, string? exclude = null)
     {
         if (scope is null && exclude is null) return query;
-        var scoped = new BooleanQuery { { query, Occur.MUST } };
-        if (scope is not null) scoped.Add(scope, Occur.MUST);
-        if (exclude is not null) scoped.Add(exclude, Occur.MUST_NOT);
-        return scoped;
+        var must = new List<string> { query };
+        if (scope is not null) must.Add(scope);
+        return Q.Bool(must: must, mustNot: exclude is null ? null : [exclude]);
     }
 
     /// <summary>The stored category ancestors of a hit's book, own category first.</summary>
-    private static int[] CategoryAncestorsOf(Document doc)
+    private static int[] CategoryAncestorsOf(JsonElement doc)
     {
-        var values = doc.GetValues(FieldCategoryAncestor);
-        var ids = new int[values.Length];
-        for (int i = 0; i < values.Length; i++)
-            ids[i] = int.Parse(values[i], System.Globalization.CultureInfo.InvariantCulture);
+        if (!doc.TryGetProperty(FieldCategoryAncestor, out var values)) return [];
+        var ids = new int[values.GetArrayLength()];
+        for (int i = 0; i < ids.Length; i++)
+            ids[i] = int.Parse(values[i].GetString()!, System.Globalization.CultureInfo.InvariantCulture);
         return ids;
     }
 
@@ -619,36 +703,13 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>The stored path minus its book-title head (and the " / " after it). A pre-v21
     /// segment has no title-length field; it splits at the first " / " instead, which is only
     /// wrong for a title that itself contains " / ", and only until the rebuild lands.</summary>
-    private static string PathWithoutTitle(Document doc, string fullTocPath, int level)
+    private static string PathWithoutTitle(JsonElement doc, string fullTocPath, int level)
     {
         if (level == 0) return "";
-        int titleLength = doc.GetField(FieldTitleLength)?.GetInt32Value()
+        int titleLength = (int?)StoredLong(doc, FieldTitleLength)
             ?? fullTocPath.IndexOf(" / ", StringComparison.Ordinal);
         int cut = titleLength + 3;
         return titleLength >= 0 && cut <= fullTocPath.Length ? fullTocPath.Substring(cut) : fullTocPath;
-    }
-
-    /// <summary>Collects just the global doc-IDs a query matched, into a set. Used to
-    /// run the strict LITERAL query (no כתיב/ה-prefix variants, no fuzzy) alongside the
-    /// full one, so each hit can be tagged literal-or-variant BEFORE the materialization
-    /// cap is applied — see <see cref="RankCollector"/>.</summary>
-    private sealed class DocIdSetCollector(CancellationToken ct, int maxDoc) : ICollector
-    {
-        private readonly FixedBitSet _ids = new(maxDoc);
-        private int _count;
-        private int _docBase;
-
-        public FixedBitSet Ids => _ids;
-
-        public void SetScorer(Scorer scorer) { }
-        public void SetNextReader(AtomicReaderContext context) => _docBase = context.DocBase;
-        public bool AcceptsDocsOutOfOrder => true;
-
-        public void Collect(int doc)
-        {
-            if ((_count++ & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
-            _ids.Set(_docBase + doc);
-        }
     }
 
     // ── Query-time variant lookup (ה-prefix + חסר/מלא skeleton) ──────────────────
@@ -671,10 +732,9 @@ public sealed partial class SeforimDbCatalogIndex
     /// that should also be probed — always applied, not gated behind the fuzzy fallback.
     /// Memoized for the one search it serves.
     /// </summary>
-    internal sealed class VariantLookup(IndexReader reader)
+    internal sealed class VariantLookup(DocumentsIndex index)
     {
         private readonly Dictionary<string, List<string>> _memo = new(StringComparer.Ordinal);
-        private TermsEnum? _skeletons;
 
         public List<string> Lookup(string word)
         {
@@ -721,30 +781,28 @@ public sealed partial class SeforimDbCatalogIndex
         private List<string> SkeletonVariants(string form)
         {
             var found = new List<string>();
-            if (_skeletons is null)
-            {
-                var terms = MultiFields.GetTerms(reader, FieldVariantSkeleton);
-                _skeletons = terms?.GetEnumerator();
-            }
-            if (_skeletons is null) return found;
             var decomp = SeforimDbCatalogTextNormalizer.DecomposeSkeleton(form);
             string prefix = decomp.Skeleton + SkeletonSeparator;
-            var prefixBytes = new BytesRef(prefix);
-            if (_skeletons.SeekCeil(prefixBytes) == TermsEnum.SeekStatus.END) return found;
-            do
+            // The skeleton field's terms under this skeleton, in dictionary order.
+            foreach (var term in index.Terms(FieldVariantSkeleton, prefix))
             {
-                if (!StringHelper.StartsWith(_skeletons.Term, prefixBytes)) break;
-                string candidate = _skeletons.Term.Utf8ToString().Substring(prefix.Length);
+                string candidate = term.Key.Substring(prefix.Length);
                 if (SeforimDbCatalogTextNormalizer.AreSkeletonVariants(decomp, SeforimDbCatalogTextNormalizer.DecomposeSkeleton(candidate)))
                     found.Add(candidate);
-            } while (_skeletons.MoveNext());
+            }
             return found;
         }
 
+        /// <summary>The term is in the dictionary of any indexed field (Lucene's DocFreq &gt; 0:
+        /// deleted documents count until a merge, as there).</summary>
         private bool IsIndexed(string term)
         {
             foreach (var field in IndexedFields)
-                if (reader.DocFreq(new Term(field, term)) > 0) return true;
+            {
+                // The exact term is the first one carrying it as a prefix.
+                var first = index.Terms(field, term, limit: 1);
+                if (first.Length > 0 && string.Equals(first[0].Key, term, StringComparison.Ordinal) && first[0].Value > 0) return true;
+            }
             return false;
         }
     }
