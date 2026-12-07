@@ -13,6 +13,7 @@ import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint } from '@/composables/useOpenInNewTab'
 import { openFileInDefaultApp, revealFileInFolder } from '@/webview-host/bridge'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
 import type { LocalFileSearchResult } from './useLocalFileSearch'
 
 const props = defineProps<{
@@ -69,13 +70,20 @@ function getFileIcon(item: LocalFileSearchResult): FileIconInfo {
   return { component: icon.icon20, color: icon.color }
 }
 
-// One formatter for every row: toLocaleDateString builds a new Intl formatter per call,
-// which was the dominant cost of re-rendering the mounted rows on each highlight change.
-const dateFormatter = new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit' })
+// Hebrew date in letters, the app's one date formatter (notes use it too). Cached per day:
+// rows re-render on each highlight change, and many files share a day.
+const dateCache = new Map<number, string>()
 
 function formatDate(unixMs: number): string {
   if (!unixMs) return ''
-  return dateFormatter.format(new Date(unixMs))
+  const date = new Date(unixMs)
+  const dayKey = date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate()
+  let text = dateCache.get(dayKey)
+  if (text === undefined) {
+    text = formatHebrewDateTime(date, false)
+    dateCache.set(dayKey, text)
+  }
+  return text
 }
 
 function getTooltip(item: LocalFileSearchResult): string {
