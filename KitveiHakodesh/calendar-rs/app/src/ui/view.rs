@@ -138,6 +138,15 @@ fn header(app: &mut App, c: &mut Canvas, w: i32) {
     }
 }
 
+/// "הדלקת נרות: 15:55" with its rounding mark after the time (the time kept left to right, so
+/// the mark does not jump to its left in Hebrew text).
+fn with_sign(text: &str, sign: &str) -> String {
+    match text.rfind(": ") {
+        Some(i) if !sign.is_empty() => format!("{}: \u{2066}{}{sign}\u{2069}", &text[..i], &text[i + 2..]),
+        _ => text.to_string(),
+    }
+}
+
 const DOW: [&str; 7] = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
 
 /// A day's background: flat tints for the selected day, hover, holidays and Shabbat.
@@ -325,7 +334,7 @@ fn week(app: &mut App, c: &mut Canvas, area: RECT) {
             let mut x = cx + cw;
             let eh = c.px(20.0);
             for e in &row.extras {
-                let text = format!("{}{}", e.text, e.sign);
+                let text = with_sign(&e.text, e.sign);
                 let font = if e.strong { NORMAL_BOLD } else { NORMAL };
                 let (tw, _) = c.measure(1000, &text, font, LINE | RTL);
                 if x - tw < cx && x != cx + cw {
@@ -369,7 +378,7 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
         // The day's candle lighting, havdalah, fasts, omer (from the week).
         let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
         for e in extras {
-            let text = format!("{}{}", e.text, e.sign);
+            let text = with_sign(&e.text, e.sign);
             let font = if e.strong { NORMAL_BOLD } else { NORMAL };
             let (_, th) = c.measure(wdt, &text, font, RTL | WRAP);
             c.text(rect(x, y, wdt, th), &text, font, if e.strong { t.accent } else { t.muted }, RTL | WRAP);
