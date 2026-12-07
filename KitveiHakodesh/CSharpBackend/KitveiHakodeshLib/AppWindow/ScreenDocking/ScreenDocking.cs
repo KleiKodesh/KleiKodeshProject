@@ -194,9 +194,16 @@ namespace KitveiHakodeshLib.AppWindow
         // After it: a title-bar move over a strip, and the end of a move.
         internal static void AfterWindowMessage(Form window, ref Message m)
         {
-            const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232;
+            const int WM_MOVING = 0x0216, WM_EXITSIZEMOVE = 0x0232, WM_WINDOWPOSCHANGED = 0x0047;
+            const uint SWP_NOZORDER = 0x4;
             if (m.Msg == WM_MOVING) OnWindowMoving(window);
-            else if (m.Msg == WM_EXITSIZEMOVE) OnWindowMoveEnded(window);
+            else if (m.Msg == WM_EXITSIZEMOVE) { OnWindowMoveEnded(window); EndLineDrag(); }
+            else if (m.Msg == WM_WINDOWPOSCHANGED && m.LParam != IntPtr.Zero)
+            {
+                // Raised or lowered: its group's fillers go back beneath it (ScreenDocking.GapFiller.cs).
+                var pos = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
+                if ((pos.flags & SWP_NOZORDER) == 0) OnMemberWindowOrderChanged(window);
+            }
         }
     }
 }
