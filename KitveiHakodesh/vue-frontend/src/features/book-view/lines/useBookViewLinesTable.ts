@@ -130,10 +130,11 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
    *  notes and highlights - one call, all landed. */
   async function fetchWindow(id: number, start: number, end: number, version: number | null) {
     const treatmentsFor = options.wordLinkTreatments
-    const [window] = await Promise.all([
-      getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor),
-      treatmentsFor?.(id),
-    ])
+    // The book's marker treatments are asked at once, beside the window, but the text waits for
+    // them only when the window has anchors to color (applyWordLinkTreatments): the query reads
+    // every link of the book and, on a cold disk, took 18 s on בראשית, which has no anchors at all.
+    void treatmentsFor?.(id)
+    const window = await getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor)
     const lineIds = window.rows.map((row) => row.id).filter((lineId) => lineId > 0)
     const user = { notes: window.userNotes, highlights: window.userHighlights }
     if (!treatmentsFor) return { rows: window.rows, anchors: null, notes: null, lineIds, user }
