@@ -1,6 +1,6 @@
 # Keeps KitveiHakodesh's Biographies.db in step with the "Toldot Gedolei Yisrael" releases
 # (https://github.com/abaye123/toldot-gedolei-yisrael, by abaye; AGPL-3.0 + attribution term).
-# Weekly, or by hand: when the latest release's tag differs from the one recorded in the DB
+# Thursdays (skipped when the day is Yom Tov - the next Thursday picks it up), or by hand: when the latest release's tag differs from the one recorded in the DB
 # (meta.release), downloads its biographies-app.json.gz, rebuilds the DB with
 # build_biographies_db.py, refreshes NOTICE / CREDITS.md / LICENSE beside it and commits to master.
 # It also publishes the DB, gzipped, on our own release tagged "biographies-db" (marked not-latest,
@@ -12,7 +12,7 @@ name: Biographies DB refresh
 
 on:
   schedule:
-    - cron: "23 4 * * 1"
+    - cron: "23 4 * * 4"
   workflow_dispatch:
     inputs:
       force:
@@ -46,8 +46,29 @@ jobs:
         with:
           python-version: "3.14"
 
+      # Scheduled runs never work on Yom Tov (both days, as outside Israel); hand runs always run.
+      - name: Skip on Yom Tov
+        id: yomtov
+        if: github.event_name == 'schedule'
+        run: |
+          pip install --quiet convertdate==2.4.0
+          python -I - <<'PY'
+          import os, datetime
+          from zoneinfo import ZoneInfo
+          from convertdate import hebrew
+          today = datetime.datetime.now(ZoneInfo("Asia/Jerusalem")).date()
+          _, month, day = hebrew.from_gregorian(today.year, today.month, today.day)
+          # Months: 1 Nisan, 3 Sivan, 7 Tishrei.
+          yom_tov = {1: {15, 16, 21, 22}, 3: {6, 7}, 7: {1, 2, 10, 15, 16, 22, 23}}
+          skip = day in yom_tov.get(month, set())
+          print(f"{today}: Hebrew month {month} day {day}; Yom Tov: {skip}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"skip={'true' if skip else 'false'}\n")
+          PY
+
       - name: Compare the latest release with the DB
         id: check
+        if: steps.yomtov.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
