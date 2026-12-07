@@ -114,7 +114,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 try
                 {
                     NativeAbi.UseMessagePack();   // the engine answers in MessagePack (once per process)
-                    UserSpaceIndex engine = UserSpaceIndex.Open(UserSpaceFolderIndexPaths.EngineDirectory(directory));
+                    UserSpaceIndex engine = OpenOrRebuild(directory, meta);
                     var entry = new UserSpaceFolderIndexEntry(meta.Folder, directory, engine, meta);
                     lock (entry.State) entry.State.Documents = engine.Index.Documents().Count;
                     lock (_gate) _entries.Add(entry);
@@ -128,6 +128,37 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
         foreach (UserSpaceFolderIndexEntry entry in Entries()) QueuePass(entry);
         NotifyStatus();
+    }
+
+    /// <summary>The engine's error for an index of an older layout it no longer reads starts with this (a contract of
+    /// the engine's C ABI).</summary>
+    private const string EngineNeedsRebuildPrefix = "index needs rebuild: ";
+
+    /// <summary>Opens the folder's engine index. One of an older layout the engine no longer reads is deleted and created
+    /// fresh, like an add: the meta is kept with its change marker cleared, so the queued pass lists the whole folder again
+    /// and indexes every file (the new index holds no documents, so no stamp matches).</summary>
+    private static UserSpaceIndex OpenOrRebuild(string directory, UserSpaceFolderIndexMeta meta)
+    {
+        string engineDirectory = UserSpaceFolderIndexPaths.EngineDirectory(directory);
+        try
+        {
+            return UserSpaceIndex.Open(engineDirectory);
+        }
+        catch (SeforimEngineException exception) when (exception.Message.StartsWith(EngineNeedsRebuildPrefix, StringComparison.Ordinal))
+        {
+            HandledErrorLog.Report($"Folder index: the index of {meta.Folder} has an older layout; rebuilding it", exception);
+            if (Directory.Exists(engineDirectory)) Directory.Delete(engineDirectory, recursive: true);
+            UserSpaceIndex engine = UserSpaceIndex.Create(engineDirectory);
+            meta.Marker = null;
+            meta.LastPassUtcMs = 0;
+            try { meta.Write(directory); }
+            catch
+            {
+                engine.Dispose();
+                throw;
+            }
+            return engine;
+        }
     }
 
     private List<UserSpaceFolderIndexEntry> Entries()
