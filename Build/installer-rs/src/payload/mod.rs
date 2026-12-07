@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use format::{Footer, FOOTER_LEN};
-pub use rules::{delete_kitvei_files, is_calendar_file, is_kitvei_file, is_tutor_file, purge_stale_files};
+pub use rules::{delete_kitvei_files, is_calendar_file, is_kitvei_file, is_tutor_file, purge_lucene_indexes, purge_stale_files};
 
 pub struct Payload {
     /// Kept open: clean install may move the running exe (it can sit inside the install

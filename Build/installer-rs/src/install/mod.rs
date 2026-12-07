@@ -397,6 +397,7 @@ fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, 
         .map_err(|e| Failure::new(Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."), e.to_string()))?;
     if selection.core {
         payload::purge_stale_files(&layout.install_dir);
+        payload::purge_lucene_indexes(&layout.install_dir);
     }
     Ok(())
 }
