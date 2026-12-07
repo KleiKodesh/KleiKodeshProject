@@ -8,6 +8,8 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import InputSpinner from '@/components/InputSpinner.vue'
 import HebrewBooksListItem from './HebrewBooksListItem.vue'
+import HebrewBooksStorageChoice from './HebrewBooksStorageChoice.vue'
+import { useSettingsStore } from '@/stores/settingsStore'
 import TopSearchBar from '@/components/TopSearchBar.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import { useHebrewBooks } from './useHebrewBooks'
@@ -20,6 +22,9 @@ import { storeToRefs } from 'pinia'
 const localFileStore = useLocalFileStore()
 const paneNavigation = usePaneNavigation()
 const { downloadErrorMessage } = storeToRefs(localFileStore)
+const { hebrewBooksLocalFolder, hebrewBooksStorageChosen } = storeToRefs(useSettingsStore())
+// First visit: ask where downloads are kept (a folder already set counts as answered).
+const askStorage = computed(() => !hebrewBooksStorageChosen.value && !hebrewBooksLocalFolder.value)
 
 // This tab's id, captured at mount, for per-tab query persistence.
 
@@ -73,7 +78,7 @@ function onBookClicked(
 
 <template>
   <SearchPageLayout class="hb-page">
-    <template #bar>
+    <template v-if="!askStorage" #bar>
       <TopSearchBar>
         <template #left><IconSearch20Regular class="search-icon" /></template>
         <input
@@ -100,7 +105,9 @@ function onBookClicked(
     />
 
     <div class="hb-list">
-      <LoadingAnimation v-if="isLoading" />
+      <HebrewBooksStorageChoice v-if="askStorage" />
+
+      <LoadingAnimation v-else-if="isLoading" />
 
       <div v-else-if="error" class="state">{{ error }}</div>
 

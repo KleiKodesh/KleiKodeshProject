@@ -15,5 +15,16 @@
     "notOnServer": "הספר לא נמצא בשרת",
     "downloadFailed": "ההורדה נכשלה",
     "generic": "שגיאה"
+  },
+  "storage": {
+    "title": "היכן לשמור ספרים שהורדו?",
+    "subtitle": "בוחרים פעם אחת, ואפשר לשנות בכל עת.",
+    "recentTitle": "ספרים אחרונים בלבד",
+    "recentDesc": "התוכנה שומרת את 10 הספרים האחרונים שפתחת. אין צורך בהגדרה.",
+    "recommended": "מומלץ",
+    "folderTitle": "תיקייה משלי",
+    "folderDesc": "כל ספר שתוריד יישמר בתיקייה שתבחר.",
+    "pickTitle": "בחר תיקייה לספרי HebrewBooks",
+    "changeLater": "אפשר לשנות זאת בהמשך בהגדרות > HebrewBooks."
   }
 }
