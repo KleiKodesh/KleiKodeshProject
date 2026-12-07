@@ -23,7 +23,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_HOME, VK_NEXT, VK_PRIOR,
+    EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
+    VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -35,6 +36,7 @@ use gfx::{Canvas, Fonts, Theme};
 const SETTINGS_FILE: &str = "calendar-settings.json";
 const TIMER_NOW: usize = 1;
 const TIMER_SHOT: usize = 2;
+const TIMER_TIP: usize = 3;
 const WM_MOUSELEAVE: u32 = 0x2A3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -102,6 +104,13 @@ pub struct App {
     log_error: String,
     log: Log,
     hits: Vec<(RECT, Action)>,
+    /// Hover texts of what is not a button (rounding marks, a missing time, the place).
+    tips: Vec<(RECT, String)>,
+    /// The tooltip under the mouse (waiting for its delay) and the one shown, at the mouse.
+    tip_key: Option<String>,
+    tip: Option<(String, (i32, i32))>,
+    /// All of today's zmanim passed: the side panel shows tomorrow's.
+    tomorrow: bool,
     mouse: (i32, i32),
     side_scroll: i32,
     side_content: i32,
@@ -202,6 +211,14 @@ impl App {
         let shown = model::shown_lines(self.assets, &self.settings, place.id);
         let now = (self.selected == self.today).then(now_ms);
         self.zmanim = model::zman_rows(&day, self.selected, &shown, now);
+        // After the day's last zman: tomorrow's table, its first zman next (useNextZman.ts).
+        self.tomorrow = false;
+        if now.is_some() && !self.zmanim.is_empty() && self.zmanim.iter().all(|z| z.passed || z.missing) {
+            let next = model::add_days(self.selected, 1);
+            let day = model::day_zmanim(self.assets, place, next);
+            self.zmanim = model::zman_rows(&day, next, &shown, now);
+            self.tomorrow = true;
+        }
         self.specials = model::special_rows(self.assets, place, self.selected);
         let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
         if self.week.first().map(|r| r.date) != Some(start) || self.week_stale {
@@ -243,13 +260,13 @@ impl App {
                 (months.into_iter().map(|(n, name)| (name.to_string(), model::from_hebrew(hd, n, hy))).collect(), cur)
             }
             Menu::HebYear => {
-                let items = (hy - 10..=hy + 10)
+                let items = (hy - 100..hy + 100)
                     .map(|y| {
                         let month = if hm == 13 && !luach::hdate::is_leap_year(y) { 12 } else { hm };
                         (model::year_label(y), model::from_hebrew(hd, month, y))
                     })
                     .collect();
-                (items, 10)
+                (items, 100)
             }
             Menu::GregMonth => {
                 let items = (1..=12u32)
@@ -258,8 +275,8 @@ impl App {
                 (items, d.1 as usize - 1)
             }
             Menu::GregYear => {
-                let items = (d.0 - 10..=d.0 + 10).map(|y| (y.to_string(), (y, d.1, d.2.min(dim(y, d.1))))).collect();
-                (items, 10)
+                let items = (d.0 - 100..d.0 + 100).map(|y| (y.to_string(), (y, d.1, d.2.min(dim(y, d.1))))).collect();
+                (items, 100)
             }
         }
     }
@@ -333,6 +350,44 @@ impl App {
             SelectObject(mem, old);
             let _ = DeleteObject(bmp);
             let _ = DeleteDC(mem);
+        }
+    }
+
+    /// The hover text at a point: a tip region, else the button's.
+    fn tip_text(&self, x: i32, y: i32) -> Option<String> {
+        if let Some((_, t)) = self.tips.iter().rev().find(|(r, _)| gfx::contains(r, x, y)) {
+            return Some(t.clone());
+        }
+        let text = match self.hit(x, y)? {
+            Action::Prev => "הקודם",
+            Action::Next => "הבא",
+            Action::Today => "היום",
+            Action::Reminders => "תזכורות Windows ליום שנבחר",
+            Action::TogglePanel if self.settings.hide_side_panel => "הצג זמני היום ולימוד יומי לצד לוח השנה",
+            Action::TogglePanel => "הסתר את חלונית זמני היום והלימוד היומי",
+            Action::ToggleTheme if self.settings.dark => "מצב בהיר",
+            Action::ToggleTheme => "מצב כהה",
+            Action::OpenApp => "פתח את כתבי הקודש",
+            Action::Monthly => "חודשי",
+            Action::Weekly => "שבועי",
+            Action::Settings => "הגדרות זמני היום",
+            Action::ToggleReviews if self.settings.show_reviews => "הסתר חזרות",
+            Action::ToggleReviews => "הצג חזרות (שיטת חבורת ש״ס: שוב אחרי יום, שבוע, חודש ושלושה חודשים)",
+            Action::OpenLog => "פתח בתוכנת הגיליונות (אקסל, ליברה אופיס)",
+            Action::ShowLog => "הצג את הקובץ בתיקייה",
+            Action::ChooseFolder if self.has_log => "העבר את הקובץ לתיקייה אחרת",
+            Action::ChooseFolder => "בחר תיקייה לקובץ הלימוד",
+            Action::Mark(_) => "סמן כנלמד (לחיצה נוספת – פעם נוספת)",
+            Action::Unmark(_) => "הסר סימון אחד",
+            _ => return None,
+        };
+        Some(text.to_string())
+    }
+
+    fn hide_tip(&mut self) {
+        self.tip_key = None;
+        if self.tip.take().is_some() {
+            self.invalidate();
         }
     }
 
@@ -486,9 +541,26 @@ fn menu(m: Menu) {
     };
     let chosen = unsafe {
         let Ok(h) = CreatePopupMenu() else { return };
-        for (i, (label, _)) in items.iter().enumerate() {
+        let item = |h: HMENU, i: usize, label: &str| {
             let flags = if i == current { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(h, flags, i + 1, &windows::core::HSTRING::from(label.as_str()));
+            let _ = AppendMenuW(h, flags, i + 1, &windows::core::HSTRING::from(label));
+        };
+        if items.len() > 30 {
+            // 200 years: a submenu per ten years, the current one first-level checked.
+            for (k, chunk) in items.chunks(10).enumerate() {
+                let Ok(sub) = CreatePopupMenu() else { continue };
+                for (j, (label, _)) in chunk.iter().enumerate() {
+                    item(sub, k * 10 + j, label);
+                }
+                let name = format!("{} – {}", chunk[0].0, chunk[chunk.len() - 1].0);
+                let here = current / 10 == k;
+                let flags = MF_POPUP | if here { MF_CHECKED } else { MF_STRING };
+                let _ = AppendMenuW(h, flags, sub.0 as usize, &windows::core::HSTRING::from(name.as_str()));
+            }
+        } else {
+            for (i, (label, _)) in items.iter().enumerate() {
+                item(h, i, label);
+            }
         }
         let mut p = POINT { x: at.right, y: at.bottom };
         let _ = ClientToScreen(hwnd, &mut p);
@@ -632,6 +704,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     if app.hit(x, y) != before {
                         app.invalidate();
                     }
+                    // A tooltip after a short rest on its target.
+                    let key = app.tip_text(x, y);
+                    if key != app.tip_key {
+                        app.hide_tip();
+                        if key.is_some() {
+                            SetTimer(hwnd, TIMER_TIP, 600, None);
+                        }
+                        app.tip_key = key;
+                    }
                 });
                 let mut t = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -645,13 +726,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_MOUSELEAVE => {
                 with_app(|app| {
                     app.mouse = (-1, -1);
+                    app.hide_tip();
                     app.invalidate();
                 });
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
                 let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
-                if let Some(Some(a)) = with_app(|app| app.hit(x, y)) {
+                if let Some(Some(a)) = with_app(|app| {
+                    app.hide_tip();
+                    app.hit(x, y)
+                }) {
+                    act(a);
+                }
+                LRESULT(0)
+            }
+            // Middle click on a learning line opens it too (the app opens it in a new tab).
+            WM_MBUTTONUP => {
+                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                if let Some(Some(a @ Action::OpenLine(_))) = with_app(|app| app.hit(x, y)) {
                     act(a);
                 }
                 LRESULT(0)
@@ -662,6 +755,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let _ = ScreenToClient(hwnd, &mut p);
                 let ctrl = (wp.0 & 0x8) != 0;
                 let month = with_app(|app| {
+                    app.hide_tip();
                     if ctrl {
                         app.zoom(Some(if delta > 0 { 1.1 } else { 1.0 / 1.1 }));
                         return None;
@@ -698,12 +792,31 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         with_app(|app| app.zoom(by));
                         return LRESULT(0);
                     }
+                    // Ctrl+L: dark or light.
+                    if wp.0 == 0x4C {
+                        act(Action::ToggleTheme);
+                        return LRESULT(0);
+                    }
                 }
+                // Arrows pick a day: left = the next day (right to left), up/down a week; in the
+                // week view up/down is a day and left/right a week.
+                let weekly = with_app(|app| app.settings.weekly).unwrap_or(false);
+                let by = match (wp.0 as u16, weekly) {
+                    (k, false) if k == VK_LEFT.0 => Some(1),
+                    (k, false) if k == VK_RIGHT.0 => Some(-1),
+                    (k, false) if k == VK_UP.0 => Some(-7),
+                    (k, false) if k == VK_DOWN.0 => Some(7),
+                    (k, true) if k == VK_LEFT.0 => Some(7),
+                    (k, true) if k == VK_RIGHT.0 => Some(-7),
+                    (k, true) if k == VK_UP.0 => Some(-1),
+                    (k, true) if k == VK_DOWN.0 => Some(1),
+                    _ => None,
+                };
                 let a = match wp.0 as u16 {
                     k if k == VK_PRIOR.0 => Some(Action::Prev),
                     k if k == VK_NEXT.0 => Some(Action::Next),
                     k if k == VK_HOME.0 => Some(Action::Today),
-                    _ => None,
+                    _ => by.and_then(|n| with_app(|app| Action::Pick(model::add_days(app.selected, n)))),
                 };
                 if let Some(a) = a {
                     act(a);
@@ -716,6 +829,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         with_app(|app| app.tick());
                     }
                     TIMER_SHOT => shot_step(),
+                    TIMER_TIP => {
+                        let _ = KillTimer(hwnd, TIMER_TIP);
+                        with_app(|app| {
+                            app.tip = app.tip_key.clone().map(|t| (t, app.mouse));
+                            app.invalidate();
+                        });
+                    }
                     _ => {}
                 }
                 LRESULT(0)
@@ -804,6 +924,10 @@ pub fn run() {
             log_error: String::new(),
             log: Log::default(),
             hits: Vec::new(),
+            tips: Vec::new(),
+            tip_key: None,
+            tip: None,
+            tomorrow: false,
             mouse: (-1, -1),
             side_scroll: 0,
             side_content: 0,

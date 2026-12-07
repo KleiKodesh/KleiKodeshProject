@@ -42,6 +42,7 @@ fn label_button(app: &mut App, c: &mut Canvas, x: i32, h: i32, text: &str, menu:
 
 pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
     app.hits.clear();
+    app.tips.clear();
     let t = app.theme;
     c.fill(rect(0, 0, w, h), t.bg);
     header(app, c, w);
@@ -51,7 +52,29 @@ pub fn paint(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
         side_panel(app, c, rect(0, top, side, h - top));
     }
     let area = rect(side, top, w - side, h - top);
-    if app.settings.weekly { week(app, c, area) } else { month(app, c, area) }
+    if app.settings.weekly {
+        week(app, c, area)
+    } else {
+        month(app, c, area)
+    }
+    tooltip(app, c, w, h);
+}
+
+/// The hover text in a flat box below the mouse, kept inside the window.
+fn tooltip(app: &mut App, c: &mut Canvas, w: i32, h: i32) {
+    let Some((text, (mx, my))) = app.tip.clone() else { return };
+    let t = app.theme;
+    let pad = c.px(8.0);
+    let (tw, th) = c.measure(c.px(320.0), &text, LABEL, RTL | WRAP);
+    let (bw, bh) = (tw + 2 * pad, th + c.px(10.0));
+    let x = (mx - bw / 2).clamp(0, (w - bw).max(0));
+    let mut y = my + c.px(22.0);
+    if y + bh > h {
+        y = my - bh - c.px(8.0);
+    }
+    let r = rect(x, y, bw, bh);
+    c.round(r, Some(if t.dark { mix(t.bg, 0xffffff, 0.08) } else { 0xffffff }), Some((t.border, 1)), 4.0);
+    c.text(rect(x + pad, y + c.px(5.0), tw, th), &text, LABEL, t.text, RTL | WRAP);
 }
 
 /// Splits "כסלו – טבת תשפ״ז" into the months and the year (no split when the label has two years).
@@ -275,7 +298,8 @@ fn week(app: &mut App, c: &mut Canvas, area: RECT) {
             IntersectClipRect(c.dc, r.left, r.top, r.right, r.bottom);
             let p = c.px(14.0);
             let date_w = c.px(78.0);
-            let accent_day = today || shabbat;
+            // DayRow.vue: the Hebrew number accented on Shabbat (not today); the Gregorian on today or Shabbat.
+            let accent_day = shabbat && !today;
             // Hebrew date (right): the day's name over its letters.
             let hr = rect(r.right - p - date_w, r.top, date_w, r.bottom - r.top);
             let mid = (r.top + r.bottom) / 2;
@@ -300,7 +324,7 @@ fn week(app: &mut App, c: &mut Canvas, area: RECT) {
                 rect(gr.left, mid - c.px(12.0), date_w, c.px(34.0)),
                 &row.date.2.to_string(),
                 Font(24, if today { 700 } else { 300 }, false),
-                if today { t.accent } else { t.text },
+                if today || shabbat { t.accent } else { t.text },
                 LINE,
             );
             // The middle: chips, then the extras.
@@ -369,7 +393,9 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
         let b = c.px(28.0);
         icon_button(app, c, rect(x, y, b, b), "\u{E713}", false, t.muted, Action::Settings);
         let path = app.place_path.clone();
-        c.text(rect(x + b + c.px(6.0), y, wdt - b - c.px(6.0), b), &path, LABEL_BOLD, t.text, LINE | RTL);
+        let path_r = rect(x + b + c.px(6.0), y, wdt - b - c.px(6.0), b);
+        c.text(path_r, &path, LABEL_BOLD, t.text, LINE | RTL);
+        app.tips.push((path_r, path.clone()));
         y += b;
         let title = app.day_title.clone();
         let (_, th) = c.measure(wdt, &title, LABEL, RTL | WRAP);
@@ -401,6 +427,10 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
             c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), label, NORMAL, t.warning, LINE | RTL);
             y += row_h;
         }
+        if app.tomorrow {
+            c.text(rect(x, y, wdt, row_h), "זמני מחר", LABEL_BOLD, t.muted, LINE | RTL);
+            y += row_h;
+        }
         for z in app.zmanim.clone() {
             let color = if z.next {
                 t.accent
@@ -412,6 +442,13 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
             let font = if z.next { NORMAL_BOLD } else { NORMAL };
             let (tw, _) = c.measure(wdt, &z.time, font, LINE);
             c.text(rect(x, y, tw + 1, row_h), &z.time, font, color, LINE);
+            let time_r = rect(x, y, tw + c.px(12.0), row_h);
+            if z.missing {
+                app.tips.push((time_r, "השמש אינה מגיעה לזווית זו הלילה".into()));
+            } else if !z.sign.is_empty() {
+                let tip = if z.sign == "+" { "בעיגול כלפי מטה" } else { "בעיגול כלפי מעלה" };
+                app.tips.push((time_r, tip.into()));
+            }
             if !z.sign.is_empty() {
                 c.text(
                     rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),

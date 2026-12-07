@@ -6,10 +6,11 @@ use std::cell::Cell;
 
 use kleikodesh_zmanim::{Lang, ZmanName, opinion_group_list};
 use reminders::{LocalTime, Reminder, ReminderError};
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{FillRect, HBRUSH, HDC, SetBkColor, SetTextColor};
-use windows::Win32::UI::Controls::SetWindowTheme;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Controls::{ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, SetWindowTheme};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -34,6 +35,11 @@ const CB_SETCURSEL: u32 = 0x14E;
 const BM_GETCHECK: u32 = 0xF0;
 const BM_SETCHECK: u32 = 0xF1;
 const EM_SETCUEBANNER: u32 = 0x1501;
+const CB_SETCUEBANNER: u32 = 0x1703;
+const DTM_GETSYSTEMTIME: u32 = 0x1001;
+const DTM_SETSYSTEMTIME: u32 = 0x1002;
+const DTM_SETFORMATW: u32 = 0x1032;
+const DTS_TIMEFORMAT: u32 = 0x9;
 const EN_CHANGE: i32 = 0x300;
 const SEL_CHANGE: i32 = 1;
 const LBN_DBLCLK: i32 = 2;
@@ -59,6 +65,10 @@ const STYLE: i32 = 208;
 const SOUND: i32 = 209;
 const SNOOZE: i32 = 210;
 const ERROR: i32 = 211;
+const FORM_CANCEL: i32 = 212;
+/// The form's labels (hidden with it).
+const FORM_LABELS: [i32; 4] = [220, 221, 222, 223];
+const LEGEND: i32 = 224;
 const OK: i32 = 1;
 const CANCEL: i32 = 2;
 
@@ -140,6 +150,12 @@ fn selected(h: HWND, msg: u32) -> Option<usize> {
 }
 
 pub fn register(hinstance: HINSTANCE) {
+    // The time picker (comctl32 v6, from the manifest).
+    let icc =
+        INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_DATE_CLASSES };
+    unsafe {
+        let _ = InitCommonControlsEx(&icc);
+    }
     let wc = WNDCLASSW {
         lpfnWndProc: Some(dlgproc),
         hInstance: hinstance,
@@ -189,6 +205,10 @@ impl Builder<'_> {
 
     fn label(&mut self, text: &str, x: i32, y: i32, w: i32) {
         self.add(w!("STATIC"), text, 0, 0, x, y, w, 18, -1);
+    }
+
+    fn label_id(&mut self, text: &str, x: i32, y: i32, w: i32, id: i32) {
+        self.add(w!("STATIC"), text, 0, 0, x, y, w, 18, id);
     }
 
     fn edit(&mut self, x: i32, y: i32, w: i32, id: i32) -> HWND {
@@ -276,10 +296,13 @@ pub fn open_settings(app: &mut App) {
     b.label("מנהג הקהילה", M, 222, W - 2 * M);
     b.combo(M, 242, W - 2 * M, COMMUNITY);
     b.label("בחירת שיטות (לחיצה מוסיפה או מסירה)", M, 280, W - 2 * M);
-    b.list(M, 300, W - 2 * M, 264, OPINIONS);
+    b.list(M, 300, W - 2 * M, 240, OPINIONS);
+    // The rounding marks' legend.
+    b.label_id("18:05+ בעיגול כלפי מטה          18:05- בעיגול כלפי מעלה", M, 548, W - 2 * M, LEGEND);
     b.button("חזרה לרשימה הרגילה", M, 574, 170, RESET, false);
     b.button("סגור", W - M - 100, 574, 100, CANCEL, true);
     let app = b.app;
+    add(item(hwnd, CITY), CB_SETCUEBANNER, "בחר עיר");
     app.settings_dlg = Some(SettingsDialog {
         hwnd,
         country: String::new(),
@@ -333,6 +356,10 @@ fn fill_settings(app: &mut App) {
     }
     let pi = d.place_ids.iter().position(|p| *p == id).map_or(-1, |i| i as isize);
     send(place, CB_SETCURSEL, pi as usize, 0);
+    // The neighbourhood only where the city has more than one.
+    unsafe {
+        let _ = ShowWindow(place, if d.place_ids.len() > 1 { SW_SHOW } else { SW_HIDE });
+    }
 
     let community = item(h, COMMUNITY);
     send(community, CB_RESETCONTENT, 0, 0);
@@ -363,7 +390,8 @@ fn fill_settings(app: &mut App) {
     }
     send(list, LB_SETTOPINDEX, top.max(0) as usize, 0);
     unsafe {
-        let _ = EnableWindow(item(h, RESET), app.settings.shown.is_some());
+        // "Back to the usual list" only when the list is the user's own.
+        let _ = ShowWindow(item(h, RESET), if app.settings.shown.is_some() { SW_SHOW } else { SW_HIDE });
     }
 }
 
@@ -488,15 +516,16 @@ pub fn open_reminders(app: &mut App) {
     b.button("הוסף תזכורת Windows", M, 164, 170, NEW, false);
     b.button("עריכה", M + 178, 164, 90, EDIT, false);
     b.button("מחיקה", M + 276, 164, 90, DELETE, false);
-    b.label("מה להזכיר", M, 206, full);
+    b.label_id("מה להזכיר", M, 206, full, FORM_LABELS[0]);
     let title = b.edit(M, 226, full, TITLE);
     let note = b.edit(M, 258, full, NOTE);
     add(note, EM_SETCUEBANNER, "שורה נוספת (לא חובה)");
-    b.label("שעה", M, 294, 80);
-    b.label("סגנון", M + 96, 294, full - 96);
-    b.edit(M, 314, 80, TIME);
+    b.label_id("שעה", M, 294, 80, FORM_LABELS[1]);
+    b.label_id("סגנון", M + 96, 294, full - 96, FORM_LABELS[2]);
+    let time = b.add(w!("SysDateTimePick32"), "", WS_TABSTOP.0 | DTS_TIMEFORMAT, 0, M, 314, 80, 26, TIME);
+    add(time, DTM_SETFORMATW, "HH:mm");
     b.combo(M + 96, 314, full - 96, STYLE);
-    b.label("צליל", M, 350, full);
+    b.label_id("צליל", M, 350, full, FORM_LABELS[3]);
     b.combo(M, 370, full, SOUND);
     b.add(
         w!("BUTTON"),
@@ -511,6 +540,7 @@ pub fn open_reminders(app: &mut App) {
     );
     b.add(w!("STATIC"), "", 0, 0, M, 440, full, 34, ERROR);
     b.button("שמור", M, 480, 100, OK, true);
+    b.button("ביטול", M + 108, 480, 100, FORM_CANCEL, false);
     b.button("סגור", W - M - 100, 480, 100, CANCEL, false);
     let app = b.app;
     let style = item(hwnd, STYLE);
@@ -521,7 +551,29 @@ pub fn open_reminders(app: &mut App) {
         Some(RemindersDialog { hwnd, list: Vec::new(), editing: String::new(), sound_keys: Vec::new() });
     fill_reminders(app);
     open_form(app, None);
-    show(hwnd, app.hwnd, title);
+    // The form opens at once only on a day without reminders.
+    let empty = app.reminders_dlg.as_ref().is_some_and(|d| d.list.is_empty());
+    show_form(hwnd, empty);
+    show(hwnd, app.hwnd, if empty { title } else { item(hwnd, LIST) });
+}
+
+const FORM: [i32; 9] = [TITLE, NOTE, TIME, STYLE, SOUND, SNOOZE, ERROR, OK, FORM_CANCEL];
+
+fn form_shown(h: HWND) -> bool {
+    unsafe { IsWindowVisible(item(h, TITLE)).as_bool() }
+}
+
+/// The form below the list, or the "add" button in its place.
+fn show_form(h: HWND, on: bool) {
+    unsafe {
+        for id in FORM.iter().chain(FORM_LABELS.iter()) {
+            let _ = ShowWindow(item(h, *id), if on { SW_SHOW } else { SW_HIDE });
+        }
+        let _ = EnableWindow(item(h, NEW), !on);
+        if on {
+            let _ = SetFocus(item(h, TITLE));
+        }
+    }
 }
 
 fn fill_reminders(app: &mut App) {
@@ -533,8 +585,8 @@ fn fill_reminders(app: &mut App) {
         add(list, LB_ADDSTRING, "אין תזכורות Windows ביום זה");
     }
     for r in &d.list {
-        let note = if r.note.is_empty() { String::new() } else { format!(" · {}", r.note) };
-        add(list, LB_ADDSTRING, &format!("{:02}:{:02}  {}{note}", r.time.hour, r.time.minute, r.title));
+        let mute = if r.sound == "none" { "  🔇" } else { "" };
+        add(list, LB_ADDSTRING, &format!("{:02}:{:02}  {}{mute}", r.time.hour, r.time.minute, r.title));
     }
 }
 
@@ -568,18 +620,20 @@ fn open_form(app: &mut App, r: Option<Reminder>) {
     d.editing = r.id.clone();
     set_text(item(h, TITLE), &r.title);
     set_text(item(h, NOTE), &r.note);
-    set_text(item(h, TIME), &format!("{:02}:{:02}", r.time.hour, r.time.minute));
+    let st = SYSTEMTIME {
+        wYear: 2000,
+        wMonth: 1,
+        wDay: 1,
+        wHour: r.time.hour as u16,
+        wMinute: r.time.minute as u16,
+        ..Default::default()
+    };
+    send(item(h, TIME), DTM_SETSYSTEMTIME, 0, &st as *const SYSTEMTIME as isize);
     let style = STYLES.iter().position(|(k, _)| *k == r.style).unwrap_or(1);
     send(item(h, STYLE), CB_SETCURSEL, style, 0);
     set_sounds(d, style, &r.sound);
     send(item(h, SNOOZE), BM_SETCHECK, r.snooze as usize, 0);
     set_text(item(h, ERROR), "");
-}
-
-fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
-    let (h, m) = s.trim().split_once(':')?;
-    let (h, m) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
-    (h < 24 && m < 60).then_some((h, m))
 }
 
 fn save_reminder(app: &mut App) {
@@ -592,10 +646,9 @@ fn save_reminder(app: &mut App) {
         }
         return;
     }
-    let Some((hour, minute)) = parse_hhmm(&text_of(item(h, TIME))) else {
-        set_text(item(h, ERROR), "השעה צריכה להיות בצורה 20:00");
-        return;
-    };
+    let mut st = SYSTEMTIME::default();
+    send(item(h, TIME), DTM_GETSYSTEMTIME, 0, &mut st as *mut SYSTEMTIME as isize);
+    let (hour, minute) = (st.wHour as u32, st.wMinute as u32);
     let (year, month, day) = app.selected;
     let sound = selected(item(h, SOUND), CB_GETCURSEL).and_then(|i| d.sound_keys.get(i)).copied();
     let style = selected(item(h, STYLE), CB_GETCURSEL).unwrap_or(1).min(2);
@@ -612,6 +665,7 @@ fn save_reminder(app: &mut App) {
         Ok(_) => {
             fill_reminders(app);
             open_form(app, None);
+            show_form(h, false);
         }
         Err(ReminderError::Past) => set_text(item(h, ERROR), "השעה הזו כבר עברה"),
         Err(_) => set_text(item(h, ERROR), "לא הצלחנו לשמור את התזכורת"),
@@ -623,18 +677,30 @@ fn reminders_command(app: &mut App, id: i32, code: i32) {
     let h = d.hwnd;
     let chosen = selected(item(h, LIST), LB_GETCURSEL).and_then(|i| d.list.get(i)).cloned();
     match (id, code) {
-        (NEW, _) => open_form(app, None),
+        (NEW, _) => {
+            open_form(app, None);
+            show_form(h, true);
+        }
         (EDIT, _) | (LIST, LBN_DBLCLK) => {
             if chosen.is_some() {
                 open_form(app, chosen);
+                show_form(h, true);
             }
         }
         (DELETE, _) => {
             if let Some(r) = chosen {
-                let _ = reminders::delete(&r.id);
+                let failed = reminders::delete(&r.id).is_err();
                 fill_reminders(app);
+                set_text(item(h, ERROR), if failed { "לא הצלחנו לשמור את התזכורת" } else { "" });
+                if failed {
+                    let _ = unsafe { ShowWindow(item(h, ERROR), SW_SHOW) };
+                }
             }
         }
+        (FORM_CANCEL, _) => {
+            cancel_form(app);
+        }
+        (OK, _) if !form_shown(h) => {}
         (STYLE, SEL_CHANGE) => {
             let style = selected(item(h, STYLE), CB_GETCURSEL).unwrap_or(1);
             let sound = selected(item(h, SOUND), CB_GETCURSEL).and_then(|i| d.sound_keys.get(i)).copied();
@@ -645,13 +711,36 @@ fn reminders_command(app: &mut App, id: i32, code: i32) {
     }
 }
 
+/// Cancel / Escape: the form closes first (when there are reminders to go back to), then the dialog.
+fn cancel_form(app: &mut App) -> bool {
+    let Some(d) = app.reminders_dlg.as_ref() else { return false };
+    if form_shown(d.hwnd) && !d.list.is_empty() {
+        show_form(d.hwnd, false);
+        unsafe {
+            let _ = SetFocus(item(d.hwnd, LIST));
+        }
+        return true;
+    }
+    false
+}
+
 extern "system" fn dlgproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_COMMAND => {
                 let (id, code) = (loword(wp.0), hiword(wp.0));
                 if id == CANCEL {
-                    close();
+                    // Escape in the reminders closes the form before the dialog.
+                    let handled = code == 0
+                        && super::with_app(|app| {
+                            app.reminders_dlg.as_ref().is_some_and(|d| d.hwnd == hwnd)
+                                && GetFocus() != item(hwnd, CANCEL)
+                                && cancel_form(app)
+                        })
+                        .unwrap_or(false);
+                    if !handled {
+                        close();
+                    }
                 } else {
                     super::with_app(|app| {
                         if app.settings_dlg.as_ref().is_some_and(|d| d.hwnd == hwnd) {
