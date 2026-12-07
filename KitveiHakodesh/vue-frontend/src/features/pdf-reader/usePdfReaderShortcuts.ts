@@ -107,7 +107,7 @@ export function usePdfReaderShortcuts(
     toggleOrganizer: () => void
     properties: () => void
     addBookmark: () => void
-    toggleSideMode: (mode: PdfSideMode) => void
+    toggleSideMode: (mode: PdfSideMode, closeAnyMode?: boolean) => void
     /** F3 / Shift+F3: the next / previous match; false when there is no search to step. */
     findAgain: (previous: boolean) => boolean
     /** Ctrl+Left / Ctrl+Right: the next / previous outline entry (RTL, as the book view). */
@@ -199,7 +199,8 @@ export function usePdfReaderShortcuts(
       switch (e.code) {
         case 'KeyF': actions.openSearch(); break
         // As the book view: Ctrl+K contents, Ctrl+J comments (its commentary / notes key).
-        case 'KeyK': actions.toggleSideMode('outline'); break
+        // Ctrl+K opens / closes the side panel itself, whatever it shows (opening on contents).
+        case 'KeyK': actions.toggleSideMode('outline', true); break
         case 'KeyJ': actions.toggleSideMode('comments'); break
         case 'KeyS': actions.save(); break
         case 'KeyD': actions.properties(); break

@@ -835,9 +835,10 @@ function cycle<V>(options: V[], current: V | null): V {
  * The book view's panel keys (Ctrl+K contents, Ctrl+Shift+K search results, Ctrl+J comments): open
  * the side panel on that mode, or close it when it already shows it. The mode counts as the reader's choice.
  */
-function toggleSideMode(mode: PdfSideMode) {
+function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   if (!pdf.pdfDocument.value) return
-  if (tocVisible.value && sideMode.value === mode) {
+  // closeAnyMode (Ctrl+K): an open panel closes whatever it shows.
+  if (tocVisible.value && (closeAnyMode || sideMode.value === mode)) {
     tocVisible.value = false
     return
   }
