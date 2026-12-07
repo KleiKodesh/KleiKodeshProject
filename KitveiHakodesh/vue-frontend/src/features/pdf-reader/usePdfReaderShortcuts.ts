@@ -145,6 +145,8 @@ export function usePdfReaderShortcuts(
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyP') return
     const el = root.value
     if (!el || !el.isConnected || el.getClientRects().length === 0) return
+    // Split view: the PDF in the pane the reader is in prints, not both.
+    if (paneNavigation.takesKeys === false) return
     if (hostWindow.document.activeElement?.closest('[role="dialog"], dialog')) return
     e.preventDefault()
     e.stopPropagation()
@@ -155,10 +157,11 @@ export function usePdfReaderShortcuts(
     const active = hostWindow.document.activeElement
     if (!root.value || !active || !root.value.isConnected) return
     // Focus in the viewer, or nowhere (the body, after a click on a non-focusable spot).
-    const inside = root.value.contains(active) || active === hostWindow.document.body
+    // (The body counts only for the split pane the reader is in.)
+    const inside = root.value.contains(active) || (active === hostWindow.document.body && paneNavigation.takesKeys !== false)
     // Elsewhere in the window (the title bar, the address bar) while this tab shows: the Ctrl
     // commands only, never inside a dialog or another view's search field.
-    const pageWide = inside || (paneNavigation.activeTab.route === '/pdf-view'
+    const pageWide = inside || (paneNavigation.activeTab.route === '/pdf-view' && paneNavigation.takesKeys !== false
       && !active.closest('[role="dialog"], dialog, [data-ctrlf-enabled]'))
     if (!pageWide) return
     const ctrl = e.ctrlKey || e.metaKey

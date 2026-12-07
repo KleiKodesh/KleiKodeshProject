@@ -584,11 +584,11 @@ export const useTabStore = defineStore('tabs', () => {
     const existing = splitPaneOf(hostId)
     if (existing) return existing.id
     const last = tabs.value.find((t) => t.id === hostId)?.lastSplit
-    if (last?.entry?.route) {
-      openSplitPaneFrom(hostId, last)
-      return splitPaneOf(hostId)?.id ?? ''
-    }
-    return openSplitPane(hostId, { title: t('stores.tabTitle.home'), route: '/' })
+    if (last?.entry?.route) openSplitPaneFrom(hostId, last)
+    else openSplitPane(hostId, { title: t('stores.tabTitle.home'), route: '/' })
+    const id = splitPaneOf(hostId)?.id ?? ''
+    if (id) setKeyPane(id)
+    return id
   }
 
   /** Closes `hostId`'s second pane (its unsaved PDF edits ask first). */
@@ -617,6 +617,32 @@ export const useTabStore = defineStore('tabs', () => {
       return tab.splitOf
     }
     return openSplitPane(tab.id, partial)
+  }
+
+  // Which pane of a split tab takes the keyboard (the one the reader last clicked or focused):
+  // page shortcuts (find, zoom, panels, Back/Forward) act on it alone, never on both. Transient.
+  const keyPaneByHost = ref<Record<string, string>>({})
+
+  /** The pane of `hostId` that takes the keys: its second pane when the reader is in it, else the host. */
+  function keyTabOf(hostId: string): string {
+    const pane = splitPaneOf(hostId)
+    return pane && keyPaneByHost.value[hostId] === pane.id ? pane.id : hostId
+  }
+
+  /** The reader is in `tabId`'s pane (a click or focus there). */
+  function setKeyPane(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const hostId = tab.splitOf ?? tab.id
+    if (keyPaneByHost.value[hostId] === tabId) return
+    keyPaneByHost.value = { ...keyPaneByHost.value, [hostId]: tabId }
+  }
+
+  /** True when `tabId` takes the page keys: any unsplit tab, or the split pane the reader is in. */
+  function takesKeys(tabId: string): boolean {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return false
+    return keyTabOf(tab.splitOf ?? tab.id) === tabId
   }
 
   /** The first pane's share of a split tab's width. */
@@ -756,7 +782,9 @@ export const useTabStore = defineStore('tabs', () => {
     // close, and closing its tabs now would save an empty list over the session.
     if (isHostQuitting()) return
     const closing = tabsIn(windowKey)
-    if (guardPdfClose(closing, () => closeWindow(windowKey))) return
+    // Their second panes close with them: their unsaved PDF edits ask too.
+    const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
+    if (guardPdfClose([...closing, ...panes], () => closeWindow(windowKey))) return
     // The main window: the host asks only while other windows of the page stay (extra app
     // windows, or tool windows such as the calendar).
     if (windowKey === '') {
@@ -1751,7 +1779,8 @@ export const useTabStore = defineStore('tabs', () => {
     // Into the window the reader is working in (never a main window that was closed).
     if (focusedWindow.value !== '') tab.windowKey = focusedWindow.value
     seedState(tab.id)
-    const visible = tabs.value
+    // `position` counts the strip's tabs: a split tab's second pane is not one of them.
+    const visible = tabsIn(tab.windowKey ?? '')
     const before = position >= 0 && position < visible.length ? visible[position] : undefined
     const at = before ? tabs.value.indexOf(before) : tabs.value.length
     tabs.value.splice(at < 0 ? tabs.value.length : at, 0, tab)
@@ -1763,7 +1792,8 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** True when the tab's PDF has edits that would be lost: such a tab does not move. */
   function hasUnsavedEdits(id: string): boolean {
-    return useBookViewStore().hasUnsavedPdfChanges(id)
+    const pane = splitPaneOf(id)
+    return useBookViewStore().hasUnsavedPdfChanges(id) || (!!pane && useBookViewStore().hasUnsavedPdfChanges(pane.id))
   }
 
   // Home is not unique: every "new tab" gesture gets its own home tab, exactly as a
@@ -1844,6 +1874,10 @@ export const useTabStore = defineStore('tabs', () => {
     closeSplitPane,
     showBeside,
     setSplitRatio,
+    keyTabOf,
+    setKeyPane,
+    guardPdfLeave,
+    takesKeys,
     splitSnapshotOf,
     openSplitPaneFrom,
     destinationTitle: (route: TabRoute) => DESTINATION_TITLES[route] ?? route,

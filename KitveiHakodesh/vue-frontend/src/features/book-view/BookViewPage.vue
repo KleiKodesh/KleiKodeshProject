@@ -702,12 +702,13 @@ watch([sideCommentaryOpen, sideLeftCommentaryOpen], ([rightOpen, leftOpen]) => {
   }
 })
 
-watch(() => bookViewStore.openSearchSignal, (signal) => { openContentSearch() })
+// The store's signals go to every mounted book view: in a split tab only the pane the reader is in acts.
+watch(() => bookViewStore.openSearchSignal, () => { if (tabStore.takesKeys(tabId)) openContentSearch() })
 watch(() => bookViewStore.toggleCommentaryPanelSignal, (signal) => {
-  toggleCommentaryPanel(signal.slot)
+  if (tabStore.takesKeys(tabId)) toggleCommentaryPanel(signal.slot)
 })
-watch(() => bookViewStore.toggleTocPanelSignal, (signal) => { toggleTocPanel() })
-watch(() => bookViewStore.toggleSearchPanelSignal, () => { onToggleSearchPanel() })
+watch(() => bookViewStore.toggleTocPanelSignal, () => { if (tabStore.takesKeys(tabId)) toggleTocPanel() })
+watch(() => bookViewStore.toggleSearchPanelSignal, () => { if (tabStore.takesKeys(tabId)) onToggleSearchPanel() })
 
 // A panel in its own window is not searched from here: it has a find bar of its own there.
 const searchableCommentarySlots = computed(() => openCommentarySlots.value.filter((slot) => !isDetached(slot)))

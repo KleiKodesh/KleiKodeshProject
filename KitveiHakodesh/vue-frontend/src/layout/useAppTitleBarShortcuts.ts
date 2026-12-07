@@ -63,7 +63,10 @@ export function useAppTitleBarShortcuts(options: {
   const { navigateInNewTab } = useAppNavigation()
   const widgets = useWidgetWindowStore()
 
-  const activeTab = computed(() => pane.activeTab.value)
+  const tabStore = useTabStore()
+  // Split view: the page keys go to the pane the reader is in (tabStore keyTabOf), the tab keys to the tab.
+  const keyTabId = computed(() => tabStore.keyTabOf(pane.activeTabId.value))
+  const activeTab = computed(() => tabStore.tabs.find((t) => t.id === keyTabId.value) ?? pane.activeTab.value)
   const isBookViewActive = computed(() => activeTab.value?.route === '/book-view')
   const isFastDocViewActive = computed(() => activeTab.value?.route === '/fast-doc-view')
 
@@ -206,16 +209,15 @@ export function useAppTitleBarShortcuts(options: {
           ? hostWindow.document.querySelector('[data-local-history]')
           : focused?.closest('[data-local-history]')
         if (local && !local.dispatchEvent(new hostWindow.CustomEvent('localhistory', { cancelable: true, detail: { back } }))) return true
-        if (back) pane.goBack()
-        else pane.goForward()
+        tabStore.goHistory(keyTabId.value, back ? -1 : 1)
         return true
       }
       // Remove the current page (or all pages) from both history stacks.
       case 'pages.close':
-        pane.closeCurrentPage()
+        tabStore.closeCurrentPage(keyTabId.value)
         return true
       case 'pages.closeAll':
-        pane.closeAllPages()
+        tabStore.closeAllPages(keyTabId.value)
         return true
       // Closing a tab is meaningless where there is only ever one tab - the store would just
       // replace it with a fresh home tab - so there it removes pages, like Alt+W/X.
@@ -257,10 +259,14 @@ export function useAppTitleBarShortcuts(options: {
         else if (isFastDocViewActive.value) sendFastDocViewCommand('toggleToolbar')
         return true
       case 'nav.addressBar':
+        // The reader is in the split's second pane: its own bar takes the key (AppTitleBar splitPane).
+        if (keyTabId.value !== pane.activeTabId.value) return false
         options.toggleAddressBar()
         return true
       case 'nav.home':
-        pane.goHome()
+        // In the second pane: that pane goes home (the tab's own Home would switch tabs).
+        if (keyTabId.value !== pane.activeTabId.value) tabStore.updateTab(keyTabId.value, { route: '/', title: t('stores.tabTitle.home') })
+        else pane.goHome()
         return true
       case 'view.appBar':
         titleBarVisible.value = !titleBarVisible.value

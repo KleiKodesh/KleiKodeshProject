@@ -740,12 +740,15 @@ const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
 /** Which edge the toolbar is docked to: the book view's app-wide setting (dragging either toolbar moves both). */
 const toolbarPosition = computed(() => bookViewStore.toolbarPosition)
+// The commands go to every mounted document view: in a split tab only the pane the reader is in acts.
+// The toolbar setting is app-wide: toggled once, by the pane with the keys.
+const ifKeyPane = (run: () => void) => () => { if (tabStore.takesKeys(tabId)) run() }
 useFastDocViewCommands({
-  toggleToc: () => toggleToc(),
-  toggleNotes: () => { if (hasNotes.value) notesVisible.value = !notesVisible.value },
-  openSearch: () => openSearch(),
-  toggleSearchPanel: () => toggleSearchPanel(),
-  toggleToolbar: () => bookViewStore.toggleToolbar(),
+  toggleToc: ifKeyPane(() => toggleToc()),
+  toggleNotes: ifKeyPane(() => { if (hasNotes.value) notesVisible.value = !notesVisible.value }),
+  openSearch: ifKeyPane(() => openSearch()),
+  toggleSearchPanel: ifKeyPane(() => toggleSearchPanel()),
+  toggleToolbar: ifKeyPane(() => bookViewStore.toggleToolbar()),
 })
 
 // Previous / next section (toolbar first / last icons, Ctrl+Arrow): the book view's
@@ -797,7 +800,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const isReset = event.code === 'Digit0' || event.code === 'Numpad0'
   if (!isZoomIn && !isZoomOut && !isReset) return
   // as the book view's: only for the active tab
-  if (paneNavigation.activeTab.id !== tabId) return
+  if (paneNavigation.activeTab.id !== tabId || !tabStore.takesKeys(tabId)) return
   const focused = hostWindow.document.activeElement
   event.preventDefault()
   if (scrollerElement.value?.contains(focused) || notesScrollerElement.value?.contains(focused)) return
@@ -808,7 +811,7 @@ const toolbarRef = ref<InstanceType<typeof FastDocViewToolbar> | null>(null)
 const shortcuts = useShortcutsStore()
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!shortcuts.is('doc.cleanText', event)) return
-  if (paneNavigation.activeTab.id !== tabId) return
+  if (paneNavigation.activeTab.id !== tabId || !tabStore.takesKeys(tabId)) return
   event.preventDefault()
   toolbarRef.value?.openCleanText()
 })

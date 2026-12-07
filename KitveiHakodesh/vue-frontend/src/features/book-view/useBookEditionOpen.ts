@@ -40,13 +40,25 @@ export function useBookEditionOpen() {
     })
   }
 
+  /**
+   * The other pane already shows a PDF with unsaved edits: ask first, once, and run `open` only
+   * after the reader agreed (the tab patches inside then pass the same guard without asking again).
+   */
+  function guardOtherPane(open: () => void): boolean {
+    const tab = tabStore.tabs.find((t) => t.id === paneNavigation.activeTabId)
+    const otherId = tab?.splitOf ?? (tab ? tabStore.splitPaneOf(tab.id)?.id : undefined)
+    return !!otherId && tabStore.guardPdfLeave(otherId, open)
+  }
+
   function openHebrewBooksEdition(edition: HebrewBooksEdition) {
+    if (guardOtherPane(() => openHebrewBooksEdition(edition))) return
     const tabId = openBeside({ title: edition.title })
     if (tabId) openEditionIn(edition, tabId)
   }
 
   /** A PDF on this computer (one of the reader's own items, or the Talmud scan). */
   function openLocalPdf(filePath: string, title: string) {
+    if (guardOtherPane(() => openLocalPdf(filePath, title))) return
     const tabId = openBeside({ title, localFileName: title, localFilePath: filePath })
     if (tabId) void localFileStore.restoreTab(tabId)
   }

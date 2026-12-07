@@ -29,8 +29,12 @@ const settingsStore = useSettingsStore()
 // side panel (usePageWidthZoom). Reading views (book, PDF...) keep their own zoom.
 const contentEl = ref<HTMLElement | null>(null)
 const { width: contentWidth } = useHostElementSize(contentEl)
+// Split side by side, the first pane has only its share of the width (the second pane zooms its own page).
+const firstPaneWidth = computed(() =>
+  splitPane.value && splitPlace.value === 'left' ? contentWidth.value * splitRatio.value : contentWidth.value,
+)
 const contentStyle = computed(() =>
-  isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(contentWidth.value) } : undefined,
+  isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(firstPaneWidth.value) } : undefined,
 )
 const sidePanelShown = computed(
   () => settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen,
@@ -55,6 +59,9 @@ const SPLIT_STACK_BELOW_WIDTH = 700
 const splitPlace = computed(() =>
   contentWidth.value > 0 && contentWidth.value < SPLIT_STACK_BELOW_WIDTH ? 'bottom' : 'left',
 )
+function onFirstPaneEnter() {
+  if (splitPane.value) tabStore.setKeyPane(pane.activeTabId.value)
+}
 </script>
 
 <template>
@@ -76,7 +83,8 @@ const splitPlace = computed(() =>
              or below the first when the area is narrow (splitPlace). -->
         <SplitPane v-model="splitRatio" :bottom-visible="!!splitPane" :second-place="splitPlace" class="app-shell-split">
           <template #top>
-            <div class="app-shell-zoom" :style="contentStyle">
+            <!-- A click or focus here puts the page keys on the first pane (tabStore setKeyPane). -->
+            <div class="app-shell-zoom" :style="contentStyle" @pointerdown.capture="onFirstPaneEnter" @focusin="onFirstPaneEnter">
               <AppPageView />
             </div>
           </template>

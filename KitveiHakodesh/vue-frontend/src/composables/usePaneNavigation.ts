@@ -36,6 +36,11 @@ export interface PaneNavigation {
   readonly opensNewTabs?: boolean
   readonly activeTab: Tab
   readonly tabs: Tab[]
+  /**
+   * False while this page is one pane of a split tab and the reader is in the OTHER pane:
+   * window-wide keys (find, zoom, panels) are not this page's then. Absent = true.
+   */
+  readonly takesKeys?: boolean
 }
 
 export const PANE_NAVIGATION_KEY: InjectionKey<PaneNavigation> = Symbol('paneNavigation')
@@ -61,6 +66,7 @@ export function usePaneNavigation(): PaneNavigation {
     get openTargetTabId() { return pane.activeTabId.value },
     get activeTab() { return pane.activeTab.value },
     get tabs() { return pane.tabs.value },
+    get takesKeys() { return pane.takesKeys.value },
   }
 }
 
@@ -77,5 +83,6 @@ export function providePaneNavigation(pane: ReturnType<typeof useAppShellPane>):
     get openTargetTabId() { return pane.activeTabId.value },
     get activeTab() { return pane.activeTab.value },
     get tabs() { return pane.tabs.value },
+    get takesKeys() { return pane.takesKeys.value },
   })
 }

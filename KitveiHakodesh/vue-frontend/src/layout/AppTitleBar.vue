@@ -4,6 +4,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useThemeStore } from '@/theme/themeStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { ref, computed, defineAsyncComponent, watch, nextTick } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
 import { useAppShellPane } from '@/composables/useAppShellPane'
@@ -353,6 +354,16 @@ function openMoreMenu() {
   if (rect) void moreMenu.value?.showAtPosition(rect.left, rect.bottom, rect.right)
 }
 
+// The split's second pane: its address-bar key (Ctrl+E) while the reader is in it - the window's
+// bar leaves that key alone then (useAppTitleBarShortcuts).
+if (props.splitPane) {
+  useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
+    if (shortcuts.capturing || !shortcuts.is('nav.addressBar', e)) return
+    if (!tabStore.takesKeys(pane.activeTabId.value)) return
+    e.preventDefault()
+    toggleAddressBar()
+  }, { capture: true })
+}
 // Window-wide keys belong to the window's own bar only: a second copy would act twice.
 if (!props.splitPane) useAppTitleBarShortcuts({
   pane,

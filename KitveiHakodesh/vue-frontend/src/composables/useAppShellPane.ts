@@ -55,6 +55,9 @@ export function useAppShellPane() {
 
   const activeTab = computed<Tab>(() => tabs.value.find((t) => t.id === activeTabId.value) ?? tabStore.activeTab)
 
+  /** This pane takes the page keys: an unsplit tab, or the split pane the reader is in (tabStore keyTabOf). */
+  const takesKeys = computed(() => tabStore.takesKeys(activeTabId.value))
+
   function switchTab(id: string) {
     tabStore.switchTab(id)
   }
@@ -240,5 +243,6 @@ export function useAppShellPane() {
     goHome,
     /** The second pane's tab id when this is one (provideSplitPaneTab), else null. */
     splitPaneTabId,
+    takesKeys,
   }
 }
