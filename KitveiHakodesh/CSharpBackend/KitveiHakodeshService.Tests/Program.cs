@@ -82,6 +82,8 @@ for (int i = 0; i < args.Length; i++)
         case "--userspace-copyindex": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.CopyIndex(args[++i], args[++i]);
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--files-golden": return KitveiHakodeshService.Tests.FilesGoldenRig.Run(args[++i], args[++i], args[++i]);
+        case "--files-engine-smoke": return KitveiHakodeshService.Tests.FilesGoldenRig.EngineSmoke(args[++i]);
+        case "--files-golden-synth":return KitveiHakodeshService.Tests.FilesGoldenRig.RunSynthetic(args[++i], args[++i]);
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
