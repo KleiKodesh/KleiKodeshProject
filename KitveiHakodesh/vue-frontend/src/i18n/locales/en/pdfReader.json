@@ -157,7 +157,7 @@
     "cycleFit": "Change the page fit",
     "cycleScroll": "Change the scrolling",
     "cycleSpread": "Change the page display",
-    "sideModes": "Side panel: contents / bookmarks / comments / thumbnails / search results",
+    "comments": "Show/hide the comments panel",
     "editTools": "Editing bar: highlight / text / draw / image / signature",
     "undoRedo": "Undo / redo an edit (also a removed note)",
     "ocrScript": "Area text (OCR): change the script",

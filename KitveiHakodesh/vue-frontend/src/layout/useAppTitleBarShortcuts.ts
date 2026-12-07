@@ -50,6 +50,8 @@ export function useAppTitleBarShortcuts(options: {
   toggleNavDropdown: () => void
   /** F8. Owned by the component, which holds the picker's open state. */
   toggleWorkspaces: () => void
+  /** Ctrl+\: the active tab's split view, on (what it last showed, else home) or off. */
+  toggleSplit: () => void
 }) {
   // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
   const hostWindow = useHostWindow()
@@ -61,7 +63,10 @@ export function useAppTitleBarShortcuts(options: {
   const { navigateInNewTab } = useAppNavigation()
   const widgets = useWidgetWindowStore()
 
-  const activeTab = computed(() => pane.activeTab.value)
+  const tabStore = useTabStore()
+  // Split view: the page keys go to the pane the reader is in (tabStore keyTabOf), the tab keys to the tab.
+  const keyTabId = computed(() => tabStore.keyTabOf(pane.activeTabId.value))
+  const activeTab = computed(() => tabStore.tabs.find((t) => t.id === keyTabId.value) ?? pane.activeTab.value)
   const isBookViewActive = computed(() => activeTab.value?.route === '/book-view')
   const isFastDocViewActive = computed(() => activeTab.value?.route === '/fast-doc-view')
 
@@ -116,7 +121,7 @@ export function useAppTitleBarShortcuts(options: {
   const PANE_IDS = [
     'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
     'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'view.toolbar', 'nav.addressBar', 'nav.home',
-    'view.appBar', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
+    'view.appBar', 'view.splitView', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
   ] as const
   const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers'] as const
   const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
@@ -204,16 +209,15 @@ export function useAppTitleBarShortcuts(options: {
           ? hostWindow.document.querySelector('[data-local-history]')
           : focused?.closest('[data-local-history]')
         if (local && !local.dispatchEvent(new hostWindow.CustomEvent('localhistory', { cancelable: true, detail: { back } }))) return true
-        if (back) pane.goBack()
-        else pane.goForward()
+        tabStore.goHistory(keyTabId.value, back ? -1 : 1)
         return true
       }
       // Remove the current page (or all pages) from both history stacks.
       case 'pages.close':
-        pane.closeCurrentPage()
+        tabStore.closeCurrentPage(keyTabId.value)
         return true
       case 'pages.closeAll':
-        pane.closeAllPages()
+        tabStore.closeAllPages(keyTabId.value)
         return true
       // Closing a tab is meaningless where there is only ever one tab - the store would just
       // replace it with a fresh home tab - so there it removes pages, like Alt+W/X.
@@ -255,13 +259,20 @@ export function useAppTitleBarShortcuts(options: {
         else if (isFastDocViewActive.value) sendFastDocViewCommand('toggleToolbar')
         return true
       case 'nav.addressBar':
+        // The reader is in the split's second pane: its own bar takes the key (AppTitleBar splitPane).
+        if (keyTabId.value !== pane.activeTabId.value) return false
         options.toggleAddressBar()
         return true
       case 'nav.home':
-        pane.goHome()
+        // In the second pane: that pane goes home (the tab's own Home would switch tabs).
+        if (keyTabId.value !== pane.activeTabId.value) tabStore.updateTab(keyTabId.value, { route: '/', title: t('stores.tabTitle.home') })
+        else pane.goHome()
         return true
       case 'view.appBar':
         titleBarVisible.value = !titleBarVisible.value
+        return true
+      case 'view.splitView':
+        options.toggleSplit()
         return true
       case 'view.theme':
         themeStore.toggleDarkMode()
@@ -310,6 +321,14 @@ export function useAppTitleBarShortcuts(options: {
   /** Returns true when the event was consumed. */
   function handleAppWide(e: KeyboardEvent): boolean {
     if (shortcuts.capturing) return false
+    // Alt+1..8: that tab of this window, Alt+9: the last (fixed, tabs.goTo). Also while typing in a field.
+    if (hasNativeChromeTabs && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) {
+      const list = useTabStore().tabsIn(appWindowKey)
+      const n = Number(e.code.slice(5))
+      const tab = n === 9 ? list[list.length - 1] : list[n - 1]
+      if (tab) useTabStore().switchTab(tab.id)
+      return true
+    }
     const id = shortcuts.which(e, APP_IDS)
     // Widgets & tools: app-wide, focus may sit inside a widget, outside the page.
     if (id?.startsWith('widget.')) {

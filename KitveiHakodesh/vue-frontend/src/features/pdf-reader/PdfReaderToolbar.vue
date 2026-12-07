@@ -25,17 +25,9 @@ import {
   IconSave20Regular,
   IconSaveEdit20Regular,
   IconFolderOpen20Regular,
-  IconLayoutRowTwo20Regular,
-  IconLayoutRowTwoFocusBottom20Filled,
-  IconPanelRight20Regular,
-  IconPanelRight20Filled,
-  IconPanelLeft20Regular,
-  IconPanelLeft20Filled,
   IconSquare20Regular,
   IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
-import type { PdfBookControls, PdfBookPanelSlot } from './pdfBookControls'
 import { revealFileInFolder } from '@/webview-host/bridge'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -96,8 +88,6 @@ const props = defineProps<{
   dirty?: boolean
   /** A print is being prepared (until its dialog is up): the print button is a turning X that cancels it. */
   printing?: boolean
-  /** The edition is shown in place of a book: the way back to it and its commentary panel toggles. */
-  bookControls?: PdfBookControls
 }>()
 
 const emit = defineEmits<{
@@ -189,13 +179,11 @@ const OVERFLOW_ORDER = [
   'properties', 'file-location', 'save-as', 'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
   'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
   'bookmark', 'note', 'edit', 'ocr',
-  'book-panels', 'book-back',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 /** The controls in the order the toolbar shows them, with their group, zone and width. */
 const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'toc', group: 'panels', zone: 'start' },
-  { key: 'book-panels', group: 'panels', zone: 'start', width: 3 },
   { key: 'bookmark', group: 'panels', zone: 'start' },
   { key: 'note', group: 'panels', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
@@ -207,7 +195,6 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'pages', group: 'pages', zone: 'center', width: () => boxWidth('pages') },
   { key: 'search', group: 'panels', zone: 'center' },
   { key: 'hand', group: 'tools', zone: 'center' },
-  { key: 'book-back', group: 'tools', zone: 'center' },
   { key: 'zoom', group: 'zoom', zone: 'center', width: () => boxWidth('zoom') },
   { key: 'preset', group: 'zoom', zone: 'center' },
       { key: 'edit', group: 'tools', zone: 'end' },
@@ -224,7 +211,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 const isVertical = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 /** What the top bar draws (and collapses into "more" when narrow). */
-const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'book-panels', 'book-back', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
 /** The file and layout controls: always in the "more" menu, never drawn on the bar. */
 const MORE_ONLY_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(TOOLBAR_ITEMS.map((it) => it.key).filter((k) => !TOP_BAR_KEYS.has(k)))
 const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k)
@@ -266,7 +253,7 @@ const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: grou
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
   // Save only while there is something to save: no room is kept for a button not drawn.
-  (k) => !onThisBar(k) ? false : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : k === 'book-back' ? !!props.bookControls : k === 'book-panels' ? !!props.bookControls?.panels.length : true,
+  (k) => !onThisBar(k) ? false : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
   isVertical,
 )
 /** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
@@ -284,12 +271,6 @@ function openMore() {
 function radio<V>(options: IconDropdownOption<V>[], value: V | null, pick: (v: V) => void): ContextMenuLeafItem[] {
   return choiceItems(options, value, pick, () => moreMenu.value?.hide())
 }
-/** The commentary panel toggles' icons: the book toolbar's, one per slot, filled while the panel is open. */
-function panelIcon(slot: PdfBookPanelSlot, visible: boolean) {
-  if (slot === 'bottom') return visible ? IconLayoutRowTwoFocusBottom20Filled : IconLayoutRowTwo20Regular
-  if (slot === 'side') return visible ? IconPanelRight20Filled : IconPanelRight20Regular
-  return visible ? IconPanelLeft20Filled : IconPanelLeft20Regular
-}
 /** One face per collapsed control, in collapse order; each runs the same emit as its toolbar button. */
 const moreItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = []
@@ -300,11 +281,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   for (const key of keys) {
     // a separator between the toolbar's groups (document, layout, tools, zoom, pages, panels)
     if (items.length && groupStarts.has(key)) items.push({ type: 'separator' })
-    if (key === 'book-back') {
-      if (props.bookControls) items.push({ icon: IconLibraryGradient, label: props.bookControls.backLabel, action: () => props.bookControls!.back() })
-    } else if (key === 'book-panels') {
-      for (const panel of props.bookControls?.panels ?? []) items.push({ type: 'checkbox', icon: panelIcon(panel.slot, panel.visible), label: panel.title, checked: panel.visible, onChange: () => { props.bookControls!.togglePanel(panel.slot); moreMenu.value?.hide() } })
-    } else if (key === 'save') {
+    if (key === 'save') {
       if (props.canSave) items.push({ icon: IconSave20Regular, label: t('pdfReader.saveDoc.save'), shortcut: K.save, action: () => emit('save') })
     } else if (key === 'print') items.push(props.printing
       ? { icon: IconDismiss20Regular, label: t('pdfReader.cancelPrint'), action: () => emit('cancelPrint') }
@@ -400,18 +377,6 @@ function discardZoom(event: KeyboardEvent) {
       <IconReaderSideBar :filled="tocVisible" />
     </button>
     </template>
-    <!-- ... and its commentary panel toggles, right after the side panel button, as on the book toolbar. -->
-    <template v-if="bookControls?.panels.length && shown('book-panels')">
-    <button
-      v-for="panel in bookControls.panels"
-      :key="panel.slot"
-      :class="{ active: panel.visible }"
-      :title="panel.title"
-      @click="bookControls.togglePanel(panel.slot)"
-    >
-      <component :is="panelIcon(panel.slot, panel.visible)" />
-    </button>
-    </template>
     <template v-if="shown('bookmark')">
     <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
       <IconBookmarkAdd20Regular />
@@ -496,10 +461,6 @@ function discardZoom(event: KeyboardEvent) {
       <IconPdfSelectTool v-if="handTool" />
       <IconPdfHandTool v-else />
     </button>
-    </template>
-    <!-- Edition in place of a book: the way back to its text, right next to the hand tool. -->
-    <template v-if="bookControls && shown('book-back')">
-    <button :title="bookControls.backLabel" @click="bookControls.back()"><IconLibraryGradient /></button>
     </template>
     <template v-if="shown('zoom')">
     <button

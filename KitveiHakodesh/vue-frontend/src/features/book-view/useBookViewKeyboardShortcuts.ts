@@ -54,6 +54,8 @@ export function useBookViewKeyboardShortcuts(
   useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     // Only respond when the active tab is a book view.
     if (paneNavigation.activeTab.route !== '/book-view') return
+    // Split view: the keys belong to the pane the reader is in.
+    if (paneNavigation.takesKeys === false) return
     const ctrl = event.ctrlKey || event.metaKey
 
     // Enter: select the line the caret sits in (caret browsing), as a click would.

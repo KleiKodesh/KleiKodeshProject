@@ -88,14 +88,6 @@
     "recommended": "Recommended",
     "addFileShort": "From computer",
     "addHebrewBooksShort": "From HebrewBooks",
-    "openIn": "Open in -",
-    "openInTab": "New tab",
-    "openInPlace": "In place of the book",
-    "openInRight": "Right panel",
-    "openInLeft": "Left panel",
-    "backToBook": "Back to the book",
-    "sideLoadFailed": "Loading the edition failed",
-    "sideLoading": "Loading edition...",
     "title": "Scanned editions"
   },
   "link": {
@@ -263,8 +255,6 @@
     "close_bottom": "Close bottom commentary panel (Ctrl+J)",
     "close_left": "Close left commentary panel (Ctrl+Alt+J)",
     "close_right": "Close right commentary panel (Ctrl+Shift+J)",
-    "close_left_edition": "Close left scanned edition panel (Ctrl+Alt+J)",
-    "close_right_edition": "Close right scanned edition panel (Ctrl+Shift+J)",
     "dragHint": "Drag to move the toolbar",
     "exportToWord": "Export to Word",
     "print": "Print",

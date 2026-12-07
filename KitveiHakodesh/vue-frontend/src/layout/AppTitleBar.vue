@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
+import { useHostResizeObserver, useHostElementSize } from '@/composables/useHostResizeObserver'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
+import { useThemeStore } from '@/theme/themeStore'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { ref, computed, defineAsyncComponent, watch, nextTick } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
 import { useAppShellPane } from '@/composables/useAppShellPane'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import {
   IconLineHorizontal320Regular,
   IconHome20Regular,
@@ -12,6 +17,12 @@ import {
   IconChevronDoubleDown16Regular,
   IconColor24Regular,
   IconColor24Filled,
+  IconSplitVertical20Regular,
+  IconSplitVertical20Filled,
+  IconDismiss20Regular,
+  IconMoreHorizontal20Regular,
+  IconWeatherMoon20Regular,
+  IconBrightnessHigh20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ThemeToggle from '@/theme/ThemeToggle.vue'
 // The dropdown is v-if — lazy-load it so its imports (including fluent-color icons)
@@ -33,11 +44,17 @@ import { documentIcon } from '@/utils/documentIcons'
 import { useI18n } from 'vue-i18n'
 import { useAppNavUpdateItem } from './appNavUpdateItem'
 
+const props = defineProps<{
+  /** A split tab's second pane's bar (TabSplitPaneBody): its own address bar, no window-wide buttons or keys. */
+  splitPane?: boolean
+}>()
+
 const { t } = useI18n()
 const { item: updateItem } = useAppNavUpdateItem()
 
 
 const pane = useAppShellPane()
+const hostWindow = useHostWindow()
 const bookViewStore = useBookViewStore()
 const settingsStore = useSettingsStore()
 const tabStore = useTabStore()
@@ -260,25 +277,107 @@ watch(
 // source change ? a title measured against the fallback face can clip (or stop
 // clipping) once the real one lands. document.fonts.ready settles after the
 // initial load; guarded because it is absent in some embedded WebView builds.
-void document.fonts?.ready.then(() => measureTitleCramped())
+void hostWindow.document.fonts?.ready.then(() => measureTitleCramped())
 
 function toggleAddressBar() {
   if (searchMode.value) searchMode.value = false
   else enterSearchMode()
 }
 
-useAppTitleBarShortcuts({
+// Split view: the first pane's bar opens and closes the second pane; the second pane's bar
+// closes it from its right-click menu (splitPaneMenuItems).
+const isSplit = computed(() => !!tabStore.splitPaneOf(pane.activeTabId.value))
+function toggleSplit() {
+  const hostId = pane.activeTabId.value
+  if (tabStore.splitPaneOf(hostId)) tabStore.closeSplitPane(hostId)
+  else tabStore.splitTab(hostId)
+}
+function closeThisSplitPane() {
+  const hostId = pane.activeTab.value.splitOf
+  if (hostId) tabStore.closeSplitPane(hostId)
+}
+const splitPaneMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const splitPaneMenuItems = computed<ContextMenuItem[]>(() => [
+  { label: t('layout.splitView.close'), icon: IconDismiss20Regular, action: closeThisSplitPane },
+])
+/** The second pane's bar: right-click offers closing the split. The address field keeps its own menu. */
+function onSplitPaneBarContextMenu(e: MouseEvent) {
+  if (!props.splitPane) return
+  if ((e.target as Element | null)?.closest('input, textarea')) return
+  e.preventDefault()
+  void splitPaneMenu.value?.showAtPosition(e.clientX, e.clientY)
+}
+
+// ── Narrow bar: the end buttons fold into one "more" menu ─────────────────────
+// Measured on the bar itself (not the window), so it works in Word's pane and in a split's
+// second pane too. Below this width the start buttons (~4 x 36px) plus the end buttons
+// (~6 x 36px) would leave the address box less than ~200px.
+const BAR_NARROW_BELOW = 560
+const { width: barWidth } = useHostElementSize(barRef)
+const barNarrow = computed(() => barWidth.value > 0 && barWidth.value < BAR_NARROW_BELOW)
+const moreBtnRef = ref<HTMLElement | null>(null)
+const moreMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const themeStore = useThemeStore()
+const shortcuts = useShortcutsStore()
+const splitShortcut = computed(() => shortcuts.textFor('view.splitView'))
+const splitLabel = computed(() => (isSplit.value ? t('layout.tabStrip.unsplitTab') : t('layout.splitView.open')))
+const isDarkTheme = computed(() => themeStore.themePreset.includes('-dark'))
+const showsToolbarToggle = computed(
+  () => isBookViewActive.value || activeTab.value?.route === '/pdf-view' || activeTab.value?.route === '/fast-doc-view',
+)
+/** The widgets and workspaces pickers hang from their button, or from "more" while it holds them. */
+const widgetsAnchor = computed(() => (barNarrow.value ? moreBtnRef.value : widgetsBtnRef.value))
+const workspacesAnchor = computed(() => (barNarrow.value ? moreBtnRef.value : workspacesButtonEl.value))
+
+const moreItems = computed<ContextMenuItem[]>(() => {
+  const items: ContextMenuItem[] = []
+  if (props.splitPane) {
+    if (isHtmlTab.value) items.push({ label: t('layout.htmlTheme'), icon: settingsStore.htmlPageFilters ? IconColor24Filled : IconColor24Regular, action: () => { settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters } })
+    return items
+  }
+  if (isTitleBarButtonVisible('split-view'))
+    items.push({ label: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: isSplit.value ? IconSplitVertical20Filled : IconSplitVertical20Regular, action: toggleSplit })
+  if (isTitleBarButtonVisible('widgets'))
+    items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
+  if (isTitleBarButtonVisible('workspaces'))
+    items.push({ label: t('layout.workspaces'), icon: workspacesIcon.icon24, action: () => { void nextTick(() => workspacesSubmenu.value?.toggle()) } })
+  if (isTitleBarButtonVisible('theme-toggle'))
+    items.push({ label: isDarkTheme.value ? t('theme.toLight') : t('theme.toDark'), icon: isDarkTheme.value ? IconWeatherMoon20Regular : IconBrightnessHigh20Regular, action: () => themeStore.toggleDarkMode() })
+  if (isHtmlTab.value)
+    items.push({ label: t('layout.htmlTheme'), icon: settingsStore.htmlPageFilters ? IconColor24Filled : IconColor24Regular, action: () => { settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters } })
+  if (isTitleBarButtonVisible('toolbar-toggle') && showsToolbarToggle.value)
+    items.push({ label: toolbarTitle.value, icon: bookViewStore.getToolbarVisible() ? IconOptions24Filled : IconOptions24Regular, action: () => bookViewStore.toggleToolbar() })
+  return items
+})
+function openMoreMenu() {
+  const rect = moreBtnRef.value?.getBoundingClientRect()
+  if (rect) void moreMenu.value?.showAtPosition(rect.left, rect.bottom, rect.right)
+}
+
+// The split's second pane: its address-bar key (Ctrl+E) while the reader is in it - the window's
+// bar leaves that key alone then (useAppTitleBarShortcuts).
+if (props.splitPane) {
+  useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
+    if (shortcuts.capturing || !shortcuts.is('nav.addressBar', e)) return
+    if (!tabStore.takesKeys(pane.activeTabId.value)) return
+    e.preventDefault()
+    toggleAddressBar()
+  }, { capture: true })
+}
+// Window-wide keys belong to the window's own bar only: a second copy would act twice.
+if (!props.splitPane) useAppTitleBarShortcuts({
   pane,
   titleBarVisible,
   toggleAddressBar,
   toggleNavDropdown,
+  toggleSplit,
   // Inert while the button is not on screen - hidden by the titleBarHiddenButtons
   // setting, by the nav rail taking the bar's buttons over, by Ctrl+H, or by reading
   // mode. The panel positions itself from that button, so with no anchor `place()`
   // bails and the panel mounts invisible at 0,0 - and, because it focuses itself on
   // open, silently swallows the keyboard. Better that the key does nothing.
   toggleWorkspaces: () => {
-    if (!workspacesButtonEl.value) return
+    if (!workspacesAnchor.value) return
     workspacesSubmenu.value?.toggle()
   },
 })
@@ -288,14 +387,14 @@ useAppTitleBarShortcuts({
 <template>
   <!-- Keyboard event listener is always active (above), but only render the visual header when titleBarVisible is true -->
   <div ref="barRef" class="title-bar-container" :class="{ hidden: !titleBarVisible }">
-    <header class="title-bar" @click="onTitleBarClick">
+    <header class="title-bar" :class="{ 'title-bar--split-pane': splitPane }" @click="onTitleBarClick" @contextmenu="onSplitPaneBarContextMenu">
     <div class="bar-start">
       <div class="nav-btn-wrap">
         <!-- The Firefox / Windows dot: while an update is downloading, ready, installing or failed the
              hamburger wears a dot in the update's colour, and the menu's first row after the
              divider is the one it points at. -->
         <button
-          v-if="isTitleBarButtonVisible('hamburger') && !settingsStore.getNavSidebarVisible()"
+          v-if="!splitPane && isTitleBarButtonVisible('hamburger') && !settingsStore.getNavSidebarVisible()"
           ref="navBtnRef"
           class="bar-btn"
           :class="{ 'bar-btn--dot': updateItem }"
@@ -372,7 +471,18 @@ ${updateItem.text}` : t('layout.menu')"
 
     <div class="bar-end">
       <button
-        v-if="isTitleBarButtonVisible('widgets')"
+        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('split-view')"
+        class="bar-btn"
+        tabindex="-1"
+        :title="splitShortcut ? `${splitLabel} (${splitShortcut})` : splitLabel"
+        :aria-pressed="isSplit"
+        @click.stop="toggleSplit"
+      >
+        <IconSplitVertical20Filled v-if="isSplit" />
+        <IconSplitVertical20Regular v-else />
+      </button>
+      <button
+        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('widgets')"
         ref="widgetsBtnRef"
         class="bar-btn"
         tabindex="-1"
@@ -384,7 +494,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconWrench20Regular />
       </button>
       <button
-        v-if="isTitleBarButtonVisible('workspaces')"
+        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('workspaces')"
         ref="workspacesButtonEl"
         class="bar-btn"
         tabindex="-1"
@@ -394,9 +504,9 @@ ${updateItem.text}` : t('layout.menu')"
       >
         <component :is="workspacesIcon.icon24" />
       </button>
-      <ThemeToggle v-if="isTitleBarButtonVisible('theme-toggle')" tabindex="-1" />
+      <ThemeToggle v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('theme-toggle')" tabindex="-1" />
       <button
-        v-if="isHtmlTab"
+        v-if="isHtmlTab && !barNarrow"
         class="bar-btn"
         tabindex="-1"
         :title="t('layout.htmlTheme')"
@@ -407,7 +517,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconColor24Regular v-else />
       </button>
       <button
-        v-if="isTitleBarButtonVisible('toolbar-toggle') && (isBookViewActive || activeTab?.route === '/pdf-view' || activeTab?.route === '/fast-doc-view')"
+        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('toolbar-toggle') && showsToolbarToggle"
         class="bar-btn"
         tabindex="-1"
         :title="toolbarTitle"
@@ -415,6 +525,18 @@ ${updateItem.text}` : t('layout.menu')"
       >
         <IconOptions24Filled v-if="bookViewStore.getToolbarVisible()" />
         <IconOptions24Regular v-else />
+      </button>
+      <!-- Narrow bar: the buttons above, folded into one menu (moreItems). -->
+      <button
+        v-if="barNarrow && moreItems.length"
+        ref="moreBtnRef"
+        class="bar-btn"
+        tabindex="-1"
+        :title="t('layout.titleBarMore')"
+        aria-haspopup="menu"
+        @click.stop="openMoreMenu"
+      >
+        <IconMoreHorizontal20Regular />
       </button>
     </div>
 
@@ -432,15 +554,17 @@ ${updateItem.text}` : t('layout.menu')"
        being hidden. It hangs straight down from the button, right edges aligned. -->
   <WidgetsDropdown
     v-if="widgetsOpen"
-    :toggle-button-el="widgetsBtnRef"
+    :toggle-button-el="widgetsAnchor"
     @close="widgetsOpen = false"
     @click.stop
   />
   <WorkspaceSubmenu
     ref="workspacesSubmenu"
     v-model:open="workspacesOpen"
-    :anchor="workspacesButtonEl"
+    :anchor="workspacesAnchor"
   />
+  <ContextMenu ref="moreMenu" :items="moreItems" />
+  <ContextMenu v-if="splitPane" ref="splitPaneMenu" :items="splitPaneMenuItems" />
   </div>
 </template>
 
@@ -475,6 +599,12 @@ ${updateItem.text}` : t('layout.menu')"
   /* Regular arrow over the bar and the breadcrumb/title; only the buttons and
      breadcrumb chevrons use the pointer (hand). */
   cursor: default;
+}
+/* The second pane's bar sits inside the content, level with the reading toolbars: same height. */
+.title-bar--split-pane {
+  box-sizing: border-box;
+  height: var(--toolbar-horizontal-height);
+  border-top: 1px solid var(--border-color);
 }
 .bar-start {
   display: flex;

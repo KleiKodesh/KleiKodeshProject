@@ -1,4 +1,4 @@
-import { inject, type InjectionKey } from 'vue'
+import { inject, provide, type InjectionKey } from 'vue'
 import { useAppShellPane } from './useAppShellPane'
 import type { Tab } from '@/stores/tabStore'
 
@@ -36,6 +36,11 @@ export interface PaneNavigation {
   readonly opensNewTabs?: boolean
   readonly activeTab: Tab
   readonly tabs: Tab[]
+  /**
+   * False while this page is one pane of a split tab and the reader is in the OTHER pane:
+   * window-wide keys (find, zoom, panels) are not this page's then. Absent = true.
+   */
+  readonly takesKeys?: boolean
 }
 
 export const PANE_NAVIGATION_KEY: InjectionKey<PaneNavigation> = Symbol('paneNavigation')
@@ -61,5 +66,23 @@ export function usePaneNavigation(): PaneNavigation {
     get openTargetTabId() { return pane.activeTabId.value },
     get activeTab() { return pane.activeTab.value },
     get tabs() { return pane.tabs.value },
+    get takesKeys() { return pane.takesKeys.value },
   }
+}
+
+/** Provides `pane`'s tab operations to every page below (AppShell, and a split tab's second pane). */
+export function providePaneNavigation(pane: ReturnType<typeof useAppShellPane>): void {
+  provide(PANE_NAVIGATION_KEY, {
+    updateActiveTab: pane.updateActiveTab,
+    openTab: pane.openTab,
+    openOrUpdateActiveTab: pane.openOrUpdateActiveTab,
+    openBookTarget: pane.openBookTarget,
+    navigateToDestination: pane.navigateToDestination,
+    switchTab: pane.switchTab,
+    get activeTabId() { return pane.activeTabId.value },
+    get openTargetTabId() { return pane.activeTabId.value },
+    get activeTab() { return pane.activeTab.value },
+    get tabs() { return pane.tabs.value },
+    get takesKeys() { return pane.takesKeys.value },
+  })
 }

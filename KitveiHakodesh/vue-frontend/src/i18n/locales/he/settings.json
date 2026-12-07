@@ -8,6 +8,7 @@
     "home": "בית",
     "workspaces": "סביבות עבודה",
     "widgets": "ווידג'טים וכלים",
+    "splitView": "תצוגה מפוצלת",
     "back": "חזור",
     "forward": "קדימה"
   },
@@ -415,6 +416,7 @@
     "tabManagement": "ניהול לשוניות",
     "newTab": "לשונית חדשה",
     "openTabList": "פתח רשימת לשוניות",
+    "goToTabN": "מעבר ללשונית 1-8 / ללשונית האחרונה",
     "reopenClosedTab": "פתח מחדש לשונית שנסגרה",
     "nextTab": "לשונית הבאה",
     "previousTab": "לשונית קודמת",
@@ -485,6 +487,7 @@
     "zoomOut": "הקטן תצוגה",
     "resetZoom": "אפס גודל תצוגה",
     "showHideAppBar": "הצג / הסתר סרגל האפליקציה",
+    "toggleSplitView": "הפעל / בטל תצוגה מפוצלת",
     "showHideScrollbars": "הצג / הסתר פסי גלילה",
     "readingModeHideShowAllBarsAndScrollbars": "מצב קריאה — הסתר / הצג את כל הסרגלים ופסי הגלילה",
     "fullScreen": "מסך מלא",

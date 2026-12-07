@@ -42,12 +42,6 @@ export interface LastReadState {
    * that no longer resolves simply falls back to the merged text.
    */
   versionTitle?: string | null
-  /**
-   * The HebrewBooks edition last shown beside the text, and its column width. Unlike the
-   * rest of this record the edition pick is restored even with resumeLastRead off - the
-   * edition a reader chose for a book is a preference about the book, not a position.
-   */
-  sideEdition?: import('@/features/book-view/bookViewTypes').SideEditionPersistState
   /** The book was last shown in the Pages view; absent = the lines view. */
   pagesView?: boolean
   /**

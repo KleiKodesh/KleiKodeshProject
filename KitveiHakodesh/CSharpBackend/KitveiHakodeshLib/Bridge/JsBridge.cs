@@ -130,12 +130,13 @@ namespace KitveiHakodeshLib.Bridge
     var FUNCTION_KEYS = ['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12'];
     window.addEventListener('keydown', function (e) {
         var isFunctionKey = FUNCTION_KEYS.indexOf(e.code) !== -1;
-        if (!e.ctrlKey && !e.metaKey && !isFunctionKey) return;
+        // Alt+1..9: go to tab (the app's, also while typing).
+        var isTabDigit = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code);
+        if (!e.ctrlKey && !e.metaKey && !isFunctionKey && !isTabDigit) return;
         // Let the browser handle text-editing shortcuts inside the iframe itself
-        // (Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+Y) — only forward navigation and
-        // app-level shortcuts.  Ctrl+X is NOT excluded here because in the app it
-        // means ""close all tabs"", not cut.
-        var editing = ['KeyA','KeyC','KeyV','KeyZ','KeyY'];
+        // (Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+Z, Ctrl+Y) — only forward navigation and
+        // app-level shortcuts.
+        var editing = ['KeyA','KeyC','KeyV','KeyX','KeyZ','KeyY'];
         if (editing.indexOf(e.code) !== -1 && !e.shiftKey) return;
         window.top.postMessage({
             type: 'iframeKeydown',

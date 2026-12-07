@@ -64,8 +64,9 @@ export function usePdfZoomInput(root: Ref<HTMLElement | null>, scroller: Ref<HTM
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return
     const active = hostWindow.document.activeElement
     if (!root.value || !root.value.isConnected || !active) return
-    const inside = active === hostWindow.document.body || root.value.contains(active)
-    if (!inside && (paneNavigation.activeTab.route !== '/pdf-view' || active.closest('[role="dialog"], dialog'))) return
+    // Focus on the body counts as here, unless this is the split pane the reader is not in.
+    const inside = root.value.contains(active) || (active === hostWindow.document.body && paneNavigation.takesKeys !== false)
+    if (!inside && (paneNavigation.activeTab.route !== '/pdf-view' || paneNavigation.takesKeys === false || active.closest('[role="dialog"], dialog'))) return
     if (e.code === 'Equal' || e.code === 'NumpadAdd') pdf.zoomIn()
     else if (e.code === 'Minus' || e.code === 'NumpadSubtract') pdf.zoomOut()
     else if (e.code === 'Digit0' || e.code === 'Numpad0') pdf.fitWidth()

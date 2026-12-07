@@ -13,7 +13,7 @@ import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import {
   IconAdd16Regular, IconArrowUndo20Regular, IconChevronDown16Regular, IconChevronLeft16Regular, IconChevronRight16Regular,
-  IconDismiss12Regular, IconDismiss20Regular, IconDocumentCopy20Regular, IconPin20Regular, IconPinOff20Regular, IconWindowNew20Regular,
+  IconDismiss12Regular, IconDismiss20Regular, IconDocumentCopy20Regular, IconPin20Regular, IconPinOff20Regular, IconSplitVertical20Regular, IconWindowNew20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
@@ -86,7 +86,7 @@ function onTabList() {
   toggleTabList(windowKey)
 }
 
-// ── Right-click menu: pin, duplicate, new window, close (pinned tabs are spared by the group closes), reopen ──
+// ── Right-click menu: pin, duplicate, split, new window, close (pinned tabs are spared by the group closes), reopen ──
 
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 const menuTabId = ref<string | null>(null)
@@ -113,6 +113,9 @@ const menuItems = computed<ContextMenuItem[]>(() => {
       ? { label: t('layout.tabStrip.unpinTab'), icon: IconPinOff20Regular, action: () => tabStore.togglePinTab(id) }
       : { label: t('layout.tabStrip.pinTab'), icon: IconPin20Regular, action: () => tabStore.togglePinTab(id) },
     { label: t('layout.tabStrip.duplicateTab'), icon: IconDocumentCopy20Regular, disabled: !tabStore.canDuplicateTab(id), action: () => tabStore.duplicateTab(id) },
+    tabStore.splitPaneOf(id)
+      ? { label: t('layout.tabStrip.unsplitTab'), shortcut: shortcuts.textFor('view.splitView') || undefined, icon: IconSplitVertical20Regular, action: () => tabStore.closeSplitPane(id) }
+      : { label: t('layout.tabStrip.splitTab'), shortcut: shortcuts.textFor('view.splitView') || undefined, icon: IconSplitVertical20Regular, action: () => { tabStore.switchTab(id); tabStore.splitTab(id) } },
     { label: t('layout.tabStrip.moveToNewWindow'), icon: IconWindowNew20Regular, disabled: tabs.value.length < 2, action: () => tabStore.moveTabToWindow(id, null) },
     { type: 'separator' },
     { label: t('layout.tabStrip.closeTab'), icon: IconDismiss20Regular, action: () => closeStripTab(id) },

@@ -13,7 +13,7 @@
 export function isAppShortcutKey(code: string, ctrl: boolean, alt: boolean, shift = false): boolean {
   if (/^F\d{1,2}$/.test(code)) return true
   if (ctrl && alt) return false
-  if (alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(code)
+  if (alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(code) || /^Digit[1-9]$/.test(code) // + Alt+1..9: go to tab
   if (!ctrl) return false
   if (code === 'KeyF') return shift // Ctrl+Shift+F = app fullscreen; Ctrl+F = the site's find
   if (['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyP'].includes(code)) return false

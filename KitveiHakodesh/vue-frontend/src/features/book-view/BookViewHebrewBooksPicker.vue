@@ -1,33 +1,26 @@
 <script setup lang="ts">
 /**
- * The scanned-editions panel of the book toolbar (BookViewHebrewBooksEditionsDropdown): a header
- * with a four-way "open in" switch (new tab / in place of the book / right panel / left panel),
- * then the editions as cards - the reader's own first, Otzaria's tractate, the catalog's
+ * The scanned-editions panel of the book toolbar (BookViewHebrewBooksEditionsDropdown): the
+ * editions as cards (a pick opens beside the book, in the tab's second pane - split view) - the reader's own first, Otzaria's tractate, the catalog's
  * suggestions - and the two "add" actions as a footer that stays in view.
  * What a card does lives in useBookEditionsChoices (shared with the toolbar's "more" menu).
  * "Add from HebrewBooks" is asked of the host (`add-hebrew-book`): its search window outlives this panel.
  */
-import type { Component } from 'vue'
 import {
-  IconOpen16Regular,
-  IconPanelRight16Regular,
-  IconPanelLeft16Regular,
   IconAdd16Regular,
   IconFolderOpen16Regular,
   IconDelete16Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
-import type { HbEditionTarget } from './useHebrewBooksSideEditionMode'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 
 const props = defineProps<{ editions: HebrewBooksEdition[]; talmudPdfPath: string | null }>()
 const emit = defineEmits<{ picked: []; 'add-hebrew-book': [] }>()
 
 const {
-  sideBySide: { isSideBySideAvailable, target },
   userEditions,
   visibleEditions,
-  isShownSideBySide,
+  isShownBeside,
   detailsFor,
   unavailableReason,
   openHebrewBooksEdition,
@@ -36,34 +29,10 @@ const {
   removeUserItem,
   addPdfFromComputer,
 } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => emit('picked'))
-
-const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] = [
-  { value: 'tab', icon: IconOpen16Regular, labelKey: 'bookView.hebrewBooks.openInTab' },
-  { value: 'right', icon: IconPanelRight16Regular, labelKey: 'bookView.hebrewBooks.openInRight' },
-  { value: 'left', icon: IconPanelLeft16Regular, labelKey: 'bookView.hebrewBooks.openInLeft' },
-]
 </script>
 
 <template>
   <div class="hb-picker" dir="rtl">
-    <header v-if="isSideBySideAvailable" class="hb-head" @click.stop>
-      <span class="hb-head-label">{{ $t('bookView.hebrewBooks.openIn') }}</span>
-      <div class="hb-switch" role="radiogroup" :aria-label="$t('bookView.hebrewBooks.openIn')">
-        <button
-          v-for="choice in TARGETS"
-          :key="choice.value"
-          class="hb-switch-btn"
-          :class="{ on: target === choice.value }"
-          role="radio"
-          :aria-checked="target === choice.value"
-          :title="$t(choice.labelKey)"
-          @click="target = choice.value"
-        >
-          <component :is="choice.icon" />
-        </button>
-      </div>
-    </header>
-
     <div class="hb-body">
       <template v-if="userEditions.length">
         <div v-for="item in userEditions" :key="item.id" class="hb-card-wrap">
@@ -93,8 +62,8 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
           v-for="edition in visibleEditions"
           :key="edition.id"
           class="hb-card"
-          :class="{ shown: isShownSideBySide(edition) }"
-          :aria-current="isShownSideBySide(edition) || undefined"
+          :class="{ shown: isShownBeside(edition) }"
+          :aria-current="isShownBeside(edition) || undefined"
           :title="edition.title"
           @click="openHebrewBooksEdition(edition)"
         >
@@ -124,44 +93,6 @@ const TARGETS: { value: HbEditionTarget; icon: Component; labelKey: string }[] =
   max-height: calc(100vh - 90px);
   font-size: 12px;
   color: var(--text-primary);
-}
-
-/* ── Header: the four-way "open in" switch ── */
-.hb-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border-color);
-}
-.hb-switch {
-  display: flex;
-  flex-shrink: 0;
-}
-.hb-switch-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 22px;
-  padding: 0;
-  border-radius: 3px;
-  color: var(--text-secondary);
-}
-.hb-switch-btn:hover {
-  color: var(--text-primary);
-}
-.hb-switch-btn.on {
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-}
-.hb-head-label {
-  min-width: 0;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ── Rows: flat, no boxes ── */

@@ -33,7 +33,6 @@ import type {
   CommentaryPanelPersistStates,
   CommentaryTreeState,
   CommentaryTreeStatePersist,
-  SideEditionPersistState,
   TocPersistState,
 } from '../bookViewTypes'
 import type { useTabStore } from '@/stores/tabStore'
@@ -64,8 +63,6 @@ export interface BookViewLinesScrollProps {
    * time like the panels above. null = the book's merged text.
    */
   versionPersistState?: () => string | null
-  /** The side-by-side HebrewBooks edition and its column width, read at save time. */
-  sideEditionPersistState?: () => SideEditionPersistState
   /**
    * The alternate version being rendered, or null for the merged text. Part of the
    * line renderer's cache key — a swap changes a line's text while its index and id
@@ -255,7 +252,6 @@ export function useBookViewLinesScroll(
     const commentaryPanels = commentaryPanelsForSave()
     const toc = props.tocPersistState?.()
     const versionTitle = props.versionPersistState?.() ?? null
-    const sideEdition = props.sideEditionPersistState?.()
 
     const cleanTextOptions = bookViewStore.ownCleanOptions(tabId, bookId)
     const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
@@ -270,7 +266,6 @@ export function useBookViewLinesScroll(
       commentaryPanels,
       toc,
       versionTitle,
-      sideEdition,
       // the Pages view's own choices (fit, paper, arrangement) stay while the lines view is shown
       pages: peekBookViewState(tabId, bookId)?.pages,
     })
@@ -285,7 +280,6 @@ export function useBookViewLinesScroll(
       commentaryPanels,
       toc,
       versionTitle,
-      sideEdition,
     })
   }
 

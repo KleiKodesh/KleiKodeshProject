@@ -6,14 +6,16 @@ import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
-import { computed, provide, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { PANE_NAVIGATION_KEY } from '@/composables/usePaneNavigation'
+import { providePaneNavigation } from '@/composables/usePaneNavigation'
+import SplitPane from '@/components/SplitPane.vue'
+import TabSplitPane from './TabSplitPane.vue'
 import { watchFullTextSearchIndexStatus } from '@/features/full-text-search/useFullTextSearchIndexingStatus'
 
 
@@ -27,8 +29,12 @@ const settingsStore = useSettingsStore()
 // side panel (usePageWidthZoom). Reading views (book, PDF...) keep their own zoom.
 const contentEl = ref<HTMLElement | null>(null)
 const { width: contentWidth } = useHostElementSize(contentEl)
+// Split side by side, the first pane has only its share of the width (the second pane zooms its own page).
+const firstPaneWidth = computed(() =>
+  splitPane.value && splitPlace.value === 'left' ? contentWidth.value * splitRatio.value : contentWidth.value,
+)
 const contentStyle = computed(() =>
-  isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(contentWidth.value) } : undefined,
+  isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(firstPaneWidth.value) } : undefined,
 )
 const sidePanelShown = computed(
   () => settingsStore.getNavSidebarVisible() && isNavSidePanelAvailable && settingsStore.navSidePanelOpen,
@@ -38,18 +44,24 @@ const sidePanelShown = computed(
 
 /** Every component inside this shell can inject PANE_NAVIGATION_KEY to get
  *  pane-scoped tab operations without importing useTabStore directly. */
-provide(PANE_NAVIGATION_KEY, {
-  updateActiveTab: pane.updateActiveTab,
-  openTab: pane.openTab,
-  openOrUpdateActiveTab: pane.openOrUpdateActiveTab,
-  openBookTarget: pane.openBookTarget,
-  navigateToDestination: pane.navigateToDestination,
-  switchTab: pane.switchTab,
-  get activeTabId() { return pane.activeTabId.value },
-  get openTargetTabId() { return pane.activeTabId.value },
-  get activeTab() { return pane.activeTab.value },
-  get tabs() { return pane.tabs.value },
+providePaneNavigation(pane)
+
+// Split view: the active tab's second pane, drawn beside its page (TabSplitPane).
+const tabStore = useTabStore()
+const splitPane = computed(() => tabStore.splitPaneOf(pane.activeTabId.value))
+const splitRatio = computed({
+  get: () => pane.activeTab.value.splitRatio ?? 0.5,
+  set: (ratio: number) => tabStore.setSplitRatio(pane.activeTabId.value, ratio),
 })
+// Narrow area (VSTO pane, small window): two side-by-side halves would be unreadable,
+// so the panes stack, the second one below. Wider: side by side.
+const SPLIT_STACK_BELOW_WIDTH = 700
+const splitPlace = computed(() =>
+  contentWidth.value > 0 && contentWidth.value < SPLIT_STACK_BELOW_WIDTH ? 'bottom' : 'left',
+)
+function onFirstPaneEnter() {
+  if (splitPane.value) tabStore.setKeyPane(pane.activeTabId.value)
+}
 </script>
 
 <template>
@@ -58,7 +70,8 @@ provide(PANE_NAVIGATION_KEY, {
          beside the content. One rail per pane: a pane here is a whole shell. -->
     <!-- Desktop: the page draws the tab strip; the window keeps only its caption buttons. -->
     <AppTabStrip v-if="hasNativeChromeTabs" />
-    <AppTitleBar />
+    <!-- A click in the first pane's bar also puts the page keys on the first pane. -->
+    <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
@@ -66,9 +79,20 @@ provide(PANE_NAVIGATION_KEY, {
       <main ref="contentEl" class="app-shell-content" :class="{ 'app-shell-content--inset': settingsStore.getNavSidebarVisible() }">
         <!-- The zoom sits on this wrapper, never on <main>: <main> is what is measured, and a
              zoomed element reports a zoom-dependent size, which fed back into the zoom (jitter). -->
-        <div class="app-shell-zoom" :style="contentStyle">
-          <AppPageView />
-        </div>
+        <!-- Always inside SplitPane, so opening or closing the second pane never remounts this page.
+             The second pane sits on the physical left (the reading side after the first, RTL),
+             or below the first when the area is narrow (splitPlace). -->
+        <SplitPane v-model="splitRatio" :bottom-visible="!!splitPane" :second-place="splitPlace" class="app-shell-split">
+          <template #top>
+            <!-- A click or focus here puts the page keys on the first pane (tabStore setKeyPane). -->
+            <div class="app-shell-zoom" :style="contentStyle" @pointerdown.capture="onFirstPaneEnter" @focusin="onFirstPaneEnter">
+              <AppPageView />
+            </div>
+          </template>
+          <template #bottom>
+            <TabSplitPane v-if="splitPane" :key="splitPane.id" :pane-tab-id="splitPane.id" />
+          </template>
+        </SplitPane>
       </main>
     </div>
   </div>
@@ -113,6 +137,17 @@ provide(PANE_NAVIGATION_KEY, {
 .app-shell-zoom {
   width: 100%;
   height: 100%;
+}
+/* Only catches clicks; adds no box to the shell's layout. */
+.app-shell-bar {
+  display: contents;
+}
+.app-shell-split {
+  height: 100%;
+}
+/* SplitPane lays its row out LTR (physical sides); the pages inside read in the app's direction. */
+.app-shell-split > :deep(.pane) {
+  direction: rtl;
 }
 /* With the rail up the chrome wraps the content on two sides (title bar above, the rail -
    and the side panel when open - beside it), so the content reads as a sheet set into the frame, like

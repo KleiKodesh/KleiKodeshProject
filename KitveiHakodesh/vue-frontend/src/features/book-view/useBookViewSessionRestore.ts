@@ -31,7 +31,6 @@ import type {
   CommentaryTreeStatePersist,
   TocPersistState,
   PinnedCommentaryGroup,
-  SideEditionPersistState,
 } from './bookViewTypes'
 import {
   hasCommentaryCheckState,
@@ -93,8 +92,6 @@ export function useBookViewSessionRestore(
   const idbResolved = ref(false)
   /** The saved version's title, or null for the merged text. Applied by useBookView. */
   const restoredVersionTitle = ref<string | null>(null)
-  /** The saved side-by-side HebrewBooks edition, or null for none. Applied by BookViewPage. */
-  const restoredSideEdition = ref<SideEditionPersistState | null>(null)
   /** The saved Pages view choice: the tab's own save, else the book's last-read one. Applied by BookViewPage. */
   const restoredPagesView = ref(false)
   /** The tab's saved Pages view choices (fit, paper, arrangement), or null for none. Applied by BookViewPage. */
@@ -146,15 +143,6 @@ export function useBookViewSessionRestore(
     // to be matched against loads asynchronously and may arrive either side of this,
     // so useBookView applies it once both are in hand.
     restoredVersionTitle.value = bookSaved?.versionTitle ?? (useLastRead ? lastRead?.versionTitle ?? null : null)
-    // The side-by-side edition. The PICK falls back to last-read even with resumeLastRead
-    // off - which edition a reader chose for a book is a preference about the book, so
-    // a new tab or a restart shows it again. The column width is layout, and follows the
-    // same rule as everything else here.
-    const savedSideEdition = bookSaved?.sideEdition ?? (useLastRead ? lastRead?.sideEdition : undefined)
-    const pickedEditionId = savedSideEdition?.editionId ?? lastRead?.sideEdition?.editionId ?? null
-    restoredSideEdition.value = savedSideEdition || pickedEditionId != null
-      ? { editionId: pickedEditionId, fraction: savedSideEdition?.fraction ?? null }
-      : null
     // Lines or pages: a tab's own save (pagesView absent = lines) wins over last-read.
     restoredPagesView.value = bookSaved ? bookSaved.pagesView === true : useLastRead && lastRead?.pagesView === true
     restoredPages.value = bookSaved?.pages ?? null
@@ -269,5 +257,5 @@ export function useBookViewSessionRestore(
     }
   }
 
-  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredSideEdition, restoredPagesView, restoredPages, restore }
+  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restore }
 }

@@ -34,6 +34,7 @@ const TITLE_BAR_BUTTONS = computed(() => [
   { id: 'home',           label: t('settings.titleBarButton.home') },
   { id: 'workspaces',     label: t('settings.titleBarButton.workspaces') },
   { id: 'widgets',        label: t('settings.titleBarButton.widgets') },
+  { id: 'split-view',     label: t('settings.titleBarButton.splitView') },
   { id: 'prev-tab',       label: t('settings.titleBarButton.back') },
   { id: 'next-tab',       label: t('settings.titleBarButton.forward') },
 ])

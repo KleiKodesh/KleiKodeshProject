@@ -193,7 +193,23 @@ export interface Tab {
   windowKey?: string
   /** Persisted - pinned on the strip: icon only, kept at the start of its window's tabs, spared by "close others". */
   pinned?: boolean
+  /**
+   * Persisted - this tab is the SECOND PANE of a split tab: the id of the tab it is drawn beside
+   * (the host). Never on the strip; it lives, closes, moves and is copied with its host (split view,
+   * layout/README.md). A host has at most one.
+   */
+  splitOf?: string
+  /** Persisted - a split tab's first pane width, as a fraction of the content area (default 0.5). */
+  splitRatio?: number
+  /**
+   * Persisted - what this tab's second pane showed when its split was last closed: splitting
+   * the tab again brings it back (the pane itself is disposed on close, nothing kept alive).
+   */
+  lastSplit?: SplitPaneSnapshot
 }
+
+/** A split tab's second pane as saved: enough to open it again beside a host (tabStore splitSnapshotOf). */
+export interface SplitPaneSnapshot { entry: Tab; position?: LocationPosition }
 
 /**
  * The fields above split into two groups with OPPOSITE lifetimes, and the split is
@@ -318,6 +334,9 @@ const WATCHED_FIELDS = [
   'userSpaceBrowsePath',
   'userSpaceSearchBlank',
   'tocPath',
+  'splitOf',
+  'splitRatio',
+  'lastSplit',
 ] as const satisfies readonly (keyof Tab)[]
 
 /** Drops every field that must not outlive the process. */
@@ -391,19 +410,22 @@ export const useTabStore = defineStore('tabs', () => {
     return tabs.value.find((t) => t.id === tabId)?.windowKey ?? ''
   }
 
+  /** The window's tabs in strip order. A split tab's second pane is not one of them (it belongs to its host). */
   function tabsIn(windowKey: string): Tab[] {
-    return tabs.value.filter((t) => (t.windowKey ?? '') === windowKey)
+    return tabs.value.filter((t) => (t.windowKey ?? '') === windowKey && !t.splitOf)
   }
 
   function activeIdIn(windowKey: string): string {
     const id = activeByWindow.value[windowKey]
-    if (id && tabs.value.some((t) => t.id === id && (t.windowKey ?? '') === windowKey)) return id
+    if (id && tabs.value.some((t) => t.id === id && (t.windowKey ?? '') === windowKey && !t.splitOf)) return id
     return tabsIn(windowKey)[0]?.id ?? ''
   }
 
   const activeTabId = computed<string>({
     get: () => activeIdIn(focusedWindow.value) || activeIdIn(''),
-    set: (id) => {
+    set: (target) => {
+      // A split tab's second pane is shown by activating its host.
+      const id = tabs.value.find((t) => t.id === target)?.splitOf ?? target
       const windowKey = windowOf(id)
       activeByWindow.value = { ...activeByWindow.value, [windowKey]: id }
       focusedWindow.value = windowKey
@@ -490,7 +512,7 @@ export const useTabStore = defineStore('tabs', () => {
    * left it; `keepPin` keeps it pinned (placed among the pinned tabs). Only with a tab strip: without one (or in
    * fullscreen) openTab would replace the tab being read.
    */
-  function openTabAt(entry: Tab, position: LocationPosition | undefined, windowKey: string, index: number, keepPin = false) {
+  function openTabAt(entry: Tab, position: LocationPosition | undefined, windowKey: string, index: number, keepPin = false, split?: SplitPaneSnapshot) {
     if (!hasNativeChromeTabs || isWindowFullscreen()) return
     const { id: _id, pinned, windowKey: _window, ...fields } = entry
     const patch: Omit<Tab, 'id'> = { ...fields, windowKey }
@@ -498,22 +520,174 @@ export const useTabStore = defineStore('tabs', () => {
     if (position) applyLocationPosition(patch, locationFromTab(entry, 0, position))
     const tab = openTab(patch)
     reorderTab(tab.id, index)
-    // A local file is served under a per-tab address (not saved with the tab): the new tab gets its own.
+    restoreLocalFile(tab)
+    if (split) openSplitPaneFrom(tab.id, split)
+  }
+
+  // A local file is served under a per-tab address (not saved with the tab): a new tab gets its own.
+  function restoreLocalFile(tab: Tab) {
     if ((tab.route === '/pdf-view' || tab.route === '/html-view') && (tab.localFilePath || tab.localFileHbBookId))
       void useLocalFileStore().restoreTab(tab.id)
   }
 
-  /** Opens a copy of the tab right after it, at the same place in the same document. */
+  // ── Split view: a second pane inside one tab ──────────────────────────────
+  // The second pane is a tab of its own in `tabs` (so every page works in it as in any tab:
+  // its own route, title, history, per-tab state and file registration), marked `splitOf`
+  // its host. tabsIn/mruTabs/the strip never list it; it closes, moves windows and persists
+  // with its host (reconcileSplitPanes), and a copy or a reopened tab brings it back.
+
+  /** A split tab's second pane, or undefined. */
+  function splitPaneOf(hostId: string): Tab | undefined {
+    return tabs.value.find((t) => t.splitOf === hostId)
+  }
+
+  /** The second pane as it would be saved: enough to open it again beside another host. */
+  function splitSnapshotOf(hostId: string): SplitPaneSnapshot | undefined {
+    const pane = splitPaneOf(hostId)
+    return pane ? { entry: withoutTransientFields(toRaw(pane)), position: capturePosition(pane) } : undefined
+  }
+
+  /**
+   * Opens `hostId`'s second pane showing `partial` (a tab's fields), or - already split - shows
+   * `partial` in it (a navigation of that pane). Never through openTab: a host without a tab strip
+   * would take that as a navigation of the tab itself. Returns the pane's id.
+   */
+  function openSplitPane(hostId: string, partial: Omit<Tab, 'id'>): string {
+    const host = tabs.value.find((t) => t.id === hostId && !t.splitOf)
+    if (!host) return ''
+    const existing = splitPaneOf(hostId)
+    const { id: _id, pinned: _pinned, splitOf: _splitOf, splitRatio: _ratio, windowKey: _window, ...fields } = partial as Tab
+    if (existing) {
+      applyTabPatch(existing, { ...fields, navNonce: nextNavNonce() })
+      return existing.id
+    }
+    const pane: Tab = { ...fields, id: String(++nextId), splitOf: hostId }
+    if (host.windowKey) pane.windowKey = host.windowKey
+    tabs.value.push(pane)
+    recordNavigation(pane)
+    return pane.id
+  }
+
+  function openSplitPaneFrom(hostId: string, split: SplitPaneSnapshot) {
+    const patch: Omit<Tab, 'id'> = { ...split.entry }
+    if (split.position) applyLocationPosition(patch, locationFromTab(split.entry, 0, split.position))
+    const id = openSplitPane(hostId, patch)
+    const pane = tabs.value.find((t) => t.id === id)
+    if (pane) restoreLocalFile(pane)
+  }
+
+  /**
+   * Splits `hostId` (the split button, Ctrl+\, the tab menu): the second pane shows what it showed
+   * when this tab's split was last closed (`lastSplit`), else a home page.
+   */
+  function splitTab(hostId: string): string {
+    const existing = splitPaneOf(hostId)
+    if (existing) return existing.id
+    const last = tabs.value.find((t) => t.id === hostId)?.lastSplit
+    if (last?.entry?.route) openSplitPaneFrom(hostId, last)
+    else openSplitPane(hostId, { title: t('stores.tabTitle.home'), route: '/' })
+    const id = splitPaneOf(hostId)?.id ?? ''
+    if (id) setKeyPane(id)
+    return id
+  }
+
+  /** Closes `hostId`'s second pane (its unsaved PDF edits ask first). */
+  function closeSplitPane(hostId: string) {
+    const pane = splitPaneOf(hostId)
+    if (!pane) return
+    if (guardPdfClose([pane], () => closeSplitPane(hostId))) return
+    // The host remembers what the pane showed; the pane itself is disposed.
+    const snapshot = splitSnapshotOf(hostId)
+    if (snapshot) updateTabWithoutHistory(hostId, { lastSplit: snapshot })
+    releasePdfCloseState(pane.id)
+    disposeClosedTab(pane.id)
+    tabs.value = tabs.value.filter((t) => t !== pane)
+  }
+
+  /**
+   * Shows `partial` beside the tab `tabId`'s pane: in the OTHER pane of the same tab. From the
+   * first pane that is the second one (split now if need be, else its content replaced); from
+   * the second pane it is the first. Returns the id of the tab the content lands in.
+   */
+  function showBeside(tabId: string, partial: Omit<Tab, 'id'>): string {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return ''
+    if (tab.splitOf) {
+      updateTab(tab.splitOf, { ...partial, navNonce: nextNavNonce() })
+      return tab.splitOf
+    }
+    return openSplitPane(tab.id, partial)
+  }
+
+  // Which pane of a split tab takes the keyboard (the one the reader last clicked or focused):
+  // page shortcuts (find, zoom, panels, Back/Forward) act on it alone, never on both. Transient.
+  const keyPaneByHost = ref<Record<string, string>>({})
+
+  /** The pane of `hostId` that takes the keys: its second pane when the reader is in it, else the host. */
+  function keyTabOf(hostId: string): string {
+    const pane = splitPaneOf(hostId)
+    return pane && keyPaneByHost.value[hostId] === pane.id ? pane.id : hostId
+  }
+
+  /** The reader is in `tabId`'s pane (a click or focus there). */
+  function setKeyPane(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const hostId = tab.splitOf ?? tab.id
+    if (keyPaneByHost.value[hostId] === tabId) return
+    keyPaneByHost.value = { ...keyPaneByHost.value, [hostId]: tabId }
+  }
+
+  /** True when `tabId` takes the page keys: any unsplit tab, or the split pane the reader is in. */
+  function takesKeys(tabId: string): boolean {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return false
+    return keyTabOf(tab.splitOf ?? tab.id) === tabId
+  }
+
+  /** The first pane's share of a split tab's width. */
+  function setSplitRatio(hostId: string, ratio: number) {
+    updateTabWithoutHistory(hostId, { splitRatio: Math.min(0.9, Math.max(0.1, ratio)) })
+  }
+
+  /**
+   * Keeps every second pane with its host: one whose host is gone (closed, never restored,
+   * stripped on save) closes too, and one whose host moved to another window follows it.
+   */
+  function reconcileSplitPanes() {
+    const byId = new Map(tabs.value.map((t) => [t.id, t]))
+    const seen = new Set<string>()
+    const orphans: Tab[] = []
+    for (const pane of tabs.value) {
+      if (!pane.splitOf) continue
+      const host = byId.get(pane.splitOf)
+      if (!host || host.splitOf || seen.has(host.id)) { orphans.push(pane); continue }
+      seen.add(host.id)
+      if ((pane.windowKey ?? '') !== (host.windowKey ?? '')) {
+        if (host.windowKey) pane.windowKey = host.windowKey
+        else delete pane.windowKey
+      }
+    }
+    if (orphans.length === 0) return
+    for (const pane of orphans) {
+      releasePdfCloseState(pane.id)
+      disposeClosedTab(pane.id)
+    }
+    tabs.value = tabs.value.filter((t) => !orphans.includes(t))
+  }
+  watch(() => tabs.value.map((t) => `${t.id}:${t.splitOf ?? ''}:${t.windowKey ?? ''}`).join('|'), reconcileSplitPanes)
+
+  /** Opens a copy of the tab right after it, at the same place in the same document (its second pane too). */
   function duplicateTab(tabId: string) {
     const tab = tabs.value.find((t) => t.id === tabId)
     if (!tab || !canDuplicateTab(tabId)) return
     const windowKey = tab.windowKey ?? ''
-    openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1)
+    openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1, false, splitSnapshotOf(tabId))
   }
 
   // What the reader closed, newest last: each step is one tab, or the tabs one "close others / to the
   // start / to the end" closed together. "Reopen closed tab" brings a whole step back.
-  interface ClosedTab { entry: Tab; position?: LocationPosition; windowKey: string; index: number }
+  interface ClosedTab { entry: Tab; position?: LocationPosition; windowKey: string; index: number; split?: SplitPaneSnapshot }
   const closedTabs = ref<ClosedTab[][]>([])
   const MAX_CLOSED_STEPS = 25
   /** Set while closeTabs runs: its tabs go into this one step. */
@@ -523,7 +697,7 @@ export const useTabStore = defineStore('tabs', () => {
     // A blank home tab is nothing to bring back; settings is reached from its own button.
     if ((tab.route === '/' && !tab.pinned) || SINGLE_TAB_ROUTES.includes(tab.route)) return
     const windowKey = tab.windowKey ?? ''
-    const closed: ClosedTab = { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab) }
+    const closed: ClosedTab = { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab), split: splitSnapshotOf(tab.id) }
     if (closingGroup) closingGroup.push(closed)
     else closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), [closed]]
   }
@@ -548,7 +722,7 @@ export const useTabStore = defineStore('tabs', () => {
     // Lowest place first, so each lands where it was among the ones before it.
     for (const closed of [...last].sort((a, b) => a.index - b.index)) {
       const windowKey = closed.windowKey in activeByWindow.value && !(closed.windowKey === '' && mainWindowClosed) ? closed.windowKey : focusedWindow.value
-      openTabAt(closed.entry, closed.position, windowKey, closed.index, true)
+      openTabAt(closed.entry, closed.position, windowKey, closed.index, true, closed.split)
     }
   }
 
@@ -608,7 +782,9 @@ export const useTabStore = defineStore('tabs', () => {
     // close, and closing its tabs now would save an empty list over the session.
     if (isHostQuitting()) return
     const closing = tabsIn(windowKey)
-    if (guardPdfClose(closing, () => closeWindow(windowKey))) return
+    // Their second panes close with them: their unsaved PDF edits ask too.
+    const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
+    if (guardPdfClose([...closing, ...panes], () => closeWindow(windowKey))) return
     // The main window: the host asks only while other windows of the page stay (extra app
     // windows, or tool windows such as the calendar).
     if (windowKey === '') {
@@ -657,14 +833,15 @@ export const useTabStore = defineStore('tabs', () => {
       // a multi-tab session there would bring back tabs the reader cannot see or reach.
       // Keep the one they left off in. A session saved on the desktop app and later
       // opened in the task pane hits exactly this.
+      // The tab keeps its second pane (split view) there too.
       const restored =
         hasNativeChromeTabs
           ? saved.tabs
-          : saved.tabs.filter((t) => t.id === saved.activeTabId).slice(0, 1)
+          : saved.tabs.filter((t) => t.id === saved.activeTabId || t.splitOf === saved.activeTabId)
 
       // `pane` was the in-app split view's field. Split view is gone (windows side by side
       // replaced it), so those tabs simply come back as ordinary tabs.
-      tabs.value = (restored.length > 0 ? restored : saved.tabs.slice(0, 1)).map((t) => {
+      tabs.value = (restored.length > 0 ? restored : saved.tabs.filter((t) => !t.splitOf).slice(0, 1)).map((t) => {
         const { pane: _oldPane, ...tab } = t as Tab & { pane?: unknown }
         return tab
       })
@@ -678,6 +855,7 @@ export const useTabStore = defineStore('tabs', () => {
       if (!hasNativeChromeTabs || window.__khsStartHidden) for (const tab of tabs.value) delete tab.windowKey
       const windows: Record<string, string> = { '': '' }
       for (const tab of tabs.value) {
+        if (tab.splitOf) continue
         const key = tab.windowKey ?? ''
         if (!windows[key]) windows[key] = saved.activeByWindow?.[key] ?? tab.id
       }
@@ -690,7 +868,9 @@ export const useTabStore = defineStore('tabs', () => {
         delete windows[first]
       }
       activeByWindow.value = windows
-      const mainTabs = tabs.value.filter((t) => !t.windowKey)
+      // A second pane whose host did not come back (or was saved in another window) is settled now, before the first render.
+      reconcileSplitPanes()
+      const mainTabs = tabs.value.filter((t) => !t.windowKey && !t.splitOf)
       if (mainTabs.some((t) => t.id === saved.activeTabId)) windows[''] = saved.activeTabId
       focusedWindow.value = ''
       activeTabId.value = windows['']!
@@ -771,8 +951,9 @@ export const useTabStore = defineStore('tabs', () => {
     if (!useWorkspaceStore().existsInSharedList(wsId.split('@')[0]!)) return
     // Settings is the one destination that survives a restart: reopening on the
     // settings page (and its scroll, see settingsViewMemory) is where the user left off.
+    // A split tab's second pane is saved whatever it shows: it is part of its host tab.
     const persistable = tabs.value.filter(
-      (t) => t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route),
+      (t) => !!t.splitOf || t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route),
     )
     lsSet<PersistedTabList>(tabsListKey(wsId), {
       tabs: persistable.map(withoutTransientFields).map((t) => {
@@ -781,7 +962,7 @@ export const useTabStore = defineStore('tabs', () => {
       }),
       activeTabId: persistable.some((t) => t.id === activeIdIn(''))
         ? activeIdIn('')
-        : (persistable.find((t) => !t.windowKey)?.id ?? activeIdIn('')),
+        : (persistable.find((t) => !t.windowKey && !t.splitOf)?.id ?? activeIdIn('')),
       activeByWindow: Object.fromEntries(extraWindowKeys.value.map((k) => [k, activeIdIn(k)])),
       nextId,
       // Only for tabs actually being saved — a stamp for a stripped singleton would
@@ -1127,7 +1308,7 @@ export const useTabStore = defineStore('tabs', () => {
   // be added here too - the dev assertion in persistTabs shouts if one is forgotten.
   const _persistedSnapshot = computed(() =>
     tabs.value
-      .filter((t) => t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route))
+      .filter((t) => !!t.splitOf || t.route === '/settings' || !DESTINATION_ROUTES.includes(t.route))
       .map((t) => WATCHED_FIELDS.map((f) => t[f])),
   )
   // accessOrder is included so a recency change (which changes neither the snapshot
@@ -1189,6 +1370,7 @@ export const useTabStore = defineStore('tabs', () => {
   function mruTabs(): Tab[] {
     const order = accessOrder.value
     return tabs.value
+      .filter((t) => !t.splitOf)
       .map((t, i) => ({ t, i }))
       .sort((a, b) => {
         const sa = order.get(a.t.id)
@@ -1328,7 +1510,10 @@ export const useTabStore = defineStore('tabs', () => {
     // The tabs of the window the reader is working in; other windows keep theirs.
     const windowKey = focusedWindow.value
     const closing = tabsIn(windowKey)
-    if (guardPdfClose(closing, () => closeAllTabs())) return
+    // Their second panes go too (reconcileSplitPanes): their unsaved PDF edits ask with them.
+    const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
+    if (guardPdfClose([...closing, ...panes], () => closeAllTabs())) return
+    for (const pane of panes) releasePdfCloseState(pane.id)
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
       disposeClosedTab(tab.id)
@@ -1405,7 +1590,10 @@ export const useTabStore = defineStore('tabs', () => {
     const idx = tabs.value.findIndex((t) => t.id === id)
     if (idx === -1) return
     const tab = tabs.value[idx]!
-    if (guardPdfClose([tab], () => closeTab(id, withWindow, byReader))) return
+    // Its second pane closes with it (reconcileSplitPanes), so its unsaved PDF edits ask too.
+    const pane = splitPaneOf(id)
+    if (guardPdfClose(pane ? [tab, pane] : [tab], () => closeTab(id, withWindow, byReader))) return
+    if (pane) releasePdfCloseState(pane.id)
     releasePdfCloseState(id)
     // Read the tab's place before its per-tab state is dropped.
     if (byReader) rememberClosedTab(tab)
@@ -1414,8 +1602,9 @@ export const useTabStore = defineStore('tabs', () => {
     const windowKey = tab.windowKey ?? ''
     // The app's last tab, closed on its own: its window stays and shows a home tab (closing
     // the window is what quits the app). One change of the list, so the window never empties.
-    if (!withWindow && windowKey !== '' && tabs.value.length === 1) {
+    if (!withWindow && windowKey !== '' && tabs.value.filter((t) => !t.splitOf).length === 1) {
       const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/', windowKey }
+      if (pane) disposeClosedTab(pane.id)
       tabs.value = [home]
       activeByWindow.value = { ...activeByWindow.value, [windowKey]: home.id }
       return
@@ -1590,7 +1779,8 @@ export const useTabStore = defineStore('tabs', () => {
     // Into the window the reader is working in (never a main window that was closed).
     if (focusedWindow.value !== '') tab.windowKey = focusedWindow.value
     seedState(tab.id)
-    const visible = tabs.value
+    // `position` counts the strip's tabs: a split tab's second pane is not one of them.
+    const visible = tabsIn(tab.windowKey ?? '')
     const before = position >= 0 && position < visible.length ? visible[position] : undefined
     const at = before ? tabs.value.indexOf(before) : tabs.value.length
     tabs.value.splice(at < 0 ? tabs.value.length : at, 0, tab)
@@ -1602,7 +1792,8 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** True when the tab's PDF has edits that would be lost: such a tab does not move. */
   function hasUnsavedEdits(id: string): boolean {
-    return useBookViewStore().hasUnsavedPdfChanges(id)
+    const pane = splitPaneOf(id)
+    return useBookViewStore().hasUnsavedPdfChanges(id) || (!!pane && useBookViewStore().hasUnsavedPdfChanges(pane.id))
   }
 
   // Home is not unique: every "new tab" gesture gets its own home tab, exactly as a
@@ -1677,6 +1868,19 @@ export const useTabStore = defineStore('tabs', () => {
     togglePinTab,
     canDuplicateTab,
     duplicateTab,
+    splitPaneOf,
+    splitTab,
+    openSplitPane,
+    closeSplitPane,
+    showBeside,
+    setSplitRatio,
+    keyTabOf,
+    setKeyPane,
+    guardPdfLeave,
+    takesKeys,
+    splitSnapshotOf,
+    openSplitPaneFrom,
+    destinationTitle: (route: TabRoute) => DESTINATION_TITLES[route] ?? route,
     closedTabs,
     closeTabs,
     reopenClosedTab,

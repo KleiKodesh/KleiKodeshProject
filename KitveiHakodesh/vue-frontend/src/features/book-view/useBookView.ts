@@ -277,12 +277,9 @@ export function useBookView(
     ]),
   ) as Record<CommentarySlot, CommentaryPanel>
 
-  /** The side column showing a scanned edition right now (set by BookViewPage): open, but not commentary. */
-  const editionShownSlot = ref<CommentarySlot | null>(null)
-
   /** True when any panel shows commentary — gates line selection and the backfill hold. */
   const anyCommentaryVisible = computed(() =>
-    COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value && slot !== editionShownSlot.value),
+    COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value),
   )
 
   /** The open panels in display order, for the search bar's mode menu. */
@@ -700,7 +697,7 @@ export function useBookView(
 
   const {
     initialLineIndex, initialScrollTop, initialScrollOffset,
-    idbResolved, restoredVersionTitle, restoredSideEdition, restoredPagesView, restoredPages, restore: restoreSession,
+    idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restore: restoreSession,
   } = useBookViewSessionRestore(
     tabId, bookId, openTocLineIndex, openTocLineOffsetPx,
     panels,
@@ -867,7 +864,6 @@ export function useBookView(
     // the two commentary panels
     panels,
     anyCommentaryVisible,
-    editionShownSlot,
     openCommentarySlots,
     commentaryPersistState,
     tocPersistState,
@@ -889,7 +885,7 @@ export function useBookView(
     bookTitle,
     // scroll / search state
     currentScrollLineIndex,
-    idbResolved, restoredSideEdition, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
+    idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
     flashOpenLine,
     activeMatchCount: searchPanel.activeMatchCount,
     activeMatchIdx: searchPanel.activeMatchIdx,

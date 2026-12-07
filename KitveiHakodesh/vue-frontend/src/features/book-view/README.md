@@ -33,13 +33,9 @@ The trees used to share the side panel with the TOC, which is why only one could
 
 Adding a fourth panel means adding a slot to `COMMENTARY_SLOTS` plus its layout and toggle: the composables, the store, persistence and session restore all loop over the constant and need no edit.
 
-## HebrewBooks edition side by side
+## HebrewBooks editions beside the book
 
-With the toggle row on top of the editions dropdown on (per pane, persisted, default on), the **side-left** column shows a scanned HebrewBooks edition instead of commentary - the one picked in the dropdown, else the book's best - opened at the current TOC path. Picking an edition opens the column. Available only where split view is (`useSplitViewAvailable`: never VSTO, wide window); elsewhere the toggle is hidden and picks open a new tab.
-
-- `useHebrewBooksSideEditionMode.ts` - toggle + availability + which side column (left/right, `settingsStore.hbEditionSide`, one for all books).
-- `stores/hebrewBooksSideEditionStore.ts` - per pane+book picked edition (localStorage `app.hbSideEditionPicks`), per pane edition on screen (the title bar shows OCR while one is).
-- `BookViewHebrewBooksSideEdition.vue` - fetches the PDF (`fetchHbPdfUrl`, shared with the tab download flow) and shows it in the PDF tab's own view (`PdfReaderView`, toolbar and OCR included), opened at the current section (`outlineTarget`).
+Picking an edition in the editions dropdown (`BookViewHebrewBooksPicker`, `useBookEditionsChoices`) opens it in the tab's split view (layout/README.md): in the other pane of the same tab - the tab splits if it was not split, an open second pane shows the edition instead (`tabStore.showBeside`, `useBookEditionOpen`). A HebrewBooks scan downloads into that pane (`useHebrewBooks.openEditionIn`); a PDF on this computer opens there through `localFileStore.restoreTab`. Either way the pane opens at the section the reader is in (`pdfInitialOutlineTarget` = the book's `tocPath`). The edition the other pane shows is highlighted in the list. Commentary panels hold commentaries only.
 
 ## Top-Level Components
 
