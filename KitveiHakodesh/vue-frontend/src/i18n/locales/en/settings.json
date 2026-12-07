@@ -416,6 +416,7 @@
     "tabManagement": "Tab management",
     "newTab": "New tab",
     "openTabList": "Open tab list",
+    "goToTabN": "Go to tab 1-8 / last tab",
     "reopenClosedTab": "Reopen closed tab",
     "nextTab": "Next tab",
     "previousTab": "Previous tab",

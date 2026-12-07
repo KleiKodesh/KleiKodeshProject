@@ -57,7 +57,7 @@ export const isFunctionKey = (code: string) => /^F([1-9]|1[0-2])$/.test(code)
  * - `unsupported`: the key would be lost inside a Torah website's frame, where only this set
  *   reaches the app (siteFrameShortcutKeys.ts / AppViewerSiteShortcuts.cs). Keeping every choice
  *   inside that set is what makes a re-bound shortcut work there too, with no per-user rule in C#.
- *   Also: without Ctrl a key types, scrolls or moves focus, so only F-keys and Alt+Left/Right/W/X
+ *   Also: without Ctrl a key types, scrolls or moves focus, so only F-keys, Alt+Left/Right/W/X and Alt+1..9
  *   are allowed bare of Ctrl.
  */
 export type ComboProblem = 'browser' | 'editing' | 'system' | 'altGr' | 'unsupported'
@@ -76,7 +76,7 @@ const SYSTEM = new Set(['Alt+F4', 'Ctrl+F4', 'Ctrl+Escape', 'Ctrl+Shift+Escape']
 function reachesAppFromSiteFrame(p: ParsedCombo): boolean {
   if (isFunctionKey(p.code)) return true
   if (p.ctrl && p.alt) return false
-  if (p.alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(p.code)
+  if (p.alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(p.code) || /^Digit[1-9]$/.test(p.code)
   if (!p.ctrl) return false
   if (p.code === 'KeyF') return p.shift
   return /^(Key[A-Z]|Digit\d)$/.test(p.code) || ['Tab', 'PageUp', 'PageDown', 'Equal', 'Minus', 'Backslash'].includes(p.code)

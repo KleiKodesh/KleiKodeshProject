@@ -321,6 +321,14 @@ export function useAppTitleBarShortcuts(options: {
   /** Returns true when the event was consumed. */
   function handleAppWide(e: KeyboardEvent): boolean {
     if (shortcuts.capturing) return false
+    // Alt+1..8: that tab of this window, Alt+9: the last (fixed, tabs.goTo). Also while typing in a field.
+    if (hasNativeChromeTabs && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) {
+      const list = useTabStore().tabsIn(appWindowKey)
+      const n = Number(e.code.slice(5))
+      const tab = n === 9 ? list[list.length - 1] : list[n - 1]
+      if (tab) useTabStore().switchTab(tab.id)
+      return true
+    }
     const id = shortcuts.which(e, APP_IDS)
     // Widgets & tools: app-wide, focus may sit inside a widget, outside the page.
     if (id?.startsWith('widget.')) {

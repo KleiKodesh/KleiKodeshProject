@@ -66,7 +66,8 @@ namespace KitveiHakodeshLib
         {
             if (code.Length >= 2 && code[0] == 'F' && char.IsDigit(code[1])) return true; // F1-F12
             if (ctrl && alt) return false; // AltGr: typing a character (shekel sign, maqaf...)
-            if (alt) return code == "ArrowLeft" || code == "ArrowRight" || code == "KeyW" || code == "KeyX"; // Back/Forward, history
+            if (alt) return code == "ArrowLeft" || code == "ArrowRight" || code == "KeyW" || code == "KeyX" // Back/Forward, history
+                || (code.Length == 6 && code.StartsWith("Digit") && code[5] >= '1' && code[5] <= '9'); // Alt+1..9: go to tab
             if (!ctrl) return false;
             if (code == "KeyF") return shift; // Ctrl+Shift+F = app fullscreen; Ctrl+F = the site's find
             switch (code)

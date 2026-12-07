@@ -48,7 +48,8 @@ export const PDF_KEYS = {
   // The app's tab Back / Forward keys; in the PDF view they first step back through its jumps.
   historyBack: 'Alt+Right',
   historyForward: 'Alt+Left',
-  side: { outline: 'Alt+1', bookmarks: 'Alt+2', comments: 'Alt+3', thumbnails: 'Alt+4', search: 'Alt+5' } as Record<PdfSideMode, string>,
+  // The book view's panel keys; bookmarks and thumbnails have none there, so none here.
+  side: { outline: 'Ctrl+K', comments: 'Ctrl+J', search: 'Ctrl+Shift+K' } as Partial<Record<PdfSideMode, string>>,
   editTool: { highlight: 'Alt+H', text: 'Alt+T', draw: 'Alt+D', image: 'Alt+I', signature: 'Alt+G', note: 'Alt+N' },
   ocrScript: 'Alt+S',
   ocrForce: 'Alt+F',
@@ -56,9 +57,8 @@ export const PDF_KEYS = {
 } as const
 
 /** "Label (Key)" - the book view's tooltip form; a label that already names its key is left as is. */
-export const withKey = (label: string, key: string) => (label.includes(`(${key})`) ? label : `${label} (${key})`)
+export const withKey = (label: string, key?: string) => (!key || label.includes(`(${key})`) ? label : `${label} (${key})`)
 
-const SIDE_KEYS: Record<string, PdfSideMode> = { Digit1: 'outline', Digit2: 'bookmarks', Digit3: 'comments', Digit4: 'thumbnails', Digit5: 'search' }
 export type PdfEditTool = 'highlight' | 'text' | 'draw' | 'image' | 'signature' | 'note'
 const EDIT_KEYS: Record<string, PdfEditTool> = { KeyH: 'highlight', KeyT: 'text', KeyD: 'draw', KeyI: 'image', KeyG: 'signature', KeyN: 'note' }
 const FIND_KEYS: Record<string, keyof PdfFindOptionsModel> = { KeyA: 'highlightAll', KeyC: 'caseSensitive', KeyE: 'entireWord', KeyM: 'matchDiacritics' }
@@ -83,7 +83,6 @@ export function usePdfReaderShortcuts(
     inPresentation: () => boolean
     openSearch: () => void
     closeSearch: () => boolean
-    toggleToc: () => void
     presentation: () => void
     print: () => void
     save: () => void
@@ -108,7 +107,7 @@ export function usePdfReaderShortcuts(
     toggleOrganizer: () => void
     properties: () => void
     addBookmark: () => void
-    showSideMode: (mode: PdfSideMode) => void
+    toggleSideMode: (mode: PdfSideMode) => void
     /** F3 / Shift+F3: the next / previous match; false when there is no search to step. */
     findAgain: (previous: boolean) => boolean
     /** Ctrl+Left / Ctrl+Right: the next / previous outline entry (RTL, as the book view). */
@@ -168,22 +167,23 @@ export function usePdfReaderShortcuts(
     const typing = isTyping(active)
     let handled = true
 
-    if (!inside && !(ctrl && /^Key[FKPSDG]$/.test(e.code)) && e.code !== 'F3' && !(ctrl && !e.shiftKey && !e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight'))) {
+    if (!inside && !(ctrl && /^Key[FKPSDGJ]$/.test(e.code)) && e.code !== 'F3' && !(ctrl && !e.shiftKey && !e.altKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight'))) {
       return
     } else if (ctrl && !e.altKey && !typing && (e.code === 'KeyZ' || (e.code === 'KeyY' && !e.shiftKey))) {
       // Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z (PDF.js's keys)
       handled = actions.undoRedo(e.code === 'KeyY' || e.shiftKey)
     } else if (!ctrl && e.altKey && !e.shiftKey) {
-      // Alt+letter / Alt+digit: also while typing (the search box, a text box on the page).
-      const side = SIDE_KEYS[e.code]
+      // Alt+letter: also while typing (the search box, a text box on the page). Alt+digit is the app's (tabs).
       const tool = EDIT_KEYS[e.code]
       const find = FIND_KEYS[e.code]
-      if (side) actions.showSideMode(side)
-      else if (tool && (tool === 'note' || actions.editVisible())) actions.editTool(tool)
+      if (tool && (tool === 'note' || actions.editVisible())) actions.editTool(tool)
       else if (find && actions.searchVisible()) actions.toggleFindOption(find)
       else if (e.code === 'KeyS' && actions.ocrActive()) actions.cycleOcrScript()
       else if (e.code === 'KeyF' && actions.ocrActive()) actions.toggleOcrForce()
       else handled = false
+    } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyK') {
+      // As the book view: Ctrl+Shift+K the search results panel.
+      actions.toggleSideMode('search')
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyS') {
       actions.saveAs()
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyD') {
@@ -198,7 +198,9 @@ export function usePdfReaderShortcuts(
     } else if (ctrl && !e.altKey && !e.shiftKey) {
       switch (e.code) {
         case 'KeyF': actions.openSearch(); break
-        case 'KeyK': actions.toggleToc(); break
+        // As the book view: Ctrl+K contents, Ctrl+J comments (its commentary / notes key).
+        case 'KeyK': actions.toggleSideMode('outline'); break
+        case 'KeyJ': actions.toggleSideMode('comments'); break
         case 'KeyS': actions.save(); break
         case 'KeyD': actions.properties(); break
         // RTL, as the book view: Left = next section, Right = previous. Fields keep word moves.

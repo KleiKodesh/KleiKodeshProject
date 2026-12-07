@@ -66,6 +66,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Browser keys: Ctrl+Shift+T reopens a closed tab, Ctrl+Shift+A lists the tabs (Chrome's tab search).
   { id: 'tabs.reopenClosed', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'reopenClosedTab', available: native },
   { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyA'], label: L + 'openTabList', available: native },
+  // Alt, not the browsers' Ctrl: Ctrl+1..9 open the app's pages. Alt+9 = the last tab, as in browsers.
+  { id: 'tabs.goTo', group: 'tabs', scope: 'app', defaults: ['Alt+Digit1', 'Alt+Digit9'], label: L + 'goToTabN', fixed: true, available: native },
   { id: 'tabs.next', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageDown'], label: L + 'nextTab', available: native },
   { id: 'tabs.previous', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageUp'], label: L + 'previousTab', available: native },
   { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'holdCtrlAndCycleThroughTabs', fixed: true, available: native },
@@ -145,7 +147,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'pdf.find', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyF'], label: L + 'searchInDocument', fixed: true },
   { id: 'pdf.findNext', group: 'pdf', scope: 'pdfView', defaults: ['F3', 'Shift+F3'], label: P + 'shortcuts.findNextPrev', fixed: true },
   { id: 'pdf.history', group: 'pdf', scope: 'pdfView', defaults: ['Alt+ArrowRight', 'Alt+ArrowLeft'], label: P + 'shortcuts.history', fixed: true },
+  // Panels: the book view's keys (Ctrl+K contents, Ctrl+Shift+K search results, Ctrl+J comments).
   { id: 'pdf.toc', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyK'], label: L + 'showHideTableOfContents', fixed: true },
+  { id: 'pdf.searchPanel', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyK'], label: L + 'showSearchResultsPanel', fixed: true },
+  { id: 'pdf.comments', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyJ'], label: P + 'shortcuts.comments', fixed: true },
   { id: 'pdf.nextHeading', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextHeading', fixed: true },
   { id: 'pdf.previousHeading', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousHeading', fixed: true },
   { id: 'pdf.nextPage', group: 'pdf', scope: 'pdfView', defaults: ['KeyN', 'KeyJ', 'ArrowRight'], label: P + 'nextPage', fixed: true },
@@ -176,7 +181,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'pdf.ocrForce', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyF'], label: 'pdfViewer.ocr.forceTitle', fixed: true },
   { id: 'pdf.closeBar', group: 'pdf', scope: 'pdfView', defaults: ['Escape'], label: P + 'shortcuts.closeBar', fixed: true },
   { id: 'pdf.findOptions', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyA', 'Alt+KeyC', 'Alt+KeyE', 'Alt+KeyM'], label: P + 'shortcuts.findOptions', fixed: true },
-  { id: 'pdf.sideModes', group: 'pdf', scope: 'pdfView', defaults: ['Alt+Digit1', 'Alt+Digit2', 'Alt+Digit3', 'Alt+Digit4', 'Alt+Digit5'], label: P + 'shortcuts.sideModes', fixed: true },
   { id: 'pdf.bookmark', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyD'], label: P + 'panel.addBookmark', fixed: true },
   { id: 'pdf.organizer', group: 'pdf', scope: 'pdfView', defaults: ['KeyG'], label: 'pdfOrganizer.toggle', fixed: true },
   { id: 'pdf.pageManage', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyC', 'Ctrl+KeyX', 'Delete'], label: P + 'shortcuts.pageManage', fixed: true },

@@ -792,7 +792,6 @@ usePdfReaderShortcuts(root, container, pdf, {
   openSearch: openSearchWithSelection,
   findAgain,
   closeSearch: () => (searchVisible.value ? (closeSearch(), true) : false),
-  toggleToc: () => { if (pdf.pdfDocument.value) toggleToc() },
   presentation: () => void presentation.start(),
   print: () => void printDocument(),
   save: () => void (saving.canSave.value ? saving.save() : props.filePath ? undefined : saving.saveAs()),
@@ -825,16 +824,23 @@ usePdfReaderShortcuts(root, container, pdf, {
   toggleOrganizer: () => { if (pdf.pdfDocument.value) toggleOrganizer() },
   properties: () => { if (pdf.pdfDocument.value) showProperties.value = true },
   addBookmark,
-  showSideMode,
+  toggleSideMode,
   adjacentSection: goToAdjacentSection,
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
 function cycle<V>(options: V[], current: V | null): V {
   return options[(options.indexOf(current as V) + 1) % options.length] as V
 }
-/** Open the side panel on a mode (Alt+1..4); the mode counts as the reader's choice. */
-function showSideMode(mode: PdfSideMode) {
+/**
+ * The book view's panel keys (Ctrl+K contents, Ctrl+Shift+K search results, Ctrl+J comments): open
+ * the side panel on that mode, or close it when it already shows it. The mode counts as the reader's choice.
+ */
+function toggleSideMode(mode: PdfSideMode) {
   if (!pdf.pdfDocument.value) return
+  if (tocVisible.value && sideMode.value === mode) {
+    tocVisible.value = false
+    return
+  }
   sideMode.value = mode
   onSideModeChosen()
   tocVisible.value = true
