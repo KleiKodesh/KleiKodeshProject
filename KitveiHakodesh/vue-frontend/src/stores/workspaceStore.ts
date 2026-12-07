@@ -41,6 +41,9 @@ export interface WorkspaceList {
   activeId: string
 }
 
+/** localStorage keys shaped `<prefix>:<storageId>:...` besides the tab list: per-tab search mirrors and per-workspace display state. */
+const STORAGE_ID_KEY_PREFIXES = ['search.scroll', 'folder-search.scroll', 'folder-search.query', 'ws-display']
+
 /**
  * Forget everything persisted under one storage id (a workspace in one window, see
  * `windowScopedId`): its tab list (localStorage, removed synchronously) and every
@@ -54,7 +57,7 @@ function deleteStorageIdData(storageId: string): Promise<void> {
   lsDelete(tabsListKey(storageId))
   // Per-tab search mirrors (localStorage) and the folder search's tab pointers (IDB).
   // And the display state the workspace kept for itself (workspaceDisplayKey).
-  for (const prefix of ['search.scroll', 'folder-search.scroll', 'folder-search.query', 'ws-display']) {
+  for (const prefix of STORAGE_ID_KEY_PREFIXES) {
     for (const key of lsKeys().filter((k) => k.startsWith(`${prefix}:${storageId}:`))) lsDelete(key)
   }
   return Promise.all([
@@ -69,9 +72,14 @@ function deleteStorageIdData(storageId: string): Promise<void> {
 
 /** A deleted workspace goes from every window: the first window's data and each other window's. */
 function deleteWorkspaceData(wsId: string): Promise<void> {
-  const otherWindows = lsKeys()
-    .filter((k) => k.startsWith(tabsListKey(`${wsId}@`)))
-    .map((k) => k.slice(tabsListKey('').length))
+  // Another window's storage ids (`wsId@win`), found from any key that carries one: a window
+  // may hold display or search keys for the workspace without a saved tab list.
+  const otherWindows = new Set<string>()
+  for (const key of lsKeys()) {
+    for (const prefix of ['tabs', ...STORAGE_ID_KEY_PREFIXES]) {
+      if (key.startsWith(`${prefix}:${wsId}@`)) otherWindows.add(key.slice(prefix.length + 1).split(':')[0]!)
+    }
+  }
   return Promise.all([wsId, ...otherWindows].map(deleteStorageIdData)).then(() => {})
 }
 
@@ -89,6 +97,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const activeWorkspace = computed(() => workspaces.value.find((w) => w.id === activeId.value))
   /** The id this window's tabs, per-tab state and recents are stored under (see windowScope). */
   const storageId = computed(() => windowScopedId(activeId.value))
+  /** The storage id the page started with: a switch reloads the page, so a different one means "about to reload". */
+  let loadedStorageId = storageId.value
 
   // Synchronous — workspaces list is in localStorage
   function init() {
@@ -106,6 +116,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       activeId.value = DEFAULT_WS_ID
       persist()
     }
+    loadedStorageId = storageId.value
+  }
+
+  /**
+   * Save one display setting of this workspace (see `workspaceDisplayKey`). Skipped once the
+   * workspace is no longer the one the page loaded with (switched or deleted here: the page is
+   * about to reload) or another window deleted it - a write then would land in the wrong
+   * workspace, or bring back keys nothing removes.
+   */
+  function saveDisplaySetting<T>(name: string, value: T): void {
+    if (storageId.value !== loadedStorageId || !existsInSharedList(activeId.value)) return
+    lsSet(workspaceDisplayKey(name), value)
   }
 
   // The list is shared by every window: another window may have added, renamed or
@@ -194,6 +216,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     activeWorkspace,
     storageId,
     existsInSharedList,
+    saveDisplaySetting,
     init,
     discardWindowData,
     createWorkspace,

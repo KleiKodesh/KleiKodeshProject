@@ -236,7 +236,7 @@ const {
   inlineWhen: (width, panelWidth) => width - panelWidth - 6 >= fullPageWidth.value + 2 * PAGE_SIDE_MARGIN,
 })
 // The panel's mode (outline, bookmarks, comments, thumbnails, search results): the last one used, shared by
-// every PDF (and window); the table of contents until the reader picks another.
+// every PDF (and window) of the workspace; the table of contents until the reader picks another.
 const sideMode = useWorkspaceDisplayRef<PdfSideMode>('pdfReader.sidePanelMode', 'outline')
 const onSideModeChosen = () => {}
 const hasOutline = () => outline.nodes.value.length > 0 || outlineEdit.canEdit.value

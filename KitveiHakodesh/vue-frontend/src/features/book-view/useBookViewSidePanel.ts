@@ -25,7 +25,7 @@ export function useBookViewSidePanel(toolbarRef: () => ToolbarInstance | null) {
     tocVisible.value = !tocVisible.value
   }
 
-  // The tab shown: the last one used, shared by every book (and window), as the PDF view's.
+  // The tab shown: the last one used, shared by every book (and window) of the workspace, as the PDF view's.
   const mode = useWorkspaceDisplayRef<BookViewSideMode>('bookView.sidePanelMode', 'toc')
 
   /** Ctrl+Shift+K: the panel on its search tab; again (already there) closes it. */

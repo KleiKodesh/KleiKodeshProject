@@ -15,6 +15,7 @@ vi.mock('@/utils/persistence', async (importOriginal) => {
   return {
     ...original,
     idbTabsDeleteByPrefix: async (prefix: string) => { removed.idbPrefixes.push(prefix) },
+    idbDeleteByPrefix: async (prefix: string) => { removed.idbPrefixes.push(prefix) },
   }
 })
 vi.mock('./searchCacheStore', () => ({
@@ -87,7 +88,7 @@ describe('workspace storage per desktop window', () => {
     const second = await storeForWindow('1')
     await second.discardWindowData()
     expect(tabLists()).toEqual(['tabs:default', 'tabs:ws2'])
-    expect(removed.idbPrefixes.sort()).toEqual(['book:default@1:', 'book:ws2@1:', 'tab:default@1:', 'tab:ws2@1:'])
+    expect(removed.idbPrefixes.sort()).toEqual(['book:default@1:', 'book:ws2@1:', 'folder:tab:default@1:', 'folder:tab:ws2@1:', 'tab:default@1:', 'tab:ws2@1:'])
     expect(removed.pins.sort()).toEqual(['default@1:', 'ws2@1:'])
     expect(removed.recents.sort()).toEqual(['default@1', 'ws2@1'])
   })
@@ -102,9 +103,12 @@ describe('workspace storage per desktop window', () => {
   it('deleting a workspace removes it from every window', async () => {
     seedTwoWorkspacesInTwoWindows()
     const first = await storeForWindow('')
+    // a window that kept only display state for the workspace (no tab list) is found too
+    localStorage.setItem(LS + 'ws-display:ws2@3:books.view', '"list"')
     await first.deleteWorkspace('ws2')
     expect(tabLists()).toEqual(['tabs:default', 'tabs:default@1'])
-    expect(removed.recents.sort()).toEqual(['ws2', 'ws2@1'])
+    expect(localStorage.getItem(LS + 'ws-display:ws2@3:books.view')).toBeNull()
+    expect(removed.recents.sort()).toEqual(['ws2', 'ws2@1', 'ws2@3'])
   })
 
   it('a workspace deleted in one window is gone for a window that still has it in memory', async () => {

@@ -14,7 +14,7 @@ import type { FolderChangeMarker, FolderTextSearchScope } from '@/webview-host/b
  *   `folder:meta:<key>`        - FolderSearchCacheMeta
  *   `folder:c:<id>:<i>`        - chunk i of the results
  *   `folder:files:<id>`        - the files that have hits (a finished search's): a stricter query reads only these
- *   `folder:tab:<tab>`         - the key of the search a tab shows
+ *   `folder:tab:<storageId>:<tab>` - the key of the search a tab shows
  *   `folder:lru`               - the keys, most recently used first
  * Every chunk write is followed by a meta write counting it, so an interrupted search reads back as the hits it had.
  *
@@ -90,6 +90,15 @@ function enqueue(write: () => Promise<void>): void {
   chain = chain.then(write).catch((error) => console.warn('[folderSearchCache] write failed:', error))
 }
 
+/**
+ * The tab's pointer set (or removed, null) behind the queued writes. Its key is taken NOW, not when
+ * the write runs: a write still queued while the page switches workspace must not land under the new one.
+ */
+function pointTab(tabId: string, hash: string | null): void {
+  const key = tabKey(tabId)
+  enqueue(() => (hash === null ? idbDelete(key) : idbSet(key, hash)))
+}
+
 /** The entries being written, by tab: the meta kept in memory (its chunk count) between writes. */
 const active = new Map<string, FolderSearchCacheMeta>()
 
@@ -129,10 +138,11 @@ export async function beginFolderSearchCache(tabId: string, search: FolderSearch
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
   const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)
+  const tabPointer = tabKey(tabId)
   enqueue(async () => {
     if (old) { await idbDeleteByPrefix(chunkPrefix(old.id)); await idbDelete(filesKey(old.id)) }
     await idbSet(metaKey(hashOf(key)), meta)
-    await idbSet(tabKey(tabId), hashOf(key))
+    await idbSet(tabPointer, hashOf(key))
   })
   touch(key)
 }
@@ -219,7 +229,7 @@ export async function loadFolderSearchCacheFor(tabId: string, key: string): Prom
   const entry = await readEntry(hashOf(key))
   if (!entry || entry.meta.key !== key) return null
   active.set(tabId, entry.meta)
-  enqueue(() => idbSet(tabKey(tabId), hashOf(key)))
+  pointTab(tabId, hashOf(key))
   touch(key)
   return entry
 }
@@ -227,7 +237,7 @@ export async function loadFolderSearchCacheFor(tabId: string, key: string): Prom
 /** The tab closed (or searched something else and cleared): it no longer shows a search. The search itself stays for its next use. */
 export function removeFolderSearchCache(tabId: string): void {
   active.delete(tabId)
-  enqueue(() => idbDelete(tabKey(tabId)))
+  pointTab(tabId, null)
 }
 
 /** The tab shows a search another tab ran (it got every chunk as they streamed): it takes over the stored entry's state, without reading the chunks. */
@@ -243,7 +253,7 @@ export async function adoptFolderSearchCache(tabId: string, key: string): Promis
   meta.focused ??= false
   meta.rev ??= 0
   active.set(tabId, meta)
-  enqueue(() => idbSet(tabKey(tabId), hashOf(key)))
+  pointTab(tabId, hashOf(key))
   touch(key)
   return meta
 }

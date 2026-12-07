@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { lsGet, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
-import { workspaceDisplayKey } from './workspaceStore'
+import { useWorkspaceStore, workspaceDisplayKey } from './workspaceStore'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
 
@@ -339,12 +339,6 @@ const DEFAULTS = {
  * as it lands under one of these namespaces.
  */
 const PRESERVE_PREFIXES = ['tabs:', 'workspaces.']
-
-/** A disk name, or a function that gives it when used (the workspace-scoped ones depend on the active workspace). */
-type SettingKey = string | (() => string)
-const resolveKey = (key: SettingKey): string => (typeof key === 'function' ? key() : key)
-/** Display state each workspace keeps for itself: the same setting under another workspace has its own value. */
-const inWorkspace = (key: string): (() => string) => () => workspaceDisplayKey(key)
 // The two accepted notices are answers the user gave once, not preferences.
 const PRESERVE_KEYS = new Set<string>([
   KEYS.SETTINGS_SETUP_DONE,
@@ -514,15 +508,25 @@ export const useSettingsStore = defineStore('settings', () => {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   /** Read a value from localStorage and assign it to the ref if present. */
-  function loadSetting<T>(key: SettingKey, target: Ref<T>): void {
-    const value = lsGet<T>(resolveKey(key))
+  function loadSetting<T>(key: string, target: Ref<T>): void {
+    const value = lsGet<T>(key)
     if (value != null) target.value = value
   }
 
+  /**
+   * Display state each workspace keeps for itself (the same setting has its own value in
+   * another workspace): read from `inWorkspace(name)`, saved through the workspace store,
+   * which drops a write made after the workspace was switched or deleted.
+   */
+  const inWorkspace = workspaceDisplayKey
+  function persistInWorkspace<T>(target: Ref<T>, name: string): void {
+    watch(target, (value) => useWorkspaceStore().saveDisplaySetting(name, value))
+  }
+
   /** Watch a ref and persist it to localStorage on every change. */
-  function persistSetting<T>(target: Ref<T>, key: SettingKey, afterSave?: () => void): void {
+  function persistSetting<T>(target: Ref<T>, key: string, afterSave?: () => void): void {
     watch(target, (value) => {
-      lsSet(resolveKey(key), value)
+      lsSet(key, value)
       afterSave?.()
     })
   }
@@ -806,14 +810,14 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
   persistSetting(titleBarHiddenButtons, KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS)
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
-  persistSetting(toolbarVisible, inWorkspace(KEYS.SETTINGS_TOOLBAR))
+  persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
   persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
-  persistSetting(navSidePanelOpen, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN))
-  persistSetting(navSidePanelRoute, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE))
-  persistSetting(navSidePanelWidth, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH))
+  persistInWorkspace(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
+  persistInWorkspace(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
+  persistInWorkspace(navSidePanelWidth, KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH)
   persistSetting(showRecentlyOpened, KEYS.SETTINGS_SHOW_RECENTLY_OPENED)
   persistSetting(showFrequentFolders, KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS)
   persistSetting(selectionToolbarEnabled, KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED)
@@ -822,10 +826,10 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
-  persistSetting(booksView, inWorkspace(KEYS.SETTINGS_BOOKS_VIEW))
-  persistSetting(userSpaceView, inWorkspace(KEYS.SETTINGS_USER_SPACE_VIEW))
-  persistSetting(homeView, inWorkspace(KEYS.SETTINGS_HOME_VIEW))
-  persistSetting(websitesView, inWorkspace(KEYS.SETTINGS_WEBSITES_VIEW))
+  persistInWorkspace(booksView, KEYS.SETTINGS_BOOKS_VIEW)
+  persistInWorkspace(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
+  persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
+  persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
