@@ -511,6 +511,9 @@ public sealed partial class SeforimDbCatalogIndex
     /// author (edit distance 1, or 2 for words longer than 5 chars) — never on the TOC
     /// path. Applies inside alternatives too.
     /// </summary>
+    /// <summary>Words a query may drop: a title without them still matches.</summary>
+    private static readonly HashSet<string> OptionalWords = new(StringComparer.Ordinal) { "פרשת" };
+
     private static BooleanQuery BuildQuery(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, bool fuzzy, VariantLookup? variants)
     {
         var bq = new BooleanQuery();
@@ -518,7 +521,10 @@ public sealed partial class SeforimDbCatalogIndex
         {
             if (token.IsPlain)
             {
-                bq.Add(WordClause(token.Word, fuzzy, variants), Occur.MUST);
+                // "פרשת וירא" also finds titles that say just "וירא": the word פרשת is
+                // optional when other words are typed (it still lifts rows that have it).
+                var occur = tokens.Count > 1 && OptionalWords.Contains(token.Word) ? Occur.SHOULD : Occur.MUST;
+                bq.Add(WordClause(token.Word, fuzzy, variants), occur);
                 continue;
             }
 
