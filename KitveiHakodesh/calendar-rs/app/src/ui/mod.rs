@@ -63,8 +63,8 @@ pub enum Action {
     Menu(Menu),
     /// The side panel's tab: 0 = זמני היום (the default), 1 = לימוד יומי.
     Tab(usize),
-    /// A narrow window's section (זמני היום / לימוד יומי): open or close it.
-    Expand(usize),
+    /// A narrow window's day pill (זמני היום = 0 / לימוד יומי = 1): open or close it under that day.
+    Expand(Ymd, usize),
     Settings,
     ToggleReviews,
     OpenLog,
@@ -127,8 +127,8 @@ pub struct App {
     has_kitvei: bool,
     mouse: (i32, i32),
     side_scroll: i32,
-    /// A narrow window's open sections (זמני היום, לימוד יומי).
-    expanded: [bool; 2],
+    /// A narrow window: what the selected day's row shows opened (0 = זמני היום, 1 = לימוד יומי).
+    open: Option<usize>,
     side_content: i32,
     settings_dlg: Option<dialogs::SettingsDialog>,
     reminders_dlg: Option<dialogs::RemindersDialog>,
@@ -446,7 +446,16 @@ impl App {
                 self.refresh_month();
             }
             Action::Pick(d) => self.go_to(d),
-            Action::Expand(i) => self.expanded[i] = !self.expanded[i],
+            Action::Expand(d, i) => {
+                if self.selected == d && self.open == Some(i) {
+                    self.open = None;
+                } else {
+                    self.open = Some(i);
+                    if self.selected != d {
+                        self.go_to(d);
+                    }
+                }
+            }
             Action::Tab(i) => {
                 self.side_tab = i;
                 self.side_scroll = 0;
@@ -987,7 +996,8 @@ pub fn run() {
             has_kitvei: system::kitvei_exe().is_some(),
             mouse: (-1, -1),
             side_scroll: 0,
-            expanded: [true, false],
+            // The screenshots show a day opened.
+            open: shot.is_some().then_some(0),
             side_content: 0,
             settings_dlg: None,
             reminders_dlg: None,
