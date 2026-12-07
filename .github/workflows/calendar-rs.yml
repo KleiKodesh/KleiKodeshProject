@@ -6,14 +6,15 @@
 #    (6 shards, one century each).
 # 3. learning-log: Core's own DailyLearningLog.cs / HebrewDates.cs run the log scenario (committed
 #    reference current; and every day of 1583-2239 for the Hebrew dates).
-# 4. rust: on Linux and Windows, fmt + clippy, the unit tests, and both against those files.
+# 4. rust: on Linux and Windows, fmt + clippy, the unit tests, and both against those files; on Windows
+#    also the reminders' notification XML against Core's WindowsReminders.cs.
 name: calendar-rs
 on:
   workflow_dispatch:
   push:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
   pull_request:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Reminders/**, .github/workflows/calendar-rs.yml]
 permissions:
   contents: read
 defaults:
@@ -120,11 +121,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: KitveiHakodesh/calendar-rs
-      - name: Format and lint
+      - name: Format
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
       - name: Unit tests and the committed reference
         run: cargo test --release
       - uses: actions/download-artifact@v4
@@ -145,3 +146,14 @@ jobs:
           LEARNING_LOG_REFERENCE: ${{ runner.temp }}/learning-log/log-full.txt
           LEARNING_LOG_FULL: "1"
         run: cargo test --release -p learning-log --test parity -- --nocapture
+      - uses: actions/setup-dotnet@v4
+        if: matrix.os == 'windows-latest'
+        with:
+          dotnet-version: 8.0.x
+      - name: Reminders against Core's WindowsReminders.cs
+        if: matrix.os == 'windows-latest'
+        env:
+          REMINDERS_REFERENCE: ${{ runner.temp }}/reminders.txt
+        run: |
+          dotnet run -c Release --project reminders/tests/fixtures/cs -- reminders/tests/fixtures/cases.txt "$REMINDERS_REFERENCE"
+          cargo test --release -p reminders --test parity -- --nocapture

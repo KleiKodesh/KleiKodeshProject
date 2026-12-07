@@ -1,0 +1,19 @@
+[package]
+name = "reminders"
+version = "0.1.0"
+description = "The calendar reminders the calendar shares with Kitvei Hakodesh: Windows scheduled notifications under the app's id. A port of Core's WindowsReminders, checked against it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows = { version = "0.58", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "Foundation_Collections",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+] }

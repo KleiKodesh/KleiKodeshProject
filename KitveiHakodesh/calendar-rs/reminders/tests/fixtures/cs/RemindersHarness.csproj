@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Core's own WindowsReminders.cs: the notification XML of ../cases.txt, for tests/parity.rs (Windows only). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../../CSharpBackend/KitveiHakodesh.Core/Reminders/WindowsReminders.cs" Link="Core/WindowsReminders.cs" />
+  </ItemGroup>
+</Project>

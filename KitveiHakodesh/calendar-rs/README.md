@@ -8,6 +8,7 @@ daily-learning log (`לימוד יומי.csv`, in the folder the user picked) an
 |---|---|
 | `luach` | The Hebrew calendar: dates, holidays, parasha, omer, molad, Shabbat Mevarchim, fasts. A port of the parts of hebcal (`@hebcal/hdate`, `@hebcal/core`, GPL-2.0-or-later) the calendar widget uses, the daily-learning cycles of `@hebcal/learning` (BSD-2-Clause), plus the widget's own choices of what to show (`luach/src/day.rs`, `learning.rs`, after `vue-frontend/src/features/hebrew-calendar/useWeeklyView.ts`, `MonthlyView.vue`, `hebrewCalendarLearning.ts`). |
 | `learning-log` | The daily-learning log shared with the app (`לימוד יומי.csv`, its folder in the app's registry value `KitveiHakodesh\DailyLearning\LogFolder`): a port of Core's `DailyLearning/DailyLearningLog.cs` and `HebrewDates.cs`. |
+| `reminders` | The calendar reminders shared with the app: Windows scheduled notifications under its id (`KleiKodesh.KitveiHakodesh`), no file of their own; a port of Core's `Reminders/WindowsReminders.cs`. On Windows, CI checks the notification XML against Core's own (`reminders/tests/fixtures/cs`). |
 
 ## Parity with the app
 

@@ -1,0 +1,11 @@
+# title	note	time	sound	style	snooze (the same reminders through Core's WindowsReminders and the Rust)
+תפילת מנחה		2026-12-07T13:45	default	reminder	0
+  שיעור  	  בבית הכנסת  	2026-12-31T20:00	reminder	brief	1
+<b> & "quoted" 'single'	a < b > c & d	2027-01-01T00:00	sms	alarm	0
+		2027-03-15T09:05	alarm	alarm	1
+אזעקה	לא בסגנון אזעקה	2027-03-15T09:05	alarm2	reminder	0
+צלצול	שיחה	2027-06-01T23:59	call	brief	1
+שקט		2027-06-01T07:30	none	alarm	0
+לא ידוע	צליל לא ידוע	2027-06-01T07:30	trumpet	strange	0
+דואר	mail	2027-10-10T10:10	mail	reminder	1
+הודעה	im	2027-10-10T10:10	im	brief	0
