@@ -24,6 +24,9 @@ use crate::payload::{self, Payload, Selection};
 use crate::products::Product;
 use apps::RunningApp;
 
+/// Every program of ours an install may have to close.
+const ALL_APPS: [RunningApp; 3] = [RunningApp::Word, RunningApp::Kitvei, RunningApp::Calendar];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Install or update the chosen products (new install, upgrade, Modify).
@@ -148,9 +151,15 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     reporter.step(Text::new("בודק רכיבים נדרשים", "Checking requirements"));
     check_prerequisites(layout, wanted, reporter)?;
 
+    // The calendar program is written or removed: it must be closed too.
+    let calendar = wanted.contains(&Product::CalendarApp) || before.contains(&Product::CalendarApp);
+    if calendar && !(core || core_before) {
+        close_apps(layout, &[RunningApp::Calendar], reporter)?;
+    }
     // Files are written (core) or the add-in changes: Word and the app must be closed.
     if core || core_before {
-        close_apps(layout, &[RunningApp::Word, RunningApp::Kitvei], reporter)?;
+        let open: &[RunningApp] = if calendar { &ALL_APPS } else { &[RunningApp::Word, RunningApp::Kitvei] };
+        close_apps(layout, open, reporter)?;
         reporter.step(Text::new("עוצר את שירות כתבי הקודש", "Stopping the Kitvei Hakodesh service"));
         service::stop(layout);
     }
@@ -204,7 +213,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
 /// settings, files, caches and indexes. The service registration stays; it is pointed at
 /// the fresh files again right after.
 fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
-    close_apps(layout, &[RunningApp::Word, RunningApp::Kitvei], reporter)?;
+    close_apps(layout, &ALL_APPS, reporter)?;
     reporter.step(Text::new("מסיר את ההתקנה הקודמת", "Removing the previous install"));
     service::stop(layout);
     addin::unregister(layout);
@@ -284,7 +293,7 @@ fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, moved_any: &mut 
 }
 
 fn uninstall(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
-    close_apps(layout, &[RunningApp::Word, RunningApp::Kitvei], reporter)?;
+    close_apps(layout, &ALL_APPS, reporter)?;
     reporter.step(Text::new("עוצר את שירות כתבי הקודש", "Stopping the Kitvei Hakodesh service"));
     service::stop(layout);
     service::remove(layout);
@@ -349,7 +358,7 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
     reporter.step(Text::new("סוגר תוכנות פתוחות", "Closing open programs"));
     if !apps::close(&open) {
         return Err(Failure::apps_open(
-            Text::new("לא ניתן היה לסגור את וורד או את כתבי הקודש. סגרו אותם ונסו שוב.", "Word or Kitvei Hakodesh could not be closed. Close them and try again."),
+            Text::new("לא ניתן היה לסגור את התוכנות הפתוחות. סגרו אותן ונסו שוב.", "The open programs could not be closed. Close them and try again."),
             "apps did not exit",
         ));
     }

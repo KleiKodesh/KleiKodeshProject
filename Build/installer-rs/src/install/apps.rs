@@ -10,6 +10,8 @@ use crate::system::processes;
 pub enum RunningApp {
     Word,
     Kitvei,
+    /// The calendar program (the calendar option).
+    Calendar,
 }
 
 impl RunningApp {
@@ -17,6 +19,7 @@ impl RunningApp {
         match self {
             RunningApp::Word => "WINWORD.EXE",
             RunningApp::Kitvei => crate::layout::KITVEI_EXE,
+            RunningApp::Calendar => crate::layout::CALENDAR_EXE,
         }
     }
 
@@ -24,6 +27,7 @@ impl RunningApp {
         match self {
             RunningApp::Word => Text::new("וורד", "Word"),
             RunningApp::Kitvei => Text::new("כתבי הקודש", "Kitvei Hakodesh"),
+            RunningApp::Calendar => Text::new("לוח השנה", "the calendar"),
         }
     }
 }

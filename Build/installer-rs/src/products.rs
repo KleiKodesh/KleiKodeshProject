@@ -78,7 +78,7 @@ impl Product {
             Product::WordAddin => Text::new("כ־120 MB", "about 120 MB"),
             Product::KitveiApp => Text::new("כ־180 MB", "about 180 MB"),
             Product::TypingTutor => Text::new("פחות מ־1 MB", "under 1 MB"),
-            Product::CalendarApp => Text::new("כ־10 MB", "about 10 MB"),
+            Product::CalendarApp => Text::new("כ־9 MB", "about 9 MB"),
         }
     }
 
