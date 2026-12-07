@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["luach"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-only"

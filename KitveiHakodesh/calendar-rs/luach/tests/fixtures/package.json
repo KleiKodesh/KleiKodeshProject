@@ -1,0 +1,11 @@
+{
+  "name": "luach-parity-fixtures",
+  "private": true,
+  "type": "module",
+  "description": "The hebcal versions the app uses (vue-frontend/package-lock.json); CI checks they match.",
+  "dependencies": {
+    "@hebcal/core": "6.1.0",
+    "@hebcal/hdate": "0.22.0",
+    "@hebcal/learning": "6.8.0"
+  }
+}

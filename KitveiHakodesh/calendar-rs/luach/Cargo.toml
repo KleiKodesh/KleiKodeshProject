@@ -1,0 +1,14 @@
+[package]
+name = "luach"
+version = "0.1.0"
+description = "The Hebrew calendar of the Kitvei Hakodesh calendar app: dates, holidays, parasha, omer, molad and the daily learning, ported from hebcal (@hebcal/core, @hebcal/hdate, @hebcal/learning) and checked against it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
