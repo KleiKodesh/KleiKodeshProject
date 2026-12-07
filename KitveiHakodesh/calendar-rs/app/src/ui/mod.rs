@@ -39,8 +39,8 @@ use gfx::{Canvas, Fonts, Theme};
 const SETTINGS_FILE: &str = "calendar-settings.json";
 /// Narrower than this (logical pixels) the window shows the week with the zmanim below it.
 const COMPACT_WIDTH: f32 = 560.0;
-/// The default client size: the installer's window (Build/installer-rs/ui/app.slint).
-const DEFAULT_SIZE: (i32, i32) = (640, 460);
+/// The default client size (logical pixels).
+const DEFAULT_SIZE: (i32, i32) = (1000, 680);
 const TIMER_NOW: usize = 1;
 const TIMER_SHOT: usize = 2;
 const TIMER_TIP: usize = 3;
@@ -129,6 +129,8 @@ pub struct App {
     side_scroll: i32,
     /// A narrow window: what the selected day's row shows opened (0 = זמני היום, 1 = לימוד יומי).
     open: Option<usize>,
+    /// Scroll the opened day into view at the next paint.
+    reveal: bool,
     side_content: i32,
     settings_dlg: Option<dialogs::SettingsDialog>,
     reminders_dlg: Option<dialogs::RemindersDialog>,
@@ -341,6 +343,11 @@ impl App {
         self.s * fit * self.settings.zoom.unwrap_or(1.0)
     }
 
+    /// The dialogs' scale: the screen's DPI times the user's zoom (Ctrl+wheel).
+    pub(crate) fn dialog_scale(&self) -> f32 {
+        self.s * self.settings.zoom.unwrap_or(1.0)
+    }
+
     /// The client area in DPI-independent pixels.
     fn logical_size(&self) -> (f32, f32) {
         let mut rc = RECT::default();
@@ -454,6 +461,7 @@ impl App {
                     self.open = None;
                 } else {
                     self.open = Some(i);
+                    self.reveal = true;
                     if self.selected != d {
                         self.go_to(d);
                     }
@@ -720,7 +728,7 @@ fn shot_step() {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
                 // The dark main window is wide (month and side panel) and shows the learning tab;
-                // the light one is the default (installer) size.
+                // the light one is the default size.
                 act(Action::Tab(1));
                 unsafe {
                     let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
@@ -1001,6 +1009,7 @@ pub fn run() {
             side_scroll: 0,
             // The screenshots show a day opened.
             open: shot.is_some().then_some(0),
+            reveal: false,
             side_content: 0,
             settings_dlg: None,
             reminders_dlg: None,
@@ -1030,7 +1039,7 @@ pub fn run() {
             return;
         };
         let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        // The installer's size in this screen's pixels (client area plus frame), centred on the work area.
+        // The default size in this screen's pixels (client area plus frame), centred on the work area.
         let mut frame = RECT {
             left: 0,
             top: 0,
