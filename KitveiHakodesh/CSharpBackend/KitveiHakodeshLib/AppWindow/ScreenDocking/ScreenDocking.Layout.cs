@@ -341,6 +341,7 @@ namespace KitveiHakodeshLib.AppWindow
             }
             SnapGroups.Remove(group);
             UpdateGroupTaskbarEntries();
+            UpdateGapFillers();
         }
 
         /// <summary>
@@ -357,7 +358,7 @@ namespace KitveiHakodeshLib.AppWindow
             slot.Split = 0.5;
             SetSquareCorners(window, false);
             if (!restoreSize) PreDockBounds.Remove(window);
-            if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateGroupTaskbarEntries(); return true; }
+            if (group.Slots[0].IsEmpty && group.Slots[1].IsEmpty) { SnapGroups.Remove(group); UpdateGroupTaskbarEntries(); UpdateGapFillers(); return true; }
             FillEmptiedHalf(group);
             LayoutGroup(group);
             // Not while the other is only minimized: it gets its place back on restore.
@@ -407,6 +408,7 @@ namespace KitveiHakodeshLib.AppWindow
             }
             KeepGroupShadowsHidden(group);
             UpdateGroupTaskbarEntries(); // the group's own taskbar entry (ScreenDocking.GroupTaskbar.cs)
+            UpdateGapFillers(); // the strips behind its lines (ScreenDocking.GapFiller.cs)
         }
 
         private static void Place(Form window, Rectangle cell)
@@ -466,6 +468,12 @@ namespace KitveiHakodeshLib.AppWindow
                 if (part == 1 && l) s.Split = Clamp((left - area.Left) / (double)area.Width, area.Width, minA, minB);
             }
 
+            // The line this edge drag moves gets the drag look (ScreenDocking.GapFiller.cs).
+            bool mainMoved = !group.Rows ? (slot == 0 && r) || (slot == 1 && l) : (slot == 0 && b) || (slot == 1 && t);
+            bool slotMoved = !group.Rows ? (part == 0 && b) || (part == 1 && t) : (part == 0 && r) || (part == 1 && l);
+            if (mainMoved) SetDraggedLine(group, MainLine);
+            else if (slotMoved) SetDraggedLine(group, slot);
+
             // Everyone takes their place on the moved lines; this window's comes back as the proposal.
             Rectangle mine = RectOf(group, slot, part < 0 ? 0 : part);
             for (int i = 0; i < 2; i++)
@@ -474,6 +482,7 @@ namespace KitveiHakodeshLib.AppWindow
                 if (o.A != null && o.A != window) Place(o.A, RectOf(group, i, 0));
                 if (o.B != null && o.B != window) Place(o.B, RectOf(group, i, 1));
             }
+            UpdateGapFillers(group);
             proposed.Left = mine.Left - (seen.Left - outer.Left);
             proposed.Top = mine.Top - (seen.Top - outer.Top);
             proposed.Right = mine.Right + (outer.Right - seen.Right);
@@ -540,7 +549,8 @@ namespace KitveiHakodeshLib.AppWindow
                 if (known) PreDockBounds[window] = keep;
                 return;
             }
-            if (window.WindowState != FormWindowState.Normal) return;
+            // Maximized: it covers the lines itself, so its group's fillers hide (and come back on restore).
+            if (window.WindowState != FormWindowState.Normal) { UpdateGapFillers(); return; }
             if (MinimizedPlaces.TryGetValue(window, out var place))
             {
                 MinimizedPlaces.Remove(window);
@@ -558,10 +568,11 @@ namespace KitveiHakodeshLib.AppWindow
             SnapGroup group = GroupOf(window, out int slot, out int part);
             if (group == null) return;
             Rectangle cell = RectOf(group, slot, part < 0 ? 0 : part);
-            if (VisibleBounds(window) == cell) { LastRelayoutCell.Remove(window); return; }
+            // Back from maximized in its own cell: no layout runs, so its fillers come back here.
+            if (VisibleBounds(window) == cell) { LastRelayoutCell.Remove(window); UpdateGapFillers(group); return; }
             // Already put back into this very cell once: a window that cannot take the cell's exact
             // size (its minimum size, rounding) stays as close as it got, instead of a resize loop.
-            if (LastRelayoutCell.TryGetValue(window, out Rectangle tried) && tried == cell) return;
+            if (LastRelayoutCell.TryGetValue(window, out Rectangle tried) && tried == cell) { UpdateGapFillers(group); return; }
             LastRelayoutCell[window] = cell;
             window.BeginInvoke(new Action(() => { if (!window.IsDisposed) LayoutGroup(group); }));
         }
