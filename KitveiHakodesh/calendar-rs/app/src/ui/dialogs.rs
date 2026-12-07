@@ -186,7 +186,7 @@ struct Builder<'a> {
 impl Builder<'_> {
     #[allow(clippy::too_many_arguments)]
     fn add(&mut self, class: PCWSTR, text: &str, style: u32, ex: u32, x: i32, y: i32, w: i32, h: i32, id: i32) -> HWND {
-        let s = self.app.s;
+        let s = self.app.dialog_scale();
         let px = |v: i32| (v as f32 * s).round() as i32;
         unsafe {
             let h = CreateWindowExW(
@@ -238,7 +238,7 @@ impl Builder<'_> {
 
     /// The widget's icon on a button, beside its text.
     fn icon(&mut self, id: i32, icon: &'static super::gfx::Icon) {
-        let n = (16.0 * self.app.s).round() as usize;
+        let n = (16.0 * self.app.dialog_scale()).round() as usize;
         let bmp = super::gfx::icon_bitmap(icon, n, self.app.theme.text);
         BITMAPS.with(|b| b.borrow_mut().push(bmp.0 as isize));
         send(item(self.dlg, id), BM_SETIMAGE, IMAGE_BITMAP.0 as usize, bmp.0 as isize);
@@ -257,8 +257,8 @@ fn create(app: &mut App, title: &str, height: i32) -> Option<HWND> {
     }
     let t = app.theme;
     COLORS.set((t.bg, t.text, t.danger, app.brush.0 as isize));
-    SCALE.set(app.s);
-    let px = |v: i32| (v as f32 * app.s).round() as i32;
+    SCALE.set(app.dialog_scale());
+    let px = |v: i32| (v as f32 * app.dialog_scale()).round() as i32;
     let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     let ex = WS_EX_LAYOUTRTL | WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
     let mut r = RECT { left: 0, top: 0, right: px(W), bottom: px(height) };

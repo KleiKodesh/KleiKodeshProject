@@ -87,6 +87,50 @@ pub const DAY: Font = Font(18, 300, false);
 pub const DAY_BOLD: Font = Font(18, 700, false);
 pub const EVENT: Font = Font(11, 600, false);
 
+/// The text face: Segoe UI, else the first installed of Tahoma, Arial, Microsoft Sans Serif (all
+/// with Hebrew), else whatever Windows maps to its default; chosen once.
+pub fn ui_face() -> windows::core::PCWSTR {
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, GetTextFaceW, SelectObject};
+    static FACE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    const FACES: [windows::core::PCWSTR; 4] = [
+        windows::core::w!("Segoe UI"),
+        windows::core::w!("Tahoma"),
+        windows::core::w!("Arial"),
+        windows::core::w!("Microsoft Sans Serif"),
+    ];
+    let i = *FACE.get_or_init(|| unsafe {
+        let dc = CreateCompatibleDC(None);
+        let found = FACES.iter().position(|face| {
+            let f = CreateFontW(
+                -12,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.0 as u32,
+                OUT_DEFAULT_PRECIS.0 as u32,
+                CLIP_DEFAULT_PRECIS.0 as u32,
+                CLEARTYPE_QUALITY.0 as u32,
+                (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                *face,
+            );
+            let old = SelectObject(dc, f);
+            let mut buf = [0u16; 64];
+            let n = GetTextFaceW(dc, Some(&mut buf)).max(1) as usize - 1;
+            SelectObject(dc, old);
+            let _ = DeleteObject(f);
+            // Windows substitutes a missing face: the name it chose tells.
+            String::from_utf16_lossy(&buf[..n]).eq_ignore_ascii_case(&face.to_string().unwrap_or_default())
+        });
+        let _ = DeleteDC(dc);
+        found.unwrap_or(0)
+    });
+    FACES[i]
+}
+
 #[derive(Default)]
 pub struct Fonts {
     scale: f32,
@@ -100,7 +144,7 @@ impl Fonts {
             self.scale = scale;
         }
         *self.map.entry(f).or_insert_with(|| {
-            let face = if f.2 { windows::core::w!("Segoe MDL2 Assets") } else { windows::core::w!("Segoe UI") };
+            let face = if f.2 { windows::core::w!("Segoe MDL2 Assets") } else { ui_face() };
             unsafe {
                 CreateFontW(
                     -((f.0 as f32 * scale).round() as i32),

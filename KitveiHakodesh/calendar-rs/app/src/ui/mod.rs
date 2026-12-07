@@ -341,6 +341,11 @@ impl App {
         self.s * fit * self.settings.zoom.unwrap_or(1.0)
     }
 
+    /// The dialogs' scale: the screen's DPI times the user's zoom (Ctrl+wheel).
+    pub(crate) fn dialog_scale(&self) -> f32 {
+        self.s * self.settings.zoom.unwrap_or(1.0)
+    }
+
     /// The client area in DPI-independent pixels.
     fn logical_size(&self) -> (f32, f32) {
         let mut rc = RECT::default();
