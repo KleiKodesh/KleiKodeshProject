@@ -2,7 +2,7 @@
  * Unified quick search across three sources, shared by the home page's hero
  * search bar and the title bar's AddressBar. ONE service call (`globalSearch`,
  * Core GlobalQuickSearch) answers all three, so the dropdown draws once per query:
- *   1. Book catalog — the Lucene catalog TOC index, the SAME engine the catalog
+ *   1. Book catalog — the catalog TOC index, the SAME engine the catalog
  *      page uses (see useBookCatalogSearch): book-title docs and full-TOC-path
  *      docs are searched together and come back ranked. Level-0 hits become the
  *      book results, level 1+ the TOC results shown below them.

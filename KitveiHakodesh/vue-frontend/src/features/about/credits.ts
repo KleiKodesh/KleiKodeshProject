@@ -66,7 +66,7 @@ export const CREDIT_GROUPS: CreditGroup[] = [
       { id: 'dictarashi', name: 'DictaRashi OCR model (Dicta - The Israel Center for Text Analysis)', license: 'CC BY-NC 4.0', url: 'https://github.com/Dicta-Israel-Center-for-Text-Analysis/dicta_ocr' },
       { id: 'kiwix', name: 'kiwix-js', license: 'GPL-3.0', url: 'https://github.com/kiwix/kiwix-js' },
       { id: 'vue', name: 'Vue, Pinia, VueUse, vue-i18n', license: 'MIT', url: 'https://vuejs.org' },
-      { id: 'lucene', name: 'Lucene.Net', license: 'Apache-2.0', url: 'https://lucenenet.apache.org' },
+      { id: 'tantivy', name: 'tantivy', license: 'MIT', url: 'https://github.com/quickwit-oss/tantivy' },
       { id: 'messagepack', name: 'MessagePack for C#, msgpack-javascript', license: 'MIT, ISC', url: 'https://github.com/MessagePack-CSharp/MessagePack-CSharp' },
       { id: 'zstd', name: 'ZstdSharp', license: 'MIT', url: 'https://github.com/oleg-st/ZstdSharp' },
       { id: 'sqlite', name: 'SQLite', license: 'Public domain', url: 'https://sqlite.org' },

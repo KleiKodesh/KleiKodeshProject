@@ -737,7 +737,7 @@ export function catalogTocIndexStatus(): Promise<CatalogTocIndexStatus | null> {
 }
 
 /**
- * Search the catalog TOC (Lucene) index — book titles and full TOC paths in one query.
+ * Search the catalog TOC index (search engine) — book titles and full TOC paths in one query.
  * The KitveiHakodesh service owns the index in both runtimes; serviceClient delivers
  * camelCase keys, so the result needs no per-mode normalisation.
  */
@@ -1017,7 +1017,7 @@ export async function catalogTitleSearch(query: string): Promise<CatalogTitleSea
 }
 
 /**
- * Wipe the catalog TOC (Lucene) index so it is rebuilt from the seforim DB.
+ * Wipe the catalog TOC index (search engine) so it is rebuilt from the seforim DB.
  *
  * Normally self-healing — the index carries a DB content stamp and rebuilds whenever the
  * seforim DB or the index format version changes — so this exists for the case a stamp
@@ -1029,7 +1029,7 @@ export async function resetCatalogTocIndex(): Promise<void> {
 
 /**
  * Trigger a full DocumentLocator index rebuild on the C# side.
- * The service wipes its Lucene index and re-crawls the NTFS MFT from scratch.
+ * The service wipes its files index and re-crawls the NTFS MFT from scratch.
  * Returns as soon as the rebuild has been kicked off — the rebuild itself runs in the
  * background and pushes no events. While it runs, searches wait for the new index and
  * localFileIndexStatus() reports that a build is in progress.

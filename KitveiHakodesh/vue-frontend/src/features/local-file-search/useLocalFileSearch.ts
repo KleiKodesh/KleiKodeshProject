@@ -190,7 +190,7 @@ export function useLocalFileSearch(
   watch(debouncedQuery, (rawQuery) => runSearch(rawQuery ?? ''), { immediate: true })
 
   // Sort the raw results according to the chosen sort order.
-  // "relevance" preserves the original index order (Lucene's natural order).
+  // "relevance" preserves the original index order (the index's natural order).
   const results = computed<LocalFileSearchResult[]>(() => {
     const order = sortOrder.value
     if (order === 'relevance') return rawResults.value
