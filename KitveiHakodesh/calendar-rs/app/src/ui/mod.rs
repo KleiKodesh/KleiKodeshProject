@@ -23,7 +23,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_HOME, VK_NEXT, VK_PRIOR,
+    EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_HOME, VK_NEXT, VK_PRIOR,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -214,6 +214,26 @@ impl App {
         self.invalidate();
     }
 
+    /// Logical to device pixels: the screen's DPI, times the fit to the window's size (content
+    /// grows and shrinks with the window, in 5% steps), times the user's zoom.
+    fn scale(&self) -> f32 {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut rc);
+        }
+        let (w, h) = (rc.right as f32 / self.s, rc.bottom as f32 / self.s);
+        let fit = (w / 1180.0).min(h / 760.0).clamp(0.85, 1.6);
+        let fit = (fit * 20.0).round() / 20.0;
+        self.s * fit * self.settings.zoom.unwrap_or(1.0)
+    }
+
+    fn zoom(&mut self, by: Option<f32>) {
+        let z = by.map_or(1.0, |f| (self.settings.zoom.unwrap_or(1.0) * f).clamp(0.6, 2.5));
+        self.settings.zoom = ((z - 1.0).abs() > 0.01).then_some(z);
+        self.save_settings();
+        self.invalidate();
+    }
+
     fn paint(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
         let mut rc = RECT::default();
         unsafe {
@@ -224,7 +244,7 @@ impl App {
             let old = SelectObject(mem, bmp);
             let mut fonts = std::mem::take(&mut self.fonts);
             {
-                let mut c = Canvas { dc: mem, s: self.s, fonts: &mut fonts };
+                let mut c = Canvas { dc: mem, s: self.scale(), fonts: &mut fonts };
                 view::paint(self, &mut c, w, h);
             }
             self.fonts = fonts;
@@ -454,8 +474,15 @@ fn shot_step() {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
             } else {
-                unsafe { PostQuitMessage(0) };
+                // A big window: the content grows with it.
+                unsafe {
+                    let _ = SetWindowPos(main, None, 0, 0, 1700, 1050, SWP_NOZORDER);
+                }
             }
+        }
+        7 => {
+            capture(main, &dir.join("main-large-dark.bmp"));
+            unsafe { PostQuitMessage(0) };
         }
         _ => {}
     }
@@ -512,14 +539,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let delta = hiword(wp.0);
                 let mut p = POINT { x: loword(lp.0 as usize), y: hiword(lp.0 as usize) };
                 let _ = ScreenToClient(hwnd, &mut p);
+                let ctrl = (wp.0 & 0x8) != 0;
                 let month = with_app(|app| {
-                    let side = if app.settings.hide_side_panel { 0 } else { (view::SIDE * app.s) as i32 };
+                    if ctrl {
+                        app.zoom(Some(if delta > 0 { 1.1 } else { 1.0 / 1.1 }));
+                        return None;
+                    }
+                    let s = app.scale();
+                    let side = if app.settings.hide_side_panel { 0 } else { (view::SIDE * s) as i32 };
                     if p.x < side {
                         let mut rc = RECT::default();
                         let _ = GetClientRect(hwnd, &mut rc);
-                        let visible = rc.bottom - (view::HEADER * app.s) as i32;
+                        let visible = rc.bottom - (view::HEADER * s) as i32;
                         let max = (app.side_content - visible).max(0);
-                        app.side_scroll = (app.side_scroll - delta * (48.0 * app.s) as i32 / 120).clamp(0, max);
+                        app.side_scroll = (app.side_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
                         app.invalidate();
                         None
                     } else {
@@ -532,6 +565,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_KEYDOWN => {
+                // Ctrl with + / - / 0 (main row or keypad): zoom in, out, back to the fit.
+                if GetKeyState(VK_CONTROL.0 as i32) < 0 {
+                    let by = match wp.0 as u16 {
+                        0xBB | 0x6B => Some(Some(1.1)),
+                        0xBD | 0x6D => Some(Some(1.0 / 1.1)),
+                        0x30 | 0x60 => Some(None),
+                        _ => None,
+                    };
+                    if let Some(by) = by {
+                        with_app(|app| app.zoom(by));
+                        return LRESULT(0);
+                    }
+                }
                 let a = match wp.0 as u16 {
                     k if k == VK_PRIOR.0 => Some(Action::Prev),
                     k if k == VK_NEXT.0 => Some(Action::Next),

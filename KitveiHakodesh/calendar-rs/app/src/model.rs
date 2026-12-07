@@ -329,6 +329,8 @@ pub struct Settings {
     pub dark: bool,
     /// The zmanim and learning panel beside the month (shown unless turned off).
     pub hide_side_panel: bool,
+    /// The user's zoom (Ctrl+wheel, Ctrl +/-/0) on top of the fit to the window; None = 1.
+    pub zoom: Option<f32>,
 }
 
 pub const JERUSALEM: u32 = 1;
