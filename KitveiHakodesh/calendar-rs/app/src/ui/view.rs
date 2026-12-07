@@ -252,15 +252,14 @@ fn month(app: &mut App, c: &mut Canvas, area: RECT) {
             let num_h = c.px(26.0);
             let wdt = inner.right - inner.left;
             let num = cell.date.2.to_string();
-            if today {
-                // Today: the number on an accent disc.
-                let d = num_h;
-                let disc = rect(inner.right - d, inner.top, d, d);
-                c.round(disc, Some(t.accent), None, d as f32 / 2.0 / c.s);
-                c.text(disc, &num, DAY_BOLD, if t.dark { t.bg } else { 0xffffff }, LINE | DT_CENTER);
-            } else {
-                c.text(rect(inner.left, inner.top, wdt, num_h), &num, DAY, fade(t.text), LINE | DT_RIGHT);
-            }
+            // Today: the number bold in the accent colour (as the app's widget).
+            c.text(
+                rect(inner.left, inner.top, wdt, num_h),
+                &num,
+                if today { DAY_BOLD } else { DAY },
+                fade(if today { t.accent } else { t.text }),
+                LINE | DT_RIGHT,
+            );
             c.text(
                 rect(inner.left, inner.top, wdt, num_h),
                 &cell.hebrew,
