@@ -27,6 +27,7 @@ import AppTabList from './AppTabList.vue'
 import { toggleTabList } from './tabListSwitcher'
 import { useStripTabDrag } from './useStripTabDrag'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 
 const { t } = useI18n()
 const tabStore = useTabStore()
@@ -34,6 +35,14 @@ const themeStore = useThemeStore()
 const windowKey = useAppWindowKey()
 const hostWindow = useHostWindow()
 const captionArea = useCaptionArea(windowKey)
+/** The strip's height (CSS px): set on the strip and published as --app-tab-strip-h for overlays below it. */
+const STRIP_HEIGHT = 36
+const shortcuts = useShortcutsStore()
+/** "label (key)" with the key as bound now (the reader may move it in settings). */
+function withKey(label: string, id: string): string {
+  const key = shortcuts.textFor(id)
+  return key ? `${label} (${key})` : label
+}
 
 /** This window's tabs in the store's own order: stable on switching, changed only by a drag. */
 const tabs = computed(() => tabStore.tabsIn(windowKey))
@@ -90,9 +99,9 @@ function tabsWhere(pick: (index: number, clicked: number) => boolean): Tab[] {
   return list.filter((tab, index) => !tab.pinned && pick(index, clicked))
 }
 
-/** Closes them, the ones furthest from the clicked tab first. */
+/** Closes them as one step (one "Reopen closed tab" brings them all back), the last ones first. */
 function closeWhere(pick: (index: number, clicked: number) => boolean) {
-  for (const tab of tabsWhere(pick).reverse()) closeStripTab(tab.id)
+  tabStore.closeTabs(tabsWhere(pick).reverse().map((tab) => tab.id))
 }
 
 const menuItems = computed<ContextMenuItem[]>(() => {
@@ -127,14 +136,17 @@ function onWheel(event: WheelEvent) {
   if (!el || el.scrollWidth <= el.clientWidth) return
   event.preventDefault()
   // RTL scrolls with negative scrollLeft; scrollBy follows the inline direction either way.
-  const rtl = getComputedStyle(el).direction === 'rtl'
-  el.scrollBy({ left: (rtl ? -1 : 1) * (event.deltaY || event.deltaX) })
+  el.scrollBy({ left: (isRtl() ? -1 : 1) * (event.deltaY || event.deltaX) })
 }
 
 // ── Overflow arrows (old strip's edge chevrons) and the active tab kept in view ──
 
-/** Arrows point outward at the strip's edges: start = right in RTL. */
-const isRtlStrip = computed(() => !!stripEl.value && getComputedStyle(stripEl.value).direction === 'rtl')
+/** The strip's direction, read live from this window's styles (RTL scrolls with negative scrollLeft). */
+function isRtl(): boolean {
+  return !!stripEl.value && hostWindow.getComputedStyle(stripEl.value).direction === 'rtl'
+}
+/** Arrows point outward at the strip's edges: start = right in RTL. Taken again with every overflow measure. */
+const isRtlStrip = ref(false)
 // Both arrows show while the row overflows at all (the one at its end greyed out): showing one
 // by scroll position changed the row's width and made it flicker.
 const overflowing = ref(false)
@@ -146,6 +158,7 @@ function updateOverflow() {
   // |scrollLeft|: RTL scrolls negative.
   const pos = Math.abs(el.scrollLeft)
   const max = el.scrollWidth - el.clientWidth
+  isRtlStrip.value = isRtl()
   overflowing.value = max > 1
   overflowStart.value = max > 1 && pos > 1
   overflowEnd.value = max > 1 && pos < max - 1
@@ -153,27 +166,71 @@ function updateOverflow() {
 function scrollTabs(dir: number) {
   const el = tabsEl.value
   if (!el) return
-  const rtl = getComputedStyle(el).direction === 'rtl'
-  el.scrollBy({ left: dir * (rtl ? -1 : 1) * el.clientWidth * 0.6, behavior: 'smooth' })
+  el.scrollBy({ left: dir * (isRtl() ? -1 : 1) * el.clientWidth * 0.6, behavior: 'smooth' })
+}
+function tabElement(id: string): HTMLElement | null {
+  return tabsEl.value?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`) ?? null
+}
+/** The active tab kept in view: on switching, on tabs opening / closing / moving, and when the strip resizes. */
+function revealActive() {
+  if (activeId.value) tabElement(activeId.value)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
 }
 useEventListener(tabsEl, 'scroll', updateOverflow, { passive: true })
-useResizeObserver(tabsEl, updateOverflow)
-watch(tabs, () => void nextTick(updateOverflow), { flush: 'post' })
-watch(activeId, (id) => {
-  void nextTick(() => {
-    tabsEl.value?.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
-  })
-}, { flush: 'post' })
+useResizeObserver(tabsEl, () => {
+  updateOverflow()
+  revealActive()
+})
+watch(tabs, () => void nextTick(() => {
+  updateOverflow()
+  revealActive()
+}), { flush: 'post' })
+watch(activeId, () => void nextTick(revealActive), { flush: 'post' })
+
+// ── Keyboard: the strip is one tab stop (the active tab); arrows move along it ──
+
+/** Arrows follow the screen (RTL: left = next), Home / End the ends, Delete closes, the menu key opens the menu. */
+function onTabKeydown(event: KeyboardEvent, tab: Tab) {
+  // Ctrl / Alt combinations are the app's shortcuts (Alt+arrows: back / forward), never strip moves.
+  if (event.ctrlKey || event.altKey || event.metaKey) return
+  const list = tabs.value
+  const at = list.findIndex((x) => x.id === tab.id)
+  let to = -1
+  const forward = isRtl() ? 'ArrowLeft' : 'ArrowRight'
+  const back = isRtl() ? 'ArrowRight' : 'ArrowLeft'
+  if (event.key === forward) to = (at + 1) % list.length
+  else if (event.key === back) to = (at - 1 + list.length) % list.length
+  else if (event.key === 'Home') to = 0
+  else if (event.key === 'End') to = list.length - 1
+  else if (event.key === 'Delete') {
+    closeStripTab(tab.id)
+    // Focus stays in the strip, on the tab that took its place.
+    void nextTick(() => {
+      if (activeId.value) tabElement(activeId.value)?.focus()
+    })
+  }
+  else if (event.key === 'Enter' || event.key === ' ') activateStripTab(tab.id)
+  else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    const box = tabElement(tab.id)?.getBoundingClientRect()
+    menuTabId.value = tab.id
+    if (box) void menuRef.value?.showAtPosition(box.left, box.bottom, box.right)
+  } else return
+  event.preventDefault()
+  const next = list[to]
+  if (!next) return
+  activateStripTab(next.id)
+  void nextTick(() => tabElement(next.id)?.focus())
+}
 
 // Window-wide overlays (the setup wizard) start below the strip: its height as a CSS variable
 // on this window's root, 0 while the strip is hidden (fullscreen).
 watchEffect(() => {
-  hostWindow.document.documentElement.style.setProperty('--app-tab-strip-h', captionArea.value.height > 0 ? '36px' : '0px')
+  hostWindow.document.documentElement.style.setProperty('--app-tab-strip-h', captionArea.value.height > 0 ? `${STRIP_HEIGHT}px` : '0px')
 })
 onScopeDispose(() => hostWindow.document.documentElement.style.removeProperty('--app-tab-strip-h'))
 
 // Full strip height; glyphs pure black / white like Windows 11's own caption buttons.
 const stripStyle = computed(() => ({
+  height: `${STRIP_HEIGHT}px`,
   background: themeStore.chromeStrip,
   // Physical side, never inline-end: the window puts its buttons left or right by its own
   // mirroring, which need not follow the page's text direction.
@@ -183,21 +240,21 @@ const stripStyle = computed(() => ({
 
 <template>
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
-  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :style="stripStyle" @dblclick.self.prevent>
+  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :style="stripStyle">
     <!-- The open-tabs list sits at the strip's start, as in the old native strip. -->
     <div class="app-tab-strip-list-anchor">
       <button
         type="button"
         class="app-tab-strip-btn"
         data-tab-list-toggle
-        :title="t('layout.tabStrip.openTabs') + ' (Ctrl+Shift+T)'"
+        :title="withKey(t('layout.tabStrip.openTabs'), 'tabs.list')"
         @click="onTabList"
       >
         <IconChevronDown16Regular />
       </button>
       <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
     </div>
-    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" :title="t('layout.tabStrip.scrollToStart')" :aria-label="t('layout.tabStrip.scrollToStart')" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
     <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
       <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
       <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
@@ -210,7 +267,10 @@ const stripStyle = computed(() => ({
         :style="tab.id === drag.draggingId.value ? { '--drag-x': `${drag.dragX.value}px` } : undefined"
         role="tab"
         :aria-selected="tab.id === activeId"
+        :aria-label="tooltipFor(tab)"
+        :tabindex="tab.id === activeId ? 0 : -1"
         :title="tooltipFor(tab)"
+        @keydown="onTabKeydown($event, tab)"
         @pointerdown="onTabPointerDown($event, tab)"
         @auxclick="onTabAuxClick($event, tab)"
         @mousedown.middle.prevent
@@ -231,8 +291,8 @@ const stripStyle = computed(() => ({
       </div>
       </TransitionGroup>
     </div>
-    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowEnd" @click="scrollTabs(1)"><IconChevronLeft16Regular v-if="isRtlStrip" /><IconChevronRight16Regular v-else /></button>
-    <button type="button" class="app-tab-strip-btn" :title="t('layout.tabStrip.newTab') + ' (Ctrl+T)'" @click="onNewTab">
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowEnd" :title="t('layout.tabStrip.scrollToEnd')" :aria-label="t('layout.tabStrip.scrollToEnd')" @click="scrollTabs(1)"><IconChevronLeft16Regular v-if="isRtlStrip" /><IconChevronRight16Regular v-else /></button>
+    <button type="button" class="app-tab-strip-btn" :title="withKey(t('layout.tabStrip.newTab'), 'tabs.new')" @click="onNewTab">
       <IconAdd16Regular />
     </button>
 
@@ -246,7 +306,6 @@ const stripStyle = computed(() => ({
 .app-tab-strip {
   display: flex;
   align-items: center;
-  height: 36px;
   flex: 0 0 auto;
   padding-inline-start: 4px;
   gap: 2px;
@@ -327,7 +386,11 @@ const stripStyle = computed(() => ({
   opacity: 0;
 }
 .app-tab-strip-tab:hover {
-  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  background: var(--hover-bg);
+}
+.app-tab-strip-tab:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
 }
 /* The active tab takes the title-bar row's colour: it joins the row below it. */
 .app-tab-strip-tab.active {
@@ -362,16 +425,12 @@ const stripStyle = computed(() => ({
 .app-tab-strip-tab.active .app-tab-strip-close {
   opacity: 1;
 }
-/* Narrow tab: icon only - title gone, close shown only on the active tab (old strip: <56px drops it). */
 /* Narrow inactive tabs: icon only (title and close gone). The active tab always keeps icon + close. */
 @container (max-width: 72px) {
   .app-tab-strip-title { display: none; }
 }
 @container (max-width: 55px) {
   .app-tab-strip-close { display: none; }
-}
-.app-tab-strip-tab:not(.active) {
-  padding-inline: 10px;
 }
 .app-tab-strip-tab.active .app-tab-strip-close {
   display: flex !important;
@@ -419,6 +478,5 @@ const stripStyle = computed(() => ({
   align-self: stretch;
   /* Grab strip: one caption button wide, beside fullscreen. */
   min-width: 46px;
-  cursor: move;
 }
 </style>

@@ -511,28 +511,45 @@ export const useTabStore = defineStore('tabs', () => {
     openTabAt(withoutTransientFields(toRaw(tab)), capturePosition(tab), windowKey, tabsIn(windowKey).indexOf(tab) + 1)
   }
 
-  // Tabs the reader closed, newest last: "Reopen closed tab" brings them back in order.
+  // What the reader closed, newest last: each step is one tab, or the tabs one "close others / to the
+  // start / to the end" closed together. "Reopen closed tab" brings a whole step back.
   interface ClosedTab { entry: Tab; position?: LocationPosition; windowKey: string; index: number }
-  const closedTabs = ref<ClosedTab[]>([])
-  const MAX_CLOSED_TABS = 25
+  const closedTabs = ref<ClosedTab[][]>([])
+  const MAX_CLOSED_STEPS = 25
+  /** Set while closeTabs runs: its tabs go into this one step. */
+  let closingGroup: ClosedTab[] | null = null
 
   function rememberClosedTab(tab: Tab) {
     // A blank home tab is nothing to bring back; settings is reached from its own button.
     if ((tab.route === '/' && !tab.pinned) || SINGLE_TAB_ROUTES.includes(tab.route)) return
     const windowKey = tab.windowKey ?? ''
-    closedTabs.value = [
-      ...closedTabs.value.slice(-(MAX_CLOSED_TABS - 1)),
-      { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab) },
-    ]
+    const closed: ClosedTab = { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab) }
+    if (closingGroup) closingGroup.push(closed)
+    else closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), [closed]]
   }
 
-  /** Brings back the last closed tab, into its own window when that is still open, else the one in use. */
+  /** The reader closes several tabs at once: one step for "Reopen closed tab". */
+  function closeTabs(ids: string[]) {
+    const group: ClosedTab[] = []
+    closingGroup = group
+    try {
+      for (const id of ids) closeTab(id, false, true)
+    } finally {
+      closingGroup = null
+    }
+    if (group.length > 0) closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), group]
+  }
+
+  /** Brings back the last closed step, each tab into its own window when that is still open, else the one in use. */
   function reopenClosedTab() {
     const last = closedTabs.value[closedTabs.value.length - 1]
     if (!last) return
     closedTabs.value = closedTabs.value.slice(0, -1)
-    const windowKey = last.windowKey in activeByWindow.value && !(last.windowKey === '' && mainWindowClosed) ? last.windowKey : focusedWindow.value
-    openTabAt(last.entry, last.position, windowKey, last.index, true)
+    // Lowest place first, so each lands where it was among the ones before it.
+    for (const closed of [...last].sort((a, b) => a.index - b.index)) {
+      const windowKey = closed.windowKey in activeByWindow.value && !(closed.windowKey === '' && mainWindowClosed) ? closed.windowKey : focusedWindow.value
+      openTabAt(closed.entry, closed.position, windowKey, closed.index, true)
+    }
   }
 
   // After `goneTabId` left `windowKey`: an emptied extra window closes; an emptied main
@@ -1661,6 +1678,7 @@ export const useTabStore = defineStore('tabs', () => {
     canDuplicateTab,
     duplicateTab,
     closedTabs,
+    closeTabs,
     reopenClosedTab,
     reorderTab,
     openNewWindow,

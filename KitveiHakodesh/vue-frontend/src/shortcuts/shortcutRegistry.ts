@@ -58,14 +58,20 @@ export const SHORTCUT_GROUPS: ReadonlyArray<{ id: ShortcutGroup; label: string }
 const native = hasNativeChromeTabs
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  // ── Tabs ── With a native strip Ctrl+W/X close tabs and Alt+W/X remove pages from the tab's
-  // history; without one there is one tab by construction, so all four remove pages.
+  // ── Tabs ── With a native strip Ctrl+W / Ctrl+Shift+W close tabs and Alt+W/X remove pages from the
+  // tab's history; without one there is one tab by construction, so all four remove pages.
+  // Ctrl+Shift+X, not Ctrl+X: Ctrl+X stays Cut everywhere. Not the browsers' Ctrl+Shift+W either:
+  // WebView2 acts on it before the page (it closes the window, shortcutCombo BROWSER).
   { id: 'tabs.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyT'], label: L + 'newTab', available: native },
-  { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'openTabList', available: native },
+  // Browser keys: Ctrl+Shift+T reopens a closed tab, Ctrl+Shift+A lists the tabs (Chrome's tab search).
+  { id: 'tabs.reopenClosed', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'reopenClosedTab', available: native },
+  { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyA'], label: L + 'openTabList', available: native },
+  { id: 'tabs.next', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageDown'], label: L + 'nextTab', available: native },
+  { id: 'tabs.previous', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageUp'], label: L + 'previousTab', available: native },
   { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'holdCtrlAndCycleThroughTabs', fixed: true, available: native },
   { id: 'tabs.cycleBack', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'cycleInReverse', fixed: true, available: native },
   { id: 'tabs.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Ctrl+KeyW'], label: L + (native ? 'closeTab' : 'closeCurrentPage') },
-  { id: 'tabs.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Ctrl+KeyX'], label: L + (native ? 'closeAllTabs' : 'closeAllPages') },
+  { id: 'tabs.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+KeyX'], label: L + (native ? 'closeAllTabs' : 'closeAllPages') },
   { id: 'pages.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyW'], label: L + 'closeCurrentPage' },
   { id: 'pages.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyX'], label: L + 'closeAllPages' },
 

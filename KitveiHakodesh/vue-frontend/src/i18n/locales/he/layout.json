@@ -137,6 +137,8 @@
     "duplicateTab": "שכפל לשונית",
     "reopenClosedTab": "פתח מחדש לשונית שנסגרה",
     "moveToNewWindow": "העבר לשונית לחלון חדש",
+    "scrollToStart": "גלול לשוניות להתחלה",
+    "scrollToEnd": "גלול לשוניות לסוף",
     "closeToStart": "סגור את כל הלשוניות שמימין",
     "closeToEnd": "סגור את כל הלשוניות שמשמאל"
   }

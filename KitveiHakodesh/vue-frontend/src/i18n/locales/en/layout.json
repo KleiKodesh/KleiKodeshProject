@@ -137,6 +137,8 @@
     "duplicateTab": "Duplicate tab",
     "reopenClosedTab": "Reopen closed tab",
     "moveToNewWindow": "Move tab to new window",
+    "scrollToStart": "Scroll tabs to the start",
+    "scrollToEnd": "Scroll tabs to the end",
     "closeToStart": "Close tabs to the start",
     "closeToEnd": "Close tabs to the end"
   }
