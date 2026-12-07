@@ -8,6 +8,7 @@
     "home": "בית",
     "workspaces": "סביבות עבודה",
     "widgets": "ווידג'טים וכלים",
+    "splitView": "תצוגה מפוצלת",
     "back": "חזור",
     "forward": "קדימה"
   },
@@ -485,6 +486,7 @@
     "zoomOut": "הקטן תצוגה",
     "resetZoom": "אפס גודל תצוגה",
     "showHideAppBar": "הצג / הסתר סרגל האפליקציה",
+    "toggleSplitView": "הפעל / בטל תצוגה מפוצלת",
     "showHideScrollbars": "הצג / הסתר פסי גלילה",
     "readingModeHideShowAllBarsAndScrollbars": "מצב קריאה — הסתר / הצג את כל הסרגלים ופסי הגלילה",
     "fullScreen": "מסך מלא",

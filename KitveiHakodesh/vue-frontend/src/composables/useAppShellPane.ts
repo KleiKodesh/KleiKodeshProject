@@ -1,28 +1,51 @@
-import { computed } from 'vue'
+import { computed, hasInjectionContext, inject, provide, type InjectionKey } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import {
   historyEntries as tabHistoryEntries,
   historyCursor as tabHistoryCursor,
 } from '@/stores/navHistory'
-import { navigatesDestinationsInPlace } from '@/webview-host/bridge'
+import { hasNativeChromeTabs, navigatesDestinationsInPlace } from '@/webview-host/bridge'
+import { isWindowFullscreen } from '@/utils/isWindowFullscreen'
 import type { Tab, TabRoute } from '@/stores/tabStore'
 import { t } from '@/i18n'
 import { useAppWindowKey } from './appWindow'
 
+const SPLIT_PANE_TAB_KEY: InjectionKey<string> = Symbol('splitPaneTab')
+
+/**
+ * Everything drawn below the caller is a split tab's second pane, showing the tab `paneTabId`
+ * (tabStore `splitOf`): useAppShellPane there reads and navigates that pane, not the window's active tab.
+ */
+export function provideSplitPaneTab(paneTabId: string): void {
+  provide(SPLIT_PANE_TAB_KEY, paneTabId)
+}
+
+/** The second pane's tab id when the caller is drawn in one, else null. Call during setup. */
+export function useSplitPaneTabId(): string | null {
+  return hasInjectionContext() ? inject(SPLIT_PANE_TAB_KEY, null) : null
+}
+
 /**
  * The tab operations AppTitleBar, AppPageView and the pages inside the shell use, so they
- * do not call tabStore directly.
+ * do not call tabStore directly. Inside a split tab's second pane (provideSplitPaneTab) the
+ * "active tab" is that pane: its address bar, Back/Forward and page all act on it.
  */
 export function useAppShellPane() {
   const tabStore = useTabStore()
   const settingsStore = useSettingsStore()
   // The app window this shell draws (appWindow.ts): its own tabs and active tab.
   const windowKey = useAppWindowKey()
+  const splitPaneTabId = useSplitPaneTabId()
 
-  const tabs = computed<Tab[]>(() => tabStore.tabsIn(windowKey))
+  // The second pane is listed too: pages look their own tab up in this list.
+  const tabs = computed<Tab[]>(() => {
+    const own = tabStore.tabsIn(windowKey)
+    const pane = splitPaneTabId ? tabStore.tabs.find((t) => t.id === splitPaneTabId) : undefined
+    return pane ? [...own, pane] : own
+  })
 
-  const activeTabId = computed<string>(() => tabStore.activeIdIn(windowKey))
+  const activeTabId = computed<string>(() => splitPaneTabId ?? tabStore.activeIdIn(windowKey))
 
   /**
    * The same tabs as `tabs`, ordered most-recently-active first. For list UIs
@@ -102,6 +125,11 @@ export function useAppShellPane() {
   }
 
   function openTab(partial: Omit<Tab, 'id'>) {
+    // A host without a tab strip opens in place: in the second pane that is the pane itself.
+    if (splitPaneTabId && (!hasNativeChromeTabs || isWindowFullscreen())) {
+      updateActiveTab({ ...partial, navNonce: tabStore.nextNavNonce() })
+      return activeTab.value
+    }
     return tabStore.openTab(windowKey ? { ...partial, windowKey } : partial)
   }
 
@@ -147,7 +175,10 @@ export function useAppShellPane() {
 
   function navigateToDestination(route: TabRoute, openInNewTab = false) {
     tabStore.focusWindow(windowKey)
-    tabStore.navigateToDestination(route, openInNewTab)
+    // tabStore navigates the window's active tab; the second pane navigates itself (a new tab still opens on the strip).
+    if (splitPaneTabId && !(openInNewTab && hasNativeChromeTabs && !navigatesDestinationsInPlace))
+      updateActiveTab({ route, title: tabStore.destinationTitle(route) })
+    else tabStore.navigateToDestination(route, openInNewTab)
   }
 
   const ROUTE_MAP: Record<string, { title: string; route: TabRoute }> = {
@@ -164,6 +195,10 @@ export function useAppShellPane() {
   }
 
   function goHome() {
+    if (splitPaneTabId) {
+      updateActiveTab({ route: '/', title: t('stores.tabTitle.home') })
+      return
+    }
     const currentId = activeTabId.value
     const existing = tabs.value.find((t) => t.route === '/')
     if (existing) {
@@ -203,5 +238,7 @@ export function useAppShellPane() {
     openBookTarget,
     navigateToDestination,
     goHome,
+    /** The second pane's tab id when this is one (provideSplitPaneTab), else null. */
+    splitPaneTabId,
   }
 }

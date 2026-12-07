@@ -1,10 +1,9 @@
 import { computed, onMounted } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
+import { useTabStore } from '@/stores/tabStore'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
 import { pickLocalFilePath } from '@/webview-host/bridge'
-import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { useBookEditionOpen, userItemAsEdition } from './useBookEditionOpen'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
 import { useI18n } from 'vue-i18n'
@@ -25,9 +24,8 @@ export function useBookEditionsChoices(
 ) {
   const { t } = useI18n()
   const paneNavigation = usePaneNavigation()
-  const sideEditionStore = useHebrewBooksSideEditionStore()
+  const tabStore = useTabStore()
   const userEditionsStore = useUserEditionsStore()
-  const sideBySide = useHebrewBooksSideEditionMode()
   const editionOpen = useBookEditionOpen()
   const isOnline = useOnline()
 
@@ -43,8 +41,11 @@ export function useBookEditionsChoices(
   }
   onMounted(loadUserEditions)
 
-  function isShownSideBySide(edition: HebrewBooksEdition): boolean {
-    return sideEditionStore.getShownEditionId() === edition.id
+  /** The edition the other pane of this tab (split view) shows now. */
+  function isShownBeside(edition: HebrewBooksEdition): boolean {
+    const tab = paneNavigation.activeTab
+    const beside = tab.splitOf ? tabStore.tabs.find((t) => t.id === tab.splitOf) : tabStore.splitPaneOf(tab.id)
+    return beside?.route === '/pdf-view' && beside.localFileHbBookId === String(edition.id)
   }
 
   /** Author, place, year and page count - whichever of them the catalogue has. */
@@ -71,14 +72,14 @@ export function useBookEditionsChoices(
     editionOpen.openHebrewBooksEdition(edition)
   }
 
-  function openLocalPdf(filePath: string, title: string, userItemId?: number) {
+  function openLocalPdf(filePath: string, title: string) {
     onPicked()
-    editionOpen.openLocalPdf(filePath, title, userItemId)
+    editionOpen.openLocalPdf(filePath, title)
   }
 
   function openUserItem(item: UserEdition) {
     if (unavailableReason(item)) return
-    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title, item.id)
+    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title)
     else if (item.kind === 'hb' && item.hbId) openHebrewBooksEdition(userItemAsEdition(item))
   }
 
@@ -102,16 +103,15 @@ export function useBookEditionsChoices(
     const picked = await pickLocalFilePath({ pdfOnly: true })
     if (!picked) return
     const title = stripExtension(picked.fileName)
-    const row = await userEditionsStore.addFile(bookId.value, picked.filePath, title)
-    openLocalPdf(picked.filePath, title, row?.id)
+    await userEditionsStore.addFile(bookId.value, picked.filePath, title)
+    openLocalPdf(picked.filePath, title)
   }
 
   return {
-    sideBySide,
     userEditions,
     visibleEditions,
     loadUserEditions,
-    isShownSideBySide,
+    isShownBeside,
     detailsFor,
     unavailableReason,
     openHebrewBooksEdition,

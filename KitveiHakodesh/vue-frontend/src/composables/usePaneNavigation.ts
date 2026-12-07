@@ -1,4 +1,4 @@
-import { inject, type InjectionKey } from 'vue'
+import { inject, provide, type InjectionKey } from 'vue'
 import { useAppShellPane } from './useAppShellPane'
 import type { Tab } from '@/stores/tabStore'
 
@@ -62,4 +62,20 @@ export function usePaneNavigation(): PaneNavigation {
     get activeTab() { return pane.activeTab.value },
     get tabs() { return pane.tabs.value },
   }
+}
+
+/** Provides `pane`'s tab operations to every page below (AppShell, and a split tab's second pane). */
+export function providePaneNavigation(pane: ReturnType<typeof useAppShellPane>): void {
+  provide(PANE_NAVIGATION_KEY, {
+    updateActiveTab: pane.updateActiveTab,
+    openTab: pane.openTab,
+    openOrUpdateActiveTab: pane.openOrUpdateActiveTab,
+    openBookTarget: pane.openBookTarget,
+    navigateToDestination: pane.navigateToDestination,
+    switchTab: pane.switchTab,
+    get activeTabId() { return pane.activeTabId.value },
+    get openTargetTabId() { return pane.activeTabId.value },
+    get activeTab() { return pane.activeTab.value },
+    get tabs() { return pane.tabs.value },
+  })
 }

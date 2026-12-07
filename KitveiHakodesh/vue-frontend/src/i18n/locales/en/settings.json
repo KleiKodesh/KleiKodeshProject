@@ -8,6 +8,7 @@
     "home": "Home",
     "workspaces": "Workspaces",
     "widgets": "Widgets & tools",
+    "splitView": "Split view",
     "back": "Back",
     "forward": "Forward"
   },
@@ -485,6 +486,7 @@
     "zoomOut": "Zoom out",
     "resetZoom": "Reset zoom",
     "showHideAppBar": "Show / hide app bar",
+    "toggleSplitView": "Split view on / off",
     "showHideScrollbars": "Show / hide scrollbars",
     "readingModeHideShowAllBarsAndScrollbars": "Reading mode: hide / show all bars and scrollbars",
     "fullScreen": "Full screen",

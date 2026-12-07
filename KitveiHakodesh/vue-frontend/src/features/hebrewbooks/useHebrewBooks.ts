@@ -11,12 +11,6 @@ import { triggerHbDownload, triggerHbSaveAs, checkHbLocalFiles, revealHbLocalFil
 import { logged } from '@/utils/errorLog'
 import type { FilterPillItem } from '@/components/FilterPills.vue'
 
-/**
- * Where an edition opened from a text book lands: a new tab. Side by side in the book view's left
- * panel is not a tab at all: BookViewHebrewBooksSideEdition fetches the PDF itself.
- */
-export type HebrewBooksEditionTarget = 'newTab'
-
 /** An edition as the HebrewBooks book record the history and download flow key on. */
 export function editionAsHebrewBook(edition: HebrewBooksEdition): HebrewBook {
   const { id, title, author, printingPlace, printingYear, pages } = edition
@@ -119,26 +113,12 @@ export function useHebrewBooks() {
    * local-folder / cache / download flow as any HebrewBooks book. `outlineTarget` is the
    * book view breadcrumb; the PDF viewer jumps to the matching outline entry once loaded.
    */
-  function openEdition(
-    edition: HebrewBooksEdition,
-    target: HebrewBooksEditionTarget,
-    outlineTarget?: string,
-  ) {
-    const tabId = resolveEditionTabId(edition, target, outlineTarget)
+  /**
+   * Downloads an edition into the /pdf-view tab `tabId` (already showing its placeholder), which
+   * then shows the PDF - the book view opens editions this way in the tab's second pane.
+   */
+  function openEditionIn(edition: HebrewBooksEdition, tabId: string) {
     startBookDownload(editionAsHebrewBook(edition), tabId)
-  }
-
-  /** The placeholder tab an edition downloads into - the one place a target differs. */
-  function resolveEditionTabId(
-    edition: HebrewBooksEdition,
-    _target: HebrewBooksEditionTarget,
-    outlineTarget?: string,
-  ): string {
-    return paneNavigation.openTab({
-      route: '/pdf-view',
-      title: edition.title,
-      pdfInitialOutlineTarget: outlineTarget || undefined,
-    }).id
   }
 
   /** Records the access and starts the download into `tabId`, which then shows the PDF. */
@@ -221,7 +201,7 @@ export function useHebrewBooks() {
     search,
     trackAccess,
     openBook,
-    openEdition,
+    openEditionIn,
     downloadBook,
     revealInFolder,
   }

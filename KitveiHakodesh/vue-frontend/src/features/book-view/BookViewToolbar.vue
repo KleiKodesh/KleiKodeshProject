@@ -49,8 +49,6 @@ import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
 import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { useHebrewBooksSideEditionStore } from '@/stores/hebrewBooksSideEditionStore'
-import { useHebrewBooksSideEditionMode } from './useHebrewBooksSideEditionMode'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { COMMENTARY_SLOTS } from './bookViewTypes'
 import type { BookVersionRow, HebrewBooksEdition } from '@/webview-host/queries.types'
@@ -260,22 +258,15 @@ const bottomCommentaryTitle = computed(() =>
     : t('bookView.toolbar.open_bottom'),
 )
 
-// While a side column shows a scanned edition instead of commentary, its button says so.
-const sideEditionStore = useHebrewBooksSideEditionStore()
-const { slot: editionSlot, replacesBook: editionReplacesBook } = useHebrewBooksSideEditionMode()
-function showsEdition(slot: 'side' | 'side-left'): boolean {
-  return sideEditionStore.isEditionShown() && !editionReplacesBook.value && editionSlot.value === slot
-}
-
 const sideCommentaryTitle = computed(() =>
   props.sideCommentaryVisible
-    ? t(showsEdition('side') ? 'bookView.toolbar.close_right_edition' : 'bookView.toolbar.close_right')
+    ? t('bookView.toolbar.close_right')
     : t('bookView.toolbar.open_right'),
 )
 
 const sideLeftCommentaryTitle = computed(() =>
   props.sideLeftCommentaryVisible
-    ? t(showsEdition('side-left') ? 'bookView.toolbar.close_left_edition' : 'bookView.toolbar.close_left')
+    ? t('bookView.toolbar.close_left')
     : t('bookView.toolbar.open_left'),
 )
 

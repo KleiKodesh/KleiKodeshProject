@@ -85,8 +85,6 @@ const KEYS = {
   SETTINGS_NAV_SIDE_PANEL_OPEN: 'app.navSidePanelOpen',
   SETTINGS_NAV_SIDE_PANEL_ROUTE: 'app.navSidePanelRoute',
   SETTINGS_NAV_SIDE_PANEL_WIDTH: 'app.navSidePanelWidth',
-  SETTINGS_HB_EDITION_IN_SIDE_PANEL: 'app.hbEditionInSidePanel',
-  SETTINGS_HB_EDITION_SIDE: 'app.hbEditionSide',
   SETTINGS_SHOW_RECENTLY_OPENED: 'app.showRecentlyOpened',
   SETTINGS_SHOW_FREQUENT_FOLDERS: 'app.showFrequentFolders',
   SETTINGS_SELECTION_TOOLBAR_ENABLED: 'app.selectionToolbarEnabled',
@@ -148,8 +146,6 @@ import { logged } from '@/utils/errorLog'
  * the whole app while it is visible. The idle limit is a separate setting.
  */
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
-/** Where a HebrewBooks edition shows: a side column of the book view (left / right), or in place of the book's text ('replace'). */
-export type HbEditionSide = 'left' | 'right' | 'replace'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -320,8 +316,6 @@ const DEFAULTS = {
   // A default, not a lock: once the reader has toggled the rail either way, their stored
   // value is what loads (see init), per pane.
   navSidebarVisible: hasNativeChromeTabs,
-  // Which side column of the book view shows a HebrewBooks edition side by side.
-  hbEditionSide: 'left' as HbEditionSide,
   showRecentlyOpened: true,
   showFrequentFolders: true,
   selectionToolbarEnabled: true,
@@ -487,19 +481,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const navSidePanelRoute = ref('')
   /** Panel width in px; 0 = the default width. */
   const navSidePanelWidth = ref(0)
-  // Does picking a HebrewBooks edition in the book view show it in a side panel (the one
-  // hbEditionSide names) (true) or open it in a new tab (false). Only honoured where the
-  // side panel can host it - see useHebrewBooksEditionSidePanelAvailable.
-  const hbEditionInSidePanel = ref(false)
-
-  function getHbEditionInSidePanel(): boolean {
-    return hbEditionInSidePanel.value
-  }
-
-  function setHbEditionInSidePanel(value: boolean): void {
-    hbEditionInSidePanel.value = value
-  }
-  const hbEditionSide = ref<HbEditionSide>(DEFAULTS.hbEditionSide)
   const showRecentlyOpened = ref(DEFAULTS.showRecentlyOpened)
   const showFrequentFolders = ref(DEFAULTS.showFrequentFolders)
   const selectionToolbarEnabled = ref(DEFAULTS.selectionToolbarEnabled)
@@ -731,8 +712,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN, navSidePanelOpen)
     loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE, navSidePanelRoute)
     loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH, navSidePanelWidth)
-    loadSetting(KEYS.SETTINGS_HB_EDITION_IN_SIDE_PANEL, hbEditionInSidePanel)
-    loadSetting(KEYS.SETTINGS_HB_EDITION_SIDE, hbEditionSide)
     loadSetting(KEYS.SETTINGS_SHOW_RECENTLY_OPENED, showRecentlyOpened)
     loadSetting(KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS, showFrequentFolders)
     loadSetting(KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED, selectionToolbarEnabled)
@@ -828,8 +807,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
   persistSetting(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
   persistSetting(navSidePanelWidth, KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH)
-  persistSetting(hbEditionInSidePanel, KEYS.SETTINGS_HB_EDITION_IN_SIDE_PANEL)
-  persistSetting(hbEditionSide, KEYS.SETTINGS_HB_EDITION_SIDE)
   persistSetting(showRecentlyOpened, KEYS.SETTINGS_SHOW_RECENTLY_OPENED)
   persistSetting(showFrequentFolders, KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS)
   persistSetting(selectionToolbarEnabled, KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED)
@@ -1040,8 +1017,6 @@ export const useSettingsStore = defineStore('settings', () => {
     navSidePanelOpen.value = false
     navSidePanelRoute.value = ''
     navSidePanelWidth.value = 0
-    hbEditionInSidePanel.value = false
-    hbEditionSide.value = DEFAULTS.hbEditionSide
     showRecentlyOpened.value = DEFAULTS.showRecentlyOpened
     showFrequentFolders.value = DEFAULTS.showFrequentFolders
     selectionToolbarEnabled.value = DEFAULTS.selectionToolbarEnabled
@@ -1093,9 +1068,6 @@ export const useSettingsStore = defineStore('settings', () => {
     navSidePanelOpen,
     navSidePanelRoute,
     navSidePanelWidth,
-    getHbEditionInSidePanel,
-    setHbEditionInSidePanel,
-    hbEditionSide,
     showRecentlyOpened,
     showFrequentFolders,
     selectionToolbarEnabled,

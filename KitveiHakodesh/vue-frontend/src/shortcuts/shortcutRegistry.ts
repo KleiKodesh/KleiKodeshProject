@@ -197,6 +197,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'view.zoomOut', group: 'view', scope: 'pane', defaults: ['Ctrl+Minus'], label: L + 'zoomOut', fixed: true },
   { id: 'view.zoomReset', group: 'view', scope: 'pane', defaults: ['Ctrl+Digit0'], label: L + 'resetZoom', fixed: true },
   { id: 'view.appBar', group: 'view', scope: 'pane', defaults: ['Ctrl+KeyH'], label: L + 'showHideAppBar' },
+  { id: 'view.splitView', group: 'view', scope: 'pane', defaults: ['Ctrl+Backslash'], label: L + 'toggleSplitView' },
   { id: 'view.scrollbars', group: 'view', scope: 'app', defaults: ['Ctrl+Shift+KeyH'], label: L + 'showHideScrollbars' },
   { id: 'view.readingMode', group: 'view', scope: 'app', defaults: ['F9'], label: L + 'readingModeHideShowAllBarsAndScrollbars' },
   { id: 'view.keepScreenOn', group: 'view', scope: 'app', defaults: ['F4'], label: L + 'keepScreenOn' },

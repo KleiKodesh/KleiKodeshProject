@@ -36,6 +36,9 @@ const pageKey = computed(() => {
   // The HTML viewer binds its tab id (title, saved scroll) once at setup: each HTML tab its own instance.
   if (r === '/html-view') return activeTabId.value
   // FastDocView reads its file once at setup: another file on the same tab remounts it.
+  // A PDF tab given another document in place (an edition picked again into a split tab's second
+  // pane) carries a nonce: the reader starts over on the new file.
+  if (r === '/pdf-view') return `${activeTabId.value}:${activeTab.value.navNonce ?? ''}`
   if (r === '/fast-doc-view') return `${activeTabId.value}:${activeTab.value.localFilePath ?? ''}`
   return undefined
 })

@@ -50,6 +50,8 @@ export function useAppTitleBarShortcuts(options: {
   toggleNavDropdown: () => void
   /** F8. Owned by the component, which holds the picker's open state. */
   toggleWorkspaces: () => void
+  /** Ctrl+\: the active tab's split view, on (what it last showed, else home) or off. */
+  toggleSplit: () => void
 }) {
   // The window this is drawn in (an extra app window draws its own, hostWindow.ts).
   const hostWindow = useHostWindow()
@@ -116,7 +118,7 @@ export function useAppTitleBarShortcuts(options: {
   const PANE_IDS = [
     'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
     'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'view.toolbar', 'nav.addressBar', 'nav.home',
-    'view.appBar', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
+    'view.appBar', 'view.splitView', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
   ] as const
   const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers'] as const
   const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
@@ -262,6 +264,9 @@ export function useAppTitleBarShortcuts(options: {
         return true
       case 'view.appBar':
         titleBarVisible.value = !titleBarVisible.value
+        return true
+      case 'view.splitView':
+        options.toggleSplit()
         return true
       case 'view.theme':
         themeStore.toggleDarkMode()

@@ -49,7 +49,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
    * the current tab is home" rule navigateToDestination uses.
    */
   function targetPaneHasOnlyHomeTab(): boolean {
-    const paneTabs = tabStore.tabs
+    const paneTabs = tabStore.tabs.filter((t) => !t.splitOf)
     if (paneTabs.length !== 1 || paneTabs[0]!.route !== '/') return false
     // In-place navigation patches the ACTIVE tab — only claim the home tab
     // when that is what it will hit, otherwise the file would land on nothing.

@@ -88,14 +88,6 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
-    "openIn": "פתח ב -",
-    "openInTab": "טאב חדש",
-    "openInPlace": "במקום הספר",
-    "openInRight": "חלונית ימין",
-    "openInLeft": "חלונית שמאל",
-    "backToBook": "חזרה לספר",
-    "sideLoadFailed": "טעינת המהדורה נכשלה",
-    "sideLoading": "טוען מהדורה...",
     "title": "מהדורות סרוקות"
   },
   "link": {
@@ -263,8 +255,6 @@
     "close_bottom": "סגור חלונית מפרשים תחתונה (Ctrl+J)",
     "close_left": "סגור חלונית מפרשים משמאל (Ctrl+Alt+J)",
     "close_right": "סגור חלונית מפרשים מימין (Ctrl+Shift+J)",
-    "close_left_edition": "סגור חלונית מהדורה סרוקה משמאל (Ctrl+Alt+J)",
-    "close_right_edition": "סגור חלונית מהדורה סרוקה מימין (Ctrl+Shift+J)",
     "dragHint": "גרור כדי להזיז את סרגל הכלים",
     "exportToWord": "ייצא ל-Word",
     "print": "הדפס",

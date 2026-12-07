@@ -35,6 +35,8 @@ export interface MovedTab {
   records: TabStateRecords
   /** The search-cache entry the tab's results page pins, so its scroll restore stays instant. */
   searchCacheKey: string | null
+  /** A split tab's second pane (tabStore `splitOf`): its entry and records, opened beside the tab again. */
+  split?: { entry: Tab; records: TabStateRecords }
 }
 
 /** Step 1, in the source page. Throws when the tab cannot move (gone, or unsaved PDF edits). */
@@ -49,14 +51,23 @@ export async function packTab(tabId: string): Promise<MovedTab> {
   capturePositionsForTab(tabId)
   tabStore.captureCurrentPosition(tabId)
   await nextTick()
+  const pane = tabStore.splitPaneOf(tabId)
+  if (pane) {
+    capturePositionsForTab(pane.id)
+    tabStore.captureCurrentPosition(pane.id)
+  }
+  await nextTick()
   const entry = tabStore.persistedEntryOf(tabId)
   if (!entry) throw new Error('no such tab')
-  const [records, searchCacheKey] = await Promise.all([
+  const paneEntry = pane ? tabStore.persistedEntryOf(pane.id) : null
+  const [records, searchCacheKey, paneRecords] = await Promise.all([
     readAllStateForTab(tabId),
     useSearchCacheStore().pinnedKey(searchCachePinOwner(tabId)).catch(logged('tabMove: searchCachePinOwner', null)),
+    paneEntry ? readAllStateForTab(paneEntry.id) : Promise.resolve(null),
   ])
+  const split = paneEntry && paneRecords ? { entry: paneEntry, records: paneRecords } : undefined
   // A JSON round trip: no reactive proxies or live handles may leave the page.
-  return JSON.parse(JSON.stringify({ format: 1, entry, records, searchCacheKey })) as MovedTab
+  return JSON.parse(JSON.stringify({ format: 1, entry, records, searchCacheKey, split })) as MovedTab
 }
 
 /**
@@ -79,6 +90,14 @@ export async function unpackTab(moved: MovedTab, position: number): Promise<stri
   // has yet to run (the page is still booting): it picks the tab up itself.
   if (localFileRestoreReady && (tab.route === '/pdf-view' || tab.route === '/html-view') && !tab.localFileVirtualUrl) {
     void useLocalFileStore().restoreTab(tab.id)
+  }
+  // The second pane comes along: its records under its new id first, then opened beside the tab.
+  if (moved.split?.entry?.route) {
+    const paneId = tabStore.openSplitPane(tab.id, moved.split.entry)
+    await writeAllStateForTab(paneId, moved.split.records ?? { tabState: null, bookStates: [] })
+    const pane = tabStore.splitPaneOf(tab.id)
+    if (pane && localFileRestoreReady && (pane.route === '/pdf-view' || pane.route === '/html-view') && !pane.localFileVirtualUrl)
+      void useLocalFileStore().restoreTab(pane.id)
   }
   await Promise.all([writes, pin])
   return tab.id
