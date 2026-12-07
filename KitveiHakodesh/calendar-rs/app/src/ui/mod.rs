@@ -54,6 +54,8 @@ pub enum Action {
     Monthly,
     Weekly,
     Menu(Menu),
+    /// The side panel's tab: 0 = זמני היום (the default), 1 = לימוד יומי.
+    Tab(usize),
     Settings,
     ToggleReviews,
     OpenLog,
@@ -111,6 +113,7 @@ pub struct App {
     tip: Option<(String, (i32, i32))>,
     /// All of today's zmanim passed: the side panel shows tomorrow's.
     tomorrow: bool,
+    side_tab: usize,
     mouse: (i32, i32),
     side_scroll: i32,
     side_content: i32,
@@ -413,6 +416,10 @@ impl App {
                 self.refresh_month();
             }
             Action::Pick(d) => self.go_to(d),
+            Action::Tab(i) => {
+                self.side_tab = i;
+                self.side_scroll = 0;
+            }
             Action::Monthly | Action::Weekly => {
                 self.settings.weekly = a == Action::Weekly;
                 self.save_settings();
@@ -669,6 +676,8 @@ fn shot_step() {
             if step == 3 {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
+                // The dark main window shows the learning tab.
+                act(Action::Tab(1));
             } else {
                 act(Action::Weekly);
             }
@@ -765,7 +774,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     if p.x < side {
                         let mut rc = RECT::default();
                         let _ = GetClientRect(hwnd, &mut rc);
-                        let visible = rc.bottom - (view::HEADER * s) as i32;
+                        let visible = rc.bottom - ((view::HEADER + view::TABS) * s) as i32;
                         let max = (app.side_content - visible).max(0);
                         app.side_scroll = (app.side_scroll - delta * (48.0 * s) as i32 / 120).clamp(0, max);
                         app.invalidate();
@@ -928,6 +937,7 @@ pub fn run() {
             tip_key: None,
             tip: None,
             tomorrow: false,
+            side_tab: 0,
             mouse: (-1, -1),
             side_scroll: 0,
             side_content: 0,
