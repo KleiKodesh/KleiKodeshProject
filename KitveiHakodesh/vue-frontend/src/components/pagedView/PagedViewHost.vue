@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // A Pages view over any windowed text source: the paginator of the FastDocView repo (KitveiHakodesh/FastDocView/paged-view,
-// docs/paged-view/PAGED-VIEW-DESIGN.md there), its scroll box, the layout progress bar, the reading position, the kept and
+// docs/paged-view/PAGED-VIEW-DESIGN.md there), shown in the app's WindowedScroller (one row per page, pair or wrapped row of
+// pages: the paginator draws a row's pages into the row's element), the layout progress bar, the reading position, the kept and
 // saved page index, search marks, read-aloud, Ctrl+A and the thumbnails' source. What a document type adds (its service
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
-import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
+import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -13,6 +15,9 @@ import { logged } from '@/utils/errorLog'
 import { SEARCH_MATCH_CONTINUED_CLASS } from '@/utils/searchMatchHighlight'
 import { readAloudWordRange, type ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
 import { useSelectAllInContainer } from '@/composables/useSelectAllInContainer'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
+import PagedViewRow from './PagedViewRow.vue'
 import type { PagedThumbnailSource } from './PagedThumbImage.vue'
 
 /** Where a document's finished page index is kept between openings (a compact binary, about 6 bytes a page). */
@@ -50,7 +55,7 @@ const props = defineProps<{
   flat?: boolean
   /** Extra style for a custom paper colour (the document type's own colour variables), from its colour and its text colour. */
   customPaperExtras?: (background: string, text: string) => Record<string, string>
-  /** Attributes on the scroll box and on thumbnail drawings (a document stylesheet's scope). */
+  /** Attributes around the pages (the scroller and the paginator's measurer) and on thumbnail drawings (a document stylesheet's scope). */
   scopeAttributes?: Record<string, string>
   /** The in-document search marked in the text (the source's markForDisplay marks it; a change draws the pages again). */
   highlight?: { query: string; words: readonly string[] | null } | null
@@ -61,7 +66,7 @@ const props = defineProps<{
   /** Opening failed (the error is logged first). */
   onOpenError?: (caught: unknown) => void
 }>()
-/** Where the page number goes (settingsStore pagesNumberPlace): bound on the scroll host, paperSurface.css places it. */
+/** Where the page number goes (settingsStore pagesNumberPlace): bound on the scroller's viewport, paperSurface.css places it. */
 const settings = useSettingsStore()
 
 const emit = defineEmits<{
@@ -116,7 +121,14 @@ async function saveLayout(snapshot: PagedViewSnapshot) {
   await props.layoutStore?.save(LAYOUT_KEY, encodePagedLayout(snapshot.layout))
 }
 
-const host = ref<HTMLElement | null>(null)
+const hostWindow = useHostWindow()
+/** Holds the paginator's stylesheet and measurer (nothing visible), inside the document's stylesheet scope as the pages are. */
+const engineHost = ref<HTMLElement | null>(null)
+/** The scope element around the scroller: its size is the view's until the scroller exists. */
+const scope = ref<HTMLElement | null>(null)
+const scroller = ref<WindowedScrollerApi | null>(null)
+/** The scroller's viewport: the scrolling element (Ctrl+wheel zoom, selection, keys). */
+const host = computed(() => scroller.value?.scrollerElement ?? null)
 // Ctrl+A selects the pages only, never the toolbar and panels around them (the continuous view's scoped select-all).
 const { selectAll, isSelectAll } = useSelectAllInContainer(host)
 watch(isSelectAll, (on) => emit('selectAll', on))
@@ -128,14 +140,95 @@ function onSelectAllKey(event: KeyboardEvent) {
 }
 /** The document is being laid out into pages: 0-100, NaN while the index is still growing, null once all is laid out. */
 const layoutPercent = ref<number | null>(null)
-let view: PagedView | null = null
+const view = shallowRef<PagedView | null>(null)
 let disposed = false
+
+// ── The rows the scroller lists (PagedView rows: they grow as the layout goes) ──
+const rowCount = ref(0)
+const rowSizes = shallowRef<Float64Array>(new Float64Array(0))
+const crossSize = ref(0)
+/** Bumped on every change of the rows: the rows shown are drawn again. */
+const rowsVersion = ref(0)
+/** How the scroller lists the rows (PagedView.arrangement): a change of axis, direction or snapping makes a new scroller. */
+const arrangement = shallowRef<ReturnType<PagedView['arrangement']>>({ axis: 'vertical', isRightToLeft: false, snap: false })
+/** Where the scroller opens: set once the layout has reached the reading position (the scroller is created then, at it). */
+const opening = shallowRef<{ row: number; offset: number } | null>(null)
+const scrollerKey = ref(0)
+/** Where a row's pages start: the page-at-a-time scroller comes to rest at a page's top, not at the gap above it. */
+const rowLead = ref(0)
+
+function readRows() {
+  const shown = view.value
+  if (!shown) return
+  rowCount.value = shown.rowCount
+  rowSizes.value = shown.rowSizes
+  crossSize.value = shown.rowCrossSize()
+  rowLead.value = shown.rowLead()
+  rowsVersion.value++
+}
+
+/** Scrolls across the rows (a vertical arrangement's sideways scroll): `left` from the left edge, in either direction. */
+let pendingAcross: number | null = null
+/** The scroller opened its rows (a new scroller has none until then: a sideways scroll would be clamped away). */
+let isScrollerOpen = false
+function applyAcross() {
+  const element = host.value
+  if (pendingAcross === null || !element || !isScrollerOpen) return
+  const left = pendingAcross
+  pendingAcross = null
+  const isRightToLeft = hostWindow.getComputedStyle(element).direction === 'rtl'
+  // in a right-to-left viewport scrollLeft is measured from the right edge, negative
+  element.scrollLeft = isRightToLeft ? left - Math.max(0, element.scrollWidth - element.clientWidth) : left
+}
+
+const viewport: PagedViewport = {
+  firstVisible() {
+    const at = scroller.value?.readFirstVisible()
+    return at ? { row: at.index, offset: at.offsetWithinRow } : null
+  },
+  size() {
+    const element = host.value ?? scope.value
+    return element ? { width: element.clientWidth, height: element.clientHeight } : { width: 0, height: 0 }
+  },
+  showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
+  scrollAcross(left) {
+    pendingAcross = left
+    // after the rows took their new size (the next render)
+    void nextTick(applyAcross)
+  },
+  rowsChanged(change) {
+    if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+    readRows()
+  },
+  rowsReplaced(start) {
+    readRows()
+    if (!opening.value) return                                   // not open yet: it opens where the reading position is then
+    const next = view.value!.arrangement()
+    const current = arrangement.value
+    if (next.axis !== current.axis || next.isRightToLeft !== current.isRightToLeft || next.snap !== current.snap || !scroller.value) {
+      // another axis or direction: a new scroller, opened at the reading position
+      arrangement.value = next
+      opening.value = start
+      isScrollerOpen = false
+      scrollerKey.value++
+      return
+    }
+    void scroller.value.restart(start.row, start.offset)
+  },
+}
+
+/** The scroller asks for rows past the laid-out ones: they come as the layout goes (after the count reached the scroller). */
+async function ensureRows(_start: number, end: number) {
+  if (end <= rowCount.value || !view.value) return
+  await view.value.whenRows(end)
+  await nextTick()
+}
 
 let layoutSaved = false
 let lastPage = -1, lastTotal = -1, lastLaidOut = -1
 function reportPage() {
-  const info = view?.pageInfo()
-  const laidOut = view?.laidOutPageCount() ?? 0
+  const info = view.value?.pageInfo()
+  const laidOut = view.value?.laidOutPageCount() ?? 0
   if (!info || (info.page === lastPage && info.total === lastTotal && laidOut === lastLaidOut)) return
   lastPage = info.page; lastTotal = info.total; lastLaidOut = laidOut
   emit('pageInfo', { page: info.page, total: info.total, laidOut })
@@ -143,44 +236,52 @@ function reportPage() {
 
 /** The thumbnails panel's source: the paginator's own page drawing, scaled; a bounded cache of drawn pages (per view). */
 const thumbnailSource: PagedThumbnailSource = {
-  draw: (page, container, width) => view ? view.drawThumbnail(page, container, width) : Promise.resolve(false),
-  aspect: page => view?.pageAspect(page) ?? 1 / Math.SQRT2,
-  label: page => view?.pageLabel(page) ?? null,
+  draw: (page, container, width) => view.value ? view.value.drawThumbnail(page, container, width) : Promise.resolve(false),
+  aspect: page => view.value?.pageAspect(page) ?? 1 / Math.SQRT2,
+  label: page => view.value?.pageLabel(page) ?? null,
   cache: new Map(),
   drawingAttributes: props.scopeAttributes,
 }
 
 let lastTop = -1
-/** Jumps in flight: the scrolls they cause (and the frames after, when their last scroll event lands) are not the reader's. */
-let jumpsInFlight = 0
-async function asJump<T>(run: () => Promise<T>): Promise<T> {
-  jumpsInFlight++
-  try { return await run() } finally {
-    requestAnimationFrame(() => requestAnimationFrame(() => { jumpsInFlight-- }))
-  }
-}
-/** False until the saved position is restored (it waits for the layout): the top at that time is not the reader's position. */
+/** False until the scroller opened at the reading position: the top before that is not the reader's position. */
 let positionReady = false
-const onScroll = () => {
-  if (!view) return
+/** The view moved: by the reader, or by a landing (a jump: search step, TOC, link - byJump). */
+function onMove(source: WindowedScrollerMoveSource) {
+  const shown = view.value
+  if (!shown) return
   reportPage()
   if (!positionReady) return
-  const top = view.topBlock()
-  if (top !== lastTop) { lastTop = top; emit('topBlock', top, jumpsInFlight > 0) }
-  const anchor = view.position()
+  const top = shown.topBlock()
+  if (top !== lastTop) { lastTop = top; emit('topBlock', top, source === 'landing') }
+  const anchor = shown.position()
   if (anchor) emit('position', anchor)
 }
+function onMoveEnd(source: WindowedScrollerMoveSource) {
+  onMove(source)
+  // pages whose blocks could not be read are tried again
+  view.value?.viewportMoved()
+}
+function onOpened() {
+  isScrollerOpen = true
+  positionReady = true
+  applyAcross()
+  reportPage()
+}
+
+// the window changed size: wrapped rows may fit another number of pages, a fit zooms again
+useHostResizeObserver(scope, () => view.value?.viewportResized())
 
 onMounted(async () => {
   try {
     const key = props.documentKey
     const [source, saved] = await Promise.all([props.openSource(), snapshots.has(key) ? undefined : loadSavedLayout().catch(logged('PagedViewHost: saved layout'))])
-    if (disposed || !host.value) return
+    if (disposed || !engineHost.value) return
     // a finished layout (from the disk or from this session) is not saved again; a part-finished one is, once it completes
     const startSnapshot = snapshots.get(key) ?? saved
     layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
       && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
-    view = new PagedView(host.value, source, {
+    const shown = new PagedView(engineHost.value, source, {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate, levelColumnEnds: props.levelColumnEnds,
       fit: props.fit ?? null,
       // the page number in Hebrew numerals (gematria), as a sefer is numbered, whatever the document's own format
@@ -189,30 +290,59 @@ onMounted(async () => {
       spread: props.spread ?? 'none',
       onZoomChange: zoom => emit('zoomChange', zoom * ZOOM_CONFIG.DEFAULT),
       snapshot: startSnapshot,
-      layoutWholeDocument: true,
+      viewport,
       onPageFilled: (page) => { markCurrentMatch(page); paintReadAloudWord() },
       onLayoutProgress: percent => {
         layoutPercent.value = percent
         reportPage()
         // the whole document is laid out: save it (once per view) for the next opening
-        if (percent === null && !layoutSaved && view) { layoutSaved = true; void saveLayout(view.snapshot()).catch(logged('PagedViewHost: save layout')) }
+        if (percent === null && !layoutSaved && view.value) { layoutSaved = true; void saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) }
       },
     })
-    host.value.addEventListener('scroll', onScroll, { passive: true })
+    view.value = shown
     // the kept position is used only when the tab still is where it was left (a toggle to the continuous view and back, or a jump from
     // elsewhere, opens at its block); the kept pages are used either way
-    if (view.hasSnapshotPosition && view.snapshotPositionBlock !== props.initialBlock) view.clearSnapshotPosition()
-    if (view.hasSnapshotPosition) await view.restorePosition()
-    else if (props.initialAnchor && props.initialAnchor.block === props.initialBlock) await view.jumpToPosition(props.initialAnchor)
-    else if (props.initialBlock > 0) await view.jumpToBlock(props.initialBlock)
-    else await view.ready
-    positionReady = true
-    reportPage()
+    if (shown.hasSnapshotPosition && shown.snapshotPositionBlock !== props.initialBlock) shown.clearSnapshotPosition()
+    const anchor = props.initialAnchor && props.initialAnchor.block === props.initialBlock ? props.initialAnchor
+      : props.initialBlock > 0 ? { block: props.initialBlock, offset: 0, delta: 0 } : null
+    // the scroller is made once the layout reached the reading position, and opens there (the progress bar shows meanwhile)
+    const start = await shown.openingPosition(anchor)
+    if (disposed) return
+    arrangement.value = shown.arrangement()
+    readRows()
+    opening.value = start
   } catch (caught) {
     logged('PagedViewHost: open')(caught)
     props.onOpenError?.(caught)
   }
 })
+
+// ── Moving the view: along the rows by the scroller's landings (a nudge is a landing: byJump), across them directly ──
+/** How far a screen rectangle lies past a line `fraction` of the way into the viewport, along the scrolling axis (CSS px). */
+function alongDistance(rect: DOMRect, fraction: number): number {
+  const box = host.value!.getBoundingClientRect()
+  if (arrangement.value.axis === 'vertical') return rect.top - (box.top + box.height * fraction)
+  return arrangement.value.isRightToLeft ? (box.right - box.width * fraction) - rect.right : rect.left - (box.left + box.width * fraction)
+}
+/** The rectangle lies within the viewport along the scrolling axis. */
+function isAlongInView(rect: DOMRect): boolean {
+  const box = host.value!.getBoundingClientRect()
+  return arrangement.value.axis === 'vertical' ? rect.top >= box.top && rect.bottom <= box.bottom : rect.left >= box.left && rect.right <= box.right
+}
+/** Brings a rectangle into view across the rows ('nearest'), a vertical arrangement wider than the window. */
+function revealAcross(rect: DOMRect) {
+  const element = host.value
+  if (!element || arrangement.value.axis !== 'vertical') return
+  const box = element.getBoundingClientRect()
+  if (rect.left < box.left) element.scrollLeft -= box.left - rect.left
+  else if (rect.right > box.right) element.scrollLeft += Math.min(rect.right - box.right, rect.left - box.left)
+}
+/** Centres a rectangle in the view (a search match). */
+function centreRect(rect: DOMRect) {
+  if (!host.value) return
+  scroller.value?.nudge(Math.round(alongDistance(rect, 0.5) + (arrangement.value.axis === 'vertical' ? rect.height : rect.width) / 2))
+  revealAcross(rect)
+}
 
 // ── Search marks: the text is marked when a page is drawn; the current match is the nth mark of its block ──
 let scrollToCurrent = false
@@ -232,7 +362,7 @@ function markCurrentMatch(page: HTMLElement) {
     if (numbered) row.querySelectorAll<HTMLElement>(`mark.${SEARCH_MATCH_CONTINUED_CLASS}[data-search-part="${match.occurrence}"]`).forEach(part => part.classList.add('current'))
     first ??= mark
   }
-  if (first && scrollToCurrent) { scrollToCurrent = false; first.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' }) }
+  if (first && scrollToCurrent) { scrollToCurrent = false; centreRect(first.getBoundingClientRect()) }
 }
 /** A block cut by a page edge is drawn on two pages: the mark to scroll to is the one the page shows (not clipped away). */
 function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
@@ -242,39 +372,39 @@ function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
   return rect.bottom > bodyRect.top && rect.top < bodyRect.bottom && rect.right > bodyRect.left && rect.left < bodyRect.right
 }
 // a new search or a new query: the pages are drawn again with the marks
-watch(() => [props.highlight?.query, props.highlight?.words] as const, () => view?.redraw())
+watch(() => [props.highlight?.query, props.highlight?.words] as const, () => view.value?.redraw())
 // the current match changed (new results, or a step): marked where it is drawn. The pages move only on a step (revealCurrentMatch),
 // as the lines view does: new results while typing leave the reader's place - and so the match the next step starts from - alone
-watch(() => props.currentMatch, () => { for (const page of view?.shownPages() ?? []) markCurrentMatch(page) })
+watch(() => props.currentMatch, () => { for (const page of view.value?.shownPages() ?? []) markCurrentMatch(page) })
 /** A search step: shows the current match (the page holding it is drawn first, if it is not shown) and centres its mark. */
 async function revealCurrentMatch(block: number) {
-  if (!view) return
+  const shown = view.value
+  if (!shown) return
   scrollToCurrent = true
-  const shown = view
-  await asJump(() => shown.jumpToBlock(block)).catch(logged('PagedViewHost: jump to match'))
-  for (const page of view?.shownPages() ?? []) markCurrentMatch(page)
+  await shown.jumpToBlock(block).catch(logged('PagedViewHost: jump to match'))
+  for (const page of view.value?.shownPages() ?? []) markCurrentMatch(page)
   scrollToCurrent = false                       // not found on a shown page: a later page fill must not pull the reader there
 }
 
 // the zoom the view set itself (a fit) comes back through the page: not applied again (it would undo the text column's centring)
-watch(() => props.zoom, zoom => { if (view && Math.abs(view.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
-watch(() => props.fit, fit => view?.setFit(fit ?? null))
-watch(() => [props.scrollMode, props.spread] as const, ([scrollMode, spread]) => view?.setArrangement(scrollMode ?? 'vertical', spread ?? 'none'))
+watch(() => props.zoom, zoom => { if (view.value && Math.abs(view.value.getZoom() - zoom / ZOOM_CONFIG.DEFAULT) > 0.0005) view.value.setZoom(zoom / ZOOM_CONFIG.DEFAULT) })
+watch(() => props.fit, fit => view.value?.setFit(fit ?? null))
+watch(() => [props.scrollMode, props.spread] as const, ([scrollMode, spread]) => view.value?.setArrangement(scrollMode ?? 'vertical', spread ?? 'none'))
 
 // ── Read aloud: the spoken word is coloured with the CSS Highlight API - the pages are measured once, so their HTML
 // is never changed for it - and kept in view as the reading goes on (the continuous view's following) ──
 const READ_ALOUD_HIGHLIGHT = 'kh-read-aloud'
 type HighlightWindow = Window & { CSS: { highlights?: Map<string, unknown> }; Highlight?: new (...ranges: Range[]) => unknown }
 function highlightWindow(): HighlightWindow | null {
-  const win = host.value?.ownerDocument.defaultView as HighlightWindow | null | undefined
-  return win?.CSS?.highlights && win.Highlight ? win : null
+  const win = hostWindow as unknown as HighlightWindow
+  return win.CSS?.highlights && win.Highlight ? win : null
 }
 /** The word on the pages shown now: one range per drawn copy of its block (a block cut by a page edge is drawn twice). */
 function readAloudRanges(): Range[] {
   const word = props.readAloudWord
-  if (!view || !word) return []
+  if (!view.value || !word) return []
   const ranges: Range[] = []
-  for (const page of view.shownPages()) {
+  for (const page of view.value.shownPages()) {
     for (const row of page.querySelectorAll<HTMLElement>(`.paged-block[data-block="${word.lineIndex}"]`)) {
       const range = readAloudWordRange(row, word)
       if (range) ranges.push(range)
@@ -305,34 +435,34 @@ function shownRange(ranges: Range[]): Range | null {
   }
   return null
 }
-/** Scrolls the word into view (a third down the view) when it is out of it. */
+/** Moves the word into view (a third into the view) when it is out of it. */
 function bringIntoView(range: Range) {
-  const scroller = host.value
-  if (!scroller) return
-  const r = range.getBoundingClientRect(), v = scroller.getBoundingClientRect()
-  if (r.top >= v.top && r.bottom <= v.bottom) return
-  scroller.scrollTop += Math.round(r.top - (v.top + v.height / 3))
+  if (!host.value) return
+  const rect = range.getBoundingClientRect()
+  if (!isAlongInView(rect)) scroller.value?.nudge(Math.round(alongDistance(rect, 1 / 3)))
+  revealAcross(rect)
 }
-const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+const nextFrame = () => new Promise<void>(resolve => hostWindow.requestAnimationFrame(() => resolve()))
 /**
  * Colours the word and keeps it in view. A word on a page not drawn yet (the reading went on to the
- * next page): the view scrolls on, as a reader would, and the page is drawn - a few steps at most.
+ * next page): the view moves on, as a reader would, and the page is drawn - a few steps at most.
  * Only a word far away (the reader scrolled elsewhere) is jumped to: jumpToBlock shows the block's
  * START at the top, which for a block running over a page break is back on the page before.
  */
 async function followReadAloudWord() {
   const word = props.readAloudWord
-  if (!view || !word) { paintReadAloudWord(); return }
+  if (!view.value || !word) { paintReadAloudWord(); return }
   let range = shownRange(paintReadAloudWord())
-  for (let step = 0; !range && step < 3 && host.value; step++) {
-    const forward = word.lineIndex >= view.topBlock()
-    host.value.scrollTop += Math.round(host.value.clientHeight * 0.8) * (forward ? 1 : -1)
+  for (let step = 0; !range && step < 3 && host.value && view.value; step++) {
+    const forward = word.lineIndex >= view.value.topBlock()
+    const length = arrangement.value.axis === 'vertical' ? host.value.clientHeight : host.value.clientWidth
+    scroller.value?.nudge(Math.round(length * 0.8) * (forward ? 1 : -1))
     await nextFrame(); await nextFrame()
-    if (props.readAloudWord !== word || !view) return
+    if (props.readAloudWord !== word || !view.value) return
     range = shownRange(paintReadAloudWord())
   }
-  if (!range) {
-    await view.jumpToBlock(word.lineIndex).catch(logged('PagedViewHost: read-aloud jump'))
+  if (!range && view.value) {
+    await view.value.jumpToBlock(word.lineIndex).catch(logged('PagedViewHost: read-aloud jump'))
     if (props.readAloudWord !== word) return
     range = shownRange(paintReadAloudWord())
   }
@@ -342,47 +472,45 @@ watch(() => props.readAloudWord, () => { void followReadAloudWord() })
 
 onBeforeUnmount(() => {
   disposed = true
-  if (view) {
-    // left before the saved position was restored (the layout was still running): the pages are kept, the position is not the top
-    const snapshot = view.snapshot()
+  const shown = view.value
+  if (shown) {
+    // left before the scroller opened at the saved position (the layout was still running): the pages are kept, the position is not the top
+    const snapshot = shown.snapshot()
     if (!positionReady) snapshot.anchor = snapshots.get(props.documentKey)?.anchor ?? null
     rememberSnapshot(props.documentKey, snapshot)
   }
-  host.value?.removeEventListener('scroll', onScroll)
   highlightWindow()?.CSS.highlights!.delete(READ_ALOUD_HIGHLIGHT)
-  view?.dispose()
-  view = null
+  shown?.dispose()
 })
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
-  jumpToBlock: (block: number) => { const shown = view; return shown ? asJump(() => shown.jumpToBlock(block)).catch(logged('PagedViewHost: jumpToBlock')) : undefined },
+  jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
-  goToPage: (page: number) => view?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
+  goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,
-  topBlock: () => view?.topBlock() ?? props.initialBlock,
-  /** The scrolling element (Ctrl+wheel zoom listens on it). */
+  topBlock: () => view.value?.topBlock() ?? props.initialBlock,
+  /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
-  state: () => view?.state(),
+  state: () => view.value?.state(),
   /**
-   * Brings a point of the shown pages (its screen rectangle, e.g. a bookmarked word) to the top of the view: scrolled
-   * there along the strip, or, one page at a time, the page turned to it. `gap`: the space kept above it (CSS px).
+   * Brings a point of the shown pages (its screen rectangle, e.g. a bookmarked word) to the top of the view: moved there along
+   * the rows, or, one page at a time, the page turned to it. `gap`: the space kept above it (CSS px).
    */
   revealRect: (rect: DOMRect, gap = 12) => {
-    const scroller = host.value
-    if (!scroller) return
-    // the jump would put its block's start back at the top on its next pass
-    view?.releaseJumpAnchor()
-    const box = scroller.getBoundingClientRect()
+    const element = host.value
+    if (!element || !view.value) return
+    const box = element.getBoundingClientRect()
     const mode = props.scrollMode ?? 'vertical'
-    if (mode === 'vertical' || mode === 'wrapped') scroller.scrollTop += rect.top - box.top - gap
+    if (mode === 'vertical' || mode === 'wrapped') { scroller.value?.nudge(Math.round(rect.top - box.top - gap)); revealAcross(rect) }
     else if (mode === 'horizontal-rtl' || mode === 'horizontal-ltr') {
-      const page = pageAt(rect)
-      if (page) scroller.scrollLeft += page.getBoundingClientRect().left - box.left
+      // the page holding it at the start of the row
+      const page = pageAt(rect)?.getBoundingClientRect()
+      if (page) scroller.value?.nudge(Math.round(arrangement.value.isRightToLeft ? box.right - page.right : page.left - box.left))
     } else if (rect.bottom <= box.top || rect.top >= box.bottom || rect.right <= box.left || rect.left >= box.right) {
-      view?.turnPage(rect.top >= box.bottom || (mode === 'page' && rect.left >= box.right) ? 1 : -1)
+      view.value.turnPage(rect.top >= box.bottom || rect.left >= box.right ? 1 : -1)
     }
   },
 })
@@ -401,7 +529,43 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   <div class="paged-view-frame">
     <!-- the PDF reader's loading bar: the document is laid out into pages first (jumps wait for it, pages never change after) -->
     <TopProgressBar v-if="layoutPercent !== null" :label="$t('components.pagedView.pagesLoading')" :percent="layoutPercent" :delay-ms="0" />
-    <div ref="host" class="paged-view-scroll" :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }" :style="customPaperStyle" :data-pages-number-place="settings.pagesNumberPlace" v-bind="scopeAttributes ?? {}" tabindex="0" @keydown="onSelectAllKey" />
+    <div ref="scope" class="paged-view-scope" v-bind="scopeAttributes ?? {}">
+      <div ref="engineHost" class="paged-view-engine" />
+      <WindowedScroller
+        v-if="view && opening"
+        :key="scrollerKey"
+        ref="scroller"
+        class="paged-view-scroll"
+        :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }"
+        :style="[customPaperStyle ?? {}, { '--paged-row-lead': `${rowLead}px` }, arrangement.axis === 'horizontal' ? { direction: arrangement.isRightToLeft ? 'rtl' : 'ltr' } : {}]"
+        :data-pages-number-place="settings.pagesNumberPlace"
+        tabindex="0"
+        :count="rowCount"
+        :row-sizes="rowSizes"
+        :axis="arrangement.axis"
+        :snap="arrangement.snap"
+        cross-scrollbar
+        :row-index-attribute="null"
+        :initial-index="opening.row"
+        :initial-offset-px="opening.offset"
+        :ensure-rows="ensureRows"
+        @keydown="onSelectAllKey"
+        @move="onMove"
+        @moveend="onMoveEnd"
+        @opened="onOpened"
+      >
+        <template #row="{ index }">
+          <PagedViewRow
+            :view="view"
+            :row="index"
+            :size="rowSizes[index] ?? 0"
+            :cross-size="crossSize"
+            :horizontal="arrangement.axis === 'horizontal'"
+            :version="rowsVersion"
+          />
+        </template>
+      </WindowedScroller>
+    </div>
   </div>
 </template>
 
@@ -413,40 +577,53 @@ function pageAt(rect: DOMRect): HTMLElement | null {
   display: flex;
   flex-direction: column;
 }
-.paged-view-scroll {
-  /* fills its column as a split pane does (SplitPane.vue: flex 1, min-height 0) */
+/* the document's stylesheet scope around the pages and the paginator's measurer; fills its column as a split pane does (SplitPane.vue: flex 1, min-height 0) */
+.paged-view-scope {
+  position: relative;
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  /* the view keeps its own reading position: no browser scroll anchoring while pages are added below */
-  overflow-anchor: none;
-  /* the scrollbar's room kept from the start: it appears once the laid-out pages outgrow the window, and the pages (and a fit
-     zoom) would shift sideways each time it comes or goes while the layout runs */
-  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+}
+.paged-view-scope > :deep(.windowed-scroller) {
+  flex: 1;
+  min-height: 0;
+}
+/* the paginator's stylesheet and its hidden measurer (pagedView.ts): takes no room */
+.paged-view-engine {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.paged-view-scope :deep(.paged-view-scroll) {
   background: var(--bg-secondary);
   /* the paper follows the theme */
   --paged-page-background: var(--bg-primary);
   --paged-page-color: var(--text-primary);
 }
-.paged-view-scroll:focus { outline: none; }
+.paged-view-scope :deep(.paged-view-scroll:focus) { outline: none; }
+/* page at a time: a row comes to rest at its page's top, not at the gap above it */
+.paged-view-scope :deep(.paged-view-scroll .windowed-scroller-row) {
+  scroll-margin-block-start: calc(-1 * var(--paged-row-lead));
+}
 /* white paper whatever the theme: dark text on it */
-.paged-view-scroll.paper-white {
+.paged-view-scope :deep(.paged-view-scroll.paper-white) {
   --paged-page-background: #fff;
   --paged-page-color: #000;
   color-scheme: light;
 }
 /* flat pages: the paginator's own shadow around each page (pagedView.ts VIEW_CSS) off */
-.paged-view-scroll.flat-pages :deep(.paged-page) {
+.paged-view-scope :deep(.paged-view-scroll.flat-pages .paged-page) {
   box-shadow: none;
 }
-.paged-view-scroll :deep(mark.search-match),
-.paged-view-scroll :deep(mark.search-match-continued) {
+.paged-view-scope :deep(mark.search-match),
+.paged-view-scope :deep(mark.search-match-continued) {
   background: rgba(255, 165, 0, 0.4);
   color: inherit;
   border-radius: 2px;
 }
-.paged-view-scroll :deep(mark.search-match.current),
-.paged-view-scroll :deep(mark.search-match-continued.current) {
+.paged-view-scope :deep(mark.search-match.current),
+.paged-view-scope :deep(mark.search-match-continued.current) {
   background: rgba(255, 165, 0, 0.9);
   color: #000;
 }
