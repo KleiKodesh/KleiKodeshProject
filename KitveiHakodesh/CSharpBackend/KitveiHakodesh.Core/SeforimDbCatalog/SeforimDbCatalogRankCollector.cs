@@ -50,7 +50,7 @@ public sealed partial class SeforimDbCatalogIndex
         var words = queryWords.Where(w => !string.Equals(w, SeforimDbCatalogRankingKeys.GenericTitleWord, StringComparison.Ordinal)).ToList();
         if (words.Count == 0) return covered;
         using var matches = index.Search(Q.Terms(FieldBookTitle, words),
-            Q.Request([FieldBookTitleWordsDv, FieldBookTitleWordCountDv, FieldBookIdDv], words.Select(w => (FieldBookTitle, w))));
+            Q.Request([FieldBookTitleWordsDv, FieldBookTitleWordCountDv, FieldBookIdDv], words.Select(w => (FieldBookTitle, w))), ct);
         if (matches.Count == 0) return covered;
         var needed = Column(matches, 0);
         var wordCounts = Column(matches, 1);
@@ -74,7 +74,7 @@ public sealed partial class SeforimDbCatalogIndex
         // ── Per search ─────────────────────────────────────────────────────────────
         private readonly CancellationToken _ct;
         private readonly List<SeforimDbCatalogTextNormalizer.QueryToken> _tokens;
-        private readonly HashSet<int>? _literalDocIds;
+        private readonly string? _literalQuery;
         private readonly Dictionary<int, CoveredTitle> _coveredTitles;
         private readonly HashSet<string> _queryWords;
         private readonly List<string> _quotedKeys;
@@ -96,16 +96,18 @@ public sealed partial class SeforimDbCatalogIndex
         private readonly Func<int, List<int>> _positionsOfOrderWord;
 
         // ── Per search result (one engine search; arrays indexed by match) ──────────
-        // The requested terms: per word slot, its path (with positions), leaf, author and
-        // catalog presence; then the quoted keys.
-        private const int PathTerm = 0, LeafTerm = 1, AuthorTerm = 2, CatalogTerm = 3, TermsPerWord = 4;
+        // The requested terms: per word slot its path (with positions); presence bits per word
+        // slot for leaf, author and catalog, then the quoted keys; flag 0 = the literal query.
+        private const int LeafTerm = 0, AuthorTerm = 1, CatalogTerm = 2, TermsPerWord = 3;
+        private const int LiteralFlag = 0;
         private const int ColBook = 0, ColLevel = 1, ColStructure = 2, ColLeafDistinct = 3, ColLeafAdds = 4, ColMainWork = 5, ColTreeOrder = 6, ColSeq = 7;
         private DocumentMatches? _matches;
         private ulong[] _addresses = [];
         private ulong[][] _columns = [];
         private DocumentPositions[] _pathPositions = [];
         private int[][] _pathStarts = [];               // per word: each match's first value index in its positions
-        private uint[][] _leafCounts = [], _authorCounts = [], _catalogCounts = [], _quotedCounts = [];
+        private DocumentPresence _presence = new(), _flags = new();
+        private bool Present(int m, int word, int kind) => _presence.Holds(m, word * TermsPerWord + kind);
 
         // ── Per doc ────────────────────────────────────────────────────────────────
         private readonly bool[] _onPath, _onAuthor, _onLeaf, _onCatalog;
@@ -124,12 +126,12 @@ public sealed partial class SeforimDbCatalogIndex
 
         public RankCollector(
             CancellationToken ct, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, VariantLookup? variants,
-            HashSet<int>? literalDocIds, Dictionary<int, CoveredTitle> coveredTitles,
+            string? literalQuery, Dictionary<int, CoveredTitle> coveredTitles,
             HashSet<string> queryWords, Dictionary<string, int> queryCounts, List<string> orderWords, HashSet<string>? queryQuotedKeys)
         {
             _ct = ct;
             _tokens = tokens;
-            _literalDocIds = literalDocIds;
+            _literalQuery = literalQuery;
             _coveredTitles = coveredTitles;
             _queryWords = queryWords;
             _quotedKeys = queryQuotedKeys is null ? [] : [.. queryQuotedKeys];
@@ -184,21 +186,24 @@ public sealed partial class SeforimDbCatalogIndex
             return _words.Count - 1;
         }
 
-        /// <summary>The search request: the columns and the terms the keys read, for every match.</summary>
+        /// <summary>The search request: the columns; the path terms' positions; the leaf, author,
+        /// catalog and quoted-key terms' presence bits; and the literal query as flag
+        /// <see cref="LiteralFlag"/>.</summary>
         public string Request()
         {
-            var terms = new List<(string, string)>();
+            var paths = new List<(string, string)>();
+            var presence = new List<(string, string)>();
             foreach (var word in _words)
             {
-                terms.Add((FieldFullTocPath, word));
-                terms.Add((FieldLeafWords, word));
-                terms.Add((FieldAuthor, word));
-                terms.Add((FieldCatalog, word));
+                paths.Add((FieldFullTocPath, word));
+                presence.Add((FieldLeafWords, word));
+                presence.Add((FieldAuthor, word));
+                presence.Add((FieldCatalog, word));
             }
-            foreach (var key in _quotedKeys) terms.Add((FieldQuotedKey, key));
+            foreach (var key in _quotedKeys) presence.Add((FieldQuotedKey, key));
             return Q.Request(
                 [FieldBookIdDv, FieldLevelDv, FieldStructureDv, FieldLeafDistinctWordsDv, FieldLeafAddsTitleWordDv, FieldMainWorkDv, FieldTreeOrderDv, FieldDocSeq],
-                terms);
+                paths, presence: presence, flags: _literalQuery is null ? null : [_literalQuery]);
         }
 
         /// <summary>PHASE 1, every match of <paramref name="matches"/>, in the order the build added
@@ -214,25 +219,18 @@ public sealed partial class SeforimDbCatalogIndex
             for (int c = 0; c < _columns.Length; c++) _columns[c] = Column(matches, c);
             _pathPositions = new DocumentPositions[_words.Count];
             _pathStarts = new int[_words.Count][];
-            _leafCounts = new uint[_words.Count][];
-            _authorCounts = new uint[_words.Count][];
-            _catalogCounts = new uint[_words.Count][];
             for (int w = 0; w < _words.Count; w++)
             {
                 _ct.ThrowIfCancellationRequested();
-                var path = matches.Positions(w * TermsPerWord + PathTerm);
+                var path = matches.Positions(w);
                 _pathPositions[w] = path;
                 var starts = new int[n];
                 int at = 0;
                 for (int i = 0; i < n; i++) { starts[i] = at; at += (int)path.Counts[i]; }
                 _pathStarts[w] = starts;
-                _leafCounts[w] = matches.Positions(w * TermsPerWord + LeafTerm).Counts;
-                _authorCounts[w] = matches.Positions(w * TermsPerWord + AuthorTerm).Counts;
-                _catalogCounts[w] = matches.Positions(w * TermsPerWord + CatalogTerm).Counts;
             }
-            _quotedCounts = new uint[_quotedKeys.Count][];
-            for (int k = 0; k < _quotedKeys.Count; k++)
-                _quotedCounts[k] = matches.Positions(_words.Count * TermsPerWord + k).Counts;
+            _presence = matches.Presence();
+            _flags = matches.Flags();
 
             var order = new int[n];
             for (int i = 0; i < n; i++) order[i] = i;
@@ -268,9 +266,9 @@ public sealed partial class SeforimDbCatalogIndex
             int structureId = (int)_columns[ColStructure][m];
             var keys = new RankKeys
             {
-                // Literal when there is no literal set (variant search never ran, so every hit
-                // is by definition literal) or the doc is in it.
-                IsLiteral = _literalDocIds is null || _literalDocIds.Contains(docSeq),
+                // Literal when there is no literal query (every hit is by definition literal)
+                // or the doc also matches it.
+                IsLiteral = _literalQuery is null || _flags.Holds(m, LiteralFlag),
                 Level = level,
                 IsAltToc = level > 0 && structureId != RegularTocStructureId,
             };
@@ -291,7 +289,7 @@ public sealed partial class SeforimDbCatalogIndex
             }
             else
             {
-                foreach (int w in _leafWord) _onLeaf[w] = _leafCounts[w][m] > 0;
+                foreach (int w in _leafWord) _onLeaf[w] = Present(m, w, LeafTerm);
                 keys.LeafCovered = LeafCovered(m);
                 keys.LeafAddsWord = keys.LeafCovered && _columns[ColLeafAdds][m] != 0;
             }
@@ -342,8 +340,8 @@ public sealed partial class SeforimDbCatalogIndex
                 for (int i = 0; i < _words.Count; i++)
                 {
                     _onPath[i] = _pathPositions[i].Counts[m] > 0;
-                    _onAuthor[i] = _authorCounts[i][m] > 0;
-                    _onCatalog[i] = _catalogCounts[i][m] > 0;
+                    _onAuthor[i] = Present(m, i, AuthorTerm);
+                    _onCatalog[i] = Present(m, i, CatalogTerm);
                 }
                 var keys = entry.Keys;
                 keys.MainWork = (int)_columns[ColMainWork][m];
@@ -358,8 +356,8 @@ public sealed partial class SeforimDbCatalogIndex
                     keys.CollectionNamed = true;
                     keys.MatchesTitleOrAuthor = true;
                 }
-                foreach (var q in _quotedCounts)
-                    if (q[m] > 0) { keys.QuotedFormMatch = true; break; }
+                for (int k = 0; k < _quotedKeys.Count; k++)
+                    if (_presence.Holds(m, _words.Count * TermsPerWord + k)) { keys.QuotedFormMatch = true; break; }
                 keys.AuthorNamed = EveryToken(AuthorOnly);
                 entry.Keys = keys;
                 entries[idx] = entry;

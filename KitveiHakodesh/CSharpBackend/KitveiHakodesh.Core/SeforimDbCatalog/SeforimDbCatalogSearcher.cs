@@ -134,9 +134,10 @@ public sealed partial class SeforimDbCatalogIndex
         public static string TermU64(string field, ulong value) => $"{{\"type\":\"term\",\"field\":{Str(field)},\"value\":{value}}}";
         public static string Terms(string field, IEnumerable<string> values) => $"{{\"type\":\"terms\",\"field\":{Str(field)},\"values\":[{string.Join(",", values.Select(Str))}]}}";
         public static string Prefix(string field, string value) => $"{{\"type\":\"prefix\",\"field\":{Str(field)},\"value\":{Str(value)}}}";
-        /// <summary>Lucene's FuzzyQuery(term, maxEdits): transpositions count one edit, no prefix.</summary>
+        /// <summary>Lucene's FuzzyQuery(term, maxEdits): transpositions count one edit, no prefix, its 50 best terms
+        /// over the whole index by similarity 1 - edits / min(length), terms of similarity 0 or less dropped.</summary>
         public static string Fuzzy(string field, string value, int distance) =>
-            $"{{\"type\":\"fuzzy\",\"field\":{Str(field)},\"value\":{Str(value)},\"distance\":{distance},\"transposition\":true}}";
+            $"{{\"type\":\"fuzzy\",\"field\":{Str(field)},\"value\":{Str(value)},\"distance\":{distance},\"transposition\":true,\"max_expansions\":50,\"expansion_rank\":\"relative_similarity\"}}";
         public static string Const(string query, float score) =>
             $"{{\"type\":\"const\",\"score\":{score.ToString("R", System.Globalization.CultureInfo.InvariantCulture)},\"query\":{query}}}";
         public static string Bool(IEnumerable<string>? must = null, IEnumerable<string>? should = null, IEnumerable<string>? mustNot = null)
@@ -156,11 +157,17 @@ public sealed partial class SeforimDbCatalogIndex
         }
 
         /// <summary>The search's request: fast columns and the terms whose positions (or presence) to read.</summary>
-        public static string Request(IEnumerable<string> fast, IEnumerable<(string Field, string Value)>? positions = null, bool scores = false)
+        public static string Request(IEnumerable<string> fast, IEnumerable<(string Field, string Value)>? positions = null, bool scores = false,
+            IEnumerable<(string Field, string Value)>? presence = null, IEnumerable<string>? flags = null)
         {
+            static string TermList(IEnumerable<(string Field, string Value)> terms)
+                => string.Join(",", terms.Select(p => $"{{\"field\":{Str(p.Field)},\"value\":{Str(p.Value)}}}"));
             var sb = new StringBuilder("{\"fast\":[").Append(string.Join(",", fast.Select(Str))).Append("],\"positions\":[");
-            if (positions is not null)
-                sb.Append(string.Join(",", positions.Select(p => $"{{\"field\":{Str(p.Field)},\"value\":{Str(p.Value)}}}")));
+            if (positions is not null) sb.Append(TermList(positions));
+            sb.Append("],\"presence\":[");
+            if (presence is not null) sb.Append(TermList(presence));
+            sb.Append("],\"flags\":[");
+            if (flags is not null) sb.Append(string.Join(",", flags));
             return sb.Append("],\"scores\":").Append(scores ? "true" : "false").Append('}').ToString();
         }
 
@@ -197,19 +204,6 @@ public sealed partial class SeforimDbCatalogIndex
             at += (int)n;
         }
         return values;
-    }
-
-    /// <summary>The ids of the matches (docSeq: the order the build added them), for a set test.</summary>
-    private static HashSet<int> MatchSeqs(DocumentMatches matches, int seqColumn, CancellationToken ct)
-    {
-        var set = new HashSet<int>(matches.Count);
-        var seqs = Column(matches, seqColumn);
-        for (int i = 0; i < seqs.Length; i++)
-        {
-            if ((i & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
-            set.Add((int)seqs[i]);
-        }
-        return set;
     }
 
     // ── Search ──────────────────────────────────────────────────────────────────
@@ -338,14 +332,12 @@ public sealed partial class SeforimDbCatalogIndex
             SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryWordCount, ct);
 
         // Accuracy-first ranking: literal (exact / non-variant) matches rank ahead of
-        // variant/fuzzy-only ones. To tag each hit, run the strict literal query (no
-        // variants, no fuzzy) into a doc-ID set; a hit is literal iff it is in that set.
-        ct.ThrowIfCancellationRequested();
-        HashSet<int> literalDocIds;
-        using (var literal = index.Search(Scoped(BuildQuery(tokens, fuzzy: false, variants: null), scope, exclude), Q.Request([FieldDocSeq])))
-            literalDocIds = MatchSeqs(literal, 0, ct);
+        // variant/fuzzy-only ones. To tag each hit, the strict literal query (no variants, no
+        // fuzzy) rides along each pass as a flag: a hit is literal iff it also matches it (the
+        // pass's own scope and exclusion already hold for every hit).
+        var literalQuery = BuildQuery(tokens, fuzzy: false, variants: null);
 
-        var pass = new PassInputs(tokens, variants, literalDocIds, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
+        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
 
         // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
         var hits = RankPass(index, pass, fuzzy: false, ct, sources);
@@ -441,7 +433,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>What both passes of one search share: the query-side sets and the per-search
     /// index tables, built once.</summary>
     private sealed record PassInputs(
-        List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, HashSet<int>? LiteralDocIds,
+        List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, string? LiteralQuery,
         Dictionary<int, CoveredTitle> CoveredTitles, HashSet<string> QueryWords, Dictionary<string, int> QueryCounts,
         List<string> OrderWords, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude);
 
@@ -459,10 +451,10 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>The thin, fully ordered match list of one pass (doc id, book, level, tree order, keys): matching, both per-book set rules and the ordering, all uncapped. No stored field is read.</summary>
     private List<RankedEntry> RankPass(DocumentsIndex index, PassInputs pass, bool fuzzy, CancellationToken ct, List<DocumentMatches> sources)
     {
-        var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralDocIds, pass.CoveredTitles,
+        var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralQuery, pass.CoveredTitles,
             pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
         ct.ThrowIfCancellationRequested();
-        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector.Request());
+        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector.Request(), ct);
         sources.Add(matches);   // freed with the search's other match sets, whatever survives
         var entries = collector.Collect(matches);
         if (entries.Count == 0) return entries;

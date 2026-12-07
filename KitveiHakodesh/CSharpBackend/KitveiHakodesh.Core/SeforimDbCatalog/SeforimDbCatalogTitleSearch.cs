@@ -101,7 +101,7 @@ public sealed partial class SeforimDbCatalogIndex
     private static List<int> RankedBookIds(DocumentsIndex index, string query, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var matches = index.Search(query, Q.Request([FieldBookTitleWordsDv, FieldTreeOrderDv, FieldBookIdDv, FieldDocSeq], scores: true));
+        using var matches = index.Search(query, Q.Request([FieldBookTitleWordsDv, FieldTreeOrderDv, FieldBookIdDv, FieldDocSeq], scores: true), ct);
         var scores = matches.Scores();
         var distinct = Column(matches, 0);
         var treeOrder = Column(matches, 1);
@@ -127,7 +127,7 @@ public sealed partial class SeforimDbCatalogIndex
     private static bool AnyMatch(DocumentsIndex index, string query, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var matches = index.Search(query, Q.Request([]));
+        using var matches = index.Search(query, Q.Request([]), ct);
         return matches.Count > 0;
     }
 
