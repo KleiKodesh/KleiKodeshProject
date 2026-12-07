@@ -48,6 +48,8 @@ const option = (name, fallback) => options(name)[0] ?? fallback
 const sides = options('--side').map((s) => { const [name, dir] = s.split('='); return { name, dir: path.resolve(dir) } })
 if (sides.length === 0) throw new Error('--side name=<app folder> is required')
 const rounds = Number(option('--rounds', '7'))
+/** Which parts to run (default all): startup,wordpane,book,search. */
+const phases = new Set(option('--phases', 'startup,wordpane,book,search').split(','))
 const work = path.resolve(option('--work', 'C:\\speed-rig'))
 const docs = option('--docs', null)
 const idleSeconds = Number(option('--idle', '150'))
@@ -263,8 +265,10 @@ const USER_QUERIES = ['תורה', 'שבת', 'table', 'picture', 'document', 'cha
 const DICT_WORDS = ['אב', 'בית', 'שלום', 'נפש', 'דרך', 'חסד', 'אמת']
 
 /** One measurement; a failure is logged and the run goes on (the metric just has no sample). */
-async function attempt(what, fn) {
-  try { await fn() } catch (e) { log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) }
+async function attempt(what, fn, limitMs = 300_000) {
+  let timer
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no end in ${limitMs} ms`)), limitMs) })
+  try { await Promise.race([fn(), limit]) } catch (e) { log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) } finally { clearTimeout(timer) }
 }
 
 const HOME_BOX = { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', gapMs: 90, quietMs: 1500 }
@@ -339,7 +343,7 @@ async function clickLineForCommentary(browser, page, n) {
     for (const w of window.__khTest.allHostWindows()) w.addEventListener('mousedown', () => resolve(performance.now()), { once: true, capture: true })
   }))
   await pg.mouse.click(pt.x, pt.y)
-  const t0 = await clicked
+  const t0 = await Promise.race([clicked, new Promise((_, reject) => setTimeout(() => reject(new Error('the click reached no app window')), 10_000))])
   const drawn = await waitDrawn(page, COMMENTARY_LINE, before, 30_000)
   return drawn.at - t0
 }
@@ -353,6 +357,10 @@ async function bookSession(side) {
   const run = await launch(side)
   await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
   const { browser, page } = await attach(run)
+  // the page's own "[service] <- op N ms" lines, printed after each timed step: which calls the wait was made of
+  let calls = []
+  page.on('console', (m) => { const t = m.text(); if (t.startsWith('[service] <-')) calls.push(t.slice(13)) })
+  const showCalls = (step) => { log(`  BOOKCALL ${side.name} ${step}: ${calls.join(' | ') || '(none)'}`); calls = [] }
   try {
     await openRoute(page, '/', HOME_BOX.inputSelector)
     const ids = {}
@@ -363,14 +371,21 @@ async function bookSession(side) {
         await attempt(`open ${title}`, async () => {
           await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route === '/book-view') s.closeTab(t.id) })
           await waitFor('no book lines', async () => (await firstText(page, BOOK_LINE)) == null, 10_000, 20)
+          calls = []
           const t0 = await page.evaluate(([id, title]) => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId: id }); return t }, [ids[title], title])
           const drawn = await waitDrawn(page, BOOK_LINE)
           record(`book view: open a book -> lines on screen${round === 0 ? ' (first open)' : ''}`, side.name, drawn.at - t0)
+          showCalls(`open ${title} ${(drawn.at - t0).toFixed(0)} ms`)
           if (!(await page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))))) {
             await page.evaluate(() => window.__khTest.bookViewStore.toggleCommentaryPanel('bottom'))
             await waitFor('commentary panel', () => page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))), 10_000, 20)
           }
-          for (const n of [2, 5]) record('book view: click a line -> commentaries on screen', side.name, await clickLineForCommentary(browser, page, n))
+          for (const n of [2, 5]) {
+            calls = []
+            const ms = await clickLineForCommentary(browser, page, n)
+            record('book view: click a line -> commentaries on screen', side.name, ms)
+            showCalls(`click line ${n} of ${title} ${ms.toFixed(0)} ms`)
+          }
         })
       }
     }
@@ -595,16 +610,16 @@ let failed = false
 try {
   fs.mkdirSync(work, { recursive: true })
   for (const [i, side] of sides.entries()) await prepare(side, docs, i > 0 ? sides[0] : null)
-  for (const side of sides) await attempt(`boot calls ${side.name}`, () => bootCalls(side))
+  if (phases.has('startup')) for (const side of sides) await attempt(`boot calls ${side.name}`, () => bootCalls(side))
   // startup: rotate the order each round, so no side always goes first
-  for (let r = 0; r < rounds; r++) {
+  for (let r = 0; r < rounds && phases.has('startup'); r++) {
     for (let i = 0; i < sides.length; i++) {
       const side = sides[(i + r) % sides.length]
       log(`startup round ${r} ${side.name}`)
       await timeStartup(side)
     }
   }
-  for (let r = 0; r < rounds; r++) {
+  for (let r = 0; r < rounds && phases.has('wordpane'); r++) {
     for (let i = 0; i < sides.length; i++) {
       const side = sides[(i + r) % sides.length]
       log(`word pane round ${r} ${side.name}`)
@@ -612,8 +627,8 @@ try {
     }
   }
   // book view: open, commentaries, the full-text page; then starts with that book restored
-  for (const side of sides) { log(`book session ${side.name}`); await attempt(`book session ${side.name}`, () => bookSession(side)) }
-  for (let r = 0; r < rounds; r++) {
+  if (phases.has('book')) for (const side of sides) { log(`book session ${side.name}`); await attempt(`book session ${side.name}`, () => bookSession(side), 900_000) }
+  for (let r = 0; r < rounds && phases.has('book'); r++) {
     for (let i = 0; i < sides.length; i++) {
       const side = sides[(i + r) % sides.length]
       log(`book startup round ${r} ${side.name}`)
@@ -623,7 +638,7 @@ try {
   }
   // searches: one session per side, twice, in the order A B B A
   const order = [...sides, ...[...sides].reverse()]
-  for (const side of order) { log(`search session ${side.name}`); await searchSession(side, docs) }
+  if (phases.has('search')) for (const side of order) { log(`search session ${side.name}`); await searchSession(side, docs) }
 } catch (e) {
   failed = true
   log(`ERROR ${e.stack ?? e}`)

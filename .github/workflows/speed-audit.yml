@@ -17,6 +17,9 @@ on:
       rounds:
         description: "Startup launches per side"
         default: "7"
+      phases:
+        description: "Parts to run: startup,wordpane,book,search"
+        default: "startup,wordpane,book,search"
 
 permissions:
   contents: read
@@ -104,7 +107,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' }
           $sideArgs = $env:SIDES.Split(' ') | ForEach-Object { '--side'; "$_=C:\speed-rig\$_\app" }
-          node e2e-hosted/speed-audit.mjs @sideArgs --rounds ${{ inputs.rounds || '7' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
+          node e2e-hosted/speed-audit.mjs @sideArgs --rounds ${{ inputs.rounds || '7' }} --phases ${{ inputs.phases || 'startup,wordpane,book,search' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
 
       - name: Logs
         if: always()
