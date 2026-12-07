@@ -144,9 +144,9 @@ namespace KitveiHakodeshLib
                         case "readTxtFileContent":await _localFile.HandleReadTxtFileContent(root, id); break;
                         case "disposeLocalFileHost": _localFile.HandleDisposeLocalFileHost(root, id); break;
                         case "htmlPageMode": _localFile.HandleHtmlPageMode(root, id); break;
-                        case "appReady": HandleAppReady(id); break;
+                        case "appReady": PdfOpenLog.Startup("page appReady"); HandleAppReady(id); break;
                         // The restored view has fetched and painted: the snapshot splash can go.
-                        case "contentReady": _HideSplash(); OnContentReady(); break;
+                        case "contentReady": PdfOpenLog.Startup("page contentReady"); _HideSplash(); OnContentReady(); break;
                         case "persistenceFlushed": _persistenceFlushAck?.TrySetResult(true); break;
                         case "unsavedQuitConfirmed": UnsavedQuitConfirmed(); break;
                         // The page pushes whether any open PDF has unsaved edits, whenever that changes.

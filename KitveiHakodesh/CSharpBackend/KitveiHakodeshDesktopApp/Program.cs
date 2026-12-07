@@ -81,8 +81,9 @@ namespace KitveiHakodeshDesktopApp
             }
 
             // Hosted e2e rig (HostTestMode): a standalone instance that never hands off to,
-            // or takes requests from, the user's running app.
-            if (IsHostTestMode())
+            // or takes requests from, the user's running app. KH_TEST_FULL_START=1 (the speed rig, on a
+            // machine with no other copy of the app): the real startup path below instead.
+            if (IsHostTestMode() && Environment.GetEnvironmentVariable("KH_TEST_FULL_START") != "1")
             {
                 RunTestInstance();
                 return;
@@ -154,6 +155,7 @@ namespace KitveiHakodeshDesktopApp
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void RunFirstInstance()
         {
+            KitveiHakodeshLib.PdfOpenLog.Startup("main");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             StartServiceEarly();
