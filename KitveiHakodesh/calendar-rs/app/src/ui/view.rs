@@ -81,7 +81,8 @@ fn compact(app: &mut App, c: &mut Canvas, area: RECT) {
         let pad = c.px(12.0);
         let line = mix(t.bg, t.border, 0.8);
         for row in app.week.clone() {
-            let rh = c.px(88.0);
+            // The seven days fill the window's height (no shorter than the pills need).
+            let rh = ((area.bottom - area.top) / 7).max(c.px(72.0));
             let r = rect(area.left, y, area.right - area.left, rh);
             day_row(app, c, r, &row);
             // The pills, bottom left of the row's middle (after the Gregorian date).

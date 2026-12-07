@@ -38,7 +38,7 @@ use gfx::{Canvas, Fonts, Theme};
 
 const SETTINGS_FILE: &str = "calendar-settings.json";
 /// Narrower than this (logical pixels) the window shows the week with the zmanim below it.
-const COMPACT_WIDTH: f32 = 860.0;
+const COMPACT_WIDTH: f32 = 560.0;
 /// The default client size: the installer's window (Build/installer-rs/ui/app.slint).
 const DEFAULT_SIZE: (i32, i32) = (640, 460);
 const TIMER_NOW: usize = 1;
@@ -332,8 +332,11 @@ impl App {
     /// grows and shrinks with the window, in 5% steps), times the user's zoom.
     fn scale(&self) -> f32 {
         let (w, h) = self.logical_size();
-        let fit =
-            if self.compact() { (w / 640.0).clamp(0.85, 1.3) } else { (w / 1180.0).min(h / 760.0).clamp(0.85, 1.6) };
+        let fit = if self.compact() {
+            (w / COMPACT_WIDTH).min(h / 460.0).clamp(0.6, 1.0)
+        } else {
+            (w / 1180.0).min(h / 760.0).clamp(0.55, 1.6)
+        };
         let fit = (fit * 20.0).round() / 20.0;
         self.s * fit * self.settings.zoom.unwrap_or(1.0)
     }
@@ -347,7 +350,7 @@ impl App {
         (rc.right as f32 / self.s, rc.bottom as f32 / self.s)
     }
 
-    /// A narrow window (as the installer's, the default size): the week with the zmanim and the
+    /// A very narrow window: the week with the zmanim and the
     /// learning below it instead of beside it.
     fn compact(&self) -> bool {
         self.logical_size().0 < COMPACT_WIDTH
@@ -717,7 +720,7 @@ fn shot_step() {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
                 // The dark main window is wide (month and side panel) and shows the learning tab;
-                // the light one was the default, narrow size.
+                // the light one is the default (installer) size.
                 act(Action::Tab(1));
                 unsafe {
                     let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
