@@ -5,7 +5,7 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{IntersectClipRect, RestoreDC, SaveDC};
 
 use super::gfx::*;
-use super::{Action, App, Menu};
+use super::{Action, App, Menu, icons};
 use crate::model;
 
 pub const HEADER: f32 = 48.0;
@@ -15,8 +15,8 @@ pub const TABS: f32 = 40.0;
 
 use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_RIGHT};
 
-/// A Segoe icon button, flat: a fill on hover, the accent tint when on.
-fn icon_button(app: &mut App, c: &mut Canvas, r: RECT, icon: &str, on: bool, tint: Color, action: Action) {
+/// An icon button (the widget's Fluent icon), flat: a fill on hover, the accent tint when on.
+fn icon_button(app: &mut App, c: &mut Canvas, r: RECT, icon: &'static Icon, on: bool, tint: Color, action: Action) {
     let t = app.theme;
     let hover = contains(&r, app.mouse.0, app.mouse.1);
     if on {
@@ -24,7 +24,8 @@ fn icon_button(app: &mut App, c: &mut Canvas, r: RECT, icon: &str, on: bool, tin
     } else if hover {
         c.round(r, Some(t.hover), None, 4.0);
     }
-    c.text(r, icon, ICON, if on { t.accent } else { tint }, LINE | DT_CENTER);
+    let size = if icon.view < 20.0 { 16.0 } else { 20.0 };
+    c.icon(r, icon, if on { t.accent } else { tint }, size);
     app.hits.push((r, action));
 }
 
@@ -131,19 +132,32 @@ fn header(app: &mut App, c: &mut Canvas, w: i32) {
     let dark = app.theme.dark;
     let panel = !app.settings.hide_side_panel;
     let weekly = app.settings.weekly;
-    let buttons: [(Option<&str>, bool, Action); 11] = [
-        (Some("\u{E8C0}"), weekly, Action::Weekly),
-        (Some("\u{E787}"), !weekly, Action::Monthly),
+    // "Open Kitvei Hakodesh" only where it is installed (beside the calendar or one folder up).
+    let kitvei = app.has_kitvei;
+    let buttons: Vec<(Option<&'static Icon>, bool, Action)> = [
+        (Some(&icons::CALENDAR_AGENDA_20_REGULAR), weekly, Action::Weekly),
+        (Some(&icons::CALENDAR_MONTH_20_REGULAR), !weekly, Action::Monthly),
         (None, false, Action::Today),
-        (Some("\u{E8A7}"), false, Action::OpenApp),
-        (Some(if dark { "\u{E706}" } else { "\u{E708}" }), false, Action::ToggleTheme),
-        (Some("\u{E90C}"), panel, Action::TogglePanel),
-        (Some("\u{EA8F}"), false, Action::Reminders),
-        (Some("\u{E80F}"), false, Action::Today),
+        (Some(&icons::KITVEI), false, Action::OpenApp),
+        (
+            Some(if dark { &icons::WEATHER_MOON_20_REGULAR } else { &icons::BRIGHTNESS_HIGH_20_REGULAR }),
+            false,
+            Action::ToggleTheme,
+        ),
+        (
+            Some(if panel { &icons::PANEL_LEFT_20_FILLED } else { &icons::PANEL_LEFT_20_REGULAR }),
+            panel,
+            Action::TogglePanel,
+        ),
+        (Some(&icons::ALERT_20_REGULAR), false, Action::Reminders),
+        (Some(&icons::HOME_20_REGULAR), false, Action::Today),
         (None, false, Action::Today),
-        (Some("\u{E76B}"), false, Action::Next),
-        (Some("\u{E76C}"), false, Action::Prev),
-    ];
+        (Some(&icons::CHEVRON_LEFT_20_REGULAR), false, Action::Next),
+        (Some(&icons::CHEVRON_RIGHT_20_REGULAR), false, Action::Prev),
+    ]
+    .into_iter()
+    .filter(|(_, _, a)| kitvei || *a != Action::OpenApp)
+    .collect();
     let b = c.px(30.0);
     let sep = c.px(9.0);
     let total: i32 = buttons.iter().map(|(i, _, _)| if i.is_some() { b + gap } else { sep }).sum();
@@ -417,7 +431,7 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
 
         let b = c.px(28.0);
         if app.side_tab == 0 {
-            icon_button(app, c, rect(x, y, b, b), "\u{E713}", false, t.muted, Action::Settings);
+            icon_button(app, c, rect(x, y, b, b), &icons::SETTINGS_20_REGULAR, false, t.muted, Action::Settings);
             let path = app.place_path.clone();
             let path_r = rect(x + b + c.px(6.0), y, wdt - b - c.px(6.0), b);
             c.text(path_r, &path, LABEL_BOLD, t.text, LINE | RTL);
@@ -501,15 +515,31 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
         } else {
             let mut bx = x;
             if app.has_log {
-                icon_button(app, c, rect(bx, y, b, b), "\u{E8A5}", false, t.muted, Action::OpenLog);
+                icon_button(app, c, rect(bx, y, b, b), &icons::EXCEL, false, t.muted, Action::OpenLog);
                 bx += b + c.px(2.0);
-                icon_button(app, c, rect(bx, y, b, b), "\u{E838}", false, t.muted, Action::ShowLog);
+                icon_button(app, c, rect(bx, y, b, b), &icons::FOLDER_OPEN_20_REGULAR, false, t.muted, Action::ShowLog);
                 bx += b + c.px(2.0);
             }
-            icon_button(app, c, rect(bx, y, b, b), "\u{E8DE}", false, t.muted, Action::ChooseFolder);
+            icon_button(
+                app,
+                c,
+                rect(bx, y, b, b),
+                &icons::FOLDER_ARROW_RIGHT_20_REGULAR,
+                false,
+                t.muted,
+                Action::ChooseFolder,
+            );
             bx += b + c.px(2.0);
             let reviews = app.settings.show_reviews;
-            icon_button(app, c, rect(bx, y, b, b), "\u{E8EE}", reviews, t.muted, Action::ToggleReviews);
+            icon_button(
+                app,
+                c,
+                rect(bx, y, b, b),
+                if reviews { &icons::ARROW_REPEAT_ALL_OFF_20_REGULAR } else { &icons::ARROW_REPEAT_ALL_20_REGULAR },
+                reviews,
+                t.muted,
+                Action::ToggleReviews,
+            );
             y += b + c.px(2.0);
             if !app.log_error.is_empty() {
                 let e = app.log_error.clone();
@@ -528,7 +558,7 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
                     app,
                     c,
                     mark,
-                    if times > 0 { "\u{EC61}" } else { "\u{EA3A}" },
+                    if times > 0 { &icons::CHECKMARK_CIRCLE_20_FILLED } else { &icons::CHECKMARK_CIRCLE_20_REGULAR },
                     false,
                     if times > 0 { t.accent } else { t.muted },
                     Action::Mark(i),
@@ -549,7 +579,7 @@ fn side_panel(app: &mut App, c: &mut Canvas, area: RECT) {
                         app,
                         c,
                         rect(row_right - u, y + (lh - u) / 2, u, u),
-                        "\u{E738}",
+                        &icons::SUBTRACT_16_REGULAR,
                         false,
                         t.muted,
                         Action::Unmark(i),

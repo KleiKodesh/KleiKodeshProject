@@ -4,6 +4,8 @@
 
 mod dialogs;
 mod gfx;
+#[rustfmt::skip]
+mod icons;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -114,6 +116,8 @@ pub struct App {
     /// All of today's zmanim passed: the side panel shows tomorrow's.
     tomorrow: bool,
     side_tab: usize,
+    /// Kitvei Hakodesh is installed (the "open" button shows only then).
+    has_kitvei: bool,
     mouse: (i32, i32),
     side_scroll: i32,
     side_content: i32,
@@ -938,6 +942,7 @@ pub fn run() {
             tip: None,
             tomorrow: false,
             side_tab: 0,
+            has_kitvei: system::kitvei_exe().is_some(),
             mouse: (-1, -1),
             side_scroll: 0,
             side_content: 0,

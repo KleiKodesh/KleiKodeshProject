@@ -86,7 +86,6 @@ pub const SECTION: Font = Font(14, 700, false);
 pub const DAY: Font = Font(18, 300, false);
 pub const DAY_BOLD: Font = Font(18, 700, false);
 pub const EVENT: Font = Font(11, 600, false);
-pub const ICON: Font = Font(14, 400, true);
 
 #[derive(Default)]
 pub struct Fonts {
@@ -217,6 +216,384 @@ impl Canvas<'_> {
             DrawTextW(self.dc, &mut wide(s), &mut r, flags | DT_CALCRECT | DT_NOPREFIX);
             SelectObject(self.dc, old);
             (r.right - r.left, r.bottom - r.top)
+        }
+    }
+}
+
+// ── Icons: SVG paths drawn smooth (4×4 samples a pixel), cached per size and colour ──────────
+
+/// How a path is filled: the button's colour, or the logo's gradient (from the bottom-right
+/// corner, `from`, to the top-left, `to`) at an opacity.
+#[derive(Clone, Copy)]
+pub enum Paint {
+    Current,
+    Gradient { from: Color, to: Color, opacity: f32 },
+}
+
+pub struct Path {
+    pub d: &'static str,
+    pub evenodd: bool,
+    pub paint: Paint,
+}
+
+/// An icon: square, `view` units a side (its SVG viewBox).
+pub struct Icon {
+    pub view: f32,
+    pub paths: &'static [Path],
+}
+
+/// An SVG path as polygons (curves and arcs flattened).
+fn flatten(d: &str) -> Vec<Vec<(f32, f32)>> {
+    let b = d.as_bytes();
+    let mut i = 0;
+    let skip = |i: &mut usize| {
+        while *i < b.len() && (b[*i] == b' ' || b[*i] == b',' || b[*i] == b'\n' || b[*i] == b'\t') {
+            *i += 1;
+        }
+    };
+    let num = |i: &mut usize| -> Option<f32> {
+        skip(i);
+        let start = *i;
+        if *i < b.len() && (b[*i] == b'-' || b[*i] == b'+') {
+            *i += 1;
+        }
+        let mut dot = false;
+        while *i < b.len() && (b[*i].is_ascii_digit() || (b[*i] == b'.' && !dot)) {
+            dot |= b[*i] == b'.';
+            *i += 1;
+        }
+        if *i < b.len() && (b[*i] == b'e' || b[*i] == b'E') {
+            *i += 1;
+            if *i < b.len() && (b[*i] == b'-' || b[*i] == b'+') {
+                *i += 1;
+            }
+            while *i < b.len() && b[*i].is_ascii_digit() {
+                *i += 1;
+            }
+        }
+        d[start..*i].parse().ok()
+    };
+    let flag = |i: &mut usize| -> Option<bool> {
+        skip(i);
+        let f = *b.get(*i)?;
+        *i += 1;
+        Some(f == b'1')
+    };
+    let mut polys: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut cur: Vec<(f32, f32)> = Vec::new();
+    let (mut x, mut y, mut sx, mut sy) = (0f32, 0f32, 0f32, 0f32);
+    let mut last_ctrl: Option<(f32, f32)> = None;
+    let mut cmd = b'M';
+    loop {
+        skip(&mut i);
+        if i >= b.len() {
+            break;
+        }
+        if b[i].is_ascii_alphabetic() {
+            cmd = b[i];
+            i += 1;
+        } else if cmd == b'M' {
+            cmd = b'L';
+        } else if cmd == b'm' {
+            cmd = b'l';
+        }
+        let rel = cmd.is_ascii_lowercase();
+        let (ox, oy) = if rel { (x, y) } else { (0.0, 0.0) };
+        let cubic = |cur: &mut Vec<(f32, f32)>, p0: (f32, f32), c1: (f32, f32), c2: (f32, f32), p: (f32, f32)| {
+            for k in 1..=12 {
+                let t = k as f32 / 12.0;
+                let m = 1.0 - t;
+                let a = m * m * m;
+                let bb = 3.0 * m * m * t;
+                let c = 3.0 * m * t * t;
+                let e = t * t * t;
+                cur.push((a * p0.0 + bb * c1.0 + c * c2.0 + e * p.0, a * p0.1 + bb * c1.1 + c * c2.1 + e * p.1));
+            }
+        };
+        let mut ctrl = None;
+        match cmd.to_ascii_uppercase() {
+            b'M' => {
+                let (Some(a), Some(c)) = (num(&mut i), num(&mut i)) else { break };
+                if cur.len() > 1 {
+                    polys.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                x = ox + a;
+                y = oy + c;
+                sx = x;
+                sy = y;
+                cur.push((x, y));
+            }
+            b'L' => {
+                let (Some(a), Some(c)) = (num(&mut i), num(&mut i)) else { break };
+                x = ox + a;
+                y = oy + c;
+                cur.push((x, y));
+            }
+            b'H' => {
+                let Some(a) = num(&mut i) else { break };
+                x = ox + a;
+                cur.push((x, y));
+            }
+            b'V' => {
+                let Some(a) = num(&mut i) else { break };
+                y = oy + a;
+                cur.push((x, y));
+            }
+            b'C' | b'S' => {
+                let c1 = if cmd.eq_ignore_ascii_case(&b'C') {
+                    let (Some(a), Some(c)) = (num(&mut i), num(&mut i)) else { break };
+                    (ox + a, oy + c)
+                } else {
+                    last_ctrl.map_or((x, y), |(cx, cy)| (2.0 * x - cx, 2.0 * y - cy))
+                };
+                let (Some(a), Some(c), Some(e), Some(f)) = (num(&mut i), num(&mut i), num(&mut i), num(&mut i)) else {
+                    break;
+                };
+                let c2 = (ox + a, oy + c);
+                let p = (ox + e, oy + f);
+                cubic(&mut cur, (x, y), c1, c2, p);
+                (x, y) = p;
+                ctrl = Some(c2);
+            }
+            b'Q' | b'T' => {
+                let q = if cmd.eq_ignore_ascii_case(&b'Q') {
+                    let (Some(a), Some(c)) = (num(&mut i), num(&mut i)) else { break };
+                    (ox + a, oy + c)
+                } else {
+                    last_ctrl.map_or((x, y), |(cx, cy)| (2.0 * x - cx, 2.0 * y - cy))
+                };
+                let (Some(e), Some(f)) = (num(&mut i), num(&mut i)) else { break };
+                let p = (ox + e, oy + f);
+                let c1 = (x + 2.0 / 3.0 * (q.0 - x), y + 2.0 / 3.0 * (q.1 - y));
+                let c2 = (p.0 + 2.0 / 3.0 * (q.0 - p.0), p.1 + 2.0 / 3.0 * (q.1 - p.1));
+                cubic(&mut cur, (x, y), c1, c2, p);
+                (x, y) = p;
+                ctrl = Some(q);
+            }
+            b'A' => {
+                let (Some(rx), Some(ry), Some(rot)) = (num(&mut i), num(&mut i), num(&mut i)) else { break };
+                let (Some(large), Some(sweep)) = (flag(&mut i), flag(&mut i)) else { break };
+                let (Some(e), Some(f)) = (num(&mut i), num(&mut i)) else { break };
+                let p = (ox + e, oy + f);
+                arc(&mut cur, (x, y), rx, ry, rot, large, sweep, p);
+                (x, y) = p;
+            }
+            b'Z' => {
+                if cur.len() > 1 {
+                    polys.push(std::mem::take(&mut cur));
+                }
+                x = sx;
+                y = sy;
+                cur.push((x, y));
+            }
+            _ => break,
+        }
+        last_ctrl = ctrl;
+    }
+    if cur.len() > 1 {
+        polys.push(cur);
+    }
+    polys
+}
+
+/// An SVG arc (endpoint form) as points, by its centre (SVG 1.1 implementation notes F.6).
+#[allow(clippy::too_many_arguments)]
+fn arc(out: &mut Vec<(f32, f32)>, p0: (f32, f32), rx: f32, ry: f32, rot: f32, large: bool, sweep: bool, p: (f32, f32)) {
+    let (mut rx, mut ry) = (rx.abs(), ry.abs());
+    if rx == 0.0 || ry == 0.0 || p0 == p {
+        out.push(p);
+        return;
+    }
+    let phi = rot.to_radians();
+    let (s, c) = phi.sin_cos();
+    let dx = (p0.0 - p.0) / 2.0;
+    let dy = (p0.1 - p.1) / 2.0;
+    let x1 = c * dx + s * dy;
+    let y1 = -s * dx + c * dy;
+    let l = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
+    if l > 1.0 {
+        rx *= l.sqrt();
+        ry *= l.sqrt();
+    }
+    let num = (rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1).max(0.0);
+    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+    let mut k = (num / den).sqrt();
+    if large == sweep {
+        k = -k;
+    }
+    let cx1 = k * rx * y1 / ry;
+    let cy1 = -k * ry * x1 / rx;
+    let cx = c * cx1 - s * cy1 + (p0.0 + p.0) / 2.0;
+    let cy = s * cx1 + c * cy1 + (p0.1 + p.1) / 2.0;
+    let ang = |ux: f32, uy: f32| uy.atan2(ux);
+    let t1 = ang((x1 - cx1) / rx, (y1 - cy1) / ry);
+    let mut dt = ang((-x1 - cx1) / rx, (-y1 - cy1) / ry) - t1;
+    let tau = std::f32::consts::TAU;
+    if sweep && dt < 0.0 {
+        dt += tau;
+    } else if !sweep && dt > 0.0 {
+        dt -= tau;
+    }
+    let n = ((dt.abs() / (std::f32::consts::PI / 16.0)).ceil() as usize).max(2);
+    for k in 1..=n {
+        let t = t1 + dt * k as f32 / n as f32;
+        let (st, ct) = t.sin_cos();
+        out.push((cx + c * rx * ct - s * ry * st, cy + s * rx * ct + c * ry * st));
+    }
+}
+
+/// The icon at `n` pixels a side in `color`: premultiplied BGRA, top row first.
+fn rasterize(icon: &Icon, n: usize, color: Color) -> Vec<u32> {
+    const SS: usize = 4;
+    let k = n as f32 / icon.view;
+    let mut px = vec![[0f32; 4]; n * n]; // premultiplied r, g, b, a
+    for path in icon.paths {
+        let polys = flatten(path.d);
+        let mut cover = vec![0f32; n * n];
+        let mut xs: Vec<(f32, i32)> = Vec::new();
+        for sy in 0..n * SS {
+            let y = (sy as f32 + 0.5) / (SS as f32 * k);
+            xs.clear();
+            for poly in &polys {
+                for (i, &(x0, y0)) in poly.iter().enumerate() {
+                    let (x1, y1) = poly[(i + 1) % poly.len()];
+                    if (y0 <= y && y < y1) || (y1 <= y && y < y0) {
+                        let x = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
+                        xs.push((x * k * SS as f32, if y1 > y0 { 1 } else { -1 }));
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut wind = 0;
+            for j in 0..xs.len().saturating_sub(1) {
+                wind += xs[j].1;
+                let inside = if path.evenodd { (j + 1) % 2 == 1 } else { wind != 0 };
+                if !inside {
+                    continue;
+                }
+                let a = (xs[j].0 - 0.5).ceil().max(0.0) as usize;
+                let b = ((xs[j + 1].0 - 0.5).ceil().max(0.0) as usize).min(n * SS);
+                let row = (sy / SS) * n;
+                for sx in a..b {
+                    cover[row + sx / SS] += 1.0 / (SS * SS) as f32;
+                }
+            }
+        }
+        // The path's own box, for the gradient.
+        let pts = polys.iter().flatten();
+        let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in pts {
+            (bx0, by0, bx1, by1) = (bx0.min(x), by0.min(y), bx1.max(x), by1.max(y));
+        }
+        for (i, cov) in cover.iter().enumerate() {
+            if *cov <= 0.0 {
+                continue;
+            }
+            let (c, alpha) = match path.paint {
+                Paint::Current => (color, 1.0),
+                Paint::Gradient { from, to, opacity } => {
+                    let u = (((i % n) as f32 + 0.5) / k - bx0) / (bx1 - bx0).max(1e-3);
+                    let v = (((i / n) as f32 + 0.5) / k - by0) / (by1 - by0).max(1e-3);
+                    (mix(from, to, ((2.0 - u - v) / 2.0).clamp(0.0, 1.0)), opacity)
+                }
+            };
+            let a = cov.min(1.0) * alpha;
+            let ch = |s: u32| ((c >> s) & 0xff) as f32 / 255.0;
+            let dst = &mut px[i];
+            // GDI colours are 0x00BBGGRR: r = bits 0-7.
+            let src = [ch(0) * a, ch(8) * a, ch(16) * a, a];
+            for j in 0..4 {
+                dst[j] = src[j] + dst[j] * (1.0 - a);
+            }
+        }
+    }
+    px.iter()
+        .map(|p| {
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+            // DIB order: blue, green, red, alpha.
+            q(p[2]) | q(p[1]) << 8 | q(p[0]) << 16 | q(p[3]) << 24
+        })
+        .collect()
+}
+
+thread_local! {
+    static ICONS: std::cell::RefCell<HashMap<(usize, usize, Color), Vec<u32>>> = Default::default();
+}
+
+impl Canvas<'_> {
+    /// The icon `size` logical pixels a side, centred in `r`.
+    pub fn icon(&self, r: RECT, icon: &'static Icon, color: Color, size: f32) {
+        use windows::Win32::Graphics::Gdi::{
+            AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
+            CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+        };
+        let n = self.px(size).max(1) as usize;
+        let pixels = ICONS.with(|c| {
+            c.borrow_mut()
+                .entry((icon as *const Icon as usize, n, color))
+                .or_insert_with(|| rasterize(icon, n, color))
+                .clone()
+        });
+        let x = r.left + (r.right - r.left - n as i32) / 2;
+        let y = r.top + (r.bottom - r.top - n as i32) / 2;
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: n as i32,
+                    biHeight: -(n as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mem = CreateCompatibleDC(self.dc);
+            let mut bits = std::ptr::null_mut();
+            let Ok(bmp) = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(mem);
+                return;
+            };
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
+            let old = SelectObject(mem, bmp);
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = AlphaBlend(self.dc, x, y, n as i32, n as i32, mem, 0, 0, n as i32, n as i32, blend);
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+        }
+    }
+}
+
+/// The icon as a bitmap for a Windows button (BM_SETIMAGE) or list row; the caller owns it.
+pub fn icon_bitmap(icon: &'static Icon, n: usize, color: Color) -> windows::Win32::Graphics::Gdi::HBITMAP {
+    use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, HBITMAP};
+    let pixels = rasterize(icon, n, color);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: n as i32,
+            biHeight: -(n as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    unsafe {
+        match CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bmp) => {
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len());
+                bmp
+            }
+            Err(_) => HBITMAP::default(),
         }
     }
 }

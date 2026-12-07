@@ -8,13 +8,17 @@ use kleikodesh_zmanim::{Lang, ZmanName, opinion_group_list};
 use reminders::{LocalTime, Reminder, ReminderError};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{FillRect, HBRUSH, HDC, SetBkColor, SetTextColor};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
+    FillRect, HBITMAP, HBRUSH, HDC, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
 use windows::Win32::UI::Controls::{ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, SetWindowTheme};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::{App, DIALOG, dark_title, hiword, loword};
+use super::{App, DIALOG, dark_title, hiword, icons, loword};
 use crate::model;
 
 const CLASS: PCWSTR = w!("KleiKodeshCalendarDialog");
@@ -26,6 +30,10 @@ const LB_ADDSTRING: u32 = 0x180;
 const LB_SETCURSEL: u32 = 0x186;
 const LB_GETCURSEL: u32 = 0x188;
 const LB_RESETCONTENT: u32 = 0x184;
+const LB_GETTEXT: u32 = 0x189;
+const LB_SETITEMDATA: u32 = 0x19A;
+const LB_GETITEMDATA: u32 = 0x199;
+const BM_SETIMAGE: u32 = 0xF7;
 const LB_GETTOPINDEX: u32 = 0x18E;
 const LB_SETTOPINDEX: u32 = 0x197;
 const CB_ADDSTRING: u32 = 0x143;
@@ -93,6 +101,9 @@ const REPEATING: [&str; 3] = ["alarm", "alarm2", "call"];
 thread_local! {
     /// The open dialog's colours (background, text, error text) and background brush.
     static COLORS: Cell<(u32, u32, u32, isize)> = const { Cell::new((0xffffff, 0, 0x1c2bc4, 0)) };
+    /// The open dialog's scale (DPI) and the button images it owns (deleted with it).
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static BITMAPS: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub struct SettingsDialog {
@@ -225,6 +236,14 @@ impl Builder<'_> {
         self.add(w!("LISTBOX"), "", style, WS_EX_CLIENTEDGE.0, x, y, w, h, id);
     }
 
+    /// The widget's icon on a button, beside its text.
+    fn icon(&mut self, id: i32, icon: &'static super::gfx::Icon) {
+        let n = (16.0 * self.app.s).round() as usize;
+        let bmp = super::gfx::icon_bitmap(icon, n, self.app.theme.text);
+        BITMAPS.with(|b| b.borrow_mut().push(bmp.0 as isize));
+        send(item(self.dlg, id), BM_SETIMAGE, IMAGE_BITMAP.0 as usize, bmp.0 as isize);
+    }
+
     fn button(&mut self, text: &str, x: i32, y: i32, w: i32, id: i32, default: bool) {
         let style = WS_TABSTOP.0 | if default { BS_DEFPUSHBUTTON } else { BS_PUSHBUTTON } as u32;
         self.add(w!("BUTTON"), text, style, 0, x, y, w, 28, id);
@@ -238,6 +257,7 @@ fn create(app: &mut App, title: &str, height: i32) -> Option<HWND> {
     }
     let t = app.theme;
     COLORS.set((t.bg, t.text, t.danger, app.brush.0 as isize));
+    SCALE.set(app.s);
     let px = |v: i32| (v as f32 * app.s).round() as i32;
     let style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     let ex = WS_EX_LAYOUTRTL | WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
@@ -301,6 +321,7 @@ pub fn open_settings(app: &mut App) {
     b.label_id("18:05+ בעיגול כלפי מטה          18:05- בעיגול כלפי מעלה", M, 548, W - 2 * M, LEGEND);
     b.button("חזרה לרשימה הרגילה", M, 574, 170, RESET, false);
     b.button("סגור", W - M - 100, 574, 100, CANCEL, true);
+    b.icon(CANCEL, &icons::DISMISS_20_REGULAR);
     let app = b.app;
     add(item(hwnd, CITY), CB_SETCUEBANNER, "בחר עיר");
     app.settings_dlg = Some(SettingsDialog {
@@ -512,7 +533,10 @@ pub fn open_reminders(app: &mut App) {
         36,
         -1,
     );
-    b.list(M, 52, full, 104, LIST);
+    // Drawn by us: the muted-speaker icon on a silent reminder.
+    let style =
+        WS_TABSTOP.0 | WS_VSCROLL.0 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32;
+    b.add(w!("LISTBOX"), "", style, WS_EX_CLIENTEDGE.0, M, 52, full, 104, LIST);
     b.button("הוסף תזכורת Windows", M, 164, 170, NEW, false);
     b.button("עריכה", M + 178, 164, 90, EDIT, false);
     b.button("מחיקה", M + 276, 164, 90, DELETE, false);
@@ -542,6 +566,9 @@ pub fn open_reminders(app: &mut App) {
     b.button("שמור", M, 480, 100, OK, true);
     b.button("ביטול", M + 108, 480, 100, FORM_CANCEL, false);
     b.button("סגור", W - M - 100, 480, 100, CANCEL, false);
+    b.icon(NEW, &icons::ADD_20_REGULAR);
+    b.icon(DELETE, &icons::DELETE_20_REGULAR);
+    b.icon(CANCEL, &icons::DISMISS_20_REGULAR);
     let app = b.app;
     let style = item(hwnd, STYLE);
     for (_, label) in STYLES {
@@ -584,9 +611,9 @@ fn fill_reminders(app: &mut App) {
     if d.list.is_empty() {
         add(list, LB_ADDSTRING, "אין תזכורות Windows ביום זה");
     }
-    for r in &d.list {
-        let mute = if r.sound == "none" { "  🔇" } else { "" };
-        add(list, LB_ADDSTRING, &format!("{:02}:{:02}  {}{mute}", r.time.hour, r.time.minute, r.title));
+    for (i, r) in d.list.iter().enumerate() {
+        add(list, LB_ADDSTRING, &format!("{:02}:{:02}  {}", r.time.hour, r.time.minute, r.title));
+        send(list, LB_SETITEMDATA, i, (r.sound == "none") as isize);
     }
 }
 
@@ -724,6 +751,39 @@ fn cancel_form(app: &mut App) -> bool {
     false
 }
 
+/// A reminders row: its text right to left, the muted-speaker icon when it is silent.
+fn draw_reminder(d: &DRAWITEMSTRUCT) {
+    if d.itemID == u32::MAX {
+        return;
+    }
+    let (bg, text, _, _) = COLORS.get();
+    let selected = d.itemState.0 & ODS_SELECTED.0 != 0;
+    let fill = if selected { super::gfx::mix(bg, text, 0.12) } else { bg };
+    let mut buf = [0u16; 512];
+    let n = send(d.hwndItem, LB_GETTEXT, d.itemID as usize, buf.as_mut_ptr() as isize).max(0) as usize;
+    let mute = send(d.hwndItem, LB_GETITEMDATA, d.itemID as usize, 0) == 1;
+    let s = SCALE.get();
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(fill));
+        FillRect(d.hDC, &d.rcItem, brush);
+        let _ = DeleteObject(brush);
+        SetBkMode(d.hDC, TRANSPARENT);
+        SetTextColor(d.hDC, COLORREF(text));
+        let pad = (8.0 * s) as i32;
+        let mut r = RECT { left: d.rcItem.left + pad, right: d.rcItem.right - pad, ..d.rcItem };
+        // The dialog is mirrored: "left" here is its right edge, where Hebrew starts.
+        let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_RTLREADING;
+        DrawTextW(d.hDC, &mut buf[..n], &mut r, flags);
+        if mute {
+            let mut fonts = super::gfx::Fonts::default();
+            let c = super::gfx::Canvas { dc: d.hDC, s, fonts: &mut fonts };
+            let size = (20.0 * s) as i32;
+            let icon_r = RECT { left: d.rcItem.right - pad - size, right: d.rcItem.right - pad, ..d.rcItem };
+            c.icon(icon_r, &icons::SPEAKER_MUTE_20_REGULAR, text, 16.0);
+        }
+    }
+}
+
 extern "system" fn dlgproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -770,9 +830,21 @@ extern "system" fn dlgproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 SetBkColor(hdc, COLORREF(bg));
                 LRESULT(brush)
             }
+            WM_MEASUREITEM => {
+                let m = &mut *(lp.0 as *mut MEASUREITEMSTRUCT);
+                m.itemHeight = (24.0 * SCALE.get()).round() as u32;
+                LRESULT(1)
+            }
+            WM_DRAWITEM => {
+                draw_reminder(&*(lp.0 as *const DRAWITEMSTRUCT));
+                LRESULT(1)
+            }
             WM_DESTROY => {
                 if DIALOG.get() == hwnd.0 as isize {
                     DIALOG.set(0);
+                }
+                for b in BITMAPS.with(|b| std::mem::take(&mut *b.borrow_mut())) {
+                    let _ = DeleteObject(HBITMAP(b as *mut _));
                 }
                 LRESULT(0)
             }
