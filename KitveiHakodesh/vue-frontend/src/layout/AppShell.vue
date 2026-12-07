@@ -70,7 +70,8 @@ function onFirstPaneEnter() {
          beside the content. One rail per pane: a pane here is a whole shell. -->
     <!-- Desktop: the page draws the tab strip; the window keeps only its caption buttons. -->
     <AppTabStrip v-if="hasNativeChromeTabs" />
-    <AppTitleBar />
+    <!-- A click in the first pane's bar also puts the page keys on the first pane. -->
+    <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
@@ -136,6 +137,10 @@ function onFirstPaneEnter() {
 .app-shell-zoom {
   width: 100%;
   height: 100%;
+}
+/* Only catches clicks; adds no box to the shell's layout. */
+.app-shell-bar {
+  display: contents;
 }
 .app-shell-split {
   height: 100%;
