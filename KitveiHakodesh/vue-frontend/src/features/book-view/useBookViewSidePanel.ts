@@ -8,7 +8,7 @@
  * so this owns nothing but the TOC.
  */
 import { ref, computed } from 'vue'
-import { useLocalStorage } from '@vueuse/core'
+import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 
 export type BookViewSideMode = 'toc' | 'bookmarks' | 'notes' | 'search' | 'thumbnails'
 
@@ -26,7 +26,7 @@ export function useBookViewSidePanel(toolbarRef: () => ToolbarInstance | null) {
   }
 
   // The tab shown: the last one used, shared by every book (and window), as the PDF view's.
-  const mode = useLocalStorage<BookViewSideMode>('bookView.sidePanelMode', 'toc')
+  const mode = useWorkspaceDisplayRef<BookViewSideMode>('bookView.sidePanelMode', 'toc')
 
   /** Ctrl+Shift+K: the panel on its search tab; again (already there) closes it. */
   function toggleSearchPanel() {

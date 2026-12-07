@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { lsGet, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
+import { workspaceDisplayKey } from './workspaceStore'
 import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
 import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
 
@@ -338,6 +339,12 @@ const DEFAULTS = {
  * as it lands under one of these namespaces.
  */
 const PRESERVE_PREFIXES = ['tabs:', 'workspaces.']
+
+/** A disk name, or a function that gives it when used (the workspace-scoped ones depend on the active workspace). */
+type SettingKey = string | (() => string)
+const resolveKey = (key: SettingKey): string => (typeof key === 'function' ? key() : key)
+/** Display state each workspace keeps for itself: the same setting under another workspace has its own value. */
+const inWorkspace = (key: string): (() => string) => () => workspaceDisplayKey(key)
 // The two accepted notices are answers the user gave once, not preferences.
 const PRESERVE_KEYS = new Set<string>([
   KEYS.SETTINGS_SETUP_DONE,
@@ -507,15 +514,15 @@ export const useSettingsStore = defineStore('settings', () => {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   /** Read a value from localStorage and assign it to the ref if present. */
-  function loadSetting<T>(key: string, target: Ref<T>): void {
-    const value = lsGet<T>(key)
+  function loadSetting<T>(key: SettingKey, target: Ref<T>): void {
+    const value = lsGet<T>(resolveKey(key))
     if (value != null) target.value = value
   }
 
   /** Watch a ref and persist it to localStorage on every change. */
-  function persistSetting<T>(target: Ref<T>, key: string, afterSave?: () => void): void {
+  function persistSetting<T>(target: Ref<T>, key: SettingKey, afterSave?: () => void): void {
     watch(target, (value) => {
-      lsSet(key, value)
+      lsSet(resolveKey(key), value)
       afterSave?.()
     })
   }
@@ -701,7 +708,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout, ...pagesTextLayout.value }
     loadSetting(KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS, titleBarHiddenButtons)
     loadSetting(KEYS.SETTINGS_SCROLLBARS_HIDDEN, scrollbarsHidden)
-    loadSetting(KEYS.SETTINGS_TOOLBAR, toolbarVisible)
+    loadSetting(inWorkspace(KEYS.SETTINGS_TOOLBAR), toolbarVisible)
     loadSetting(KEYS.SETTINGS_TOOLBAR_POSITION, toolbarPosition)
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
     // No stored value means "follow the commentary default" rather than the bare
@@ -709,9 +716,9 @@ export const useSettingsStore = defineStore('settings', () => {
     const storedAutoSelect = lsGet<boolean>(KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
     autoSelectTopLine.value = storedAutoSelect ?? defaultAutoSyncCommentary.value
     loadSetting(KEYS.SETTINGS_NAV_SIDEBAR, navSidebarVisible)
-    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN, navSidePanelOpen)
-    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE, navSidePanelRoute)
-    loadSetting(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH, navSidePanelWidth)
+    loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN), navSidePanelOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE), navSidePanelRoute)
+    loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH), navSidePanelWidth)
     loadSetting(KEYS.SETTINGS_SHOW_RECENTLY_OPENED, showRecentlyOpened)
     loadSetting(KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS, showFrequentFolders)
     loadSetting(KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED, selectionToolbarEnabled)
@@ -720,13 +727,13 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES, keepScreenOnIdleMinutes)
     loadSetting(KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER, fileSearchSortOrder)
     loadSetting(KEYS.SETTINGS_ERROR_REPORT_EMAIL, errorReportSenderEmail)
-    const storedBooksView = normalizeBooksView(lsGet<string>(KEYS.SETTINGS_BOOKS_VIEW))
+    const storedBooksView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_BOOKS_VIEW)))
     if (storedBooksView != null) booksView.value = storedBooksView
-    const storedUserSpaceView = normalizeBooksView(lsGet<string>(KEYS.SETTINGS_USER_SPACE_VIEW))
+    const storedUserSpaceView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_USER_SPACE_VIEW)))
     if (storedUserSpaceView != null) userSpaceView.value = storedUserSpaceView
-    const storedHomeView = lsGet<HomeView>(KEYS.SETTINGS_HOME_VIEW)
+    const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
-    const storedWebsitesView = lsGet<HomeView>(KEYS.SETTINGS_WEBSITES_VIEW)
+    const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
     if (storedWebsitesView === 'list' || storedWebsitesView === 'cards' || storedWebsitesView === 'tiles') websitesView.value = storedWebsitesView
     applyCSSVariables()
   }
@@ -799,14 +806,14 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
   persistSetting(titleBarHiddenButtons, KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS)
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
-  persistSetting(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
+  persistSetting(toolbarVisible, inWorkspace(KEYS.SETTINGS_TOOLBAR))
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
   persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
-  persistSetting(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
-  persistSetting(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
-  persistSetting(navSidePanelWidth, KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH)
+  persistSetting(navSidePanelOpen, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN))
+  persistSetting(navSidePanelRoute, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE))
+  persistSetting(navSidePanelWidth, inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_WIDTH))
   persistSetting(showRecentlyOpened, KEYS.SETTINGS_SHOW_RECENTLY_OPENED)
   persistSetting(showFrequentFolders, KEYS.SETTINGS_SHOW_FREQUENT_FOLDERS)
   persistSetting(selectionToolbarEnabled, KEYS.SETTINGS_SELECTION_TOOLBAR_ENABLED)
@@ -815,10 +822,10 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
-  persistSetting(booksView, KEYS.SETTINGS_BOOKS_VIEW)
-  persistSetting(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
-  persistSetting(homeView, KEYS.SETTINGS_HOME_VIEW)
-  persistSetting(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
+  persistSetting(booksView, inWorkspace(KEYS.SETTINGS_BOOKS_VIEW))
+  persistSetting(userSpaceView, inWorkspace(KEYS.SETTINGS_USER_SPACE_VIEW))
+  persistSetting(homeView, inWorkspace(KEYS.SETTINGS_HOME_VIEW))
+  persistSetting(websitesView, inWorkspace(KEYS.SETTINGS_WEBSITES_VIEW))
 
   // ── Derived ───────────────────────────────────────────────────────────────
 

@@ -2,7 +2,8 @@
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
-import { useDebounceFn, useEventListener, useLocalStorage, useStyleTag } from '@vueuse/core'
+import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
+import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import SplitPane from '@/components/SplitPane.vue'
@@ -676,7 +677,7 @@ const SIDE_MODES: ReaderSideMode<FastDocViewSideMode>[] = [
 /** The Pages view adds its page thumbnails (the PDF reader's tab, preview only). */
 const THUMBNAILS_MODE: ReaderSideMode<FastDocViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'components.sideBar.thumbnails' }
 const sideModes = computed(() => pagesView.value ? [SIDE_MODES[0]!, THUMBNAILS_MODE, SIDE_MODES[1]!] : SIDE_MODES)
-const sideMode = useLocalStorage<FastDocViewSideMode>('fastDocView.sidePanelMode', 'toc')
+const sideMode = useWorkspaceDisplayRef<FastDocViewSideMode>('fastDocView.sidePanelMode', 'toc')
 /** The tab shown: the saved one (shared by every document), the TOC where the thumbnails tab is not offered (continuous view). */
 const shownSideMode = computed<FastDocViewSideMode>({
   get: () => !pagesView.value && sideMode.value === 'thumbnails' ? 'toc' : sideMode.value,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
-import { useLocalStorage, useEventListener } from '@vueuse/core'
+import { useEventListener } from '@vueuse/core'
+import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -236,7 +237,7 @@ const {
 })
 // The panel's mode (outline, bookmarks, comments, thumbnails, search results): the last one used, shared by
 // every PDF (and window); the table of contents until the reader picks another.
-const sideMode = useLocalStorage<PdfSideMode>('pdfReader.sidePanelMode', 'outline')
+const sideMode = useWorkspaceDisplayRef<PdfSideMode>('pdfReader.sidePanelMode', 'outline')
 const onSideModeChosen = () => {}
 const hasOutline = () => outline.nodes.value.length > 0 || outlineEdit.canEdit.value
 // The panel's open state and mode are part of the file's saved view (usePdfViewHistory).

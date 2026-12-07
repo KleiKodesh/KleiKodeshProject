@@ -21,6 +21,15 @@ const KEYS = {
 /** Takes a STORAGE id (`windowScopedId`), not a bare workspace id. */
 export const tabsListKey = (storageId: string) => `tabs:${storageId}`
 
+/**
+ * The disk name of a display setting each workspace (in each window) keeps for itself, so
+ * a layout choice in one workspace never changes another. Not under `workspaces.`: a
+ * settings reset must clear these, like every other display preference.
+ */
+export function workspaceDisplayKey(name: string): string {
+  return `ws-display:${useWorkspaceStore().storageId}:${name}`
+}
+
 export interface Workspace {
   id: string
   name: string
@@ -44,7 +53,8 @@ export interface WorkspaceList {
 function deleteStorageIdData(storageId: string): Promise<void> {
   lsDelete(tabsListKey(storageId))
   // Per-tab search mirrors (localStorage) and the folder search's tab pointers (IDB).
-  for (const prefix of ['search.scroll', 'folder-search.scroll', 'folder-search.query']) {
+  // And the display state the workspace kept for itself (workspaceDisplayKey).
+  for (const prefix of ['search.scroll', 'folder-search.scroll', 'folder-search.query', 'ws-display']) {
     for (const key of lsKeys().filter((k) => k.startsWith(`${prefix}:${storageId}:`))) lsDelete(key)
   }
   return Promise.all([
