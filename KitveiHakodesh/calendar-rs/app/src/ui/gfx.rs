@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH,
     DRAW_TEXT_FORMAT, DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
     DT_WORDBREAK, DeleteObject, DrawTextW, FF_DONTCARE, FillRect, GetStockObject, HDC, HFONT, HGDIOBJ, NULL_BRUSH,
-    OUT_DEFAULT_PRECIS, PS_SOLID, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    OUT_DEFAULT_PRECIS, PS_SOLID, RectVisible, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
 /// 0x00BBGGRR, as GDI takes it.
@@ -134,6 +134,9 @@ pub fn ui_face() -> windows::core::PCWSTR {
 #[derive(Default)]
 pub struct Fonts {
     map: HashMap<(Font, u32), HFONT>,
+    /// Measured text (text, font, scale, width, flags): shaping Hebrew is a paint's main cost,
+    /// and the same labels are measured at every paint.
+    sizes: HashMap<(String, Font, u32, i32, u32), (i32, i32)>,
 }
 
 impl Fonts {
@@ -241,6 +244,10 @@ impl Canvas<'_> {
             return;
         }
         unsafe {
+            // Outside the clip (scrolled away, or past a cell): nothing to draw.
+            if !RectVisible(self.dc, &r).as_bool() {
+                return;
+            }
             let f = self.fonts.get(font, self.s);
             let old = SelectObject(self.dc, f);
             SetBkMode(self.dc, TRANSPARENT);
@@ -256,14 +263,23 @@ impl Canvas<'_> {
         if s.is_empty() {
             return (0, 0);
         }
-        unsafe {
+        let key = (s.to_string(), font, self.s.to_bits(), width, flags.0);
+        if let Some(size) = self.fonts.sizes.get(&key) {
+            return *size;
+        }
+        let size = unsafe {
             let f = self.fonts.get(font, self.s);
             let old = SelectObject(self.dc, f);
             let mut r = rect(0, 0, width, 0);
             DrawTextW(self.dc, &mut wide(s), &mut r, flags | DT_CALCRECT | DT_NOPREFIX);
             SelectObject(self.dc, old);
             (r.right - r.left, r.bottom - r.top)
+        };
+        if self.fonts.sizes.len() > 20_000 {
+            self.fonts.sizes.clear();
         }
+        self.fonts.sizes.insert(key, size);
+        size
     }
 }
 
