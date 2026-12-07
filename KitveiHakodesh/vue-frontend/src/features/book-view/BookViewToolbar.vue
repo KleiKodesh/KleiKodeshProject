@@ -329,6 +329,7 @@ const { overflowedInToolbarOrder, toolbarButtonVisible } = useBookViewToolbarOve
   toolbarEl,
   isPresent,
   isVerticalToolbar,
+  isRendered,
 )
 
 /** What a control on the toolbar wears so it can collapse into the flyout. */

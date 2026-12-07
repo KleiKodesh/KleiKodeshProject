@@ -77,7 +77,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'page-box', group: 'navigation', zone: 'center', width: 78 / TOOLBAR_BUTTON_SIZE },
   { key: 'search', group: 'search', zone: 'center' },
   { key: 'related-books', group: 'book', zone: 'center' },
-  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
+  { key: 'zoom', group: 'display', zone: 'center', width: 2 + 53 / TOOLBAR_BUTTON_SIZE }, // ToolbarZoomBox as drawn: 52.7px (measured live)
   { key: 'pages-fit', group: 'view', zone: 'center' },
   { key: 'versions', group: 'book', zone: 'center' },
   { key: 'hebrewbooks-editions', group: 'book', zone: 'center' },
@@ -130,6 +130,9 @@ export function useBookViewToolbarOverflow(
   toolbarEl: Ref<HTMLElement | null>,
   isPresent: (key: ToolbarOverflowKey) => boolean,
   isVertical: ComputedRef<boolean>,
+  /** Whether a control is rendered at all, on the bar or in the menu: a rendered menu-only control keeps the more button up. */
+  isRendered: (key: ToolbarOverflowKey) => boolean,
 ) {
-  return useGroupedToolbar(toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVertical)
+  const moreAlwaysShown = () => [...MENU_ONLY_KEYS].some(isRendered)
+  return useGroupedToolbar(toolbarEl, TOOLBAR_ITEMS, TOOLBAR_OVERFLOW_ORDER, isPresent, isVertical, moreAlwaysShown)
 }

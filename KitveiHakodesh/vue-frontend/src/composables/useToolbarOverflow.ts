@@ -145,6 +145,8 @@ export function useToolbarOverflow<Key extends string>(
   presentKeys: ComputedRef<Key[]>,
   isVertical: ComputedRef<boolean>,
   widthOf: (key: Key) => number,
+  /** True while the more button shows anyway (menu-only controls): its room is then always taken. */
+  moreAlwaysShown: () => boolean = () => false,
 ) {
   // Measured as the BORDER box, then the toolbar's own chrome is taken off, rather than
   // asking for the content box directly: useElementSize seeds its refs from offsetWidth /
@@ -174,8 +176,11 @@ export function useToolbarOverflow<Key extends string>(
   const overflowedKeys = computed<Key[]>(() => {
     // The more button takes its room only once something has collapsed: first ask whether
     // everything fits without it; if not, the button is there and its room comes off the length.
-    const everything = keysToCollapse(availableLength.value, 0, presentKeys.value, widthOf, lastCollapsed)
-    lastCollapsed = everything.length === 0
+    // A more button shown anyway (menu-only controls) always takes its room, so skip the first ask.
+    const everything = moreAlwaysShown()
+      ? null
+      : keysToCollapse(availableLength.value, 0, presentKeys.value, widthOf, lastCollapsed)
+    lastCollapsed = everything?.length === 0
       ? []
       : keysToCollapse(
           Math.max(1, availableLength.value - TOOLBAR_RESERVED_EDGE + TOOLBAR_EDGE_INSET),
