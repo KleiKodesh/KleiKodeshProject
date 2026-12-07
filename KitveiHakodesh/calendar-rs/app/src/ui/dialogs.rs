@@ -9,8 +9,8 @@ use reminders::{LocalTime, Reminder, ReminderError};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    FillRect, HBITMAP, HBRUSH, HDC, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FillRect,
+    HBITMAP, HBRUSH, HDC, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
 use windows::Win32::UI::Controls::{ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, SetWindowTheme};
@@ -771,8 +771,9 @@ fn draw_reminder(d: &DRAWITEMSTRUCT) {
         SetTextColor(d.hDC, COLORREF(text));
         let pad = (8.0 * s) as i32;
         let mut r = RECT { left: d.rcItem.left + pad, right: d.rcItem.right - pad, ..d.rcItem };
-        // The dialog is mirrored: "left" here is its right edge, where Hebrew starts.
-        let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_RTLREADING;
+        // The dialog is mirrored (right to left already): "left" is its right edge, where Hebrew
+        // starts; DT_RTLREADING on a mirrored DC would turn the order back.
+        let flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
         DrawTextW(d.hDC, &mut buf[..n], &mut r, flags);
         if mute {
             let mut fonts = super::gfx::Fonts::default();
