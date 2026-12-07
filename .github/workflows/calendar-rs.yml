@@ -118,12 +118,17 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     defaults:
       run:
+        # A job's defaults replace the workflow's: without this, Windows runs PowerShell.
+        shell: bash
         working-directory: KitveiHakodesh/calendar-rs
     steps:
       - uses: actions/checkout@v4
       - name: The zmanim library (submodule; the app's dependency)
         working-directory: .
         run: git submodule update --init KitveiHakodesh/kleikodesh-zmanim.js
+      - name: Slint's font lookup (fontconfig headers)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get install -y libfontconfig1-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
