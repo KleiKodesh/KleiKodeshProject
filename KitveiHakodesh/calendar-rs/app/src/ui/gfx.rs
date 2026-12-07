@@ -142,7 +142,8 @@ impl Fonts {
             let face = if f.2 { windows::core::w!("Segoe MDL2 Assets") } else { ui_face() };
             unsafe {
                 CreateFontW(
-                    -((f.0 as f32 * scale).round() as i32),
+                    // Never under 10 device pixels: tiny labels stay readable in a small window.
+                    -((f.0 as f32 * scale).round().max(10.0) as i32),
                     0,
                     0,
                     0,

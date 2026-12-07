@@ -99,6 +99,8 @@ pub struct App {
     place: Option<Place>,
     /// The community's main zmanim (bold in the opened day).
     primary: Vec<kleikodesh_zmanim::ZmanName>,
+    /// The last paint's time (the resize bench).
+    paint_ms: f64,
     month: (i32, u32),
     selected: Ymd,
     today: Ymd,
@@ -339,7 +341,7 @@ impl App {
     fn scale(&self) -> f32 {
         let (w, h) = self.logical_size();
         let fit = if self.compact() {
-            (w / COMPACT_WIDTH).min(h / 460.0).clamp(0.6, 1.0)
+            (w / COMPACT_WIDTH).min(h / 460.0).clamp(0.8, 1.0)
         } else {
             (w / 1180.0).min(h / 760.0).clamp(0.55, 1.6)
         };
@@ -380,6 +382,7 @@ impl App {
     }
 
     fn paint(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
+        let started = std::time::Instant::now();
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
@@ -398,6 +401,7 @@ impl App {
             let _ = DeleteObject(bmp);
             let _ = DeleteDC(mem);
         }
+        self.paint_ms = started.elapsed().as_secs_f64() * 1000.0;
     }
 
     /// The hover text at a point: a tip region, else the button's.
@@ -777,6 +781,7 @@ fn resize_bench(main: HWND, file: &std::path::Path) {
     for weekly in [false, true] {
         with_app(|app| app.settings.weekly = weekly);
         let mut times = Vec::new();
+        let mut paints = Vec::new();
         for i in 0..120 {
             // 400..1400 and back, 6 heights.
             let k = if i < 60 { i } else { 119 - i };
@@ -787,18 +792,22 @@ fn resize_bench(main: HWND, file: &std::path::Path) {
                 let _ = RedrawWindow(main, None, None, RDW_INVALIDATE | RDW_UPDATENOW);
             }
             times.push(t.elapsed().as_secs_f64() * 1000.0);
+            paints.push(with_app(|app| app.paint_ms).unwrap_or(0.0));
         }
+        paints.sort_by(f64::total_cmp);
         let first = times[0];
         times.sort_by(f64::total_cmp);
         let avg = times.iter().sum::<f64>() / times.len() as f64;
         let _ = writeln!(
             out,
-            "{}: {} resizes, first {first:.1} ms, avg {avg:.2} ms, median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            "{}: {} resizes, first {first:.1} ms, avg {avg:.2} ms, median {:.2} ms, p95 {:.2} ms, max {:.2} ms; paint alone median {:.2} ms, max {:.2} ms",
             if weekly { "week" } else { "month" },
             times.len(),
             times[times.len() / 2],
             times[times.len() * 95 / 100],
             times[times.len() - 1],
+            paints[paints.len() / 2],
+            paints[paints.len() - 1],
         );
     }
     // The look at several sizes, both views (size-<view>-<w>x<h>).
@@ -1057,6 +1066,7 @@ pub fn run() {
             tree: model::place_tree(assets),
             place: None,
             primary: Vec::new(),
+            paint_ms: 0.0,
             month: (start.0, start.1),
             selected: start,
             today: start,
