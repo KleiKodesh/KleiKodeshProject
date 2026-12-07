@@ -39,8 +39,8 @@ use gfx::{Canvas, Fonts, Theme};
 const SETTINGS_FILE: &str = "calendar-settings.json";
 /// Narrower than this (logical pixels) the window shows the week with the zmanim below it.
 const COMPACT_WIDTH: f32 = 560.0;
-/// The default client size: the installer's window (Build/installer-rs/ui/app.slint).
-const DEFAULT_SIZE: (i32, i32) = (640, 460);
+/// The default client size (logical pixels).
+const DEFAULT_SIZE: (i32, i32) = (1000, 680);
 const TIMER_NOW: usize = 1;
 const TIMER_SHOT: usize = 2;
 const TIMER_TIP: usize = 3;
@@ -725,7 +725,7 @@ fn shot_step() {
                 act(Action::ToggleTheme);
                 act(Action::ToggleReviews);
                 // The dark main window is wide (month and side panel) and shows the learning tab;
-                // the light one is the default (installer) size.
+                // the light one is the default size.
                 act(Action::Tab(1));
                 unsafe {
                     let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
@@ -1035,7 +1035,7 @@ pub fn run() {
             return;
         };
         let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-        // The installer's size in this screen's pixels (client area plus frame), centred on the work area.
+        // The default size in this screen's pixels (client area plus frame), centred on the work area.
         let mut frame = RECT {
             left: 0,
             top: 0,
