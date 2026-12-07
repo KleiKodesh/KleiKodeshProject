@@ -76,7 +76,7 @@ export function useAppShellPane() {
   }
 
   function closeTab(id: string) {
-    tabStore.closeTab(id)
+    tabStore.closeTab(id, false, true)
   }
 
   function closeAllTabs() {
