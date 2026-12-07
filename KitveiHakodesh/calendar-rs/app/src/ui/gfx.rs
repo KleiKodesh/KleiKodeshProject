@@ -131,12 +131,15 @@ pub fn ui_face() -> windows::core::PCWSTR {
 /// The fonts made so far, by font and scale. Kept across scales: a resize steps through a few
 /// scales and back, and a dialog's controls hold their font while the main window repaints at
 /// another scale (clearing on a scale change deleted fonts still in use).
+/// A measurement's key: text, font, scale, width, flags.
+type SizeKey = (String, Font, u32, i32, u32);
+
 #[derive(Default)]
 pub struct Fonts {
     map: HashMap<(Font, u32), HFONT>,
     /// Measured text (text, font, scale, width, flags): shaping Hebrew is a paint's main cost,
     /// and the same labels are measured at every paint.
-    sizes: HashMap<(String, Font, u32, i32, u32), (i32, i32)>,
+    sizes: HashMap<SizeKey, (i32, i32)>,
 }
 
 impl Fonts {
