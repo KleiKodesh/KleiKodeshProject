@@ -5,7 +5,7 @@
  * buttons, and the trailing "more" button opens that ContextMenu with the full list.
  * Logic: useSelectionToolbar. Look: ContextMenu's tokens (background, border, radius, shadow, hover).
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { IconMoreHorizontal20Regular, IconEyeOff20Regular } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -52,6 +52,49 @@ watch(toolbar.visible, (visible) => {
   openPanelIndex.value = null
   hideChoicesOpen.value = false
 })
+
+// Unused for a while: the bar fades out and closes. The pointer on it, or an open panel, keeps it.
+const IDLE_CLOSE_MS = 4000
+const fading = ref(false)
+const hovered = ref(false)
+let idleTimer: number | undefined
+
+function stopIdleTimer(): void {
+  if (idleTimer !== undefined) hostWindow.clearTimeout(idleTimer)
+  idleTimer = undefined
+  fading.value = false
+}
+
+function startIdleTimer(): void {
+  stopIdleTimer()
+  // Hidden under the pointer: pointerleave never fires, so clear the hover here.
+  if (!toolbar.visible.value) hovered.value = false
+  if (!toolbar.visible.value || hovered.value || openPanelIndex.value != null || hideChoicesOpen.value) return
+  idleTimer = hostWindow.setTimeout(() => {
+    idleTimer = undefined
+    fading.value = true
+  }, IDLE_CLOSE_MS)
+}
+
+function onFadeEnd(event: TransitionEvent): void {
+  if (fading.value && event.target === event.currentTarget && event.propertyName === 'opacity') {
+    fading.value = false
+    toolbar.hide()
+  }
+}
+
+function onPointerEnter(): void {
+  hovered.value = true
+  stopIdleTimer()
+}
+
+function onPointerLeave(): void {
+  hovered.value = false
+  startIdleTimer()
+}
+
+watch([toolbar.visible, toolbar.style, openPanelIndex, hideChoicesOpen], startIdleTimer)
+onBeforeUnmount(stopIdleTimer)
 
 function buttonLabel(item: SelectionToolbarButton): string {
   return item.type === 'component' ? item.toolbar.label : item.label
@@ -129,9 +172,13 @@ defineExpose({ hide: toolbar.hide })
       v-if="toolbar.visible.value && (buttons.length > 0 || menu)"
       ref="toolbarRef"
       class="selection-toolbar"
+      :class="{ fading }"
       role="toolbar"
       :aria-label="t('components.selectionToolbar.label')"
       :style="toolbar.style.value"
+      @pointerenter="onPointerEnter"
+      @pointerleave="onPointerLeave"
+      @transitionend="onFadeEnd"
       @mousedown.prevent
       @click.stop
     >
@@ -205,6 +252,11 @@ defineExpose({ hide: toolbar.hide })
 .selection-toolbar:hover,
 .selection-toolbar:focus-within {
   opacity: 1;
+}
+/* Idle close: a slow fade, then the bar hides (transitionend). */
+.selection-toolbar.fading {
+  opacity: 0;
+  transition: opacity 0.6s;
 }
 .selection-toolbar-button {
   display: flex;
