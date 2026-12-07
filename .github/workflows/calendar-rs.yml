@@ -4,14 +4,16 @@
 #    and luach/src/he_po.rs and learning_data.rs are what that hebcal generates.
 # 2. generate: hebcal's text for every day of 1800-2400, Israel and abroad, and the daily learning
 #    (6 shards, one century each).
-# 3. rust: on Linux and Windows, fmt + clippy, the unit tests, and every day against those files.
+# 3. learning-log: Core's own DailyLearningLog.cs / HebrewDates.cs run the log scenario (committed
+#    reference current; and every day of 1583-2239 for the Hebrew dates).
+# 4. rust: on Linux and Windows, fmt + clippy, the unit tests, and both against those files.
 name: calendar-rs
 on:
   workflow_dispatch:
   push:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, .github/workflows/calendar-rs.yml]
   pull_request:
-    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, .github/workflows/calendar-rs.yml]
+    paths: [KitveiHakodesh/calendar-rs/**, KitveiHakodesh/kleikodesh-zmanim.js, KitveiHakodesh/vue-frontend/package-lock.json, KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/DailyLearning/**, .github/workflows/calendar-rs.yml]
 permissions:
   contents: read
 defaults:
@@ -74,8 +76,33 @@ jobs:
           path: ${{ runner.temp }}/luach-${{ matrix.shard }}.json
           retention-days: 3
 
+  learning-log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: KitveiHakodesh/calendar-rs/learning-log/tests/fixtures
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Core's log, the committed scenario
+        run: |
+          python3 gen-scenario.py
+          git diff --exit-code -- scenario.txt
+          dotnet run -c Release --project cs -- scenario.txt "$RUNNER_TEMP/lw" log-reference.txt
+          git diff --exit-code -- log-reference.txt
+      - name: Core's log, every day
+        run: dotnet run -c Release --project cs -- scenario.txt "$RUNNER_TEMP/lw" "$RUNNER_TEMP/log-full.txt" full
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learning-log
+          path: ${{ runner.temp }}/log-full.txt
+          retention-days: 3
+
   rust:
-    needs: generate
+    needs: [generate, learning-log]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
@@ -109,3 +136,12 @@ jobs:
         env:
           LUACH_REFERENCE: ${{ runner.temp }}/luach
         run: cargo test --release -p luach --test parity -- --nocapture
+      - uses: actions/download-artifact@v4
+        with:
+          name: learning-log
+          path: ${{ runner.temp }}/learning-log
+      - name: The learning log against Core's, every day of 1583-2239
+        env:
+          LEARNING_LOG_REFERENCE: ${{ runner.temp }}/learning-log/log-full.txt
+          LEARNING_LOG_FULL: "1"
+        run: cargo test --release -p learning-log --test parity -- --nocapture

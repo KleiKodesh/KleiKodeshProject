@@ -7,8 +7,25 @@ daily-learning log (`לימוד יומי.csv`, in the folder the user picked) an
 | Crate | What |
 |---|---|
 | `luach` | The Hebrew calendar: dates, holidays, parasha, omer, molad, Shabbat Mevarchim, fasts. A port of the parts of hebcal (`@hebcal/hdate`, `@hebcal/core`, GPL-2.0-or-later) the calendar widget uses, the daily-learning cycles of `@hebcal/learning` (BSD-2-Clause), plus the widget's own choices of what to show (`luach/src/day.rs`, `learning.rs`, after `vue-frontend/src/features/hebrew-calendar/useWeeklyView.ts`, `MonthlyView.vue`, `hebrewCalendarLearning.ts`). |
+| `learning-log` | The daily-learning log shared with the app (`לימוד יומי.csv`, its folder in the app's registry value `KitveiHakodesh\DailyLearning\LogFolder`): a port of Core's `DailyLearning/DailyLearningLog.cs` and `HebrewDates.cs`. |
 
 ## Parity with the app
+
+### The learning log
+
+`learning-log/tests/fixtures/cs` builds Core's own `DailyLearningLog.cs` and `HebrewDates.cs` (nothing else
+of Core) and runs `scenario.txt` (made by `gen-scenario.py`: marks, reviews, Excel / LibreOffice saves,
+lock files, moves, Hebrew dates); `cargo test` runs the same steps through the Rust and compares every
+answer and every byte of the file with `log-reference.txt`. CI re-makes that reference from the C# (so a
+change in Core fails until the Rust follows), with every day of 1583-2239 for the dates.
+
+```bash
+cd KitveiHakodesh/calendar-rs/learning-log/tests/fixtures
+python3 gen-scenario.py
+dotnet run -c Release --project cs -- scenario.txt "$TMPDIR/lw" log-reference.txt
+```
+
+### The calendar
 
 `luach/tests/fixtures/luach-gen.mjs` writes what the widget shows for each day, from hebcal itself; `cargo test`
 checks every string against it. The committed `luach-reference.json` is a sample (every day of 5787,

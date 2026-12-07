@@ -1,0 +1,14 @@
+[package]
+name = "learning-log"
+version = "0.1.0"
+description = "The daily-learning log (לימוד יומי.csv) the calendar shares with Kitvei Hakodesh: a port of Core's DailyLearningLog, checked against it."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+luach = { path = "../luach" }
+encoding_rs = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
