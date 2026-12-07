@@ -11,13 +11,17 @@ export const ZMANIM_ASSETS_DIR = fileURLToPath(new URL('../kleikodesh-zmanim.js/
 // Every file in the library's assets/ folder ships, so new data files need no change here.
 export const zmanimAssetFiles = (): string[] => fs.readdirSync(ZMANIM_ASSETS_DIR, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name)
 
-/** Vue, precompiled i18n and the one-file output. */
-export function vueSingleFilePlugins(): PluginOption[] {
+/**
+ * Vue, precompiled i18n, and the app's stylesheet inlined into index.html (a detached window copies the
+ * page's <style> at once; a <link> would load again and show the window unstyled for a moment). The code
+ * stays in its own files: startup runs only the entry chunk, and a page's code loads when it is opened.
+ */
+export function vueAppPlugins(): PluginOption[] {
   return [
     vue(),
     // Precompiles src/i18n/locales/**/*.json so the runtime-only vue-i18n build ships (no message compiler).
     VueI18nPlugin({ include: [fileURLToPath(new URL('./src/i18n/locales/**', import.meta.url))], runtimeOnly: true, compositionOnly: true, fullInstall: false }),
-    viteSingleFile(),
+    viteSingleFile({ useRecommendedBuildConfig: false, inlinePattern: ['**/*.css'] }),
   ]
 }
 
