@@ -128,19 +128,17 @@ pub fn ui_face() -> windows::core::PCWSTR {
     FACES[i]
 }
 
+/// The fonts made so far, by font and scale. Kept across scales: a resize steps through a few
+/// scales and back, and a dialog's controls hold their font while the main window repaints at
+/// another scale (clearing on a scale change deleted fonts still in use).
 #[derive(Default)]
 pub struct Fonts {
-    scale: f32,
-    map: HashMap<Font, HFONT>,
+    map: HashMap<(Font, u32), HFONT>,
 }
 
 impl Fonts {
     pub fn get(&mut self, f: Font, scale: f32) -> HFONT {
-        if scale != self.scale {
-            self.clear();
-            self.scale = scale;
-        }
-        *self.map.entry(f).or_insert_with(|| {
+        *self.map.entry((f, scale.to_bits())).or_insert_with(|| {
             let face = if f.2 { windows::core::w!("Segoe MDL2 Assets") } else { ui_face() };
             unsafe {
                 CreateFontW(
@@ -163,7 +161,15 @@ impl Fonts {
         })
     }
 
-    pub fn clear(&mut self) {
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+}
+
+/// A dropped cache deletes its fonts (a dialog's owner-drawn rows make one per draw).
+impl Drop for Fonts {
+    fn drop(&mut self) {
         for (_, f) in self.map.drain() {
             unsafe {
                 let _ = DeleteObject(f);

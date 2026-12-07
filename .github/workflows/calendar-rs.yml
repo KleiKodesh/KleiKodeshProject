@@ -199,8 +199,9 @@ jobs:
       - name: Screenshots of each screen
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
-          timeout 60 target/dist/kleikodesh-calendar.exe --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
+          timeout 120 target/dist/kleikodesh-calendar.exe --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
           ls -l "$RUNNER_TEMP/shots"
+          cat "$RUNNER_TEMP/shots/perf.txt" || true
           test -n "$(ls "$RUNNER_TEMP/shots"/*.bmp 2>/dev/null)"
       - name: BMP to PNG
         shell: pwsh
@@ -223,6 +224,7 @@ jobs:
           name: calendar-preview
           path: |
             ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/shots/perf.txt
             ${{ runner.temp }}/kleikodesh-calendar.zip
           retention-days: 14
       - name: Prerelease (master only)
@@ -240,4 +242,4 @@ jobs:
           else
             gh release create "$tag" --prerelease --title "Calendar preview" --notes "$notes"
           fi
-          gh release upload "$tag" --clobber "$RUNNER_TEMP/kleikodesh-calendar.zip" "$RUNNER_TEMP"/shots/*.png
+          gh release upload "$tag" --clobber "$RUNNER_TEMP/kleikodesh-calendar.zip" "$RUNNER_TEMP"/shots/*.png "$RUNNER_TEMP"/shots/perf.txt

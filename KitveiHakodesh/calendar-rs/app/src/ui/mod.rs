@@ -18,7 +18,8 @@ use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
+    HBRUSH, InvalidateRect, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SRCCOPY,
+    ScreenToClient, SelectObject, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -760,10 +761,71 @@ fn shot_step() {
         }
         8 => {
             capture(main, &dir.join("small-dark.bmp"));
+            resize_bench(main, &dir.join("perf.txt"));
             unsafe { PostQuitMessage(0) };
         }
         _ => {}
     }
+}
+
+/// Resizes the window through narrow, wide and back in both views, painting each size at once,
+/// and writes the times (the CI shots' perf.txt).
+fn resize_bench(main: HWND, file: &std::path::Path) {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let s = unsafe { GetDpiForWindow(main).max(96) as f32 / 96.0 };
+    for weekly in [false, true] {
+        with_app(|app| app.settings.weekly = weekly);
+        let mut times = Vec::new();
+        for i in 0..120 {
+            // 400..1400 and back, 6 heights.
+            let k = if i < 60 { i } else { 119 - i };
+            let (w, h) = (400.0 + k as f32 * 1000.0 / 59.0, 500.0 + (i % 6) as f32 * 60.0);
+            let t = std::time::Instant::now();
+            unsafe {
+                let _ = SetWindowPos(main, None, 0, 0, (w * s) as i32, (h * s) as i32, SWP_NOZORDER | SWP_NOMOVE);
+                let _ = RedrawWindow(main, None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+            }
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let first = times[0];
+        times.sort_by(f64::total_cmp);
+        let avg = times.iter().sum::<f64>() / times.len() as f64;
+        let _ = writeln!(
+            out,
+            "{}: {} resizes, first {first:.1} ms, avg {avg:.2} ms, median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            if weekly { "week" } else { "month" },
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1],
+        );
+    }
+    // The look at several sizes, both views (size-<view>-<w>x<h>).
+    for weekly in [false, true] {
+        with_app(|app| app.settings.weekly = weekly);
+        for (w, h) in [(420, 640), (560, 700), (760, 560), (1000, 700)] {
+            unsafe {
+                let _ = SetWindowPos(
+                    main,
+                    None,
+                    0,
+                    0,
+                    (w as f32 * s) as i32,
+                    (h as f32 * s) as i32,
+                    SWP_NOZORDER | SWP_NOMOVE,
+                );
+                let _ = RedrawWindow(main, None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+            }
+            // The screen copy needs the composed frame.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let view = if weekly { "week" } else { "month" };
+            capture(main, &file.with_file_name(format!("size-{view}-{w}x{h}.bmp")));
+        }
+    }
+    let fonts = with_app(|app| app.fonts.len()).unwrap_or(0);
+    let _ = writeln!(out, "fonts cached: {fonts}");
+    let _ = std::fs::write(file, out);
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -931,7 +993,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let dpi = loword(wp.0);
                 with_app(|app| {
                     app.s = dpi as f32 / 96.0;
-                    app.fonts.clear();
                 });
                 let r = &*(lp.0 as *const RECT);
                 let _ = SetWindowPos(
