@@ -99,6 +99,7 @@ jobs:
         working-directory: head/KitveiHakodesh/vue-frontend
         shell: pwsh
         run: |
+          npm ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' }
           $sideArgs = $env:SIDES.Split(' ') | ForEach-Object { '--side'; "$_=C:\speed-rig\$_\app" }
           node e2e-hosted/speed-audit.mjs @sideArgs --rounds ${{ inputs.rounds || '7' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
 
