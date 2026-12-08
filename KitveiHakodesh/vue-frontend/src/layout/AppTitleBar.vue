@@ -100,12 +100,6 @@ function onNavigateToPdfBreadcrumbEntry(entry: import('@/stores/bookViewStore').
   bookViewStore.getOutlineBridge(pane.activeTabId.value)?.navigateToEntry(entry)
 }
 
-// ── Button visibility helpers ─────────────────────────────────────────────────
-
-function isTitleBarButtonVisible(buttonId: string): boolean {
-  return !settingsStore.titleBarHiddenButtons.includes(buttonId)
-}
-
 const activeTab = computed(() => pane.activeTab.value)
 const navDropdownOpen = ref(false)
 const barRef = ref<HTMLElement | null>(null)
@@ -336,18 +330,15 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     return items
   }
   // While the tab is split the button is always in the bar (below), never here.
-  if (!isSplit.value && isTitleBarButtonVisible('split-view'))
+  if (!isSplit.value)
     // Short label in the menu (as the tab menu's); the long explanation is its tooltip.
     items.push({ label: t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: IconSplitVertical20Regular, action: toggleSplit })
-  if (isTitleBarButtonVisible('widgets'))
-    items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
-  if (isTitleBarButtonVisible('workspaces'))
-    items.push({ label: t('layout.workspaces'), icon: workspacesIcon.icon24, action: () => { void nextTick(() => workspacesSubmenu.value?.toggle()) } })
-  if (isTitleBarButtonVisible('theme-toggle'))
-    items.push({ label: isDarkTheme.value ? t('theme.toLight') : t('theme.toDark'), icon: isDarkTheme.value ? IconWeatherMoon20Regular : IconBrightnessHigh20Regular, action: () => themeStore.toggleDarkMode() })
+  items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
+  items.push({ label: t('layout.workspaces'), icon: workspacesIcon.icon24, action: () => { void nextTick(() => workspacesSubmenu.value?.toggle()) } })
+  items.push({ label: isDarkTheme.value ? t('theme.toLight') : t('theme.toDark'), icon: isDarkTheme.value ? IconWeatherMoon20Regular : IconBrightnessHigh20Regular, action: () => themeStore.toggleDarkMode() })
   if (isHtmlTab.value)
     items.push({ label: t('layout.htmlTheme'), icon: settingsStore.htmlPageFilters ? IconColor24Filled : IconColor24Regular, action: () => { settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters } })
-  if (isTitleBarButtonVisible('toolbar-toggle') && showsToolbarToggle.value)
+  if (showsToolbarToggle.value)
     items.push({ label: toolbarTitle.value, icon: bookViewStore.getToolbarVisible() ? IconOptions24Filled : IconOptions24Regular, action: () => bookViewStore.toggleToolbar() })
   return items
 })
@@ -373,8 +364,7 @@ if (!props.splitPane) useAppTitleBarShortcuts({
   toggleAddressBar,
   toggleNavDropdown,
   toggleSplit,
-  // Inert while the button is not on screen - hidden by the titleBarHiddenButtons
-  // setting, by the nav rail taking the bar's buttons over, by Ctrl+H, or by reading
+  // Inert while the button is not on screen - hidden by the nav rail taking the bar's buttons over, by Ctrl+H, or by reading
   // mode. The panel positions itself from that button, so with no anchor `place()`
   // bails and the panel mounts invisible at 0,0 - and, because it focuses itself on
   // open, silently swallows the keyboard. Better that the key does nothing.
@@ -396,7 +386,7 @@ if (!props.splitPane) useAppTitleBarShortcuts({
              hamburger wears a dot in the update's colour, and the menu's first row after the
              divider is the one it points at. -->
         <button
-          v-if="!splitPane && isTitleBarButtonVisible('hamburger') && !settingsStore.getNavSidebarVisible()"
+          v-if="!splitPane && !settingsStore.getNavSidebarVisible()"
           ref="navBtnRef"
           class="bar-btn"
           :class="{ 'bar-btn--dot': updateItem }"
@@ -413,20 +403,17 @@ ${updateItem.text}` : t('layout.menu')"
            the rail is up — it is a destination, and the bar is where it belongs. -->
       <!-- Back / Forward through the ACTIVE TAB's own history, like a browser —
            not between tabs (Ctrl+Tab still does that). Click steps once
-           (Alt+ArrowRight / Alt+ArrowLeft), press-and-hold opens the full list.
-           The 'prev-tab'/'next-tab' visibility ids are legacy — they key the
-           persisted hidden-buttons setting, so renaming them is a migration. -->
+           (Alt+ArrowRight / Alt+ArrowLeft), press-and-hold opens the full list. -->
       <AppTitleBarHistoryButton
-        v-if="isTitleBarButtonVisible('prev-tab')"
         direction="back"
         key="history-back"
       />
       <AppTitleBarHistoryButton
-        v-if="isTitleBarButtonVisible('next-tab') && pane.canGoForward.value"
+        v-if="pane.canGoForward.value"
         direction="forward"
         key="history-forward"
       />
-      <button v-if="isTitleBarButtonVisible('home')" class="bar-btn" tabindex="-1" :title="t('layout.home')" @click.stop="pane.goHome()"><IconHome20Regular /></button>
+      <button class="bar-btn" tabindex="-1" :title="t('layout.home')" @click.stop="pane.goHome()"><IconHome20Regular /></button>
     </div>
 
     <!-- Search mode — the title turns into an editable address-bar search. -->
@@ -473,7 +460,7 @@ ${updateItem.text}` : t('layout.menu')"
 
     <div class="bar-end">
       <button
-        v-if="!splitPane && (isSplit || (!barNarrow && isTitleBarButtonVisible('split-view')))"
+        v-if="!splitPane && (isSplit || !barNarrow)"
         class="bar-btn"
         tabindex="-1"
         :title="splitShortcut ? `${splitLabel} (${splitShortcut})` : splitLabel"
@@ -484,7 +471,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconSplitVertical20Regular v-else />
       </button>
       <button
-        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('widgets')"
+        v-if="!splitPane && !barNarrow"
         ref="widgetsBtnRef"
         class="bar-btn"
         tabindex="-1"
@@ -496,7 +483,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconWrench20Regular />
       </button>
       <button
-        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('workspaces')"
+        v-if="!splitPane && !barNarrow"
         ref="workspacesButtonEl"
         class="bar-btn"
         tabindex="-1"
@@ -506,7 +493,7 @@ ${updateItem.text}` : t('layout.menu')"
       >
         <component :is="workspacesIcon.icon24" />
       </button>
-      <ThemeToggle v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('theme-toggle')" tabindex="-1" />
+      <ThemeToggle v-if="!splitPane && !barNarrow" tabindex="-1" />
       <button
         v-if="isHtmlTab && !barNarrow"
         class="bar-btn"
@@ -519,7 +506,7 @@ ${updateItem.text}` : t('layout.menu')"
         <IconColor24Regular v-else />
       </button>
       <button
-        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('toolbar-toggle') && showsToolbarToggle"
+        v-if="!splitPane && !barNarrow && showsToolbarToggle"
         class="bar-btn"
         tabindex="-1"
         :title="toolbarTitle"

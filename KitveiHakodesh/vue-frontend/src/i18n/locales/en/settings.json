@@ -1,17 +1,6 @@
 {
   "yes": "Yes",
   "no": "No",
-  "titleBarButton": {
-    "menu": "Menu",
-    "theme": "Theme",
-    "bookToolbar": "Book toolbar",
-    "home": "Home",
-    "workspaces": "Workspaces",
-    "widgets": "Widgets & tools",
-    "splitView": "Split view",
-    "back": "Back",
-    "forward": "Forward"
-  },
   "theme": {
     "section": "Theme",
     "pickerHint": "Interface colors",
@@ -42,9 +31,7 @@
     "frequent": "Show frequent folders on the home page",
     "frequentHint": "Folders you open files from most",
     "selectionToolbar": "Automatic menu when selecting text",
-    "selectionToolbarHint": "Pops up when you select text",
-    "titleBarButtons": "Address bar buttons",
-    "titleBarButtonsHint": "Click a button to show or hide it"
+    "selectionToolbarHint": "Pops up when you select text"
   },
   "font": {
     "weight300": "Thin",

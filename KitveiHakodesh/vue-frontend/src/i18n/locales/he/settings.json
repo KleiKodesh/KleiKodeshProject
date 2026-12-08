@@ -1,17 +1,6 @@
 {
   "yes": "כן",
   "no": "לא",
-  "titleBarButton": {
-    "menu": "תפריט",
-    "theme": "ערכת נושא",
-    "bookToolbar": "סרגל כלים בספרים",
-    "home": "בית",
-    "workspaces": "סביבות עבודה",
-    "widgets": "ווידג'טים וכלים",
-    "splitView": "תצוגה מפוצלת",
-    "back": "חזור",
-    "forward": "קדימה"
-  },
   "theme": {
     "section": "ערכת נושא",
     "pickerHint": "צבעי הממשק",
@@ -42,9 +31,7 @@
     "frequent": "הצג תיקיות נפוצות בדף הבית",
     "frequentHint": "התיקיות שמהן נפתחים הכי הרבה קבצים",
     "selectionToolbar": "תפריט הקשר אוטומטי בעת סימון טקסט",
-    "selectionToolbarHint": "קופץ כשמסמנים טקסט",
-    "titleBarButtons": "כפתורים בשורת הכתובת",
-    "titleBarButtonsHint": "לחץ על כפתור להצגה או הסתרה"
+    "selectionToolbarHint": "קופץ כשמסמנים טקסט"
   },
   "font": {
     "weight300": "דק",

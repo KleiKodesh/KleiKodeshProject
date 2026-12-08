@@ -92,7 +92,6 @@ const KEYS = {
   SETTINGS_RESUME_LAST_READ: 'app.resumeLastRead',
   SETTINGS_EDITIONS_SPLIT_VIEW: 'bookView.editionsSplitView',
   SETTINGS_RELATED_SPLIT_VIEW: 'bookView.relatedSplitView',
-  SETTINGS_TITLE_BAR_HIDDEN_BUTTONS: 'titleBar.hiddenButtons',
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
   SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES: 'app.keepScreenOn.idleMinutes',
   SETTINGS_KEEP_SCREEN_ON_LAST_MODE: 'app.keepScreenOn.lastMode',
@@ -303,9 +302,6 @@ const DEFAULTS = {
   linesContentMaxWidth: 900,
   linesLayout: 'rows' as LinesLayout,
   pagesTextLayout: { margins: 'normal', twoColumns: false, headingsSpan: true, centerLastLine: false, openingWord: false } as PagesTextLayout,
-  // The theme button shows by default in the desktop app (and dev, which acts as it);
-  // in the Word add-in pane, where space is tight, it starts hidden. The user can switch either.
-  titleBarHiddenButtons: (window.__webviewIsVsto === true ? ['theme-toggle'] : []) as string[],
   // Scrollbars completely hidden except while scrolling. The DOM effect (root
   // class + per-element scroll activity tracking) is owned by
   // useUiChromeVisibility, not this store.
@@ -472,7 +468,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const linesLayout = ref<LinesLayout>(DEFAULTS.linesLayout)
   /** How the book's Pages view sets its text (the toolbar's page layout dropdown); always replaced whole, never mutated. */
   const pagesTextLayout = ref<PagesTextLayout>({ ...DEFAULTS.pagesTextLayout })
-  const titleBarHiddenButtons = ref<string[]>(DEFAULTS.titleBarHiddenButtons)
   const scrollbarsHidden = ref(DEFAULTS.scrollbarsHidden)
   // Book-view chrome preferences. bookViewStore reads these; the session state
   // (toolbar visible per pane, focused pane) stays there because it is session state.
@@ -730,7 +725,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_LINES_LAYOUT, linesLayout)
     loadSetting(KEYS.SETTINGS_PAGES_TEXT_LAYOUT, pagesTextLayout)
     pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout, ...pagesTextLayout.value }
-    loadSetting(KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS, titleBarHiddenButtons)
     loadSetting(KEYS.SETTINGS_SCROLLBARS_HIDDEN, scrollbarsHidden)
     loadSetting(inWorkspace(KEYS.SETTINGS_TOOLBAR), toolbarVisible)
     loadSetting(KEYS.SETTINGS_TOOLBAR_POSITION, toolbarPosition)
@@ -832,7 +826,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
   persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
-  persistSetting(titleBarHiddenButtons, KEYS.SETTINGS_TITLE_BAR_HIDDEN_BUTTONS)
   persistSetting(scrollbarsHidden, KEYS.SETTINGS_SCROLLBARS_HIDDEN)
   persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
@@ -1043,7 +1036,6 @@ export const useSettingsStore = defineStore('settings', () => {
     linesContentMaxWidth.value = DEFAULTS.linesContentMaxWidth
     linesLayout.value = DEFAULTS.linesLayout
     pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout }
-    titleBarHiddenButtons.value = DEFAULTS.titleBarHiddenButtons
     scrollbarsHidden.value = DEFAULTS.scrollbarsHidden
     toolbarVisible.value = DEFAULTS.toolbarVisible
     toolbarPosition.value = DEFAULTS.toolbarPosition
@@ -1101,7 +1093,6 @@ export const useSettingsStore = defineStore('settings', () => {
     linesContentMaxWidth,
     linesLayout,
     pagesTextLayout,
-    titleBarHiddenButtons,
     scrollbarsHidden,
     navSidebarVisible,
     getNavSidebarVisible,

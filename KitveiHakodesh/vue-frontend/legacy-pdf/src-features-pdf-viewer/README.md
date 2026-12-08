@@ -73,7 +73,7 @@ Script selection is synced between `pdfOcrStore.script` and `usePdfOcrSelection.
 
 **Title bar (`src/layout/AppTitleBar.vue`):**
 - Renders the OCR button only on PDF tabs (`activeTab?.route === '/pdf-view'`)
-- Button is hidden if `settingsStore.titleBarHiddenButtons` includes `'ocr'`
+- (Removed: the old per-button hide setting no longer exists.)
 - Calls `pdfOcrStore.toggle()` on click
 
 **Stores:**

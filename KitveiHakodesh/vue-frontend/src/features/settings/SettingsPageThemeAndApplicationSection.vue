@@ -6,17 +6,13 @@ import { useThemeStore } from '@/theme/themeStore'
 import SettingRow from './SettingRow.vue'
 import SliderSetting from './SliderSetting.vue'
 import ToggleGroup from './ToggleGroup.vue'
-import SettingsSwitchList from './SettingsSwitchList.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
-import { useI18n } from 'vue-i18n'
 import UiLanguageToggle from './UiLanguageToggle.vue'
 import { hasNativeChromeTabs } from '@/webview-host/bridge'
 
-const { t } = useI18n()
-
 const settings = useSettingsStore()
-const { appZoom, newTabPage, titleBarHiddenButtons, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
+const { appZoom, newTabPage, scrollbarsHidden, showRecentlyOpened, showFrequentFolders, selectionToolbarEnabled } = storeToRefs(settings)
 
 const themeStore = useThemeStore()
 const { themePreset } = storeToRefs(themeStore)
@@ -25,30 +21,6 @@ const isDarkMode = computed(() => themePreset.value.includes('-dark'))
 
 function applyDarkMode(value: boolean) {
   if (value !== isDarkMode.value) themeStore.toggleDarkMode()
-}
-
-const TITLE_BAR_BUTTONS = computed(() => [
-  { id: 'hamburger',      label: t('settings.titleBarButton.menu') },
-  { id: 'theme-toggle',   label: t('settings.titleBarButton.theme') },
-  { id: 'toolbar-toggle', label: t('settings.titleBarButton.bookToolbar') },
-  { id: 'home',           label: t('settings.titleBarButton.home') },
-  { id: 'workspaces',     label: t('settings.titleBarButton.workspaces') },
-  { id: 'widgets',        label: t('settings.titleBarButton.widgets') },
-  { id: 'split-view',     label: t('settings.titleBarButton.splitView') },
-  { id: 'prev-tab',       label: t('settings.titleBarButton.back') },
-  { id: 'next-tab',       label: t('settings.titleBarButton.forward') },
-])
-
-function isTitleBarButtonEnabled(buttonId: string): boolean {
-  return !titleBarHiddenButtons.value.includes(buttonId)
-}
-
-function toggleTitleBarButton(buttonId: string) {
-  const hidden = titleBarHiddenButtons.value
-  const index = hidden.indexOf(buttonId)
-  titleBarHiddenButtons.value = index === -1
-    ? [...hidden, buttonId]
-    : hidden.filter((id) => id !== buttonId)
 }
 </script>
 
@@ -146,11 +118,6 @@ function toggleTitleBarButton(buttonId: string) {
         ]"
       />
     </SettingRow>
-
-    <!-- A subsection: its title (and hint) on the page, then its own card of one switch row per button. -->
-    <div id="nav-title-bar-buttons" class="settings-group-title" :data-nav-label="$t('settings.app.titleBarButtons')">{{ $t('settings.app.titleBarButtons') }}</div>
-    <div class="settings-group-hint">{{ $t('settings.app.titleBarButtonsHint') }}</div>
-    <SettingsSwitchList :items="TITLE_BAR_BUTTONS.map((b) => ({ value: b.id, label: b.label }))" :is-on="isTitleBarButtonEnabled" @toggle="toggleTitleBarButton" />
   </div>
 </template>
 
