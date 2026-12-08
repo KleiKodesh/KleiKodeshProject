@@ -70,6 +70,15 @@ namespace KitveiHakodeshLib
             catch (Exception swallowed) { HostErrorLog.Report("PdfOpenLog.Log", swallowed); }
         }
 
+        /// <summary>A startup stage, with the milliseconds since this process started (the speed rig reads these).</summary>
+        public static void Startup(string stage)
+        {
+            double ms;
+            try { ms = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds; }
+            catch { ms = -1; }
+            Log("startup", stage + " at " + ms.ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + " ms");
+        }
+
         public static void LogException(string topic, string what, Exception ex)
         {
             if (ex == null) return;

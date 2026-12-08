@@ -58,6 +58,7 @@ namespace KitveiHakodeshLib
             if (!_firstNavigationSettled)
             {
                 _firstNavigationSettled = true;
+                PdfOpenLog.Startup("page loaded");
                 // Hide the splash regardless of success — a failed navigation still shows the
                 // WebView error page, which is more useful than an infinite splash screen.
                 // A snapshot stays up until the page reports its content drawn

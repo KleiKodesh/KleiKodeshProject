@@ -1,0 +1,120 @@
+# Speed rig (issue #403): the real desktop app built at several commits, with the Otzaria library, started
+# and searched in turns on one runner (KitveiHakodesh/vue-frontend/e2e-hosted/speed-audit.mjs). The sides are
+# "base" (the stage marks alone) and then every commit after it on this branch that changes the app (each one
+# holds the fixes before it), so each fix gets its before/after from the same run.
+# Read the TABLE at the end of the "Run the speed rig" step (median ms per stage, per side); RESULT lines
+# hold every sample.
+name: Speed audit
+
+on:
+  push:
+    branches: [speed-audit-403]
+    paths-ignore: ['.github/scripts/seforim-db-probe.py', '.github/workflows/db-probe.yml']
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "The 'before' commit (default: this branch's stage-marks commit, master + the marks)"
+        default: ""
+      rounds:
+        description: "Startup launches per side"
+        default: "7"
+      phases:
+        description: "Parts to run: startup,wordpane,book,search"
+        default: "startup,wordpane,book,search"
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive, path: head, fetch-depth: 60 }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Sides (base, then each commit that changes the app)
+        shell: bash
+        run: |
+          base="${{ inputs.base_ref }}"
+          [ -n "$base" ] || base=$(git -C head log -1 --format=%H --grep='^Speed rig: startup stage marks')
+          [ -n "$base" ] || { echo "no stage-marks commit found"; exit 1; }
+          git -C head fetch -q --depth=1 origin "$base" 2>/dev/null || true
+          echo "base $base $(git -C head log -1 --format=%s $base)"
+          git -C head worktree add -f ../base "$base" >/dev/null
+          git -C base submodule update --init --recursive --depth 1 >/dev/null || git -C base submodule update --init --recursive
+          sides="base"
+          for c in $(git -C head log --reverse --format=%H "$base"..HEAD -- . ':!.github' ':!KitveiHakodesh/vue-frontend/e2e-hosted'); do
+            name=${c:0:8}; sides="$sides $name"
+            echo "$name $(git -C head log -1 --format=%s $c)"
+            git -C head worktree add -f "../$name" "$c" >/dev/null
+            git -C "$name" submodule update --init --recursive --depth 1 >/dev/null || git -C "$name" submodule update --init --recursive
+          done
+          echo "SIDES=$sides" >> "$GITHUB_ENV"
+
+      - name: hb-mirror.json (every side)
+        shell: pwsh
+        env:
+          HB_MIRROR_JSON: ${{ secrets.HB_MIRROR_JSON }}
+        run: |
+          foreach ($side in $env:SIDES.Split(' ')) { & "./$side/Build/seal-hb-mirror.ps1" }
+
+      - name: Download Otzaria seforim.db to the place the service probes (%APPDATA%\otzaria\books)
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          dest="$APPDATA/otzaria/books"; mkdir -p "$dest"
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o "$dest/seforim.db"
+          echo "Otzaria release: $tag"; ls -l "$dest/seforim.db"
+
+      - name: Build every side (Release, native AOT service, page with the rig's test hooks)
+        shell: pwsh
+        env: { VITE_KH_TEST_HOOKS: "1" }
+        run: |
+          foreach ($side in $env:SIDES.Split(' ')) {
+            Push-Location $side
+            foreach ($config in git ls-files '*packages.config') {
+              nuget restore $config -PackagesDirectory (Join-Path (Split-Path $config) '..\packages') -NonInteractive
+              if ($LASTEXITCODE) { throw "nuget restore $config failed" }
+            }
+            Push-Location KitveiHakodesh/vue-frontend; npm ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' }; Pop-Location
+            $out = "C:\speed-rig\$side\app\"
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            msbuild KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp/KitveiHakodeshDesktopApp.csproj `
+              /p:Configuration=Release "/p:OutDir=$out" /v:m /nr:false /restore
+            if ($LASTEXITCODE) { throw "$side build failed" }
+            "BUILT $side in $([int]$sw.Elapsed.TotalMinutes) min"
+            Pop-Location
+          }
+
+      - name: A user folder (FastDocView's test documents)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\speed-rig\docs | Out-Null
+          Copy-Item -Recurse head/KitveiHakodesh/FastDocView/test-data/* C:\speed-rig\docs
+          "$((Get-ChildItem C:\speed-rig\docs -Recurse -File | Measure-Object).Count) files"
+
+      - name: Run the speed rig
+        working-directory: head/KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' }
+          $sideArgs = $env:SIDES.Split(' ') | ForEach-Object { '--side'; "$_=C:\speed-rig\$_\app" }
+          node e2e-hosted/speed-audit.mjs @sideArgs --rounds ${{ inputs.rounds || '7' }} --phases ${{ inputs.phases || 'startup,wordpane,book,search' }} --docs C:\speed-rig\docs --work C:\speed-rig\work
+
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | Select-String 'FTS search timing' | ForEach-Object { "TIMING $($_.Path): $($_.Line)" }
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "===== $($_.FullName)"; Get-Content $_.FullName -Tail 150
+          }

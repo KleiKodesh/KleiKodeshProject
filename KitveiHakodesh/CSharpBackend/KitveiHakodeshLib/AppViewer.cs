@@ -920,13 +920,18 @@ namespace KitveiHakodeshLib
 
         private async Task InitAsyncCore()
         {
+            // The Word pane has no launcher process that started the service before it (the desktop
+            // app's Program does): start it now, beside the browser, not after it.
+            if (IsVstoHost) KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.StartEarly();
             var env = await GetSharedEnv(UserDataFolderFor(_webCacheFolder));
+            PdfOpenLog.Startup("browser environment ready");
 
             // The browser window must be born under ours - see CreateWebViewWindowUnderThis.
             if (!IsHandleCreated) await _handleReady.Task;
             CreateWebViewWindowUnderThis();
 
             await _webView.EnsureCoreWebView2Async(env);
+            PdfOpenLog.Startup("webview ready");
             IsCoreInitialized = true;
             CoreInitialized?.Invoke(this, EventArgs.Empty);
 
@@ -1076,6 +1081,7 @@ namespace KitveiHakodeshLib
             _webView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             _webView.CoreWebView2.LaunchingExternalUriScheme += OnLaunchingExternalUriScheme;
 
+            PdfOpenLog.Startup("navigate");
             _webView.Source = new Uri("http://kitveihakodesh-app/index.html");
 
             // Website frame support (~0.3 s) is set up while the page loads. It runs on this

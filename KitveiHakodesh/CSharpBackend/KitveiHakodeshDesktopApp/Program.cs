@@ -81,8 +81,9 @@ namespace KitveiHakodeshDesktopApp
             }
 
             // Hosted e2e rig (HostTestMode): a standalone instance that never hands off to,
-            // or takes requests from, the user's running app.
-            if (IsHostTestMode())
+            // or takes requests from, the user's running app. KH_TEST_FULL_START=1 (the speed rig, on a
+            // machine with no other copy of the app): the real startup path below instead.
+            if (IsHostTestMode() && Environment.GetEnvironmentVariable("KH_TEST_FULL_START") != "1")
             {
                 RunTestInstance();
                 return;
@@ -154,13 +155,19 @@ namespace KitveiHakodeshDesktopApp
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void RunFirstInstance()
         {
+            KitveiHakodeshLib.PdfOpenLog.Startup("main");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            StartServiceEarly();
-            // The browser process is the long pole of a cold start: launch it before the form
-            // is built, so it comes up while the rest of startup runs. MainForm's AppViewer
-            // uses the same folder and picks this environment up.
-            AppViewer.StartSharedEnvironment(MainForm.WebCacheFolder);
+            // The speed rig's Word-pane launch (test mode, KH_TEST_WORD_PANE) starts as the Word pane
+            // does: nothing before the viewer.
+            if (!HostTestMode.WordPane)
+            {
+                StartServiceEarly();
+                // The browser process is the long pole of a cold start: launch it before the form
+                // is built, so it comes up while the rest of startup runs. MainForm's AppViewer
+                // uses the same folder and picks this environment up.
+                AppViewer.StartSharedEnvironment(MainForm.WebCacheFolder);
+            }
             KitveiHakodeshLib.LocalFile.WindowsRecentDocuments.Enabled = true;
             // Before the form: the receiver must exist the moment the mutex is ours, so
             // launches that race our startup (a multi-file Explorer open) find it.
@@ -412,20 +419,8 @@ namespace KitveiHakodeshDesktopApp
         }
 
         // The service stops itself soon after the last window closes, so a normal launch has to
-        // start it again. Started here, first thing, it is up (~170 ms) long before the page asks
-        // for data; started only after WebView2 is ready, as the viewer does, the page's first
-        // requests waited ~1.3 s for it. Never elevates: the viewer's own call, after the window
-        // exists, is the one that may show the install prompt, and it returns at once when this
-        // start already succeeded (the launcher serialises both).
-        private static void StartServiceEarly()
-        {
-            var launcher = new KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher();
-            System.Threading.Tasks.Task.Run(async () =>
-            {
-                try { await launcher.EnsureRunningAsync(System.Threading.CancellationToken.None, allowElevation: false); }
-                catch { /* the viewer's own attempt reports it */ }
-            });
-        }
+        // start it again: here, first thing (KitveiHakodeshServiceLauncher.StartEarly).
+        private static void StartServiceEarly() => KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.StartEarly();
 
         // BCL only, like the rest of Main before the first-instance check (HostTestMode.IsOn
         // would load KitveiHakodeshLib on every second launch).

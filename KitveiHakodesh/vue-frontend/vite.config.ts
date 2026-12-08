@@ -1,5 +1,5 @@
 import { defineConfig, loadEnv } from 'vite'
-import { appResolve, vueSingleFilePlugins, ZMANIM_ASSETS_DIR, zmanimAssetFiles } from './vite.shared.js'
+import { appResolve, vueAppPlugins, ZMANIM_ASSETS_DIR, zmanimAssetFiles } from './vite.shared.js'
 import { fileURLToPath, URL } from 'node:url'
 import type { Plugin } from 'vite'
 import path from 'node:path'
@@ -936,7 +936,7 @@ export default defineConfig({
     devSqlitePlugin(),
     pdfjsResourcesPlugin(),
     websitesDevProxy(),
-    ...vueSingleFilePlugins(),
+    ...vueAppPlugins(),
     zmanimAssets(),
   ],
   resolve: appResolve,
@@ -990,10 +990,5 @@ export default defineConfig({
   build: {
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
     cssCodeSplit: false,
-    rollupOptions: {
-      output: {
-        inlineDynamicImports: true,
-      },
-    },
   },
 })

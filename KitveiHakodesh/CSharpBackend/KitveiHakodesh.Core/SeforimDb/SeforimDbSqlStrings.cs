@@ -290,16 +290,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             GetIncomingLinkGroupsForTargetLines(schema, LineIdList("t", lineCount));
 
         /// <summary>GetIncomingLinkGroupsForTargetLineRange for the lines <paramref name="lineSet"/>
-        /// names - LineIdList or BookLineRangeIds.</summary>
+        /// names - LineIdList or BookLineRangeIds.
+        ///
+        /// The links pointing at a section are scattered over the link table (it is stored by
+        /// source), so read in the target index's order each one cost a random read. Their ids
+        /// come from the index, SQLite sorts them for the IN and reads the rows in id order; the
+        /// source lines are then looked up in id order too. Issue #403, seforim.db probe, same
+        /// rows, cold / warm: בראשית chapter 1 853 / 46 -> 570 / 28 ms, all of בראשית
+        /// 2886 / 594 -> 1079 / 206 ms, all of ברכות 2707 / 283 -> 1063 / 116 ms.</summary>
         public static string GetIncomingLinkGroupsForTargetLines(SeforimDbSchema schema, string lineSet) => $@"
-            SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId, ln.lineIndex
-            FROM link l
-            JOIN line ln ON ln.id = l.sourceLineId
-            WHERE l.targetLineId IN {lineSet}
-              AND l.sourceBookId != l.targetBookId
-              AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct
-                                              WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}
-            ORDER BY l.sourceBookId, l.connectionTypeId, ln.lineIndex, l.sourceLineId";
+            WITH k AS MATERIALIZED (
+                SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId
+                FROM link l
+                WHERE l.id IN (SELECT id FROM link WHERE targetLineId IN {lineSet})
+                  AND l.sourceBookId != l.targetBookId
+                  AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct
+                                                  WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}
+                ORDER BY l.sourceLineId)
+            SELECT k.sourceBookId, k.connectionTypeId, k.sourceLineId, ln.lineIndex
+            FROM k
+            JOIN line ln ON ln.id = k.sourceLineId
+            ORDER BY k.sourceBookId, k.connectionTypeId, ln.lineIndex, k.sourceLineId";
 
         /// <summary>Connection types that make a book DEPEND on another (comment on, translate,
         /// expound a base text). Same list as the frontend's base-text reverse lookup.</summary>
@@ -394,20 +405,24 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// id. Feeds the frontend's per-book fallback treatment ranking (smaller book id =
         /// simpler decoration), its marker visibility dropdown, and its sign-vocabulary guard
         /// (the labels reveal which glyphs the book's printed signs already use, so app-assigned
-        /// wrappers never imitate them). Guard behind the link_anchor probe like the query above.</summary>
+        /// wrappers never imitate them). Guard behind the link_anchor probe like the query above.
+        /// The book's link ids come from the book index alone (covering), link_anchor is probed by
+        /// them, and only links WITH an anchor are read from the link table: reading every link row
+        /// first cost 677 ms cold / 135 ms warm on בראשית (114k links, no anchor), this 159 / 84 ms,
+        /// same rows (issue #403, .github/scripts/seforim-db-probe.py).</summary>
         public static string GetWordLinkAnchorTargetsForBook(SeforimDbSchema schema) => $@"
             SELECT l.targetBookId AS otherBookId, la.label, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 0
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             LEFT JOIN book b ON b.id = l.targetBookId
-            WHERE l.sourceBookId = @bookId
+            WHERE la.side = 0 AND la.linkId IN (SELECT id FROM link WHERE sourceBookId = @bookId)
               AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Source)}
             UNION
             SELECT l.sourceBookId, la.label, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             LEFT JOIN book b ON b.id = l.sourceBookId
-            WHERE l.targetBookId = @bookId
+            WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetBookId = @bookId)
               AND l.sourceBookId != l.targetBookId
               AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Target)}
             ORDER BY otherBookId";
@@ -417,16 +432,20 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// text (Magen Avraham's letters -> Shulchan Aruch). Same row shape as
         /// GetWordLinkAnchorsForLines, from the other end: "target" columns hold the link's SOURCE
         /// line (what the hover shows), the book columns are swapped. Otzaria reads both ends
-        /// (displayedSide 1 in its inverse query). Same-book links are left to the forward query.</summary>
+        /// (displayedSide 1 in its inverse query). Same-book links are left to the forward query.
+        /// Driven from the link ids in the target-line index (covering) into link_anchor, so only
+        /// links with an anchor are read from the link table: 200 lines of בראשית have 30k incoming
+        /// links and none an anchor - 923 ms cold / 128 ms warm before, 109 / 20 ms this way, same
+        /// rows (issue #403, .github/scripts/seforim-db-probe.py).</summary>
         public static string GetIncomingWordLinkAnchorsForLines(SeforimDbSchema schema, int count) => $@"
             SELECT l.targetLineId AS lineId, la.charStart, la.charEnd, la.label,
                    l.sourceBookId AS targetBookId, l.sourceLineId AS targetLineId,
                    sl.lineIndex AS targetLineIndex, l.targetBookId AS sourceBookId, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             JOIN line sl ON sl.id = l.sourceLineId
             LEFT JOIN book b ON b.id = l.sourceBookId
-            WHERE l.targetLineId IN ({InPlaceholders("p", count)})
+            WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetLineId IN ({InPlaceholders("p", count)}))
               AND l.sourceBookId != l.targetBookId{HiddenSideFilter(schema, LinkSide.Target)}
             ORDER BY l.targetLineId, la.charStart";
 

@@ -31,6 +31,9 @@ import { hostDiagLog } from './webview-host/hostDiagLog'
 import { registerFileStreamWorker } from './webview-host/fileStreamWorker'
 import { installErrorConsole, installVueErrorConsole } from './utils/errorLog'
 
+// Startup stages for the speed rig (e2e-hosted/speed-audit.mjs): the bundle has run up to here.
+performance.mark('kh:main')
+
 // First thing: every error reaches the console with full details - this window's and every
 // app window opened later (uncaught errors, unhandled rejections, Vue's own errors below).
 installErrorConsole(window)
@@ -81,6 +84,7 @@ if (Array.isArray(startupEvents)) {
 }
 
 app.mount('#app')
+performance.mark('kh:mounted')
 
 // Warm the service as early as possible: the first read pays the one-time cold costs (SQLite
 // native lib, first connection to the multi-GB DB, JIT of the read paths). The page holds no
@@ -140,9 +144,10 @@ if (hasHostBridge) {
   window.chrome?.webview?.postMessage({ id: '0', action: 'appReady' })
   // The desktop host keeps its last-session snapshot up until this: hiding it on
   // 'appReady' would show the restored view empty while its content is still loading.
-  void whenStartupContentDrawn().then(() =>
-    window.chrome?.webview?.postMessage({ id: '0', action: 'contentReady' }),
-  )
+  void whenStartupContentDrawn().then(() => {
+    performance.mark('kh:contentReady')
+    window.chrome?.webview?.postMessage({ id: '0', action: 'contentReady' })
+  })
 }
 
 // DEV-only test hook: lets the Playwright rigs open a local file and inspect

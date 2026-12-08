@@ -95,7 +95,7 @@ namespace KitveiHakodeshDesktopApp
             RightToLeftLayout = true;
             RightToLeft = RightToLeft.Yes;
 
-            _viewer = new AppViewer(WebCacheFolder) { Dock = DockStyle.Fill, IsVstoHost = HostTestMode.WordPane, WindowId = WindowId };
+            _viewer = new AppViewer(WebCacheFolder, inWord: HostTestMode.WordPane) { Dock = DockStyle.Fill, WindowId = WindowId };
             Controls.Add(_viewer);
 
             // Keeps the strip in sync with the Vue tab store, both directions.

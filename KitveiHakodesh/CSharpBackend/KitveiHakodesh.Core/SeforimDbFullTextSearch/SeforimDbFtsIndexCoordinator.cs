@@ -1186,13 +1186,38 @@ public sealed class SeforimDbFtsIndexCoordinator
         // the leading SeedSnippetTextHitCount hits of the search with their snippet texts,
         // so the first screen paints without a fetch. Frames past that carry no texts.
         var terms = new FtsTermTable();
+        // Issue #403: where a search's time goes, one log line per search - ms per stage (the
+        // time from a stage's start to the next), ms writing frames to the caller, hits sent.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var stageMs = new Dictionary<string, long>(StringComparer.Ordinal);
+        string currentStage = "start";
+        long stageStart = 0, sendMs = 0;
+        int hits = 0, batches = 0;
+        void Mark(string next)
+        {
+            long now = clock.ElapsedMilliseconds;
+            stageMs[currentStage] = stageMs.GetValueOrDefault(currentStage) + now - stageStart;
+            currentStage = next;
+            stageStart = now;
+        }
+        Action<string> timedStage = s => { Mark(s); onStage?.Invoke(s); };
         foreach (var batch in Searcher.SearchInBatches(
-                     GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, onStage, afterPosition, unreadable,
+                     GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
                      matchMode, HiddenBookIds(), scope, skipPositions))
         {
+            Mark("send");
             await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
+            hits += batch.Hits.Count;
+            batches++;
+            Mark("fetch");
         }
+        Mark("end");
+        SearchTimingLog.Log("FTS search timing: " + clock.ElapsedMilliseconds + " ms, " + hits + " hits in " + batches
+            + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value)));
     }
+
+    /// <summary>logs\fts-search.log beside the app: the service's own log goes to the console only.</summary>
+    private static readonly FileLogger SearchTimingLog = FileLogger.InLogsFolder("fts-search.log");
 
     // ── Indexing-progress stream (ftsIndexProgressStream) ────────────────────────
     // Event-driven push: the build's progress callback signals every subscriber, and
