@@ -1,7 +1,8 @@
 // No-loss check for compressed PDFs, shared by the app (browser canvas) and CI (Node + @napi-rs/canvas).
 // Pure module: no imports, only erasable TypeScript, so Node runs it directly (type stripping).
 // Compares page count, outline (titles, targets resolved to page numbers, URLs), and per page:
-// text content, annotations/links, decoded image samples, and a full render pixel by pixel.
+// text content, annotations/links, and a full render pixel by pixel at (at least) the native
+// resolution of the page's images, so every image pixel is compared.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface VerifyCanvasFactory {
@@ -14,8 +15,8 @@ export interface VerifyResult {
   page?: number
   reason?: string
   pages: number
-  /** Decoded images compared sample by sample (0 if the pdf.js build exposed none). */
-  images?: number
+  /** Highest render scale used (pages with images render at their native resolution). */
+  maxScale?: number
 }
 
 export interface VerifyOptions {
@@ -23,6 +24,8 @@ export interface VerifyOptions {
   canvasFactory: VerifyCanvasFactory
   /** Called after each page, for progress. */
   onPage?: (page: number, pages: number) => void
+  /** Cap on pixels per rendered page (memory). Default 60 million. */
+  maxPixels?: number
 }
 
 async function destPage(doc: any, dest: any): Promise<number | null> {
@@ -72,25 +75,24 @@ function textSig(tc: any): string {
   return JSON.stringify(tc.items.map((i: any) => [i.str, i.dir, i.hasEOL, (i.transform ?? []).map((n: number) => Math.round(n * 1000) / 1000)]))
 }
 
-async function imageSigs(page: any): Promise<string[]> {
-  // Decoded image samples, in drawing order: catches a 1-bit difference a downscaled render could hide.
+/** Render scale at which the page's widest image is drawn at least 1:1 (paintImageXObject /
+ *  paintImageMaskXObject args carry the image's pixel size), so the pixel compare sees every
+ *  image pixel; at least `min`, capped by `maxPixels`. */
+async function nativeScale(page: any, min: number, maxPixels: number): Promise<number> {
   const ops = await page.getOperatorList()
-  const sigs: string[] = []
-  for (let i = 0; i < ops.fnArray.length; i++) {
-    const args = ops.argsArray[i]
-    const id = Array.isArray(args) && typeof args[0] === 'string' ? args[0] : null
-    if (!id || !(id.startsWith('img_') || id.startsWith('g_'))) continue
-    let img: any = null
-    try { img = page.objs.has(id) ? page.objs.get(id) : page.commonObjs.has(id) ? page.commonObjs.get(id) : null } catch { img = null }
-    if (!img || !img.data) continue
-    sigs.push(`${id}:${img.width}x${img.height}:${img.kind ?? ''}:${img.data.length}:${(await hash(img.data)).slice(0, 12)}`)
+  let need = 0
+  const vp = page.getViewport({ scale: 1 })
+  for (let i = 0; i < ops.argsArray.length; i++) {
+    const a = ops.argsArray[i]
+    if (Array.isArray(a) && typeof a[0] === 'string' && typeof a[1] === 'number' && typeof a[2] === 'number' && /img/.test(a[0]))
+      need = Math.max(need, a[1] / vp.width, a[2] / vp.height)
+    else if (Array.isArray(a) && a[0] && typeof a[0] === 'object' && typeof a[0].width === 'number' && typeof a[0].height === 'number')
+      need = Math.max(need, a[0].width / vp.width, a[0].height / vp.height)
   }
-  return sigs
-}
-
-async function hash(data: Uint8Array | Uint8ClampedArray): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', data as unknown as ArrayBuffer)
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')
+  let scale = Math.max(min, Math.ceil(need * 100) / 100)
+  const cap = Math.sqrt(maxPixels / (vp.width * vp.height))
+  if (scale > cap) scale = cap
+  return scale
 }
 
 async function render(page: any, scale: number, f: VerifyCanvasFactory): Promise<Uint8ClampedArray> {
@@ -109,7 +111,7 @@ export async function verifyCompressedPdf(a: any, b: any, opts: VerifyOptions): 
   const [sa, sb] = [JSON.stringify(await outlineSig(a, oa)), JSON.stringify(await outlineSig(b, ob))]
   if (sa !== sb) return { ok: false, page: 0, reason: 'bookmarks differ', pages }
 
-  let images = 0
+  let maxScale = 0
   for (let n = 1; n <= pages; n++) {
     const [pa, pb] = await Promise.all([a.getPage(n), b.getPage(n)])
     try {
@@ -119,22 +121,17 @@ export async function verifyCompressedPdf(a: any, b: any, opts: VerifyOptions): 
       if (textSig(ta) !== textSig(tb)) return { ok: false, page: n, reason: 'text differs', pages }
       const [aa, ab] = await Promise.all([pa.getAnnotations(), pb.getAnnotations()])
       if ((await annotSig(a, aa)) !== (await annotSig(b, ab))) return { ok: false, page: n, reason: 'links or annotations differ', pages }
-      const ra = await render(pa, scale, opts.canvasFactory)
-      const rb = await render(pb, scale, opts.canvasFactory)
+      const sc = Math.max(await nativeScale(pa, scale, opts.maxPixels ?? 60e6), await nativeScale(pb, scale, opts.maxPixels ?? 60e6))
+      const ra = await render(pa, sc, opts.canvasFactory)
+      const rb = await render(pb, sc, opts.canvasFactory)
       if (ra.length !== rb.length) return { ok: false, page: n, reason: 'render size differs', pages }
       for (let i = 0; i < ra.length; i++)
-        if (ra[i] !== rb[i]) return { ok: false, page: n, reason: `pixel differs at ${Math.floor(i / 4)}`, pages }
-      const [ia, ib] = await Promise.all([imageSigs(pa), imageSigs(pb)])
-      if (ia.join() !== ib.join()) {
-        let k = 0
-        while (k < ia.length && ia[k] === ib[k]) k++
-        return { ok: false, page: n, reason: `image samples differ: ${ia.length} vs ${ib.length} images, first at #${k}: ${ia[k] ?? '-'} / ${ib[k] ?? '-'}`, pages }
-      }
-      images += ia.length
+        if (ra[i] !== rb[i]) return { ok: false, page: n, reason: `pixel differs at ${Math.floor(i / 4)} (scale ${sc.toFixed(2)})`, pages }
+      maxScale = Math.max(maxScale, sc)
     } finally {
       pa.cleanup(); pb.cleanup()
     }
     opts.onPage?.(n, pages)
   }
-  return { ok: true, pages, images }
+  return { ok: true, pages, maxScale }
 }

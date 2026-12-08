@@ -28,7 +28,7 @@ for (const name of fs.readdirSync(pdfDir).filter((f) => f.toLowerCase().endsWith
     let v
     try { v = JSON.parse(vp.stdout.trim().split('\n').pop()) } catch { v = null }
     if (!v) { verify = `CRASH exit=${vp.status} signal=${vp.signal} ${(vp.stderr ?? '').split('\n').slice(-3).join(' | ')}`; bad++ }
-    else { verify = v.ok ? `PASS (${v.pages}p, ${v.images} img)` : `FAIL p${v.page ?? '?'}: ${v.reason}`; if (!v.ok) bad++ }
+    else { verify = v.ok ? `PASS (${v.pages}p, x${(v.maxScale ?? 0).toFixed(1)})` : `FAIL p${v.page ?? '?'}: ${v.reason}`; if (!v.ok) bad++ }
     tVerify = Date.now() - t1
   } else if (r.status === 'Failed' || r.status === 'Crashed') bad++
   if (r.status === 'Compressed' && verify.startsWith('PASS') && r.savedPercent >= 5) { totIn += r.originalBytes; totOut += r.resultBytes }
