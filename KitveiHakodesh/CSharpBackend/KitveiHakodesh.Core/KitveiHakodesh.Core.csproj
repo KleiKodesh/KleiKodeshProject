@@ -76,10 +76,9 @@
          native seforim_search_native.dll is fetched on build for the pinned commit (the engine repo's
          native-windows.yml builds it); no Rust toolchain needed. -->
     <ProjectReference Include="..\SeforimLibrarySearchEngine\csharp\SeforimSearch.Engine\SeforimSearch.Engine.csproj" />
-    <!-- PDF page text for the folder indexes (UserSpace/UserSpaceFolderIndexPdfText.cs): the app's own pdf.js run in QuickJS.
-         Its own public repo, a git submodule at CSharpBackend\PdfTextQuickJs; its native pdftext.dll is fetched on build for
-         the pinned commit (the repo's native.yml builds it); no C toolchain needed. -->
-    <ProjectReference Include="..\PdfTextQuickJs\csharp\PdfTextQuickJs\PdfTextQuickJs.csproj" />
+    <!-- PDF page text for the folder indexes and their snippets (PdfText/PdfiumTextExtractor.cs): PDFium, prebuilt by
+         bblanchon/pdfium-binaries; the service ships win-x64, so only runtimes\win-x64\native\pdfium.dll is used. -->
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
   </ItemGroup>
 
   <!-- The dictionary database. Flows into every referencing project's output as Dictionary\Dictionary.db.

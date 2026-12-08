@@ -16,6 +16,3 @@
 [submodule "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"]
 	path = KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
 	url = https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
-[submodule "KitveiHakodesh/CSharpBackend/PdfTextQuickJs"]
-	path = KitveiHakodesh/CSharpBackend/PdfTextQuickJs
-	url = https://github.com/KleiKodesh/PdfTextQuickJs.git

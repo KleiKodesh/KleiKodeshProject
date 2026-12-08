@@ -42,11 +42,8 @@ export interface FolderSnippetSource {
 
 /** Asks the service for the snippets of hits (their place in their search's order and their line ids); the answer is one wire chunk
  *  with the hits in the order asked, and the id the service now knows the search by. */
-export type FolderSnippetLoader = (source: FolderSnippetSource, hitIndexes: number[], lineIdHighs: number[], lineIdLows: number[],
-  pageTexts?: (string | null)[]) => Promise<{ searchId: number; chunk: FolderSearchWireChunk }>
-
-/** The texts of these 1-based pages of the PDF at `filePath`, extracted by the page's pdf.js (null: unreadable). */
-export type PdfPageTextReader = (filePath: string, pages: number[]) => Promise<(string | null)[]>
+export type FolderSnippetLoader = (source: FolderSnippetSource, hitIndexes: number[], lineIdHighs: number[], lineIdLows: number[])
+  => Promise<{ searchId: number; chunk: FolderSearchWireChunk }>
 
 /** A chunk as the page stores it: typed arrays (IndexedDB copies them as raw bytes). Same shape as Core UserSpaceFolderTextSearchChunk. */
 export interface FolderSearchChunk {
@@ -85,8 +82,6 @@ export const FLAG_ENDNOTE = 2
 export const FLAG_PDF_PAGE = 4
 /** An indexed-search hit sent with its file and relevance only: its text, place and note come when its row is shown (`loadSnippets`). */
 export const FLAG_PENDING = 8
-/** An indexed PDF hit: the index keeps no PDF text, so its page (`blocks`) is extracted here and asked for again with it. */
-export const FLAG_NEEDS_PAGE_TEXT = 16
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
@@ -177,7 +172,6 @@ export class FolderSearchResults {
   private loading = new Map<number, Promise<void>>()
   /** Reads pending hits' snippets (set by the page; none = pending rows stay without text). */
   snippetLoader: FolderSnippetLoader | null = null
-  pdfPageTexts: PdfPageTextReader | null = null
 
   /** Hits held, scope or not. */
   get totalHits(): number { return this.starts[this.starts.length - 1]! }
@@ -467,7 +461,7 @@ export class FolderSearchResults {
     return source
   }
 
-  private async ask(loader: FolderSnippetLoader, source: FolderSnippetSource, rows: number[], pageTexts?: (string | null)[]): Promise<void> {
+  private async ask(loader: FolderSnippetLoader, source: FolderSnippetSource, rows: number[]): Promise<void> {
     const hitIndexes: number[] = []
     const highs: number[] = []
     const lows: number[] = []
@@ -480,7 +474,7 @@ export class FolderSearchResults {
     }
     const generation = this.snippetGeneration
     try {
-      const answer = await loader(source, hitIndexes, highs, lows, pageTexts)
+      const answer = await loader(source, hitIndexes, highs, lows)
       if (generation !== this.snippetGeneration) return
       // every chunk of the search shares the source: the id the service now knows (a restored search) serves the next rows
       source.searchId = answer.searchId
@@ -488,13 +482,7 @@ export class FolderSearchResults {
       // no answer for them (the service could not read them now): they stay pending and are asked again when shown
       if (got.count < rows.length) return
       const text = utf8.decode(got.text)
-      // PDF hits: their pages extracted here (one document open per file), then asked for again with the texts
-      const needPage: number[] = []
-      if (!pageTexts && this.pdfPageTexts)
-        for (let k = 0; k < got.count; k++) if (got.flags[k]! & FLAG_NEEDS_PAGE_TEXT) needPage.push(k)
-      const needSet = new Set(needPage)
       for (let k = 0; k < rows.length; k++) {
-        if (needSet.has(k)) continue
         if (k >= got.count) {
           this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: -1, flags: 0 })
           continue
@@ -509,34 +497,9 @@ export class FolderSearchResults {
           flags: got.flags[k]!,
         })
       }
-      if (needPage.length) await this.askWithPageTexts(loader, source, rows, got, needPage, generation)
     } finally {
       if (generation === this.snippetGeneration) for (const global of rows) this.loading.delete(global)
     }
-  }
-
-  /** Extracts the pages of the PDF hits `needPage` (indexes into `rows` / `got`), per file, and asks for their snippets with them. */
-  private async askWithPageTexts(loader: FolderSnippetLoader, source: FolderSnippetSource, rows: number[], got: FolderSearchChunk,
-    needPage: number[], generation: number): Promise<void> {
-    const byFile = new Map<string, number[]>()
-    for (const k of needPage) {
-      const path = got.paths[got.pathOfHit[k]!]!
-      let list = byFile.get(path)
-      if (!list) byFile.set(path, (list = []))
-      list.push(k)
-    }
-    const texts = new Map<number, string | null>()
-    await Promise.all([...byFile].map(async ([path, ks]) => {
-      const pages = await this.pdfPageTexts!(path, ks.map(k => got.blocks[k]!))
-      ks.forEach((k, i) => texts.set(k, pages[i] ?? null))
-    }))
-    // cleared or searched anew while the pages were read: these rows belong to other hits now
-    if (generation !== this.snippetGeneration) return
-    // a page that could not be read: the row shows no text (as an unreadable file's)
-    const asked = needPage.filter(k => texts.get(k) != null)
-    for (const k of needPage)
-      if (texts.get(k) == null) this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: got.blocks[k]!, flags: got.flags[k]! & ~FLAG_NEEDS_PAGE_TEXT })
-    if (asked.length) await this.ask(loader, source, asked.map(k => rows[k]!), asked.map(k => texts.get(k)!))
   }
 
   /**

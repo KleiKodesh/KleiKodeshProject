@@ -1,21 +1,20 @@
 using System.Collections.Concurrent;
 using KitveiHakodesh.Core.Common;
-using PdfTextQuickJs;
+using KitveiHakodesh.Core.PdfText;
 using SeforimSearch.Engine;
 
 namespace KitveiHakodesh.Core.UserSpace;
 
 /// <summary>
 /// The page texts of the PDFs a folder pass found new or changed (<see cref="UserSpaceFolderIndexMeta.PdfsWaitingForText"/>, the
-/// queue that survives a restart): extracted in the background with the app's own pdf.js (the files the page uses, run in QuickJS
-/// through PdfTextQuickJs), one engine line per page (locator = 1-based page), then put into the folder's index. The text is NOT kept (postings and
-/// positions only): the page extracts a shown hit's page with its own pdf.js and sends it with the snippet request.
+/// queue that survives a restart): extracted in the background with PDFium (<see cref="PdfiumTextExtractor"/>), one engine line
+/// per page (locator = 1-based page), then put into the folder's index. The text is NOT kept (postings and positions only): a
+/// shown hit's page is read again with PDFium for its snippet (<see cref="UserSpaceFolderIndexSearch"/>).
 /// <list type="bullet">
-/// <item><b>Threads.</b> min(cores / 2, 4) below-normal threads (OS background mode), each with its own QuickJS extractor (64 MB
-/// stack: pdf.js recurses deeply on some files). An idle thread frees its extractor.</item>
-/// <item><b>Failures.</b> A PDF pdf.js cannot read (corrupt, encrypted) is counted in <see cref="UserSpaceFolderIndexState.PdfsFailed"/>,
+/// <item><b>Thread.</b> One below-normal thread (OS background mode): PDFium reads one document at a time per process.</item>
+/// <item><b>Failures.</b> A PDF PDFium cannot open (corrupt, encrypted) is counted in <see cref="UserSpaceFolderIndexState.PdfsFailed"/>,
 /// reported in full to <see cref="HandledErrorLog"/> and put with no pages under its stamp, so it is tried again only when the
-/// file changes. A failed page is reported and left out; the other pages are put.</item>
+/// file changes. A page PDFium cannot read is left out; the other pages are put.</item>
 /// <item><b>Scans.</b> A PDF whose first pages have no text (a scan without a text layer) is not read further.</item>
 /// <item><b>Segments.</b> PDFs are committed in batches (up to 32 PDFs or 5 s; a stop commits what is extracted); when an index's queue runs dry its segments
 /// are merged into one and its FM sidecar rebuilt, as after a pass.</item>
@@ -23,12 +22,8 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// </summary>
 internal sealed class UserSpaceFolderIndexPdfText : IDisposable
 {
-    private const long ExtractorMemoryLimitBytes = 1024L * 1024 * 1024;
-    private const int ExtractorThreadStackBytes = 64 * 1024 * 1024;
     /// <summary>The newest PDF failures kept in full for the index tab (the console has every one).</summary>
     private const int MaxFailureDetailsChars = 32 * 1024;
-    private const long ExtractorMaxStackBytes = 48L * 1024 * 1024;
-    private static readonly TimeSpan IdleBeforeFreeingExtractor = TimeSpan.FromSeconds(30);
     /// <summary>Pages read first: all blank = a scan without a text layer, the rest is skipped.</summary>
     private const int ScanProbePages = 3;
     /// <summary>Extracted PDFs of one index committed together (one writer, one commit, one meta write) once this many wait...</summary>
@@ -44,34 +39,28 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private readonly ConcurrentDictionary<string, byte> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>PDFs of each index queued or being extracted: the last one done merges the index.</summary>
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, int> _pendingPerEntry = new();
-    private readonly List<Worker> _workers = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Action _notifyStatus;
     private readonly object _gate = new();
-    private (string Main, string Worker)? _pdfJs;
-    private bool _pdfJsMissingReported;
+    private Thread? _thread;
     private int _disposed;
 
     public UserSpaceFolderIndexPdfText(Action notifyStatus) => _notifyStatus = notifyStatus;
 
-    /// <summary>Workers past a PDF's extraction and not yet through what follows it (the merge after an index's last PDF).</summary>
+    /// <summary>Past a PDF's extraction and not yet through what follows it (the merge after an index's last PDF).</summary>
     private int _finishing;
 
     /// <summary>PDFs are queued or being extracted, or an index is being merged after its last one (the status stream keeps going meanwhile).</summary>
     public bool IsBusy => !_queued.IsEmpty || Volatile.Read(ref _finishing) > 0;
 
-    /// <summary>Queues the waiting PDFs of <paramref name="entry"/> not queued yet; starts the threads on first use.</summary>
+    /// <summary>Queues the waiting PDFs of <paramref name="entry"/> not queued yet; starts the thread on first use.</summary>
     public void QueueWaiting(UserSpaceFolderIndexEntry entry)
     {
         if (entry.IsRemoved || Volatile.Read(ref _disposed) == 1) return;
         List<string> waiting;
         lock (entry.State) waiting = entry.Meta.PdfsWaitingForText.ToList();
         if (waiting.Count == 0) return;
-        if (!PdfJsFiles())
-        {
-            return;   // reported once; the PDFs stay waiting
-        }
-        StartWorkers();
+        StartThread();
         foreach (string path in waiting)
         {
             if (!_queued.TryAdd(path, 0)) continue;
@@ -81,89 +70,24 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         }
     }
 
-    /// <summary>Stops an extraction running for <paramref name="entry"/> (its folder is being removed).</summary>
-    public void CancelFor(UserSpaceFolderIndexEntry entry)
-    {
-        lock (_gate)
-            foreach (Worker worker in _workers)
-                if (worker.Current == entry) worker.Extractor?.Cancel();
-    }
-
-    private bool PdfJsFiles()
+    private void StartThread()
     {
         lock (_gate)
         {
-            _pdfJs ??= FindPdfJs();
-            if (_pdfJs is null && !_pdfJsMissingReported)
-            {
-                _pdfJsMissingReported = true;
-                HandledErrorLog.Report("Folder index: PDFs wait for their text",
-                    new FileNotFoundException("The app's pdf.js (KitveiHakodesh\\pdfjs-dist-res\\build\\pdf.min.mjs and pdf.worker.min.mjs) was not found beside the app; PDF text is not extracted."));
-            }
-            return _pdfJs is not null;
+            if (_thread is not null || Volatile.Read(ref _disposed) == 1) return;
+            _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "UserSpace PDF text" };
+            _thread.Start();
         }
     }
 
-    /// <summary>The page's pdf.js files: the app's frontend folder (installed, portable), else a source checkout's vite build or
-    /// its installed pdfjs-dist (dev; the same version).</summary>
-    private static (string Main, string Worker)? FindPdfJs()
-    {
-        var buildFolders = new List<string>
-        {
-            Path.Combine(AppFileLocator.AppRoot, "KitveiHakodesh", "pdfjs-dist-res", "build"),
-            // the host app's frontend beside the service's own folder (installed, portable, and a dev app's bin folder)
-            Path.Combine(AppContext.BaseDirectory, "..", "KitveiHakodesh", "pdfjs-dist-res", "build"),
-        };
-        string? located = AppFileLocator.FindDirectory(Path.Combine("KitveiHakodesh", "pdfjs-dist-res", "build"));
-        if (located is not null) buildFolders.Add(located);
-        for (DirectoryInfo? d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
-        {
-            if (!d.Name.Equals("CSharpBackend", StringComparison.OrdinalIgnoreCase) || d.Parent is null) continue;
-            string vue = Path.Combine(d.Parent.FullName, "vue-frontend");
-            buildFolders.Add(Path.Combine(vue, "dist", "pdfjs-dist-res", "build"));
-            buildFolders.Add(Path.Combine(vue, "node_modules", "pdfjs-dist", "build"));
-            break;
-        }
-        foreach (string folder in buildFolders)
-        {
-            string main = Path.Combine(folder, "pdf.min.mjs"), worker = Path.Combine(folder, "pdf.worker.min.mjs");
-            if (File.Exists(main) && File.Exists(worker)) return (main, worker);
-        }
-        return null;
-    }
-
-    private void StartWorkers()
-    {
-        lock (_gate)
-        {
-            if (_workers.Count > 0 || Volatile.Read(ref _disposed) == 1) return;
-            int count = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-            for (int i = 0; i < count; i++)
-            {
-                var worker = new Worker();
-                worker.Thread = new Thread(() => Run(worker), ExtractorThreadStackBytes)
-                {
-                    IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = $"UserSpace PDF text {i + 1}",
-                };
-                _workers.Add(worker);
-                worker.Thread.Start();
-            }
-        }
-    }
-
-    private void Run(Worker worker)
+    private void Run()
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
         try
         {
-            while (!_shutdown.IsCancellationRequested)
+            foreach (var item in _queue.GetConsumingEnumerable(_shutdown.Token))
             {
-                if (!_queue.TryTake(out var item, (int)IdleBeforeFreeingExtractor.TotalMilliseconds, _shutdown.Token))
-                {
-                    FreeExtractor(worker);
-                    continue;
-                }
-                try { Process(worker, item.Entry, item.Path); }
+                try { Process(item.Entry, item.Path); }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested || item.Entry.IsRemoved) { }
                 catch (Exception exception)
                 {
@@ -171,7 +95,6 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                 }
                 finally
                 {
-                    worker.Current = null;
                     Interlocked.Increment(ref _finishing);   // still busy through the merge below
                     try
                     {
@@ -195,10 +118,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             }
         }
         catch (OperationCanceledException) { }
-        finally { FreeExtractor(worker); }
     }
 
-    private void Process(Worker worker, UserSpaceFolderIndexEntry entry, string path)
+    private void Process(UserSpaceFolderIndexEntry entry, string path)
     {
         if (entry.IsRemoved || !IsStillWaiting(entry, path)) return;
         var file = new FileInfo(path);
@@ -210,69 +132,41 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         string stamp = UserSpaceFolderIndexPass.StampOf(file);
         byte[] bytes = File.ReadAllBytes(path);
 
-        // a pdf.js that does not load is not this PDF's failure: it throws here and the PDF stays waiting
-        PdfTextExtractor extractor = Extractor(worker);
-        worker.Current = entry;
-        PdfTextResult? result = null;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
+        string?[]? pages = null;
         Exception? failure = null;
         try
         {
             // scan without a text layer: its first pages have no text, so the rest is not read (put with no pages, tried
             // again only when the file changes, like a failure); a short PDF is read whole by the probe itself
-            result = extractor.Extract(bytes, ScanProbePages);
+            pages = PdfiumTextExtractor.Extract(bytes, ScanProbePages, stop.Token);
             // a failed page (null) is not a blank one: read the whole PDF
-            if (result.Pages.Length >= ScanProbePages && !result.Pages.All(p => p is not null && string.IsNullOrWhiteSpace(p)))
-                result = extractor.Extract(bytes);
+            if (pages.Length >= ScanProbePages && !pages.All(p => p is not null && string.IsNullOrWhiteSpace(p)))
+                pages = PdfiumTextExtractor.Extract(bytes, 0, stop.Token);
         }
-        catch (PdfTextException exception)
-        {
-            if (worker.Extractor?.IsBroken == true) FreeExtractor(worker);
-            if (exception.Status == PdfTextStatus.Cancelled && (entry.IsRemoved || _shutdown.IsCancellationRequested)) return;
-            failure = exception;
-        }
-        finally { worker.Current = null; }
+        catch (InvalidDataException exception) { failure = exception; }
         if (entry.IsRemoved) return;
 
         var lines = new List<UserDocumentLine>();
-        if (result is not null)
+        if (pages is not null)
         {
-            if (result.PageError is not null)
-                HandledErrorLog.Report($"Folder index {entry.Folder}: some pages of {path} have no text",
-                    new InvalidDataException(result.PageError));
-            for (int page = 0; page < result.Pages.Length; page++)
+            for (int page = 0; page < pages.Length; page++)
             {
-                string? text = result.Pages[page];
+                string? text = pages[page];
                 if (!string.IsNullOrWhiteSpace(text))
                     lines.Add(new UserDocumentLine(text!, UserSpaceFolderIndexLocator.PdfPage(page + 1), sectionId: page + 1));
             }
+            int unreadable = pages.Count(p => p is null);
+            if (unreadable > 0)
+                HandledErrorLog.Report($"Folder index {entry.Folder}: {unreadable} pages of {path} have no text",
+                    new InvalidDataException("PDFium could not read these pages"));
         }
         else
         {
-            HandledErrorLog.Report($"Folder index {entry.Folder}: pdf.js could not read {path} (indexed without text until the file changes)",
+            HandledErrorLog.Report($"Folder index {entry.Folder}: PDFium could not read {path} (indexed without text until the file changes)",
                 failure ?? new InvalidDataException("no result"));
         }
-        Put(entry, path, stamp, lines, failure: result is null ? $"{path}\n{failure?.ToString() ?? "no result"}" : null);
-    }
-
-    private PdfTextExtractor Extractor(Worker worker)
-    {
-        if (worker.Extractor is { IsBroken: false } existing) return existing;
-        FreeExtractor(worker);
-        (string main, string pdfWorker) = _pdfJs!.Value;
-        var created = new PdfTextExtractor(main, pdfWorker, ExtractorMemoryLimitBytes, ExtractorMaxStackBytes);
-        lock (_gate) worker.Extractor = created;
-        return created;
-    }
-
-    private void FreeExtractor(Worker worker)
-    {
-        PdfTextExtractor? extractor;
-        lock (_gate)
-        {
-            extractor = worker.Extractor;
-            worker.Extractor = null;
-        }
-        extractor?.Dispose();
+        Put(entry, path, stamp, lines, failure: pages is null ? $"{path}\n{failure?.ToString() ?? "no result"}" : null);
     }
 
     private static bool IsStillWaiting(UserSpaceFolderIndexEntry entry, string path)
@@ -401,13 +295,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         _shutdown.Cancel();
         _queue.CompleteAdding();
-        List<Worker> workers;
-        lock (_gate)
-        {
-            workers = _workers.ToList();
-            foreach (Worker worker in workers) worker.Extractor?.Cancel();
-        }
-        foreach (Worker worker in workers) worker.Thread?.Join();
+        Thread? thread;
+        lock (_gate) thread = _thread;
+        thread?.Join();
         // what was extracted before the stop is kept (else it is extracted again at the next start)
         foreach (UserSpaceFolderIndexEntry entry in _batches.Keys.ToList()) FlushQuietly(entry, CancellationToken.None);
     }
@@ -429,12 +319,4 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     }
 
     private sealed record BatchItem(string Path, string Stamp, List<UserDocumentLine> Lines, string? Failure);
-
-    private sealed class Worker
-    {
-        public Thread? Thread;
-        /// <summary>Guarded by the owner's gate when set; used by its own thread.</summary>
-        public PdfTextExtractor? Extractor;
-        public volatile UserSpaceFolderIndexEntry? Current;
-    }
 }

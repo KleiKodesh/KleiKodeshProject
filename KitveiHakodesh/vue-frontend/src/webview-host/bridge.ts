@@ -927,13 +927,11 @@ export type FolderIndexSearchFrame = {
 /**
  * The snippets of an indexed search's hits the page shows (sent pending: path and relevance only), by their place in the search's
  * order and their line ids. A stale `searchId` (a restored tab) makes the service search `options` over `folders` again; the answer
- * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text). The index keeps no PDF
- * text: a PDF hit comes back flagged "needs page text" until it is asked again with `pageTexts` (per hit, null for the others), the
- * page's own pdf.js extraction of its page.
+ * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text). A PDF hit's page is
+ * read again by the service (PDFium) for its snippet.
  */
 export async function folderIndexSnippets(request: {
   searchId: number; options: FolderIndexSearchOptions; folders: string[]; hitIndexes: number[]; lineIdHighs: number[]; lineIdLows: number[]
-  pageTexts?: (string | null)[]
 }): Promise<{ searchId: number; chunk: FolderTextSearchChunk }> {
   return serviceCall('userSpaceFolderIndexSnippets', request)
 }

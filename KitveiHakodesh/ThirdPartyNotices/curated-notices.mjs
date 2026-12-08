@@ -246,21 +246,6 @@ export const curatedGroups = [
     title: 'Libraries bundled by hand',
     entries: [
       {
-        name: 'QuickJS (quickjs-ng)',
-        use: 'Runs PDF.js inside the service to read PDF text for the folder indexes (pdftext.dll)',
-        copyright: 'Copyright (c) 2017-2021 Fabrice Bellard, Charlie Gordon; Copyright (c) 2023-2025 Ben Noordhuis, Saúl Ibarra Corretgé and the quickjs-ng contributors',
-        license: 'MIT',
-        url: 'https://github.com/quickjs-ng/quickjs',
-        files: ['KitveiHakodesh/CSharpBackend/PdfTextQuickJs/third_party/quickjs/LICENSE'],
-      },
-      {
-        name: 'mimalloc',
-        use: 'Memory allocator linked into pdftext.dll',
-        copyright: 'Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen',
-        license: 'MIT',
-        url: 'https://github.com/microsoft/mimalloc',
-      },
-      {
         name: 'qpdf',
         use: 'Lossless PDF compression in the PDF viewer (PdfCompress\\kk_qpdf.dll)',
         copyright: 'Copyright (c) 2005-2025 Jay Berkenbilt, Copyright (c) 2022-2025 Jay Berkenbilt and Manfred Holger',
