@@ -16,6 +16,18 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDF_LoadMemDocument64")]
     internal static unsafe partial nint LoadMemDocument64(byte* data, nuint size, byte* password);
 
+    /// <summary>FPDF_FILEACCESS: PDFium reads the file through <see cref="GetBlock"/> only where it needs to (unsigned long = 32 bits on Windows).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct FileAccess
+    {
+        public uint FileLength;
+        public delegate* unmanaged[Cdecl]<nint, uint, byte*, uint, int> GetBlock;
+        public nint Param;
+    }
+
+    [LibraryImport(Library, EntryPoint = "FPDF_LoadCustomDocument")]
+    internal static unsafe partial nint LoadCustomDocument(FileAccess* access, byte* password);
+
     [LibraryImport(Library, EntryPoint = "FPDF_GetLastError")]
     internal static partial uint GetLastError();
 
@@ -55,13 +67,11 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDF_GetPageHeightF")]
     internal static partial float GetPageHeightF(nint page);
 
-    /// <summary>The page's /Rotate in quarter turns (0-3).</summary>
-    [LibraryImport(Library, EntryPoint = "FPDFPage_GetRotation")]
-    internal static partial int PageGetRotation(nint page);
+    /// <summary>A bitmap of <paramref name="format"/> (<see cref="BitmapGray"/>: 1 byte per pixel), its buffer PDFium's own.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_CreateEx")]
+    internal static partial nint BitmapCreateEx(int width, int height, int format, nint firstScan, int stride);
 
-    /// <summary>A BGRx bitmap (alpha 0: 4 bytes per pixel, the 4th unused).</summary>
-    [LibraryImport(Library, EntryPoint = "FPDFBitmap_Create")]
-    internal static partial nint BitmapCreate(int width, int height, int alpha);
+    internal const int BitmapGray = 1;
 
     [LibraryImport(Library, EntryPoint = "FPDFBitmap_FillRect")]
     internal static partial int BitmapFillRect(nint bitmap, int left, int top, int width, int height, uint color);
@@ -75,13 +85,12 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDFBitmap_Destroy")]
     internal static partial void BitmapDestroy(nint bitmap);
 
-    /// <summary>Draws the page scaled to <paramref name="sizeX"/> x <paramref name="sizeY"/> pixels at (<paramref name="startX"/>,
-    /// <paramref name="startY"/>) of the bitmap (negative = the part above / left of the bitmap is cut off).</summary>
+    /// <summary>Draws the page into the bitmap: the page's top-left at (startX, startY), scaled to sizeX x sizeY pixels.</summary>
     [LibraryImport(Library, EntryPoint = "FPDF_RenderPageBitmap")]
     internal static partial void RenderPageBitmap(nint bitmap, nint page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
 
-    /// <summary>FPDF_RenderPageBitmap flags: annotations drawn.</summary>
-    internal const int RenderAnnotations = 0x01;
+    /// <summary>FPDF_RenderPageBitmap flags: annotations drawn; grayscale output.</summary>
+    internal const int RenderAnnotations = 0x01, RenderGrayscale = 0x08;
 
     /// <summary>FPDF_GetLastError codes.</summary>
     internal static string ErrorText(uint code) => code switch

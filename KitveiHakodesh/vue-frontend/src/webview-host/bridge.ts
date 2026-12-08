@@ -936,10 +936,11 @@ export async function folderIndexSnippets(request: {
   return serviceCall('userSpaceFolderIndexSnippets', request)
 }
 
-/** Page images of one PDF, drawn by the service (PDFium) `widthPx` wide: per page its PNG (empty: not drawable). `bands` holds
- *  (top, bottom) fractions of each page's height (0, 1 = the whole page). One call per file: read and opened once. */
-export async function pdfPageCrops(request: { path: string; pages: number[]; bands: number[]; widthPx: number }): Promise<{ pngs: Uint8Array[] }> {
-  return serviceCall('pdfPageCrops', request)
+/** Strips of PDF pages drawn by the service (PDFium) `widthPx` wide: strip i of page `pages[i]`, centred on `words[i]` (found in the
+ *  page's text; else around `centers[i]`, a fraction of the page's height). Per strip a grayscale PNG (empty: not drawable) and
+ *  its word boxes (4 numbers each: x of the width, y of the strip; `markEnds`). */
+export async function pdfPageImages(request: { path: string; pages: number[]; words: string[][]; centers: number[]; widthPx: number }): Promise<{ pngs: Uint8Array[]; markEnds: number[]; marks: number[] }> {
+  return serviceCall('pdfPageImages', request)
 }
 
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */

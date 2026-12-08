@@ -1,0 +1,188 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+
+namespace KitveiHakodesh.Core.PdfText;
+
+/// <summary>A drawn strip of a PDF page around a hit: a grayscale PNG, and the boxes of the words asked for, 4 numbers per box
+/// (left, top, right, bottom: x a fraction of the width, y of the strip's height).</summary>
+public sealed record PdfStripImage(byte[] Png, float[] Marks);
+
+/// <summary>A strip to draw: the 1-based page, the words to centre it on and box (found in the page's text), and the hit's rough
+/// place as a fraction of the page's height for a page whose text does not hold them (a scan; NaN = the middle).</summary>
+public readonly record struct PdfStripRequest(int Page, string[] Words, float Center);
+
+/// <summary>
+/// Strips of PDF pages drawn with PDFium for the folder search's PDF results (each row shows the strip of its page around its
+/// words): native drawing of a scanned page (CCITT fax, JBIG2) takes PDFium a fraction of the time pdf.js needs, and only the
+/// strip is drawn (about half the time of the page, a third of the image). Every strip has the same shape
+/// (<see cref="StripHeightOfWidth"/>), so every row is as tall. The file is read only where PDFium needs it and kept open a while
+/// (<see cref="PdfiumOpenFiles"/>). Every PDFium call goes through <see cref="PdfiumTextExtractor.Gate"/>, one strip at a time.
+/// </summary>
+public static class PdfiumPageImages
+{
+    /// <summary>Widest image drawn (the results list is never wider).</summary>
+    private const int MaxWidthPx = 2000;
+    /// <summary>Every strip's height as a share of the page's width: a few lines around the words.</summary>
+    public const double StripHeightOfWidth = 0.3;
+
+    /// <summary>The strips asked for, drawn <paramref name="widthPx"/> wide, in the order asked; null for a page missing or not
+    /// drawable. Throws IOException / UnauthorizedAccessException when the file cannot be opened, InvalidDataException when PDFium
+    /// cannot read it.</summary>
+    public static PdfStripImage?[] Render(string path, IReadOnlyList<PdfStripRequest> strips, int widthPx, CancellationToken cancel = default)
+    {
+        widthPx = Math.Clamp(widthPx, 16, MaxWidthPx);
+        var images = new PdfStripImage?[strips.Count];
+        for (int i = 0; i < strips.Count; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            PdfStripRequest strip = strips[i];
+            // one strip per turn of the lock (the file stays open between turns)
+            images[i] = PdfiumOpenFiles.Use(path, document => RenderLocked(document, strip, widthPx));
+        }
+        return images;
+    }
+
+    private static unsafe PdfStripImage? RenderLocked(nint document, PdfStripRequest strip, int widthPx)
+    {
+        int pageIndex = strip.Page - 1;
+        if (pageIndex < 0 || pageIndex >= PdfiumNative.GetPageCount(document)) return null;
+        nint page = PdfiumNative.LoadPage(document, pageIndex);
+        if (page == 0) return null;
+        try
+        {
+            double width = PdfiumNative.GetPageWidthF(page), height = PdfiumNative.GetPageHeightF(page);
+            if (width <= 0 || height <= 0) return null;
+            // the words' boxes in page points (top-down); the strip centred on them, else on the hit's rough place
+            var boxes = strip.Words.Length > 0 ? WordBoxesLocked(page, strip.Words, height) : [];
+            double stripHeight = Math.Min(height, width * StripHeightOfWidth);
+            double center = boxes.Count > 0
+                ? (boxes.Min(b => b.T) + boxes.Max(b => b.B)) / 2
+                : (float.IsNaN(strip.Center) ? 0.5 : Math.Clamp(strip.Center, 0f, 1f)) * height;
+            double top = Math.Clamp(center - stripHeight / 2, 0, height - stripHeight);
+            double scale = widthPx / width;
+            int pageHeightPx = Math.Max(1, (int)Math.Round(height * scale));
+            int topPx = (int)Math.Round(top * scale);
+            int stripPx = Math.Max(1, Math.Min(pageHeightPx - topPx, (int)Math.Round(stripHeight * scale)));
+            nint bitmap = PdfiumNative.BitmapCreateEx(widthPx, stripPx, PdfiumNative.BitmapGray, 0, 0);
+            if (bitmap == 0) return null;
+            byte[] png;
+            try
+            {
+                PdfiumNative.BitmapFillRect(bitmap, 0, 0, widthPx, stripPx, 0xFFFFFFFF);
+                PdfiumNative.RenderPageBitmap(bitmap, page, 0, -topPx, widthPx, pageHeightPx, 0, PdfiumNative.RenderAnnotations | PdfiumNative.RenderGrayscale);
+                png = EncodeGrayPng((byte*)PdfiumNative.BitmapGetBuffer(bitmap), PdfiumNative.BitmapGetStride(bitmap), widthPx, stripPx);
+            }
+            finally { PdfiumNative.BitmapDestroy(bitmap); }
+            double drawnTop = topPx / scale, drawnHeight = stripPx / scale;
+            var marks = new float[boxes.Count * 4];
+            for (int k = 0; k < boxes.Count; k++)
+            {
+                marks[k * 4] = (float)(boxes[k].L / width);
+                marks[k * 4 + 1] = (float)((boxes[k].T - drawnTop) / drawnHeight);
+                marks[k * 4 + 2] = (float)(boxes[k].R / width);
+                marks[k * 4 + 3] = (float)((boxes[k].B - drawnTop) / drawnHeight);
+            }
+            return new PdfStripImage(png, marks);
+        }
+        finally { PdfiumNative.ClosePage(page); }
+    }
+
+    /// <summary>Each word's first place in the page's text, boxed (a word that wraps gets a box per line); none on a page without
+    /// text (a scan).</summary>
+    private static unsafe List<(double L, double T, double R, double B)> WordBoxesLocked(nint page, string[] words, double height)
+    {
+        var boxes = new List<(double L, double T, double R, double B)>();
+        nint text = PdfiumNative.TextLoadPage(page);
+        if (text == 0) return boxes;
+        try
+        {
+            int count = PdfiumNative.TextCountChars(text);
+            if (count <= 0) return boxes;
+            char[] buffer = new char[count + 1];
+            int written;
+            fixed (char* p = buffer) written = PdfiumNative.TextGetText(text, 0, count, p);
+            string pageText = new(buffer, 0, Math.Max(0, written - 1));
+            foreach (string word in words.Where(w => w.Length > 0).Distinct(StringComparer.Ordinal))
+            {
+                int at = pageText.IndexOf(word, StringComparison.Ordinal);
+                if (at < 0) continue;
+                double l = double.MaxValue, t = double.MaxValue, r = double.MinValue, b = double.MinValue;
+                for (int c = at; c < Math.Min(count, at + word.Length); c++)
+                {
+                    double left, right, bottom, top;
+                    if (PdfiumNative.TextGetCharBox(text, c, &left, &right, &bottom, &top) == 0 || right <= left || top <= bottom) continue;
+                    double charTop = height - top, charBottom = height - bottom;
+                    if (r > l && (charTop >= b || charBottom <= t))
+                    {
+                        // on another line: a box per line
+                        boxes.Add((l, t, r, b));
+                        l = t = double.MaxValue; r = b = double.MinValue;
+                    }
+                    l = Math.Min(l, left); r = Math.Max(r, right);
+                    t = Math.Min(t, charTop); b = Math.Max(b, charBottom);
+                }
+                if (r > l && b > t) boxes.Add((l, t, r, b));
+            }
+            return boxes;
+        }
+        finally { PdfiumNative.TextClosePage(text); }
+    }
+
+    /// <summary>An 8-bit grayscale bitmap as a PNG (filter 0 per row, zlib).</summary>
+    private static unsafe byte[] EncodeGrayPng(byte* gray, int stride, int width, int height)
+    {
+        var raw = new byte[(width + 1) * height];
+        for (int y = 0; y < height; y++)
+        {
+            int o = y * (width + 1);
+            raw[o] = 0;
+            new ReadOnlySpan<byte>(gray + (long)y * stride, width).CopyTo(raw.AsSpan(o + 1));
+        }
+        using var png = new MemoryStream();
+        png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8; header[9] = 0;   // 8 bits, grayscale; compression, filter, interlace 0
+        WriteChunk(png, "IHDR"u8, header);
+        using (var deflated = new MemoryStream())
+        {
+            using (var z = new ZLibStream(deflated, CompressionLevel.Fastest, leaveOpen: true)) z.Write(raw);
+            WriteChunk(png, "IDAT"u8, deflated.ToArray());
+        }
+        WriteChunk(png, "IEND"u8, []);
+        return png.ToArray();
+    }
+
+    private static void WriteChunk(Stream png, ReadOnlySpan<byte> type, byte[] data)
+    {
+        Span<byte> four = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(four, data.Length);
+        png.Write(four);
+        png.Write(type);
+        png.Write(data);
+        uint crc = Crc32(data, Crc32(type, 0xFFFFFFFFu));   // over the type, then the data
+        BinaryPrimitives.WriteUInt32BigEndian(four, crc ^ 0xFFFFFFFFu);
+        png.Write(four);
+    }
+
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            uint c = n;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        return table;
+    }
+
+    private static uint Crc32(ReadOnlySpan<byte> bytes, uint crc)
+    {
+        foreach (byte b in bytes) crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        return crc;
+    }
+}

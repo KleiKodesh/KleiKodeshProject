@@ -1,53 +1,70 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { pageImageWidth, pdfPageImage } from './pdfPageImages'
-import type { PdfHitCrop } from './folderSearchResults'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
+import { pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
 
 /**
- * A PDF hit shown as its strip of the page: the page's one image (shared by every hit on that page, pdfPageImages) cut to the
- * strip with CSS, the matched words boxed over it. Until the image comes, or when it cannot be drawn, the slot (the hit's
- * text) shows. Mounted only for the rows the windowed scroller shows, so images are drawn on demand.
+ * A PDF hit shown as its strip of the page (pdfPageImages): standard height, around the hit's words, which are boxed over it.
+ * The service finds the words in the page's text as it draws the strip; a page without text (a scan) is cut around the hit's
+ * rough place (`center`, from the index). A loading animation shows until the strip is drawn; only when it cannot be drawn does the slot (the hit's text) show. Mounted only for the rows the
+ * windowed scroller shows, so images are drawn on demand.
  */
-const props = defineProps<{ path: string; page: number; crop: PdfHitCrop }>()
+const props = defineProps<{
+  path: string
+  /** 1-based; 0 while the hit's snippet has not come. */
+  page: number
+  center: number
+  words: string[]
+  failed?: boolean
+}>()
 
 const root = ref<HTMLElement | null>(null)
-const url = ref('')
-const aspect = ref(0)
+const image = shallowRef<PageImage | null>(null)
+const broken = ref(false)
+/** When the row mounted (dev timing: how long until its strip shows). */
+const mountedAt = performance.now()
 
 /** Asks again once when a shown image breaks (its URL was dropped from the kept pages while this row still held it). */
 let retried = false
 function load() {
   const el = root.value
-  if (!el) return
+  if (!el || props.page < 1 || !seen) return
   const width = pageImageWidth(el.clientWidth || 600, el.ownerDocument.defaultView?.devicePixelRatio ?? 1)
   const asked = `${props.path}|${props.page}`
-  void pdfPageImage(props.path, props.page, width).then((got) => {
-    if (`${props.path}|${props.page}` !== asked || !got) return
-    // the page's proportions, read from the image itself (no page size on the wire); made in the row's own window
-    const img = el.ownerDocument.createElement('img')
-    img.onload = () => {
-      if (`${props.path}|${props.page}` !== asked) return
-      aspect.value = img.naturalHeight / img.naturalWidth
-      url.value = got
-    }
-    img.onerror = onImageError
-    img.src = got
+  void pdfPageImage(props.path, props.page, width, props.words, props.center).then((got) => {
+    if (`${props.path}|${props.page}` !== asked) return
+    if (!got.url) { broken.value = true; return }
+    image.value = got
+    if (import.meta.env.DEV) console.debug(`[folder search] strip shown ${Math.round(performance.now() - mountedAt)} ms after its row mounted (page ${props.page})`)
   })
 }
 function onImageError() {
-  url.value = ''
-  if (retried) return
+  image.value = null
+  if (retried) { broken.value = true; return }
   retried = true
   load()
 }
-onMounted(load)
-watch(() => [props.path, props.page], () => { url.value = ''; retried = false; load() })
+/** Drawn only once the row is on screen: the scroller's extra rows above and below wait their turn (the service draws one page at a time). */
+let seen = false
+let observer: IntersectionObserver | null = null
+onMounted(() => {
+  const el = root.value
+  const View = el?.ownerDocument.defaultView?.IntersectionObserver
+  if (!el || !View) { seen = true; load(); return }
+  observer = new View((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return
+    observer?.disconnect()
+    observer = null
+    seen = true
+    load()
+  })
+  observer.observe(el)
+})
+onBeforeUnmount(() => observer?.disconnect())
+watch(() => `${props.path}|${props.page}|${props.center}|${props.words.join('')}`, () => { image.value = null; broken.value = false; retried = false; load() })
 
-const span = computed(() => Math.max(0.01, props.crop.bottom - props.crop.top))
-const boxStyle = computed(() => ({ aspectRatio: `1 / ${aspect.value * span.value}` }))
-const imageStyle = computed(() => ({ top: `${(-props.crop.top / span.value) * 100}%`, height: `${100 / span.value}%` }))
 const marks = computed(() => {
-  const m = props.crop.marks
+  const m = image.value?.marks ?? new Float32Array(0)
   const boxes: Record<string, string>[] = []
   for (let i = 0; i + 3 < m.length; i += 4) {
     boxes.push({
@@ -61,11 +78,12 @@ const marks = computed(() => {
 
 <template>
   <div ref="root" class="pdf-hit-crop">
-    <div v-if="url" class="strip" :style="boxStyle">
-      <img :src="url" alt="" draggable="false" :style="imageStyle" @error="onImageError" />
+    <slot v-if="failed || broken" />
+    <div v-else-if="image" class="strip">
+      <img :src="image.url" alt="" draggable="false" @error="onImageError" />
       <span v-for="(box, i) in marks" :key="i" class="mark" :style="box" />
     </div>
-    <slot v-else />
+    <div v-else class="strip loading"><LoadingAnimation /></div>
   </div>
 </template>
 
@@ -73,14 +91,23 @@ const marks = computed(() => {
 .strip {
   position: relative;
   width: 100%;
+  /* every strip as tall (Core PdfiumPageImages.StripHeightOfWidth), loading or drawn: rows never change height */
+  aspect-ratio: 1 / 0.3;
   overflow: hidden;
   background: #fff;
   border-radius: 2px;
 }
+.strip.loading {
+  background: none;
+}
 .strip img {
   position: absolute;
-  left: 0;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  /* a page shorter than a strip (a wide banner) comes back shorter: shown at its own shape, not stretched */
+  object-fit: contain;
+  object-position: top;
   user-select: none;
 }
 .mark {

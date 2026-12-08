@@ -40,6 +40,8 @@
   "folderSearchFootnote": "הערת שוליים {label}:",
   "folderSearchEndnote": "הערת סיום {label}:",
   "folderSearchPdfPage": "עמוד {page}:",
+  "folderSearchShowText": "הצג טקסט",
+  "folderSearchShowPage": "הצג את הדף",
   "folderIndex": {
     "tabIndexes": "ניהול אינדקסים",
     "indexedFolders": "תיקיות באינדקס",

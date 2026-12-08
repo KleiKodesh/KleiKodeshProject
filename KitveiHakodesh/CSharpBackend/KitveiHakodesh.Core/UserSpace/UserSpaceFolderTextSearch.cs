@@ -45,9 +45,9 @@ public sealed class UserSpaceFolderTextSearchPreview
     /// <summary>Indexed search: the engine line id, and whether the hit goes out without its text (asked for when shown).</summary>
     [IgnoreMember] public long LineId { get; set; }
     [IgnoreMember] public bool IsPending { get; set; }
-    /// <summary>Indexed search, a PDF hit: the strip of its page the results list shows instead of its text (null: none);
-    /// sent in the chunk's crop columns.</summary>
-    [IgnoreMember] public KitveiHakodesh.Core.PdfText.PdfPageCrop? Crop { get; set; }
+    /// <summary>Indexed search, a PDF hit: its place on the page as a fraction of the page's text (NaN: none); sent in the
+    /// chunk's PdfCenters column.</summary>
+    [IgnoreMember] public float PdfCenter { get; set; } = float.NaN;
 }
 
 /// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up

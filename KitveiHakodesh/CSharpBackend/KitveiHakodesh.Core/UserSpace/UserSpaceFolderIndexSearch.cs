@@ -198,7 +198,6 @@ internal static class UserSpaceFolderIndexSearch
         var labels = new string[hits.Length];
         var reads = new List<(int Slot, string Path, int Block, int Note)>();
         var pdfReads = new List<(int Slot, string Path, int Page)>();
-        var storedPdfs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < hits.Length; i++)
         {
             UserLineSource? source = sources[i];
@@ -211,8 +210,6 @@ internal static class UserSpaceFolderIndexSearch
                 texts[i] = storedTexts[i];
                 hit.IsPdfPage = true;
                 hit.BlockIndex = (int)source.Locator;
-                // the file is read for the page strip only (the text is the index's own)
-                if (UserSpaceFolderIndexPass.IsPdf(path)) storedPdfs.Add(path);
             }
             else if (UserSpaceFolderIndexPass.IsPdf(path))
             {
@@ -240,31 +237,19 @@ internal static class UserSpaceFolderIndexSearch
         });
         live.Documents.Trim();
         // PDF pages: each file read once, its pages asked together (PDFium runs one document at a time)
-        var pdfBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in pdfReads.GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase))
         {
             var asked = file.ToList();
             try
             {
-                byte[] bytes = File.ReadAllBytes(file.Key);
-                pdfBytes[file.Key] = bytes;
-                string?[] pages = PdfiumTextExtractor.ExtractPages(bytes, asked.Select(r => r.Page).ToList());
+                // read from the file only where PDFium needs it (a scanned book can be a hundred MB)
+                string?[] pages = PdfiumTextExtractor.ExtractPages(file.Key, asked.Select(r => r.Page).ToList());
                 for (int k = 0; k < asked.Count; k++) texts[asked[k].Slot] = pages[k];
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or DllNotFoundException)
             {
                 // gone, locked or unreadable since its pass: its hits keep an empty text
                 HandledErrorLog.Report($"Folder search: the pages of {file.Key} could not be read for snippets", exception);
-            }
-        }
-        foreach (string path in storedPdfs)
-        {
-            if (pdfBytes.ContainsKey(path)) continue;
-            try { pdfBytes[path] = File.ReadAllBytes(path); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // the rows keep their text
-                HandledErrorLog.Report($"Folder search: {path} could not be read for its page strips", exception);
             }
         }
         for (int i = 0; i < hits.Length; i++)
@@ -280,7 +265,6 @@ internal static class UserSpaceFolderIndexSearch
             if (live.Disposed) return null;
             snippets = lines.Count > 0 ? live.Session.LocateLines(lines) : Array.Empty<Snippet?>();
         }
-        var cropAsks = new List<(int Slot, string Path, PdfCropRequest Request)>();
         for (int k = 0; k < slots.Count; k++)
         {
             // no snippet: the text read back no longer holds the hit (the file changed since its last pass) or does not pass the snippet rules
@@ -304,38 +288,13 @@ internal static class UserSpaceFolderIndexSearch
             hit.Marks = marks.ToArray();
             hit.Score = snippet.Score;
             hit.WordDistance = snippet.WordDistance;
-            // a PDF hit is shown as the strip of its page around the marked words (their places in the page text)
-            if (hit.IsPdfPage && pdfBytes.ContainsKey(result[i].Path))
-            {
-                var ranges = new List<int>(snippet.Marks.Length / 3 * 2);
-                var words = new List<string>(snippet.Marks.Length / 3);
-                for (int m = 0; m + 2 < snippet.Marks.Length; m += 3)
-                {
-                    int markStart = Math.Clamp(snippet.Marks[m], 0, text.Length);
-                    int markLength = Math.Clamp(snippet.Marks[m + 1], 0, text.Length - markStart);
-                    ranges.Add(markStart); ranges.Add(markLength);
-                    words.Add(text.Substring(markStart, markLength));
-                }
-                // stored text (not PDFium's): its offsets mean nothing on the page, so the words are looked up there instead
-                bool stored = sources[i] is { Stored: true };
-                float center = text.Length > 0 && ranges.Count > 0 ? (float)ranges[0] / text.Length : (float)start / Math.Max(1, text.Length);
-                cropAsks.Add((i, result[i].Path, new PdfCropRequest(hit.BlockIndex, stored ? [] : ranges.ToArray(), stored ? words.ToArray() : [], stored ? center : float.NaN)));
-            }
+            // a PDF hit is shown as the strip of its page around its words: their rough place here (the page finds them exactly)
+            if (hit.IsPdfPage && text.Length > 0)
+                hit.PdfCenter = (float)(snippet.Marks.Length >= 2 ? Math.Clamp(snippet.Marks[0], 0, text.Length) : start) / text.Length;
         }
-        foreach (var file in cropAsks.GroupBy(c => c.Path, StringComparer.OrdinalIgnoreCase))
-        {
-            var asked = file.ToList();
-            try
-            {
-                PdfPageCrop?[] crops = PdfiumPageCrop.Locate(pdfBytes[file.Key], asked.Select(c => c.Request).ToList());
-                for (int k = 0; k < asked.Count; k++) result[asked[k].Slot].Hit.Crop = crops[k];
-            }
-            catch (Exception exception) when (exception is InvalidDataException or DllNotFoundException)
-            {
-                // the rows keep their text
-                HandledErrorLog.Report($"Folder search: the page strips of {file.Key} could not be found", exception);
-            }
-        }
+        // the rows' page images come next (PdfPageImagesCommand): their files are opened now, beside the answer, not after it
+        var pdfPaths = result.Where(r => r.Hit.IsPdfPage && r.Path.Length > 0).Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (pdfPaths.Count > 0) _ = Task.Run(() => PdfiumOpenFiles.Warm(pdfPaths));
         return result;
     }
 

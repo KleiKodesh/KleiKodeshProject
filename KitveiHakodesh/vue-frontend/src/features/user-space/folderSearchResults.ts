@@ -30,20 +30,10 @@ export interface FolderSearchWireChunk {
   lineIdLows?: number[]
   /** Every hit is pending: only paths, pathOfHit, relevances and the line ids are sent (the rest is filled here). */
   allPending?: boolean
-  /** Indexed folder search, snippets only: per hit a PDF hit's page strip (top, bottom fractions of the page height; NaN = none),
-   *  where its word boxes end in `cropMarks`, and the boxes (left, top, right, bottom: x of the page width, y of the strip). */
-  cropBands?: number[] | Float32Array
-  cropMarkEnds?: number[]
-  cropMarks?: number[] | Float32Array
+  /** Indexed folder search, snippets only: per hit a PDF hit's place on its page as a fraction of the page's text (NaN = none). */
+  pdfCenters?: number[] | Float32Array
 }
 
-/** A PDF hit's strip of its page: shown cut from the page's image (pdfPageImages), the marked words boxed over it. */
-export interface PdfHitCrop {
-  top: number
-  bottom: number
-  /** 4 numbers per box: left, top, right, bottom (x a fraction of the page width, y of the strip's height). */
-  marks: Float32Array
-}
 
 /** Where the snippets of an indexed search's pending hits are asked for (Core UserSpaceFolderIndexSnippetsRequest). */
 export interface FolderSnippetSource {
@@ -139,7 +129,8 @@ interface LoadedHit {
   marks: Int32Array
   block: number
   flags: number
-  crop?: PdfHitCrop
+  /** A PDF hit's place on its page (fraction of the page's text); NaN = none. */
+  pdfCenter: number
 }
 
 const utf8 = new TextDecoder()
@@ -406,8 +397,16 @@ export class FolderSearchResults {
     return c.marks.subarray(hit > 0 ? c.markEnds[hit - 1]! : 0, c.markEnds[hit]!)
   }
 
-  /** A PDF hit's page strip, once its snippet came (none: the row shows the text). */
-  cropOf(row: number): PdfHitCrop | undefined { return this.loaded.get(this.globalRow(row))?.crop }
+  /** A PDF hit's rough place on its page (a fraction of the page's text), once its snippet came; NaN = none. */
+  pdfCenterOf(row: number): number { return this.loaded.get(this.globalRow(row))?.pdfCenter ?? NaN }
+  /** The hit's marked words (its text at `marksOf`). */
+  markedWordsOf(row: number): string[] {
+    const text = this.textOf(row)
+    const marks = this.marksOf(row)
+    const words: string[] = []
+    for (let i = 0; i + 1 < marks.length; i += 2) words.push(text.substr(marks[i]!, marks[i + 1]!))
+    return words
+  }
 
   private regionOf(row: number): { label: string; text: string } {
     const global = this.globalRow(row)
@@ -491,7 +490,9 @@ export class FolderSearchResults {
     }
     const generation = this.snippetGeneration
     try {
+      const asked = performance.now()
       const answer = await loader(source, hitIndexes, highs, lows)
+      if (import.meta.env.DEV) console.debug(`[folder search] snippets of ${rows.length} hits: ${Math.round(performance.now() - asked)} ms`)
       if (generation !== this.snippetGeneration) return
       // every chunk of the search shares the source: the id the service now knows (a restored search) serves the next rows
       source.searchId = answer.searchId
@@ -501,21 +502,13 @@ export class FolderSearchResults {
       const text = utf8.decode(got.text)
       for (let k = 0; k < rows.length; k++) {
         if (k >= got.count) {
-          this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: -1, flags: 0 })
+          this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: -1, flags: 0, pdfCenter: NaN })
           continue
         }
         const region = text.slice(k > 0 ? got.textEnds[k - 1]! : 0, got.textEnds[k]!)
         const at = region.indexOf(LABEL_SEPARATOR)
-        const bands = answer.chunk.cropBands
-        const top = bands?.[k * 2] ?? NaN
-        const markEnds = answer.chunk.cropMarkEnds
-        const crop = Number.isNaN(top) ? undefined : {
-          top,
-          bottom: bands![k * 2 + 1]!,
-          marks: Float32Array.from((answer.chunk.cropMarks ?? []).slice(k > 0 ? markEnds![k - 1]! : 0, markEnds![k]!)),
-        }
         this.loaded.set(rows[k]!, {
-          crop,
+          pdfCenter: answer.chunk.pdfCenters?.[k] ?? NaN,
           label: at < 0 ? '' : region.slice(0, at),
           text: at < 0 ? region : region.slice(at + 1),
           marks: got.marks.slice(k > 0 ? got.markEnds[k - 1]! : 0, got.markEnds[k]!),

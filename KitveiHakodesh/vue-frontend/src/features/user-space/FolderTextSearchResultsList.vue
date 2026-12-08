@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onScopeDispose, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import SearchResultsScroller from '@/features/full-text-search/SearchResultsScroller.vue'
@@ -14,6 +14,7 @@ import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
 import PdfHitCropView from './PdfHitCropView.vue'
+import { IconEye24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
@@ -101,6 +102,28 @@ async function ensureRows(start: number, end: number): Promise<void> {
   void props.results.loadSnippets(ahead[0]!, ahead[1]!)
     .then((got) => { if (got) snippetsVersion.value++ })
     .catch((e) => logError('folder search: snippets of the next rows', e))
+}
+
+/** A PDF hit (a pending hit is known by its file's extension until its snippet says so). */
+function isPdfRow(index: number): boolean {
+  return props.results.isPdfPage(index) || (props.results.isPending(index) && /\.pdf$/i.test(props.results.pathOf(index)))
+}
+/** PDF rows the reader switched to their text (the eye button); the others show the page strip. */
+const textRows = ref(new Set<number>())
+function showsText(index: number): boolean { return textRows.value.has(props.results.globalRow(index)) }
+function toggleText(index: number) {
+  const global = props.results.globalRow(index)
+  const next = new Set(textRows.value)
+  if (!next.delete(global)) next.add(global)
+  textRows.value = next
+}
+// rows are rebuilt (a new search, a filter): the switched rows were other hits
+watch(() => props.generation, () => { textRows.value = new Set() })
+
+/** The words a PDF row's strip is centred on: the ones the query language marked, else (a plain word) the query's own words. */
+function wordsToBox(index: number): string[] {
+  const marked = props.results.markedWordsOf(index)
+  return marked.length ? marked : props.query.split(/\s+/).filter(Boolean)
 }
 
 async function openRow(index: number, openInNewTab = false) {
@@ -241,11 +264,23 @@ function markedHtml(row: number): string {
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
           <span v-else-if="results.isPdfPage(index)" class="note-label">{{ $t('userSpace.folderSearchPdfPage', { page: results.blockOf(index) }) }}</span>
+          <template v-if="isPdfRow(index)" #actions>
+            <button
+              class="row-mode-btn"
+              :title="showsText(index) ? $t('userSpace.folderSearchShowPage') : $t('userSpace.folderSearchShowText')"
+              @click.stop="toggleText(index)"
+            >
+              <IconImage24Regular v-if="showsText(index)" />
+              <IconEye24Regular v-else />
+            </button>
+          </template>
           <PdfHitCropView
-            v-if="results.isPdfPage(index) && results.cropOf(index)"
+            v-if="isPdfRow(index) && !showsText(index)"
             :path="results.pathOf(index)"
-            :page="results.blockOf(index)"
-            :crop="results.cropOf(index)!"
+            :page="results.isPending(index) ? 0 : results.blockOf(index)"
+            :center="results.pdfCenterOf(index)"
+            :words="results.isPending(index) ? [] : wordsToBox(index)"
+            :failed="!results.isPending(index) && !results.isPdfPage(index)"
           >
             <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
           </PdfHitCropView>
@@ -262,6 +297,31 @@ function markedHtml(row: number): string {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.row-mode-btn {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0.55;
+  transition: color 120ms, opacity 120ms;
+}
+.row-mode-btn:hover {
+  color: var(--accent-color);
+  opacity: 1;
+}
+.row-mode-btn svg {
+  width: 1.1em;
+  height: 1.1em;
+  display: block;
+  color: inherit;
 }
 .note-label {
   display: block;
