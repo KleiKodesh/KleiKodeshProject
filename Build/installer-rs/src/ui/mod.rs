@@ -44,7 +44,7 @@ use gfx::{Canvas, Fonts, Theme, R};
 use layout::Frame;
 
 const MACROS_TITLE: Text = Text::new("התקן פקודות מאקרו (VBA)", "Install VBA macros");
-/// The window's client size in logical pixels (app.slint).
+/// The window's client size in logical pixels.
 const SIZE: (f32, f32) = (640.0, 460.0);
 const EMAIL: &str = "kleikodeshproject@gmail.com";
 
@@ -372,6 +372,7 @@ impl App {
     }
 
     fn paint(&mut self, hdc: windows::Win32::Graphics::Gdi::HDC) {
+        let first = self.frame.hits.is_empty() && self.frame.scrolls.is_empty();
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut rc);
@@ -391,6 +392,12 @@ impl App {
             SelectObject(mem, old);
             let _ = DeleteObject(bmp);
             let _ = DeleteDC(mem);
+        }
+        // --shot notes how long the window took to show its first screen (perf.txt).
+        if first {
+            if let (Some((dir, ..)), Some(start)) = (&self.shot, STARTED.get()) {
+                let _ = std::fs::write(dir.join("perf.txt"), format!("first screen painted {} ms after the window started\n", start.elapsed().as_millis()));
+            }
         }
     }
 
@@ -1014,7 +1021,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     }
                     VK_SPACE | VK_RETURN => {
                         if let Some(Some(a)) = with_app(|app| app.focus) {
-                            // Checkboxes take Space only (controls.slint).
+                            // Checkboxes take Space only.
                             let checkbox = !matches!(
                                 a,
                                 Act::Install
@@ -1100,7 +1107,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
 
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 pub fn run(ctx: Context, english: bool) -> Result<(), String> {
+    STARTED.get_or_init(std::time::Instant::now);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();

@@ -29,10 +29,4 @@ fn main() {
     if let Err(e) = res.compile() {
         println!("cargo:warning=icon / version resource not embedded: {e}");
     }
-
-    #[cfg(feature = "slint")]
-    {
-        let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
-        slint_build::compile_with_config("ui/app.slint", config).unwrap();
-    }
 }

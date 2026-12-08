@@ -21,10 +21,7 @@ mod products;
 mod release_notes;
 mod shot;
 mod system;
-#[cfg(not(feature = "slint"))]
 mod ui;
-#[cfg(feature = "slint")]
-mod ui_slint;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -34,9 +31,6 @@ use install::{apps::RunningApp, Action, Options, Request};
 use layout::Layout;
 use payload::Payload;
 use products::Product;
-
-#[cfg(feature = "slint")]
-slint::include_modules!();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -59,10 +53,6 @@ fn main() {
         std::process::exit(code);
     }
 
-    #[cfg(feature = "slint")]
-    let result = ui_slint::run(ui_slint::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") }, english)
-        .map_err(|e| e.to_string());
-    #[cfg(not(feature = "slint"))]
     let result = ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") }, english);
     if let Err(e) = result {
         log::line(&format!("ui error: {e}"));

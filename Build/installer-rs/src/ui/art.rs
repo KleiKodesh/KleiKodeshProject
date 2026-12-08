@@ -4,8 +4,8 @@
 use super::gfx::{rgb, Part, Shape};
 use crate::i18n::Text;
 
-pub const KLEIKODESH_LOGO: &[u8] = include_bytes!("../../ui/images/kleikodesh-logo.png");
-pub const TUTOR_LOGO: &[u8] = include_bytes!("../../ui/images/tutor.png");
+pub const KLEIKODESH_LOGO: &[u8] = include_bytes!("../../images/kleikodesh-logo.png");
+pub const TUTOR_LOGO: &[u8] = include_bytes!("../../images/tutor.png");
 
 /// One screenshot in its four looks: Hebrew light, Hebrew dark, English light, English dark.
 pub type Shot = [&'static [u8]; 4];
@@ -13,10 +13,10 @@ pub type Shot = [&'static [u8]; 4];
 macro_rules! shot {
     ($name:literal) => {
         [
-            include_bytes!(concat!("../../ui/images/shots/he/light/", $name, ".png")),
-            include_bytes!(concat!("../../ui/images/shots/he/dark/", $name, ".png")),
-            include_bytes!(concat!("../../ui/images/shots/en/light/", $name, ".png")),
-            include_bytes!(concat!("../../ui/images/shots/en/dark/", $name, ".png")),
+            include_bytes!(concat!("../../images/shots/he/light/", $name, ".png")),
+            include_bytes!(concat!("../../images/shots/he/dark/", $name, ".png")),
+            include_bytes!(concat!("../../images/shots/en/light/", $name, ".png")),
+            include_bytes!(concat!("../../images/shots/en/dark/", $name, ".png")),
         ]
     };
 }
@@ -133,10 +133,10 @@ pub static SUN: Shape = Shape {
     }],
 };
 
-/// The checkbox tick (controls.slint: 12 x 12, stroke 1.8).
+/// The checkbox tick (12 x 12, stroke 1.8).
 pub static TICK: Shape = Shape { view: 12.0, parts: &[Part { d: "M 2 6.5 L 5 9.5 L 10 3", color: None, stroke: Some((1.8, false)) }] };
 
-/// The warning triangle (welcome.slint WarnIcon: 16 units drawn 18 px, stroke 1.5 px, round
+/// The warning triangle (16 units drawn 18 px, stroke 1.5 px, round
 /// corners); the "!" is text on top.
 pub static WARN: Shape = Shape {
     view: 16.0,

@@ -1,6 +1,6 @@
 # Build
 
-One native setup exe (`installer-rs/`, Rust + Slint) and one build script.
+One native setup exe (`installer-rs/`, Rust, plain Win32 window) and one build script.
 
 ## Building
 

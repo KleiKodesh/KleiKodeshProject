@@ -18,7 +18,7 @@ pub enum Product {
 pub const ALL: [Product; 4] = [Product::WordAddin, Product::KitveiApp, Product::TypingTutor, Product::CalendarApp];
 
 impl Product {
-    /// Stable id shared with the UI (`Product.id` in state.slint).
+    /// Stable id shared with the UI (`Row.id` in ui/mod.rs).
     pub fn id(self) -> &'static str {
         match self {
             Product::WordAddin => "addin",

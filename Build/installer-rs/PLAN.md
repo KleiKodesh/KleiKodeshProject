@@ -1,4 +1,7 @@
-# New installer — Rust + Slint (plan)
+# New installer — Rust (plan)
+
+> The window was first built with Slint; it is now plain Win32 + GDI (`src/ui/`), laid out with
+> Slint's own layout rules so it looks the same, at a fraction of the exe size.
 
 Designed from scratch. Nothing is copied from the WPF installer or the NSIS script.
 They are kept only as a list of requirements (what happens on disk and in the registry),
@@ -29,10 +32,9 @@ The Rust exe takes over all three:
 ## Architecture
 ```
 installer-rs/
-  Cargo.toml                 slint, windows-rs, zstd, sha2, serde
-  ui/                        .slint files only — no logic
-    theme.slint              KH tokens, light/dark, RTL
-    pages/ welcome · choose-products · options · progress · done · manage
+  Cargo.toml                 windows-rs, xz2, serde
+  images/                    logos and product screenshots (embedded)
+  src/ui/                    the window: Win32 + GDI, no logic beyond the screens
   src/
     main.rs                  CLI args → mode (install/manage/uninstall/silent update)
     products/                one module per product, all with the same trait:

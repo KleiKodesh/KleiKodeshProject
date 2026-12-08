@@ -13,14 +13,7 @@ path = "src/main.rs"
 name = "pack-payload"
 path = "src/bin/pack-payload.rs"
 
-[features]
-# The Slint window ships until the native one matches it (installer-ui.yml compares them);
-# `--no-default-features` builds the native window.
-default = ["slint"]
-slint = ["dep:slint", "dep:slint-build"]
-
 [dependencies]
-slint = { version = "1", optional = true, default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2", "unstable-winit-030"] }
 winreg = "0.52"
 tar = "0.4"
 serde_json = "1"
@@ -49,7 +42,6 @@ windows = { version = "0.58", features = [
 ] }
 
 [build-dependencies]
-slint-build = { version = "1", optional = true }
 winresource = "0.1"
 
 [profile.release]
@@ -58,31 +50,6 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
-
-# Smallest size overall, but full speed where the screen is drawn: the software renderer,
-# glyph/text shaping and image decoding. Switching theme or language repaints everything.
-[profile.release.package.i-slint-core]
-opt-level = 3
-[profile.release.package.i-slint-renderer-software]
-opt-level = 3
-[profile.release.package.tiny-skia]
-opt-level = 3
-[profile.release.package.png]
-opt-level = 3
-[profile.release.package.fdeflate]
-opt-level = 3
-[profile.release.package.miniz_oxide]
-opt-level = 3
-[profile.release.package.swash]
-opt-level = 3
-[profile.release.package.skrifa]
-opt-level = 3
-[profile.release.package.read-fonts]
-opt-level = 3
-[profile.release.package.zeno]
-opt-level = 3
-[profile.release.package.parley]
-opt-level = 3
 
 # Fast local iteration: `cargo build --profile quick`. Optimized, but no LTO and
 # parallel codegen, so a change relinks in seconds instead of minutes.

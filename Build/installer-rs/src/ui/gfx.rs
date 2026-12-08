@@ -37,7 +37,7 @@ pub fn darker(c: Color, f: f32) -> Color {
     ch(0) | ch(8) << 8 | ch(16) << 16
 }
 
-/// The installer's palette (ui theme of the Slint version: theme.slint).
+/// The installer's palette (the accent is the app's default purple, themes.json).
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
@@ -372,7 +372,8 @@ impl Canvas<'_> {
                     continue;
                 }
                 let candidate = format!("{line} {word}");
-                if self.line_width(&candidate, font) <= max {
+                // The space after the word counts too, as in Slint's line breaking.
+                if self.line_width(&candidate, font) + self.line_width(" ", font) <= max {
                     line = candidate;
                 } else {
                     out.push(std::mem::replace(&mut line, word.to_string()));
