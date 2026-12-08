@@ -128,7 +128,7 @@ jobs:
           Set-Location bench-node
           npm init -y | Out-Null
           $u = (Get-Content ../KitveiHakodesh/vue-frontend/package.json | ConvertFrom-Json).dependencies.'pdfjs-dist'
-          npm i --no-audit --no-fund "pdfjs-dist@$u" "@napi-rs/canvas@0.1"
+          npm i --no-audit --no-fund "pdfjs-dist@$u"   # brings its own @napi-rs/canvas
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Compress + verify

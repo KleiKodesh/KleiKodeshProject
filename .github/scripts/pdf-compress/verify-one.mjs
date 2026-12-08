@@ -2,12 +2,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 const [a, b, pdfjsDir, repo] = process.argv.slice(2)
 process.on('unhandledRejection', (e) => { console.log(JSON.stringify({ ok: false, reason: 'unhandled: ' + (e?.stack ?? e) })); process.exit(3) })
 console.error('verify: loading pdf.js')
 const pdfjs = await import(pathToFileURL(path.join(pdfjsDir, 'legacy/build/pdf.mjs')).href)
 const { verifyCompressedPdf } = await import(pathToFileURL(path.join(repo, 'KitveiHakodesh/vue-frontend/src/features/pdf-reader/compress/pdfCompressVerify.ts')).href)
-const { createCanvas } = await import('@napi-rs/canvas')
+// The canvas copy pdf.js itself loads (else its Path2D is foreign to our contexts).
+const { createCanvas } = createRequire(path.join(pdfjsDir, 'legacy/build/pdf.mjs'))('@napi-rs/canvas')
 const canvasFactory = { create: (w, h) => { const c = createCanvas(w, h); return { canvas: c, context: c.getContext('2d') } } }
 const u = (sub) => path.join(pdfjsDir, sub).replaceAll('\\', '/') + '/'
 const opts = (file) => ({
