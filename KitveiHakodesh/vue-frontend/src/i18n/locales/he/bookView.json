@@ -72,6 +72,7 @@
   "exportReady": "ההכנה לייצוא הסתיימה — לחץ שוב על ייצוא ל-Word",
   "copyLimitedByPublisher": "המו״ל הגביל ספר זה: ניתן להעתיק עד {max} שורות בכל פעם.",
   "exportRestricted": "המו״ל הגביל ספר זה: לא ניתן לייצא אותו לוורד.",
+  "printRestricted": "המו״ל הגביל ספר זה: לא ניתן להדפיס אותו.",
   "hebrewBooks": {
     "addFile": "הוסף קובץ PDF מהמחשב לרשימה...",
     "addFromHebrewBooks": "הוסף מהיברו בוקס לרשימה...",

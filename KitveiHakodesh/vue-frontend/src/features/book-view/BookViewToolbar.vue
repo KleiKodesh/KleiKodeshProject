@@ -83,6 +83,7 @@ const props = defineProps<{
   bookId: number | undefined
   /** The publisher forbids editable export of this book (Core's book protection). */
   exportRestricted?: boolean
+  printRestricted?: boolean
   // True while an export to Word runs; the button shows a spinner.
   exportingToWord?: boolean
   // The book's alternate versions. Empty for most books, which hides the control.
@@ -442,7 +443,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: readAloudLabel.value, title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
       case 'print':
-        items.push({ icon: IconPrint20Regular, label: t('bookView.toolbar.print'), action: () => emit('printPages') })
+        // A publisher-restricted book keeps the row: a click shows the reason (BookViewPage.onPrintPages).
+        items.push({ icon: IconPrint20Regular, label: t('bookView.toolbar.print'), title: props.printRestricted ? t('bookView.printRestricted') : undefined, action: () => emit('printPages') })
         break
       case 'book-info':
         items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })

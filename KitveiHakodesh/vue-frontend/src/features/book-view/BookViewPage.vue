@@ -95,6 +95,7 @@ const bookFont = useBookFont()
 const bookFontStyle = computed(() => bookFontCssVars(bookFont.own.value))
 // Shown when a publisher-restricted book's export is attempted (Core's book protection).
 const EXPORT_RESTRICTED_MESSAGE = t('bookView.exportRestricted')
+const PRINT_RESTRICTED_MESSAGE = t('bookView.printRestricted')
 
 // Track the shell's own width instead of the viewport width so that in split
 // view responds to its own size, not the full window size.
@@ -376,6 +377,7 @@ const toolbarProps = computed(() => ({
   tabId,
   bookId,
   exportRestricted: exportRestricted.value,
+  printRestricted: printRestricted.value,
   exportingToWord: exportingToWord.value,
   versions: versions.value,
   activeVersionId: activeVersionId.value,
@@ -585,6 +587,15 @@ function toggleCommentaryPanel(slot: CommentarySlot) {
 
 // The publisher's limits for this book come with its metadata (Core's book protection).
 const exportRestricted = computed(() => bookProtection.value?.allowsEditableExport === false)
+// A print limit (level 2: a few lines per job) cannot hold whole pages: such a book is not printed at all.
+const printRestricted = computed(() => bookProtection.value?.maxPrintLines != null)
+function onPrintPages() {
+  if (printRestricted.value) {
+    showToast(PRINT_RESTRICTED_MESSAGE, { variant: 'error' })
+    return
+  }
+  print.openDialog()
+}
 
 // Same path as the copy menu's paste-into-Word, over the whole book (select-all), so
 // it lands at the Word cursor with the active copy flags instead of in a new document.
@@ -746,7 +757,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
       @toggle-search="toggleSearch"
       @toggle-toc="toggleTocPanel"
       @export-to-word="onExportToWord"
-      @print-pages="print.openDialog()"
+      @print-pages="onPrintPages"
       @cancel-export-to-word="onCancelExportToWord"
       @go-to-next-line="stepLine(1)"
       @add-bookmark="createBookmark"

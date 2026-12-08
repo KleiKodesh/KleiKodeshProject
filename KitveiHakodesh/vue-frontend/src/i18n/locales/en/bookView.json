@@ -72,6 +72,7 @@
   "exportReady": "Export is ready - click Export to Word again",
   "copyLimitedByPublisher": "The publisher has restricted this book: you can copy up to {max} lines at a time.",
   "exportRestricted": "The publisher has restricted this book: it cannot be exported to Word.",
+  "printRestricted": "The publisher has restricted this book: it cannot be printed.",
   "hebrewBooks": {
     "addFile": "Add a PDF from the computer to the list...",
     "addFromHebrewBooks": "Add from HebrewBooks to the list...",
