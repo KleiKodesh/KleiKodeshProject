@@ -127,8 +127,9 @@ useIntervalFn(() => {
 
 <template>
   <div class="pdf-reader-page">
+  <!-- Up while a HebrewBooks download runs too (url null): the download is part of the viewer, not a page of its own. -->
   <PdfReaderView
-    v-if="url"
+    v-if="url || preparing || downloadFailure"
     :key="paneNavigation.activeTab.id"
     :url="url"
     :tab-id="paneNavigation.activeTab.id"
@@ -140,18 +141,11 @@ useIntervalFn(() => {
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />
-  <div v-else-if="preparing" class="pdf-reader-preparing">
-    <template v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'">
-      <div class="pdf-reader-prep-title">{{ paneNavigation.activeTab.localFileName ?? paneNavigation.activeTab.title }}</div>
-      <div class="pdf-reader-prep-progress"><template v-if="paneNavigation.activeTab.localFileDownloadProgress">{{ $t('stores.downloading') }} {{ paneNavigation.activeTab.localFileDownloadProgress }}</template><template v-else>{{ $t('stores.preparingDownload') }}</template></div>
-    </template>
-    <button
-      v-if="paneNavigation.activeTab.localFileLoadingType === 'downloading'"
-      class="pdf-reader-cancel"
-      @click="localFileStore.cancelConversion(paneNavigation.activeTab.id)"
-    >{{ $t('stores.downloadCancel') }}</button>
+  <!-- The download's status in the viewer, under the loading bar: progress and cancel. -->
+  <div v-if="preparing && paneNavigation.activeTab.localFileLoadingType === 'downloading'" class="pdf-reader-download">
+    <span class="pdf-reader-download-progress"><template v-if="paneNavigation.activeTab.localFileDownloadProgress">{{ $t('stores.downloading') }} {{ paneNavigation.activeTab.localFileDownloadProgress }}</template><template v-else>{{ $t('stores.preparingDownload') }}</template></span>
+    <button class="pdf-reader-cancel" @click="localFileStore.cancelConversion(paneNavigation.activeTab.id)">{{ $t('stores.downloadCancel') }}</button>
   </div>
-  <div v-else-if="downloadFailure" class="pdf-reader-preparing" />
   <ConfirmDialog
     v-if="downloadFailure"
     :title="$t('stores.downloadFailedTitle')"
@@ -180,37 +174,38 @@ useIntervalFn(() => {
   height: 100%;
   min-height: 0;
 }
-/* The pages area while the file is being prepared, with the shared loading bar (TopProgressBar). */
-.pdf-reader-preparing {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  background: var(--bg-secondary);
+/* The download's status: a small strip floating in the viewer's pages area, under the loading bar. */
+.pdf-reader-download {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 16px;
+  gap: 10px;
+  padding: 4px 4px 4px 12px;
+  max-width: calc(100% - 24px);
   box-sizing: border-box;
-  text-align: center;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
-.pdf-reader-prep-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.pdf-reader-download:dir(rtl) {
+  padding: 4px 12px 4px 4px;
 }
-.pdf-reader-prep-progress {
+.pdf-reader-download-progress {
   font-size: 12px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pdf-reader-cancel {
-  height: 30px;
-  padding: 0 16px;
+  height: 26px;
+  padding: 0 12px;
   font-size: 12px;
   border: 1px solid var(--border-color);
   background: var(--control-bg);

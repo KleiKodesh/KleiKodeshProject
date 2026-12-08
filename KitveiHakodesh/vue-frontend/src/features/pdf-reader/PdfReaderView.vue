@@ -80,7 +80,8 @@ import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
-  url: string
+  /** Null while the file is still being prepared (a HebrewBooks download): the view is up, empty, and opens it when it comes. */
+  url: string | null
   fileName?: string | null
   filePath?: string | null
   /** Opens at the outline entry matching this breadcrumb path (a section, "A · B"), when given. */
@@ -257,7 +258,7 @@ watch(
     if (shown && query.value.trim() && !searchResults.hasQuery.value) void runQuery(query.value)
   },
 )
-const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url))
+const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url || ''))
 /** The top of the view: page and the y there in PDF units (PDF.js's view location). */
 let viewTop: { pageNumber: number; top?: number } | null = null
 pdf.eventBus.on('updateviewarea', (e: { location?: { pageNumber: number; top?: number } }) => {
@@ -329,36 +330,44 @@ function goToAdjacentSection(direction: 'next' | 'previous') {
   if (target) goToOutlineNode(target)
 }
 
-// One-shot jump to `outlineTarget` once the first document's initial view is set: it wins over
-// the saved place (the saved zoom and modes still apply).
-if (props.outlineTarget) {
-  const target = props.outlineTarget
-  pdf.eventBus.on('documentinit', () => {
-    const doc = pdf.pdfDocument.value
-    void doc?.getOutline().then((items) => {
-      const item = items && doc === pdf.pdfDocument.value ? findOutlineItem(items as unknown as OutlineItemLike[], target) : null
-      // The tab opens here: not a jump to come back from.
-      if (item?.dest) void pdf.goToDestination(item.dest).then(() => pdf.jumpHistory.reset())
-    })
-  }, { once: true })
-}
-// One-shot jump to `initialPage`, as the outline target: it wins over the saved place.
-if (props.initialPage) {
-  const page = props.initialPage
-  pdf.eventBus.on('documentinit', () => {
-    pdf.goToPage(page)
-    pdf.jumpHistory.reset()
-  }, { once: true })
+/** The first open: at mount, or when a download being prepared (url null until then) is done. */
+let firstOpenDone = false
+function openFirst(url: string) {
+  firstOpenDone = true
+  // One-shot jump to `outlineTarget` once the first document's initial view is set: it wins over
+  // the saved place (the saved zoom and modes still apply).
+  if (props.outlineTarget) {
+    const target = props.outlineTarget
+    pdf.eventBus.on('documentinit', () => {
+      const doc = pdf.pdfDocument.value
+      void doc?.getOutline().then((items) => {
+        const item = items && doc === pdf.pdfDocument.value ? findOutlineItem(items as unknown as OutlineItemLike[], target) : null
+        // The tab opens here: not a jump to come back from.
+        if (item?.dest) void pdf.goToDestination(item.dest).then(() => pdf.jumpHistory.reset())
+      })
+    }, { once: true })
+  }
+  // One-shot jump to `initialPage`, as the outline target: it wins over the saved place.
+  if (props.initialPage) {
+    const page = props.initialPage
+    pdf.eventBus.on('documentinit', () => {
+      pdf.goToPage(page)
+      pdf.jumpHistory.reset()
+    }, { once: true })
+  }
+  hostDiagLog('open', `reader view opens: ${url.slice(0, 100)}`)
+  void pdf.open(url, undefined, !!props.outlineTarget || !!props.initialPage)
 }
 onMounted(() => {
-  hostDiagLog('open', `reader view mounted: ${props.url.slice(0, 100)}`)
-  void pdf.open(props.url, undefined, !!props.outlineTarget || !!props.initialPage)
+  if (props.url) openFirst(props.url)
 })
 // A Save As re-points the tab at the new file (new url) while this view already shows its bytes.
 let adoptedUrl: string | null = null
 watch(() => props.url, (url) => {
-  if (url === adoptedUrl) return
-  void pdf.open(url)
+  if (!url || url === adoptedUrl) return
+  // The page's one-shot props (outline target, page) are set in the same tick as the url: read them after it.
+  if (!firstOpenDone) void nextTick(() => openFirst(url))
+  else void pdf.open(url)
 })
 
 // Organize pages: its own window (features/pdf-organizer), on this tab's document; a save reloads it here.
