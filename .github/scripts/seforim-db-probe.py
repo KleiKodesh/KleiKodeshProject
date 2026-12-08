@@ -73,3 +73,38 @@ for title in ("בראשית", "משנה ברורה", "רמבם הלכות"):
         full = sql if sql is LINES else ids_sql(sql, len(ids))
         for row in q("EXPLAIN QUERY PLAN " + full, *args): print(f"  {name} plan:", row[3])
         cold(); timed(f"{name} cold", full, *args); timed(f"{name} warm", full, *args)
+
+# Rewrites: the link ids come from the index (covering), link_anchor is probed by them, and only the
+# links that have an anchor are read from the big link table. Same rows (checked), cold then warm.
+INCOMING2 = f"""SELECT l.targetLineId, la.charStart, la.charEnd, la.label, l.sourceBookId, l.sourceLineId, sl.lineIndex, l.targetBookId, b.title
+FROM link_anchor la JOIN link l ON l.id = la.linkId JOIN line sl ON sl.id = l.sourceLineId LEFT JOIN book b ON b.id = l.sourceBookId
+WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetLineId IN ({{ids}}))
+  AND l.sourceBookId != l.targetBookId{hidden(1)} ORDER BY l.targetLineId, la.charStart"""
+FORWARD2 = """SELECT l.sourceLineId, la.charStart, la.charEnd, la.label, l.targetBookId, l.targetLineId, l.targetLineIndex, l.sourceBookId, b.title
+FROM link_anchor la JOIN link l ON l.id = la.linkId LEFT JOIN book b ON b.id = l.targetBookId
+WHERE la.side = 0 AND la.linkId IN (SELECT id FROM link WHERE sourceLineId IN ({ids})) ORDER BY l.sourceLineId, la.charStart"""
+TARGETS2 = f"""
+SELECT l.targetBookId AS otherBookId, la.label, b.title FROM link_anchor la
+JOIN link l ON l.id = la.linkId LEFT JOIN book b ON b.id = l.targetBookId
+WHERE la.side = 0 AND la.linkId IN (SELECT id FROM link WHERE sourceBookId = ?1)
+  AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){hidden(0)}
+UNION
+SELECT l.sourceBookId, la.label, b.title FROM link_anchor la
+JOIN link l ON l.id = la.linkId LEFT JOIN book b ON b.id = l.sourceBookId
+WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetBookId = ?1)
+  AND l.sourceBookId != l.targetBookId AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){hidden(1)}
+ORDER BY otherBookId"""
+for title in ("בראשית", "משנה ברורה", "רמבם הלכות", "ברכות"):
+    bid = book(title)
+    if bid is None: continue
+    ids = [r[0] for r in q(LINES, bid)]
+    print(f"== rewrites: {title} ({bid})")
+    for name, old, new, args in (
+        ("incoming anchors", ids_sql(INCOMING, len(ids)), ids_sql(INCOMING2, len(ids)), ids),
+        ("forward anchors", ids_sql(FORWARD, len(ids)), ids_sql(FORWARD2, len(ids)), ids),
+        ("book targets", TARGETS, TARGETS2, [bid]),
+    ):
+        for row in q("EXPLAIN QUERY PLAN " + new, *args): print(f"  {name} new plan:", row[3])
+        cold(); a = timed(f"{name} OLD cold", old, *args); timed(f"{name} OLD warm", old, *args)
+        cold(); b = timed(f"{name} NEW cold", new, *args); timed(f"{name} NEW warm", new, *args)
+        print(f"  {name}: same rows: {sorted(map(repr, a)) == sorted(map(repr, b))}")
