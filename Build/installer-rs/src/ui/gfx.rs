@@ -10,9 +10,8 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     AlphaBlend, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GetTextFaceW, GetTextMetricsW, IntersectClipRect,
     RestoreDC, SaveDC, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOCLIP, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_WORDBREAK, FF_DONTCARE, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, SRCCOPY, TEXTMETRICW,
-    TRANSPARENT,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOCLIP,
+    DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, FF_DONTCARE, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, SRCCOPY, TEXTMETRICW, TRANSPARENT,
 };
 
 /// 0x00BBGGRR, as GDI takes it.
@@ -160,6 +159,8 @@ type SizeKey = (String, Font, u32, i32, bool);
 pub struct Fonts {
     map: HashMap<(Font, i32), HFONT>,
     sizes: HashMap<SizeKey, (f32, f32)>,
+    /// Exact single-line widths in device pixels (text, font, scale).
+    widths: HashMap<(String, Font, u32), f32>,
     /// Line height / font size, per weight (Segoe UI: (2210 + 514) / 2048).
     ratio: HashMap<i32, f32>,
 }
@@ -167,7 +168,10 @@ pub struct Fonts {
 impl Fonts {
     fn get(&mut self, f: Font, s: f32) -> HFONT {
         // Never under 10 device pixels: small labels stay readable.
-        let px = (f.size() * s).round().max(10.0) as i32;
+        self.get_px(f, (f.size() * s).round().max(10.0) as i32)
+    }
+
+    fn get_px(&mut self, f: Font, px: i32) -> HFONT {
         *self.map.entry((f, px)).or_insert_with(|| unsafe {
             CreateFontW(
                 -px,
@@ -322,62 +326,77 @@ impl Canvas<'_> {
         font.size() * self.fonts.line_ratio(self.dc, font.1)
     }
 
-    fn flags(s: &str, st: &TextStyle) -> DRAW_TEXT_FORMAT {
-        let mut f = DT_NOPREFIX;
-        if is_rtl(s) {
-            f |= DT_RTLREADING;
+    /// The width of one line in device pixels, unhinted like Slint's: measured with the font
+    /// eight times larger (GDI's widths at small sizes are rounded per letter).
+    fn line_width(&mut self, s: &str, font: Font) -> f32 {
+        if s.is_empty() {
+            return 0.0;
         }
-        f |= match st.align {
-            HAlign::Left => DT_LEFT,
-            HAlign::Center => DT_CENTER,
-            HAlign::Right => DT_RIGHT,
-        };
-        if st.wrap {
-            f |= DT_WORDBREAK;
-        } else {
-            f |= DT_SINGLELINE;
-            if st.elide {
-                f |= DT_END_ELLIPSIS;
+        let key = (s.to_string(), font, self.s.to_bits());
+        if let Some(w) = self.fonts.widths.get(&key) {
+            return *w;
+        }
+        const K: f32 = 8.0;
+        let w = unsafe {
+            let f = self.fonts.get_px(font, (font.size() * self.s * K).round() as i32);
+            let old = SelectObject(self.dc, f);
+            let mut r = RECT { left: 0, top: 0, right: 1_000_000, bottom: 0 };
+            let mut flags = DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE;
+            if is_rtl(s) {
+                flags |= DT_RTLREADING;
             }
+            DrawTextW(self.dc, &mut wide(s), &mut r, flags);
+            SelectObject(self.dc, old);
+            (r.right - r.left) as f32 / K
+        };
+        if self.fonts.widths.len() > 20_000 {
+            self.fonts.widths.clear();
         }
-        if !st.elide {
-            // Slint lets text overflow its box.
-            f |= DT_NOCLIP;
+        self.fonts.widths.insert(key, w);
+        w
+    }
+
+    /// The text broken into lines that fit `width` (logical), at spaces and line ends.
+    fn wrap_lines(&mut self, s: &str, font: Font, width: f32) -> Vec<String> {
+        let max = width * self.s + 0.01;
+        let mut out = Vec::new();
+        for para in s.split('\n') {
+            let mut line = String::new();
+            for word in para.split(' ').filter(|w| !w.is_empty()) {
+                if line.is_empty() {
+                    line = word.to_string();
+                    continue;
+                }
+                let candidate = format!("{line} {word}");
+                if self.line_width(&candidate, font) <= max {
+                    line = candidate;
+                } else {
+                    out.push(std::mem::replace(&mut line, word.to_string()));
+                }
+            }
+            out.push(line);
         }
-        f
+        out
     }
 
     /// The size the text takes in logical pixels: (width, height), as Slint's layout reports
-    /// it (rounded up); `width` > 0 wraps at that width.
+    /// it (rounded up); `wrap` breaks it to `width`.
     pub fn measure(&mut self, s: &str, font: Font, width: f32, wrap: bool) -> (f32, f32) {
         let lh = self.line_height(font);
         if s.is_empty() {
             return (0.0, lh.ceil());
         }
-        let wdev = if wrap && width > 0.0 { self.px(width).max(1) } else { 0 };
-        let key = (s.to_string(), font, self.s.to_bits(), wdev, wrap);
+        let wrap = wrap && width > 0.0;
+        let key = (s.to_string(), font, self.s.to_bits(), if wrap { (width * 64.0) as i32 } else { 0 }, wrap);
         if let Some(size) = self.fonts.sizes.get(&key) {
             return *size;
         }
-        let size = unsafe {
-            let f = self.fonts.get(font, self.s);
-            let old = SelectObject(self.dc, f);
-            let mut tm = TEXTMETRICW::default();
-            let _ = GetTextMetricsW(self.dc, &mut tm);
-            let mut r = RECT { left: 0, top: 0, right: if wdev > 0 { wdev } else { 100_000 }, bottom: 0 };
-            let mut flags = DT_CALCRECT | DT_NOPREFIX;
-            if is_rtl(s) {
-                flags |= DT_RTLREADING;
-            }
-            if wdev > 0 {
-                flags |= DT_WORDBREAK;
-            } else {
-                flags |= DT_SINGLELINE;
-            }
-            DrawTextW(self.dc, &mut wide(s), &mut r, flags);
-            SelectObject(self.dc, old);
-            let lines = if tm.tmHeight > 0 { ((r.bottom - r.top) as f32 / tm.tmHeight as f32).round().max(1.0) } else { 1.0 };
-            (((r.right - r.left) as f32 / self.s).ceil(), (lines * lh).ceil())
+        let size = if wrap {
+            let lines = self.wrap_lines(s, font, width);
+            let w = lines.iter().map(|l| self.line_width(l, font)).fold(0.0, f32::max);
+            ((w / self.s).ceil(), (lines.len() as f32 * lh).ceil())
+        } else {
+            ((self.line_width(s, font) / self.s).ceil(), lh.ceil())
         };
         if self.fonts.sizes.len() > 20_000 {
             self.fonts.sizes.clear();
@@ -386,31 +405,47 @@ impl Canvas<'_> {
         size
     }
 
-    /// Draws text in `r` (logical). Single lines centre vertically with `vcenter`.
-    pub fn text(&mut self, r: R, s: &str, st: &TextStyle) {
-        if s.is_empty() || r.w <= 0.0 {
-            return;
-        }
+    /// One line of text, its top at `top` (logical).
+    fn draw_line(&mut self, r: R, top: f32, s: &str, st: &TextStyle, rtl: bool) {
         let mut d = self.dev(r);
         unsafe {
             let f = self.fonts.get(st.font, self.s);
             let old = SelectObject(self.dc, f);
             SetBkMode(self.dc, TRANSPARENT);
             SetTextColor(self.dc, COLORREF(st.color));
-            let flags = Self::flags(s, st);
-            if st.vcenter || !st.wrap {
-                // Slint places the block itself: centred by its line height, or at the top.
-                let h = if st.wrap { self.measure(s, st.font, r.w, true).1 } else { self.line_height(st.font) };
-                let mut tm = TEXTMETRICW::default();
-                let _ = GetTextMetricsW(self.dc, &mut tm);
-                let top = if st.vcenter { r.y + (r.h - h) / 2.0 } else { r.y };
-                d.top = self.px(top);
-                d.bottom = d.top + if st.wrap { self.px(h) + tm.tmHeight } else { tm.tmHeight.max(self.px(h)) };
-            } else {
-                d.bottom += 1000;
+            let mut tm = TEXTMETRICW::default();
+            let _ = GetTextMetricsW(self.dc, &mut tm);
+            d.top = self.px(top);
+            d.bottom = d.top + tm.tmHeight;
+            let mut flags = DT_NOPREFIX | DT_SINGLELINE;
+            if rtl {
+                flags |= DT_RTLREADING;
             }
+            flags |= match st.align {
+                HAlign::Left => DT_LEFT,
+                HAlign::Center => DT_CENTER,
+                HAlign::Right => DT_RIGHT,
+            };
+            // Slint lets text overflow its box, unless it elides.
+            flags |= if st.elide { DT_END_ELLIPSIS } else { DT_NOCLIP };
             DrawTextW(self.dc, &mut wide(s), &mut d, flags);
             SelectObject(self.dc, old);
+        }
+    }
+
+    /// Draws text in `r` (logical): at the top, or centred by its height with `vcenter`;
+    /// wrapped at the same places `measure` broke it.
+    pub fn text(&mut self, r: R, s: &str, st: &TextStyle) {
+        if s.is_empty() || r.w <= 0.0 {
+            return;
+        }
+        let lh = self.line_height(st.font);
+        let rtl = is_rtl(s);
+        let lines = if st.wrap { self.wrap_lines(s, st.font, r.w) } else { vec![s.to_string()] };
+        let total = lines.len() as f32 * lh;
+        let top = if st.vcenter { r.y + (r.h - total) / 2.0 } else { r.y };
+        for (i, line) in lines.iter().enumerate() {
+            self.draw_line(r, top + i as f32 * lh, line, st, rtl);
         }
     }
 
@@ -652,14 +687,56 @@ fn scaled_png(png: &'static [u8], w: i32, h: i32) -> Option<Vec<u32>> {
         let frame = decoder.GetFrame(0).ok()?;
         let conv = factory.CreateFormatConverter().ok()?;
         conv.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
-        let scaler = factory.CreateBitmapScaler().ok()?;
-        scaler.Initialize(&conv, w as u32, h as u32, WICBitmapInterpolationModeHighQualityCubic).ok()?;
-        let mut buf = vec![0u8; (w * h * 4) as usize];
-        scaler.CopyPixels(std::ptr::null(), (w * 4) as u32, &mut buf).ok()?;
-        buf.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect::<Vec<u32>>()
+        let (mut sw, mut sh) = (0u32, 0u32);
+        frame.GetSize(&mut sw, &mut sh).ok()?;
+        let mut buf = vec![0u8; (sw * sh * 4) as usize];
+        conv.CopyPixels(std::ptr::null(), sw * 4, &mut buf).ok()?;
+        area_scale(&buf, sw as usize, sh as usize, w as usize, h as usize)
     };
     IMAGES.with(|c| c.borrow_mut().insert(key, pixels.clone()));
     Some(pixels)
+}
+
+/// Scales premultiplied BGRA bytes (`sw` x `sh`) to `w` x `h` by averaging the source area each
+/// pixel covers: smooth at any reduction (the screenshots shrink about four times).
+fn area_scale(src: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u32> {
+    // The source spans (and how much of each source pixel) one destination pixel covers.
+    let spans = |s: usize, d: usize| -> Vec<Vec<(usize, f32)>> {
+        let k = s as f32 / d as f32;
+        (0..d)
+            .map(|i| {
+                let (a, b) = (i as f32 * k, (i + 1) as f32 * k);
+                let mut v = Vec::new();
+                let mut p = a.floor() as usize;
+                while (p as f32) < b && p < s {
+                    let cover = (b.min(p as f32 + 1.0) - a.max(p as f32)).max(0.0);
+                    if cover > 0.0 {
+                        v.push((p, cover / k));
+                    }
+                    p += 1;
+                }
+                v
+            })
+            .collect()
+    };
+    let (xs, ys) = (spans(sw, w), spans(sh, h));
+    let mut out = vec![0u32; w * h];
+    for (y, yspan) in ys.iter().enumerate() {
+        for (x, xspan) in xs.iter().enumerate() {
+            let mut acc = [0f32; 4];
+            for &(sy, wy) in yspan {
+                for &(sx, wx) in xspan {
+                    let o = (sy * sw + sx) * 4;
+                    for (j, a) in acc.iter_mut().enumerate() {
+                        *a += src[o + j] as f32 * wx * wy;
+                    }
+                }
+            }
+            let q = |v: f32| (v.round().clamp(0.0, 255.0)) as u32;
+            out[y * w + x] = q(acc[0]) | q(acc[1]) << 8 | q(acc[2]) << 16 | q(acc[3]) << 24;
+        }
+    }
+    out
 }
 
 // ── Vector icons: SVG paths drawn smooth (4×4 samples a pixel), cached per size and colour ──────

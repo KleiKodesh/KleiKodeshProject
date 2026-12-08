@@ -336,7 +336,7 @@ impl<'a> P<'a> {
             .opacity(if selected { 1.0 } else { 0.45 });
         let caption = t_(caption, 12.0, t.muted).align(self.start()).elide().node();
         // Gallery position: the current dot is long (its width animates in 150 ms).
-        let progress = (app.gallery_moved.elapsed().as_secs_f32() / 0.15).min(1.0);
+        let progress = if app.animate { (app.gallery_moved.elapsed().as_secs_f32() / 0.15).min(1.0) } else { 1.0 };
         let prev = (at + slides.len() - 1) % slides.len();
         let dots: Vec<Node> = if slides.len() > 1 {
             (0..slides.len())

@@ -842,35 +842,26 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
 }
 
 fn shot_step(hwnd: HWND) {
-    let Some(Some((file, last))) = with_app(|app| {
-        let (dir, step, last) = app.shot.as_mut()?;
-        let file = last.take();
-        let i = *step;
-        *step += 1;
-        let dir = dir.clone();
-        let done = match crate::shot::variant(i) {
-            Some((scene, english, dark)) => {
-                shot_scene(app, scene, english, dark);
-                if let Some((_, _, last)) = app.shot.as_mut() {
-                    *last = Some(crate::shot::file(&dir, scene, english, dark));
-                }
-                false
-            }
-            None => true,
-        };
-        Some((file, done))
-    }) else {
-        return;
-    };
+    // First the scene set last time (painted since), then the next one.
+    let Some(file) = with_app(|app| app.shot.as_mut().and_then(|s| s.2.take())) else { return };
     if let Some(file) = file {
         crate::shot::capture(hwnd.0 as isize, &file);
     }
-    if last {
-        unsafe {
-            let _ = DestroyWindow(hwnd);
+    let done = with_app(|app| {
+        let Some((dir, step, _)) = app.shot.as_mut() else { return true };
+        let (dir, i) = (dir.clone(), *step);
+        *step += 1;
+        let Some((scene, english, dark)) = crate::shot::variant(i) else { return true };
+        shot_scene(app, scene, english, dark);
+        if let Some(s) = app.shot.as_mut() {
+            s.2 = Some(crate::shot::file(&dir, scene, english, dark));
         }
-    } else {
-        unsafe {
+        false
+    });
+    unsafe {
+        if done != Some(false) {
+            let _ = DestroyWindow(hwnd);
+        } else {
             let _ = InvalidateRect(hwnd, None, false);
         }
     }
