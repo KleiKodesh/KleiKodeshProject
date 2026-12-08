@@ -36,7 +36,10 @@ async function chooseFolder() {
 
 <template>
   <section class="hb-storage" aria-labelledby="hb-storage-title">
-    <h2 id="hb-storage-title" class="title">{{ $t('hebrewBooks.storage.title') }}</h2>
+    <p id="hb-storage-title" class="title">
+      {{ $t('hebrewBooks.storage.intro') }} {{ $t('hebrewBooks.storage.title') }}
+      ({{ $t('hebrewBooks.storage.changeLater') }})
+    </p>
     <button type="button" class="option" @click="keepRecent">
       <IconHistory20Regular class="option-icon" />
       <span class="option-text">
@@ -53,7 +56,6 @@ async function chooseFolder() {
       </span>
       <IconChevronLeft20Regular class="option-chevron" />
     </button>
-    <p class="footnote">{{ $t('hebrewBooks.storage.changeLater') }}</p>
   </section>
 </template>
 
@@ -68,8 +70,9 @@ async function chooseFolder() {
 }
 .title {
   margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: justify;
   color: var(--text-primary);
 }
 .option {
@@ -117,11 +120,6 @@ async function chooseFolder() {
 /* Chevron points the reading direction's "forward": left in RTL, right in LTR. */
 :dir(ltr) .option-chevron {
   transform: scaleX(-1);
-}
-.footnote {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary);
 }
 .option-title {
   font-size: 14px;

@@ -17,12 +17,13 @@
     "generic": "Error"
   },
   "storage": {
-    "title": "Where should books downloaded from HebrewBooks be saved?",
+    "title": "Where would you like to save books from HebrewBooks for opening again?",
     "recentTitle": "Keep only the last 10 books",
     "recentDesc": "Older books are deleted automatically",
     "folderTitle": "Save all books in a folder",
-    "folderDesc": "You choose the folder",
+    "folderDesc": "Already have a HebrewBooks folder? Choose it, and books in it open without downloading.",
     "pickTitle": "Folder for HebrewBooks books",
-    "changeLater": "You can change this later in Settings."
+    "changeLater": "You can change this later in Settings.",
+    "intro": "HebrewBooks books are not on your computer. Each book is downloaded when you open it."
   }
 }
