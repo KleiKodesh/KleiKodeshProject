@@ -9,6 +9,7 @@ import {
 import { useWorkspaceStore } from './workspaceStore'
 import { useSearchCacheStore } from './searchCacheStore'
 import { removeFolderSearchCache } from '@/features/user-space/folderSearchCacheStore'
+import { hebrewBooksSearchOwner } from '@/features/hebrewbooks/hebrewBooksSearchOwner'
 
 /**
  * Key layout for the `app-tabs` IndexedDB database — the record shape of this slice,
@@ -272,6 +273,7 @@ export function deleteAllStateForTab(tabId: string): void {
   const wsId = workspaceId()
   useSearchCacheStore().unpin(searchCachePinOwner(tabId)).catch(() => {/* non-fatal */})
   removeFolderSearchCache(tabId)   // the tab stops showing its stored folder search (the search stays stored for its next use)
+  removeFolderSearchCache(hebrewBooksSearchOwner(tabId))   // and the HebrewBooks search page's own
   idbTabsDelete(KEYS.tab(wsId, tabId))
   idbTabsDeleteByPrefix(KEYS.tabPrefix(wsId, tabId))
   tabStateCache.delete(KEYS.tab(wsId, tabId))

@@ -10,7 +10,8 @@
     "userSpaceSearch": "Search personal files on this computer",
     "userSpace": "UserSpace",
     "fileSearch": "File search",
-    "kitveiHakodesh": "Kitvei Hakodesh"
+    "kitveiHakodesh": "Kitvei Hakodesh",
+    "hebrewBooksSearch": "Search HebrewBooks books"
   },
   "loadError": "Error loading data",
   "loadErrorNoServer": "Error loading data - cannot connect to the server",

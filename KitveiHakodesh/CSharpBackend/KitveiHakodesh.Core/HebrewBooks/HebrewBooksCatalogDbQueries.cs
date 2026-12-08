@@ -123,6 +123,29 @@ namespace KitveiHakodesh.Core.HebrewBooks
             return books;
         }
 
+        /// <summary>The catalog titles of <paramref name="ids"/> (ids the catalog does not list are left out).</summary>
+        public Dictionary<int, string> TitlesOf(IReadOnlyCollection<int> ids)
+        {
+            var titles = new Dictionary<int, string>();
+            if (!IsAvailable || ids.Count == 0) return titles;
+
+            using var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath);
+            using var command = connection.CreateCommand();
+            var names = new List<string>(ids.Count);
+            int i = 0;
+            foreach (int id in ids)
+            {
+                string name = "@id" + i++;
+                names.Add(name);
+                command.Parameters.AddWithValue(name, id);
+            }
+            command.CommandText = "SELECT id, title FROM hebrewBooks WHERE id IN (" + string.Join(",", names) + ")";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                if (!reader.IsDBNull(1)) titles[reader.GetInt32(0)] = reader.GetString(1);
+            return titles;
+        }
+
         /// <summary>
         /// Lowercases and strips Hebrew vowel points (U+05B0-U+05C2) so a pointed query still
         /// matches the catalog's unpointed titles.

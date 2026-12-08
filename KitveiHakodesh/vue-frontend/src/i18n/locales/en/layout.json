@@ -55,6 +55,10 @@
     "settings": {
       "label": "Settings",
       "description": "Adjust the program to your preferences"
+    },
+    "hbooksSearch": {
+      "label": "Search HebrewBooks books",
+      "description": "Searches the text inside the HebrewBooks books in your folder"
     }
   },
   "placeholderQuickSearch": "Quick search across all libraries...",

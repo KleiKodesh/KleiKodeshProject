@@ -1,6 +1,7 @@
 import { computed, type Component } from 'vue'
 import { documentIcon, type DocumentIconKey } from '@/utils/documentIcons'
 import { t } from '@/i18n'
+import { useSettingsStore } from '@/stores/settingsStore'
 
 /**
  * The one list of app destinations, in menu order.
@@ -34,10 +35,14 @@ function navItem(label: string, iconKey: DocumentIconKey, shortcut: string): App
   return { label, text, icon: icon.icon24, color: icon.color || undefined, shortcut, description }
 }
 
+/** Search inside the HebrewBooks books in the user's own HebrewBooks folder: offered only once such a folder is chosen. */
+const HEBREW_BOOKS_SEARCH = 'חיפוש בספרי היברו-בוקס'
+
 const ALL_NAV_ITEMS: AppNavItem[] = [
   navItem('קטלוג הספרים', 'library', 'Alt+1'),
   navItem('חיפוש', 'search', 'Alt+2'),
   navItem('היברו-בוקס', 'hbooks', 'Alt+3'),
+  navItem(HEBREW_BOOKS_SEARCH, 'hbooksSearch', 'Alt+8'),
   navItem('פתח קובץ', 'folder', 'Alt+4'),
   navItem('חיפוש קבצים', 'fileSearch', 'Alt+5'),
   navItem('אזור אישי', 'userSpace', 'Alt+6'),
@@ -49,7 +54,10 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
 
 
 /** The destinations to show. Reactive so callers that `.value` it keep working. */
-export const APP_NAV_ITEMS = computed<AppNavItem[]>(() => ALL_NAV_ITEMS)
+export const APP_NAV_ITEMS = computed<AppNavItem[]>(() => {
+  const hasHebrewBooksFolder = !!useSettingsStore().hebrewBooksLocalFolder
+  return hasHebrewBooksFolder ? ALL_NAV_ITEMS : ALL_NAV_ITEMS.filter((item) => item.label !== HEBREW_BOOKS_SEARCH)
+})
 
 /**
  * Workspaces is deliberately NOT in the list above, and has no route at all: it is not a

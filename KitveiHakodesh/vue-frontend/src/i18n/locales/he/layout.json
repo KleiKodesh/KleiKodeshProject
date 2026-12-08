@@ -55,6 +55,10 @@
     "settings": {
       "label": "הגדרות",
       "description": "התאמת התוכנה להעדפותיך"
+    },
+    "hbooksSearch": {
+      "label": "חיפוש בספרי היברו בוקס",
+      "description": "חיפוש בתוך הטקסט של ספרי היברו בוקס שבתיקייה שלך"
     }
   },
   "placeholderQuickSearch": "חיפוש מהיר בכל המאגרים...",

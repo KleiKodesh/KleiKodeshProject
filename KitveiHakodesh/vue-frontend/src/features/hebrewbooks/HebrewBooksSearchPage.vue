@@ -1,0 +1,411 @@
+<script setup lang="ts">
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useI18n } from 'vue-i18n'
+import { watchDebounced } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { OPENS_ALWAYS_IN_NEW_TAB } from '@/composables/useOpenInNewTab'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useTabStore } from '@/stores/tabStore'
+import { useLocalFileStore } from '@/stores/localFileStore'
+import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
+import { logError } from '@/utils/errorLog'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
+import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
+import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
+import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
+import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
+import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch'
+import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFullTextSearchPanelsClose'
+import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
+import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
+import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
+import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
+import FolderTextSearchResultsList from '@/features/user-space/FolderTextSearchResultsList.vue'
+import { useFolderTextSearch } from '@/features/user-space/useFolderTextSearch'
+import { useFolderIndexes } from '@/features/user-space/useFolderIndexes'
+import { isSameOrUnder } from '@/features/user-space/folderSearchScope'
+import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
+import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
+
+/**
+ * Full-text search inside the HebrewBooks books the user keeps in their own HebrewBooks folder: the library search's page (same
+ * bar, options and results) over that folder's full-text index (Core UserSpaceFolderIndexes, the user-space search's indexes; PDF
+ * page texts extracted by the service). Offered only when the user chose a HebrewBooks folder. The first visit asks whether to
+ * build the index; a book downloaded into the folder is taken into it at once (the service queues the update).
+ */
+
+const { t } = useI18n()
+const paneNavigation = usePaneNavigation()
+const hostWindow = useHostWindow()
+const inSidePanel = useIsInNavSidePanel()
+const tabId = paneNavigation.activeTabId
+const tabStore = useTabStore()
+const localFileStore = useLocalFileStore()
+const pathDisplay = useLocalPathDisplayStore()
+const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked } = storeToRefs(useSettingsStore())
+
+// Its own owner id: the tab may also show the user-space search, whose stored search is not this page's.
+const folderSearch = useFolderTextSearch(hebrewBooksSearchOwner(tabId))
+const { indexes, add } = useFolderIndexes()
+/** The index covering the HebrewBooks folder (its own, or one of a folder above it). */
+const index = computed(() => (folder.value ? indexes.value.find((s) => isSameOrUnder(folder.value, s.folder)) ?? null : null))
+/** The index can be searched: its first listing finished (PDF texts may still be coming in). */
+const indexReady = computed(() => !!index.value && index.value.lastPassUtcMs > 0)
+/** First visit with no index: the page asks whether to build one. */
+const askBuild = computed(() => !!folder.value && !index.value && !hebrewBooksFtsAsked.value)
+const building = ref(false)
+const buildError = ref('')
+
+async function buildIndex() {
+  hebrewBooksFtsAsked.value = true
+  if (!folder.value || building.value) return
+  building.value = true
+  buildError.value = ''
+  try {
+    await add(folder.value)
+  } catch (e) {
+    logError(`hebrewbooks search: build index of ${folder.value}`, e)
+    buildError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    building.value = false
+  }
+}
+function declineBuild() {
+  hebrewBooksFtsAsked.value = true
+}
+
+/** The index's build, as one line under the bar while it runs. */
+const progressText = computed(() => {
+  const s = index.value
+  if (!s) return ''
+  if (s.lastPassUtcMs === 0)
+    return s.filesToCheck < 0 ? t('hebrewBooks.fts.listing') : t('hebrewBooks.fts.building', { done: s.filesChecked, total: s.filesToCheck })
+  return s.pdfsWaitingForText ? t('hebrewBooks.fts.pdfsWaiting', { n: s.pdfsWaitingForText.toLocaleString() }) : ''
+})
+
+// Only the option state is used: the folder search runs the searches.
+const { maxWordDistance, requireOrdered, allWords, setAllWords, perWord, isOptionsActive } = useFullTextSearch()
+const searchQuery = ref('')
+const searched = ref(false)
+const isOptionsOpen = ref(false)
+const isFilterOpen = ref(false)
+const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
+const restoring = ref(false)
+const showOptionsCard = computed(() => indexReady.value && !searched.value && !isOptionsOpen.value && !restoring.value)
+
+const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
+const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
+useZoomHandler({ zoom, enabled: isSearchActive })
+const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
+function onResultsKeydown(event: KeyboardEvent): boolean {
+  return resultsListRef.value?.onNavigationKeydown(event) ?? false
+}
+useSearchResultsKeyboard(isSearchActive, onResultsKeydown)
+watch(searchQuery, () => resultsListRef.value?.clearHighlight())
+
+const sortOrder = ref<FullTextSearchSortOrder>('relevance')
+const sortOptions = [
+  { value: 'relevance' as const, label: t('userSpace.folderSearchSortBestMatch') },
+  { value: 'catalogOrder' as const, label: t('userSpace.folderSearchSortArrival') },
+]
+folderSearch.setOrder('relevance')
+watch(sortOrder, (order) => {
+  folderSearch.setOrder(order === 'relevance' ? 'relevance' : 'arrival')
+  forgetScroll()   // the rows are in another order: the saved place no longer points at the same hit
+})
+
+const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
+const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
+const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
+const panelToggles = computed(() => ({ filterBtnRef: null, optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null }))
+useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef: ref(null), optionsPanelRef, isFilterOpen, isOptionsOpen })
+
+// Every search covers the whole HebrewBooks folder.
+folderSearch.setScope(null)
+
+async function onSearch(q: string) {
+  if (!q.trim() || !folder.value || !indexReady.value) return
+  await startSearch(q)
+}
+async function startSearch(term: string) {
+  const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
+  const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value }
+  if (!(await folderSearch.admit(term, options))) return
+  searched.value = true
+  lsSet(queryMirrorKey, term)
+  tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
+  forgetScroll()
+  void folderSearch.start(term, [folder.value], [], options)
+}
+function onClear() {
+  searched.value = false
+  lsDelete(queryMirrorKey)
+  forgetScroll()
+  folderSearch.clear()
+}
+
+// An option changed after a search: the same words are searched again under it.
+watchDebounced(
+  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value] as const,
+  () => {
+    if (searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
+  },
+  { debounce: 600, deep: true },
+)
+
+const resultsMode = computed(() => { void folderSearch.version.value; return searched.value && folderSearch.results.value.totalHits > 0 })
+const shownHitCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownHitCount })
+const bookCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.fileCount })
+const indexNotice = computed(() => {
+  const lines = [...folderSearch.notices.value]
+  if (folderSearch.unreadableHits.value) lines.push(t('userSpace.folderIndex.unreadableHits', { n: folderSearch.unreadableHits.value }))
+  return lines.join(' · ')
+})
+
+function bookNumber(path: string): string {
+  const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
+  return name.replace(/\.pdf$/i, '')
+}
+
+/** Opens the book's PDF at the hit page, with the search in its search bar; in the results' own tab (Back returns to them). */
+async function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
+  try {
+    openInNewTab ||= OPENS_ALWAYS_IN_NEW_TAB
+    const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
+    const title = pathDisplay.titleOf(path, false) || bookNumber(path)
+    const pdf = {
+      route: '/pdf-view' as const, title, localFileName: name, localFilePath: path,
+      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: folderSearch.searchedWith() ?? undefined,
+    }
+    const pdfTabId = inSidePanel || openInNewTab
+      ? paneNavigation.openTab(pdf).id
+      : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
+    await localFileStore.restoreTab(pdfTabId)
+  } finally {
+    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+  }
+}
+
+// ── Results persistence (the user-space search's model): the hits are cached as they stream, the scroll place with the tab ──
+const mirrorOwner = `${useWorkspaceStore().storageId}:${tabId}`
+const scrollMirrorKey = `hb-search.scroll:${mirrorOwner}`
+const queryMirrorKey = `hb-search.query:${mirrorOwner}`
+const restoredScroll = ref<{ i: number; o: number } | null>(null)
+function forgetScroll() {
+  restoredScroll.value = null
+  lsDelete(scrollMirrorKey)
+}
+async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
+  lsSet(scrollMirrorKey, { i: pos.scrollIndex, o: pos.scrollOffset })
+  const existing = (await tabStore.getTabViewState(tabId)) ?? {}
+  tabStore.setTabViewState(tabId, { ...existing, searchScrollIndex: pos.scrollIndex, searchScrollOffset: pos.scrollOffset })
+}
+
+// A fresh navigation to this page starts blank; Back/Forward, a tab switch or a reload brings the last search back.
+const startFresh = tabStore.consumeFreshSearch(tabId) || !!tabStore.tabs.find((tab) => tab.id === tabId)?.userSpaceSearchBlank
+restoring.value = !startFresh
+if (restoring.value) searchQuery.value = lsGet<string>(queryMirrorKey) ?? ''
+
+async function restoreSavedResults() {
+  if (startFresh) return
+  const saved = await tabStore.getTabViewState(tabId)
+  const mirror = lsGet<{ i: number; o: number }>(scrollMirrorKey)
+  if (mirror) restoredScroll.value = mirror
+  else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
+  const search = await folderSearch.restore()
+  if (!search) { restoredScroll.value = null; return }
+  searchQuery.value = search.typed
+  searched.value = true
+}
+
+onMounted(async () => {
+  try {
+    await restoreSavedResults()
+  } finally {
+    restoring.value = false
+  }
+  await nextTick()
+  searchBarRef.value?.focus({ silent: true, selectAll: !!searchQuery.value })
+})
+
+</script>
+
+<template>
+  <div class="hb-search-page">
+    <!-- No HebrewBooks folder (it was cleared in Settings): nothing to search. -->
+    <div v-if="!folder" class="hb-search-state">{{ $t('hebrewBooks.fts.noFolder') }}</div>
+
+    <!-- First visit: build the index? -->
+    <section v-else-if="askBuild" class="hb-search-ask" aria-labelledby="hb-search-ask-text">
+      <p id="hb-search-ask-text" class="hb-search-ask-text">{{ $t('hebrewBooks.fts.askText') }}</p>
+      <div class="hb-search-ask-actions">
+        <button type="button" class="hb-search-btn primary" :disabled="building" @click="buildIndex">{{ $t('hebrewBooks.fts.build') }}</button>
+        <button type="button" class="hb-search-btn" @click="declineBuild">{{ $t('hebrewBooks.fts.notNow') }}</button>
+      </div>
+    </section>
+
+    <FullTextSearchLayout
+      v-else
+      ref="layoutRef"
+      :show-options-card="showOptionsCard"
+      :is-options-open="isOptionsOpen"
+      :is-filter-open="false"
+      :options-binding="optionsPanel"
+      card-filter-label=""
+      no-filter
+      :instance-key="`hbs-${tabId}`"
+      :options-extra-tab-label="$t('hebrewBooks.fts.indexTab')"
+      @close-options="isOptionsOpen = false"
+    >
+      <template #options-extra>
+        <HebrewBooksSearchIndexPanel :folder="folder" :index="index" :building="building" @build="buildIndex" />
+      </template>
+      <template #bar>
+        <FullTextSearchBar
+          ref="searchBarRef"
+          v-model:search-query="searchQuery"
+          v-model:sort-order="sortOrder"
+          :is-searching="folderSearch.running.value"
+          :result-count="shownHitCount"
+          :sort-options="sortOptions"
+          sort-while-searching
+          :total-result-count="0"
+          history-key="hebrewbooks-search"
+          :results-keydown="onResultsKeydown"
+          :filter-count="0"
+          :at-filter-count="0"
+          :is-options-open="isOptionsOpen"
+          :is-options-active="isOptionsActive"
+          :show-options-toggle="!showOptionsCard"
+          :show-filter-toggle="false"
+          :disabled="!indexReady"
+          @search="onSearch"
+          @cancel="folderSearch.cancel()"
+          @clear="onClear"
+          @toggle-options="isOptionsOpen = !isOptionsOpen"
+        />
+      </template>
+      <template #results>
+        <div class="hb-search-results">
+          <ConfirmDialog
+            v-if="folderSearch.conflict.value"
+            :title="$t('userSpace.folderSearchBusyTitle')"
+            :desc="$t('userSpace.folderSearchBusyDesc', { query: folderSearch.conflict.value.running })"
+            :confirm-label="$t('userSpace.folderSearchBusyStop')"
+            :cancel-label="$t('userSpace.folderSearchBusyKeep')"
+            enter-action="cancel"
+            @confirm="folderSearch.answerConflict(true)"
+            @cancel="folderSearch.answerConflict(false)"
+          />
+          <!-- No index (the user said "not now" before): the button builds it. -->
+          <div v-if="!index" class="hb-search-noindex">
+            <span>{{ $t('hebrewBooks.fts.noIndex') }}</span>
+            <button type="button" class="hb-search-btn primary" :disabled="building" @click="buildIndex">{{ $t('hebrewBooks.fts.build') }}</button>
+          </div>
+          <SearchBanner v-if="buildError" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.buildFailed', { error: buildError })" />
+          <SearchBanner v-if="index?.error" severity="error" :dismissible="false" :message="$t('userSpace.folderIndex.error')" />
+          <SearchBanner v-if="progressText" severity="info" :dismissible="false" :message="progressText" />
+          <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
+          <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
+          <SearchStageRow v-if="searched" split>
+            <span>{{ shownHitCount ? $t('hebrewBooks.fts.found', { n: shownHitCount.toLocaleString(), books: bookCount.toLocaleString() }) : '' }}</span>
+          </SearchStageRow>
+          <FolderTextSearchResultsList
+            v-if="resultsMode"
+            ref="resultsListRef"
+            :zoom="zoom"
+            :results="folderSearch.results.value"
+            :version="folderSearch.version.value"
+            :generation="folderSearch.generation.value"
+            :query="folderSearch.query.value"
+            :is-searching="folderSearch.running.value"
+            :initial-index="restoredScroll?.i"
+            :initial-offset-px="restoredScroll?.o"
+            @open="openHit"
+            @save-scroll="saveScroll"
+          />
+        </div>
+      </template>
+    </FullTextSearchLayout>
+  </div>
+</template>
+
+<style scoped>
+.hb-search-page {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hb-search-results {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hb-search-state {
+  padding: 48px var(--page-gutter, 16px);
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.hb-search-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(420px, 100%);
+  margin: 48px auto 0;
+  padding: 0 var(--page-gutter, 16px);
+}
+.hb-search-ask-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: justify;
+  color: var(--text-primary);
+}
+.hb-search-ask-actions,
+.hb-search-noindex {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hb-search-noindex {
+  justify-content: space-between;
+  padding: 8px var(--page-gutter, 12px);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.hb-search-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.hb-search-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+.hb-search-btn.primary {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: #fff;
+}
+.hb-search-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.hb-search-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+</style>

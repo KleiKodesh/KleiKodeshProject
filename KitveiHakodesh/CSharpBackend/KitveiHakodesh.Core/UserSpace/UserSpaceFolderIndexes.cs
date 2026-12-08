@@ -501,6 +501,16 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         foreach (UserSpaceFolderIndexSearch.Live live in closing) live.Dispose();
     }
 
+    /// <summary>The index holding <paramref name="path"/> (a file just written there, e.g. a downloaded book) takes in its changed files
+    /// in the background queue. Nothing when no index holds it, or while the indexes are still opening (opening queues every pass).</summary>
+    public void QueueUpdate(string path)
+    {
+        Task? opening;
+        lock (_gate) opening = _opening;
+        if (opening is null || !opening.IsCompletedSuccessfully || string.IsNullOrWhiteSpace(path)) return;
+        QueueUpdatesForSearch(Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).ToList());
+    }
+
     /// <summary>Each index whose first build finished takes in its changed files in the background queue (below normal, reported in
     /// the status stream); a search does not wait for it. An index still on its first build is already queued.</summary>
     private void QueueUpdatesForSearch(List<UserSpaceFolderIndexEntry> entries)

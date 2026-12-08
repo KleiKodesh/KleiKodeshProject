@@ -27,10 +27,13 @@ public sealed class HebrewBooksService
     private readonly ILogger<HebrewBooksService> _logger;
     private readonly CoreHebrewBooks.HebrewBooksCatalogDbQueries? _catalog;
     private readonly CoreHebrewBooks.HebrewBooksDownloader _downloader;
+    private readonly global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes _folderIndexes;
 
-    public HebrewBooksService(ILogger<HebrewBooksService> logger, HttpClient http)
+    public HebrewBooksService(ILogger<HebrewBooksService> logger, HttpClient http,
+        global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes folderIndexes)
     {
         _logger = logger;
+        _folderIndexes = folderIndexes;
         _downloader = new CoreHebrewBooks.HebrewBooksDownloader(http, CacheDir);
 
         string? path = CoreHebrewBooks.HebrewBooksCatalogDbQueries.Locate();
@@ -118,7 +121,12 @@ public sealed class HebrewBooksService
     public async Task<HbAcquireResult> AcquireAsync(string bookId, string? localFolder, bool allowDownload, CancellationToken ct)
     {
         var result = await _downloader.AcquireAsync(bookId, localFolder, allowDownload, ct).ConfigureAwait(false);
-        if (result.Succeeded) return new HbAcquireResult(result.Path, false, null);
+        if (result.Succeeded)
+        {
+            // A book just downloaded into the user's HebrewBooks folder: that folder's full-text index (if any) takes it in now.
+            if (allowDownload && result.Path is not null) _folderIndexes.QueueUpdate(result.Path);
+            return new HbAcquireResult(result.Path, false, null);
+        }
 
         // Core answers with a typed failure; the dispatcher's wire shape predates it and still
         // distinguishes the same cases by string. Mapped here rather than at every call site.

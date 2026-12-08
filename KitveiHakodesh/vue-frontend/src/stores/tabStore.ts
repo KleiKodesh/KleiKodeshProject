@@ -80,6 +80,7 @@ export type TabRoute =
   | '/widget'
   | '/user-space'
   | '/user-space-search'
+  | '/hebrewbooks-search'
 
 export interface Tab {
   id: string
@@ -165,7 +166,7 @@ export interface Tab {
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
-  // The User Space search page was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
+  // The User Space search page (or the HebrewBooks search page, the same model) was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
   userSpaceSearchBlank?: boolean
   // Query for the local-file-search page (route '/file-search'), saved so the input
   // survives navigating away and back. Kept separate from searchQuery, which the FTS
@@ -928,6 +929,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/file-search',
     '/user-space',
     '/user-space-search',
+    '/hebrewbooks-search',
   ]
   const DESTINATION_TITLES: Record<string, string> = {
     '/settings': t('stores.tabTitle.settings'),
@@ -937,6 +939,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/file-search': t('stores.tabTitle.fileSearch'),
     '/user-space': t('stores.tabTitle.userSpace'),
     '/user-space-search': t('stores.tabTitle.userSpaceSearch'),
+    '/hebrewbooks-search': t('stores.tabTitle.hebrewBooksSearch'),
   }
 
   // ── Tab list persistence ──────────────────────────────────────────────────
@@ -1691,12 +1694,12 @@ export const useTabStore = defineStore('tabs', () => {
     // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
     // blank; Back/Forward and tab switches never come through here, so they restore the last search.
     if (!restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
-        && (patch.route === '/search' || patch.route === '/user-space-search')) {
+        && (patch.route === '/search' || patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search')) {
       freshSearchTabs.add(tab.id)
       // The old query would keep the page out of its blank (options card) state.
       delete tab.searchQuery
-      if (patch.route === '/user-space-search') tab.userSpaceSearchBlank = true
-    } else if (restoringLocation && patch.route === '/user-space-search') {
+      if (patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search') tab.userSpaceSearchBlank = true
+    } else if (restoringLocation && (patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search')) {
       delete tab.userSpaceSearchBlank
     }
 

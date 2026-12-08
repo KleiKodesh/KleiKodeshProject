@@ -36,6 +36,8 @@ const props = defineProps<{
   dockFilterActive?: boolean
   /** A third tab in the options panel (its content: slot "options-extra"). */
   optionsExtraTabLabel?: string
+  /** The page has no filter: the card shows no filter button. */
+  noFilter?: boolean
 }>()
 
 const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
@@ -173,6 +175,7 @@ const dockFilterStyle = computed(() => {
             :style="cardFilterStyle"
           />
           <FullTextSearchCardFilterButton
+            v-if="!noFilter"
             ref="cardFilterBtn"
             :label="cardFilterLabel"
             :active="cardFilterActive"

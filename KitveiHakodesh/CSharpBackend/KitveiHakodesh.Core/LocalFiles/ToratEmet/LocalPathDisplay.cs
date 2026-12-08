@@ -16,7 +16,8 @@ public sealed class LocalPathDisplayResult
 /// How a recent file or folder is shown (home history, address bar recents): the Hebrew title and the path line, the same names the
 /// file search and the user-space page show. Under an install's Books the path starts with the Books root name and carries the
 /// Hebrew folder names; under ToratEmetUserData\MyBooks it starts with the MyBooks root name and the rest stays as on disk.
-/// Display only: the stored entry is never rewritten. "" for a path that is not Torat Emet.
+/// A book in the user's HebrewBooks folder ({bookId}.pdf) shows its catalog title (<see cref="HebrewBooks.HebrewBooksFileTitles"/>).
+/// Display only: the stored entry is never rewritten. "" for a path that is neither.
 /// </summary>
 public static class LocalPathDisplay
 {
@@ -29,6 +30,9 @@ public static class LocalPathDisplay
             result.Titles.Add(title);
             result.Paths.Add(path);
         }
+        List<string> bookTitles = global::KitveiHakodesh.Core.HebrewBooks.HebrewBooksFileTitles.Titles(paths, isFolder);
+        for (int i = 0; i < paths.Count; i++)
+            if (result.Titles[i].Length == 0 && bookTitles[i].Length > 0) result.Titles[i] = bookTitles[i];
         return result;
     }
 

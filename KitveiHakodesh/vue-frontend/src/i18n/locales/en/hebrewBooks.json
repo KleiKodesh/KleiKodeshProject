@@ -25,5 +25,20 @@
     "pickTitle": "Folder for HebrewBooks books",
     "changeLater": "You can change this later in Settings.",
     "intro": "HebrewBooks books are not on your computer. Each book is downloaded when you open it."
+  },
+  "fts": {
+    "noFolder": "To search inside HebrewBooks books, first choose a folder for them in Settings > HebrewBooks.",
+    "askText": "To search the text inside the HebrewBooks books in your folder, the app needs to build a search index. It runs in the background and is updated whenever a book is added to the folder. Build the index now?",
+    "build": "Build index",
+    "notNow": "Not now",
+    "indexTab": "Index",
+    "listing": "Building the index: listing the books...",
+    "building": "Building the index: {done} of {total} books",
+    "pdfsWaiting": "Reading the text of {n} books; they will appear in results when done",
+    "noIndex": "There is no search index for your HebrewBooks folder yet.",
+    "buildFailed": "Building the index failed: {error}",
+    "found": "{n} results in {books} books",
+    "booksIndexed": "{n} books indexed",
+    "autoUpdate": "Books added to the folder are added to the index automatically."
   }
 }

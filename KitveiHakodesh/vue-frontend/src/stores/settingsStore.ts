@@ -121,6 +121,7 @@ const KEYS = {
   SETTINGS_TERMS_ACCEPTED: 'app.termsAccepted',
   SETTINGS_HB_LOCAL_FOLDER: 'hebrewBooks.localFolder',
   SETTINGS_HB_STORAGE_CHOSEN: 'hebrewBooks.storageChosen',
+  SETTINGS_HB_FTS_ASKED: 'hebrewBooks.ftsAsked',
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
@@ -291,6 +292,8 @@ const DEFAULTS = {
   hebrewBooksLocalFolder: '',
   // Set once the user answered the HebrewBooks page's first-visit storage question.
   hebrewBooksStorageChosen: false,
+  // Set once the HebrewBooks search page asked whether to build the folder's full-text index.
+  hebrewBooksFtsAsked: false,
   // Measure cap in px; 0 means unlimited. 900 keeps a comfortable line length on a wide
   // window, where full-bleed text would otherwise run too far for the eye to track back.
   linesContentMaxWidth: 900,
@@ -456,6 +459,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const copyAsSourceWithQuotation = ref(DEFAULTS.copyAsSourceWithQuotation)
   const hebrewBooksLocalFolder = ref(DEFAULTS.hebrewBooksLocalFolder)
   const hebrewBooksStorageChosen = ref(DEFAULTS.hebrewBooksStorageChosen)
+  const hebrewBooksFtsAsked = ref(DEFAULTS.hebrewBooksFtsAsked)
   const linesContentMaxWidth = ref(DEFAULTS.linesContentMaxWidth)
   const linesLayout = ref<LinesLayout>(DEFAULTS.linesLayout)
   /** How the book's Pages view sets its text (the toolbar's page layout dropdown); always replaced whole, never mutated. */
@@ -701,6 +705,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     loadSetting(KEYS.SETTINGS_HB_LOCAL_FOLDER, hebrewBooksLocalFolder)
     loadSetting(KEYS.SETTINGS_HB_STORAGE_CHOSEN, hebrewBooksStorageChosen)
+    loadSetting(KEYS.SETTINGS_HB_FTS_ASKED, hebrewBooksFtsAsked)
     // In dev, the HB folder lives in the SHARED registry (HKCU\...\KitveiHakodesh\HebrewBooks\
     // LocalFolder) so dev and the hosted app agree. Seed from there when localStorage is empty;
     // the persist watcher below writes user changes back to the same registry value.
@@ -811,6 +816,7 @@ export const useSettingsStore = defineStore('settings', () => {
     setHbLocalFolderInRegistry(hebrewBooksLocalFolder.value || '')
   })
   persistSetting(hebrewBooksStorageChosen, KEYS.SETTINGS_HB_STORAGE_CHOSEN)
+  persistSetting(hebrewBooksFtsAsked, KEYS.SETTINGS_HB_FTS_ASKED)
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
   persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT)
@@ -1019,6 +1025,7 @@ export const useSettingsStore = defineStore('settings', () => {
     copyAsSourceWithQuotation.value = DEFAULTS.copyAsSourceWithQuotation
     hebrewBooksLocalFolder.value = DEFAULTS.hebrewBooksLocalFolder
     hebrewBooksStorageChosen.value = DEFAULTS.hebrewBooksStorageChosen
+    hebrewBooksFtsAsked.value = DEFAULTS.hebrewBooksFtsAsked
     linesContentMaxWidth.value = DEFAULTS.linesContentMaxWidth
     linesLayout.value = DEFAULTS.linesLayout
     pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout }
@@ -1076,6 +1083,7 @@ export const useSettingsStore = defineStore('settings', () => {
     copyAsSourceWithQuotation,
     hebrewBooksLocalFolder,
     hebrewBooksStorageChosen,
+    hebrewBooksFtsAsked,
     linesContentMaxWidth,
     linesLayout,
     pagesTextLayout,

@@ -147,7 +147,7 @@ export function useHomeSearchNavigation(resetSearch: () => void) {
       )
       return
     }
-    if (entry.route === '/search' || entry.route === '/user-space-search') {
+    if (entry.route === '/search' || entry.route === '/user-space-search' || entry.route === '/hebrewbooks-search') {
       // A search page comes back with its last search (locationPatch marks it a restore, not a fresh visit).
       const patch = tabStore.locationPatch(entry.id)
       if (patch) {

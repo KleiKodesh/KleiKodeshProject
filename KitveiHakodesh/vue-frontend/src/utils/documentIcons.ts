@@ -37,6 +37,7 @@ import { IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
 import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
+import IconHebrewBooksSearch from '@/components/IconHebrewBooksSearch.vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 
@@ -71,6 +72,7 @@ export type DocumentIconKey =
   | 'fileSearch'
   | 'userSpace'
   | 'userSpaceSearch'
+  | 'hbooksSearch'
   | 'globe'
   | 'settings'
   | 'home'
@@ -110,6 +112,7 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
+  hbooksSearch: { key: 'hbooksSearch', color: '#D35230', icon20: IconHebrewBooksSearch, icon24: IconHebrewBooksSearch },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
   // Torah websites (the Websites page and a site's tab before its own favicon loads).
@@ -165,6 +168,8 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'userSpace'
     case '/user-space-search':
       return 'userSpaceSearch'
+    case '/hebrewbooks-search':
+      return 'hbooksSearch'
     case '/settings':
       return 'settings'
     default:

@@ -115,6 +115,7 @@ export function useAppTitleBarShortcuts(options: {
     'go.fileSearch': 'חיפוש קבצים',
     'go.userSpace': 'אזור אישי',
     'go.userSpaceSearch': 'חיפוש תוכן בקבצים אישיים',
+    'go.hebrewBooksSearch': 'חיפוש בספרי היברו-בוקס',
     'go.websites': 'אתרים ותוספים',
   }
 

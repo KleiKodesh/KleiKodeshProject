@@ -136,6 +136,7 @@ const NON_DOCUMENT_ROUTES = new Set<TabRoute>([
   '/file-search',
   '/user-space',
   '/user-space-search',
+  '/hebrewbooks-search',
 ])
 
 /** Builds a location record from a tab's current state. */

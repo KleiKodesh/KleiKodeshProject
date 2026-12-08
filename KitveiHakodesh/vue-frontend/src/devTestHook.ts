@@ -8,6 +8,7 @@
  */
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { openLocalFile as serveLocalFile } from '@/webview-host/bridge'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { useUpdateNavState } from '@/composables/useUpdateNavState'
@@ -47,5 +48,6 @@ export function installDevTestHook() {
     fakeUpdate,
     tabStore,
     bookViewStore,
+    settingsStore: useSettingsStore(),
   }
 }

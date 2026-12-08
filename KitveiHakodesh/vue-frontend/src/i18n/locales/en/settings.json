@@ -495,7 +495,8 @@
     "keepScreenOn": "Keep screen on (on/off)",
     "showSearchResultsPanel": "Side panel: search results",
     "closeCurrentPage": "Close the current page",
-    "closeAllPages": "Close all pages"
+    "closeAllPages": "Close all pages",
+    "hebrewBooksSearch": "Search HebrewBooks books"
   },
   "keepScreenOn": {
     "label": "Keep screen on",

@@ -95,6 +95,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'go.catalog', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit1'], label: L + 'bookCatalog' },
   { id: 'go.search', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit2'], label: L + 'search' },
   { id: 'go.hebrewBooks', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit3'], label: L + 'hebrewbooks' },
+  { id: 'go.hebrewBooksSearch', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit8'], label: L + 'hebrewBooksSearch' },
   { id: 'go.openFile', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit4'], label: L + 'openFile' },
   { id: 'go.fileSearch', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit5'], label: L + 'fileSearch' },
   { id: 'go.userSpace', group: 'quickNav', scope: 'pane', defaults: ['Alt+Digit6'], label: L + 'userSpace' },

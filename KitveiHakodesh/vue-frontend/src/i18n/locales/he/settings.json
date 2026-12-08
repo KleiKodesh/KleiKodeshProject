@@ -495,7 +495,8 @@
     "keepScreenOn": "השאר מסך דלוק (הפעלה/כיבוי)",
     "showSearchResultsPanel": "חלונית צד: תוצאות חיפוש",
     "closeCurrentPage": "סגירת הדף הנוכחי",
-    "closeAllPages": "סגירת כל הדפים"
+    "closeAllPages": "סגירת כל הדפים",
+    "hebrewBooksSearch": "חיפוש בספרי היברו בוקס"
   },
   "keepScreenOn": {
     "label": "השאר מסך דלוק",

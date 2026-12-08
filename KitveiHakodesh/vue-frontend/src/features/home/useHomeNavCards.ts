@@ -47,6 +47,8 @@ export function useHomeNavCards(navigate: (label: string) => unknown) {
         ? { label: 'בחר מסד ספרים', text: t('layout.dbChoose'), description: t('layout.dbChooseDescription'), icon: IconDatabase24Filled, color: '#3478f6' }
         : navDestination('search', 'חיפוש'),
       navDestination('hbooks', 'היברו-בוקס'),
+      // Only once the user chose a HebrewBooks folder (appNavItems offers it on the same condition).
+      ...(settingsStore.hebrewBooksLocalFolder ? [navDestination('hbooksSearch', 'חיפוש בספרי היברו-בוקס')] : []),
       navDestination('folder', 'פתח קובץ'),
       navDestination('fileSearch', 'חיפוש קבצים'),
       navDestination('userSpace', 'אזור אישי'),
