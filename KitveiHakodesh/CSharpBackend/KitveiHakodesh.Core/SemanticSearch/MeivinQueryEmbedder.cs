@@ -51,6 +51,9 @@ public sealed class MeivinQueryEmbedder : IDisposable
             IntraOpNumThreads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)),
             InterOpNumThreads = 1,
         };
+        // AVX2 CPUs without VNNI: ONNX Runtime's u8s8 int8 kernel saturates 16-bit sums, so query vectors drift
+        // (min cosine 0.997, 3 of 64 Pardes result lists changed on a Zen 3 runner). High precision fixes it.
+        options.AddSessionConfigEntry("session.x64quantprecision", "1");
         _session = new InferenceSession(onnx, options);
         _inputs = _session.InputMetadata.Keys.ToArray();
         _output = _session.OutputMetadata.Keys.First();
