@@ -290,16 +290,27 @@ namespace KitveiHakodesh.Core.SeforimDb
             GetIncomingLinkGroupsForTargetLines(schema, LineIdList("t", lineCount));
 
         /// <summary>GetIncomingLinkGroupsForTargetLineRange for the lines <paramref name="lineSet"/>
-        /// names - LineIdList or BookLineRangeIds.</summary>
+        /// names - LineIdList or BookLineRangeIds.
+        ///
+        /// The links pointing at a section are scattered over the link table (it is stored by
+        /// source), so read in the target index's order each one cost a random read. Their ids
+        /// come from the index, SQLite sorts them for the IN and reads the rows in id order; the
+        /// source lines are then looked up in id order too. Issue #403, seforim.db probe, same
+        /// rows, cold / warm: בראשית chapter 1 853 / 46 -> 570 / 28 ms, all of בראשית
+        /// 2886 / 594 -> 1079 / 206 ms, all of ברכות 2707 / 283 -> 1063 / 116 ms.</summary>
         public static string GetIncomingLinkGroupsForTargetLines(SeforimDbSchema schema, string lineSet) => $@"
-            SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId, ln.lineIndex
-            FROM link l
-            JOIN line ln ON ln.id = l.sourceLineId
-            WHERE l.targetLineId IN {lineSet}
-              AND l.sourceBookId != l.targetBookId
-              AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct
-                                              WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}
-            ORDER BY l.sourceBookId, l.connectionTypeId, ln.lineIndex, l.sourceLineId";
+            WITH k AS MATERIALIZED (
+                SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId
+                FROM link l
+                WHERE l.id IN (SELECT id FROM link WHERE targetLineId IN {lineSet})
+                  AND l.sourceBookId != l.targetBookId
+                  AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct
+                                                  WHERE ct.name IN ({DependantConnectionTypeNamesSql})){HiddenSideFilter(schema, LinkSide.Target)}
+                ORDER BY l.sourceLineId)
+            SELECT k.sourceBookId, k.connectionTypeId, k.sourceLineId, ln.lineIndex
+            FROM k
+            JOIN line ln ON ln.id = k.sourceLineId
+            ORDER BY k.sourceBookId, k.connectionTypeId, ln.lineIndex, k.sourceLineId";
 
         /// <summary>Connection types that make a book DEPEND on another (comment on, translate,
         /// expound a base text). Same list as the frontend's base-text reverse lookup.</summary>
