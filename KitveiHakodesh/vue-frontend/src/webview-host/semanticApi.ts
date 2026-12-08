@@ -37,6 +37,8 @@ export interface SemanticPackStatus {
 export interface SemanticFeedbackState {
   consent: boolean
   publish: boolean
+  /** The consent question was answered once. */
+  asked: boolean
   grades: number
   unsent: number
   lastSentAt: number

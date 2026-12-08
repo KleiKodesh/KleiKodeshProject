@@ -28,6 +28,8 @@ public sealed class SemanticFeedbackState
     public bool Consent { get; set; }
     /// <summary>Grades may be published (Pardes's <c>publish</c>).</summary>
     public bool Publish { get; set; }
+    /// <summary>The user has answered the consent question once (the page asks until then).</summary>
+    public bool Asked { get; set; }
     public int Grades { get; set; }
     public int Unsent { get; set; }
     public long LastSentAt { get; set; }
@@ -58,14 +60,14 @@ public sealed class SemanticFeedback
         lock (_lock)
             return new SemanticFeedbackState
             {
-                Consent = _data.Consent, Publish = _data.Publish, Grades = _data.Grades.Count,
+                Consent = _data.Consent, Publish = _data.Publish, Asked = _data.Asked, Grades = _data.Grades.Count,
                 Unsent = _data.Grades.Count(g => g.GradedAt > _data.SentUpTo), LastSentAt = _data.LastSentAt,
             };
     }
 
     public void SetConsent(bool consent, bool publish)
     {
-        lock (_lock) { _data.Consent = consent; _data.Publish = publish; Save(); }
+        lock (_lock) { _data.Consent = consent; _data.Publish = publish; _data.Asked = true; Save(); }
     }
 
     /// <summary>Saves a grade (replacing that query's grade of the line); grade &lt; 0 takes it back.</summary>
@@ -170,6 +172,7 @@ internal sealed class FeedbackFile
     public string Sender { get; set; } = Guid.NewGuid().ToString();
     public bool Consent { get; set; }
     public bool Publish { get; set; }
+    public bool Asked { get; set; }
     public long SentUpTo { get; set; }
     public long LastSentAt { get; set; }
     public List<SemanticGrade> Grades { get; set; } = new();

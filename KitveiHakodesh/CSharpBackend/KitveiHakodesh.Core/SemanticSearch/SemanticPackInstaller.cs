@@ -58,7 +58,7 @@ public sealed class SemanticPackInstaller
         string staging = Path.Combine(_folder, StagingName);
         Directory.CreateDirectory(downloads);
 
-        bool delta = installed.Installed && installed.Source == "app" && installed.Pack > 0
+        bool delta = SemanticSearchLibrary.IsManaged(installed, _folder) && installed.Pack > 0
             && release.Updates.ContainsKey(installed.Pack);
         var asset = delta ? release.Updates[installed.Pack] : release.Bundle;
         CheckSpace(asset.Size * (delta ? 2 : 3));

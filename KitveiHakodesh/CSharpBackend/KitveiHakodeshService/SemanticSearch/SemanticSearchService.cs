@@ -32,6 +32,11 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
         {
             await Task.Delay(StartupDelay, stoppingToken);
             string db = DbPath;
+            if (db.Length > 0)
+            {
+                try { SemanticSearchLibrary.ApplyPendingFor(db); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { logger.LogWarning("Staged semantic pack not put in place: {Message}", ex.Message); }
+            }
             if (db.Length > 0 && _library.Status(db).Pack.Fits)
                 await Task.Run(() => _library.Warm(db), stoppingToken);
             while (!stoppingToken.IsCancellationRequested)
@@ -42,7 +47,8 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
                     db = DbPath;
                     var status = db.Length > 0 ? _library.Status(db) : null;
                     // Always up to date: a newer pack for an installed one updates by itself (our folder only).
-                    if (status != null && status.Pack.Installed && status.Pack.Source == "app" && status.UpdateAvailable)
+                    if (status != null && status.Pack.Fits && SemanticSearchLibrary.IsManaged(status.Pack, status.Folder)
+                        && status.UpdateAvailable)
                         _library.StartInstall(db);
                 }
                 catch (HttpRequestException ex) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }

@@ -122,7 +122,7 @@
     "size": "Size",
     "free": "Free space",
     "folder": "Download folder",
-    "folderDefault": "(beside the app)",
+    "folderDefault": "(default: beside the library, or beside the app for its own library)",
     "chooseFolder": "Choose…",
     "resetFolder": "Default",
     "download": "Download ({size})",
@@ -157,6 +157,9 @@
       "notRelevant": "Not relevant"
     },
     "credit": "Model: BEREL 3.0 by Dicta (Apache 2.0), fine-tuned and quantized by Pardes (efrul), CC BY-NC 4.0. Vectors: Pardes, CC BY-NC 4.0 — no commercial use.",
-    "timing": "{embed} ms + {search} ms"
+    "timing": "{embed} ms + {search} ms",
+    "consentAsk": "Help improve semantic search: send the grades you give results to Pardes's feedback service? (You can change this in the search options.)",
+    "consentYes": "Yes, send",
+    "consentNo": "No"
   }
 }

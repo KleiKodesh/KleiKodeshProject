@@ -54,18 +54,32 @@ public sealed class SemanticSearchLibrary : IDisposable
     public SemanticSearchLibrary(HttpClient http)
     {
         _http = http;
-        SemanticPackInstaller.ApplyPending(Folder);
+        SemanticPackInstaller.ApplyPending(SemanticPackLocation.AppFolder);
     }
 
-    /// <summary>Our pack folder: the user's choice, else <see cref="SemanticPackLocation.AppFolder"/>.</summary>
-    public static string Folder
+    /// <summary>
+    /// Where packs for <paramref name="dbPath"/> download to: the user's choice; else, for the library this app
+    /// downloads itself, our folder beside the app; else the library's own folder, where its app (Pardes,
+    /// Zayit, Otzaria) would put the pack (user, 2026-12-08).
+    /// </summary>
+    public static string FolderFor(string dbPath)
     {
-        get
-        {
-            string chosen = AppSettingsRegistry.Get(RegistryApp, RegistrySection, "Folder", "");
-            return string.IsNullOrWhiteSpace(chosen) ? SemanticPackLocation.AppFolder : chosen;
-        }
+        string chosen = AppSettingsRegistry.Get(RegistryApp, RegistrySection, "Folder", "");
+        return string.IsNullOrWhiteSpace(chosen) ? DefaultFolderFor(dbPath) : chosen;
     }
+
+    public static string DefaultFolderFor(string dbPath) =>
+        LibraryKind(dbPath) == "own" || Path.GetDirectoryName(dbPath) is not { Length: > 0 } dir
+            ? SemanticPackLocation.AppFolder
+            : dir;
+
+    /// <summary>True when the pack lies in the folder we download to (we keep it up to date).</summary>
+    public static bool IsManaged(SemanticPackStatus pack, string folder) =>
+        pack.Installed && string.Equals(Path.GetFullPath(Path.GetDirectoryName(pack.IndexDir) ?? ""),
+            Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>At start, before any search: puts a pack staged for this library's folder in place.</summary>
+    public static void ApplyPendingFor(string dbPath) => SemanticPackInstaller.ApplyPending(FolderFor(dbPath));
 
     public static void SetFolder(string? folder) =>
         AppSettingsRegistry.Set(RegistryApp, RegistrySection, "Folder", folder ?? "");
@@ -84,13 +98,13 @@ public sealed class SemanticSearchLibrary : IDisposable
 
     public SemanticSearchStatus Status(string dbPath)
     {
-        string folder = Folder;
+        string folder = FolderFor(dbPath);
         var pack = SemanticPackLocation.Find(dbPath, folder);
         string dbRelease = SemanticPackLocation.DbRelease(dbPath);
         var s = new SemanticSearchStatus
         {
             LibraryKind = LibraryKind(dbPath), DbPath = dbPath, Pack = pack, Folder = folder,
-            FolderIsDefault = string.Equals(folder, SemanticPackLocation.AppFolder, StringComparison.OrdinalIgnoreCase),
+            FolderIsDefault = string.Equals(folder, DefaultFolderFor(dbPath), StringComparison.OrdinalIgnoreCase),
             FreeBytes = SemanticPackInstaller.FreeBytes(Directory.Exists(folder) ? folder : Path.GetPathRoot(Path.GetFullPath(folder))!),
             Progress = _progress, Feedback = Feedback.State(),
         };
@@ -101,7 +115,7 @@ public sealed class SemanticSearchLibrary : IDisposable
         {
             s.AvailableTag = newest.Tag;
             s.AvailableBytes = newest.Bundle.Size;
-            if (pack.Source == "app" && newest.Updates.TryGetValue(pack.Pack, out var u)) s.UpdateBytes = u.Size;
+            if (IsManaged(pack, folder) && newest.Updates.TryGetValue(pack.Pack, out var u)) s.UpdateBytes = u.Size;
             s.UpdateAvailable = !pack.Fits || pack.Pack < newest.Pack;
         }
         lock (_lock)
@@ -167,9 +181,10 @@ public sealed class SemanticSearchLibrary : IDisposable
                 return _searcher;
             _searcher?.Retire();
             _searcher = null;
-            var pack = SemanticPackLocation.Find(dbPath, Folder);
-            // Our own folder is being replaced: no new reader of it until the swap is done.
-            if (_installingOwnFolder && pack.Source == "app")
+            string folder = FolderFor(dbPath);
+            var pack = SemanticPackLocation.Find(dbPath, folder);
+            // Our download folder is being replaced: no new reader of it until the swap is done.
+            if (_installingOwnFolder && IsManaged(pack, folder))
                 throw new InvalidOperationException("The semantic pack is being updated");
             _searcher = SemanticSearcher.Open(dbPath, pack);
             _searcherDb = dbPath;
@@ -198,11 +213,11 @@ public sealed class SemanticSearchLibrary : IDisposable
                     await CheckForUpdatesAsync(ct).ConfigureAwait(false);
                     var newest = SemanticPackReleases.NewestFor(_releases!, SemanticPackLocation.DbRelease(dbPath));
                     if (newest == null) { Report(new SemanticPackProgress { Phase = "none" }); return; }
-                    string folder = Folder;
+                    string folder = FolderFor(dbPath);
                     var installed = SemanticPackLocation.Find(dbPath, folder);
                     if (installed.Fits && installed.Pack >= newest.Pack) { Report(new SemanticPackProgress { Phase = "uptodate", Tag = newest.Tag }); return; }
                     bool inUse;
-                    lock (_lock) inUse = _searcher != null && _searcher.Pack.Source == "app";
+                    lock (_lock) inUse = _searcher != null && IsManaged(_searcher.Pack, folder);
                     // Not in use now: keep it so (no reader opens our folder) and swap at the end;
                     // in use: the new pack waits for the next start.
                     if (!inUse) { _installingOwnFolder = true; CloseSearcher(); }
