@@ -244,6 +244,10 @@ const typeAndWatch = (page, a) => page.evaluate(async ({ inputSelector, listSele
     if (firstRow == null && doc.querySelector(rowSelector)) firstRow = now
   })
   obs.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  // the page's service calls ("[service] -> op") with their start time, to see what runs before the first row
+  const sent = []
+  const debug = console.debug
+  console.debug = (...args) => { if (typeof args[0] === 'string' && args[0].startsWith('[service] ')) sent.push([performance.now(), args[0].slice(10)]); return debug.apply(console, args) }
   const t0 = performance.now()
   let lastKey = t0
   if (gapMs > 0) for (let i = 1; i <= text.length; i++) { setValue(text.slice(0, i)); lastKey = performance.now(); if (i < text.length) await sleepIn(gapMs) }
@@ -252,9 +256,12 @@ const typeAndWatch = (page, a) => page.evaluate(async ({ inputSelector, listSele
   const end = performance.now() + 60_000
   while (performance.now() < end && (performance.now() - Math.max(lastChange, lastKey) < quietMs || !doc.querySelector(rowSelector))) await sleepIn(25)
   obs.disconnect()
+  console.debug = debug
   const rows = doc.querySelectorAll(rowSelector).length
   if (!rows) throw new Error('no rows for ' + text)
-  return { final: Math.max(0, lastChange - lastKey), firstRow: firstRow == null ? null : firstRow - (enter ? lastKey : t0), rows }
+  const from = enter ? lastKey : t0
+  const calls = sent.filter(([t]) => t >= from && (firstRow == null || t <= firstRow)).map(([t, what]) => `${Math.round(t - from)} ${what}`)
+  return { final: Math.max(0, lastChange - lastKey), firstRow: firstRow == null ? null : firstRow - from, rows, calls }
 }, a)
 
 // Queries: book names, addresses, words. Distinct per repetition, the same list on every side.
@@ -503,6 +510,7 @@ async function searchSession(side, docsFolder) {
         await openRoute(page, '/search', '.search-input')
         const ui = await typeAndWatch(page, { inputSelector: '.search-input', listSelector: 'body', rowSelector: '.result-item .book-title', text: q, gapMs: 0, quietMs: 400, enter: true })
         record('search: full-text, first result row painted after Enter (UI)', side.name, ui.firstRow)
+        log(`  FTSUI ${side.name} "${q}": first row ${Math.round(ui.firstRow)} ms; calls before it: ${ui.calls.join(' | ') || '(none)'}`)
       })
       await attempt(`full-text stream "${q}"`, async () => {
         const s = await stream(page, 'ftsSearchStream', FTS_ARGS(q))
