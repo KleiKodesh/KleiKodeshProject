@@ -562,6 +562,7 @@
       "numbertext": "Spelled-out list numbers in Word documents",
       "hebcal": "The Hebrew calendar, holidays and daily learning",
       "pdfjs": "The PDF viewer",
+      "qpdf": "Lossless PDF compression",
       "tesseract": "Text recognition in scanned pages",
       "dictarashi": "Recognizing Rashi script in scanned pages",
       "kiwix": "The Wikipedia reader in Word",

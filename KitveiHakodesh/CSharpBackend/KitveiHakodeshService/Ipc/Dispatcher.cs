@@ -70,6 +70,8 @@ public sealed class Dispatcher(
     /// <summary>The running folder searches (no index); the dispatcher is a singleton, so they live as long as the service.</summary>
     private readonly global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearch userSpaceFolderTextSearch = new();
     private readonly global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearchSessions globalSearchSessions = new();
+    /// <summary>Lossless PDF compression jobs (Core PdfCompressJobs); the ops below only translate.</summary>
+    private readonly global::KitveiHakodesh.Core.PdfCompress.PdfCompressJobs pdfCompress = new();
 
     /// <summary>Ops a host sends on a timer or to poll state, not because the user did
     /// something. They never touch the idle clock (see DispatchAsync).</summary>
@@ -77,7 +79,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus";
 
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct)
     {
@@ -501,6 +503,71 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
                         ? new OkOrErrorResult { Ok = true }
                         : new OkOrErrorResult { Error = writeError }));
+                }
+
+                // Lossless PDF compression (PDF viewer "Compress", and its folder batch). Core does
+                // the work (PdfCompressJobs); the page polls status, verifies both files with pdf.js,
+                // then commits (original -> backup beside the app) or discards. Errors go back whole.
+                case "pdfCompressStart":
+                {
+                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
+                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { Error = error }));
+                    var job = pdfCompress.Start(full);
+                    return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { JobId = job.Id }));
+                }
+                case "pdfCompressStatus":
+                {
+                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    try
+                    {
+                        var j = pdfCompress.Get(a.JobId);
+                        var r = j.Result;
+                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult
+                        {
+                            JobId = j.Id, Done = j.Done, Status = r?.Status.ToString(), OriginalBytes = r?.OriginalBytes ?? j.OriginalLength,
+                            ResultBytes = r?.ResultBytes ?? 0, SavedPercent = r?.SavedPercent ?? 0, ImagesReencoded = r?.ImagesReencoded ?? 0,
+                            DuplicatesMerged = r?.DuplicatesMerged ?? 0, ElapsedMs = r?.ElapsedMs ?? 0, BackupPath = j.Backup,
+                            Error = j.Error ?? (r?.Status == global::KitveiHakodesh.Core.PdfCompress.PdfCompressStatus.Failed ? r.Error : null),
+                        }));
+                    }
+                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressStatusResult { Error = ex.ToString() }), req.Op, ex); }
+                }
+                case "pdfCompressRead":
+                {
+                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    try { return RpcResponse.Ok(MsgPack.Ser(new PdfCompressBytesResult { Bytes = pdfCompress.Read(a.JobId ?? "", a.Result) })); }
+                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressBytesResult { Error = ex.ToString() }), req.Op, ex); }
+                }
+                case "pdfCompressCommit":
+                case "pdfCompressDiscard":
+                case "pdfCompressConfirm":
+                case "pdfCompressUndo":
+                {
+                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    try
+                    {
+                        string id = a.JobId ?? "";
+                        string? backup = null;
+                        switch (req.Op)
+                        {
+                            case "pdfCompressCommit": backup = pdfCompress.Commit(id); break;
+                            case "pdfCompressDiscard": pdfCompress.Discard(id); break;
+                            case "pdfCompressConfirm": pdfCompress.Confirm(id); break;
+                            default: pdfCompress.Undo(id); break;
+                        }
+                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { JobId = id, Done = true, BackupPath = backup }));
+                    }
+                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressStatusResult { Error = ex.ToString() }), req.Op, ex); }
+                }
+                case "pdfCompressListFolder":
+                {
+                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    string p = (a.Path ?? "").Trim();
+                    if (!Path.IsPathFullyQualified(p) || p.StartsWith(@"\\", StringComparison.Ordinal) || !Directory.Exists(p))
+                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressListResult { Error = "folder not found" }));
+                    try { return RpcResponse.Ok(MsgPack.Ser(new PdfCompressListResult { Files = global::KitveiHakodesh.Core.PdfCompress.PdfCompressJobs.ListFolder(Path.GetFullPath(p)) })); }
+                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressListResult { Error = ex.ToString() }), req.Op, ex); }
                 }
 
                 // PDF viewer Save / page organizer save - the dev-mode equivalent of the hosted

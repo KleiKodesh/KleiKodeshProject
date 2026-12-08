@@ -112,6 +112,15 @@
     </Content>
   </ItemGroup>
 
+  <!-- Lossless PDF compression (PdfCompress\): qpdf + jbig2enc, x64, built by
+       .github/workflows/pdf-compress-native.yml and committed here (offline app: shipped, never
+       downloaded). They land in the output as PdfCompress\kk_*.dll; PdfCompressNativeLoader loads them. -->
+  <ItemGroup>
+    <Content Include="PdfCompress\kk_qpdf.dll;PdfCompress\kk_jbig2.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <!-- The HebrewBooks catalog. Flows into every referencing project's output as HebrewBooks\HebrewBooksCatalog.db. -->
   <ItemGroup>
     <Content Include="HebrewBooks\HebrewBooksCatalog.db">

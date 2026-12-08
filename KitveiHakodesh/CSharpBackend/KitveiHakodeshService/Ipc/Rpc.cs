@@ -871,3 +871,45 @@ public sealed class RemindersListArgs
     public string From { get; set; } = "";
     public string To { get; set; } = "";
 }
+
+/// <summary>Args for the lossless PDF compression ops (<c>pdfCompress*</c>): a file or folder path
+/// for start / listFolder, else the job id; <see cref="Result"/> picks the file pdfCompressRead returns.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class PdfCompressArgs
+{
+    public string? Path { get; set; }
+    public string? JobId { get; set; }
+    public bool Result { get; set; }
+}
+
+/// <summary>State of one compression job (Core PdfCompressJobs).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class PdfCompressStatusResult
+{
+    public string? JobId { get; set; }
+    public bool Done { get; set; }
+    /// <summary>Compressed, SkippedEncrypted, SkippedSigned, SkippedSmallGain, Failed.</summary>
+    public string? Status { get; set; }
+    public long OriginalBytes { get; set; }
+    public long ResultBytes { get; set; }
+    public double SavedPercent { get; set; }
+    public int ImagesReencoded { get; set; }
+    public int DuplicatesMerged { get; set; }
+    public long ElapsedMs { get; set; }
+    public string? BackupPath { get; set; }
+    public string? Error { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class PdfCompressBytesResult
+{
+    public byte[]? Bytes { get; set; }
+    public string? Error { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class PdfCompressListResult
+{
+    public List<string> Files { get; set; } = [];
+    public string? Error { get; set; }
+}

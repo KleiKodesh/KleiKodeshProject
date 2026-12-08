@@ -1,0 +1,138 @@
+# Lossless PDF compression natives for the PDF viewer's "Compress":
+#   kk_qpdf.dll  - libqpdf (zlib + libjpeg static, native crypto), called by P/Invoke from Core
+#   kk_jbig2.dll - our one export over jbig2enc generic (lossless) + static Leptonica
+# Both x64, -Os, stripped, no runtime DLL dependencies besides Windows. Committed to the branch
+# pdf-compress-native (NetFree blocks Actions artifacts), from where `git fetch` brings them; they are
+# then committed beside Core (PdfCompress/) and ship with the app - offline, no download at run time.
+# Then compresses ~30 public PDFs with the CLI and verifies every result with pdf.js.
+name: pdf-compress-native
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Upload the DLLs to the pdf-compress-native release'
+        type: boolean
+        default: true
+  push:
+    paths:
+      - '.github/workflows/pdf-compress-native.yml'
+      - '.github/scripts/pdf-compress/**'
+      - 'KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/PdfCompress/**'
+      - 'KitveiHakodesh/CSharpBackend/PdfCompressCli/**'
+      - 'KitveiHakodesh/vue-frontend/src/features/pdf-reader/compress/pdfCompressVerify.ts'
+permissions:
+  contents: write
+jobs:
+  build-and-bench:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-zlib mingw-w64-x86_64-libjpeg-turbo
+            mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-zlib mingw-w64-clang-x86_64-libjpeg-turbo
+
+      - name: Sources (latest stable tags)
+        run: |
+          latest() { git ls-remote --tags --refs "$1" | sed 's#.*refs/tags/##' | grep -E "$2" | sort -V | tail -1; }
+          QPDF=$(latest https://github.com/qpdf/qpdf '^v[0-9]+\.[0-9]+\.[0-9]+$')
+          LEPT=$(latest https://github.com/DanBloomberg/leptonica '^[0-9]+\.[0-9]+\.[0-9]+$')
+          echo "qpdf $QPDF, leptonica $LEPT, jbig2enc master"
+          git clone -q --depth 1 -b "$QPDF" https://github.com/qpdf/qpdf src-qpdf
+          git clone -q --depth 1 -b "$LEPT" https://github.com/DanBloomberg/leptonica src-lept
+          git clone -q --depth 1 https://github.com/agl/jbig2enc src-jbig2
+          git -C src-jbig2 log -1 --format='jbig2enc %H %cs'
+
+      - name: Leptonica (static, no image codecs)
+        run: |
+          F="-Os -ffunction-sections -fdata-sections"
+          cmake -S src-lept -B b-lept -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DBUILD_PROG=OFF \
+            -DSW_BUILD=OFF -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
+            -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF -DCMAKE_C_FLAGS="$F" -DCMAKE_INSTALL_PREFIX="$PWD/lept"
+          cmake --build b-lept && cmake --install b-lept
+          # Leptonica's CMake builds a DLL whatever BUILD_SHARED_LIBS says: archive its objects instead.
+          find b-lept -path '*leptonica.dir*' \( -name '*.obj' -o -name '*.o' \) > objs.txt
+          wc -l objs.txt
+          ar rcs lept/libleptonica-static.a $(cat objs.txt)
+
+      - name: kk_jbig2.dll
+        run: |
+          LIB=lept/libleptonica-static.a
+          g++ -std=c++17 -Os -s -shared -static -static-libgcc -static-libstdc++ \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections -DVERSION='"kk"' \
+            -Ilept/include -Ilept/include/leptonica -Isrc-jbig2/src \
+            KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/PdfCompress/Native/kk_jbig2.cc \
+            src-jbig2/src/jbig2enc.cc src-jbig2/src/jbig2arith.cc src-jbig2/src/jbig2sym.cc src-jbig2/src/jbig2comparator.cc \
+            "$LIB" -lws2_32 -o kk_jbig2.dll
+          mkdir -p out && mv kk_jbig2.dll out/
+
+      # CLANG64 (clang + libc++), not MINGW64: MSYS2's GCC 16 static libstdc++ lacks
+      # std::string(string&&), which libqpdf calls out of line.
+      - name: kk_qpdf.dll
+        env: { MSYSTEM: CLANG64 }
+        run: |
+          F="-Os -ffunction-sections -fdata-sections"
+          cmake -S src-qpdf -B b-qpdf -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DREQUIRE_CRYPTO_NATIVE=ON -DUSE_IMPLICIT_CRYPTO=OFF -DBUILD_DOC=OFF -DINSTALL_EXAMPLES=OFF \
+            -DZLIB_H_PATH=/clang64/include -DZLIB_LIB_PATH=/clang64/lib/libz.a \
+            -DLIBJPEG_H_PATH=/clang64/include -DLIBJPEG_LIB_PATH=/clang64/lib/libjpeg.a \
+            -DZLIB_LIBRARY=/clang64/lib/libz.a -DJPEG_LIBRARY=/clang64/lib/libjpeg.a \
+            -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-static -s -Wl,--gc-sections"
+          cmake --build b-qpdf --target libqpdf
+          cp "$(find b-qpdf/libqpdf -maxdepth 1 -name '*.dll' | head -1)" out/kk_qpdf.dll
+
+      - name: DLL sizes and dependencies
+        run: |
+          for f in out/*.dll; do printf '%12s  %s  %s\n' "$(stat -c %s "$f")" "$f" "$(sha256sum "$f" | cut -c1-16)"; done
+          for f in out/*.dll; do echo "== $f imports:"; objdump -p "$f" | grep 'DLL Name' ; done
+          echo "### PDF compress natives" >> $GITHUB_STEP_SUMMARY
+          for f in out/*.dll; do echo "- $(basename $f): $(stat -c %s "$f") bytes" >> $GITHUB_STEP_SUMMARY; done
+
+      - name: Publish DLLs to branch pdf-compress-native
+        if: github.event_name == 'push' || inputs.publish
+        run: |
+          git init -q pub && cd pub
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout -q --orphan pdf-compress-native
+          cp ../out/*.dll .
+          git add . && git commit -qm "PDF compress natives, run ${{ github.run_id }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" pdf-compress-native
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+
+      - name: Build CLI
+        shell: pwsh
+        run: dotnet publish KitveiHakodesh/CSharpBackend/PdfCompressCli -c Release -r win-x64 --self-contained false -o cli
+
+      - name: Test PDFs
+        shell: pwsh
+        run: node .github/scripts/pdf-compress/fetch-pdfs.mjs "$env:RUNNER_TEMP/pdfs"
+
+      - name: pdf.js (the app's build) + canvas
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory bench-node | Out-Null
+          Set-Location bench-node
+          npm init -y | Out-Null
+          $u = (Get-Content ../KitveiHakodesh/vue-frontend/package.json | ConvertFrom-Json).dependencies.'pdfjs-dist'
+          npm i --no-audit --no-fund "pdfjs-dist@$u"   # brings its own @napi-rs/canvas
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Compress + verify
+        shell: pwsh
+        run: |
+          Copy-Item .github/scripts/pdf-compress/bench.mjs, .github/scripts/pdf-compress/verify-one.mjs bench-node/
+          node bench-node/bench.mjs "$env:RUNNER_TEMP/pdfs" "$PWD/cli/PdfCompressCli.exe" "$PWD/out" "$env:RUNNER_TEMP/compressed" "$PWD/bench-node/node_modules/pdfjs-dist" "$PWD"

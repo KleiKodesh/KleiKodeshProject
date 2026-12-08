@@ -56,6 +56,9 @@ import BookmarkNameMenuRow from '@/components/sideBar/BookmarkNameMenuRow.vue'
 import { usePdfOutline, type PdfOutlineNode } from './usePdfOutline'
 import { usePdfOutlineEdit } from './usePdfOutlineEdit'
 import { usePdfReaderOcr } from './usePdfReaderOcr'
+import PdfCompressDialog from './compress/PdfCompressDialog.vue'
+import { listFolderPdfs } from './compress/pdfCompressService'
+import { pickFolder } from '@/webview-host/bridge'
 import PdfReaderOcrBar from './PdfReaderOcrBar.vue'
 import PdfOcrResultPopup from './PdfOcrResultPopup.vue'
 import { usePdfOcrStore } from '@/stores/pdfOcrStore'
@@ -124,6 +127,30 @@ const bodyEl = ref<HTMLDivElement | null>(null)
 const presentation = usePdfPresentation(bodyEl, pdf)
 pdf.viewHistory.setSuspended(() => presentation.active.value)
 const showProperties = ref(false)
+// Lossless compression (compress/): the files to compress while the dialog is open.
+const compressPaths = ref<string[] | null>(null)
+function compressThisFile() {
+  if (!props.filePath) return
+  if (saving.canSave.value) return showToast(t('pdfReader.compress.unsaved'))
+  compressPaths.value = [props.filePath]
+}
+async function compressFolder() {
+  try {
+    const folder = await pickFolder(t('pdfReader.compressFolder'))
+    if (!folder) return
+    const files = await listFolderPdfs(folder)
+    if (!files.length) return showToast(t('pdfReader.compress.noPdfs'))
+    compressPaths.value = files
+  } catch (e) {
+    console.error('[pdfCompress] folder:', e)
+  }
+}
+// The dialog closed: when this tab's own file was replaced, show it from disk (fresh URL).
+function onCompressClosed(changed: boolean) {
+  const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
+  compressPaths.value = null
+  if (changed && own) onOrganizerSaved()
+}
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 const ocr = usePdfReaderOcr(container, pdf)
 const pdfOcrStore = usePdfOcrStore()
@@ -891,6 +918,8 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @set-spread-mode="pdf.setSpreadMode"
       @presentation="presentation.start"
       @properties="showProperties = true"
+      @compress="compressThisFile"
+      @compress-folder="compressFolder"
       @stamp-page-numbers="stampPageNumbersInDocument"
       :printing="printing"
       @print="printDocument"
@@ -1048,6 +1077,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       :file-path="filePath ?? null"
       @close="showProperties = false"
     />
+    <PdfCompressDialog v-if="compressPaths" :paths="compressPaths" @close="onCompressClosed" />
     <ConfirmDialog
       v-if="draft.offer.value"
       :title="t('pdfReader.draft.title')"

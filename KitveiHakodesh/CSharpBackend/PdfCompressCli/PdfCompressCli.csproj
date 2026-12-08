@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CLI entry point for the lossless PDF compressor (CI benchmark, scripting).
+       Compiles the Core classes directly so it does not drag in the whole Core project. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../KitveiHakodesh.Core/PdfCompress/QpdfNative.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfCompress/PdfCompressNativeLoader.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfCompress/CcittFaxDecoder.cs" />
+    <Compile Include="../KitveiHakodesh.Core/PdfCompress/PdfCompressor.cs" />
+  </ItemGroup>
+</Project>

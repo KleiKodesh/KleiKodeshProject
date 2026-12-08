@@ -299,5 +299,35 @@
   "sidePanel": "Navigation",
   "pageNumbersSaveInDocument": "Save the numbers in the document",
   "pageNumbersStaged": "Numbers added to {count} pages. Save to keep them in the file (then turn the page numbers off here).",
-  "pageNumbersFailed": "The page numbers could not be added."
+  "pageNumbersFailed": "The page numbers could not be added.",
+  "compressFile": "Compress file (lossless)",
+  "compressFolder": "Compress PDFs in a folder\u2026",
+  "compress": {
+    "title": "Lossless compression",
+    "lossless": "Zero quality loss: every page is checked pixel by pixel against the original before the file is replaced. Originals are kept until you choose Keep.",
+    "progress": "{done} of {total} files",
+    "compressing": "compressing\u2026",
+    "verifying": "checking\u2026",
+    "verifyingPage": "checking page {page} of {pages}",
+    "file": "File",
+    "before": "Before",
+    "after": "After",
+    "saved": "Saved",
+    "total": "Total: {before} \u2192 {after} ({percent}% saved)",
+    "stop": "Stop",
+    "keep": "Keep",
+    "undo": "Undo",
+    "close": "Close",
+    "unsaved": "Save your changes before compressing.",
+    "noPdfs": "No PDF files in this folder.",
+    "note": {
+      "done": "compressed",
+      "skippedEncrypted": "skipped: encrypted",
+      "skippedSigned": "skipped: signed",
+      "skippedSmallGain": "skipped: saves under 5%",
+      "verifyFailed": "original kept: check failed",
+      "failed": "error (see console)",
+      "undone": "restored"
+    }
+  }
 }
