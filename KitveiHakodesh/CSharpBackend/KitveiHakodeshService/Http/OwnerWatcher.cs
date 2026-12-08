@@ -38,9 +38,10 @@ public sealed class OwnerRegistry(
 {
     private static readonly TimeSpan OwnerlessIdleLimit = TimeSpan.FromMinutes(5);
 
-    /// <summary>A short grace before stopping: the reply to releaseOwner goes out first, and a
-    /// host that is just starting (a pane reopened, another window) may register meanwhile.</summary>
-    private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(10);
+    /// <summary>Just long enough for the reply to releaseOwner to go out before stopping. A host
+    /// that starts afterwards simply starts the service again (user 2026-12-08: no keeping it
+    /// alive for a quick reopen).</summary>
+    private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(1);
 
     /// <summary>How often <see cref="StopIfUnowned"/> looks again while an update download runs, and how many times (about 15 minutes).</summary>
     private static readonly TimeSpan BusyRecheck = TimeSpan.FromSeconds(10);
@@ -178,7 +179,7 @@ public sealed class OwnerRegistry(
 /// </summary>
 public sealed class OwnerWatcher(OwnerRegistry owners, ILogger<OwnerWatcher> logger) : BackgroundService
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
