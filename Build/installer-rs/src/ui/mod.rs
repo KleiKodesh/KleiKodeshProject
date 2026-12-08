@@ -1104,41 +1104,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
-/// A user32 function by name, if this Windows has it (older Windows 10 lacks the per-monitor
-/// DPI ones; a static import would stop the exe from starting there).
-fn user32(name: windows::core::PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
-    use windows::Win32::System::LibraryLoader::GetProcAddress;
-    unsafe {
-        let module = GetModuleHandleW(w!("user32.dll")).ok()?;
-        GetProcAddress(module, name)
-    }
-}
-
-/// The window's DPI (Windows 10 1607 and later), else the screen's.
+/// The DPI of the monitor the window is on: calls every Windows 10 has (8.1 and later);
+/// GetDpiForWindow and the *ForDpi calls need 1607+, and an exe importing them does not start
+/// on older builds. Per-monitor scaling itself comes from app.manifest (PerMonitorV2).
 fn dpi_of(hwnd: HWND) -> u32 {
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (96u32, 96u32);
     unsafe {
-        if let Some(f) = user32(windows::core::s!("GetDpiForWindow")) {
-            let f: unsafe extern "system" fn(HWND) -> u32 = std::mem::transmute(f);
-            return f(hwnd).max(96);
-        }
-        use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
-        let dc = GetDC(None);
-        let dpi = GetDeviceCaps(dc, LOGPIXELSX);
-        ReleaseDC(None, dc);
-        (dpi.max(96)) as u32
+        let _ = GetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
     }
-}
-
-/// The window size for a client area at this DPI (frame and title bar at that DPI where Windows can).
-fn adjust_for_dpi(frame: &mut RECT, dpi: u32) {
-    unsafe {
-        if let Some(f) = user32(windows::core::s!("AdjustWindowRectExForDpi")) {
-            let f: unsafe extern "system" fn(*mut RECT, WINDOW_STYLE, BOOL, WINDOW_EX_STYLE, u32) -> BOOL = std::mem::transmute(f);
-            let _ = f(frame, STYLE, BOOL(0), WINDOW_EX_STYLE::default(), dpi);
-        } else {
-            let _ = AdjustWindowRectEx(frame, STYLE, false, WINDOW_EX_STYLE::default());
-        }
-    }
+    x.max(96)
 }
 
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
@@ -1298,7 +1274,8 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
         let s = dpi as f32 / 96.0;
         // The client area at this screen's scale, centred on the work area.
         let mut frame = RECT { left: 0, top: 0, right: (SIZE.0 * s).round() as i32, bottom: (SIZE.1 * s).round() as i32 };
-        adjust_for_dpi(&mut frame, dpi);
+        // The frame at the system DPI: a few pixels off on a monitor scaled otherwise; the client area is exact.
+        let _ = AdjustWindowRectEx(&mut frame, STYLE, false, WINDOW_EX_STYLE::default());
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
