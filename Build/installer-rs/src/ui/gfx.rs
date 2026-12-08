@@ -10,8 +10,8 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     AlphaBlend, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GetTextFaceW, GetTextMetricsW, IntersectClipRect,
     RestoreDC, SaveDC, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOCLIP,
-    DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, FF_DONTCARE, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, SRCCOPY, TEXTMETRICW, TRANSPARENT,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_RTLREADING,
+    DT_SINGLELINE, FF_DONTCARE, HBITMAP, HDC, HFONT, NONANTIALIASED_QUALITY, OUT_DEFAULT_PRECIS, SRCCOPY, TEXTMETRICW, TRANSPARENT,
 };
 
 /// 0x00BBGGRR, as GDI takes it.
@@ -152,6 +152,10 @@ fn face_for(weight: i32) -> PCWSTR {
 
 /// A measurement's key: text, font, scale, width, wrap.
 type SizeKey = (String, Font, u32, i32, bool);
+type MaskKey = (String, Font, u32, i32, i32, bool);
+
+/// Text is drawn and measured this many times larger, then scaled down.
+const K: i32 = 4;
 
 /// The fonts made so far, by font and device size, and measured text. A dropped cache deletes
 /// its fonts.
@@ -159,6 +163,8 @@ type SizeKey = (String, Font, u32, i32, bool);
 pub struct Fonts {
     map: HashMap<(Font, i32), HFONT>,
     sizes: HashMap<SizeKey, (f32, f32)>,
+    /// Drawn lines: (text, font, scale, sub-pixel x and y, right to left) to their coverage.
+    masks: HashMap<MaskKey, (i32, i32, Vec<u8>)>,
     /// Exact single-line widths in device pixels (text, font, scale).
     widths: HashMap<(String, Font, u32), f32>,
     /// Line height / font size, per weight (Segoe UI: (2210 + 514) / 2048).
@@ -166,11 +172,7 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    fn get(&mut self, f: Font, s: f32) -> HFONT {
-        // Never under 10 device pixels: small labels stay readable.
-        self.get_px(f, (f.size() * s).round().max(10.0) as i32)
-    }
-
+    /// The font at `px` device pixels, without hinting smoothing (drawn 4x and averaged down).
     fn get_px(&mut self, f: Font, px: i32) -> HFONT {
         *self.map.entry((f, px)).or_insert_with(|| unsafe {
             CreateFontW(
@@ -185,7 +187,7 @@ impl Fonts {
                 DEFAULT_CHARSET.0 as u32,
                 OUT_DEFAULT_PRECIS.0 as u32,
                 CLIP_DEFAULT_PRECIS.0 as u32,
-                CLEARTYPE_QUALITY.0 as u32,
+                NONANTIALIASED_QUALITY.0 as u32,
                 (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
                 face_for(f.1),
             )
@@ -326,8 +328,8 @@ impl Canvas<'_> {
         font.size() * self.fonts.line_ratio(self.dc, font.1)
     }
 
-    /// The width of one line in device pixels, unhinted like Slint's: measured with the font
-    /// eight times larger (GDI's widths at small sizes are rounded per letter).
+    /// The width of one line in device pixels, as Slint's (unhinted): measured with the font
+    /// `K` times larger, as it is drawn (GDI's widths at small sizes are rounded per letter).
     fn line_width(&mut self, s: &str, font: Font) -> f32 {
         if s.is_empty() {
             return 0.0;
@@ -336,9 +338,8 @@ impl Canvas<'_> {
         if let Some(w) = self.fonts.widths.get(&key) {
             return *w;
         }
-        const K: f32 = 8.0;
         let w = unsafe {
-            let f = self.fonts.get_px(font, (font.size() * self.s * K).round() as i32);
+            let f = self.fonts.get_px(font, (font.size() * self.s * K as f32).round() as i32);
             let old = SelectObject(self.dc, f);
             let mut r = RECT { left: 0, top: 0, right: 1_000_000, bottom: 0 };
             let mut flags = DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE;
@@ -347,7 +348,7 @@ impl Canvas<'_> {
             }
             DrawTextW(self.dc, &mut wide(s), &mut r, flags);
             SelectObject(self.dc, old);
-            (r.right - r.left) as f32 / K
+            (r.right - r.left) as f32 / K as f32
         };
         if self.fonts.widths.len() > 20_000 {
             self.fonts.widths.clear();
@@ -405,31 +406,116 @@ impl Canvas<'_> {
         size
     }
 
-    /// One line of text, its top at `top` (logical).
+    /// One line of text, its top at `top` (logical): drawn `K` times larger in black on white,
+    /// averaged down to coverage and blended in the text colour - grayscale smoothing at the
+    /// exact size, as Slint draws text (GDI alone rounds 12.5 px fonts and hints widths).
     fn draw_line(&mut self, r: R, top: f32, s: &str, st: &TextStyle, rtl: bool) {
-        let mut d = self.dev(r);
+        let mut s = s.to_string();
+        let full = self.line_width(&s, st.font);
+        let avail = r.w * self.s;
+        if st.elide && full > avail + 0.01 {
+            // Cut at the end (in reading order) until the text and "…" fit.
+            let mut chars: Vec<char> = s.chars().collect();
+            while !chars.is_empty() {
+                chars.pop();
+                let t: String = chars.iter().collect::<String>().trim_end().to_string() + "…";
+                if self.line_width(&t, st.font) <= avail + 0.01 {
+                    break;
+                }
+            }
+            s = chars.iter().collect::<String>().trim_end().to_string() + "…";
+        }
+        let w = self.line_width(&s, st.font);
+        let x = match st.align {
+            HAlign::Left => r.x * self.s,
+            HAlign::Center => r.x * self.s + (avail - w) / 2.0,
+            HAlign::Right => r.right() * self.s - w,
+        };
+        let y = top * self.s;
+        let (x0, y0) = (x.floor(), y.floor());
+        // Sub-pixel offsets in steps of 1/K.
+        let (fx, fy) = (((x - x0) * K as f32).round() as i32, ((y - y0) * K as f32).round() as i32);
+        let key = (s.clone(), st.font, self.s.to_bits(), fx, fy, rtl);
+        let mask = match self.fonts.masks.get(&key) {
+            Some(m) => m.clone(),
+            None => {
+                let m = self.text_mask(&s, st.font, fx, fy, rtl);
+                if self.fonts.masks.len() > 4000 {
+                    self.fonts.masks.clear();
+                }
+                self.fonts.masks.insert(key, m.clone());
+                m
+            }
+        };
+        let (mw, mh, cov) = (mask.0, mask.1, &mask.2);
+        let c = st.color;
+        let ch = |sh: u32| ((c >> sh) & 0xff) as f32;
+        let (cr, cg, cb) = (ch(0), ch(8), ch(16));
+        let pixels: Vec<u32> = cov
+            .iter()
+            .map(|&a| {
+                let k = a as f32 / 255.0;
+                let q = |v: f32| (v * k).round() as u32;
+                q(cb) | q(cg) << 8 | q(cr) << 16 | (a as u32) << 24
+            })
+            .collect();
+        // Clipped by the box when eliding; otherwise text may overflow its box, as in Slint.
+        if st.elide {
+            let token = self.push_clip(r);
+            self.blend(x0 as i32 - 1, y0 as i32, mw, mh, &pixels, 255);
+            self.pop_clip(token);
+        } else {
+            self.blend(x0 as i32 - 1, y0 as i32, mw, mh, &pixels, 255);
+        }
+    }
+
+    /// The coverage of one line (width, height, alpha per pixel), its left edge 1 px in.
+    fn text_mask(&mut self, s: &str, font: Font, fx: i32, fy: i32, rtl: bool) -> (i32, i32, Vec<u8>) {
+        let w_hi = (self.line_width(s, font) * K as f32).ceil() as i32;
         unsafe {
-            let f = self.fonts.get(st.font, self.s);
-            let old = SelectObject(self.dc, f);
-            SetBkMode(self.dc, TRANSPARENT);
-            SetTextColor(self.dc, COLORREF(st.color));
+            let f = self.fonts.get_px(font, (font.size() * self.s * K as f32).round() as i32);
             let mut tm = TEXTMETRICW::default();
+            let old = SelectObject(self.dc, f);
             let _ = GetTextMetricsW(self.dc, &mut tm);
-            d.top = self.px(top);
-            d.bottom = d.top + tm.tmHeight;
-            let mut flags = DT_NOPREFIX | DT_SINGLELINE;
+            SelectObject(self.dc, old);
+            let (bw, bh) = (w_hi + 3 * K + fx, tm.tmHeight + K + fy);
+            let (mw, mh) = ((bw + K - 1) / K, (bh + K - 1) / K);
+            let (bw, bh) = (mw * K, mh * K);
+            let (mem, bmp, bits) = dib(self.dc, bw, bh);
+            if bits.is_null() {
+                return (0, 0, Vec::new());
+            }
+            let oldb = SelectObject(mem, bmp);
+            std::ptr::write_bytes(bits as *mut u8, 0xff, (bw * bh * 4) as usize);
+            let oldf = SelectObject(mem, f);
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, COLORREF(0));
+            let mut rc = RECT { left: K + fx, top: fy, right: bw, bottom: bh };
+            let mut flags = DT_NOPREFIX | DT_SINGLELINE | DT_LEFT | DT_NOCLIP;
             if rtl {
                 flags |= DT_RTLREADING;
             }
-            flags |= match st.align {
-                HAlign::Left => DT_LEFT,
-                HAlign::Center => DT_CENTER,
-                HAlign::Right => DT_RIGHT,
-            };
-            // Slint lets text overflow its box, unless it elides.
-            flags |= if st.elide { DT_END_ELLIPSIS } else { DT_NOCLIP };
-            DrawTextW(self.dc, &mut wide(s), &mut d, flags);
-            SelectObject(self.dc, old);
+            DrawTextW(mem, &mut wide(s), &mut rc, flags);
+            let _ = windows::Win32::Graphics::Gdi::GdiFlush();
+            let src = std::slice::from_raw_parts(bits as *const u32, (bw * bh) as usize);
+            let mut cov = vec![0u8; (mw * mh) as usize];
+            for my in 0..mh {
+                for mx in 0..mw {
+                    let mut sum = 0u32;
+                    for yy in 0..K {
+                        let row = ((my * K + yy) * bw + mx * K) as usize;
+                        for xx in 0..K as usize {
+                            sum += 255 - (src[row + xx] & 0xff);
+                        }
+                    }
+                    cov[(my * mw + mx) as usize] = (sum / (K * K) as u32) as u8;
+                }
+            }
+            SelectObject(mem, oldf);
+            SelectObject(mem, oldb);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+            (mw, mh, cov)
         }
     }
 
