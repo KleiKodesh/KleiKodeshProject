@@ -97,14 +97,17 @@ const isOptionsOpen = ref(false)
 const isFilterOpen = ref(false)
 // HebrewBooks books are scans: the OCR option also finds a word the scan's text misread (look-alike letters).
 const pageToggles = computed<PageToggle[]>(() => [
-  { id: 'ocr', label: t('hebrewBooks.fts.ocrLabel'), hint: t('hebrewBooks.fts.ocrHint'), on: settings.hebrewBooksOcrVariants },
+  { id: 'ocr', label: t('hebrewBooks.fts.ocrLabel'), on: settings.hebrewBooksOcrVariants },
 ])
 function setPageToggle(id: string, on: boolean) {
   if (id === 'ocr') settings.hebrewBooksOcrVariants = on
 }
 const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery, pageToggles, setPageToggle })
 const restoring = ref(false)
-const showOptionsCard = computed(() => indexReady.value && !searched.value && !isOptionsOpen.value && !restoring.value)
+// While the index list is still loading the card already shows (no flash of the docked layout first).
+const showOptionsCard = computed(() => (!indexesLoaded.value || indexReady.value) && !searched.value && !isOptionsOpen.value
+  // a restore with a saved query ends in results: no card meanwhile; with none, the card shows at once
+  && !(restoring.value && !!searchQuery.value))
 
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
