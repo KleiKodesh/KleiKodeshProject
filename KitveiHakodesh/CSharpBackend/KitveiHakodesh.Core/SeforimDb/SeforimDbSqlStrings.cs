@@ -394,20 +394,24 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// id. Feeds the frontend's per-book fallback treatment ranking (smaller book id =
         /// simpler decoration), its marker visibility dropdown, and its sign-vocabulary guard
         /// (the labels reveal which glyphs the book's printed signs already use, so app-assigned
-        /// wrappers never imitate them). Guard behind the link_anchor probe like the query above.</summary>
+        /// wrappers never imitate them). Guard behind the link_anchor probe like the query above.
+        /// The book's link ids come from the book index alone (covering), link_anchor is probed by
+        /// them, and only links WITH an anchor are read from the link table: reading every link row
+        /// first cost 677 ms cold / 135 ms warm on בראשית (114k links, no anchor), this 159 / 84 ms,
+        /// same rows (issue #403, .github/scripts/seforim-db-probe.py).</summary>
         public static string GetWordLinkAnchorTargetsForBook(SeforimDbSchema schema) => $@"
             SELECT l.targetBookId AS otherBookId, la.label, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 0
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             LEFT JOIN book b ON b.id = l.targetBookId
-            WHERE l.sourceBookId = @bookId
+            WHERE la.side = 0 AND la.linkId IN (SELECT id FROM link WHERE sourceBookId = @bookId)
               AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Source)}
             UNION
             SELECT l.sourceBookId, la.label, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             LEFT JOIN book b ON b.id = l.sourceBookId
-            WHERE l.targetBookId = @bookId
+            WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetBookId = @bookId)
               AND l.sourceBookId != l.targetBookId
               AND (la.charEnd IS NULL OR la.charEnd <= la.charStart){HiddenSideFilter(schema, LinkSide.Target)}
             ORDER BY otherBookId";
@@ -417,16 +421,20 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// text (Magen Avraham's letters -> Shulchan Aruch). Same row shape as
         /// GetWordLinkAnchorsForLines, from the other end: "target" columns hold the link's SOURCE
         /// line (what the hover shows), the book columns are swapped. Otzaria reads both ends
-        /// (displayedSide 1 in its inverse query). Same-book links are left to the forward query.</summary>
+        /// (displayedSide 1 in its inverse query). Same-book links are left to the forward query.
+        /// Driven from the link ids in the target-line index (covering) into link_anchor, so only
+        /// links with an anchor are read from the link table: 200 lines of בראשית have 30k incoming
+        /// links and none an anchor - 923 ms cold / 128 ms warm before, 109 / 20 ms this way, same
+        /// rows (issue #403, .github/scripts/seforim-db-probe.py).</summary>
         public static string GetIncomingWordLinkAnchorsForLines(SeforimDbSchema schema, int count) => $@"
             SELECT l.targetLineId AS lineId, la.charStart, la.charEnd, la.label,
                    l.sourceBookId AS targetBookId, l.sourceLineId AS targetLineId,
                    sl.lineIndex AS targetLineIndex, l.targetBookId AS sourceBookId, b.title
-            FROM link l
-            JOIN link_anchor la ON la.linkId = l.id AND la.side = 1
+            FROM link_anchor la
+            JOIN link l ON l.id = la.linkId
             JOIN line sl ON sl.id = l.sourceLineId
             LEFT JOIN book b ON b.id = l.sourceBookId
-            WHERE l.targetLineId IN ({InPlaceholders("p", count)})
+            WHERE la.side = 1 AND la.linkId IN (SELECT id FROM link WHERE targetLineId IN ({InPlaceholders("p", count)}))
               AND l.sourceBookId != l.targetBookId{HiddenSideFilter(schema, LinkSide.Target)}
             ORDER BY l.targetLineId, la.charStart";
 
