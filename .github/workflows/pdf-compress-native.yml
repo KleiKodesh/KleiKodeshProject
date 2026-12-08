@@ -70,7 +70,7 @@ jobs:
             -Ilept/include -Ilept/include/leptonica -Isrc-jbig2/src \
             KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/PdfCompress/Native/kk_jbig2.cc \
             src-jbig2/src/jbig2enc.cc src-jbig2/src/jbig2arith.cc src-jbig2/src/jbig2sym.cc src-jbig2/src/jbig2comparator.cc \
-            "$LIB" -o kk_jbig2.dll
+            "$LIB" -lws2_32 -o kk_jbig2.dll
           mkdir -p out && mv kk_jbig2.dll out/
 
       - name: kk_qpdf.dll
