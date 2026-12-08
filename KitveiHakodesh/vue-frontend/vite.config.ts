@@ -286,7 +286,73 @@ function notReadyBody(): string {
 
 /** True when `pid` is a live process. Signal 0 tests existence without touching it. */
 function pidAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true } catch { return false }
+  // EPERM = exists but not ours to signal (elevated / other user): still alive.
+  try { process.kill(pid, 0); return true } catch (e: any) { return e?.code === 'EPERM' }
+}
+
+/**
+ * Walk a dev server's launch chain upward (Windows only). `npm run dev` puts wrappers between
+ * vite and the real launcher: vite node <- cmd.exe (vite.cmd, lives exactly as long as vite)
+ * <- npm node <- cmd.exe (npm.cmd) <- the shell / terminal / agent. So the walk goes through
+ * node.exe / cmd.exe links and stops at the first other process (the launcher). `pids` holds
+ * every link incl. the launcher; `orphan` is true when the chain breaks at a missing process.
+ * `isVite` checks that `pid` itself really is a vite node (guards against PID reuse).
+ */
+function launchChain(pid: number): Promise<{ isVite: boolean, orphan: boolean, pids: number[] } | null> {
+  if (process.platform !== 'win32') return Promise.resolve(null)
+  const ps =
+    `$p=${pid}; $first=$true; for($i=0;$i -lt 8;$i++){ ` +
+    `$x=Get-CimInstance Win32_Process -Filter "ProcessId=$p"; ` +
+    `if(-not $x){ 'MISSING'; break }; ` +
+    `if($first){ if($x.Name -eq 'node.exe' -and $x.CommandLine -match 'vite.bin.vite\\.js'){ 'VITE' } ; $first=$false } ` +
+    `else { "PID $p" ; if($x.Name -ne 'node.exe' -and $x.Name -ne 'cmd.exe'){ break } }; ` +
+    `$p=$x.ParentProcessId }`
+  return new Promise((resolve) => {
+    exec(`powershell.exe -NoProfile -NonInteractive -Command "${ps.replace(/"/g, '\\"')}"`,
+      { windowsHide: true }, (err, stdout) => {
+        if (err) return resolve(null)
+        const lines = stdout.split(/\r?\n/).map(l => l.trim())
+        resolve({
+          isVite: lines.includes('VITE'),
+          orphan: lines.includes('MISSING'),
+          pids: lines.filter(l => l.startsWith('PID ')).map(l => Number(l.slice(4))),
+        })
+      })
+  })
+}
+
+/**
+ * Before claiming the lock: if its owner is an ORPHANED vite dev server (launch chain broken,
+ * e.g. left behind by an ended agent session), kill it with its tree (its service exe too).
+ * A dev server whose launcher is alive is in use and never touched.
+ */
+async function killOrphanedLockOwner(): Promise<void> {
+  let owner: number
+  try { owner = Number.parseInt(fs.readFileSync(KHS_LOCK, 'utf8').trim(), 10) } catch { return }
+  if (!Number.isFinite(owner) || owner === process.pid || !pidAlive(owner)) return
+  const chain = await launchChain(owner)
+  if (!chain?.isVite || !chain.orphan) return
+  console.warn(`[khs] orphaned dev server (pid ${owner}) blocks this one — stopping it and its service`)
+  await new Promise<void>(r => exec(`taskkill /pid ${owner} /T /F`, () => r()))
+  for (let i = 0; i < 25 && pidAlive(owner); i++) await new Promise(r => setTimeout(r, 200))
+}
+
+/**
+ * Never become an orphan: watch our own launch chain (wrappers + the real launcher) and shut
+ * down when any link dies, instead of blocking the next `npm run dev` forever.
+ */
+async function watchOwnLauncher(shutdown: () => Promise<unknown>): Promise<() => void> {
+  const chain = await launchChain(process.pid)
+  const pids = chain?.pids ?? [process.ppid]
+  const timer = setInterval(() => {
+    const dead = pids.find(p => !pidAlive(p))
+    if (dead === undefined) return
+    clearInterval(timer)
+    console.warn(`[khs] launcher process ${dead} is gone — shutting this dev server down`)
+    void shutdown().finally(() => process.exit(0))
+  }, 3000)
+  timer.unref()
+  return () => clearInterval(timer)
 }
 
 /**
@@ -645,9 +711,13 @@ function stopKhsService(): void {
   khsProc = null
   // Graceful stop first (so the FTS build isn't hard-killed mid-merge); the service's
   // OwnerWatcher also self-stops once this process dies, but we ask nicely first. Force-kill
-  // our own pid as a fallback. Best-effort on dev-server close.
-  void gracefulStopKhs().finally(() => { if (pid) exec(`taskkill /pid ${pid} /T /F`, () => {}) })
+  // our own pid as a fallback. Best-effort on dev-server close. Kept in khsStopping so a
+  // self-shutdown (orphan watch) can wait for it before exiting.
+  khsStopping = gracefulStopKhs().catch(() => {}).then(() => new Promise<void>((r) => {
+    if (pid) exec(`taskkill /pid ${pid} /T /F`, () => r()); else r()
+  }))
 }
+let khsStopping: Promise<void> = Promise.resolve()
 
 function devSqlitePlugin(): Plugin {
   return {
@@ -660,7 +730,7 @@ function devSqlitePlugin(): Plugin {
       return ctx.modules
     },
 
-    configureServer(server) {
+    async configureServer(server) {
       const env = loadEnv('development', process.cwd(), '')
       const dbPath = process.env.DB_PATH ?? env.DB_PATH ?? './data.db'
 
@@ -676,6 +746,7 @@ function devSqlitePlugin(): Plugin {
       // (locked DLLs on rebuild) and publish rival /khs-endpoints, which strands the browser on
       // a service nobody will respawn. Fail loudly here instead: vite still serves the app, but
       // it never spawns a competing service, so the running dev server keeps working.
+      await killOrphanedLockOwner() // a dev server left behind by a dead launcher never blocks
       const lockOwner = claimDevServerLock()
       if (lockOwner !== null) {
         console.error(
@@ -705,7 +776,12 @@ function devSqlitePlugin(): Plugin {
         })
       }
 
+      // Shut ourselves down (service + lock included) when our launcher dies. The close
+      // handler below releases the lock and starts the service stop; wait for that stop.
+      const stopOrphanWatch = watchOwnLauncher(() => server.close().then(() => khsStopping))
+
       server.httpServer?.on('close', () => {
+        void stopOrphanWatch.then(stop => stop()) // a config reload's new instance watches anew
         // A newer config instance exists (config-reload restart) — it already reused our
         // service, so leave it running instead of killing it out from under the new server.
         if ((globalThis as any).__khsGen !== khsGen) {
