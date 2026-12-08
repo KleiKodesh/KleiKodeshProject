@@ -35,9 +35,12 @@ public sealed class PipeServer(
     // brief window with NO listening instance — between accepting one client and
     // creating the next — during which a concurrent connect gets ENOENT ("all pipe
     // instances are busy"). The frontend fires a burst of requests on load (warmup +
-    // catalog + page data), so run a small pool of independent acceptor loops: there
+    // catalog + page data), so run a pool of independent acceptor loops: there
     // is always a ready instance and bursts don't race into ENOENT.
-    private const int AcceptorCount = 4;
+    // 32, not 4: a page start sends ~24 calls at once (issue #403). With 4 instances the rest
+    // waited for a free one, each wait holding a thread-pool thread of the host (.NET Framework's
+    // ConnectAsync is a blocking connect on the pool), and a registry read answered in 430 ms.
+    private const int AcceptorCount = 32;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
