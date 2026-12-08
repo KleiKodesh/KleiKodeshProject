@@ -79,7 +79,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // category above it, IFtsScopedCorpus), so the search filter runs inside FTS5.
         // fts16 (2026-12-02): the index is SeforimLibrarySearchEngine's (FtsLib.Tantivy: FtsLib's API
         // over the tantivy engine) instead of SQLite FTS5; an fts15 folder is reset and rebuilt.
-        public const string IndexFormatVersion = "fts16";
+        // fts17 (2026-12-08): the engine now requires engine_options.json in the index folder; an fts16
+        // index built before that has none and every search failed ("cannot read the index options").
+        public const string IndexFormatVersion = "fts17";
 
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";
