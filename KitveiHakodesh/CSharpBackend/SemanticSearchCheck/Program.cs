@@ -2,6 +2,8 @@ using KitveiHakodesh.Core.SemanticSearch;
 using SeforimSearch.Engine;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
+//        SemanticSearchCheck otzaria <seforim.db> <index folder> <queries.txt>
+if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1], args[2], args[3]);
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";

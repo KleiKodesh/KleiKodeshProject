@@ -35,3 +35,45 @@ jobs:
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           & $exe.FullName (Join-Path $env:RUNNER_TEMP 'semantic') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
           exit $LASTEXITCODE
+
+  # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
+  # installed the way the app does, then searches.
+  otzaria:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+
+      - name: Library
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $books = Join-Path $env:RUNNER_TEMP 'otzaria/books'
+          New-Item -ItemType Directory -Force $books | Out-Null
+          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
+          $out = [IO.File]::Create($zst)
+          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
+            $part = Join-Path $env:RUNNER_TEMP "part-$id"
+            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
+            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
+          }
+          $out.Dispose()
+          python -m pip install --quiet zstandard
+          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $books 'seforim.db')
+          Remove-Item $zst
+          Get-Item (Join-Path $books 'seforim.db') | ForEach-Object { "seforim.db: $([math]::Round($_.Length / 1GB, 2)) GB" }
+
+      - name: Check
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          & $exe.FullName otzaria (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt
+          exit $LASTEXITCODE
