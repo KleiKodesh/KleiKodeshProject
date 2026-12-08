@@ -13,8 +13,14 @@ path = "src/main.rs"
 name = "pack-payload"
 path = "src/bin/pack-payload.rs"
 
+[features]
+# The Slint window ships until the native one matches it (installer-ui.yml compares them);
+# `--no-default-features` builds the native window.
+default = ["slint"]
+slint = ["dep:slint", "dep:slint-build"]
+
 [dependencies]
-slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2", "unstable-winit-030"] }
+slint = { version = "1", optional = true, default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2", "unstable-winit-030"] }
 winreg = "0.52"
 tar = "0.4"
 serde_json = "1"
@@ -24,10 +30,16 @@ windows = { version = "0.58", features = [
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_Urlmon",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
@@ -37,7 +49,7 @@ windows = { version = "0.58", features = [
 ] }
 
 [build-dependencies]
-slint-build = "1"
+slint-build = { version = "1", optional = true }
 winresource = "0.1"
 
 [profile.release]

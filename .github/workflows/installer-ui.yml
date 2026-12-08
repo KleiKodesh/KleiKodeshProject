@@ -1,6 +1,7 @@
 # The setup exe's window (Build/installer-rs): fmt + clippy, the release exe's size, and a
-# screenshot of every screen (--shot) in Hebrew and English, light and dark. The shots are the
-# reference any change to the window is compared against (artifact "installer-shots").
+# screenshot of every screen (--shot) in Hebrew and English, light and dark - of the native
+# window and of the old Slint one (feature "slint"), side by side with the share of pixels that
+# differ (artifact "installer-shots": slint/, native/, compare/).
 name: installer-ui
 on:
   workflow_dispatch:
@@ -31,27 +32,59 @@ jobs:
           workspaces: Build/installer-rs
       - name: Format
         run: cargo fmt --check
-      - name: Lint
-        run: cargo clippy --all-targets -- -D warnings
-      - name: The release exe (sample release notes for the "What's new" screen)
+      - name: Lint (native window, and the old Slint one kept for comparison)
         run: |
-          KK_NOTES="$(cygpath -w "$PWD/tests/shot-notes.json")" cargo build --release
-          ls -l target/release/kleikodesh-setup.exe
-          echo "SETUP_SIZE=$(stat -c %s target/release/kleikodesh-setup.exe)" >> "$GITHUB_ENV"
-      - name: Screenshots of every screen
+          cargo clippy --all-targets --no-default-features -- -D warnings
+          cargo clippy --all-targets -- -D warnings
+      - name: Both release exes (sample release notes for the "What's new" screen)
         run: |
-          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/sandbox"
-          start=$(date +%s%N)
-          timeout 300 target/release/kleikodesh-setup.exe --sandbox "$(cygpath -w "$RUNNER_TEMP/sandbox")" --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
-          echo "setup exe: $SETUP_SIZE bytes; shots took $(( ($(date +%s%N) - start) / 1000000 )) ms" | tee "$RUNNER_TEMP/shots/size.txt"
-          ls "$RUNNER_TEMP/shots"
-          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 48
-      - name: BMP to PNG
+          export KK_NOTES="$(cygpath -w "$PWD/tests/shot-notes.json")"
+          mkdir -p "$RUNNER_TEMP/exe"
+          cargo build --release
+          cp target/release/kleikodesh-setup.exe "$RUNNER_TEMP/exe/slint.exe"
+          cargo build --release --no-default-features
+          cp target/release/kleikodesh-setup.exe "$RUNNER_TEMP/exe/native.exe"
+          ls -l "$RUNNER_TEMP/exe"
+      - name: Screenshots of every screen, both windows
+        run: |
+          for ui in slint native; do
+            mkdir -p "$RUNNER_TEMP/shots/$ui" "$RUNNER_TEMP/sandbox-$ui"
+            start=$(date +%s%N)
+            timeout 300 "$RUNNER_TEMP/exe/$ui.exe" --sandbox "$(cygpath -w "$RUNNER_TEMP/sandbox-$ui")" --shot "$(cygpath -w "$RUNNER_TEMP/shots/$ui")" || true
+            echo "$ui: $(stat -c %s "$RUNNER_TEMP/exe/$ui.exe") bytes, shots took $(( ($(date +%s%N) - start) / 1000000 )) ms" | tee -a "$RUNNER_TEMP/shots/size.txt"
+            test "$(ls "$RUNNER_TEMP/shots/$ui"/*.bmp | wc -l)" -eq 48
+          done
+      - name: Side by side (Slint left, native right) and the pixels that differ
         shell: pwsh
         working-directory: ${{ runner.temp }}/shots
         run: |
           Add-Type -AssemblyName System.Drawing
-          Get-ChildItem *.bmp | ForEach-Object {
+          New-Item -ItemType Directory -Force compare | Out-Null
+          $report = @()
+          Get-ChildItem slint/*.bmp | ForEach-Object {
+            $a = [System.Drawing.Bitmap]::FromFile($_.FullName)
+            $b = [System.Drawing.Bitmap]::FromFile((Join-Path native $_.Name))
+            $w = $a.Width + $b.Width + 8; $h = [Math]::Max($a.Height, $b.Height)
+            $out = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($out)
+            $g.Clear([System.Drawing.Color]::Magenta)
+            $g.DrawImage($a, 0, 0, $a.Width, $a.Height); $g.DrawImage($b, $a.Width + 8, 0, $b.Width, $b.Height)
+            $g.Dispose()
+            $out.Save((Join-Path compare ($_.BaseName + '.png')), [System.Drawing.Imaging.ImageFormat]::Png)
+            $out.Dispose()
+            $diff = 0
+            if ($a.Width -eq $b.Width -and $a.Height -eq $b.Height) {
+              for ($y = 0; $y -lt $a.Height; $y += 2) { for ($x = 0; $x -lt $a.Width; $x += 2) {
+                $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+                if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 48) { $diff++ }
+              } }
+              $diff = [Math]::Round(400.0 * $diff / ($a.Width * $a.Height), 2)
+            } else { $diff = "size $($a.Width)x$($a.Height) vs $($b.Width)x$($b.Height)" }
+            $report += "$($_.BaseName): $diff% differ"
+            $a.Dispose(); $b.Dispose()
+          }
+          $report | Tee-Object -FilePath compare/diff.txt
+          Get-ChildItem slint/*.bmp, native/*.bmp | ForEach-Object {
             $img = [System.Drawing.Image]::FromFile($_.FullName)
             $img.Save(($_.FullName -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png)
             $img.Dispose()
@@ -61,6 +94,5 @@ jobs:
         with:
           name: installer-shots
           path: |
-            ${{ runner.temp }}/shots/*.png
-            ${{ runner.temp }}/shots/size.txt
+            ${{ runner.temp }}/shots
           retention-days: 30
