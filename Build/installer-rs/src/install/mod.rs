@@ -19,7 +19,7 @@ pub mod tutor;
 use std::collections::HashSet;
 
 use crate::i18n::Text;
-use crate::layout::{Layout, CALENDAR_DIR, SETUP_EXE, TUTOR_DIR, LOG_FILE};
+use crate::layout::{Layout, CALENDAR_DIR, CALENDAR_DLL, SETUP_EXE, TUTOR_DIR, LOG_FILE};
 use crate::payload::{self, Payload, Selection};
 use crate::products::Product;
 use apps::RunningApp;
@@ -443,12 +443,15 @@ fn finish(layout: &Layout, payload: Option<&Payload>, wanted: &HashSet<Product>,
 }
 
 /// Neither the add-in nor the app is wanted any more: remove their files, keep the
-/// tutor, the calendar, the setup copy and the log.
+/// tutor, the calendar (with its library), the setup copy and the log.
 fn remove_core_files(layout: &Layout) {
     let Ok(entries) = std::fs::read_dir(&layout.install_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if [TUTOR_DIR, CALENDAR_DIR, SETUP_EXE, LOG_FILE].iter().any(|keep| name.eq_ignore_ascii_case(keep)) {
+        let calendar = layout.install_dir.join(CALENDAR_DIR).exists();
+        if [TUTOR_DIR, CALENDAR_DIR, SETUP_EXE, LOG_FILE].iter().any(|keep| name.eq_ignore_ascii_case(keep))
+            || (calendar && name.eq_ignore_ascii_case(CALENDAR_DLL))
+        {
             continue;
         }
         let path = entry.path();

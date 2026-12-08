@@ -4,7 +4,6 @@
 
 use std::cell::Cell;
 
-use kleikodesh_zmanim::{Lang, ZmanName, opinion_group_list};
 use reminders::{LocalTime, Reminder, ReminderError};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -115,8 +114,10 @@ pub struct SettingsDialog {
     place_ids: Vec<u32>,
     search_ids: Vec<u32>,
     community_ids: Vec<String>,
+    /// The library's default community (stored as '').
+    default_community: String,
     /// The opinions list's rows: None = a group's header.
-    opinions: Vec<Option<ZmanName>>,
+    opinions: Vec<Option<String>>,
 }
 
 pub struct RemindersDialog {
@@ -332,6 +333,7 @@ pub fn open_settings(app: &mut App) {
         place_ids: Vec::new(),
         search_ids: Vec::new(),
         community_ids: Vec::new(),
+        default_community: String::new(),
         opinions: Vec::new(),
     });
     fill_settings(app);
@@ -340,17 +342,17 @@ pub fn open_settings(app: &mut App) {
 
 /// The place, community and opinion controls from the settings.
 fn fill_settings(app: &mut App) {
-    let (Some(d), Some(tree)) = (app.settings_dlg.as_mut(), app.tree.as_ref()) else { return };
+    let Some(d) = app.settings_dlg.as_mut() else { return };
     let h = d.hwnd;
     let id = app.settings.place();
-    let place_country = tree.country_of(id).to_string();
+    let picker = model::place_picker(id, &d.country);
     if d.country.is_empty() {
-        d.country = place_country.clone();
+        d.country = picker.place_country.clone();
     }
     let country = item(h, COUNTRY);
     send(country, CB_RESETCONTENT, 0, 0);
-    d.country_codes = tree.countries.iter().map(|c| c.key.clone()).collect();
-    for c in &tree.countries {
+    d.country_codes = picker.countries.iter().map(|c| c.key.clone()).collect();
+    for c in &picker.countries {
         add(country, CB_ADDSTRING, &c.name);
     }
     let ci = d.country_codes.iter().position(|c| *c == d.country).map_or(-1, |i| i as isize);
@@ -358,21 +360,19 @@ fn fill_settings(app: &mut App) {
 
     let city = item(h, CITY);
     send(city, CB_RESETCONTENT, 0, 0);
-    let cities = tree.cities_of(&d.country);
-    d.city_ids = cities.iter().map(|c| c.key).collect();
-    for c in cities.iter() {
+    d.city_ids = picker.cities.iter().map(|c| c.key).collect();
+    for c in &picker.cities {
         add(city, CB_ADDSTRING, &c.name);
     }
-    let this_city = tree.city_of(id);
-    let in_country = d.country == place_country;
+    let this_city = picker.city;
+    let in_country = d.country == picker.place_country;
     let ci = if in_country { d.city_ids.iter().position(|c| *c == this_city).map_or(-1, |i| i as isize) } else { -1 };
     send(city, CB_SETCURSEL, ci as usize, 0);
 
     let place = item(h, PLACE);
     send(place, CB_RESETCONTENT, 0, 0);
-    let places = if in_country { tree.places_of(this_city) } else { Default::default() };
-    d.place_ids = places.iter().map(|p| p.key).collect();
-    for p in places.iter() {
+    d.place_ids = picker.places.iter().map(|p| p.key).collect();
+    for p in &picker.places {
         add(place, CB_ADDSTRING, if p.key == this_city { "כל העיר" } else { &p.name });
     }
     let pi = d.place_ids.iter().position(|p| *p == id).map_or(-1, |i| i as isize);
@@ -384,29 +384,28 @@ fn fill_settings(app: &mut App) {
 
     let community = item(h, COMMUNITY);
     send(community, CB_RESETCONTENT, 0, 0);
-    let communities = app.assets.list_communities(Lang::He).unwrap_or_default();
-    d.community_ids = communities.iter().map(|(id, _)| id.clone()).collect();
-    for (_, name) in &communities {
-        add(community, CB_ADDSTRING, name);
+    let communities = model::communities();
+    d.community_ids = communities.list.iter().map(|c| c.key.clone()).collect();
+    d.default_community = communities.default.clone();
+    for c in &communities.list {
+        add(community, CB_ADDSTRING, &c.name);
     }
-    let chosen =
-        if app.settings.community.is_empty() { kleikodesh_zmanim::DEFAULT_COMMUNITY } else { &app.settings.community };
+    let chosen = if app.settings.community.is_empty() { &communities.default } else { &app.settings.community };
     let ci = d.community_ids.iter().position(|c| c == chosen).unwrap_or(0);
     send(community, CB_SETCURSEL, ci, 0);
 
     // ☑/☐ before each opinion; the list keeps its scroll position.
-    let shown = model::shown_lines(app.assets, &app.settings, id);
     let list = item(h, OPINIONS);
     let top = send(list, LB_GETTOPINDEX, 0, 0);
     send(list, LB_RESETCONTENT, 0, 0);
     d.opinions.clear();
-    for (group, names) in opinion_group_list() {
+    for group in model::opinions(&app.settings) {
         d.opinions.push(None);
-        add(list, LB_ADDSTRING, &format!("── {} ──", model::group_label(group)));
-        for name in names {
-            d.opinions.push(Some(name));
-            let mark = if shown.contains(&name) { "☑" } else { "☐" };
-            add(list, LB_ADDSTRING, &format!("{mark}  {}", model::zman_full_label(name)));
+        add(list, LB_ADDSTRING, &format!("── {} ──", group.label));
+        for line in group.lines {
+            let mark = if line.shown { "☑" } else { "☐" };
+            add(list, LB_ADDSTRING, &format!("{mark}  {}", line.label));
+            d.opinions.push(Some(line.name));
         }
     }
     send(list, LB_SETTOPINDEX, top.max(0) as usize, 0);
@@ -419,7 +418,6 @@ fn fill_settings(app: &mut App) {
 fn pick_place(app: &mut App, id: u32) {
     app.settings.place_id = Some(id);
     app.save_settings();
-    app.load_place();
     if let Some(d) = app.settings_dlg.as_mut() {
         d.country.clear();
     }
@@ -436,17 +434,12 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
     match (id, code) {
         (SEARCH, EN_CHANGE) => {
             let text = text_of(item(h, SEARCH));
-            let found = if text.trim().is_empty() {
-                Vec::new()
-            } else {
-                app.assets.search_places(text.trim(), Lang::He, 12).unwrap_or_default()
-            };
-            d.search_ids = found.iter().map(|(id, _)| *id).collect();
+            let found = model::search_places(&text);
+            d.search_ids = found.iter().map(|p| p.key).collect();
             let list = item(h, RESULTS);
             send(list, LB_RESETCONTENT, 0, 0);
-            for (pid, name) in &found {
-                let path = app.tree.as_ref().map(|t| model::place_path(t, *pid));
-                add(list, LB_ADDSTRING, path.as_deref().unwrap_or(name));
+            for p in &found {
+                add(list, LB_ADDSTRING, &p.name);
             }
         }
         (RESULTS, SEL_CHANGE) => {
@@ -478,7 +471,7 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
             let i = selected(item(h, COMMUNITY), CB_GETCURSEL);
             let Some(c) = i.and_then(|i| d.community_ids.get(i)).cloned() else { return };
             // A new community starts the shown lines over from its preset.
-            app.settings.community = if c == kleikodesh_zmanim::DEFAULT_COMMUNITY { String::new() } else { c };
+            app.settings.community = if c == d.default_community { String::new() } else { c };
             app.settings.shown = None;
             app.save_settings();
             fill_settings(app);
@@ -490,13 +483,8 @@ fn settings_command(app: &mut App, id: i32, code: i32) {
             let list = item(h, OPINIONS);
             let i = selected(list, LB_GETCURSEL);
             send(list, LB_SETCURSEL, usize::MAX, 0);
-            let Some(Some(name)) = i.and_then(|i| d.opinions.get(i)).copied() else { return };
-            let mut shown = model::shown_lines(app.assets, &app.settings, app.settings.place());
-            if !shown.remove(&name) {
-                shown.insert(name);
-            }
-            app.settings.shown =
-                Some(ZmanName::ALL.iter().filter(|n| shown.contains(n)).map(|n| n.as_str().to_string()).collect());
+            let Some(Some(name)) = i.and_then(|i| d.opinions.get(i)).cloned() else { return };
+            app.settings.shown = Some(model::toggle_opinion(&app.settings, &name));
             app.save_settings();
             fill_settings(app);
             app.week_stale = true;

@@ -7,13 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-luach = { path = "../luach" }
 learning-log = { path = "../learning-log" }
 reminders = { path = "../reminders" }
-kleikodesh-zmanim = { path = "../../kleikodesh-zmanim.js/rust" }
-jiff = "1"
+kleikodesh-calendar-types = { path = "../types" }
+rmp-serde = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Off Windows (the tests) the library is linked in; on Windows it is loaded (kleikodesh_calendar.dll).
+[target.'cfg(not(windows))'.dependencies]
+kleikodesh-calendar-core = { path = "../core" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

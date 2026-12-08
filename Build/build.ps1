@@ -192,7 +192,7 @@ try {
     Push-Location $CalendarDir
     try {
         $env:KK_VERSION = $Version
-        cargo build --profile dist -p kleikodesh-calendar
+        cargo build --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-core
         Assert-Success "cargo build (calendar)"
     } finally {
         Pop-Location
@@ -216,7 +216,8 @@ try {
     & (Join-Path $InstallerDir "target\release\pack-payload.exe") `
         --exe (Join-Path $InstallerDir "target\release\kleikodesh-setup.exe") `
         --core $CoreOutput --tutor (Join-Path $TutorDir "dist") `
-        --calendar (Join-Path $CalendarDir "target\dist\kleikodesh-calendar.exe") --out $SetupFile
+        --calendar (Join-Path $CalendarDir "target\dist\kleikodesh-calendar.exe") `
+        --calendar-dll (Join-Path $CalendarDir "target\dist\kleikodesh_calendar.dll") --out $SetupFile
     Assert-Success "Pack"
     if (Test-Path $PortableZip) { Remove-Item $PortableZip }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

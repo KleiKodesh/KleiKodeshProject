@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use crate::i18n::Text;
-use crate::layout::{Layout, CALENDAR_DIR, CALENDAR_EXE};
+use crate::layout::{Layout, CALENDAR_DIR, CALENDAR_DLL, CALENDAR_EXE, VSTO_MANIFEST};
 use crate::system::shortcut;
 
 /// The Start-menu name, in the install language.
@@ -30,9 +30,9 @@ pub fn is_installed(layout: &Layout) -> bool {
     icon(layout).exists()
 }
 
-/// The program is there (the payload brought it).
+/// The program is there with its library (the payload brought them).
 pub fn has_program(layout: &Layout) -> bool {
-    program(layout).exists()
+    program(layout).exists() && layout.install_dir.join(CALENDAR_DLL).exists()
 }
 
 pub fn register(layout: &Layout, desktop_shortcut: bool, english: bool) -> std::io::Result<()> {
@@ -56,4 +56,8 @@ pub fn register(layout: &Layout, desktop_shortcut: bool, english: bool) -> std::
 pub fn unregister(layout: &Layout) {
     layout.remove_shortcuts(&SHORTCUT_NAMES);
     let _ = std::fs::remove_dir_all(layout.install_dir.join(CALENDAR_DIR));
+    // The library stays while the core (the service) is installed.
+    if !layout.service_exe().exists() && !layout.file(VSTO_MANIFEST).exists() {
+        let _ = std::fs::remove_file(layout.install_dir.join(CALENDAR_DLL));
+    }
 }

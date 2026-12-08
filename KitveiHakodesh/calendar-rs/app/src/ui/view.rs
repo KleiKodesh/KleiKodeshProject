@@ -403,7 +403,7 @@ fn day_row(app: &mut App, c: &mut Canvas, r: RECT, row: &model::WeekRow) {
         let top = mid - (name_h + num_h) / 2;
         // Hebrew (right): the day's name over its letters; accented on Shabbat (not today).
         let hx = r.right - p - date_w;
-        c.text(rect(hx, top, date_w, name_h), row.day_name, Font(9, 700, false), t.muted, LINE | RTL);
+        c.text(rect(hx, top, date_w, name_h), &row.day_name, Font(9, 700, false), t.muted, LINE | RTL);
         let accent_heb = shabbat && !today;
         c.text(
             rect(hx - c.px(20.0), top + name_h, date_w + c.px(20.0), num_h),
@@ -496,7 +496,7 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
         let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
         if !extras.is_empty() {
             for e in &extras {
-                let text = with_sign(&e.text, e.sign);
+                let text = with_sign(&e.text, &e.sign);
                 let color = if e.strong { t.accent } else { t.muted };
                 c.text(
                     rect(x, y, wdt, c.px(16.0)),
@@ -511,8 +511,8 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
             c.fill(rect(x, y, wdt, 1), sep);
             y += c.px(6.0);
         }
-        let mut rows: Vec<(String, String, &'static str, bool, Color)> =
-            app.specials.iter().map(|(l, tm, s)| (l.to_string(), tm.clone(), *s, false, t.warning)).collect();
+        let mut rows: Vec<(String, String, String, bool, Color)> =
+            app.specials.iter().map(|s| (s.label.clone(), s.time.clone(), s.sign.clone(), false, t.warning)).collect();
         for z in &app.zmanim {
             let primary = app.primary.contains(&z.name);
             let color = if z.next {
@@ -523,7 +523,7 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
                 t.muted
             };
             let time = if z.missing { "—".to_string() } else { z.time.clone() };
-            rows.push((z.label.clone(), time, z.sign, primary || z.next, color));
+            rows.push((z.label.clone(), time, z.sign.clone(), primary || z.next, color));
         }
         for (label, time, sign, strong, color) in rows {
             let lf = if strong { fp } else { f };
@@ -534,7 +534,7 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
             if !sign.is_empty() {
                 c.text(
                     rect(x + tw + c.px(1.0), y, c.px(10.0), rh / 2 + c.px(3.0)),
-                    sign,
+                    &sign,
                     Font(10, 600, false),
                     if sign == "+" { t.earlier } else { t.later },
                     LINE,
@@ -544,7 +544,7 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
             c.fill(rect(x, y + rh - 1, wdt, 1), thin);
             y += rh;
         }
-        let disclaimer = kleikodesh_zmanim::DISCLAIMER.1;
+        let disclaimer = model::disclaimer();
         y += c.px(4.0);
         let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
         c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
@@ -641,7 +641,7 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
         // The day's candle lighting, havdalah, fasts, omer (from the week).
         let extras = app.week.iter().find(|r| r.date == app.selected).map(|r| r.extras.clone()).unwrap_or_default();
         for e in extras {
-            let text = with_sign(&e.text, e.sign);
+            let text = with_sign(&e.text, &e.sign);
             let font = if e.strong { NORMAL_BOLD } else { NORMAL };
             let (_, th) = c.measure(wdt, &text, font, RTL | WRAP);
             c.text(rect(x, y, wdt, th), &text, font, if e.strong { t.accent } else { t.muted }, RTL | WRAP);
@@ -649,19 +649,19 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
         }
         let row_h = c.px(20.0);
         // Special lines (erev Pesach, a fast, kiddush levana) above the day's.
-        for (label, time, sign) in app.specials.clone() {
+        for model::Special { label, time, sign } in app.specials.clone() {
             let (tw, _) = c.measure(wdt, &time, NORMAL, LINE);
             c.text(rect(x, y, tw + 1, row_h), &time, NORMAL, t.warning, LINE);
             if !sign.is_empty() {
                 c.text(
                     rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
-                    sign,
+                    &sign,
                     Font(10, 600, false),
                     if sign == "+" { t.earlier } else { t.later },
                     LINE,
                 );
             }
-            c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), label, NORMAL, t.warning, LINE | RTL);
+            c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), &label, NORMAL, t.warning, LINE | RTL);
             y += row_h;
         }
         if app.tomorrow {
@@ -689,7 +689,7 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
             if !z.sign.is_empty() {
                 c.text(
                     rect(x + tw + c.px(1.0), y, c.px(10.0), row_h / 2 + c.px(3.0)),
-                    z.sign,
+                    &z.sign,
                     Font(10, 600, false),
                     if z.sign == "+" { t.earlier } else { t.later },
                     LINE,
@@ -698,7 +698,7 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
             c.text(rect(x + tw + c.px(16.0), y, wdt - tw - c.px(16.0), row_h), &z.label, font, color, LINE | RTL);
             y += row_h;
         }
-        let disclaimer = kleikodesh_zmanim::DISCLAIMER.1;
+        let disclaimer = model::disclaimer();
         let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
         c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
         y += th;
@@ -781,7 +781,7 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
                 c.round(row, Some(t.hover), None, 4.0);
             }
             let ip = c.px(8.0);
-            let label = if line.review == 0 { line.label } else { model::REVIEW_LABELS[line.review - 1] };
+            let label = if line.review == 0 { line.label.as_str() } else { model::REVIEW_LABELS[line.review - 1] };
             let font = if line.review == 0 { NORMAL_BOLD } else { NORMAL };
             let (lw, _) = c.measure(row.right - row.left, label, font, LINE);
             let lw = lw.min((row.right - row.left) * 2 / 3);

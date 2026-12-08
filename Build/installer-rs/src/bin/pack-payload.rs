@@ -2,9 +2,11 @@
 //!
 //!   pack-payload --exe <bare kleikodesh-setup.exe> --core <add-in build output folder>
 //!                --tutor <typing tutor dist folder> --calendar <kleikodesh-calendar.exe>
+//!                --calendar-dll <kleikodesh_calendar.dll>
 //!                --out <KleiKodeshSetup.exe>
 //!
-//! Core files go to the archive root, the tutor under `TypingTutor\`, the calendar under `Calendar\`.
+//! Core files go to the archive root, the tutor under `TypingTutor\`, the calendar under `Calendar\`,
+//! the calendar library (shared with the service) in the root.
 
 #[path = "../payload/format.rs"]
 mod format;
@@ -49,11 +51,13 @@ fn run() -> io::Result<()> {
     };
     let (exe, core, tutor, out) = (arg("--exe")?, arg("--core")?, arg("--tutor")?, arg("--out")?);
     let calendar = arg("--calendar")?;
+    let calendar_dll = arg("--calendar-dll")?;
 
     let mut files = Vec::new();
     collect(&core, &core, "", &mut files)?;
     collect(&tutor, &tutor, "TypingTutor", &mut files)?;
     files.push((calendar, r"Calendar\kleikodesh-calendar.exe".to_string()));
+    files.push((calendar_dll, "kleikodesh_calendar.dll".to_string()));
     let total_bytes: u64 = files.iter().map(|(source, _)| fs::metadata(source).map(|m| m.len()).unwrap_or(0)).sum();
 
     // One handle from start to finish: copying the exe and reopening it to append lets

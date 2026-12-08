@@ -1,0 +1,11 @@
+[package]
+name = "kleikodesh-calendar-types"
+version = "0.1.0"
+description = "What the calendar library (kleikodesh_calendar.dll) hands out, as plain serde types, and the civil-date arithmetic both sides use."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

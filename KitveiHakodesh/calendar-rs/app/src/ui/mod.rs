@@ -11,7 +11,6 @@ mod view;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use kleikodesh_zmanim::{Assets, Place, PlaceTree};
 use learning_log::{Log, LogError, iso_day_key};
 use windows::Win32::Foundation::{BOOL, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
@@ -33,7 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use crate::model::{self, Line, Settings, Ymd, ZmanRow};
+use crate::model::{self, Line, Settings, Special, Ymd, ZmanRow};
 use crate::system;
 use gfx::{Canvas, Fonts, Theme};
 
@@ -94,11 +93,8 @@ pub struct App {
     fonts: Fonts,
     settings: Settings,
     settings_path: PathBuf,
-    assets: &'static Assets,
-    tree: Option<PlaceTree>,
-    place: Option<Place>,
     /// The community's main zmanim (bold in the opened day).
-    primary: Vec<kleikodesh_zmanim::ZmanName>,
+    primary: Vec<String>,
     /// The last paint's time (the resize bench).
     paint_ms: f64,
     month: (i32, u32),
@@ -108,7 +104,7 @@ pub struct App {
     /// The selected day's week (the week view; the side panel's candle lighting and fasts).
     week: Vec<model::WeekRow>,
     /// The selected day's special lines (erev Pesach, a fast, kiddush levana).
-    specials: Vec<(&'static str, String, &'static str)>,
+    specials: Vec<Special>,
     zmanim: Vec<ZmanRow>,
     /// The week must be computed again (place or community changed).
     week_stale: bool,
@@ -156,12 +152,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 fn today() -> Ymd {
-    let d = jiff::ZonedDateTime::now().date();
-    (d.year() as i32, d.month() as u32, d.day() as u32)
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    (t.wYear as i32, t.wMonth as u32, t.wDay as u32)
 }
 
 fn now_ms() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 fn log_error_text(e: &LogError) -> &'static str {
@@ -207,11 +203,6 @@ impl App {
         }
     }
 
-    fn load_place(&mut self) {
-        let id = self.settings.place();
-        self.place = self.assets.get_place(id).or_else(|_| self.assets.get_place(model::JERUSALEM)).ok();
-    }
-
     fn set_theme(&mut self, dark: bool) {
         self.theme = gfx::theme(dark);
         unsafe {
@@ -222,31 +213,21 @@ impl App {
     }
 
     fn refresh_month(&mut self) {
-        let il = self.place.as_ref().is_none_or(model::in_israel);
-        self.cells = model::month_grid(self.month.0, self.month.1, il);
+        self.cells = model::month_grid(self.month.0, self.month.1, self.settings.place());
     }
 
     fn refresh_zmanim(&mut self) {
-        self.day_title = model::day_title(self.selected);
-        let Some(place) = &self.place else { return };
-        self.place_path = self.tree.as_ref().map(|t| model::place_path(t, place.id)).unwrap_or_default();
-        let day = model::day_zmanim(self.assets, place, self.selected);
-        let shown = model::shown_lines(self.assets, &self.settings, place.id);
-        self.primary = model::primary_lines(self.assets, &self.settings, place.id).into_values().collect();
         let now = (self.selected == self.today).then(now_ms);
-        self.zmanim = model::zman_rows(&day, self.selected, &shown, now);
-        // After the day's last zman: tomorrow's table, its first zman next (useNextZman.ts).
-        self.tomorrow = false;
-        if now.is_some() && !self.zmanim.is_empty() && self.zmanim.iter().all(|z| z.passed || z.missing) {
-            let next = model::add_days(self.selected, 1);
-            let day = model::day_zmanim(self.assets, place, next);
-            self.zmanim = model::zman_rows(&day, next, &shown, now);
-            self.tomorrow = true;
-        }
-        self.specials = model::special_rows(self.assets, place, self.selected);
+        let day = model::day(&self.settings, self.selected, now);
+        self.day_title = day.title;
+        self.place_path = day.place_path;
+        self.zmanim = day.zmanim;
+        self.tomorrow = day.tomorrow;
+        self.primary = day.primary;
+        self.specials = day.specials;
         let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
         if self.week.first().map(|r| r.date) != Some(start) || self.week_stale {
-            self.week = model::week_rows(self.assets, place, &self.settings, start);
+            self.week = model::week_rows(&self.settings, start);
             self.week_stale = false;
         }
     }
@@ -256,9 +237,9 @@ impl App {
         if self.weekly() {
             let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
             let end = model::add_days(start, 6);
-            (model::hebrew_range_label(start, end), model::greg_range_label(start, end))
+            model::range_labels(start, end)
         } else {
-            (model::hebrew_label(self.month.0, self.month.1), model::greg_label(self.month.0, self.month.1))
+            model::month_labels(self.month.0, self.month.1)
         }
     }
 
@@ -281,12 +262,13 @@ impl App {
             Menu::HebMonth => {
                 let months = model::hebrew_months(hy);
                 let cur = months.iter().position(|(n, _)| *n == hm).unwrap_or(0);
-                (months.into_iter().map(|(n, name)| (name.to_string(), model::from_hebrew(hd, n, hy))).collect(), cur)
+                (months.into_iter().map(|(n, name)| (name, model::from_hebrew(hd, n, hy))).collect(), cur)
             }
             Menu::HebYear => {
                 let items = (hy - 100..hy + 100)
                     .map(|y| {
-                        let month = if hm == 13 && !luach::hdate::is_leap_year(y) { 12 } else { hm };
+                        // Adar II only in a leap year (7 of every 19).
+                        let month = if hm == 13 && (7 * y + 1).rem_euclid(19) >= 7 { 12 } else { hm };
                         (model::year_label(y), model::from_hebrew(hd, month, y))
                     })
                     .collect();
@@ -518,7 +500,7 @@ impl App {
             }
             Action::Unmark(i) => {
                 let Some(l) = self.lines.get(i).cloned() else { return };
-                let r = self.log.unmark(iso_day_key(&model::iso(l.date)).unwrap_or(0), l.label, l.review);
+                let r = self.log.unmark(iso_day_key(&model::iso(l.date)).unwrap_or(0), &l.label, l.review);
                 self.refresh_learning(r.error.as_ref());
             }
             Action::Settings => dialogs::open_settings(self),
@@ -528,7 +510,7 @@ impl App {
             }
             Action::OpenLine(i) => {
                 if let Some(l) = self.lines.get(i) {
-                    system::open_in_app(&model::learning_link(l.key, l.date));
+                    system::open_in_app(&l.link);
                 }
             }
             Action::OpenLog => {
@@ -549,7 +531,7 @@ impl App {
     /// Marks a line; false when the log has no folder yet.
     fn mark(&mut self, i: usize) -> bool {
         let Some(l) = self.lines.get(i).cloned() else { return true };
-        let r = self.log.mark(iso_day_key(&model::iso(l.date)).unwrap_or(0), l.label, &l.location, l.review);
+        let r = self.log.mark(iso_day_key(&model::iso(l.date)).unwrap_or(0), &l.label, &l.location, l.review);
         if r.error == Some(LogError::NoFolder) {
             return false;
         }
@@ -1051,7 +1033,6 @@ pub fn run() {
         let shot = args.iter().position(|a| a == "--shot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
         let settings_path = system::exe_dir().join(SETTINGS_FILE);
         let settings = if shot.is_some() { Settings::default() } else { Settings::load(&settings_path) };
-        let assets = Assets::bundled();
         let start = today();
         let mut app = App {
             hwnd: HWND::default(),
@@ -1062,9 +1043,6 @@ pub fn run() {
             fonts: Fonts::default(),
             settings,
             settings_path,
-            assets,
-            tree: model::place_tree(assets),
-            place: None,
             primary: Vec::new(),
             paint_ms: 0.0,
             month: (start.0, start.1),
@@ -1100,7 +1078,16 @@ pub fn run() {
             shot,
             shot_step: 0,
         };
-        app.load_place();
+        if !model::loaded() {
+            let text = format!("{} חסר ליד התוכנה. התקן את לוח השנה מחדש.", model::DLL);
+            MessageBoxW(
+                None,
+                &windows::core::HSTRING::from(text),
+                w!("לוח שנה"),
+                MB_ICONERROR | MB_RTLREADING | MB_RIGHT,
+            );
+            return;
+        }
         app.refresh_month();
         let dark = app.settings.dark;
         let shooting = app.shot.is_some();

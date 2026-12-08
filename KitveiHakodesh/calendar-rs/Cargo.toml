@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["luach", "learning-log", "reminders", "app"]
+members = ["luach", "learning-log", "reminders", "types", "core", "app"]
 
 [workspace.package]
 edition = "2024"

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::layout::{CALENDAR_DIR, TUTOR_DIR};
+use crate::layout::{CALENDAR_DIR, CALENDAR_DLL, TUTOR_DIR};
 
 /// User data and runtime-built indexes/caches. Never shipped as real content, expensive
 /// or impossible to rebuild, so an existing copy always wins over the payload.
@@ -88,6 +88,11 @@ pub fn is_tutor_file(relative: &Path) -> bool {
 
 pub fn is_calendar_file(relative: &Path) -> bool {
     starts_with_ignore_case(&normalize(relative), &format!("{CALENDAR_DIR}\\"))
+}
+
+/// The calendar library in the root: wanted by the calendar and by the core (the service).
+pub fn is_shared_calendar_file(relative: &Path) -> bool {
+    normalize(relative).eq_ignore_ascii_case(CALENDAR_DLL)
 }
 
 pub fn purge_stale_files(install_dir: &Path) {

@@ -25,6 +25,9 @@ pub const TUTOR_DIR: &str = "TypingTutor";
 pub const CALENDAR_DIR: &str = "Calendar";
 /// The calendar program, in CALENDAR_DIR (calendar-rs/app).
 pub const CALENDAR_EXE: &str = "kleikodesh-calendar.exe";
+/// The calendar library (calendar-rs/core): zmanim and the Hebrew calendar, one copy in the
+/// install root that the calendar program and the service share.
+pub const CALENDAR_DLL: &str = "kleikodesh_calendar.dll";
 pub const LOG_FILE: &str = "setup.log";
 
 #[derive(Clone, Debug)]
