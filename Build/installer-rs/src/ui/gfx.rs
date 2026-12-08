@@ -156,6 +156,9 @@ type MaskKey = (String, Font, u32, i32, i32, bool);
 
 /// Text is drawn and measured this many times larger, then scaled down.
 const K: i32 = 4;
+/// Widths are measured this many times larger: GDI rounds each letter's advance to a whole
+/// pixel, so only a large size gives the font's own (Slint's) widths.
+const KM: f32 = 32.0;
 
 /// The fonts made so far, by font and device size, and measured text. A dropped cache deletes
 /// its fonts.
@@ -329,7 +332,7 @@ impl Canvas<'_> {
     }
 
     /// The width of one line in device pixels, as Slint's (unhinted): measured with the font
-    /// `K` times larger, as it is drawn (GDI's widths at small sizes are rounded per letter).
+    /// `KM` times larger (GDI rounds widths at small sizes per letter).
     fn line_width(&mut self, s: &str, font: Font) -> f32 {
         if s.is_empty() {
             return 0.0;
@@ -339,7 +342,7 @@ impl Canvas<'_> {
             return *w;
         }
         let w = unsafe {
-            let f = self.fonts.get_px(font, (font.size() * self.s * K as f32).round() as i32);
+            let f = self.fonts.get_px(font, (font.size() * self.s * KM).round() as i32);
             let old = SelectObject(self.dc, f);
             let mut r = RECT { left: 0, top: 0, right: 1_000_000, bottom: 0 };
             let mut flags = DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE;
@@ -348,7 +351,7 @@ impl Canvas<'_> {
             }
             DrawTextW(self.dc, &mut wide(s), &mut r, flags);
             SelectObject(self.dc, old);
-            (r.right - r.left) as f32 / K as f32
+            (r.right - r.left) as f32 / KM
         };
         if self.fonts.widths.len() > 20_000 {
             self.fonts.widths.clear();
@@ -471,7 +474,7 @@ impl Canvas<'_> {
 
     /// The coverage of one line (width, height, alpha per pixel), its left edge 1 px in.
     fn text_mask(&mut self, s: &str, font: Font, fx: i32, fy: i32, rtl: bool) -> (i32, i32, Vec<u8>) {
-        let w_hi = (self.line_width(s, font) * K as f32).ceil() as i32;
+        let w_hi = (self.line_width(s, font) * K as f32).ceil() as i32 + 2 * K;
         unsafe {
             let f = self.fonts.get_px(font, (font.size() * self.s * K as f32).round() as i32);
             let mut tm = TEXTMETRICW::default();
