@@ -42,16 +42,12 @@ public sealed class IdleMemoryTrimmer(
     /// <summary>Idle time before trimming. Override with KHS_IDLE_TRIM_SECONDS (0 disables).</summary>
     private static readonly int IdleSeconds = ResolveIdleSeconds();
 
-    private const int DefaultIdleSeconds = 120;
-    private const int PollSeconds = 15;
-
-    // Adaptive fast path: a heavy search leaves ~300 MB of reclaimable garbage (snippet
-    // strings, result batches, SQLite page caches) sitting in Task Manager for the full
-    // 120s idle window — long enough to read as a leak. When the working set is large,
-    // trim after a much shorter idle instead; light usage (small working set) keeps the
-    // gentle 120s cadence so pools aren't churned between ordinary page navigations.
-    private const int HeavyIdleSeconds = 20;
-    private const long HeavyWorkingSetBytes = 150L * 1024 * 1024;
+    // Short on purpose (user 2026-12-08): reading and scrolling keep requests coming, so the
+    // service stays warm while it is used; a few seconds after they stop it drops to a few MB.
+    // The first request after a trim pays the reopen once (measured ~20-60 ms: book window,
+    // catalog search). Polling every 2 s costs microseconds.
+    private const int DefaultIdleSeconds = 10;
+    private const int PollSeconds = 2;
 
     // Last RPC activity, in UTC ticks. Touched by the dispatcher on every request.
     private static long _lastActivityTicks = DateTime.UtcNow.Ticks;
@@ -90,12 +86,7 @@ public sealed class IdleMemoryTrimmer(
             catch (OperationCanceledException) { break; }
 
             long last = Interlocked.Read(ref _lastActivityTicks);
-            // Large working set → use the short threshold (never longer than the configured
-            // one, so a small KHS_IDLE_TRIM_SECONDS override still wins).
-            int idleThreshold = Environment.WorkingSet >= HeavyWorkingSetBytes
-                ? Math.Min(HeavyIdleSeconds, IdleSeconds)
-                : IdleSeconds;
-            bool idleLongEnough = (DateTime.UtcNow.Ticks - last) >= TimeSpan.FromSeconds(idleThreshold).Ticks;
+            bool idleLongEnough = (DateTime.UtcNow.Ticks - last) >= TimeSpan.FromSeconds(IdleSeconds).Ticks;
             bool alreadyTrimmed = last == lastTrimmedActivity
                 && !followUpPending
                 && PrivateBytes() < privateAfterLastTrim + RegrowthBytes;
