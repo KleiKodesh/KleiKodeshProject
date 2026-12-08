@@ -392,7 +392,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     try {
       const r = await semanticSearch(q, scope.rules, scope.atBookIds)
       if (isSuperseded()) return
-      if (!r.ready) { searchError.value = 'semanticNotReady'; return }
+      if (!r.ready) { searchError.value = r.error === 'indexBuilding' ? 'indexNotReady' : 'semanticNotReady'; return }
       seedSnippetTexts(r.snippetTexts)
       for (const hit of r.results ?? []) acc.push(hit)
       resultsVersion.value++

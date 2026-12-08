@@ -937,6 +937,14 @@ public sealed class SeforimDbFtsIndexCoordinator
         }
     }
 
+    /// <summary>Releases Otzaria's vector set (before it is replaced on disk); the next semantic search reopens it.</summary>
+    public void CloseOtzariaVectors()
+    {
+        SeforimDbFtsEngine? engine;
+        lock (_lock) engine = _engine;
+        engine?.Index.CloseOtzariaVectors();
+    }
+
     /// <summary>
     /// Scoped substring candidates (SeforimDbLineSubstringSearch narrows with it): the lines inside <paramref name="ranges"/>
     /// that may hold <paramref name="query"/> as a substring, from the index — the book

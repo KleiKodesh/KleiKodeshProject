@@ -41,9 +41,15 @@ public sealed class SemanticSearchResult
 /// </summary>
 public sealed class SemanticSearcher : IDisposable
 {
-    private readonly VectorKnnIndex _index;
-    private readonly SemanticQueryEmbedder _embedder;
+    private readonly VectorKnnIndex? _index;
+    private readonly SemanticQueryEmbedder? _embedder;
+    private readonly MeivinQueryEmbedder? _meivin;
+    private readonly OtzariaSearch? _otzaria;
     private readonly string _dbPath;
+
+    /// <summary>Otzaria's search through the full-text index (its chunk keys map the vectors to lines):
+    /// the best k lines for the query vector within the books (null = all); null while the index is not ready.</summary>
+    public delegate IReadOnlyList<OtzariaSemanticHit>? OtzariaSearch(float[] vector, int k, ICollection<long>? books);
 
     public SemanticPackStatus Pack { get; }
 
@@ -90,7 +96,23 @@ public sealed class SemanticSearcher : IDisposable
         _embedder = embedder;
     }
 
-    public string ModelAttribution => _embedder.Attribution;
+    public string ModelAttribution => _embedder?.Attribution ?? OtzariaSemanticPack.Attribution;
+
+    private SemanticSearcher(SemanticPackStatus pack, string dbPath, MeivinQueryEmbedder meivin, OtzariaSearch otzaria)
+    {
+        Pack = pack;
+        _dbPath = dbPath;
+        _meivin = meivin;
+        _otzaria = otzaria;
+    }
+
+    /// <summary>Opens Otzaria's model for an Otzaria library; the vectors are searched through <paramref name="search"/>.</summary>
+    public static SemanticSearcher OpenOtzaria(string dbPath, SemanticPackStatus pack, OtzariaSearch search)
+    {
+        if (!pack.Installed || !pack.Fits)
+            throw new InvalidOperationException(pack.Problem ?? "Otzaria's vectors for this library are not installed");
+        return new SemanticSearcher(pack, dbPath, MeivinQueryEmbedder.Open(pack.ModelDir), search);
+    }
 
     /// <summary>Opens the pack's index and model for <paramref name="dbPath"/>. Throws when the pack does not fit.</summary>
     public static SemanticSearcher Open(string dbPath, SemanticPackStatus pack)
@@ -113,8 +135,9 @@ public sealed class SemanticSearcher : IDisposable
     /// <summary>Reads the index files once so the first search is instant (minutes on a cold disk; call in the background).</summary>
     public void Warm()
     {
-        _index.Prefetch();
-        _embedder.Embed("warm");
+        if (_meivin != null) { _meivin.Embed("warm"); return; }
+        _index!.Prefetch();
+        _embedder!.Embed("warm");
     }
 
     public SemanticSearchResult Search(SemanticSearchRequest request)
@@ -123,21 +146,40 @@ public sealed class SemanticSearcher : IDisposable
         string query = request.Query.Trim();
         if (query.Length == 0) return result;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        float[] vector = _embedder.Embed(query);
+        float[] vector = _meivin != null ? _meivin.Embed(query) : _embedder!.Embed(query);
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
-        var options = new KnnOptions { K = request.Count > 0 ? request.Count : 150 };
+        int k = request.Count > 0 ? request.Count : 150;
+        var ids = new List<long>();
+        if (_otzaria != null)
+        {
+            var hits = _otzaria(vector, k, request.BookIds);
+            if (hits == null) return new SemanticSearchResult { Ready = false, Error = "indexBuilding" };
+            result.SearchMs = sw.Elapsed.TotalMilliseconds;
+            foreach (var hit in hits)
+            {
+                ids.Add(hit.LineId);
+                result.Results.Add(new FtsHit { LineId = hit.LineId, BookId = hit.BookId, Score = (int)(hit.Score * 1_000_000) });
+                result.Scores.Add((float)hit.Score);
+            }
+            return WithTexts(result, ids);
+        }
+        var options = new KnnOptions { K = k };
         if (request.BookIds is { Length: > 0 } books) options.Groups = books;
-        KnnResult found = _index.Search(vector, options);
+        KnnResult found = _index!.Search(vector, options);
         result.SearchMs = sw.Elapsed.TotalMilliseconds;
 
-        var ids = new List<long>(found.Hits.Count);
         foreach (var hit in found.Hits)
         {
             ids.Add(hit.Id);
             result.Results.Add(new FtsHit { LineId = hit.Id, BookId = hit.Group, Score = (int)(hit.Score * 1_000_000) });
             result.Scores.Add(hit.Score);
         }
+        return WithTexts(result, ids);
+    }
+
+    private SemanticSearchResult WithTexts(SemanticSearchResult result, List<long> ids)
+    {
         using (var corpus = new SeforimDbFtsCorpus(_dbPath, includeNotes: false))
             result.SnippetTexts = corpus.FetchSnippetTexts(ids, Array.Empty<long>());
         var lengths = new Dictionary<long, int>(result.SnippetTexts.Count);
@@ -148,7 +190,8 @@ public sealed class SemanticSearcher : IDisposable
 
     public void Dispose()
     {
-        _index.Dispose();
-        _embedder.Dispose();
+        _index?.Dispose();
+        _embedder?.Dispose();
+        _meivin?.Dispose();
     }
 }

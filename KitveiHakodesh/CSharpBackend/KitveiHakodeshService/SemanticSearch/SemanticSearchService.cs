@@ -9,9 +9,9 @@ namespace KitveiHakodeshService.SemanticSearch;
 /// (so the first search is instant), checks Pardes's pack list once a day and updates an installed pack in the
 /// background, streams install progress. Every decision is Core's.
 /// </summary>
-public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearchService> logger) : BackgroundService
+public sealed class SemanticSearchService(HttpClient http, FullTextSearchService fts, ILogger<SemanticSearchService> logger) : BackgroundService
 {
-    private readonly SemanticSearchLibrary _library = new(http);
+    private readonly SemanticSearchLibrary _library = new(http, () => fts.Coordinator);
     private readonly List<Channel<bool>> _subscribers = new();
     private CancellationToken _stopping;
 
@@ -43,11 +43,13 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
             {
                 try
                 {
-                    await _library.CheckForUpdatesAsync(stoppingToken);
                     db = DbPath;
+                    await _library.CheckForUpdatesAsync(stoppingToken, db);
                     var status = db.Length > 0 ? _library.Status(db) : null;
                     // Always up to date: a newer pack for an installed one updates by itself (our folder only).
-                    if (status != null && status.Pack.Fits && SemanticSearchLibrary.IsManaged(status.Pack, status.Folder)
+                    if (status != null && (SemanticSearchLibrary.IsOtzariaLibrary(db)
+                            ? status.Pack.Installed
+                            : status.Pack.Fits && SemanticSearchLibrary.IsManaged(status.Pack, status.Folder))
                         && status.UpdateAvailable)
                         _library.StartInstall(db);
                 }
@@ -62,7 +64,7 @@ public sealed class SemanticSearchService(HttpClient http, ILogger<SemanticSearc
 
     public async Task<SemanticSearchStatus> CheckNowAsync()
     {
-        try { await _library.CheckForUpdatesAsync(_stopping); }
+        try { await _library.CheckForUpdatesAsync(_stopping, DbPath); }
         catch (HttpRequestException ex) { logger.LogInformation("Semantic pack check failed: {Message}", ex.Message); }
         return Status();
     }

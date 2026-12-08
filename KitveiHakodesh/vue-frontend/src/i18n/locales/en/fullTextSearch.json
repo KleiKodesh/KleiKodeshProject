@@ -116,7 +116,8 @@
     "notFit": "Installed vectors are for another library release ({pack}; library {db})",
     "unsupported": {
       "otzariaLibrary": "Semantic search needs a Zayit or Pardes library (Otzaria's vectors are not supported yet).",
-      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it."
+      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it.",
+      "noFullTextIndex": "Otzaria's semantic search runs over the full-text index; build it first."
     },
     "vectors": "{n} vectors",
     "size": "Size",
