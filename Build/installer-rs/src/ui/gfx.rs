@@ -656,7 +656,7 @@ fn scaled_png(png: &'static [u8], w: i32, h: i32) -> Option<Vec<u32>> {
         scaler.Initialize(&conv, w as u32, h as u32, WICBitmapInterpolationModeHighQualityCubic).ok()?;
         let mut buf = vec![0u8; (w * h * 4) as usize];
         scaler.CopyPixels(std::ptr::null(), (w * 4) as u32, &mut buf).ok()?;
-        buf.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<u32>>()
+        buf.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect::<Vec<u32>>()
     };
     IMAGES.with(|c| c.borrow_mut().insert(key, pixels.clone()));
     Some(pixels)
