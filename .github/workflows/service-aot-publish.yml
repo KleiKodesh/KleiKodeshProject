@@ -47,7 +47,7 @@ jobs:
             -c Release -r win-x64 -p:PublishDir="$out" --nologo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # the folder indexes' native libraries (fetched by their projects' builds) must sit beside the exe
-          foreach ($dll in 'seforim_search_native.dll', 'pdftext.dll', 'onnxruntime.dll') { if (-not (Test-Path (Join-Path $out $dll))) { throw "missing $dll in the publish folder" } }
+          foreach ($dll in 'seforim_search_native.dll', 'pdfium.dll', 'onnxruntime.dll') { if (-not (Test-Path (Join-Path $out $dll))) { throw "missing $dll in the publish folder" } }
           $exe = Get-Item (Join-Path $out "KitveiHakodeshService.exe")
           "Published $($exe.FullName): $([math]::Round($exe.Length / 1MB, 1)) MB, commit $env:GITHUB_SHA"
           Get-ChildItem $out -Directory | ForEach-Object { "  $($_.Name)\ ($((Get-ChildItem $_.FullName -Recurse -File | Measure-Object).Count) files)" }

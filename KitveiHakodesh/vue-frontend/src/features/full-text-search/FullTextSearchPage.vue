@@ -429,12 +429,8 @@ async function restoreFromTab(heldBefore?: HeldSearch) {
 }
 
 onMounted(async () => {
-  if (startFresh) {
-    // The bar is moved into the options card by a Teleport one render after mount; focus before that is lost with the move.
-    await nextTick()
-    searchBarRef.value?.focus({ silent: true })
-    return
-  }
+  // A fresh page is focused by the layout's barInCard (the bar is moved into the card after mount).
+  if (startFresh) return
   const saved = await tabStore.getTabViewState(tabId)
 
   // A tab saved with the old book-id list restores as "all" (no migration of persisted data).
@@ -516,6 +512,7 @@ onBeforeUnmount(() => {
     :options-extra-tab-label="$t('fullTextSearch.semantic.tab')"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
+    @bar-in-card="searchBarRef?.focus({ silent: true })"
     :instance-key="String(tabId)"
   >
     <template #options-extra>

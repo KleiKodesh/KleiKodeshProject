@@ -53,6 +53,9 @@ public sealed class UserSpaceFolderTextSearchChunk
     /// <see cref="Relevances"/> and the line ids are sent; the page fills the other columns itself (flags = pending, blocks = -1).</summary>
     public bool AllPending { get; set; }
     public int[] LineIdLows { get; set; } = [];
+    /// <summary>Indexed search, per hit: a PDF hit's place on its page, as a fraction of the page's text (where its first marked
+    /// word is; NaN = not a PDF hit). The page shows the strip of the page image around it, found exactly by the words in pdf.js.</summary>
+    public float[] PdfCenters { get; set; } = [];
 
     public const byte FlagNote = 1;
     public const byte FlagEndnote = 2;
@@ -112,7 +115,7 @@ public sealed class UserSpaceFolderTextSearchChunk
             Count = count,
             PathOfHit = new int[count], Blocks = new int[count], Flags = new byte[count], TextEnds = new int[count], MarkEnds = new int[count],
         };
-        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; chunk.LineIdHighs = new int[count]; chunk.LineIdLows = new int[count]; }
+        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; chunk.LineIdHighs = new int[count]; chunk.LineIdLows = new int[count]; chunk.PdfCenters = new float[count]; }
         var paths = new List<string>();
         var pathIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var text = new StringBuilder();
@@ -125,6 +128,7 @@ public sealed class UserSpaceFolderTextSearchChunk
             chunk.Blocks[i] = hit.BlockIndex;
             chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0) | (hit.IsPending ? FlagPending : 0));
             if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; chunk.LineIdHighs[i] = (int)(hit.LineId >> 32); chunk.LineIdLows[i] = (int)hit.LineId; }
+            if (withIndexColumns) chunk.PdfCenters[i] = hit.PdfCenter;
             text.Append(hit.NoteLabel).Append(LabelSeparator).Append(hit.Text);
             chunk.TextEnds[i] = text.Length;
             marks.AddRange(hit.Marks);

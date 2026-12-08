@@ -229,8 +229,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 _entries.Remove(entry);
             }
             entry.IsRemoved = true;
-            entry.Cancellation.Cancel();
-            _pdfText.CancelFor(entry);
+            entry.Cancellation.Cancel();   // also stops its PDF extraction between pages
             await entry.WriteGate.WaitAsync().ConfigureAwait(false);   // its pass (or PDF put) has stopped
             using (await _searchGate.WriteAsync(CancellationToken.None).ConfigureAwait(false))      // no search reads it now
             {
@@ -376,7 +375,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     public async Task<UserSpaceFolderIndexSnippetsResult> SnippetsAsync(UserSpaceFolderIndexSnippetsRequest request, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
-        if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length) throw new ArgumentException("HitIndexes and the line id halves differ in length.");
+        if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length)
+            throw new ArgumentException("HitIndexes and the line id halves differ in length.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
         (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)

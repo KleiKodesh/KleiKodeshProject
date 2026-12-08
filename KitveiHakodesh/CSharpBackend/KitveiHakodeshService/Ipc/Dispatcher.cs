@@ -1800,6 +1800,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, ct)));
                 }
 
+                // Page images of a PDF's results on screen (one call per file: opened once, read only where needed).
+                case "pdfPageImages":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfPageImagesRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.PdfText.PdfPageImagesCommand.Run(a, ct), ct)));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 

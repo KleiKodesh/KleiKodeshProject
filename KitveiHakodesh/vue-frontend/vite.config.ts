@@ -964,10 +964,6 @@ function pdfjsResourcesPlugin(): Plugin {
   // travels with every console message the worker sends, and as a 1.8 MB data: url that stalled the page for
   // seconds on a tab switch (usePdfScroller.ts). Copied with the rest of dist into every build (KitveiHakodesh.targets).
   const WORKER = 'build/pdf.worker.min.mjs'
-  // The main PDF.js module, copied beside the worker for the service, never for the page: the folder indexer extracts
-  // the text of PDFs with this same pdf.js, both files loaded into QuickJS (PdfTextQuickJs submodule,
-  // KitveiHakodesh.Core/UserSpace/UserSpaceFolderIndexPdfText.cs).
-  const MAIN = 'build/pdf.min.mjs'
   const sandboxSource = () =>
     fs.readFileSync(path.join(root, 'build/pdf.sandbox.mjs'), 'utf8').replace(/^\/\/# sourceMappingURL=.*$/m, '') +
     '\nexport { Sandbox as KhSandbox };\n'
@@ -1002,7 +998,6 @@ function pdfjsResourcesPlugin(): Plugin {
       fs.mkdirSync(path.join(outDir, 'pdfjs-dist-res', 'build'), { recursive: true })
       fs.writeFileSync(path.join(outDir, 'pdfjs-dist-res', SANDBOX), sandboxSource())
       fs.copyFileSync(path.join(root, WORKER), path.join(outDir, 'pdfjs-dist-res', WORKER))
-      fs.copyFileSync(path.join(root, MAIN), path.join(outDir, 'pdfjs-dist-res', MAIN))
     },
   }
 }

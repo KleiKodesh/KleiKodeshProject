@@ -33,7 +33,6 @@ jobs:
             done
             echo "::error::no $asset in $repo release native-$sha after 90 min"; return 1; }
           check KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine KleiKodesh/SeforimLibrarySearchEngine seforim_search_native.dll
-          check KitveiHakodesh/CSharpBackend/PdfTextQuickJs KleiKodesh/PdfTextQuickJs pdftext.dll
       - name: Merge submodule pin update
         if: steps.meta.outputs.package-ecosystem == 'gitsubmodule'
         run: gh pr merge --merge --delete-branch "$PR_URL"

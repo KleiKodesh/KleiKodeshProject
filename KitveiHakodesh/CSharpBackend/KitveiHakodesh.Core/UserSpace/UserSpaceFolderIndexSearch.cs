@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.PdfText;
 using global::FastDocView;
 using SeforimSearch.Engine;
 
@@ -9,8 +10,9 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// so every count, cap and BM25 statistic is global), filtered to the requested folders by path prefix. Hits stream in the
 /// engine's order as they are decided; each page of hits gets its snippets located and goes out packed as the no-index folder
 /// search packs its hits (<see cref="UserSpaceFolderTextSearchChunk"/>), so the page reuses its results list.
-/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="UserSpaceIndexSet.LineTexts"/>); a FastDocView
-/// file's blocks and notes are not, so they are read back by locator through FastDocView's random-access index (the sidecar kept in
+/// <para>Texts for the snippets: the index keeps no text, only postings and positions. A PDF hit's page is read again with PDFium
+/// (<see cref="PdfiumTextExtractor.ExtractPages"/>, the reading it was indexed with; an index built before kept it,
+/// <see cref="UserSpaceIndexSet.LineTexts"/>). A FastDocView file's blocks and notes are read back by locator through FastDocView's random-access index (the sidecar kept in
 /// the folder index's directory) with the very text path they were indexed with (<see cref="UserSpaceFolderIndexFastDocViewText"/>),
 /// and handed to the engine with the hit's line id (<see cref="SearchSession.LocateLines"/>), as a library host does.</para>
 /// The caller holds the search gate (a set re-attaches indexes to its lead) for the whole run.
@@ -195,6 +197,7 @@ internal static class UserSpaceFolderIndexSearch
         var texts = new string?[hits.Length];
         var labels = new string[hits.Length];
         var reads = new List<(int Slot, string Path, int Block, int Note)>();
+        var pdfReads = new List<(int Slot, string Path, int Page)>();
         for (int i = 0; i < hits.Length; i++)
         {
             UserLineSource? source = sources[i];
@@ -207,6 +210,12 @@ internal static class UserSpaceFolderIndexSearch
                 texts[i] = storedTexts[i];
                 hit.IsPdfPage = true;
                 hit.BlockIndex = (int)source.Locator;
+            }
+            else if (UserSpaceFolderIndexPass.IsPdf(path))
+            {
+                hit.IsPdfPage = true;
+                hit.BlockIndex = (int)source.Locator;
+                pdfReads.Add((i, path, (int)source.Locator));
             }
             else
             {
@@ -227,6 +236,23 @@ internal static class UserSpaceFolderIndexSearch
             }
         });
         live.Documents.Trim();
+        // PDF pages: each file read once, its pages asked together (PDFium runs one document at a time)
+        foreach (var file in pdfReads.GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase))
+        {
+            var asked = file.ToList();
+            try
+            {
+                // FAST: read from the file only where PDFium needs it (a scanned book can be a hundred MB; reading it whole cost ~4 s
+                // per snippet request), the file kept open for the strips that follow
+                string?[] pages = PdfiumTextExtractor.ExtractPages(file.Key, asked.Select(r => r.Page).ToList());
+                for (int k = 0; k < asked.Count; k++) texts[asked[k].Slot] = pages[k];
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or DllNotFoundException)
+            {
+                // gone, locked or unreadable since its pass: its hits keep an empty text
+                HandledErrorLog.Report($"Folder search: the pages of {file.Key} could not be read for snippets", exception);
+            }
+        }
         for (int i = 0; i < hits.Length; i++)
         {
             if (result[i].Hit.IsNote) result[i].Hit.NoteLabel = labels[i] ?? "";
@@ -263,7 +289,14 @@ internal static class UserSpaceFolderIndexSearch
             hit.Marks = marks.ToArray();
             hit.Score = snippet.Score;
             hit.WordDistance = snippet.WordDistance;
+            // a PDF hit is shown as the strip of its page around its words. FAST: only their rough place is sent here; the exact boxes
+            // are found when the strip is drawn (PdfiumPageImages), never for every hit while answering snippets (that cost seconds)
+            if (hit.IsPdfPage && text.Length > 0)
+                hit.PdfCenter = (float)(snippet.Marks.Length >= 2 ? Math.Clamp(snippet.Marks[0], 0, text.Length) : start) / text.Length;
         }
+        // the rows' page images come next (PdfPageImagesCommand): their files are opened now, beside the answer, not after it
+        var pdfPaths = result.Where(r => r.Hit.IsPdfPage && r.Path.Length > 0).Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (pdfPaths.Count > 0) _ = Task.Run(() => PdfiumOpenFiles.Warm(pdfPaths));
         return result;
     }
 
