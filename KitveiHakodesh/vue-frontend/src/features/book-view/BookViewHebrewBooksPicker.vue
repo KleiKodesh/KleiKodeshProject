@@ -11,6 +11,7 @@ import {
   IconAdd16Regular,
   IconFolderOpen16Regular,
   IconDelete16Regular,
+  IconCheckmarkCircle16Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -79,6 +80,12 @@ function isOther(event: MouseEvent): boolean {
           @click="openHebrewBooksEdition(edition, isOther($event))"
         >
           <span class="hb-title-line">
+            <IconCheckmarkCircle16Filled
+              v-if="edition.isOnDisk"
+              class="hb-on-disk"
+              :title="$t('bookView.hebrewBooks.onDisk')"
+              :aria-label="$t('bookView.hebrewBooks.onDisk')"
+            />
             <span class="hb-title">{{ edition.title }}</span>
             <span v-if="edition.isBest" class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
             <span v-if="!edition.isCertain" class="hb-pill">{{ $t('bookView.hebrewBooks.possibleMatch') }}</span>
@@ -182,6 +189,13 @@ function isOther(event: MouseEvent): boolean {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Already on this computer (user's HebrewBooks folder or the app cache): opens without a download. */
+.hb-on-disk {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--status-success, var(--accent-color));
 }
 .hb-pill {
   flex-shrink: 0;
