@@ -27,7 +27,6 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1105,6 +1104,43 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
+/// A user32 function by name, if this Windows has it (older Windows 10 lacks the per-monitor
+/// DPI ones; a static import would stop the exe from starting there).
+fn user32(name: windows::core::PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    unsafe {
+        let module = GetModuleHandleW(w!("user32.dll")).ok()?;
+        GetProcAddress(module, name)
+    }
+}
+
+/// The window's DPI (Windows 10 1607 and later), else the screen's.
+fn dpi_of(hwnd: HWND) -> u32 {
+    unsafe {
+        if let Some(f) = user32(windows::core::s!("GetDpiForWindow")) {
+            let f: unsafe extern "system" fn(HWND) -> u32 = std::mem::transmute(f);
+            return f(hwnd).max(96);
+        }
+        use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
+        let dc = GetDC(None);
+        let dpi = GetDeviceCaps(dc, LOGPIXELSX);
+        ReleaseDC(None, dc);
+        (dpi.max(96)) as u32
+    }
+}
+
+/// The window size for a client area at this DPI (frame and title bar at that DPI where Windows can).
+fn adjust_for_dpi(frame: &mut RECT, dpi: u32) {
+    unsafe {
+        if let Some(f) = user32(windows::core::s!("AdjustWindowRectExForDpi")) {
+            let f: unsafe extern "system" fn(*mut RECT, WINDOW_STYLE, BOOL, WINDOW_EX_STYLE, u32) -> BOOL = std::mem::transmute(f);
+            let _ = f(frame, STYLE, BOOL(0), WINDOW_EX_STYLE::default(), dpi);
+        } else {
+            let _ = AdjustWindowRectEx(frame, STYLE, false, WINDOW_EX_STYLE::default());
+        }
+    }
+}
+
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
 
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -1112,7 +1148,7 @@ static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::n
 pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
     STARTED.get_or_init(std::time::Instant::now);
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // DPI awareness (per monitor) comes from the manifest (assets/app.manifest).
         let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let class = w!("KleiKodeshSetup");
         let wc = WNDCLASSW {
@@ -1258,11 +1294,11 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             None,
         )
         .map_err(|e| e.to_string())?;
-        let dpi = GetDpiForWindow(hwnd).max(96);
+        let dpi = dpi_of(hwnd);
         let s = dpi as f32 / 96.0;
         // The client area at this screen's scale, centred on the work area.
         let mut frame = RECT { left: 0, top: 0, right: (SIZE.0 * s).round() as i32, bottom: (SIZE.1 * s).round() as i32 };
-        let _ = AdjustWindowRectExForDpi(&mut frame, STYLE, false, WINDOW_EX_STYLE::default(), dpi);
+        adjust_for_dpi(&mut frame, dpi);
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
