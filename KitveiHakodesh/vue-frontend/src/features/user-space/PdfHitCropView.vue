@@ -16,7 +16,10 @@ const props = defineProps<{
   center: number
   words: string[]
   failed?: boolean
+  /** The list's zoom (zoom x text size; 1 = as wide as the row): the strip grows / shrinks with the text. */
+  scale?: number
 }>()
+const scale = computed(() => Math.min(4, Math.max(0.3, props.scale ?? 1)))
 
 const root = ref<HTMLElement | null>(null)
 const image = shallowRef<PageImage | null>(null)
@@ -26,13 +29,17 @@ const mountedAt = performance.now()
 
 /** Asks again once when a shown image breaks (its URL was dropped from the kept pages while this row still held it). */
 let retried = false
+let lastAsked = ''
 function load() {
   const el = root.value
   if (!el || props.page < 1 || !seen) return
-  const width = pageImageWidth(el.clientWidth || 600, el.ownerDocument.defaultView?.devicePixelRatio ?? 1)
-  const asked = `${props.path}|${props.page}`
+  // drawn at the size shown: a zoomed-in strip is drawn wider (sharp), not stretched
+  const width = pageImageWidth((el.clientWidth || 600) * scale.value, el.ownerDocument.defaultView?.devicePixelRatio ?? 1)
+  const asked = `${props.path}|${props.page}|${width}`
+  lastAsked = asked
   void pdfPageImage(props.path, props.page, width, props.words, props.center).then((got) => {
-    if (`${props.path}|${props.page}` !== asked) return
+    // a newer ask (another page, or another width after a zoom) owns the row now
+    if (lastAsked !== asked) return
     if (!got.url) { broken.value = true; return }
     image.value = got
     if (import.meta.env.DEV) console.debug(`[folder search] strip shown ${Math.round(performance.now() - mountedAt)} ms after its row mounted (page ${props.page})`)
@@ -62,8 +69,34 @@ onMounted(() => {
   observer.observe(el)
 })
 onBeforeUnmount(() => observer?.disconnect())
+// zoomed: drawn again at the new size, the old drawing shown (stretched) until it comes; a wheel zoom's steps settle first
+let zoomTimer: ReturnType<typeof setTimeout> | null = null
+watch(scale, () => {
+  if (zoomTimer != null) clearTimeout(zoomTimer)
+  zoomTimer = setTimeout(() => { zoomTimer = null; load() }, 250)
+})
+onBeforeUnmount(() => { if (zoomTimer != null) clearTimeout(zoomTimer) })
 watch(() => `${props.path}|${props.page}|${props.center}|${props.words.join('')}`, () => { image.value = null; broken.value = false; retried = false; load() })
 
+/** The strip box: as wide as the row, as tall as the drawn strip at the zoom (so zooming in makes the row taller). */
+const boxStyle = computed(() => ({ aspectRatio: `1 / ${0.3 * scale.value}` }))
+/** The drawn strip inside the box: `scale` x the row's width. Zoomed in, it is wider than the row: shifted to keep the words in
+ *  view (else its right edge, where Hebrew lines start); zoomed out, it sits at the right. */
+const frameStyle = computed(() => {
+  const s = scale.value
+  let left = 100 - s * 100
+  const m = image.value?.marks
+  if (s > 1) {
+    let center = 1
+    if (m && m.length >= 4) {
+      let lo = 1, hi = 0
+      for (let i = 0; i + 3 < m.length; i += 4) { lo = Math.min(lo, m[i]!); hi = Math.max(hi, m[i + 2]!) }
+      center = (lo + hi) / 2
+    }
+    left = Math.min(0, Math.max(100 - s * 100, 50 - center * s * 100))
+  }
+  return { width: `${s * 100}%`, left: `${left}%` }
+})
 const marks = computed(() => {
   const m = image.value?.marks ?? new Float32Array(0)
   const boxes: Record<string, string>[] = []
@@ -80,11 +113,13 @@ const marks = computed(() => {
 <template>
   <div ref="root" class="pdf-hit-crop">
     <slot v-if="failed || broken" />
-    <div v-else-if="image" class="strip">
-      <img :src="image.url" alt="" draggable="false" @error="onImageError" />
-      <span v-for="(box, i) in marks" :key="i" class="mark" :style="box" />
+    <div v-else-if="image" class="strip" :style="boxStyle">
+      <div class="frame" :style="frameStyle">
+        <img :src="image.url" alt="" draggable="false" @error="onImageError" />
+        <span v-for="(box, i) in marks" :key="i" class="mark" :style="box" />
+      </div>
     </div>
-    <div v-else class="strip loading"><LoadingAnimation /></div>
+    <div v-else class="strip loading" :style="boxStyle"><LoadingAnimation /></div>
   </div>
 </template>
 
@@ -95,11 +130,16 @@ const marks = computed(() => {
   /* every strip as tall (Core PdfiumPageImages.StripHeightOfWidth), loading or drawn: rows never change height */
   aspect-ratio: 1 / 0.3;
   overflow: hidden;
-  background: #fff;
   border-radius: 2px;
 }
 .strip.loading {
   background: none;
+}
+.frame {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #fff;
 }
 .strip img {
   position: absolute;

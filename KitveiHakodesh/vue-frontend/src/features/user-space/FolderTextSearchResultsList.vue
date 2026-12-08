@@ -127,6 +127,9 @@ function wordsToBox(index: number): string[] {
   return marked.length ? marked : props.query.split(/\s+/).filter(Boolean)
 }
 
+/** The strips' zoom: the list's zoom and text size, as the text's (1 = the strip as wide as the row). */
+const stripScale = computed(() => ((props.zoom ?? 100) / 100) * (settingsStore.fontSize / 100))
+
 /** The PDF row whose whole page shows in the preview dialog (the eye button); null = none. */
 const preview = ref<{ path: string; page: number; words: string[]; title: string } | null>(null)
 function openPreview(index: number) {
@@ -298,6 +301,7 @@ function markedHtml(row: number): string {
             :center="results.pdfCenterOf(index)"
             :words="results.isPending(index) ? [] : wordsToBox(index)"
             :failed="!results.isPending(index) && !results.isPdfPage(index)"
+            :scale="stripScale"
           >
             <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
           </PdfHitCropView>
