@@ -75,7 +75,8 @@ jobs:
 
       - name: kk_qpdf.dll
         run: |
-          F="-Os -ffunction-sections -fdata-sections"
+          # -O2, not -Os: GCC 16 at -Os calls std::string(string&&) out of line, absent from static libstdc++.
+          F="-O2 -ffunction-sections -fdata-sections"
           cmake -S src-qpdf -B b-qpdf -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF \
             -DREQUIRE_CRYPTO_NATIVE=ON -DUSE_IMPLICIT_CRYPTO=OFF -DBUILD_DOC=OFF -DINSTALL_EXAMPLES=OFF \
             -DZLIB_H_PATH=/mingw64/include -DZLIB_LIB_PATH=/mingw64/lib/libz.a \
