@@ -13,6 +13,7 @@ import { highlightFastDocViewSearchMatches } from '@/features/fast-doc-view/fast
 import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
+import PdfHitCropView from './PdfHitCropView.vue'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
@@ -240,7 +241,15 @@ function markedHtml(row: number): string {
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
           <span v-else-if="results.isPdfPage(index)" class="note-label">{{ $t('userSpace.folderSearchPdfPage', { page: results.blockOf(index) }) }}</span>
-          <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
+          <PdfHitCropView
+            v-if="results.isPdfPage(index) && results.cropOf(index)"
+            :path="results.pathOf(index)"
+            :page="results.blockOf(index)"
+            :crop="results.cropOf(index)!"
+          >
+            <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
+          </PdfHitCropView>
+          <FullTextSearchSnippet v-else :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
         </SearchResultRow>
       </template>
     </SearchResultsScroller>

@@ -30,6 +30,19 @@ export interface FolderSearchWireChunk {
   lineIdLows?: number[]
   /** Every hit is pending: only paths, pathOfHit, relevances and the line ids are sent (the rest is filled here). */
   allPending?: boolean
+  /** Indexed folder search, snippets only: per hit a PDF hit's page strip (top, bottom fractions of the page height; NaN = none),
+   *  where its word boxes end in `cropMarks`, and the boxes (left, top, right, bottom: x of the page width, y of the strip). */
+  cropBands?: number[] | Float32Array
+  cropMarkEnds?: number[]
+  cropMarks?: number[] | Float32Array
+}
+
+/** A PDF hit's strip of its page: shown cut from the page's image (pdfPageImages), the marked words boxed over it. */
+export interface PdfHitCrop {
+  top: number
+  bottom: number
+  /** 4 numbers per box: left, top, right, bottom (x a fraction of the page width, y of the strip's height). */
+  marks: Float32Array
 }
 
 /** Where the snippets of an indexed search's pending hits are asked for (Core UserSpaceFolderIndexSnippetsRequest). */
@@ -126,6 +139,7 @@ interface LoadedHit {
   marks: Int32Array
   block: number
   flags: number
+  crop?: PdfHitCrop
 }
 
 const utf8 = new TextDecoder()
@@ -392,6 +406,9 @@ export class FolderSearchResults {
     return c.marks.subarray(hit > 0 ? c.markEnds[hit - 1]! : 0, c.markEnds[hit]!)
   }
 
+  /** A PDF hit's page strip, once its snippet came (none: the row shows the text). */
+  cropOf(row: number): PdfHitCrop | undefined { return this.loaded.get(this.globalRow(row))?.crop }
+
   private regionOf(row: number): { label: string; text: string } {
     const global = this.globalRow(row)
     const done = this.loaded.get(global)
@@ -489,7 +506,16 @@ export class FolderSearchResults {
         }
         const region = text.slice(k > 0 ? got.textEnds[k - 1]! : 0, got.textEnds[k]!)
         const at = region.indexOf(LABEL_SEPARATOR)
+        const bands = answer.chunk.cropBands
+        const top = bands?.[k * 2] ?? NaN
+        const markEnds = answer.chunk.cropMarkEnds
+        const crop = Number.isNaN(top) ? undefined : {
+          top,
+          bottom: bands![k * 2 + 1]!,
+          marks: Float32Array.from((answer.chunk.cropMarks ?? []).slice(k > 0 ? markEnds![k - 1]! : 0, markEnds![k]!)),
+        }
         this.loaded.set(rows[k]!, {
+          crop,
           label: at < 0 ? '' : region.slice(0, at),
           text: at < 0 ? region : region.slice(at + 1),
           marks: got.marks.slice(k > 0 ? got.markEnds[k - 1]! : 0, got.markEnds[k]!),

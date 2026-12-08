@@ -53,6 +53,13 @@ public sealed class UserSpaceFolderTextSearchChunk
     /// <see cref="Relevances"/> and the line ids are sent; the page fills the other columns itself (flags = pending, blocks = -1).</summary>
     public bool AllPending { get; set; }
     public int[] LineIdLows { get; set; } = [];
+    /// <summary>Indexed search, per hit: a PDF hit's page strip as (top, bottom) fractions of the page height, NaN for none
+    /// (the row shows the text). The page asks for the strip's image when the row is shown (pdfPageCrops).</summary>
+    public float[] CropBands { get; set; } = [];
+    /// <summary>Per hit: where its marked-word boxes end in <see cref="CropMarks"/>; each box is 4 numbers (left, top, right,
+    /// bottom): x a fraction of the page width, y of the strip's height.</summary>
+    public int[] CropMarkEnds { get; set; } = [];
+    public float[] CropMarks { get; set; } = [];
 
     public const byte FlagNote = 1;
     public const byte FlagEndnote = 2;
@@ -112,7 +119,8 @@ public sealed class UserSpaceFolderTextSearchChunk
             Count = count,
             PathOfHit = new int[count], Blocks = new int[count], Flags = new byte[count], TextEnds = new int[count], MarkEnds = new int[count],
         };
-        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; chunk.LineIdHighs = new int[count]; chunk.LineIdLows = new int[count]; }
+        if (withIndexColumns) { chunk.NoteIndexes = new int[count]; chunk.Scores = new int[count]; chunk.WordDistances = new int[count]; chunk.Relevances = new float[count]; chunk.LineIdHighs = new int[count]; chunk.LineIdLows = new int[count]; chunk.CropBands = new float[count * 2]; chunk.CropMarkEnds = new int[count]; }
+        var cropMarks = new List<float>();
         var paths = new List<string>();
         var pathIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         var text = new StringBuilder();
@@ -125,6 +133,13 @@ public sealed class UserSpaceFolderTextSearchChunk
             chunk.Blocks[i] = hit.BlockIndex;
             chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0) | (hit.IsPending ? FlagPending : 0));
             if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; chunk.LineIdHighs[i] = (int)(hit.LineId >> 32); chunk.LineIdLows[i] = (int)hit.LineId; }
+            if (withIndexColumns)
+            {
+                chunk.CropBands[i * 2] = hit.Crop?.Top ?? float.NaN;
+                chunk.CropBands[i * 2 + 1] = hit.Crop?.Bottom ?? float.NaN;
+                if (hit.Crop is { } crop) cropMarks.AddRange(crop.Marks);
+                chunk.CropMarkEnds[i] = cropMarks.Count;
+            }
             text.Append(hit.NoteLabel).Append(LabelSeparator).Append(hit.Text);
             chunk.TextEnds[i] = text.Length;
             marks.AddRange(hit.Marks);
@@ -132,6 +147,7 @@ public sealed class UserSpaceFolderTextSearchChunk
         }
         chunk.Paths = paths.ToArray();
         chunk.Marks = marks.ToArray();
+        if (withIndexColumns) chunk.CropMarks = cropMarks.ToArray();
         chunk.Text = Encoding.UTF8.GetBytes(text.ToString());
         return chunk;
     }

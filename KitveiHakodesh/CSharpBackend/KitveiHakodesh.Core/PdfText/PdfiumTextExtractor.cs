@@ -8,7 +8,8 @@ namespace KitveiHakodesh.Core.PdfText;
 /// </summary>
 public static class PdfiumTextExtractor
 {
-    private static readonly object Gate = new();
+    /// <summary>Every PDFium call runs under this lock (PdfiumPageCrop too).</summary>
+    internal static readonly object Gate = new();
     private static bool _initialised;
 
     /// <summary>The text of pages 1..<paramref name="maxPages"/> (0: all); [i] = page i + 1, null for a page PDFium could not
@@ -48,7 +49,7 @@ public static class PdfiumTextExtractor
 
     /// <summary>Opens the document, runs <paramref name="read"/>, closes it. The lock is taken per PDFium call group (open, each
     /// page, close), not for the whole document: a snippet's few pages never wait for a whole book being indexed.</summary>
-    private static unsafe T WithDocument<T>(byte[] pdf, Func<nint, T> read)
+    internal static unsafe T WithDocument<T>(byte[] pdf, Func<nint, T> read)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         // the bytes stay pinned while the document is open (PDFium reads them in place)

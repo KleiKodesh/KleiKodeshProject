@@ -1737,6 +1737,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, ct)));
                 }
 
+                // Page-strip images of a PDF's results on screen (one call per file: read and opened once, each page loaded once).
+                case "pdfPageCrops":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfPageCropsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.PdfText.PdfPageCropsCommand.Run(a, ct), ct)));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 

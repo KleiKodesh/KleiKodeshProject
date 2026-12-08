@@ -936,6 +936,12 @@ export async function folderIndexSnippets(request: {
   return serviceCall('userSpaceFolderIndexSnippets', request)
 }
 
+/** Page images of one PDF, drawn by the service (PDFium) `widthPx` wide: per page its PNG (empty: not drawable). `bands` holds
+ *  (top, bottom) fractions of each page's height (0, 1 = the whole page). One call per file: read and opened once. */
+export async function pdfPageCrops(request: { path: string; pages: number[]; bands: number[]; widthPx: number }): Promise<{ pngs: Uint8Array[] }> {
+  return serviceCall('pdfPageCrops', request)
+}
+
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */
 export async function folderIndexAdd(folder: string): Promise<{ folder: string; indexFolder: string; created: boolean }> {
   return serviceCall('userSpaceFolderIndexAdd', { folder })

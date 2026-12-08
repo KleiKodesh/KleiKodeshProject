@@ -45,6 +45,44 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDFText_GetText")]
     internal static unsafe partial int TextGetText(nint textPage, int start, int count, char* buffer);
 
+    /// <summary>The box of character <paramref name="index"/> in page points (PDF space: y grows upward). False: no box.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFText_GetCharBox")]
+    internal static unsafe partial int TextGetCharBox(nint textPage, int index, double* left, double* right, double* bottom, double* top);
+
+    [LibraryImport(Library, EntryPoint = "FPDF_GetPageWidthF")]
+    internal static partial float GetPageWidthF(nint page);
+
+    [LibraryImport(Library, EntryPoint = "FPDF_GetPageHeightF")]
+    internal static partial float GetPageHeightF(nint page);
+
+    /// <summary>The page's /Rotate in quarter turns (0-3).</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFPage_GetRotation")]
+    internal static partial int PageGetRotation(nint page);
+
+    /// <summary>A BGRx bitmap (alpha 0: 4 bytes per pixel, the 4th unused).</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_Create")]
+    internal static partial nint BitmapCreate(int width, int height, int alpha);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_FillRect")]
+    internal static partial int BitmapFillRect(nint bitmap, int left, int top, int width, int height, uint color);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_GetBuffer")]
+    internal static partial nint BitmapGetBuffer(nint bitmap);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_GetStride")]
+    internal static partial int BitmapGetStride(nint bitmap);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBitmap_Destroy")]
+    internal static partial void BitmapDestroy(nint bitmap);
+
+    /// <summary>Draws the page scaled to <paramref name="sizeX"/> x <paramref name="sizeY"/> pixels at (<paramref name="startX"/>,
+    /// <paramref name="startY"/>) of the bitmap (negative = the part above / left of the bitmap is cut off).</summary>
+    [LibraryImport(Library, EntryPoint = "FPDF_RenderPageBitmap")]
+    internal static partial void RenderPageBitmap(nint bitmap, nint page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
+
+    /// <summary>FPDF_RenderPageBitmap flags: annotations drawn.</summary>
+    internal const int RenderAnnotations = 0x01;
+
     /// <summary>FPDF_GetLastError codes.</summary>
     internal static string ErrorText(uint code) => code switch
     {
