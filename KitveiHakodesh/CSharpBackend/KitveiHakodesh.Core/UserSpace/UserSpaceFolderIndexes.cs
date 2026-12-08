@@ -376,7 +376,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     public async Task<UserSpaceFolderIndexSnippetsResult> SnippetsAsync(UserSpaceFolderIndexSnippetsRequest request, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
-        if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length) throw new ArgumentException("HitIndexes and the line id halves differ in length.");
+        if (request.HitIndexes.Length != request.LineIdHighs.Length || request.HitIndexes.Length != request.LineIdLows.Length
+            || (request.PageTexts.Length != 0 && request.PageTexts.Length != request.HitIndexes.Length)) throw new ArgumentException("HitIndexes and the line id halves or PageTexts differ in length.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
         (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
@@ -397,7 +398,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 }
                 UserSpaceFolderIndexSearch.Live chosen = live;
                 // the files are read outside the search's lock: requests of one search (the window, the rows ahead) run side by side
-                UserSpaceFolderTextSearchChunk? chunk = await Task.Run(() => UserSpaceFolderIndexSearch.Snippets(chosen, request.HitIndexes, lineIds), linked.Token).ConfigureAwait(false);
+                UserSpaceFolderTextSearchChunk? chunk = await Task.Run(() => UserSpaceFolderIndexSearch.Snippets(chosen, request.HitIndexes, lineIds, request.PageTexts), linked.Token).ConfigureAwait(false);
                 if (chunk is not null) return new UserSpaceFolderIndexSnippetsResult { SearchId = chosen.Id, Chunk = chunk };
                 // closed meanwhile (it fell out of the kept searches): opened again, once
                 if (attempt > 0) throw new InvalidOperationException("The folder search was closed while its snippets were read, twice.");

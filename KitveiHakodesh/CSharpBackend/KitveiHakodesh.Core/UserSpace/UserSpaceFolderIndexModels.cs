@@ -125,6 +125,9 @@ public sealed class UserSpaceFolderIndexSnippetsRequest
     /// <summary>Per hit: its engine line id, as the chunk's two halves (<see cref="UserSpaceFolderTextSearchChunk.LineIdHighs"/>).</summary>
     public int[] LineIdHighs { get; set; } = [];
     public int[] LineIdLows { get; set; } = [];
+    /// <summary>Per hit (or empty): the text of a PDF hit's page as the page's pdf.js extracted it, for a hit that came back with
+    /// <see cref="UserSpaceFolderTextSearchChunk.FlagNeedsPageText"/> (the index keeps no PDF text); null for the others.</summary>
+    public string?[] PageTexts { get; set; } = [];
     public long LineId(int i) => ((long)LineIdHighs[i] << 32) | (uint)LineIdLows[i];
 }
 

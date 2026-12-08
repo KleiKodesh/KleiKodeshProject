@@ -8,8 +8,8 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// <summary>
 /// The page texts of the PDFs a folder pass found new or changed (<see cref="UserSpaceFolderIndexMeta.PdfsWaitingForText"/>, the
 /// queue that survives a restart): extracted in the background with the app's own pdf.js (the files the page uses, run in QuickJS
-/// through PdfTextQuickJs), one engine line per page (locator = 1-based page, text stored: a PDF's text is not read back from the
-/// file), then put into the folder's index.
+/// through PdfTextQuickJs), one engine line per page (locator = 1-based page), then put into the folder's index. The text is NOT kept (postings and
+/// positions only): the page extracts a shown hit's page with its own pdf.js and sends it with the snippet request.
 /// <list type="bullet">
 /// <item><b>Threads.</b> min(cores / 2, 4) below-normal threads (OS background mode), each with its own QuickJS extractor (64 MB
 /// stack: pdf.js recurses deeply on some files). An idle thread frees its extractor.</item>
@@ -345,7 +345,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             using (SeforimIndexWriter writer = entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: true))
             {
                 foreach (BatchItem item in live)
-                    writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: true);
+                    writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: false);
                 writer.Commit();
             }
             lock (entry.State)

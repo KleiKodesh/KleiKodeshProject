@@ -9,8 +9,10 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// so every count, cap and BM25 statistic is global), filtered to the requested folders by path prefix. Hits stream in the
 /// engine's order as they are decided; each page of hits gets its snippets located and goes out packed as the no-index folder
 /// search packs its hits (<see cref="UserSpaceFolderTextSearchChunk"/>), so the page reuses its results list.
-/// <para>Texts for the snippets: a PDF's pages are stored in the index (<see cref="UserSpaceIndexSet.LineTexts"/>); a FastDocView
-/// file's blocks and notes are not, so they are read back by locator through FastDocView's random-access index (the sidecar kept in
+/// <para>Texts for the snippets: the index keeps no text, only postings and positions. A PDF hit's page is extracted by the page
+/// with its own pdf.js: a first request answers it with <see cref="UserSpaceFolderTextSearchChunk.FlagNeedsPageText"/>, the next
+/// one brings the text (<see cref="UserSpaceFolderIndexSnippetsRequest.PageTexts"/>; an index built before kept it,
+/// <see cref="UserSpaceIndexSet.LineTexts"/>). A FastDocView file's blocks and notes are read back by locator through FastDocView's random-access index (the sidecar kept in
 /// the folder index's directory) with the very text path they were indexed with (<see cref="UserSpaceFolderIndexFastDocViewText"/>),
 /// and handed to the engine with the hit's line id (<see cref="SearchSession.LocateLines"/>), as a library host does.</para>
 /// The caller holds the search gate (a set re-attaches indexes to its lead) for the whole run.
@@ -167,7 +169,7 @@ internal static class UserSpaceFolderIndexSearch
 
     /// <summary>The snippets of hits the page shows, by their place in the live search's order, packed in the order asked; null when
     /// the search was closed meanwhile.</summary>
-    internal static UserSpaceFolderTextSearchChunk? Snippets(Live live, long[] hitIndexes, long[] lineIds)
+    internal static UserSpaceFolderTextSearchChunk? Snippets(Live live, long[] hitIndexes, long[] lineIds, string?[] pageTexts)
     {
         var hits = new PlacedHit[hitIndexes.Length];
         for (int i = 0; i < hits.Length; i++) hits[i] = new PlacedHit(0, lineIds[i], 0);
@@ -177,14 +179,14 @@ internal static class UserSpaceFolderIndexSearch
             // a search opened again for a restored tab has pulled nothing yet: its hits up to the ones asked come first
             if (hitIndexes.Length > 0) live.Session.Pull(hitIndexes.Max() + 1);
         }
-        if (Locate(live, hits, hitIndexes) is not { } located) return null;
+        if (Locate(live, hits, hitIndexes, pageTexts) is not { } located) return null;
         return located.Count == 0 ? new UserSpaceFolderTextSearchChunk() : UserSpaceFolderTextSearchChunk.PackAll(located, withIndexColumns: true)[0];
     }
 
     /// <summary>The snippets of hits, one entry per hit in order. A hit whose text cannot be read now (file gone, changed since its last
     /// pass, unreadable) keeps an empty text. The texts are read outside <see cref="Live.Lock"/>; only locating them takes it. Null
     /// when the search was closed meanwhile.</summary>
-    private static List<(string, UserSpaceFolderTextSearchPreview)>? Locate(Live live, PlacedHit[] hits, long[] hitIndexes)
+    private static List<(string, UserSpaceFolderTextSearchPreview)>? Locate(Live live, PlacedHit[] hits, long[] hitIndexes, string?[] pageTexts)
     {
         var ids = hits.Select(h => h.LineId).ToList();
         IReadOnlyList<UserLineSource?> sources = live.Set.LineSources(ids);
@@ -207,6 +209,14 @@ internal static class UserSpaceFolderIndexSearch
                 texts[i] = storedTexts[i];
                 hit.IsPdfPage = true;
                 hit.BlockIndex = (int)source.Locator;
+            }
+            else if (UserSpaceFolderIndexPass.IsPdf(path))
+            {
+                hit.IsPdfPage = true;
+                hit.BlockIndex = (int)source.Locator;
+                // the page's pdf.js extracts it; without its text yet the hit goes back asking for it
+                if (i < pageTexts.Length && pageTexts[i] is { } pageText) texts[i] = pageText;
+                else hit.NeedsPageText = true;
             }
             else
             {

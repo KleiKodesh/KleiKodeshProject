@@ -45,6 +45,8 @@ public sealed class UserSpaceFolderTextSearchPreview
     /// <summary>Indexed search: the engine line id, and whether the hit goes out without its text (asked for when shown).</summary>
     [IgnoreMember] public long LineId { get; set; }
     [IgnoreMember] public bool IsPending { get; set; }
+    /// <summary>Indexed search: a PDF page whose text the page has to extract and send (<see cref="UserSpaceFolderTextSearchChunk.FlagNeedsPageText"/>).</summary>
+    [IgnoreMember] public bool NeedsPageText { get; set; }
 }
 
 /// <summary>A scope searched before: its folders (or single files) less what was skipped under them. A follow-up

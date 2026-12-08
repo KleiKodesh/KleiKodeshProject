@@ -17,6 +17,7 @@ import {
   removeFolderSearchCache, resumeFolderSearchCache, updateFolderSearchState, type FolderFocusSource, type FolderSearchCacheMeta, type FolderSearchDescription,
 } from './folderSearchCacheStore'
 import type { FolderSearchChunk } from './folderSearchResults'
+import { readPdfPageTexts } from './folderIndexPdfPageTexts'
 
 /**
  * How often the page asks for the hits found so far. Also the flush cadence, as on the library
@@ -74,8 +75,10 @@ interface RunOptions {
 export function useFolderTextSearch(tabId: string) {
   const results = new FolderSearchResults()
   // an indexed search sends its hits without their text; the rows on screen ask for their snippets (Core SnippetsAsync)
-  results.snippetLoader = (source, hitIndexes, lineIdHighs, lineIdLows) =>
-    folderIndexSnippets({ searchId: source.searchId, options: source.options, folders: source.folders, hitIndexes, lineIdHighs, lineIdLows })
+  results.snippetLoader = (source, hitIndexes, lineIdHighs, lineIdLows, pageTexts) =>
+    folderIndexSnippets({ searchId: source.searchId, options: source.options, folders: source.folders, hitIndexes, lineIdHighs, lineIdLows, pageTexts })
+  // the index keeps no PDF text: a PDF hit's page is extracted here with the app's pdf.js
+  results.pdfPageTexts = readPdfPageTexts
   const settings = useSettingsStore()
   /** Bumped when `results` grows or its scope changes; `generation` when it is rebuilt (new search, clear, restore). */
   const version = ref(0)
