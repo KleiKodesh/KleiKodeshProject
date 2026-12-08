@@ -51,8 +51,18 @@ public static class PdfCompressFiles
         Directory.CreateDirectory(BackupDirectory);
         string backup = Path.Combine(BackupDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + "-" + fi.Name);
         File.Copy(original, backup);                       // backup first, original still in place
-        File.Replace(temp, original, null, ignoreMetadataErrors: true); // same volume: atomic swap
-        return backup;
+        // Same volume: atomic swap. The viewer may still be reading the file (range requests):
+        // a sharing violation gets a few short retries, then the error goes back whole.
+        for (int attempt = 1; ; attempt++)
+        {
+            try { File.Replace(temp, original, null, ignoreMetadataErrors: true); return backup; }
+            catch (IOException) when (attempt < 5) { Thread.Sleep(300 * attempt); }
+            catch
+            {
+                File.Delete(backup); // original untouched: drop the copy, keep the temp for Discard
+                throw;
+            }
+        }
     }
 
     /// <summary>The user confirmed the result: delete its backup.</summary>
