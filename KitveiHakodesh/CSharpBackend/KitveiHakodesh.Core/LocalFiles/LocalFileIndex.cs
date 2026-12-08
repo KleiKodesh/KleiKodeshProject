@@ -177,6 +177,15 @@ namespace KitveiHakodesh.Core.LocalFiles
         private const string EngineSubfolder = "engine";
         private const string EngineSchemaFile = "schema_spec.json";   // written by the engine's Create
 
+        /// <summary>True when a crawled index can be reopened cheaply: the engine index plus at
+        /// least one drive's USN cursor (saved once that drive is crawled; the reopen then replays
+        /// only the changes). A copy without journal access (console / portable) has no cursors
+        /// and re-crawls on every open, so it reads as not built. Cheap file checks only.</summary>
+        public static bool IsBuilt(string indexPath) =>
+            File.Exists(System.IO.Path.Combine(indexPath, EngineSubfolder, EngineSchemaFile))
+            && System.IO.Directory.Exists(indexPath)
+            && System.IO.Directory.EnumerateFiles(indexPath, "usn_cursor_*.bin").Any();
+
         /// <summary>Deletes an old Lucene index's own files from <paramref name="indexPath"/> (its
         /// segments files, write lock, codec files "_N.ext"), never anything else there.</summary>
         private static void DeleteLuceneFiles(string indexPath)

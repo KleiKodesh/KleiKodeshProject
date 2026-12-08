@@ -46,6 +46,9 @@ public sealed class LocalFileIndexService : IDisposable
 
     public void Warmup() => _coordinator.Warmup();
 
+    /// <summary>A crawled local-file index is on disk already.</summary>
+    public bool IsBuiltOnDisk => _coordinator.IsBuiltOnDisk;
+
     /// <summary>True while the local-file index is building, searching or applying a live
     /// update — the idle memory trimmer must not run then.</summary>
     public bool IsBusy => _coordinator.IsBusy;

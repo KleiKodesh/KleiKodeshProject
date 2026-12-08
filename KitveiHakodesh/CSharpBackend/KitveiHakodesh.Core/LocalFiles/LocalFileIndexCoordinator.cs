@@ -641,6 +641,9 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         });
     }
 
+    /// <summary>A crawled index is on disk (see <see cref="LocalFileIndex.IsBuilt"/>).</summary>
+    public bool IsBuiltOnDisk => LocalFileIndex.IsBuilt(IndexPath);
+
     /// <summary>
     /// Fire-and-forget warm-up: open the index and start the build so the first
     /// real query is fast. Errors are swallowed — it's a best-effort hint.
