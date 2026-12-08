@@ -1212,9 +1212,12 @@ public sealed class SeforimDbFtsIndexCoordinator
             Mark("fetch");
         }
         Mark("end");
-        _log(FtsIndexLogLevel.Information, "FTS search timing: " + clock.ElapsedMilliseconds + " ms, " + hits + " hits in " + batches
-            + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value)), null);
+        SearchTimingLog.Log("FTS search timing: " + clock.ElapsedMilliseconds + " ms, " + hits + " hits in " + batches
+            + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value)));
     }
+
+    /// <summary>logs\fts-search.log beside the app: the service's own log goes to the console only.</summary>
+    private static readonly FileLogger SearchTimingLog = FileLogger.InLogsFolder("fts-search.log");
 
     // ── Indexing-progress stream (ftsIndexProgressStream) ────────────────────────
     // Event-driven push: the build's progress callback signals every subscriber, and
