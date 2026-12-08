@@ -14,7 +14,8 @@ import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
 import PdfHitCropView from './PdfHitCropView.vue'
-import { IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
+import { IconEye24Regular, IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
+import PdfPagePreviewDialog from './PdfPagePreviewDialog.vue'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
@@ -108,7 +109,7 @@ async function ensureRows(start: number, end: number): Promise<void> {
 function isPdfRow(index: number): boolean {
   return props.results.isPdfPage(index) || (props.results.isPending(index) && /\.pdf$/i.test(props.results.pathOf(index)))
 }
-/** PDF rows the reader switched to their text (the eye button); the others show the page strip. */
+/** PDF rows the reader switched to their text (the T button); the others show the page strip. */
 const textRows = ref(new Set<number>())
 function showsText(index: number): boolean { return textRows.value.has(props.results.globalRow(index)) }
 function toggleText(index: number) {
@@ -124,6 +125,14 @@ watch(() => props.generation, () => { textRows.value = new Set() })
 function wordsToBox(index: number): string[] {
   const marked = props.results.markedWordsOf(index)
   return marked.length ? marked : props.query.split(/\s+/).filter(Boolean)
+}
+
+/** The PDF row whose whole page shows in the preview dialog (the eye button); null = none. */
+const preview = ref<{ path: string; page: number; words: string[]; title: string } | null>(null)
+function openPreview(index: number) {
+  if (props.results.isPending(index)) return
+  const path = props.results.pathOf(index)
+  preview.value = { path, page: props.results.blockOf(index), words: wordsToBox(index), title: fileName(path) }
 }
 
 async function openRow(index: number, openInNewTab = false) {
@@ -267,6 +276,14 @@ function markedHtml(row: number): string {
           <template v-if="isPdfRow(index)" #actions>
             <button
               class="row-mode-btn"
+              :title="$t('userSpace.folderSearchShowWholePage')"
+              :disabled="results.isPending(index)"
+              @click.stop="openPreview(index)"
+            >
+              <IconEye24Regular />
+            </button>
+            <button
+              class="row-mode-btn row-mode-btn--next"
               :title="showsText(index) ? $t('userSpace.folderSearchShowPage') : $t('userSpace.folderSearchShowText')"
               @click.stop="toggleText(index)"
             >
@@ -288,6 +305,7 @@ function markedHtml(row: number): string {
         </SearchResultRow>
       </template>
     </SearchResultsScroller>
+    <PdfPagePreviewDialog v-if="preview" v-bind="preview" @close="preview = null" />
   </div>
 </template>
 
@@ -312,6 +330,9 @@ function markedHtml(row: number): string {
   border-radius: 4px;
   opacity: 0.55;
   transition: color 120ms, opacity 120ms;
+}
+.row-mode-btn--next {
+  margin-inline-start: 0;
 }
 .row-mode-btn:hover {
   color: var(--accent-color);

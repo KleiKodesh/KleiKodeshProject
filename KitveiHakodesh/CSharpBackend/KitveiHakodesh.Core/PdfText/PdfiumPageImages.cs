@@ -8,8 +8,9 @@ namespace KitveiHakodesh.Core.PdfText;
 public sealed record PdfStripImage(byte[] Png, float[] Marks);
 
 /// <summary>A strip to draw: the 1-based page, the words to centre it on and box (found in the page's text), and the hit's rough
-/// place as a fraction of the page's height for a page whose text does not hold them (a scan; NaN = the middle).</summary>
-public readonly record struct PdfStripRequest(int Page, string[] Words, float Center);
+/// place as a fraction of the page's height for a page whose text does not hold them (a scan; NaN = the middle).
+/// <see cref="WholePage"/>: the whole page instead of a strip (the row's page preview), its words boxed the same way.</summary>
+public readonly record struct PdfStripRequest(int Page, string[] Words, float Center, bool WholePage = false);
 
 /// <summary>
 /// Strips of PDF pages drawn with PDFium for the folder search's PDF results (each row shows the strip of its page around its
@@ -56,7 +57,7 @@ public static class PdfiumPageImages
             if (width <= 0 || height <= 0) return null;
             // the words' boxes in page points (top-down); the strip centred on them, else on the hit's rough place
             var boxes = strip.Words.Length > 0 ? WordBoxesLocked(page, strip.Words, height) : [];
-            double stripHeight = Math.Min(height, width * StripHeightOfWidth);
+            double stripHeight = strip.WholePage ? height : Math.Min(height, width * StripHeightOfWidth);
             double center = boxes.Count > 0
                 ? (boxes.Min(b => b.T) + boxes.Max(b => b.B)) / 2
                 : (float.IsNaN(strip.Center) ? 0.5 : Math.Clamp(strip.Center, 0f, 1f)) * height;

@@ -23,8 +23,8 @@ const NONE: PageImage = { url: '', marks: new Float32Array(0) }
 const kept = new Map<string, PageImage>()
 const inFlight = new Map<string, Promise<PageImage>>()
 
-const keyOf = (path: string, page: number, widthPx: number, words: string[], center: number) =>
-  `${widthPx}|${page}|${Number.isNaN(center) ? '' : center.toFixed(3)}|${words.join('\u0001')}|${path}`
+const keyOf = (path: string, page: number, widthPx: number, words: string[], center: number, wholePage: boolean) =>
+  `${wholePage ? 'page' : 'strip'}|${widthPx}|${page}|${wholePage || Number.isNaN(center) ? '' : center.toFixed(3)}|${words.join('\u0001')}|${path}`
 
 /** The drawn width for a row `cssWidth` CSS pixels wide on a screen of `pixelRatio`. */
 export function pageImageWidth(cssWidth: number, pixelRatio: number): number {
@@ -34,10 +34,11 @@ export function pageImageWidth(cssWidth: number, pixelRatio: number): number {
 /**
  * The strip of page `page` (1-based) of the PDF at `path`, `widthPx` wide, centred on `words` (boxed; else around `center`, a
  * fraction of the page's height); url '' when it cannot be drawn. One service call per strip, in the order asked (the service
- * draws one at a time, the file kept open between calls): the rows shown first get theirs first.
+ * draws one at a time, the file kept open between calls): the rows shown first get theirs first. `wholePage`: the whole page
+ * (the row's preview), its words boxed the same way.
  */
-export function pdfPageImage(path: string, page: number, widthPx: number, words: string[], center: number): Promise<PageImage> {
-  const key = keyOf(path, page, widthPx, words, center)
+export function pdfPageImage(path: string, page: number, widthPx: number, words: string[], center: number, wholePage = false): Promise<PageImage> {
+  const key = keyOf(path, page, widthPx, words, center, wholePage)
   const done = kept.get(key)
   if (done) {
     kept.delete(key)
@@ -47,7 +48,7 @@ export function pdfPageImage(path: string, page: number, widthPx: number, words:
   const busy = inFlight.get(key)
   if (busy) return busy
   const started = performance.now()
-  const job = pdfPageImages({ path, pages: [page], words: [words], centers: [center], widthPx })
+  const job = pdfPageImages({ path, pages: [page], words: [words], centers: [center], wholePages: [wholePage], widthPx })
     .then((answer): PageImage => {
       if (import.meta.env.DEV) console.debug(`[folder search] page strip ${page} of ${path}: ${Math.round(performance.now() - started)} ms`)
       const png = answer.pngs[0]

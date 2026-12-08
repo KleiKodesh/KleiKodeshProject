@@ -42,6 +42,8 @@
   "folderSearchPdfPage": "עמוד {page}:",
   "folderSearchShowText": "הצג טקסט",
   "folderSearchShowPage": "הצג את הדף",
+  "folderSearchShowWholePage": "הצג את הדף כולו",
+  "folderSearchPageFailed": "לא ניתן להציג את הדף.",
   "folderIndex": {
     "tabIndexes": "ניהול אינדקסים",
     "indexedFolders": "תיקיות באינדקס",

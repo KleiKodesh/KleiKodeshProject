@@ -938,8 +938,8 @@ export async function folderIndexSnippets(request: {
 
 /** Strips of PDF pages drawn by the service (PDFium) `widthPx` wide: strip i of page `pages[i]`, centred on `words[i]` (found in the
  *  page's text; else around `centers[i]`, a fraction of the page's height). Per strip a grayscale PNG (empty: not drawable) and
- *  its word boxes (4 numbers each: x of the width, y of the strip; `markEnds`). */
-export async function pdfPageImages(request: { path: string; pages: number[]; words: string[][]; centers: number[]; widthPx: number }): Promise<{ pngs: Uint8Array[]; markEnds: number[]; marks: number[] }> {
+ *  its word boxes (4 numbers each: x of the width, y of the strip; `markEnds`). `wholePages[i]`: the whole page instead. */
+export async function pdfPageImages(request: { path: string; pages: number[]; words: string[][]; centers: number[]; wholePages?: boolean[]; widthPx: number }): Promise<{ pngs: Uint8Array[]; markEnds: number[]; marks: number[] }> {
   return serviceCall('pdfPageImages', request)
 }
 

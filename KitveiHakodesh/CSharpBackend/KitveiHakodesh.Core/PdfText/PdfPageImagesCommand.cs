@@ -14,6 +14,8 @@ public sealed class PdfPageImagesRequest
     /// <summary>Per strip: the hit's rough place as a fraction of the page's height, for a page whose text does not hold the words
     /// (a scan); NaN = the middle.</summary>
     public float[] Centers { get; set; } = [];
+    /// <summary>Per strip: the whole page instead (the page preview). Missing = strips.</summary>
+    public bool[] WholePages { get; set; } = [];
     /// <summary>The drawn width in pixels (the row's width times the screen's pixel ratio).</summary>
     public int WidthPx { get; set; }
 }
@@ -37,7 +39,8 @@ public static class PdfPageImagesCommand
         int count = request.Pages.Length;
         var asks = new PdfStripRequest[count];
         for (int i = 0; i < count; i++)
-            asks[i] = new PdfStripRequest(request.Pages[i], i < request.Words.Length ? request.Words[i] ?? [] : [], i < request.Centers.Length ? request.Centers[i] : float.NaN);
+            asks[i] = new PdfStripRequest(request.Pages[i], i < request.Words.Length ? request.Words[i] ?? [] : [], i < request.Centers.Length ? request.Centers[i] : float.NaN,
+                i < request.WholePages.Length && request.WholePages[i]);
         PdfStripImage?[] images;
         try { images = PdfiumPageImages.Render(request.Path, asks, request.WidthPx, cancel); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
