@@ -38,6 +38,8 @@ jobs:
           install: >-
             git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
             mingw-w64-x86_64-zlib mingw-w64-x86_64-libjpeg-turbo
+            mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-zlib mingw-w64-clang-x86_64-libjpeg-turbo
 
       - name: Sources (latest stable tags)
         run: |
@@ -73,19 +75,20 @@ jobs:
             "$LIB" -lws2_32 -o kk_jbig2.dll
           mkdir -p out && mv kk_jbig2.dll out/
 
+      # CLANG64 (clang + libc++), not MINGW64: MSYS2's GCC 16 static libstdc++ lacks
+      # std::string(string&&), which libqpdf calls out of line.
       - name: kk_qpdf.dll
+        env: { MSYSTEM: CLANG64 }
         run: |
           F="-Os -ffunction-sections -fdata-sections"
-          # MSYS2 GCC 16: qpdf's code calls std::string(string&&) out of line, and the static
-          # libstdc++ does not carry it. Instantiate it inside libqpdf.
-          printf '\n#include <string>\ntemplate std::string::basic_string(std::string&&);\n' >> src-qpdf/libqpdf/qpdf-c.cc
           cmake -S src-qpdf -B b-qpdf -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DREQUIRE_CRYPTO_NATIVE=ON -DUSE_IMPLICIT_CRYPTO=OFF -DBUILD_DOC=OFF -DINSTALL_EXAMPLES=OFF \
-            -DZLIB_H_PATH=/mingw64/include -DZLIB_LIB_PATH=/mingw64/lib/libz.a \
-            -DLIBJPEG_H_PATH=/mingw64/include -DLIBJPEG_LIB_PATH=/mingw64/lib/libjpeg.a \
-            -DZLIB_LIBRARY=/mingw64/lib/libz.a -DJPEG_LIBRARY=/mingw64/lib/libjpeg.a \
+            -DZLIB_H_PATH=/clang64/include -DZLIB_LIB_PATH=/clang64/lib/libz.a \
+            -DLIBJPEG_H_PATH=/clang64/include -DLIBJPEG_LIB_PATH=/clang64/lib/libjpeg.a \
+            -DZLIB_LIBRARY=/clang64/lib/libz.a -DJPEG_LIBRARY=/clang64/lib/libjpeg.a \
             -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F" \
-            -DCMAKE_SHARED_LINKER_FLAGS="-static -static-libgcc -static-libstdc++ -s -Wl,--gc-sections"
+            -DCMAKE_SHARED_LINKER_FLAGS="-static -s -Wl,--gc-sections"
           cmake --build b-qpdf --target libqpdf
           cp "$(find b-qpdf/libqpdf -maxdepth 1 -name '*.dll' | head -1)" out/kk_qpdf.dll
 
