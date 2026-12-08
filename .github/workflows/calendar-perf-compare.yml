@@ -1,0 +1,43 @@
+# Times the calendar's resize/paint for two commits on ONE runner, alternating runs, so the
+# numbers compare (separate CI runs differ by up to 2x). Run by hand; uploads nothing.
+name: calendar perf compare
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base commit
+        default: a5e1e48
+      head:
+        description: Head commit
+        default: master
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build both
+        run: |
+          for side in base head; do
+            ref=${{ inputs.base }}; [ $side = head ] && ref=${{ inputs.head }}
+            git clone -q --filter=blob:none "https://github.com/${{ github.repository }}" $side
+            git -C $side checkout -q "$ref"
+            git -C $side submodule update -q --init KitveiHakodesh/kleikodesh-zmanim.js
+            (cd $side/KitveiHakodesh/calendar-rs && cargo build -q --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-core)
+            echo "$side = $(git -C $side rev-parse --short HEAD)"
+          done
+      - name: Time them, alternating (3 runs each)
+        run: |
+          for i in 1 2 3; do
+            for side in base head; do
+              out="$RUNNER_TEMP/$side-$i"; mkdir -p "$out"
+              timeout 120 $side/KitveiHakodesh/calendar-rs/target/dist/kleikodesh-calendar.exe --shot "$(cygpath -w "$out")" || true
+              echo "== $side run $i"; head -2 "$out/perf.txt" || echo "no perf.txt"
+            done
+          done | tee "$RUNNER_TEMP/compare.txt"
+          { echo '```'; cat "$RUNNER_TEMP/compare.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

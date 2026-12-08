@@ -5,16 +5,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 // Off Windows only the tests use these.
-#[rustfmt::skip]
-#[cfg_attr(not(windows), allow(dead_code))]
-mod countries;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod model;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod system;
-#[rustfmt::skip]
-#[cfg_attr(not(windows), allow(dead_code))]
-mod zman_labels;
 #[cfg(windows)]
 mod ui;
 

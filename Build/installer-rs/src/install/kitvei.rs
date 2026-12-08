@@ -101,9 +101,6 @@ fn remove_legacy_prog_id(reg: &Hkcu) {
     reg.delete_tree(&format!(r"Software\Classes\{LEGACY_PROG_ID}"));
     for ext in LEGACY_TYPES {
         reg.delete_value(&format!(r"Software\Classes\{ext}\OpenWithProgids"), LEGACY_PROG_ID);
-        reg.delete_value(
-            &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids"),
-            LEGACY_PROG_ID,
-        );
+        reg.delete_value(&format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\OpenWithProgids"), LEGACY_PROG_ID);
     }
 }

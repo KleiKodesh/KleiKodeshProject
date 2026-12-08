@@ -579,7 +579,7 @@
       "dictarashi": "Recognizing Rashi script in scanned pages",
       "kiwix": "The Wikipedia reader in Word",
       "vue": "The app interface",
-      "lucene": "Searching book titles and tables of contents",
+      "tantivy": "Searching book titles and tables of contents",
       "messagepack": "Fast messages between the app and its service",
       "zstd": "Compressed library files",
       "sqlite": "Reading the book library",

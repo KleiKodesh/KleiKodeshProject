@@ -104,6 +104,14 @@ public sealed class Dispatcher(
         if (Hosting.WindowsServiceMode.IsWindowsService && Hosting.WindowsServiceMode.IsDesktopOnlyOp(req.Op))
             return RpcResponse.Err(Hosting.WindowsServiceMode.DesktopOnlyOpError(req.Op));
 
+        // The calendar library (kleikodesh_calendar.dll): "calendar.<method>", arguments and answer
+        // passed through as MessagePack (Calendar/CalendarLibrary.Rpc; methods in calendar-rs/core/src/api.rs).
+        if (req.Op.StartsWith("calendar.", StringComparison.Ordinal))
+        {
+            try { return Calendar.CalendarLibrary.Rpc(req.Op["calendar.".Length..], req.Args); }
+            catch (Exception ex) { return RpcResponse.Err(req.Op, ex); }
+        }
+
         try
         {
             switch (req.Op)

@@ -1,11 +1,11 @@
 //! What the products need from Windows, and getting it where we can.
 //!
 //!  * .NET Framework 4.8  - the add-in and the app. Built into Windows 10 1903+ / 11;
-//!                          on older systems we point to the download page.
+//!    on older systems we point to the download page.
 //!  * VSTO runtime        - the add-in. Ships with current Office; otherwise we point to
-//!                          Microsoft's download page (it has no stable direct link).
+//!    Microsoft's download page (it has no stable direct link).
 //!  * WebView2 runtime    - the add-in and the app. Built into Windows 11; otherwise the
-//!                          Evergreen bootstrapper installs it silently, per user.
+//!    Evergreen bootstrapper installs it silently, per user.
 
 use std::path::Path;
 
@@ -18,8 +18,7 @@ const WEBVIEW2_CLIENT: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-
 const DOTNET_48_RELEASE: u32 = 528_040;
 
 pub fn dotnet48_installed() -> bool {
-    registry::hklm_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release")
-        .is_some_and(|release| release >= DOTNET_48_RELEASE)
+    registry::hklm_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release").is_some_and(|release| release >= DOTNET_48_RELEASE)
 }
 
 pub fn vsto_runtime_installed() -> bool {
@@ -41,7 +40,11 @@ pub fn install_webview2(download_dir: &Path) -> Result<(), String> {
     download::to_file(WEBVIEW2_BOOTSTRAPPER, &setup).map_err(|e| e.to_string())?;
     let code = launch::run_hidden(&setup, &["/silent", "/install"]).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&setup);
-    if code == 0 || webview2_installed() { Ok(()) } else { Err(format!("WebView2 setup exit code {code}")) }
+    if code == 0 || webview2_installed() {
+        Ok(())
+    } else {
+        Err(format!("WebView2 setup exit code {code}"))
+    }
 }
 
 pub fn open_page(url: &str) {

@@ -25,12 +25,21 @@ pub fn kitvei_exe() -> Option<PathBuf> {
 }
 
 /// Hands a link (or "" for a plain start) to Kitvei Hakodesh: over its pipe when it is running,
-/// else by starting it with the link; without the exe, through the link's registered handler.
+/// else through the link's registered handler, else by starting the exe with the link. Every
+/// start goes through the shell (as a double-click), never a direct child process: antivirus
+/// programs flagged the app when the calendar started it as its child.
 pub fn open_in_app(link: &str) -> bool {
     #[cfg(windows)]
-    if !link.is_empty() && win::app_running() && win::send_to_pipe(link) {
-        return true;
+    {
+        if !link.is_empty() && win::app_running() && win::send_to_pipe(link) {
+            return true;
+        }
+        if !link.is_empty() && win::shell_open(link) {
+            return true;
+        }
+        kitvei_exe().is_some_and(|exe| win::shell_start(&exe, link))
     }
+    #[cfg(not(windows))]
     match kitvei_exe() {
         Some(exe) => {
             let mut cmd = std::process::Command::new(&exe);
@@ -119,6 +128,23 @@ mod win {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    /// Starts an exe through the shell, in its own folder, with one argument (none when empty).
+    pub fn shell_start(exe: &std::path::Path, arg: &str) -> bool {
+        let dir = exe.parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+        let args = (!arg.is_empty()).then(|| HSTRING::from(format!("\"{arg}\"")));
+        let r = unsafe {
+            ShellExecuteW(
+                HWND::default(),
+                w!("open"),
+                &HSTRING::from(exe.as_os_str()),
+                args.as_ref().map_or(windows::core::PCWSTR::null(), |a| windows::core::PCWSTR(a.as_ptr())),
+                windows::core::PCWSTR(dir.as_ptr()),
+                SW_SHOWNORMAL,
+            )
+        };
+        r.0 as isize > 32
     }
 
     pub fn shell_open(target: &str) -> bool {

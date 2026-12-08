@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH,
     DRAW_TEXT_FORMAT, DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
     DT_WORDBREAK, DeleteObject, DrawTextW, FF_DONTCARE, FillRect, GetStockObject, HDC, HFONT, HGDIOBJ, NULL_BRUSH,
-    OUT_DEFAULT_PRECIS, PS_SOLID, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    OUT_DEFAULT_PRECIS, PS_SOLID, RectVisible, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 
 /// 0x00BBGGRR, as GDI takes it.
@@ -81,11 +81,8 @@ pub const NORMAL: Font = Font(13, 400, false);
 pub const NORMAL_BOLD: Font = Font(13, 600, false);
 pub const LABEL: Font = Font(12, 400, false);
 pub const LABEL_BOLD: Font = Font(12, 700, false);
-pub const TITLE: Font = Font(18, 600, false);
+pub const TITLE: Font = Font(15, 700, false);
 pub const SECTION: Font = Font(14, 700, false);
-pub const DAY: Font = Font(18, 300, false);
-pub const DAY_BOLD: Font = Font(18, 700, false);
-pub const EVENT: Font = Font(11, 600, false);
 
 /// The text face: Segoe UI, else the first installed of Tahoma, Arial, Microsoft Sans Serif (all
 /// with Hebrew), else whatever Windows maps to its default; chosen once.
@@ -131,23 +128,28 @@ pub fn ui_face() -> windows::core::PCWSTR {
     FACES[i]
 }
 
+/// The fonts made so far, by font and scale. Kept across scales: a resize steps through a few
+/// scales and back, and a dialog's controls hold their font while the main window repaints at
+/// another scale (clearing on a scale change deleted fonts still in use).
+/// A measurement's key: text, font, scale, width, flags.
+type SizeKey = (String, Font, u32, i32, u32);
+
 #[derive(Default)]
 pub struct Fonts {
-    scale: f32,
-    map: HashMap<Font, HFONT>,
+    map: HashMap<(Font, u32), HFONT>,
+    /// Measured text (text, font, scale, width, flags): shaping Hebrew is a paint's main cost,
+    /// and the same labels are measured at every paint.
+    sizes: HashMap<SizeKey, (i32, i32)>,
 }
 
 impl Fonts {
     pub fn get(&mut self, f: Font, scale: f32) -> HFONT {
-        if scale != self.scale {
-            self.clear();
-            self.scale = scale;
-        }
-        *self.map.entry(f).or_insert_with(|| {
+        *self.map.entry((f, scale.to_bits())).or_insert_with(|| {
             let face = if f.2 { windows::core::w!("Segoe MDL2 Assets") } else { ui_face() };
             unsafe {
                 CreateFontW(
-                    -((f.0 as f32 * scale).round() as i32),
+                    // Never under 10 device pixels: tiny labels stay readable in a small window.
+                    -((f.0 as f32 * scale).round().max(10.0) as i32),
                     0,
                     0,
                     0,
@@ -166,7 +168,14 @@ impl Fonts {
         })
     }
 
-    pub fn clear(&mut self) {
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+}
+
+/// A dropped cache deletes its fonts (a dialog's owner-drawn rows make one per draw).
+impl Drop for Fonts {
+    fn drop(&mut self) {
         for (_, f) in self.map.drain() {
             unsafe {
                 let _ = DeleteObject(f);
@@ -238,6 +247,10 @@ impl Canvas<'_> {
             return;
         }
         unsafe {
+            // Outside the clip (scrolled away, or past a cell): nothing to draw.
+            if !RectVisible(self.dc, &r).as_bool() {
+                return;
+            }
             let f = self.fonts.get(font, self.s);
             let old = SelectObject(self.dc, f);
             SetBkMode(self.dc, TRANSPARENT);
@@ -253,14 +266,23 @@ impl Canvas<'_> {
         if s.is_empty() {
             return (0, 0);
         }
-        unsafe {
+        let key = (s.to_string(), font, self.s.to_bits(), width, flags.0);
+        if let Some(size) = self.fonts.sizes.get(&key) {
+            return *size;
+        }
+        let size = unsafe {
             let f = self.fonts.get(font, self.s);
             let old = SelectObject(self.dc, f);
             let mut r = rect(0, 0, width, 0);
             DrawTextW(self.dc, &mut wide(s), &mut r, flags | DT_CALCRECT | DT_NOPREFIX);
             SelectObject(self.dc, old);
             (r.right - r.left, r.bottom - r.top)
+        };
+        if self.fonts.sizes.len() > 20_000 {
+            self.fonts.sizes.clear();
         }
+        self.fonts.sizes.insert(key, size);
+        size
     }
 }
 

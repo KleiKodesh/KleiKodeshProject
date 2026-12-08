@@ -7,9 +7,7 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL};
-use windows::Win32::UI::WindowsAndMessaging::{
-    FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_STOP, FLASHW_TIMERNOFG, FLASHW_TRAY,
-};
+use windows::Win32::UI::WindowsAndMessaging::{FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_STOP, FLASHW_TIMERNOFG, FLASHW_TRAY};
 
 thread_local! {
     static LIST: RefCell<Option<Option<ITaskbarList3>>> = const { RefCell::new(None) };
@@ -72,13 +70,8 @@ pub fn flash_until_seen(hwnd: isize) {
         if GetForegroundWindow() == h {
             return;
         }
-        let info = FLASHWINFO {
-            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-            hwnd: h,
-            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
-            uCount: u32::MAX,
-            dwTimeout: 0,
-        };
+        let info =
+            FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: h, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: u32::MAX, dwTimeout: 0 };
         let _ = FlashWindowEx(&info);
     }
 }

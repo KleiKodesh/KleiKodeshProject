@@ -1,0 +1,41 @@
+{
+  "sections": [
+    {
+      "kind": "new",
+      "areas": [
+        {
+          "he": "כתבי הקודש",
+          "en": "Kitvei Hakodesh",
+          "changes": [
+            { "he": "חיפוש בכל הספרייה מציג את התוצאות מהר יותר.", "en": "Searching the whole library shows results faster." },
+            { "he": "אפשר לפתוח ספר בחלון נפרד.", "en": "A book can open in its own window." }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "improved",
+      "areas": [
+        {
+          "he": "תוכנת ההתקנה",
+          "en": "Installer",
+          "changes": [
+            { "he": "ההתקנה נפתחת מהר יותר.", "en": "Setup opens faster." }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "fixed",
+      "areas": [
+        {
+          "he": "לוח שנה",
+          "en": "Calendar",
+          "changes": [
+            { "he": "זמני היום מוצגים נכון גם בחורף.", "en": "Zmanim show correctly in winter too." }
+          ]
+        }
+      ]
+    }
+  ]
+}

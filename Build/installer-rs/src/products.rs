@@ -18,7 +18,7 @@ pub enum Product {
 pub const ALL: [Product; 4] = [Product::WordAddin, Product::KitveiApp, Product::TypingTutor, Product::CalendarApp];
 
 impl Product {
-    /// Stable id shared with the UI (`Product.id` in state.slint).
+    /// Stable id shared with the UI (`Row.id` in ui/mod.rs).
     pub fn id(self) -> &'static str {
         match self {
             Product::WordAddin => "addin",
@@ -58,10 +58,7 @@ impl Product {
                 "כתבי הקודש, עיצוב תורני, ניקוד, חיפוש רגקס ועוד — בחלוניות בתוך וורד.",
                 "Kitvei Hakodesh, Torah formatting, Nakdan, regex search and more, in panes inside Word.",
             ),
-            Product::KitveiApp => Text::new(
-                "הספרייה כתוכנה עצמאית בחלון משלה — גם בלי וורד.",
-                "The library as its own app in its own window, no Word needed.",
-            ),
+            Product::KitveiApp => Text::new("הספרייה כתוכנה עצמאית בחלון משלה — גם בלי וורד.", "The library as its own app in its own window, no Word needed."),
             Product::TypingTutor => Text::new(
                 "לימוד הקלדה עיוורת בעברית. נפתח בחלון משלו ועובד גם בלי אינטרנט.",
                 "Learn Hebrew touch typing. Opens in its own window and works offline.",

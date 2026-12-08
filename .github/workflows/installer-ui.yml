@@ -1,0 +1,76 @@
+# The setup exe's window (Build/installer-rs, native Win32 + GDI): fmt + clippy, the release
+# exe's size, and a screenshot of every screen (--shot) in Hebrew and English, light and dark
+# (artifact "installer-shots", with size.txt and perf.txt: time to the first painted screen),
+# and "installer-preview": the exe with Preview*.cmd, to click through it sandboxed.
+name: installer-ui
+on:
+  workflow_dispatch:
+  push:
+    paths: [Build/installer-rs/**, .github/workflows/installer-ui.yml]
+  pull_request:
+    paths: [Build/installer-rs/**, .github/workflows/installer-ui.yml]
+permissions:
+  contents: read
+concurrency:
+  group: installer-ui-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: Build/installer-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Build/installer-rs
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+      - name: The release exe (sample release notes for the "What's new" screen)
+        run: |
+          KK_NOTES="$(cygpath -w "$PWD/tests/shot-notes.json")" cargo build --release
+          ls -l target/release/kleikodesh-setup.exe
+          echo "SETUP_SIZE=$(stat -c %s target/release/kleikodesh-setup.exe)" >> "$GITHUB_ENV"
+      - name: Screenshots of every screen
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots" "$RUNNER_TEMP/sandbox"
+          timeout 300 target/release/kleikodesh-setup.exe --sandbox "$(cygpath -w "$RUNNER_TEMP/sandbox")" --shot "$(cygpath -w "$RUNNER_TEMP/shots")" || true
+          echo "setup exe: $SETUP_SIZE bytes" | tee "$RUNNER_TEMP/shots/size.txt"
+          cat "$RUNNER_TEMP/shots/perf.txt" || true
+          test "$(ls "$RUNNER_TEMP/shots"/*.bmp | wc -l)" -eq 48
+      - name: BMP to PNG
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/shots
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem *.bmp | ForEach-Object {
+            $img = [System.Drawing.Image]::FromFile($_.FullName)
+            $img.Save(($_.FullName -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            Remove-Item $_.FullName
+          }
+      - name: A preview to click through (sandboxed)
+        run: |
+          mkdir -p "$RUNNER_TEMP/preview"
+          cp target/release/kleikodesh-setup.exe "$RUNNER_TEMP/preview/"
+          printf '%s\r\n' '@echo off' 'rem The installer window only: every file, shortcut and registry value goes under "sandbox" here.' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox"' > "$RUNNER_TEMP/preview/Preview.cmd"
+          printf '%s\r\n' '@echo off' 'rem The update screen (as if an older version were installed).' 'set KK_FAKE_UPDATE=minor' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox"' > "$RUNNER_TEMP/preview/Preview update.cmd"
+          printf '%s\r\n' '@echo off' 'rem The Modify screen (add or remove parts, repair, remove), as if everything were installed.' 'set KK_FAKE_INSTALLED=1' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox" --manage' > "$RUNNER_TEMP/preview/Preview modify.cmd"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-preview
+          path: ${{ runner.temp }}/preview
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 30

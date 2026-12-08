@@ -19,6 +19,7 @@ mod log;
 mod payload;
 mod products;
 mod release_notes;
+mod shot;
 mod system;
 mod ui;
 
@@ -30,8 +31,6 @@ use install::{apps::RunningApp, Action, Options, Request};
 use layout::Layout;
 use payload::Payload;
 use products::Product;
-
-slint::include_modules!();
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -54,8 +53,8 @@ fn main() {
         std::process::exit(code);
     }
 
-    let ctx = ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") };
-    if let Err(e) = ui::run(ctx, english) {
+    let result = ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall") }, english);
+    if let Err(e) = result {
         log::line(&format!("ui error: {e}"));
     }
 }

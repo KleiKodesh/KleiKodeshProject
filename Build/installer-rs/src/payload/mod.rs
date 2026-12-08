@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use format::{Footer, FOOTER_LEN};
-pub use rules::{delete_kitvei_files, is_calendar_file, is_kitvei_file, is_tutor_file, purge_lucene_indexes, purge_stale_files};
+pub use rules::{delete_kitvei_files, is_calendar_file, is_kitvei_file, is_shared_calendar_file, is_tutor_file, purge_lucene_indexes, purge_stale_files};
 
 pub struct Payload {
     /// Kept open: clean install may move the running exe (it can sit inside the install
@@ -78,6 +78,8 @@ impl Payload {
             let size = entry.header().size()?;
             let wanted = if is_tutor_file(&relative) {
                 selection.tutor
+            } else if is_shared_calendar_file(&relative) {
+                selection.calendar || selection.core
             } else if is_calendar_file(&relative) {
                 selection.calendar
             } else if is_kitvei_file(&relative) {

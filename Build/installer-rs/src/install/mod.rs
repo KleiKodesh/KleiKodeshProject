@@ -19,7 +19,7 @@ pub mod tutor;
 use std::collections::HashSet;
 
 use crate::i18n::Text;
-use crate::layout::{Layout, CALENDAR_DIR, SETUP_EXE, TUTOR_DIR, LOG_FILE};
+use crate::layout::{Layout, CALENDAR_DIR, CALENDAR_DLL, LOG_FILE, SETUP_EXE, TUTOR_DIR};
 use crate::payload::{self, Payload, Selection};
 use crate::products::Product;
 use apps::RunningApp;
@@ -165,12 +165,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     }
 
     reporter.step(Text::new("מעתיק קבצים", "Copying files"));
-    let selection = Selection {
-        core,
-        kitvei,
-        tutor: wanted.contains(&Product::TypingTutor),
-        calendar: wanted.contains(&Product::CalendarApp),
-    };
+    let selection = Selection { core, kitvei, tutor: wanted.contains(&Product::TypingTutor), calendar: wanted.contains(&Product::CalendarApp) };
     copy_files(layout, payload, selection, repair, reporter)?;
     reporter.progress(0.75);
 
@@ -180,9 +175,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
         addin_settings::migrate_sites_file(layout); // also on silent updates, which carry no settings
     }
     if let (true, Some(settings)) = (wanted.contains(&Product::WordAddin), &request.addin_settings) {
-        settings
-            .save(layout)
-            .map_err(|e| Failure::new(Text::new("שמירת אפשרויות התוסף נכשלה.", "Saving the add-in options failed."), e.to_string()))?;
+        settings.save(layout).map_err(|e| Failure::new(Text::new("שמירת אפשרויות התוסף נכשלה.", "Saving the add-in options failed."), e.to_string()))?;
     }
     if core_before && !core {
         remove_core_files(layout);
@@ -224,7 +217,10 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     if layout.install_dir.exists() {
         clear_install_folder(layout).map_err(|e| {
             Failure::new(
-                Text::new("לא ניתן היה למחוק את ההתקנה הקודמת. סגרו את כל התוכנות ונסו שוב.", "The previous install could not be removed. Close all programs and try again."),
+                Text::new(
+                    "לא ניתן היה למחוק את ההתקנה הקודמת. סגרו את כל התוכנות ונסו שוב.",
+                    "The previous install could not be removed. Close all programs and try again.",
+                ),
                 e.to_string(),
             )
         })?;
@@ -321,14 +317,20 @@ fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dy
     if core && !prereqs::dotnet48_installed() {
         prereqs::open_page(prereqs::DOTNET_PAGE);
         return Err(Failure::new(
-            Text::new("נדרש ‎.NET Framework 4.8. דף ההורדה נפתח; התקינו ונסו שוב.", ".NET Framework 4.8 is required. The download page is open; install it and try again."),
+            Text::new(
+                "נדרש ‎.NET Framework 4.8. דף ההורדה נפתח; התקינו ונסו שוב.",
+                ".NET Framework 4.8 is required. The download page is open; install it and try again.",
+            ),
             "dotnet48 missing",
         ));
     }
     if wanted.contains(&Product::WordAddin) && !prereqs::vsto_runtime_installed() {
         prereqs::open_page(prereqs::VSTO_PAGE);
         return Err(Failure::new(
-            Text::new("נדרש רכיב VSTO של Office. דף ההורדה נפתח; התקינו ונסו שוב.", "The Office VSTO runtime is required. The download page is open; install it and try again."),
+            Text::new(
+                "נדרש רכיב VSTO של Office. דף ההורדה נפתח; התקינו ונסו שוב.",
+                "The Office VSTO runtime is required. The download page is open; install it and try again.",
+            ),
             "vsto runtime missing",
         ));
     }
@@ -373,8 +375,7 @@ fn close_apps(layout: &Layout, candidates: &[RunningApp], reporter: &dyn Reporte
 }
 
 fn copy_files(layout: &Layout, payload: Option<&Payload>, selection: Selection, repair: bool, reporter: &dyn Reporter) -> Result<(), Failure> {
-    let missing_core = selection.core
-        && (!layout.file(crate::layout::VSTO_MANIFEST).exists() || (selection.kitvei && !layout.service_exe().exists()));
+    let missing_core = selection.core && (!layout.file(crate::layout::VSTO_MANIFEST).exists() || (selection.kitvei && !layout.service_exe().exists()));
     let missing_tutor = selection.tutor && !tutor::is_installed(layout);
     let missing_calendar = selection.calendar && !calendar::has_program(layout);
     let Some(payload) = payload else {
@@ -443,12 +444,15 @@ fn finish(layout: &Layout, payload: Option<&Payload>, wanted: &HashSet<Product>,
 }
 
 /// Neither the add-in nor the app is wanted any more: remove their files, keep the
-/// tutor, the calendar, the setup copy and the log.
+/// tutor, the calendar (with its library), the setup copy and the log.
 fn remove_core_files(layout: &Layout) {
     let Ok(entries) = std::fs::read_dir(&layout.install_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if [TUTOR_DIR, CALENDAR_DIR, SETUP_EXE, LOG_FILE].iter().any(|keep| name.eq_ignore_ascii_case(keep)) {
+        let calendar = layout.install_dir.join(CALENDAR_DIR).exists();
+        if [TUTOR_DIR, CALENDAR_DIR, SETUP_EXE, LOG_FILE].iter().any(|keep| name.eq_ignore_ascii_case(keep))
+            || (calendar && name.eq_ignore_ascii_case(CALENDAR_DLL))
+        {
             continue;
         }
         let path = entry.path();
@@ -482,7 +486,11 @@ fn folder_size_kb(dir: &std::path::Path) -> u32 {
                     .flatten()
                     .map(|e| {
                         let p = e.path();
-                        if p.is_dir() { size(&p) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }
+                        if p.is_dir() {
+                            size(&p)
+                        } else {
+                            e.metadata().map(|m| m.len()).unwrap_or(0)
+                        }
                     })
                     .sum()
             })
