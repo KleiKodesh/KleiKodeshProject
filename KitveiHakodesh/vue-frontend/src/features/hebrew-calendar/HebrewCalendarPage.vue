@@ -159,16 +159,16 @@ onMounted(() => {
 }
 
 .calendar-card { flex: 1 1 auto; min-width: 0; }
-/* Extended: the calendar takes two shares of the width, the side panel one. The panel always stays
-   beside the calendar (never moves under it) and shrinks with the window down to 160px. */
-.page--extended .calendar-card { flex: 2 1 0; }
+/* Extended: the calendar takes three shares of the width, the side panel two. The panel always stays
+   beside the calendar (never moves under it) and shrinks with the window down to 240px. */
+.page--extended .calendar-card { flex: 3 1 0; }
 /* The separate calendar app is the calendar itself: no card around it, at any width (as PageCard
    already does in a narrow window) - painted straight onto the window, edge to edge. */
 .page--extended .calendar-card { max-width: none; padding: 0; }
 .page--extended .calendar-card :deep(.page-card) { border: none; border-radius: 0; background: var(--bg-primary); }
 .calendar-side {
-  flex: 1 1 0;
-  min-width: 160px;
+  flex: 2 1 0;
+  min-width: 240px;
   min-height: 0;
   display: flex;
   flex-direction: column;
