@@ -42,12 +42,7 @@ public static class PdfCompressor
             qpdflogger_set_warn(logger, 4, sinkPtr, udata);
             qpdflogger_set_error(logger, 4, sinkPtr, udata);
             qpdfjob_set_logger(job, logger);
-            string json = JsonSerializer.Serialize(new Dictionary<string, string>
-            {
-                ["inputFile"] = input, ["outputFile"] = output,
-                ["objectStreams"] = "generate", ["recompressFlate"] = "", ["compressionLevel"] = "9",
-                ["removeUnreferencedResources"] = "yes", ["warningExit0"] = "",
-            });
+            string json = JobJson(input, output);
             if (qpdfjob_initialize_from_json(job, json) != 0) return Fail("qpdf job setup: " + log);
             q = qpdfjob_create_qpdf(job);
             if (q == IntPtr.Zero) return Fail("qpdf could not read the file: " + log);
@@ -88,6 +83,25 @@ public static class PdfCompressor
             TryDelete(output);
             return new(PdfCompressStatus.Failed, origLen, origLen, 0, 0, sw.ElapsedMilliseconds, null, err);
         }
+    }
+
+    /// <summary>The qpdf job (qpdfjob JSON, camelCase keys). Utf8JsonWriter: AOT-safe, escapes paths.</summary>
+    static string JobJson(string input, string output)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("inputFile", input);
+            w.WriteString("outputFile", output);
+            w.WriteString("objectStreams", "generate");
+            w.WriteString("recompressFlate", "");
+            w.WriteString("compressionLevel", "9");
+            w.WriteString("removeUnreferencedResources", "yes");
+            w.WriteString("warningExit0", "");
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
