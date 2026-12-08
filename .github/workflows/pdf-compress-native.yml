@@ -134,5 +134,5 @@ jobs:
       - name: Compress + verify
         shell: pwsh
         run: |
-          Copy-Item .github/scripts/pdf-compress/bench.mjs bench-node/
+          Copy-Item .github/scripts/pdf-compress/bench.mjs, .github/scripts/pdf-compress/verify-one.mjs bench-node/
           node bench-node/bench.mjs "$env:RUNNER_TEMP/pdfs" "$PWD/cli/PdfCompressCli.exe" "$PWD/out" "$env:RUNNER_TEMP/compressed" "$PWD/bench-node/node_modules/pdfjs-dist" "$PWD"

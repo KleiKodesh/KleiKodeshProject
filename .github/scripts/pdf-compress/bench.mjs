@@ -5,19 +5,10 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 const [pdfDir, cli, dllDir, outDir, pdfjsDir, repo] = process.argv.slice(2)
-const pdfjs = await import(pathToFileURL(path.join(pdfjsDir, 'legacy/build/pdf.mjs')).href)
-const { verifyCompressedPdf } = await import(pathToFileURL(path.join(repo, 'KitveiHakodesh/vue-frontend/src/features/pdf-reader/compress/pdfCompressVerify.ts')).href)
-const { createCanvas } = await import('@napi-rs/canvas')
-const canvasFactory = { create: (w, h) => { const c = createCanvas(w, h); return { canvas: c, context: c.getContext('2d') } } }
-const u = (sub) => path.join(pdfjsDir, sub).replaceAll('\\', '/') + '/'
-const docOpts = (data) => ({
-  data, wasmUrl: u('wasm'), cMapUrl: u('cmaps'), cMapPacked: true,
-  standardFontDataUrl: u('standard_fonts'), iccUrl: u('iccs'),
-  isEvalSupported: false, verbosity: 0,
-})
+const here = path.dirname(fileURLToPath(import.meta.url))
 
 fs.mkdirSync(outDir, { recursive: true })
 const rows = []
@@ -33,14 +24,11 @@ for (const name of fs.readdirSync(pdfDir).filter((f) => f.toLowerCase().endsWith
   let verify = '-', tVerify = 0
   if (r.status === 'Compressed') {
     const t1 = Date.now()
-    try {
-      const a = await pdfjs.getDocument(docOpts(new Uint8Array(fs.readFileSync(src)))).promise
-      const b = await pdfjs.getDocument(docOpts(new Uint8Array(fs.readFileSync(dst)))).promise
-      const v = await verifyCompressedPdf(a, b, { canvasFactory, scale: 2 })
-      verify = v.ok ? `PASS (${v.pages}p, ${v.images} img)` : `FAIL p${v.page}: ${v.reason}`
-      if (!v.ok) bad++
-      await a.destroy(); await b.destroy()
-    } catch (e) { verify = `ERROR ${e?.stack ?? e}`; bad++ }
+    const vp = spawnSync(process.execPath, [path.join(here, 'verify-one.mjs'), src, dst, pdfjsDir, repo], { encoding: 'utf8', maxBuffer: 1 << 26 })
+    let v
+    try { v = JSON.parse(vp.stdout.trim().split('\n').pop()) } catch { v = null }
+    if (!v) { verify = `CRASH exit=${vp.status} signal=${vp.signal} ${(vp.stderr ?? '').split('\n').slice(-3).join(' | ')}`; bad++ }
+    else { verify = v.ok ? `PASS (${v.pages}p, ${v.images} img)` : `FAIL p${v.page ?? '?'}: ${v.reason}`; if (!v.ok) bad++ }
     tVerify = Date.now() - t1
   } else if (r.status === 'Failed' || r.status === 'Crashed') bad++
   if (r.status === 'Compressed' && verify.startsWith('PASS') && r.savedPercent >= 5) { totIn += r.originalBytes; totOut += r.resultBytes }
