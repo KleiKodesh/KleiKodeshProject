@@ -284,6 +284,13 @@ html, body, #app { height: 100%; width: 100%; }
    shell sideways and snaps it back on release, swallowing tab-switch swipes. */
 html, body { overflow: hidden; overscroll-behavior: none; }
 
+/* Selected text keeps its own colours under a light accent tint (like Word), instead
+   of Chromium's dark blue with white letters (issue #406). */
+::selection {
+  background: color-mix(in srgb, var(--accent-color) 30%, transparent);
+  color: inherit;
+}
+
 #app { display: flex; flex-direction: column; }
 
 body {
