@@ -57,6 +57,7 @@ fn main() {
     if let Err(e) = result {
         log::line(&format!("ui error: {e}"));
     }
+    ui::wait_for_launches();
 }
 
 /// No window: updates exactly what is installed (or installs everything on a fresh machine).

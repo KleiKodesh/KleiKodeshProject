@@ -424,9 +424,25 @@ impl App {
 
 /// Opens a program or page through the shell, as Explorer would (never as our own child: an
 /// antivirus once quarantined a program the calendar started directly).
+/// Runs on its own thread: an antivirus scanning the program can hold ShellExecute for
+/// minutes, and on the window's thread that froze the installer so it could not even close.
 fn shell_open(file: &str, args: &str) {
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(file), &HSTRING::from(args), PCWSTR::null(), SW_SHOWNORMAL);
+    let (file, args) = (HSTRING::from(file), HSTRING::from(args));
+    let launch = std::thread::spawn(move || unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        ShellExecuteW(None, w!("open"), &file, &args, PCWSTR::null(), SW_SHOWNORMAL);
+    });
+    PENDING_LAUNCHES.lock().unwrap().push(launch);
+}
+
+/// Launches still in progress: the process must not exit under them (Open, then Close at once).
+static PENDING_LAUNCHES: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// Waits for launches the user started; the window is already gone by then.
+pub fn wait_for_launches() {
+    let pending = std::mem::take(&mut *PENDING_LAUNCHES.lock().unwrap());
+    for launch in pending {
+        let _ = launch.join();
     }
 }
 
