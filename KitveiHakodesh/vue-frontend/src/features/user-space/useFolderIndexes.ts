@@ -11,6 +11,8 @@ import { isSameOrUnder } from './folderSearchScope'
  */
 
 const indexes = shallowRef<FolderIndexState[]>([])
+/** The status was read at least once (before that, no index listed means only "not known yet"). */
+const loaded = shallowRef(false)
 let users = 0
 let streamAbort: AbortController | null = null
 let statusLoaded: Promise<void> | null = null
@@ -18,6 +20,7 @@ let statusLoaded: Promise<void> | null = null
 async function refreshStatus(): Promise<void> {
   try {
     indexes.value = (await folderIndexStatus()).indexes
+    loaded.value = true
   } catch (e) {
     logError('folder indexes: status', e)
     // not known yet (e.g. the service was still starting): the next search asks again instead of searching without the indexes
@@ -26,6 +29,14 @@ async function refreshStatus(): Promise<void> {
 }
 
 const isBuilding = (s: FolderIndexState) => s.phase === 'opening' || s.phase === 'queued' || s.phase === 'building'
+/** Builds, or has PDFs whose text is still being read: the service streams its status until both end. */
+const isBusy = (s: FolderIndexState) => isBuilding(s) || s.pdfsWaitingForText > 0
+
+/** Reads the status, and follows the stream when an index is busy and no follow runs. */
+async function refreshAndFollow(): Promise<void> {
+  await refreshStatus()
+  if (users > 0 && !streamAbort && indexes.value.some(isBusy)) followStatus()
+}
 
 /** Follows the status stream until no index builds (the service ends it); a newer follow replaces the running one. */
 function followStatus() {
@@ -63,12 +74,8 @@ export async function splitByIndex(folders: string[]): Promise<{ indexed: string
 
 export function useFolderIndexes() {
   users++
-  if (users === 1) {
-    statusLoaded = refreshStatus()
-    void statusLoaded.then(() => {
-      if (users > 0 && indexes.value.some(isBuilding)) followStatus()
-    })
-  }
+  // every page that opens reads the status afresh: an index may have become busy with no page watching (a downloaded book)
+  statusLoaded = refreshAndFollow()
   onScopeDispose(() => {
     users--
     if (users > 0) return
@@ -88,9 +95,12 @@ export function useFolderIndexes() {
     const result = await folderIndexRemove(folder)
     await refreshStatus()
     // an indexed folder around the removed one lists its folder again: follow its build
-    if (indexes.value.some(isBuilding)) followStatus()
+    if (indexes.value.some(isBusy)) followStatus()
     return result
   }
 
-  return { indexes, add, remove, isBuilding }
+  /** Reads the status again (and follows a busy index): for work the page did not start, e.g. a downloaded book being indexed. */
+  const refresh = () => refreshAndFollow()
+
+  return { indexes, loaded, add, remove, refresh, isBuilding }
 }

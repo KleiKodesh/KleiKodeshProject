@@ -31,6 +31,8 @@ export interface FolderSearchDescription {
   sent: string
   maxWordDistance: number
   requireOrdered: boolean
+  /** Common Hebrew OCR misreadings matched too (HebrewBooks search). */
+  ocrVariants?: boolean
   /** The scope the results were searched in, and the scopes read in full (a widened filter searches only what is new). */
   folders: string[]
   skipped: string[]
@@ -62,8 +64,8 @@ export interface FolderSearchCacheMeta {
 }
 
 /** The identity of a search: the same query read the same way finds the same hits. */
-export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean): string {
-  return `${maxWordDistance}|${requireOrdered ? 1 : 0}|${sent.trim()}`
+export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean, ocrVariants = false): string {
+  return `${maxWordDistance}|${requireOrdered ? 1 : 0}|${ocrVariants ? 'ocr|' : ''}${sent.trim()}`
 }
 
 function hashOf(key: string): string {
@@ -134,7 +136,7 @@ function writeMeta(meta: FolderSearchCacheMeta): void {
 
 /** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. */
 export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null): Promise<void> {
-  const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered)
+  const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered, search.ocrVariants)
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
   const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)

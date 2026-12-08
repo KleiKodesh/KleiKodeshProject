@@ -18,6 +18,8 @@ export interface QueryShape {
   query: string
   maxWordDistance: number
   requireOrdered: boolean
+  /** Common Hebrew OCR misreadings matched too (HebrewBooks search). */
+  ocrVariants?: boolean
 }
 
 const OPERATOR_SIGNS = /[*%~?^+=]/
@@ -35,6 +37,7 @@ function isLanguage(words: string[]): boolean {
 
 /** True when `strict` can only match a paragraph that `broad` also matches. */
 export function isStricterQuery(strict: QueryShape, broad: QueryShape): boolean {
+  if (!!strict.ocrVariants !== !!broad.ocrVariants) return false   // other spellings matched: not a narrowing
   const broadWords = wordsOf(broad.query)
   const strictWords = wordsOf(strict.query)
   if (!broadWords || !strictWords || !isLanguage(broadWords) || !isLanguage(strictWords)) return false

@@ -51,6 +51,8 @@ const props = withDefaults(defineProps<{
   bookTitleSearch?: boolean
   /** What one @ token matches, instead of catalog titles (user space: its files). Null = stale. */
   titleSearch?: (token: string, isStale: () => boolean) => Promise<SearchBook[] | null>
+  /** The top rows open when the panel opens (one folder of files: its files are the list). */
+  expandRoots?: boolean
 }>(), { bookTitleSearch: true })
 const emit = defineEmits<{
   /** The book, and for a catalog tree row its category chain (root first). */
@@ -243,6 +245,9 @@ const isSearching = computed(() => props.bookTitleSearch && (props.atFilters.len
 // The tree gives way to the book list while the @ field searches; it comes back with the
 // same rows open. Read before the list replaces it (a pre-flush watcher runs before render).
 const savedExpanded = shallowRef<number[]>([])
+const initialExpanded = computed(() => (savedExpanded.value.length || !props.expandRoots
+  ? savedExpanded.value
+  : treeRows.value.filter((r) => r.parentId === null).map((r) => r.id)))
 watch(isSearching, (searching) => {
   if (searching && treeViewRef.value) savedExpanded.value = treeViewRef.value.getExpanded()
 })
@@ -392,7 +397,7 @@ function onInputKeydown(e: KeyboardEvent) {
             ref="treeViewRef"
             :nodes="treeRows"
             :row-height="26"
-            :initial-expanded="savedExpanded"
+            :initial-expanded="initialExpanded"
             nodes-update-in-place
             @toggle="onRowToggled"
             @select="onRowSelect"

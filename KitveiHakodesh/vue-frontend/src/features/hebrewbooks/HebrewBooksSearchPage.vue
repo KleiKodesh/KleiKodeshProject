@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { watchDebounced } from '@vueuse/core'
@@ -18,11 +18,13 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
 import SearchStageRow from '@/features/full-text-search/SearchStageRow.vue'
 import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
+import FullTextSearchIndexingOverlay from '@/features/full-text-search/FullTextSearchIndexingOverlay.vue'
+import { useFolderIndexProgress } from '@/features/user-space/useFolderIndexProgress'
 import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
 import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
 import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch'
 import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFullTextSearchPanelsClose'
-import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPanelBinding'
+import { useOptionsPanelBinding, type PageToggle } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
@@ -30,6 +32,9 @@ import FolderTextSearchResultsList from '@/features/user-space/FolderTextSearchR
 import { useFolderTextSearch } from '@/features/user-space/useFolderTextSearch'
 import { useFolderIndexes } from '@/features/user-space/useFolderIndexes'
 import { isSameOrUnder } from '@/features/user-space/folderSearchScope'
+import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
+import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
+import { folderIndexUnsearchableFiles, listLocalFolder } from '@/webview-host/bridge'
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
 import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
 
@@ -48,17 +53,18 @@ const tabId = paneNavigation.activeTabId
 const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
 const pathDisplay = useLocalPathDisplayStore()
-const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked } = storeToRefs(useSettingsStore())
+const settings = useSettingsStore()
+const { hebrewBooksLocalFolder: folder, hebrewBooksFtsAsked } = storeToRefs(settings)
 
 // Its own owner id: the tab may also show the user-space search, whose stored search is not this page's.
 const folderSearch = useFolderTextSearch(hebrewBooksSearchOwner(tabId))
-const { indexes, add } = useFolderIndexes()
+const { indexes, loaded: indexesLoaded, add, refresh: refreshIndexes } = useFolderIndexes()
 /** The index covering the HebrewBooks folder (its own, or one of a folder above it). */
 const index = computed(() => (folder.value ? indexes.value.find((s) => isSameOrUnder(folder.value, s.folder)) ?? null : null))
 /** The index can be searched: its first listing finished (PDF texts may still be coming in). */
 const indexReady = computed(() => !!index.value && index.value.lastPassUtcMs > 0)
 /** First visit with no index: the page asks whether to build one. */
-const askBuild = computed(() => !!folder.value && !index.value && !hebrewBooksFtsAsked.value)
+const askBuild = computed(() => indexesLoaded.value && !!folder.value && !index.value && !hebrewBooksFtsAsked.value)
 const building = ref(false)
 const buildError = ref('')
 
@@ -80,14 +86,8 @@ function declineBuild() {
   hebrewBooksFtsAsked.value = true
 }
 
-/** The index's build, as one line under the bar while it runs. */
-const progressText = computed(() => {
-  const s = index.value
-  if (!s) return ''
-  if (s.lastPassUtcMs === 0)
-    return s.filesToCheck < 0 ? t('hebrewBooks.fts.listing') : t('hebrewBooks.fts.building', { done: s.filesChecked, total: s.filesToCheck })
-  return s.pdfsWaitingForText ? t('hebrewBooks.fts.pdfsWaiting', { n: s.pdfsWaitingForText.toLocaleString() }) : ''
-})
+/** The index's build: the library search's progress bar. */
+const progress = useFolderIndexProgress(computed(() => (index.value ? [index.value] : [])))
 
 // Only the option state is used: the folder search runs the searches.
 const { maxWordDistance, requireOrdered, allWords, setAllWords, perWord, isOptionsActive } = useFullTextSearch()
@@ -95,13 +95,22 @@ const searchQuery = ref('')
 const searched = ref(false)
 const isOptionsOpen = ref(false)
 const isFilterOpen = ref(false)
-const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery })
+// HebrewBooks books are scans: the OCR option also finds a word the scan's text misread (look-alike letters).
+const pageToggles = computed<PageToggle[]>(() => [
+  { id: 'ocr', label: t('hebrewBooks.fts.ocrLabel'), hint: t('hebrewBooks.fts.ocrHint'), on: settings.hebrewBooksOcrVariants },
+])
+function setPageToggle(id: string, on: boolean) {
+  if (id === 'ocr') settings.hebrewBooksOcrVariants = on
+}
+const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery, pageToggles, setPageToggle })
 const restoring = ref(false)
 const showOptionsCard = computed(() => indexReady.value && !searched.value && !isOptionsOpen.value && !restoring.value)
 
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/hebrewbooks-search')
 useZoomHandler({ zoom, enabled: isSearchActive })
+// a book downloaded since is being indexed: its progress shows when the page is back
+watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
 function onResultsKeydown(event: KeyboardEvent): boolean {
   return resultsListRef.value?.onNavigationKeydown(event) ?? false
@@ -123,10 +132,77 @@ watch(sortOrder, (order) => {
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const layoutRef = ref<InstanceType<typeof FullTextSearchLayout> | null>(null)
 const optionsPanelRef = computed(() => (layoutRef.value?.optionsPanel ?? null) as HTMLElement | null)
-const panelToggles = computed(() => ({ filterBtnRef: null, optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null }))
-useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef: ref(null), optionsPanelRef, isFilterOpen, isOptionsOpen })
+const filterPanelRef = ref<HTMLElement | null>(null)
+const panelToggles = computed(() => ({
+  filterBtnRef: showOptionsCard.value ? layoutRef.value?.cardFilterEl ?? null : layoutRef.value?.dockFilterEl ?? null,
+  optionsBtnRef: searchBarRef.value?.optionsBtnRef ?? null,
+}))
+useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
 
-// Every search covers the whole HebrewBooks folder.
+// ── The filter: the folder's books by title. A search covers the whole folder; the checked books (none = all) are the ones shown.
+// A book the search cannot find (no text in it, or its text not read yet) carries a warning whose hover says why.
+const bookFiles = shallowRef<LocalFileItem[]>([])
+const checkedFilePaths = shallowRef(new Set<string>())
+const pathKey = (path: string) => path.toLowerCase()
+async function loadBooks() {
+  const home = folder.value
+  if (!home) { bookFiles.value = []; return }
+  try {
+    const [listing, unsearchable] = await Promise.all([
+      listLocalFolder(home),
+      folderIndexUnsearchableFiles(home).catch((e) => {
+        logError('hebrewbooks search: books without text', e)
+        return { noText: [], textPending: [] }
+      }),
+    ])
+    if (home !== folder.value) return
+    if (listing.error) logError('hebrewbooks search: list the folder', new Error(listing.error))
+    const sep = /[\\/]$/.test(home) ? '' : '\\'
+    const paths = listing.files.filter((name) => /\.pdf$/i.test(name)).map((name) => home + sep + name)
+    void pathDisplay.request(paths.map((path) => ({ path, isFolder: false })))
+    const noText = new Set(unsearchable.noText.map(pathKey))
+    const pending = new Set(unsearchable.textPending.map(pathKey))
+    bookFiles.value = paths.map((path) => ({
+      path,
+      name: path.substring(path.lastIndexOf('\\') + 1),
+      warning: noText.has(pathKey(path)) ? t('hebrewBooks.fts.noTextWarning')
+        : pending.has(pathKey(path)) ? t('hebrewBooks.fts.textPendingWarning') : undefined,
+    }))
+  } catch (e) {
+    logError('hebrewbooks search: list the books', e)
+  }
+}
+watch(isFilterOpen, (open) => { if (open) void loadBooks() })
+// another folder: other books, nothing checked
+watch(folder, () => { setChecked([]); bookFiles.value = [] })
+// a book's text read while the panel is open: its warning goes
+watch(() => index.value?.pdfsWaitingForText, () => { if (isFilterOpen.value) void loadBooks() })
+const filterRoots = computed<CategoryNode[]>(() => {
+  const files = bookFiles.value
+    .map((f) => ({ ...f, title: pathDisplay.titleOf(f.path, false) || bookNumber(f.path) }))
+    .sort((a, b) => a.title.localeCompare(b.title, 'he'))
+  return [{ id: -1, parentId: null, level: 0, title: t('hebrewBooks.fts.filterRoot'), children: [], books: [], files }]
+})
+const noResultCounts = new Map<number, number>()
+const filterSelectAll = computed(() => {
+  const n = checkedFilePaths.value.size
+  return { checked: n > 0 && n >= bookFiles.value.length, indet: n > 0 && n < bookFiles.value.length }
+})
+function setChecked(paths: Iterable<string>) {
+  checkedFilePaths.value = new Set(paths)   // as listed: the panel matches its rows by the same strings
+}
+function onToggleFile(path: string) {
+  const next = new Set(checkedFilePaths.value)
+  if (!next.delete(path)) next.add(path)
+  checkedFilePaths.value = next
+}
+const checkAllBooks = () => setChecked(bookFiles.value.map((f) => f.path))
+const uncheckAllBooks = () => setChecked([])
+watch(checkedFilePaths, (checked) => {
+  const keys = new Set([...checked].map(pathKey))   // a hit path may differ in case
+  folderSearch.setScope(checked.size ? (path) => keys.has(pathKey(path)) : null)
+  forgetScroll()
+})
 folderSearch.setScope(null)
 
 async function onSearch(q: string) {
@@ -135,7 +211,7 @@ async function onSearch(q: string) {
 }
 async function startSearch(term: string) {
   const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
-  const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value }
+  const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value, ocrVariants: settings.hebrewBooksOcrVariants }
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
   lsSet(queryMirrorKey, term)
@@ -152,7 +228,7 @@ function onClear() {
 
 // An option changed after a search: the same words are searched again under it.
 watchDebounced(
-  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value] as const,
+  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value, settings.hebrewBooksOcrVariants] as const,
   () => {
     if (searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
   },
@@ -161,7 +237,7 @@ watchDebounced(
 
 const resultsMode = computed(() => { void folderSearch.version.value; return searched.value && folderSearch.results.value.totalHits > 0 })
 const shownHitCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownHitCount })
-const bookCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.fileCount })
+const bookCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownFiles.size })
 const indexNotice = computed(() => {
   const lines = [...folderSearch.notices.value]
   if (folderSearch.unreadableHits.value) lines.push(t('userSpace.folderIndex.unreadableHits', { n: folderSearch.unreadableHits.value }))
@@ -255,10 +331,13 @@ onMounted(async () => {
       ref="layoutRef"
       :show-options-card="showOptionsCard"
       :is-options-open="isOptionsOpen"
-      :is-filter-open="false"
+      :is-filter-open="isFilterOpen"
       :options-binding="optionsPanel"
-      card-filter-label=""
-      no-filter
+      :card-filter-label="$t('hebrewBooks.fts.filterBooks')"
+      :card-filter-active="checkedFilePaths.size > 0"
+      dock-filter-button
+      :dock-filter-active="checkedFilePaths.size > 0"
+      @toggle-filter="isFilterOpen = !isFilterOpen"
       :instance-key="`hbs-${tabId}`"
       :options-extra-tab-label="$t('hebrewBooks.fts.indexTab')"
       @close-options="isOptionsOpen = false"
@@ -278,7 +357,7 @@ onMounted(async () => {
           :total-result-count="0"
           history-key="hebrewbooks-search"
           :results-keydown="onResultsKeydown"
-          :filter-count="0"
+          :filter-count="checkedFilePaths.size"
           :at-filter-count="0"
           :is-options-open="isOptionsOpen"
           :is-options-active="isOptionsActive"
@@ -288,7 +367,25 @@ onMounted(async () => {
           @search="onSearch"
           @cancel="folderSearch.cancel()"
           @clear="onClear"
+          @toggle-filter="isFilterOpen = !isFilterOpen"
           @toggle-options="isOptionsOpen = !isOptionsOpen"
+        />
+      </template>
+      <template #filter>
+        <FullTextSearchFilterPanel
+          ref="filterPanelRef"
+          :nodes="filterRoots"
+          :checked-file-paths="checkedFilePaths"
+          :select-all-state="filterSelectAll"
+          :result-counts="noResultCounts"
+          :at-filters="[]"
+          :book-title-search="false"
+          expand-roots
+          @toggle-file="onToggleFile"
+          @toggle-category="(_node: CategoryNode, on: boolean) => (on ? checkAllBooks() : uncheckAllBooks())"
+          @check-all="checkAllBooks"
+          @uncheck-all="uncheckAllBooks"
+          @close="isFilterOpen = false"
         />
       </template>
       <template #results>
@@ -304,13 +401,12 @@ onMounted(async () => {
             @cancel="folderSearch.answerConflict(false)"
           />
           <!-- No index (the user said "not now" before): the button builds it. -->
-          <div v-if="!index" class="hb-search-noindex">
+          <div v-if="indexesLoaded && !index" class="hb-search-noindex">
             <span>{{ $t('hebrewBooks.fts.noIndex') }}</span>
             <button type="button" class="hb-search-btn primary" :disabled="building" @click="buildIndex">{{ $t('hebrewBooks.fts.build') }}</button>
           </div>
           <SearchBanner v-if="buildError" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.buildFailed', { error: buildError })" />
           <SearchBanner v-if="index?.error" severity="error" :dismissible="false" :message="$t('userSpace.folderIndex.error')" />
-          <SearchBanner v-if="progressText" severity="info" :dismissible="false" :message="progressText" />
           <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
           <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
           <SearchStageRow v-if="searched" split>
@@ -332,6 +428,12 @@ onMounted(async () => {
           />
         </div>
       </template>
+    <template #overlay>
+      <FullTextSearchIndexingOverlay v-if="progress.shown.value" :state="progress.state.value">
+        <template #message>{{ $t(`userSpace.folderIndex.progress.${progress.stage.value ?? 'done'}`) }}</template>
+        <template #count>{{ progress.count.value }}</template>
+      </FullTextSearchIndexingOverlay>
+    </template>
     </FullTextSearchLayout>
   </div>
 </template>

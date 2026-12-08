@@ -534,6 +534,31 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         return Snapshot();
     }
 
+    /// <summary>The files under <paramref name="folder"/> (in any index holding them) a search does not find: indexed with no text,
+    /// or PDFs whose text is not read yet. Walks the index's documents: asked when the page lists the folder, not per change.</summary>
+    public async Task<UserSpaceFolderIndexUnsearchableFiles> UnsearchableFilesAsync(string folder)
+    {
+        await Opened().ConfigureAwait(false);
+        var result = new UserSpaceFolderIndexUnsearchableFiles();
+        if (string.IsNullOrWhiteSpace(folder)) return result;
+        foreach (UserSpaceFolderIndexEntry entry in Entries())
+        {
+            if (entry.IsRemoved || !(UserSpaceFolderIndexPaths.IsSameOrUnder(folder, entry.Folder) || UserSpaceFolderIndexPaths.IsSameOrUnder(entry.Folder, folder)))
+                continue;
+            HashSet<string> pending;
+            lock (entry.State) pending = new HashSet<string>(entry.Meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in pending)
+                if (UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.TextPending.Add(path);
+            foreach (UserDocumentInfo document in entry.Engine.Index.Documents())
+            {
+                if (document.Lines > 0) continue;
+                string path = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
+                if (!pending.Contains(path) && UserSpaceFolderIndexPaths.IsSameOrUnder(path, folder)) result.NoText.Add(path);
+            }
+        }
+        return result;
+    }
+
     private UserSpaceFolderIndexStatus Snapshot()
     {
         var status = new UserSpaceFolderIndexStatus();
@@ -544,7 +569,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         return status;
     }
 
-    /// <summary>The current status at once, then a fresh one on every change, until no index is queued or building (or the caller leaves).</summary>
+    /// <summary>The current status at once, then a fresh one on every change, until no index is queued or building and no PDF waits for its text (or the caller leaves).</summary>
     public async Task StreamStatusAsync(Func<UserSpaceFolderIndexStatus, Task> emit, CancellationToken token)
     {
         await Opened().ConfigureAwait(false);
@@ -555,7 +580,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         {
             UserSpaceFolderIndexStatus last = Snapshot();
             await emit(last).ConfigureAwait(false);
-            while (last.Indexes.Any(i => i.Phase is "queued" or "building" or "opening") || _pdfText.IsBusy)
+            while (last.Indexes.Any(i => i.Phase is "queued" or "building" or "opening" || i.PdfsWaitingForText > 0) || _pdfText.IsBusy)
             {
                 await channel.Reader.ReadAsync(token).ConfigureAwait(false);
                 last = Snapshot();

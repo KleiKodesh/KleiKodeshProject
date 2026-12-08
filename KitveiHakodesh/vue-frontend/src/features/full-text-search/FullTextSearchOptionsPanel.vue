@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { IconDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
+import type { PageToggle } from './useOptionsPanelBinding'
 
 const props = defineProps<{
   maxWordDistance: number
@@ -18,6 +19,8 @@ const props = defineProps<{
   asCard?: boolean
   /** A page's own third tab beside options and syntax (its content is the "extra" slot), e.g. the user-space index management. */
   extraTabLabel?: string
+  /** The page's own yes/no options, under the word order row. */
+  pageToggles?: PageToggle[]
 }>()
 
 const emit = defineEmits<{
@@ -26,6 +29,7 @@ const emit = defineEmits<{
   'update:contextWords': [number]
   setAllWords: [WordOption, boolean]
   'update:perWord': [PerWord]
+  setPageToggle: [string, boolean]
   close: []
 }>()
 
@@ -176,6 +180,18 @@ function onContextWordsInput(event: Event) {
             @click="emit('update:requireOrdered', true)"
           >{{ $t('fullTextSearch.options.yes') }}</button>
         </div>
+      </div>
+
+      <!-- The page's own yes/no options -->
+      <div v-for="toggle in props.pageToggles ?? []" :key="toggle.id" class="page-toggle">
+        <div class="option-row">
+          <span class="option-label">{{ toggle.label }}</span>
+          <div class="toggle-group">
+            <button class="toggle-btn" :class="{ active: !toggle.on }" @click="emit('setPageToggle', toggle.id, false)">{{ $t('fullTextSearch.options.no') }}</button>
+            <button class="toggle-btn" :class="{ active: toggle.on }" @click="emit('setPageToggle', toggle.id, true)">{{ $t('fullTextSearch.options.yes') }}</button>
+          </div>
+        </div>
+        <div v-if="toggle.hint" class="option-hint">{{ toggle.hint }}</div>
       </div>
 
       <div class="option-separator" />

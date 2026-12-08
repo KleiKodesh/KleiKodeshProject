@@ -610,7 +610,7 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
-/// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c>: a computer folder.</summary>
+/// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c> / <c>userSpaceFolderIndexUnsearchableFiles</c>: a computer folder.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexFolderArgs
 {

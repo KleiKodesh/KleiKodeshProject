@@ -57,6 +57,12 @@
     "filesCount": "{n} files",
     "failed": "{n} failed",
     "pdfsWaiting": "{n} PDF files waiting for their text",
+    "progress": {
+      "listing": "Building the search index: listing the files...",
+      "building": "Building the search index...",
+      "text": "Reading the text of the PDF files; they join the results as they are read",
+      "done": "The search index is ready"
+    },
     "pdfsFailedDetails": "{n} PDF files could not be read (corrupt or encrypted); each is read again when it changes",
     "error": "Building the index failed",
     "sidecarProblem": "A problem with the folder's helper files",

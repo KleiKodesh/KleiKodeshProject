@@ -908,7 +908,7 @@ export type FolderIndexState = {
 export type FolderIndexStatus = { indexes: FolderIndexState[] }
 
 /** The library full-text search's options (Core UserSpaceFolderIndexSearchOptions). */
-export type FolderIndexSearchOptions = { query: string; maxWordDistance?: number; requireOrdered?: boolean; contextWords?: number }
+export type FolderIndexSearchOptions = { query: string; maxWordDistance?: number; requireOrdered?: boolean; ocrVariants?: boolean; contextWords?: number }
 
 /** One frame of `userSpaceFolderIndexSearchStream`: hits packed as the folder search packs them, with noteIndexes / scores / wordDistances filled. */
 export type FolderIndexSearchFrame = {
@@ -947,6 +947,11 @@ export async function folderIndexRemove(folder: string): Promise<{ removed: bool
 
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {
   return serviceCall<FolderIndexStatus>('userSpaceFolderIndexStatus', {})
+}
+
+/** The files under `folder` a search does not find (Core UserSpaceFolderIndexUnsearchableFiles): indexed with no text, or text not read yet. */
+export async function folderIndexUnsearchableFiles(folder: string): Promise<{ noText: string[]; textPending: string[] }> {
+  return serviceCall('userSpaceFolderIndexUnsearchableFiles', { folder })
 }
 
 /** Status snapshots while any index is queued or building; ends on its own. Abort `signal` to stop listening. */

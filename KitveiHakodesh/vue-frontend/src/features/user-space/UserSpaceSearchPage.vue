@@ -11,6 +11,8 @@ import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SearchBanner from '@/features/full-text-search/SearchBanner.vue'
 import FullTextSearchLayout from '@/features/full-text-search/FullTextSearchLayout.vue'
+import FullTextSearchIndexingOverlay from '@/features/full-text-search/FullTextSearchIndexingOverlay.vue'
+import { useFolderIndexProgress } from '@/features/user-space/useFolderIndexProgress'
 import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue'
 import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
@@ -62,8 +64,9 @@ const folderSearch = useFolderTextSearch(tabId)
 const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
 const { t } = useI18n()
-// Held while the page lives: the indexes' status.
-useFolderIndexes()
+// Held while the page lives: the indexes' status; their builds show as the library search's progress bar.
+const { indexes: folderIndexes, refresh: refreshIndexes } = useFolderIndexes()
+const indexProgress = useFolderIndexProgress(folderIndexes)
 /** The UserSpace computer roots (offered as one-click index adds). */
 const computerRoots = computed(() => ROOT.value.children.map((n) => pathOf(n)).filter((p): p is string => !!p))
 /** The indexed search's banner: the engine's notices and the hits whose text could not be read back. */
@@ -82,6 +85,7 @@ const searchQuery = ref('')
 const zoom = ref<number>(ZOOM_CONFIG.DEFAULT)
 const isSearchActive = computed(() => paneNavigation.activeTab?.route === '/user-space-search')
 useZoomHandler({ zoom, enabled: isSearchActive })
+watch(isSearchActive, (active) => { if (active) void refreshIndexes() })
 const resultsListRef = ref<InstanceType<typeof FolderTextSearchResultsList> | null>(null)
 function onResultsKeydown(event: KeyboardEvent): boolean {
   return resultsListRef.value?.onNavigationKeydown(event) ?? false
@@ -777,6 +781,12 @@ onMounted(async () => {
         @uncheck-all="onPanelUncheckAll"
         @close="isFilterOpen = false"
       />
+    </template>
+    <template #overlay>
+      <FullTextSearchIndexingOverlay v-if="indexProgress.shown.value" :state="indexProgress.state.value">
+        <template #message>{{ $t(`userSpace.folderIndex.progress.${indexProgress.stage.value ?? 'done'}`) }}</template>
+        <template #count>{{ indexProgress.count.value }}</template>
+      </FullTextSearchIndexingOverlay>
     </template>
   </FullTextSearchLayout>
   </div>

@@ -1673,6 +1673,13 @@ public sealed class Dispatcher(
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 
+                // The files of a folder a search does not find (no text, text not read yet): the filter panel marks them.
+                case "userSpaceFolderIndexUnsearchableFiles":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.UnsearchableFilesAsync(a.Folder ?? "")));
+                }
+
                 case "checkUserSpaceFolder":
                 {
                     var a = MsgPack.De<StringArg>(req.Args);

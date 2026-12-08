@@ -50,7 +50,9 @@ internal static class UserSpaceFolderIndexSearch
         public static Live Open(UserSpaceIndexSet set, IReadOnlyList<UserSpaceFolderIndexEntry> entries, IReadOnlyList<string> pathPrefixes,
             UserSpaceFolderIndexSearchOptions request, CancellationToken token)
         {
-            var options = new SearchOptions(FtsLib.Index.FtsQuerySyntax.Terms(request.Query ?? ""))
+            var terms = FtsLib.Index.FtsQuerySyntax.Terms(request.Query ?? "");
+            if (request.OcrVariants) AddOcrVariants(terms);
+            var options = new SearchOptions(terms)
             {
                 PathPrefixes = pathPrefixes,
                 MaxWordDistance = request.MaxWordDistance,
@@ -76,6 +78,31 @@ internal static class UserSpaceFolderIndexSearch
                 Session.Dispose();
                 Documents.Dispose();
             }
+        }
+    }
+
+    /// <summary>Adds each plain word's common Hebrew OCR misreadings (FtsLib's <c>HebrewOcrConfusions</c>) to its alternatives, so
+    /// a scanned PDF's misread copy of the word is found too. Excluded, wildcard and fuzzy words are left as typed.</summary>
+    private static void AddOcrVariants(List<WordSpec> terms)
+    {
+        foreach (WordSpec term in terms)
+        {
+            WordOptions o = term.Options;
+            if (o.Exclude == true || o.Wildcard is not null || o.FuzzyDistance is not null) continue;
+            var spellings = new List<string> { term.Text };
+            spellings.AddRange(o.AlternativeWords.Where(a => a.Options.Wildcard is null && a.Options.FuzzyDistance is null).Select(a => a.Text));
+            var have = new HashSet<string>(spellings, StringComparer.Ordinal);
+            foreach (string spelling in spellings)
+                foreach (string variant in FtsLib.Search.HebrewOcrConfusions.Variants(spelling))
+                {
+                    if (!have.Add(variant)) continue;
+                    var alt = new WordSpec(variant);
+                    alt.Options.FtsLibGrammarPrefixes = o.FtsLibGrammarPrefixes;
+                    alt.Options.FtsLibGrammarSuffixes = o.FtsLibGrammarSuffixes;
+                    alt.Options.KtivMaleHaser = o.KtivMaleHaser;
+                    alt.Options.KtivRules = o.KtivRules;
+                    o.AlternativeWords.Add(alt);
+                }
         }
     }
 

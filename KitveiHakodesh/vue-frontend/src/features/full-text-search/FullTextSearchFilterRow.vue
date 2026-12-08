@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { IconChevronDown20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconChevronDown20Regular, IconWarning16Regular } from '@iconify-prerendered/vue-fluent'
 import type { FilterTreeRow } from './fullTextSearchFilterTree'
 
 /**
@@ -85,6 +85,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
     data-nav-item
     :class="{ checked, 'is-focused': focused }"
   >
+    <span v-if="row.item.file.warning" class="file-warning" :title="row.item.file.warning"><IconWarning16Regular /></span>
     <span class="row-title" :class="{ dimmed: !checked }" :title="row.item.file.path">
       {{ row.text }}
     </span>
@@ -196,6 +197,16 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .dimmed { opacity: 0.4; }
+
+/* A file the search does not find (no text): the hover says why. */
+.file-warning {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-inline: 6px;
+  color: var(--status-warning);
+  cursor: help;
+}
 
 /* Checkbox button — right side in RTL (first in DOM, last visually due to row-reverse) */
 .checkbox-col {

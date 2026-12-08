@@ -33,6 +33,8 @@ export interface FolderWordSearch {
   query: string
   maxWordDistance: number
   requireOrdered: boolean
+  /** Also match common Hebrew OCR misreadings (HebrewBooks search). */
+  ocrVariants?: boolean
 }
 
 /** What one run of the service reads. */
@@ -148,6 +150,7 @@ export function useFolderTextSearch(tabId: string) {
       sent: wordSearch?.query ?? query.value,
       maxWordDistance: wordSearch?.maxWordDistance ?? 10,
       requireOrdered: wordSearch?.requireOrdered ?? false,
+      ocrVariants: wordSearch?.ocrVariants ?? false,
       folders: [...folders],
       skipped: [...skipped],
       searched: copyScopes(),
@@ -157,12 +160,12 @@ export function useFolderTextSearch(tabId: string) {
   /** What the shown results were searched with: the query as sent (the options written onto its words), distance and order. Null before a search. */
   function searchedWith(): FolderWordSearch | null {
     const text = wordSearch?.query ?? query.value
-    return text ? { query: text, maxWordDistance: wordSearch?.maxWordDistance ?? 10, requireOrdered: wordSearch?.requireOrdered ?? false } : null
+    return text ? { query: text, maxWordDistance: wordSearch?.maxWordDistance ?? 10, requireOrdered: wordSearch?.requireOrdered ?? false, ocrVariants: wordSearch?.ocrVariants ?? false } : null
   }
 
   /** The identity of the search `text` with `options` is: the same query read the same way finds the same hits. */
   function keyOf(text: string, options?: FolderWordSearch | null): string {
-    return folderSearchKey(options?.query ?? text.trim(), options?.maxWordDistance ?? 10, options?.requireOrdered ?? false)
+    return folderSearchKey(options?.query ?? text.trim(), options?.maxWordDistance ?? 10, options?.requireOrdered ?? false, options?.ocrVariants ?? false)
   }
 
   /**
@@ -314,8 +317,8 @@ export function useFolderTextSearch(tabId: string) {
     if (stored && stored.meta.focused && !stored.meta.complete) stored = null
     // A stricter query than a stored, finished one only matches in the files that had that one's hits: it starts from them.
     const focus = stored || running ? null : await findFolderFocusSource((old) => isStricterQuery(
-      { query: described.sent, maxWordDistance: described.maxWordDistance, requireOrdered: described.requireOrdered },
-      { query: old.sent, maxWordDistance: old.maxWordDistance, requireOrdered: old.requireOrdered }))
+      { query: described.sent, maxWordDistance: described.maxWordDistance, requireOrdered: described.requireOrdered, ocrVariants: described.ocrVariants },
+      { query: old.sent, maxWordDistance: old.maxWordDistance, requireOrdered: old.requireOrdered, ocrVariants: old.ocrVariants }))
     if (mine !== runToken) return
     needsRestart = false
     await asRunningSearch(async () => {
@@ -382,7 +385,7 @@ export function useFolderTextSearch(tabId: string) {
     results.flush()
     const search = meta.search
     query.value = search.typed
-    wordSearch = { query: search.sent, maxWordDistance: search.maxWordDistance, requireOrdered: search.requireOrdered }
+    wordSearch = { query: search.sent, maxWordDistance: search.maxWordDistance, requireOrdered: search.requireOrdered, ocrVariants: search.ocrVariants ?? false }
     searched.length = 0
     searched.push(...search.searched)
     marker = meta.marker
@@ -650,7 +653,7 @@ export function useFolderTextSearch(tabId: string) {
     try {
       const options = {
         query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false,
-        contextWords: settings.searchContextMarginWords,
+        ocrVariants: wordSearch?.ocrVariants ?? false, contextWords: settings.searchContextMarginWords,
       }
       const snippets = { source: { searchId: 0, options, folders: [...indexed] } as FolderSnippetSource, next: 0 }
       let sentRevision = results.supersedeRevision

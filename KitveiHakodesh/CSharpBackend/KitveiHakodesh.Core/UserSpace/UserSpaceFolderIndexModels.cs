@@ -43,6 +43,16 @@ public sealed class UserSpaceFolderIndexStatus
     public List<UserSpaceFolderIndexState> Indexes { get; set; } = new();
 }
 
+/// <summary>The files of an indexed folder a search does not find (Windows form paths): the page marks them.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexUnsearchableFiles
+{
+    /// <summary>Indexed with no text: a scan with no text layer, or a PDF pdf.js could not read.</summary>
+    public List<string> NoText { get; set; } = new();
+    /// <summary>PDFs whose text is not read yet (found when it is).</summary>
+    public List<string> TextPending { get; set; } = new();
+}
+
 /// <summary>What adding a folder did.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexAddResult
@@ -77,6 +87,8 @@ public sealed class UserSpaceFolderIndexSearchOptions
     public bool RequireOrdered { get; set; }
     /// <summary>Words of context per side in a snippet (null = 8).</summary>
     public int? ContextWords { get; set; }
+    /// <summary>Also match common Hebrew OCR misreadings of each word (look-alike letters swapped): for scanned PDFs.</summary>
+    public bool OcrVariants { get; set; }
 }
 
 /// <summary>One frame of the indexed folder search stream: the hits located since the last frame, packed as the no-index folder
