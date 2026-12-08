@@ -1078,16 +1078,6 @@ pub fn run() {
             shot,
             shot_step: 0,
         };
-        if !model::loaded() {
-            let text = format!("{} חסר ליד התוכנה. התקן את לוח השנה מחדש.", model::DLL);
-            MessageBoxW(
-                None,
-                &windows::core::HSTRING::from(text),
-                w!("לוח שנה"),
-                MB_ICONERROR | MB_RTLREADING | MB_RIGHT,
-            );
-            return;
-        }
         app.refresh_month();
         let dark = app.settings.dark;
         let shooting = app.shot.is_some();

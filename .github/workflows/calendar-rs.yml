@@ -193,7 +193,7 @@ jobs:
           workspaces: KitveiHakodesh/calendar-rs
       - name: The shipped exe
         run: |
-          cargo build --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-core
+          cargo build --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-dll
           ls -l target/dist/kleikodesh-calendar.exe target/dist/kleikodesh_calendar.dll
           echo "SIZE=$(stat -c %s target/dist/kleikodesh-calendar.exe)" >> "$GITHUB_ENV"
           echo "DLL_SIZE=$(stat -c %s target/dist/kleikodesh_calendar.dll)" >> "$GITHUB_ENV"

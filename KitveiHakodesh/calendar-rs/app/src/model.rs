@@ -18,71 +18,12 @@ pub const GREG_MONTHS: [&str; 12] =
 pub const REVIEW_LABELS: [&str; 4] =
     ["חזרה ראשונה (אתמול)", "חזרה שנייה (לפני שבוע)", "חזרה שלישית (לפני חודש)", "חזרה רביעית (לפני ארבעה חודשים)"];
 
-/// The library's file: in the install root (the folder above Calendar\, shared with the service),
-/// or beside the exe (a copy run from its own folder).
-pub const DLL: &str = "kleikodesh_calendar.dll";
-
-#[cfg(all(windows, not(test)))]
+/// The library, linked in: the window code lives in kleikodesh_calendar.dll beside it.
 mod lib {
-    use std::sync::OnceLock;
-
-    use windows::Win32::Foundation::HMODULE;
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    use windows::core::{HSTRING, s};
-
-    type Call = unsafe extern "C" fn(*const u8, *const u8, usize, *mut usize) -> *mut u8;
-    type Free = unsafe extern "C" fn(*mut u8, usize);
-
-    fn entry() -> Option<&'static (Call, Free)> {
-        static LIB: OnceLock<Option<(Call, Free)>> = OnceLock::new();
-        LIB.get_or_init(|| unsafe {
-            let dir = crate::system::exe_dir();
-            let h: HMODULE = [dir.parent().map(|p| p.join(super::DLL)), Some(dir.join(super::DLL))]
-                .into_iter()
-                .flatten()
-                .filter(|p| p.is_file())
-                .find_map(|p| LoadLibraryW(&HSTRING::from(p.as_os_str())).ok())?;
-            let call = GetProcAddress(h, s!("kk_calendar_call"))?;
-            let free = GetProcAddress(h, s!("kk_calendar_free"))?;
-            type Proc = unsafe extern "system" fn() -> isize;
-            Some((std::mem::transmute::<Proc, Call>(call), std::mem::transmute::<Proc, Free>(free)))
-        })
-        .as_ref()
-    }
-
-    pub fn loaded() -> bool {
-        entry().is_some()
-    }
-
-    pub fn call(method: &str, args: &[u8]) -> Option<Vec<u8>> {
-        let (call, free) = entry()?;
-        let name = format!("{method}\0");
-        let mut len = 0usize;
-        unsafe {
-            let p = call(name.as_ptr(), args.as_ptr(), args.len(), &mut len);
-            if p.is_null() {
-                return None;
-            }
-            let out = std::slice::from_raw_parts(p, len).to_vec();
-            free(p, len);
-            Some(out)
-        }
-    }
-}
-
-/// Off Windows and in the tests the library is linked in.
-#[cfg(any(not(windows), test))]
-mod lib {
-    pub fn loaded() -> bool {
-        true
-    }
-
     pub fn call(method: &str, args: &[u8]) -> Option<Vec<u8>> {
         Some(kleikodesh_calendar::api::call(method, args))
     }
 }
-
-pub use lib::loaded;
 
 /// A method's answer; the default when the library is missing or answers an error.
 fn call<T: DeserializeOwned + Default>(method: &str, args: impl Serialize) -> T {

@@ -192,7 +192,7 @@ try {
     Push-Location $CalendarDir
     try {
         $env:KK_VERSION = $Version
-        cargo build --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-core
+        cargo build --profile dist -p kleikodesh-calendar -p kleikodesh-calendar-dll
         Assert-Success "cargo build (calendar)"
     } finally {
         Pop-Location

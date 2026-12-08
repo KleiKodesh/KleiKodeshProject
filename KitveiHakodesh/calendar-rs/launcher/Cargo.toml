@@ -1,0 +1,10 @@
+[package]
+name = "kleikodesh-calendar"
+version = "0.1.0"
+description = "kleikodesh-calendar.exe: a tiny launcher (icon, version, manifest) that runs the calendar in kleikodesh_calendar.dll."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[build-dependencies]
+winresource = "0.1"
