@@ -1213,7 +1213,8 @@ public sealed class SeforimDbFtsIndexCoordinator
         }
         Mark("end");
         SearchTimingLog.Log("FTS search timing: " + clock.ElapsedMilliseconds + " ms, " + hits + " hits in " + batches
-            + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value)));
+            + " batches; ms per stage: " + string.Join(", ", stageMs.Select(kv => kv.Key + " " + kv.Value))
+            + "; " + FtsLib.Snippets.SnippetLocateTiming.Take());
     }
 
     /// <summary>logs\fts-search.log beside the app: the service's own log goes to the console only.</summary>

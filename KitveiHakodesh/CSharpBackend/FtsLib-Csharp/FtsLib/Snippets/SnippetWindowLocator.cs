@@ -66,7 +66,13 @@ namespace FtsLib.Snippets
             if (string.IsNullOrEmpty(rawHtml) || prepared == null || prepared.IsEmpty)
                 return SnippetDescriptor.NoMatch;
 
+            long tA = System.Diagnostics.Stopwatch.GetTimestamp();
             var tokens = _tokenStream.Tokenize(rawHtml);
+            long tB = System.Diagnostics.Stopwatch.GetTimestamp();
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.TokenizeTicks, tB - tA);
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.Chars, rawHtml.Length);
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.Tokens, tokens.Count);
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.Lines, 1);
             if (tokens.Count == 0)
                 return SnippetDescriptor.NoMatch;
 
@@ -94,6 +100,8 @@ namespace FtsLib.Snippets
                 if (score == int.MaxValue && posLimit != long.MaxValue)
                     (iLeft, iRight, score) = FindWindow(tokens, prepared, long.MaxValue);
             }
+            long tC = System.Diagnostics.Stopwatch.GetTimestamp();
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.WindowTicks, tC - tB);
             if (score == int.MaxValue)
                 return SnippetDescriptor.NoMatch;
 
@@ -138,6 +146,7 @@ namespace FtsLib.Snippets
                     markRanges: _markRanges, terms: prepared);
             }
 
+            SnippetLocateTiming.Add(ref SnippetLocateTiming.MarksTicks, System.Diagnostics.Stopwatch.GetTimestamp() - tC);
             return new SnippetDescriptor(isMatch, score, wordDist, windowWords, snapStart, snapEnd,
                 leadingEllipsis: snapStart > 0, trailingEllipsis: snapEnd < rawHtml.Length,
                 markRanges: _markRanges, terms: prepared);
