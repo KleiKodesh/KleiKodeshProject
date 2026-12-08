@@ -78,6 +78,25 @@ WHERE l.targetLineId IN {RANGE}
       = (SELECT cc.ancestorId FROM book tb JOIN category_closure cc ON cc.descendantId = tb.categoryId
            JOIN category c ON c.id = cc.ancestorId AND c.level = 0 WHERE tb.id = l.targetBookId)
         AND (SELECT tb2.isBaseBook FROM book tb2 WHERE tb2.id = l.targetBookId) = 0))"""
+INC_LINKONLY = f"""SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId
+FROM link l
+WHERE l.targetLineId IN {RANGE} AND l.sourceBookId != l.targetBookId
+  AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct WHERE ct.name IN ({DEP})){hidden(1)}"""
+# The link rows read in rowid order: their ids come from the target-line index (covering), SQLite sorts
+# them for the IN, then probes link by rowid ascending - the trick that sped up the anchor queries.
+INC_BYID = f"""SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId, ln.lineIndex
+FROM link l JOIN line ln ON ln.id = l.sourceLineId
+WHERE l.id IN (SELECT id FROM link WHERE targetLineId IN {RANGE}) AND l.sourceBookId != l.targetBookId
+  AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct WHERE ct.name IN ({DEP})){hidden(1)}
+ORDER BY l.sourceBookId, l.connectionTypeId, ln.lineIndex, l.sourceLineId"""
+# The same, and the source lines also looked up in id order (materialized links first).
+INC_BYID_SORTED = f"""WITH k AS MATERIALIZED (
+  SELECT DISTINCT l.sourceBookId, l.connectionTypeId, l.sourceLineId FROM link l
+  WHERE l.id IN (SELECT id FROM link WHERE targetLineId IN {RANGE}) AND l.sourceBookId != l.targetBookId
+    AND l.connectionTypeId NOT IN (SELECT ct.id FROM connection_type ct WHERE ct.name IN ({DEP})){hidden(1)}
+  ORDER BY l.sourceLineId)
+SELECT k.sourceBookId, k.connectionTypeId, k.sourceLineId, ln.lineIndex FROM k JOIN line ln ON ln.id = k.sourceLineId
+ORDER BY k.sourceBookId, k.connectionTypeId, ln.lineIndex, k.sourceLineId"""
 TOC = """SELECT te.level, l.lineIndex, tt.text FROM tocEntry te JOIN tocText tt ON tt.id = te.textId
 LEFT JOIN line l ON l.id = te.lineId WHERE te.bookId = ? ORDER BY te.id"""
 def timed_named(label, sql, args):
@@ -89,11 +108,15 @@ for title in ("בראשית", "ברכות", "משנה ברורה"):
     if bid is None: continue
     toc = [e for e in q(TOC, bid) if e[1] is not None]
     lines_total = q("SELECT count(*) FROM line WHERE bookId = ?", bid)[0][0]
-    for k in range(min(3, len(toc))):
+    for k in range(min(2, len(toc))):
         level, start, text = toc[k]
         end = next((e[1] for e in toc[k + 1:] if e[0] <= level), lines_total)
         args = {"b": bid, "f": start, "t": end}
         print(f"== commentary list: {title} ({bid}) TOC '{text}' level {level}, lines [{start}, {end})")
-        for name, sql in (("forward groups", FWD), ("incoming groups", INC), ("reverse lines", REV)):
+        base_rows = None
+        for name, sql in (("incoming groups", INC), ("incoming, link rows only", INC_LINKONLY),
+                          ("incoming, links by id", INC_BYID), ("incoming, links by id, lines sorted", INC_BYID_SORTED)):
             for row in con.execute("EXPLAIN QUERY PLAN " + sql, args).fetchall(): print(f"  {name} plan:", row[3])
-            cold(); timed_named(f"{name} cold", sql, args); timed_named(f"{name} warm", sql, args)
+            cold(); rows = timed_named(f"{name} cold", sql, args); timed_named(f"{name} warm", sql, args)
+            if name == "incoming groups": base_rows = rows
+            elif len(rows[0]) == 4 if rows else True: print(f"  {name}: same rows: {rows == base_rows}")
