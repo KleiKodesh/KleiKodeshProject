@@ -1,0 +1,32 @@
+# Checks semantic search on Windows (KitveiHakodesh/CSharpBackend/SemanticSearchCheck): installs Pardes's
+# pack the way the app does, compares token ids, query vectors and k-NN hits with the Linux reference that
+# matched Pardes, and runs the Nakdan model on the same ONNX Runtime.
+#   gh workflow run semantic-search-check.yml --ref <branch>
+
+name: Semantic search check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+
+      - name: Check
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
+          & $exe.FullName (Join-Path $env:RUNNER_TEMP 'semantic') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata
+          exit $LASTEXITCODE
