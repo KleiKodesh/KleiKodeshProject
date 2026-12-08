@@ -16,7 +16,7 @@ Computer roots are limited to folders file search covers (`checkUserSpaceFolder`
 
 ## PDF results: page strips, and what makes them fast
 
-A PDF hit in folder / HebrewBooks search shows a strip of its page (`PdfHitCropView.vue`), not its text; the eye button on the
+A PDF hit in folder / HebrewBooks search shows a strip of its page (`PdfHitCropView.vue`), not its text; the T button on the
 row switches that row to its text. Every strip has the same height (30% of the row's width; Core
 `PdfiumPageImages.StripHeightOfWidth`), and so does the loading animation that holds its place, so rows never jump.
 

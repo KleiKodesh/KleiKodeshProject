@@ -14,7 +14,7 @@ import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
 import PdfHitCropView from './PdfHitCropView.vue'
-import { IconEye24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
+import { IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
@@ -271,7 +271,7 @@ function markedHtml(row: number): string {
               @click.stop="toggleText(index)"
             >
               <IconImage24Regular v-if="showsText(index)" />
-              <IconEye24Regular v-else />
+              <IconTextT24Regular v-else />
             </button>
           </template>
           <PdfHitCropView
