@@ -4,7 +4,8 @@
  *
  * Lists every book in a fixed relationship to the current one - its base texts, targumim
  * and commentaries, by category, then the commentaries of each base text - and opens the
- * clicked one in a new tab at the line matching the current top line.
+ * clicked one at the line matching the current top line: in a new tab, or beside the book
+ * (split view) when the "open in split view" switch is on. Ctrl+click opens it the other way once.
  *
  * Both the list and the target line are worked out by the service (Core's
  * SeforimDbQueries.GetRelatedBooks / ResolveRelatedTarget): the list is fetched when the
@@ -21,6 +22,10 @@ import type { RelatedBook, RelatedBooksSection } from '@/webview-host/queries.ty
 import { displayCommentaryLabel } from './commentary/commentaryLabelDisplay'
 import { useI18n } from 'vue-i18n'
 import { logged } from '@/utils/errorLog'
+import { storeToRefs } from 'pinia'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useTabStore, type Tab } from '@/stores/tabStore'
+import { isVstoEnvironment } from '@/webview-host/bridge'
 
 const { t } = useI18n()
 
@@ -32,6 +37,8 @@ const props = defineProps<{
 const emit = defineEmits<{ 'open-change': [isOpen: boolean] }>()
 
 const paneNavigation = usePaneNavigation()
+const tabStore = useTabStore()
+const { relatedSplitView } = storeToRefs(useSettingsStore())
 
 // ── Open / close ──────────────────────────────────────────────────────────────
 
@@ -103,6 +110,10 @@ function moreMenuRow(): ReturnType<typeof submenuRow> {
       for (const book of section.books) items.push({ label: book.title, title: book.title, action: () => void onBookClick(book) })
     }
   }
+  if (!isVstoEnvironment) {
+    items.push({ type: 'separator' })
+    items.push({ type: 'checkbox', label: t('bookView.related.splitView'), title: t('bookView.related.splitViewHint'), checked: relatedSplitView.value, onChange: (on) => { relatedSplitView.value = on } })
+  }
   return submenuRow(t('bookView.related.title'), IconLibrary16Regular, items, { onOpen: () => void fetchSections() })
 }
 defineExpose({ moreMenuRow })
@@ -111,7 +122,10 @@ defineExpose({ moreMenuRow })
 
 const openingBookId = ref<number | null>(null)
 
-async function onBookClick(book: RelatedBook) {
+/** Ctrl+click (or Cmd): open the other way this once. Not in the Word pane. */
+async function onBookClick(book: RelatedBook, event?: MouseEvent) {
+  const other = !isVstoEnvironment && !!event && (event.ctrlKey || event.metaKey)
+  const beside = !isVstoEnvironment && relatedSplitView.value !== other
   if (openingBookId.value != null || props.bookId == null) return
   openingBookId.value = book.bookId
   const fromBookId = props.bookId
@@ -120,15 +134,27 @@ async function onBookClick(book: RelatedBook) {
   try {
     // A failed lookup still opens the book (at its start) rather than nothing.
     const target = await resolveRelatedTarget(fromBookId, topLineIndex, book).catch(logged('BookViewRelatedBooksDropdown: resolveRelatedTarget', null))
-    paneNavigation.openTab({
+    const partial: Omit<Tab, 'id'> = {
       route: '/book-view',
       title: book.title,
       bookId: book.bookId,
       openTocLineIndex: target ?? undefined,
-    })
+    }
+    if (beside) openBeside(partial)
+    else paneNavigation.openTab(partial)
   } finally {
     openingBookId.value = null
   }
+}
+
+/** In the other pane of this tab; a PDF there with unsaved edits asks first. */
+function openBeside(partial: Parameters<typeof tabStore.showBeside>[1]) {
+  const tabId = paneNavigation.activeTabId
+  const tab = tabStore.tabs.find((t) => t.id === tabId)
+  const otherId = tab?.splitOf ?? (tab ? tabStore.splitPaneOf(tab.id)?.id : undefined)
+  const show = () => tabStore.showBeside(tabId, partial)
+  if (otherId && tabStore.guardPdfLeave(otherId, show)) return
+  show()
 }
 </script>
 
@@ -153,11 +179,15 @@ async function onBookClick(book: RelatedBook) {
           :key="book.bookId"
           class="book-row"
           :disabled="openingBookId === book.bookId"
-          @click="onBookClick(book)"
+          @click="onBookClick(book, $event)"
         >
           {{ book.title }}
         </button>
       </template>
+      <label v-if="!isVstoEnvironment" class="split-switch" :title="$t('bookView.related.splitViewHint')">
+        <input v-model="relatedSplitView" type="checkbox" role="switch" class="switch" />
+        <span>{{ $t('bookView.related.splitView') }}</span>
+      </label>
     </div>
   </div>
 </template>
@@ -247,6 +277,25 @@ button.active {
   border-top: 1px solid var(--border-color);
   margin-top: 2px;
   padding-top: 6px;
+}
+
+/* ── "Open in split view" switch: stays in view at the foot ── */
+.split-switch {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-color);
+  cursor: pointer;
+}
+.split-switch span {
+  flex: 1;
 }
 
 /* ── Book rows ── */

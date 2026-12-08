@@ -2,7 +2,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHebrewBooks } from '@/features/hebrewbooks/useHebrewBooks'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useTabStore, type Tab } from '@/stores/tabStore'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { isVstoEnvironment } from '@/webview-host/bridge'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
 
 /** A HebrewBooks user item as an edition, so it opens like one. */
@@ -26,8 +26,7 @@ export function userItemAsEdition(item: UserEdition): HebrewBooksEdition {
  * edition instead). The PDF opens at the section the reader is in now (read at call time); one
  * whose bookmarks do not match opens at its start.
  *
- * `inNewTab`: a tab of its own instead (Ctrl+click, the row's new-tab button, or the
- * "open in a new tab" switch). Where there are no tabs (Word pane) it opens beside, as always.
+ * `inNewTab`: a tab of its own instead (the "open in split view" switch off, or Ctrl+click). In the Word pane it opens beside, as always.
  */
 export function useBookEditionOpen() {
   const paneNavigation = usePaneNavigation()
@@ -64,7 +63,7 @@ export function useBookEditionOpen() {
   }
 
   function openHebrewBooksEdition(edition: HebrewBooksEdition, inNewTab = false) {
-    if (inNewTab && hasNativeChromeTabs) {
+    if (inNewTab && !isVstoEnvironment) {
       openEditionIn(edition, openInNewTab({ title: edition.title }))
       return
     }
@@ -75,7 +74,7 @@ export function useBookEditionOpen() {
 
   /** A PDF on this computer (one of the reader's own items, or the Talmud scan). */
   function openLocalPdf(filePath: string, title: string, inNewTab = false) {
-    if (inNewTab && hasNativeChromeTabs) {
+    if (inNewTab && !isVstoEnvironment) {
       void localFileStore.restoreTab(openInNewTab({ title, localFileName: title, localFilePath: filePath }))
       return
     }

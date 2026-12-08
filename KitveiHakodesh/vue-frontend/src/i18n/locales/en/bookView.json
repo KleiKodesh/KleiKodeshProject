@@ -88,10 +88,8 @@
     "recommended": "Recommended",
     "addFileShort": "From computer",
     "addHebrewBooksShort": "From HebrewBooks",
-    "inNewTab": "Open in a new tab",
-    "inNewTabHint": "Off: editions open beside the book. Ctrl+click or the row button opens the other way.",
-    "openInNewTab": "Open in a new tab (Ctrl+click)",
-    "openBeside": "Open beside the book (Ctrl+click)",
+    "splitView": "Open in split view",
+    "splitViewHint": "Off: opens in a tab of its own. Ctrl+click opens the other way.",
     "title": "Scanned editions"
   },
   "link": {
@@ -123,6 +121,8 @@
     "added": "Bookmark added to {title}"
   },
   "related": {
+    "splitView": "Open in split view",
+    "splitViewHint": "Off: opens in a new tab. Ctrl+click opens the other way.",
     "commentariesOf": "Commentaries on {title}",
     "empty": "No related books",
     "scanning": "Scanning...",

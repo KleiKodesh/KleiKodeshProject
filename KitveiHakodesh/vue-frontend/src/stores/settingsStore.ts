@@ -90,7 +90,8 @@ const KEYS = {
   SETTINGS_SHOW_FREQUENT_FOLDERS: 'app.showFrequentFolders',
   SETTINGS_SELECTION_TOOLBAR_ENABLED: 'app.selectionToolbarEnabled',
   SETTINGS_RESUME_LAST_READ: 'app.resumeLastRead',
-  SETTINGS_EDITIONS_IN_NEW_TAB: 'bookView.editionsInNewTab',
+  SETTINGS_EDITIONS_SPLIT_VIEW: 'bookView.editionsSplitView',
+  SETTINGS_RELATED_SPLIT_VIEW: 'bookView.relatedSplitView',
   SETTINGS_TITLE_BAR_HIDDEN_BUTTONS: 'titleBar.hiddenButtons',
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
   SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES: 'app.keepScreenOn.idleMinutes',
@@ -260,7 +261,8 @@ const DEFAULTS = {
   pageNumberHebrew: false,
   pagesNumberPlace: 'footer' as PagesNumberPlace,
   resumeLastRead: true,
-  editionsInNewTab: false,
+  editionsSplitView: true,
+  relatedSplitView: false,
   showClock: false,
   dateBarPinned: false,
   defaultAutoSyncCommentary: false,
@@ -421,8 +423,10 @@ export const useSettingsStore = defineStore('settings', () => {
   /** Where the Pages views put the page number (paperSurface.css, data-pages-number-place on PagedViewHost). */
   const pagesNumberPlace = ref<PagesNumberPlace>(DEFAULTS.pagesNumberPlace)
   const resumeLastRead = ref(DEFAULTS.resumeLastRead)
-  /** Scanned editions (book toolbar) open in a new tab instead of beside the book. */
-  const editionsInNewTab = ref(DEFAULTS.editionsInNewTab)
+  /** Scanned editions (book toolbar) open beside the book (split view); off: in a tab of their own. */
+  const editionsSplitView = ref(DEFAULTS.editionsSplitView)
+  /** Related books (book toolbar) open beside the book (split view); off: in a new tab. */
+  const relatedSplitView = ref(DEFAULTS.relatedSplitView)
   const showClock = ref(DEFAULTS.showClock)
   const dateBarPinned = ref(DEFAULTS.dateBarPinned)
   const defaultAutoSyncCommentary = ref(DEFAULTS.defaultAutoSyncCommentary)
@@ -663,7 +667,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_HEBREW, pageNumberHebrew)
     loadSetting(KEYS.SETTINGS_PAGES_NUMBER_PLACE, pagesNumberPlace)
     loadSetting(KEYS.SETTINGS_RESUME_LAST_READ, resumeLastRead)
-    loadSetting(KEYS.SETTINGS_EDITIONS_IN_NEW_TAB, editionsInNewTab)
+    loadSetting(KEYS.SETTINGS_EDITIONS_SPLIT_VIEW, editionsSplitView)
+    loadSetting(KEYS.SETTINGS_RELATED_SPLIT_VIEW, relatedSplitView)
     loadSetting(KEYS.SETTINGS_SHOW_CLOCK, showClock)
     loadSetting(KEYS.SETTINGS_DATE_BAR_PINNED, dateBarPinned)
     loadSetting(KEYS.SETTINGS_SETUP_DONE, setupDone)
@@ -790,7 +795,8 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pageNumberHebrew, KEYS.SETTINGS_PAGE_NUMBER_HEBREW)
   persistSetting(pagesNumberPlace, KEYS.SETTINGS_PAGES_NUMBER_PLACE)
   persistSetting(resumeLastRead, KEYS.SETTINGS_RESUME_LAST_READ)
-  persistSetting(editionsInNewTab, KEYS.SETTINGS_EDITIONS_IN_NEW_TAB)
+  persistSetting(editionsSplitView, KEYS.SETTINGS_EDITIONS_SPLIT_VIEW)
+  persistSetting(relatedSplitView, KEYS.SETTINGS_RELATED_SPLIT_VIEW)
   persistSetting(showClock, KEYS.SETTINGS_SHOW_CLOCK)
   persistSetting(dateBarPinned, KEYS.SETTINGS_DATE_BAR_PINNED)
   persistSetting(defaultAutoSyncCommentary, KEYS.SETTINGS_DEFAULT_AUTO_SYNC_COMMENTARY)
@@ -1000,7 +1006,8 @@ export const useSettingsStore = defineStore('settings', () => {
     pagesNumberPlace.value = DEFAULTS.pagesNumberPlace
     applyPageNumberPlace()
     resumeLastRead.value = DEFAULTS.resumeLastRead
-    editionsInNewTab.value = DEFAULTS.editionsInNewTab
+    editionsSplitView.value = DEFAULTS.editionsSplitView
+    relatedSplitView.value = DEFAULTS.relatedSplitView
     // Reset re-teaches the address bar: the key is not in PRESERVE_KEYS, so it is
     // cleared from disk, and the ref has to follow or the hint stays retired for the
     // life of the process. (Callers reload today, which would hide the mismatch.)
@@ -1075,7 +1082,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsInNewTab,
+    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsSplitView, relatedSplitView,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,

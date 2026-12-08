@@ -18,8 +18,8 @@ import { useI18n } from 'vue-i18n'
  * time; a PDF whose bookmarks do not match opens at its start (useBookEditionOpen).
  * `onPicked` runs when something was picked (the host closes its list).
  *
- * Where it opens: beside the book, or in a new tab when the "open in a new tab" setting is on.
- * `other` (Ctrl+click, the row's hover button) opens it the other way this once.
+ * Where it opens: beside the book, or in a tab of its own when the "open in split view" switch is off.
+ * `other` (Ctrl+click) opens it the other way this once.
  */
 export function useBookEditionsChoices(
   getEditions: () => HebrewBooksEdition[],
@@ -35,7 +35,7 @@ export function useBookEditionsChoices(
   const settings = useSettingsStore()
 
   function inNewTab(other: boolean): boolean {
-    return settings.editionsInNewTab !== other
+    return settings.editionsSplitView === other
   }
 
   const bookId = computed(() => paneNavigation.activeTab.bookId ?? 0)

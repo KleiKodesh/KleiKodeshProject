@@ -335,9 +335,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     if (isHtmlTab.value) items.push({ label: t('layout.htmlTheme'), icon: settingsStore.htmlPageFilters ? IconColor24Filled : IconColor24Regular, action: () => { settingsStore.htmlPageFilters = !settingsStore.htmlPageFilters } })
     return items
   }
-  if (isTitleBarButtonVisible('split-view'))
+  // While the tab is split the button is always in the bar (below), never here.
+  if (!isSplit.value && isTitleBarButtonVisible('split-view'))
     // Short label in the menu (as the tab menu's); the long explanation is its tooltip.
-    items.push({ label: isSplit.value ? t('layout.tabStrip.unsplitTab') : t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: isSplit.value ? IconSplitVertical20Filled : IconSplitVertical20Regular, action: toggleSplit })
+    items.push({ label: t('layout.tabStrip.splitTab'), title: splitLabel.value, shortcut: splitShortcut.value || undefined, icon: IconSplitVertical20Regular, action: toggleSplit })
   if (isTitleBarButtonVisible('widgets'))
     items.push({ label: t('layout.widgets.title'), icon: IconWrench20Regular, action: () => { widgetsOpen.value = true } })
   if (isTitleBarButtonVisible('workspaces'))
@@ -472,7 +473,7 @@ ${updateItem.text}` : t('layout.menu')"
 
     <div class="bar-end">
       <button
-        v-if="!splitPane && !barNarrow && isTitleBarButtonVisible('split-view')"
+        v-if="!splitPane && (isSplit || (!barNarrow && isTitleBarButtonVisible('split-view')))"
         class="bar-btn"
         tabindex="-1"
         :title="splitShortcut ? `${splitLabel} (${splitShortcut})` : splitLabel"

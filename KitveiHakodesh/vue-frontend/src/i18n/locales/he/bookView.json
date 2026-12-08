@@ -88,10 +88,8 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
-    "inNewTab": "פתח בכרטיסייה חדשה",
-    "inNewTabHint": "כבוי: מהדורות נפתחות לצד הספר. Ctrl+לחיצה או הכפתור בשורה פותחים בדרך השנייה.",
-    "openInNewTab": "פתח בכרטיסייה חדשה (Ctrl+לחיצה)",
-    "openBeside": "פתח לצד הספר (Ctrl+לחיצה)",
+    "splitView": "פתח בתצוגה מפוצלת",
+    "splitViewHint": "כבוי: נפתח בכרטיסייה משלו. Ctrl+לחיצה פותח בדרך השנייה.",
     "title": "מהדורות סרוקות"
   },
   "link": {
@@ -123,6 +121,8 @@
     "added": "נוספה סימנייה ב{title}"
   },
   "related": {
+    "splitView": "פתח בתצוגה מפוצלת",
+    "splitViewHint": "כבוי: נפתח בכרטיסייה חדשה. Ctrl+לחיצה פותח בדרך השנייה.",
     "commentariesOf": "מפרשי {title}",
     "empty": "אין ספרים קרובים",
     "scanning": "בסריקה...",
