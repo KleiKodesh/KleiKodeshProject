@@ -16,7 +16,8 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// <item><b>Failures.</b> A PDF pdf.js cannot read (corrupt, encrypted) is counted in <see cref="UserSpaceFolderIndexState.PdfsFailed"/>,
 /// reported in full to <see cref="HandledErrorLog"/> and put with no pages under its stamp, so it is tried again only when the
 /// file changes. A failed page is reported and left out; the other pages are put.</item>
-/// <item><b>Segments.</b> Each PDF is committed on its own (progress survives a stop); when an index's queue runs dry its segments
+/// <item><b>Scans.</b> A PDF whose first pages have no text (a scan without a text layer) is not read further.</item>
+/// <item><b>Segments.</b> PDFs are committed in batches (up to 32 PDFs or 5 s; a stop commits what is extracted); when an index's queue runs dry its segments
 /// are merged into one and its FM sidecar rebuilt, as after a pass.</item>
 /// </list>
 /// </summary>
@@ -28,6 +29,15 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private const int MaxFailureDetailsChars = 32 * 1024;
     private const long ExtractorMaxStackBytes = 48L * 1024 * 1024;
     private static readonly TimeSpan IdleBeforeFreeingExtractor = TimeSpan.FromSeconds(30);
+    /// <summary>Pages read first: all blank = a scan without a text layer, the rest is skipped.</summary>
+    private const int ScanProbePages = 3;
+    /// <summary>Extracted PDFs of one index committed together (one writer, one commit, one meta write) once this many wait...</summary>
+    private const int BatchMaxPdfs = 32;
+    /// <summary>...or the oldest waits this long; the index's last PDF and shutdown commit what is left.</summary>
+    private static readonly TimeSpan BatchMaxAge = TimeSpan.FromSeconds(5);
+
+    /// <summary>Extracted PDFs not committed yet, per index. Still listed as waiting: after a stop they are extracted again.</summary>
+    private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, Batch> _batches = new();
 
     private readonly BlockingCollection<(UserSpaceFolderIndexEntry Entry, string Path)> _queue = new();
     /// <summary>Paths queued or being extracted (a pass may report a waiting PDF again).</summary>
@@ -169,7 +179,11 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                         if (_pendingPerEntry.AddOrUpdate(item.Entry, 0, (_, n) => n - 1) <= 0)
                         {
                             _pendingPerEntry.TryRemove(item.Entry, out _);
-                            if (!_shutdown.IsCancellationRequested) MergeIndex(item.Entry);
+                            if (!_shutdown.IsCancellationRequested)
+                            {
+                                FlushQuietly(item.Entry, _shutdown.Token);
+                                MergeIndex(item.Entry);
+                            }
                         }
                     }
                     finally
@@ -203,7 +217,12 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         Exception? failure = null;
         try
         {
-            result = extractor.Extract(bytes);
+            // scan without a text layer: its first pages have no text, so the rest is not read (put with no pages, tried
+            // again only when the file changes, like a failure); a short PDF is read whole by the probe itself
+            result = extractor.Extract(bytes, ScanProbePages);
+            // a failed page (null) is not a blank one: read the whole PDF
+            if (result.Pages.Length >= ScanProbePages && !result.Pages.All(p => p is not null && string.IsNullOrWhiteSpace(p)))
+                result = extractor.Extract(bytes);
         }
         catch (PdfTextException exception)
         {
@@ -277,30 +296,71 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         _notifyStatus();
     }
 
-    /// <summary>Puts the pages under the stamp read before the extraction (a file changed meanwhile is found by the next pass).</summary>
+    /// <summary>Adds the pages, under the stamp read before the extraction (a file changed meanwhile is found by the next pass), to
+    /// the index's batch; commits the batch once it is full or old enough.</summary>
     private void Put(UserSpaceFolderIndexEntry entry, string path, string stamp, List<UserDocumentLine> lines, string? failure)
     {
-        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
+        Batch batch = _batches.GetOrAdd(entry, _ => new Batch());
+        bool due;
+        lock (batch)
+        {
+            if (batch.Items.Count == 0) batch.OldestUtc = DateTime.UtcNow;
+            batch.Items.Add(new BatchItem(path, stamp, lines, failure));
+            due = batch.Items.Count >= BatchMaxPdfs || DateTime.UtcNow - batch.OldestUtc >= BatchMaxAge;
+        }
+        if (due) Flush(entry, _shutdown.Token);
+    }
+
+    /// <summary>Commits the index's batch: one writer, one commit, one meta write for all its PDFs.</summary>
+    private void Flush(UserSpaceFolderIndexEntry entry, CancellationToken stop)
+    {
+        if (!_batches.TryGetValue(entry, out Batch? batch)) return;
+        List<BatchItem> items;
+        lock (batch)
+        {
+            if (batch.Items.Count == 0) return;
+            items = batch.Items;
+            batch.Items = new List<BatchItem>();
+        }
+        if (entry.IsRemoved) return;
+        try { Commit(entry, items, stop); }
+        catch
+        {
+            // not committed (a stop while waiting for the gate, a writer error): back into the batch, so the shutdown
+            // flush or the next one commits them
+            lock (batch) batch.Items.InsertRange(0, items);
+            throw;
+        }
+    }
+
+    private void Commit(UserSpaceFolderIndexEntry entry, List<BatchItem> items, CancellationToken stop)
+    {
+        using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, stop);
         entry.WriteGate.Wait(token.Token);
         try
         {
-            if (entry.IsRemoved || !IsStillWaiting(entry, path)) return;
+            if (entry.IsRemoved) return;
+            List<BatchItem> live = items.Where(item => IsStillWaiting(entry, item.Path)).ToList();
+            if (live.Count == 0) return;
             using (SeforimIndexWriter writer = entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: true))
             {
-                writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(path), stamp, lines, storeText: true);
+                foreach (BatchItem item in live)
+                    writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: true);
                 writer.Commit();
             }
             lock (entry.State)
             {
-                entry.Meta.PdfsWaitingForText.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                var done = new HashSet<string>(live.Select(item => item.Path), StringComparer.OrdinalIgnoreCase);
+                entry.Meta.PdfsWaitingForText.RemoveAll(done.Contains);
                 entry.State.PdfsWaitingForText = entry.Meta.PdfsWaitingForText.Count;
-                // counted, not listed: Documents() walks every document of the index (per PDF that grows quadratic); the pass
+                // counted, not listed: Documents() walks every document of the index (per batch that grows quadratic); the pass
                 // deleted a changed PDF's old document, and the merge after the queue counts them exactly
-                entry.State.Documents++;
-                if (failure is not null)
+                entry.State.Documents += live.Count;
+                foreach (BatchItem item in live)
                 {
+                    if (item.Failure is null) continue;
                     entry.State.PdfsFailed++;
-                    string all = failure + (entry.State.PdfFailures.Length > 0 ? "\n\n" + entry.State.PdfFailures : "");
+                    string all = item.Failure + (entry.State.PdfFailures.Length > 0 ? "\n\n" + entry.State.PdfFailures : "");
                     entry.State.PdfFailures = all.Length > MaxFailureDetailsChars ? all[..MaxFailureDetailsChars] : all;
                 }
             }
@@ -348,7 +408,27 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             foreach (Worker worker in workers) worker.Extractor?.Cancel();
         }
         foreach (Worker worker in workers) worker.Thread?.Join();
+        // what was extracted before the stop is kept (else it is extracted again at the next start)
+        foreach (UserSpaceFolderIndexEntry entry in _batches.Keys.ToList()) FlushQuietly(entry, CancellationToken.None);
     }
+
+    private void FlushQuietly(UserSpaceFolderIndexEntry entry, CancellationToken stop)
+    {
+        try { Flush(entry, stop); }
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
+        {
+            HandledErrorLog.Report($"Folder index {entry.Folder}: committing the PDF texts failed (they are extracted again)", exception);
+        }
+    }
+
+    private sealed class Batch
+    {
+        public List<BatchItem> Items = new();
+        public DateTime OldestUtc;
+    }
+
+    private sealed record BatchItem(string Path, string Stamp, List<UserDocumentLine> Lines, string? Failure);
 
     private sealed class Worker
     {
