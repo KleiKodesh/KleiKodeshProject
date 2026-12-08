@@ -114,6 +114,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | Select-String 'FTS search timing' | ForEach-Object { "TIMING $($_.Path): $($_.Line)" }
           Get-ChildItem C:\speed-rig\work -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host "===== $($_.FullName)"; Get-Content $_.FullName -Tail 150
           }
