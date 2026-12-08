@@ -314,10 +314,13 @@ async function bookIdOf(page, title) {
   return id
 }
 
-/** The window (Playwright page) that draws `selector`, and the screen point on the text of its `n`th match. */
-async function textPoint(browser, selector, n) {
+/** The app window (Playwright page) that draws `selector`, and the screen point on the text of its `n`th match. */
+async function textPoint(browser, page, selector, n) {
+  // the windows the app draws in (allHostWindows), marked so their Playwright pages can be told apart
+  await page.evaluate(() => { for (const w of window.__khTest.allHostWindows()) w.__khRigWindow = true })
   for (const pg of browser.contexts().flatMap((c) => c.pages())) {
     const pt = await pg.evaluate(([sel, i]) => {
+      if (!window.__khRigWindow) return null
       const lines = [...document.querySelectorAll(sel)].filter((e) => (e.textContent ?? '').trim() && e.offsetParent)
       const line = lines[Math.min(i, lines.length - 1)]
       if (!line) return null
@@ -338,7 +341,7 @@ async function textPoint(browser, selector, n) {
 /** Clicks the `n`th book line (a real mouse click in its window); ms from the click to new commentary text drawn. */
 async function clickLineForCommentary(browser, page, n) {
   const before = await firstText(page, COMMENTARY_LINE)
-  const { pg, pt } = await textPoint(browser, BOOK_LINE, n)
+  const { pg, pt } = await textPoint(browser, page, BOOK_LINE, n)
   const clicked = page.evaluate(() => new Promise((resolve) => {
     for (const w of window.__khTest.allHostWindows()) w.addEventListener('mousedown', () => resolve(performance.now()), { once: true, capture: true })
   }))
@@ -420,12 +423,14 @@ function coldDisk() {
 /** Closes the app the way a user does (the window's close, so the session is saved), then makes sure all is gone. */
 async function closeGracefully(side) {
   spawnSync('taskkill', ['/T', '/IM', path.basename(hostExe(side))], { stdio: 'ignore' })
-  const until = Date.now() + 20_000
-  while (Date.now() < until) {
+  const t0 = Date.now()
+  let closed = false
+  while (!closed && Date.now() < t0 + 20_000) {
     const r = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${path.basename(hostExe(side))}`], { encoding: 'utf8' })
-    if (!r.stdout.includes(path.basename(hostExe(side)))) break
-    await sleep(250)
+    closed = !r.stdout.includes(path.basename(hostExe(side)))
+    if (!closed) await sleep(250)
   }
+  log(`  ${side.name}: ${closed ? `closed itself in ${Date.now() - t0} ms` : 'did not close in 20 s (killed; its session may not be saved)'}`)
   killAll()
 }
 
