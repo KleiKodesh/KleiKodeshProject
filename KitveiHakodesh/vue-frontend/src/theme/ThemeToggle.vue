@@ -16,7 +16,7 @@ const isDark = computed(() => store.themePreset.includes('-dark'))
     :title="isDark ? $t('theme.toLight') : $t('theme.toDark')"
     @click.stop="store.toggleDarkMode()"
   >
-    <IconWeatherMoon20Regular v-if="isDark" />
-    <IconBrightnessHigh20Regular v-else />
+    <IconBrightnessHigh20Regular v-if="isDark" />
+    <IconWeatherMoon20Regular v-else />
   </button>
 </template>
