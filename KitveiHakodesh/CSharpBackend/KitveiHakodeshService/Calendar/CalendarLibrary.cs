@@ -72,17 +72,33 @@ public static unsafe class CalendarLibrary
     private static TResult? Decode<TResult>(byte[]? answer) where TResult : class
     {
         if (answer is null) return null;
-        var reader = new MessagePackReader(answer);
-        if (reader.NextMessagePackType == MessagePackType.Map)
-        {
-            try
-            {
-                var probe = MessagePackSerializer.Deserialize<CalendarError>(answer, Ipc.MsgPack.Options);
-                if (probe.Error is { } e) { LastError = e; return null; }
-            }
-            catch (MessagePackSerializationException) { }
-        }
+        if (ErrorOf(answer) is { } e) { LastError = e; return null; }
         return MessagePackSerializer.Deserialize<TResult>(answer, Ipc.MsgPack.Options);
+    }
+
+    /// <summary>The error text when an answer is the library's <c>{"error": "..."}</c>, else null.</summary>
+    public static string? ErrorOf(byte[] answer)
+    {
+        var reader = new MessagePackReader(answer);
+        if (reader.NextMessagePackType != MessagePackType.Map) return null;
+        try
+        {
+            int n = reader.ReadMapHeader();
+            if (n != 1 || reader.NextMessagePackType != MessagePackType.String || reader.ReadString() != "error") return null;
+            return reader.NextMessagePackType == MessagePackType.String ? reader.ReadString() : null;
+        }
+        catch (MessagePackSerializationException) { return null; }
+    }
+
+    /// <summary>The <c>calendar.&lt;method&gt;</c> RPC op: the page's MessagePack arguments go to the
+    /// library as they are and its answer comes back as the result, so every library method is
+    /// reachable with nothing to add here (vue-frontend/src/features/hebrew-calendar/calendarService.ts).</summary>
+    public static byte[] Rpc(string method, byte[]? args)
+    {
+        if (!Available) return Ipc.RpcResponse.Err($"{DllName} was not found beside the app.");
+        byte[]? answer = CallRaw(method, args is { Length: > 0 } ? args : NoArgs);
+        if (answer is null) return Ipc.RpcResponse.Err($"calendar.{method}: no answer.");
+        return ErrorOf(answer) is { } e ? Ipc.RpcResponse.Err($"calendar.{method}: {e}") : Ipc.RpcResponse.Ok(answer);
     }
 
     [ThreadStatic] private static string? _lastError;
@@ -134,8 +150,6 @@ public static unsafe class CalendarLibrary
 }
 
 // ── Wire types (names as the Rust side's serde names) ────────────────────────────────
-
-[MessagePackObject] public sealed class CalendarError { [Key("error")] public string? Error { get; set; } }
 
 [MessagePackObject] public sealed class MonthArgs
 {
