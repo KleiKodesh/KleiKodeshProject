@@ -9,8 +9,10 @@ public sealed record PdfStripImage(byte[] Png, float[] Marks);
 
 /// <summary>A strip to draw: the 1-based page, the words to centre it on and box (found in the page's text), and the hit's rough
 /// place as a fraction of the page's height for a page whose text does not hold them (a scan; NaN = the middle).
-/// <see cref="WholePage"/>: the whole page instead of a strip (the row's page preview), its words boxed the same way.</summary>
-public readonly record struct PdfStripRequest(int Page, string[] Words, float Center, bool WholePage = false);
+/// <see cref="WholePage"/>: the whole page instead of a strip (the row's page preview), its words boxed the same way.
+/// <see cref="Positions"/>: the hit's matched word positions from the index (the engine's word numbering of this page's text,
+/// <see cref="FtsLib.Tokenization.WordPositions"/>): those exact words are boxed, <see cref="Words"/> only when there are none.</summary>
+public readonly record struct PdfStripRequest(int Page, string[] Words, float Center, bool WholePage = false, int[]? Positions = null);
 
 /// <summary>
 /// Strips of PDF pages drawn with PDFium for the folder search's PDF results (each row shows the strip of its page around its
@@ -26,7 +28,7 @@ public static class PdfiumPageImages
     /// <summary>Widest image drawn (the results list is never wider).</summary>
     private const int MaxWidthPx = 2000;
     /// <summary>Every strip's height as a share of the page's width: a few lines around the words.</summary>
-    public const double StripHeightOfWidth = 0.3;
+    public const double StripHeightOfWidth = 0.24;
 
     /// <summary>The strips asked for, drawn <paramref name="widthPx"/> wide, in the order asked; null for a page missing or not
     /// drawable. Throws IOException / UnauthorizedAccessException when the file cannot be opened, InvalidDataException when PDFium
@@ -56,7 +58,7 @@ public static class PdfiumPageImages
             double width = PdfiumNative.GetPageWidthF(page), height = PdfiumNative.GetPageHeightF(page);
             if (width <= 0 || height <= 0) return null;
             // the words' boxes in page points (top-down); the strip centred on them, else on the hit's rough place
-            var boxes = strip.Words.Length > 0 ? WordBoxesLocked(page, strip.Words, height) : [];
+            var boxes = strip.Words.Length > 0 || strip.Positions is { Length: > 0 } ? WordBoxesLocked(page, strip, height) : [];
             double stripHeight = strip.WholePage ? height : Math.Min(height, width * StripHeightOfWidth);
             double center = boxes.Count > 0
                 ? (boxes.Min(b => b.T) + boxes.Max(b => b.B)) / 2
@@ -92,9 +94,10 @@ public static class PdfiumPageImages
         finally { PdfiumNative.ClosePage(page); }
     }
 
-    /// <summary>Each word's first place in the page's text, boxed (a word that wraps gets a box per line); none on a page without
-    /// text (a scan).</summary>
-    private static unsafe List<(double L, double T, double R, double B)> WordBoxesLocked(nint page, string[] words, double height)
+    /// <summary>The hit's words boxed (a word that wraps gets a box per line): the words at its index positions (the same text the
+    /// page was indexed with, numbered by the index's own word scanner), else each asked word's first place in the text; none on
+    /// a page without text (a scan).</summary>
+    private static unsafe List<(double L, double T, double R, double B)> WordBoxesLocked(nint page, PdfStripRequest strip, double height)
     {
         var boxes = new List<(double L, double T, double R, double B)>();
         nint text = PdfiumNative.TextLoadPage(page);
@@ -107,13 +110,12 @@ public static class PdfiumPageImages
             int written;
             fixed (char* p = buffer) written = PdfiumNative.TextGetText(text, 0, count, p);
             string pageText = new(buffer, 0, Math.Max(0, written - 1));
-            foreach (string word in words.Where(w => w.Length > 0).Distinct(StringComparer.Ordinal))
+            foreach ((int at, int end) in Ranges(pageText, strip))
             {
-                int at = pageText.IndexOf(word, StringComparison.Ordinal);
-                if (at < 0) continue;
                 double l = double.MaxValue, t = double.MaxValue, r = double.MinValue, b = double.MinValue;
-                for (int c = at; c < Math.Min(count, at + word.Length); c++)
+                for (int c = at; c < Math.Min(count, end); c++)
                 {
+                    if (!IsWordChar(pageText[c])) continue;
                     double left, right, bottom, top;
                     if (PdfiumNative.TextGetCharBox(text, c, &left, &right, &bottom, &top) == 0 || right <= left || top <= bottom) continue;
                     double charTop = height - top, charBottom = height - bottom;
@@ -132,6 +134,26 @@ public static class PdfiumPageImages
         }
         finally { PdfiumNative.TextClosePage(text); }
     }
+
+    /// <summary>The character ranges to box: the words at the hit's positions, else each asked word's first place.</summary>
+    private static IEnumerable<(int Start, int End)> Ranges(string pageText, PdfStripRequest strip)
+    {
+        if (strip.Positions is { Length: > 0 } positions)
+        {
+            var wanted = new HashSet<int>(positions);
+            foreach (FtsLib.Tokenization.WordPositions.Word word in FtsLib.Tokenization.WordPositions.Of(pageText))
+                if (wanted.Contains(word.Position)) yield return (word.Start, word.End);
+            yield break;
+        }
+        foreach (string word in strip.Words.Where(w => w.Length > 0).Distinct(StringComparer.Ordinal))
+        {
+            int at = pageText.IndexOf(word, StringComparison.Ordinal);
+            if (at >= 0) yield return (at, at + word.Length);
+        }
+    }
+
+    /// <summary>A character of a word's box: a word's range runs to past the separator that ended it.</summary>
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark || c is '"' or '\'' or '׳' or '״';
 
     /// <summary>An 8-bit grayscale bitmap as a PNG (filter 0 per row, zlib).</summary>
     private static unsafe byte[] EncodeGrayPng(byte* gray, int stride, int width, int height)

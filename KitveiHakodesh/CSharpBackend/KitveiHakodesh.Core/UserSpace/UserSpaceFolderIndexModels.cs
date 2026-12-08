@@ -112,6 +112,30 @@ public sealed class UserSpaceFolderIndexSearchFrame
     public long SearchId { get; set; }
 }
 
+/// <summary>The places of an indexed search's PDF hits the page shows as page strips: page and matched word positions (no text read:
+/// the strip needs only these).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexHitPlacesRequest
+{
+    /// <summary>The live search the hits are from (its matched words give the positions); 0 or gone = pages only.</summary>
+    public long SearchId { get; set; }
+    /// <summary>Per hit: its engine line id, as the chunk's two halves (<see cref="UserSpaceFolderTextSearchChunk.LineIdHighs"/>).</summary>
+    public int[] LineIdHighs { get; set; } = [];
+    public int[] LineIdLows { get; set; } = [];
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexHitPlacesResult
+{
+    /// <summary>Per hit, in order: its PDF page (1-based); -1 for a hit that is not a PDF page or whose line is gone.</summary>
+    public int[] Pages { get; set; } = [];
+    /// <summary>Per hit, in order: where its word positions end in <see cref="Positions"/>.</summary>
+    public int[] PositionEnds { get; set; } = [];
+    /// <summary>The hits' matched word positions (0-based, the index's word numbering of the page's text), one run per hit; a hit
+    /// without any (search gone, a match across pages) has an empty run and its strip finds the query's words instead.</summary>
+    public int[] Positions { get; set; } = [];
+}
+
 /// <summary>Snippets for hits of an indexed folder search the page shows (its rows on screen): by the search's id while it is the
 /// live one, else (a restored tab) the same options and folders searched again for the snippets only.</summary>
 [MessagePackObject(keyAsPropertyName: true)]

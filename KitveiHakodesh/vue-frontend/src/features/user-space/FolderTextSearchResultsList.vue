@@ -93,14 +93,25 @@ async function ensureRows(start: number, end: number): Promise<void> {
   props.results.prepare(start, last + 1, CHUNKS_AHEAD, forward ? 1 : -1)
   lastStart = start
   askNames(start, last)
-  // an indexed search's rows come without their text: the window's snippets first (the rows mount with them), then the next rows'
+  // an indexed search's rows come without their text: the window's first (the rows mount with them), then the next rows'.
+  // FAST: a PDF row shown as its page strip needs no snippet - its place (page + the index's matched word positions) is enough,
+  // the service boxes those words as it draws. A PDF snippet costs the page's text (~0.1 s a page, under the same PDFium lock
+  // the strips draw under), so it is read only for a row switched to its text (the T button), opened, or without a place
+  const stripOnly = (row: number) => isPdfRow(row) && !showsText(row) && !props.results.pdfPlaceMissing(row)
+  // their places (no text), with the window's other rows' snippets
+  const pages = props.results.loadPdfPlaces(start, last + 1, stripOnly)
+    .catch((e) => { logError('folder search: pages of the PDF rows shown', e); return false })
   try {
-    if (await props.results.loadSnippets(start, last + 1)) snippetsVersion.value++
+    const [gotPages, gotSnippets] = await Promise.all([pages, props.results.loadSnippets(start, last + 1, stripOnly)])
+    if (gotPages || gotSnippets) snippetsVersion.value++
+    // rows the index had no place for (their line is gone) need their snippet after all
+    if (gotPages && (await props.results.loadSnippets(start, last + 1, stripOnly))) snippetsVersion.value++
   } catch (e) {
     logError('folder search: snippets of the rows shown', e)
   }
   const ahead = forward ? [last + 1, last + 1 + SNIPPET_ROWS_AHEAD] : [Math.max(0, start - SNIPPET_ROWS_AHEAD), start]
-  void props.results.loadSnippets(ahead[0]!, ahead[1]!)
+  void props.results.loadPdfPlaces(ahead[0]!, ahead[1]!, stripOnly)
+    .then(async (gotPlaces) => (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces)
     .then((got) => { if (got) snippetsVersion.value++ })
     .catch((e) => logError('folder search: snippets of the next rows', e))
 }
@@ -117,6 +128,11 @@ function toggleText(index: number) {
   const next = new Set(textRows.value)
   if (!next.delete(global)) next.add(global)
   textRows.value = next
+  if (next.has(global)) {
+    void props.results.loadSnippets(index, index + 1)
+      .then((got) => { if (got) snippetsVersion.value++ })
+      .catch((e) => logError('folder search: the row switched to its text', e))
+  }
 }
 // rows are rebuilt (a new search, a filter): the switched rows were other hits
 watch(() => props.generation, () => { textRows.value = new Set() })
@@ -131,11 +147,10 @@ function wordsToBox(index: number): string[] {
 const stripScale = computed(() => ((props.zoom ?? 100) / 100) * (settingsStore.fontSize / 100))
 
 /** The PDF row whose whole page shows in the preview dialog (the eye button); null = none. */
-const preview = ref<{ path: string; page: number; words: string[]; title: string } | null>(null)
+const preview = ref<{ path: string; page: number; words: string[]; positions: number[]; title: string } | null>(null)
 function openPreview(index: number) {
-  if (props.results.isPending(index)) return
   const path = props.results.pathOf(index)
-  preview.value = { path, page: props.results.blockOf(index), words: wordsToBox(index), title: fileName(path) }
+  preview.value = { path, page: props.results.blockOf(index), words: wordsToBox(index), positions: props.results.pdfPositionsOf(index), title: fileName(path) }
 }
 
 async function openRow(index: number, openInNewTab = false) {
@@ -280,7 +295,7 @@ function markedHtml(row: number): string {
             <button
               class="row-mode-btn"
               :title="$t('userSpace.folderSearchShowWholePage')"
-              :disabled="results.isPending(index)"
+              :disabled="results.blockOf(index) < 1"
               @click.stop="openPreview(index)"
             >
               <IconEye24Regular />
@@ -297,9 +312,10 @@ function markedHtml(row: number): string {
           <PdfHitCropView
             v-if="isPdfRow(index) && !showsText(index)"
             :path="results.pathOf(index)"
-            :page="results.isPending(index) ? 0 : results.blockOf(index)"
+            :page="results.blockOf(index)"
             :center="results.pdfCenterOf(index)"
-            :words="results.isPending(index) ? [] : wordsToBox(index)"
+            :words="wordsToBox(index)"
+            :positions="results.pdfPositionsOf(index)"
             :failed="!results.isPending(index) && !results.isPdfPage(index)"
             :scale="stripScale"
           >

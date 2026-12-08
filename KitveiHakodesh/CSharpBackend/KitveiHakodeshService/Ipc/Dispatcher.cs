@@ -1737,6 +1737,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, ct)));
                 }
 
+                // Pages of indexed-search PDF hits shown as page strips (no text read; Core UserSpaceFolderIndexes).
+                case "userSpaceFolderIndexHitPlaces":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexHitPlacesRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.HitPlacesAsync(a, ct)));
+                }
+
                 // Page images of a PDF's results on screen (one call per file: opened once, read only where needed).
                 case "pdfPageImages":
                 {

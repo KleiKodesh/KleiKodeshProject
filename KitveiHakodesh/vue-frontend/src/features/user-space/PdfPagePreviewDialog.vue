@@ -11,7 +11,7 @@ import { pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
  * strip (pdfPageImages, `wholePage`), its words boxed. Escape or a click outside closes it. Zoom: Ctrl+wheel / a trackpad pinch,
  * Ctrl + / - / 0; zoomed in, the page scrolls inside the dialog and is drawn again at its new size (sharp, not stretched).
  */
-const props = defineProps<{ path: string; page: number; words: string[]; title: string }>()
+const props = defineProps<{ path: string; page: number; words: string[]; positions?: number[]; title: string }>()
 const emit = defineEmits<{ close: [] }>()
 
 const hostWindow = useHostWindow()
@@ -29,7 +29,7 @@ function setZoom(next: number) { zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZO
 function load() {
   const width = pageImageWidth(cssWidth.value * zoom.value, hostWindow.devicePixelRatio || 1)
   const asked = zoom.value
-  void pdfPageImage(props.path, props.page, width, props.words, NaN, true).then((got) => {
+  void pdfPageImage(props.path, props.page, width, props.words, NaN, true, props.positions ?? []).then((got) => {
     if (asked !== zoom.value && image.value) return   // zoomed again meanwhile: that drawing is coming
     if (got.url) image.value = got
     else if (!image.value) failed.value = true

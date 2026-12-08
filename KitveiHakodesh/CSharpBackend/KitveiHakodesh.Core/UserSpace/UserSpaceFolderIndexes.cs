@@ -368,6 +368,44 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     }
 
     /// <summary>
+    /// The places of PDF hits the page shows as page strips: each hit's page and its matched word positions. FAST: the index's line
+    /// sources and the asked lines' postings only, no text read - a PDF snippet costs its page's text (~0.1 s a page), which a strip
+    /// does not need (it boxes the words at these positions as it draws).
+    /// </summary>
+    public async Task<UserSpaceFolderIndexHitPlacesResult> HitPlacesAsync(UserSpaceFolderIndexHitPlacesRequest request, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        if (request.LineIdHighs.Length != request.LineIdLows.Length) throw new ArgumentException("The line id halves differ in length.");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        (IDisposable reading, UserSpaceIndexSet set, _) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        using (reading)
+        {
+            var ids = new List<long>(request.LineIdHighs.Length);
+            for (int i = 0; i < request.LineIdHighs.Length; i++) ids.Add(((long)request.LineIdHighs[i] << 32) | (uint)request.LineIdLows[i]);
+            IReadOnlyList<UserLineSource?> sources = await Task.Run(() => set.LineSources(ids), linked.Token).ConfigureAwait(false);
+            var pages = new int[ids.Count];
+            for (int i = 0; i < pages.Length; i++)
+            {
+                UserLineSource? source = sources[i];
+                pages[i] = source is not null && (source.Stored || UserSpaceFolderIndexPass.IsPdf(source.Path)) ? (int)source.Locator : -1;
+            }
+            int[]?[] positions = new int[]?[ids.Count];
+            UserSpaceFolderIndexSearch.Live? live;
+            lock (_lives) live = request.SearchId == 0 ? null : _lives.FirstOrDefault(l => l.Id == request.SearchId);
+            if (live is not null)
+            {
+                var pdfIds = ids.Where((_, i) => pages[i] > 0).ToList();
+                int[]?[] found = await Task.Run(() => { lock (live.Lock) return live.Disposed ? new int[]?[pdfIds.Count] : live.Session.HitPositions(pdfIds); }, linked.Token).ConfigureAwait(false);
+                for (int i = 0, k = 0; i < ids.Count; i++) if (pages[i] > 0) positions[i] = found[k++];
+            }
+            var ends = new int[ids.Count];
+            var all = new List<int>();
+            for (int i = 0; i < ids.Count; i++) { if (positions[i] is { } p) all.AddRange(p); ends[i] = all.Count; }
+            return new UserSpaceFolderIndexHitPlacesResult { Pages = pages, PositionEnds = ends, Positions = all.ToArray() };
+        }
+    }
+
+    /// <summary>
     /// The snippets of hits the page shows (its rows on screen), from the live search when <paramref name="request"/> names it; else
     /// (a restored tab, or a search since) the request's options and folders open a new live search for them (its id is returned).
     /// A hit whose text cannot be read now comes back with an empty text.

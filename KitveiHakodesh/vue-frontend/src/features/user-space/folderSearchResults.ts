@@ -5,6 +5,9 @@
  * strings. A hit costs a few numbers and its text bytes until its rows are shown; the same chunks are stored in the IndexedDB
  * result cache (folderSearchCacheStore) and restored with the tab.
  */
+import { folderIndexHitPlaces } from '@/webview-host/bridge'
+
+const NO_POSITIONS: number[] = []
 
 /** A chunk as the service sends it (MessagePack): int arrays as number[], byte arrays as Uint8Array. */
 export interface FolderSearchWireChunk {
@@ -173,6 +176,11 @@ export class FolderSearchResults {
   private shownHits = 0
   /** Pending hits whose snippets came, by global row. */
   private loaded = new Map<number, LoadedHit>()
+  /** Pending PDF hits' pages (global row -> 1-based page), read without their text for the page strips (`loadPdfPlaces`). */
+  private pdfPages = new Map<number, number>()
+  /** Their matched word positions (the index's word numbering of the page's text): the strip boxes those exact words. */
+  private pdfPositions = new Map<number, number[]>()
+  private pdfPagesLoading = new Set<number>()
   /** Pending hits asked for and not answered yet, by global row. */
   private loading = new Map<number, Promise<void>>()
   /** Reads pending hits' snippets (set by the page; none = pending rows stay without text). */
@@ -195,6 +203,9 @@ export class FolderSearchResults {
     this.decoded.clear()
     this.loaded.clear()
     this.loading.clear()
+    this.pdfPages.clear()
+    this.pdfPositions.clear()
+    this.pdfPagesLoading.clear()
     this.sources.clear()
     this.snippetGeneration++
     this.scopeOfPath.clear()
@@ -371,7 +382,7 @@ export class FolderSearchResults {
   blockOf(row: number): number {
     const global = this.globalRow(row)
     const { chunk, hit } = this.locate(global)
-    return this.loaded.get(global)?.block ?? this.chunks[chunk]!.blocks[hit]!
+    return this.loaded.get(global)?.block ?? (this.pdfPages.get(global) || this.chunks[chunk]!.blocks[hit]!)
   }
   private flagsOf(global: number): number {
     const { chunk, hit } = this.locate(global)
@@ -397,6 +408,10 @@ export class FolderSearchResults {
     return c.marks.subarray(hit > 0 ? c.markEnds[hit - 1]! : 0, c.markEnds[hit]!)
   }
 
+  /** A PDF hit's matched word positions (empty = none known: its strip finds the query's words). */
+  pdfPositionsOf(row: number): number[] { return this.pdfPositions.get(this.globalRow(row)) ?? NO_POSITIONS }
+  /** A pending PDF hit whose place the index could not give (its line is gone): it needs its snippet to show anything. */
+  pdfPlaceMissing(row: number): boolean { return this.pdfPages.get(this.globalRow(row)) === 0 }
   /** A PDF hit's rough place on its page (a fraction of the page's text), once its snippet came; NaN = none. */
   pdfCenterOf(row: number): number { return this.loaded.get(this.globalRow(row))?.pdfCenter ?? NaN }
   /** The hit's marked words (its text at `marksOf`). */
@@ -435,16 +450,62 @@ export class FolderSearchResults {
   }
 
   /**
-   * Reads the snippets of the pending rows among `[start, end)` (the rows on screen, and a few ahead), one request per search they
-   * came from; resolves when they are in. Rows already asked for are not asked again. False when nothing was missing.
+   * Reads the places of the pending PDF hits among `[start, end)` that `pick` names (rows shown as page strips): each one's page
+   * and matched word positions, FAST - the index's line sources and the asked lines' postings, no text (the strip boxes the words
+   * at those positions as it is drawn). A hit the index has no place for is kept as page 0 (`pdfPlaceMissing`). False when
+   * nothing was missing.
    */
-  async loadSnippets(start: number, end: number): Promise<boolean> {
+  async loadPdfPlaces(start: number, end: number, pick: (row: number) => boolean): Promise<boolean> {
+    end = Math.min(end, this.rowCount)
+    const rows: number[] = []
+    let source: FolderSnippetSource | undefined
+    const highs: number[] = []
+    const lows: number[] = []
+    for (let row = start; row < end; row++) {
+      if (!pick(row)) continue
+      const global = this.globalRow(row)
+      if (this.loaded.has(global) || this.pdfPages.has(global) || this.pdfPagesLoading.has(global)) continue
+      if (!(this.flagsOf(global) & FLAG_PENDING)) continue
+      const { chunk, hit } = this.locate(global)
+      const c = this.chunks[chunk]!
+      source ??= c.snippetSource
+      rows.push(global)
+      highs.push(c.lineIdHighs?.[hit] ?? 0)
+      lows.push(c.lineIdLows?.[hit] ?? 0)
+    }
+    if (!rows.length) return false
+    const generation = this.snippetGeneration
+    for (const global of rows) this.pdfPagesLoading.add(global)
+    try {
+      const asked = performance.now()
+      const { pages, positionEnds, positions } = await folderIndexHitPlaces({ searchId: source?.searchId ?? 0, lineIdHighs: highs, lineIdLows: lows })
+      if (import.meta.env.DEV) console.debug(`[folder search] places of ${rows.length} PDF hits: ${Math.round(performance.now() - asked)} ms, ${positionEnds.filter((e, k) => e > (k > 0 ? positionEnds[k - 1]! : 0)).length} with positions`)
+      if (generation !== this.snippetGeneration) return false
+      rows.forEach((global, k) => {
+        if ((pages[k] ?? -1) <= 0) { this.pdfPages.set(global, 0); return }
+        this.pdfPages.set(global, pages[k]!)
+        const run = positions.slice(k > 0 ? positionEnds[k - 1]! : 0, positionEnds[k]!)
+        if (run.length) this.pdfPositions.set(global, run)
+      })
+      return true
+    } finally {
+      if (generation === this.snippetGeneration) for (const global of rows) this.pdfPagesLoading.delete(global)
+    }
+  }
+
+  /**
+   * Reads the snippets of the pending rows among `[start, end)` (the rows on screen, and a few ahead), one request per search they
+   * came from; resolves when they are in. Rows already asked for are not asked again, nor rows `skip` names (rows shown as page
+   * strips, which need no text). False when nothing was missing.
+   */
+  async loadSnippets(start: number, end: number, skip?: (row: number) => boolean): Promise<boolean> {
     const loader = this.snippetLoader
     end = Math.min(end, this.rowCount)
     if (!loader || end <= start) return false
     const waits: Promise<void>[] = []
     const asks = new Map<FolderSnippetSource, number[]>()
     for (let row = start; row < end; row++) {
+      if (skip?.(row)) continue
       const global = this.globalRow(row)
       if (this.loaded.has(global)) continue
       const busy = this.loading.get(global)

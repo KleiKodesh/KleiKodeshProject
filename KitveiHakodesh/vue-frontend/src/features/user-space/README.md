@@ -18,20 +18,19 @@ Computer roots are limited to folders file search covers (`checkUserSpaceFolder`
 
 A PDF hit in folder / HebrewBooks search shows a strip of its page (`PdfHitCropView.vue`), not its text; the T button on the
 row switches that row to its text, and the eye button opens the whole page in a dialog (`PdfPagePreviewDialog.vue`, drawn
-the same way with `wholePage`; Escape or a click outside closes it). Every strip has the same height (30% of the row's width; Core
+the same way with `wholePage`; Escape or a click outside closes it). Every strip has the same height (24% of the row's width; Core
 `PdfiumPageImages.StripHeightOfWidth`), and so does the loading animation that holds its place, so rows never jump.
 
 **pdf.js is the viewer's engine only.** Everything outside the viewer - indexing, snippets, these strips - uses PDFium in the
 service. The viewer's speed is the target to measure against, not a reason to use pdf.js here.
 
-Measured on a 98 MB HebrewBooks book (CCITT fax scans, about 3000 x 4000 px per page), 2026-12-08:
+Measured on HebrewBooks books (98 MB, CCITT fax scans, about 3000 x 4000 px per page), dev server, 2026-12-08:
 
 | Step | Before | Now |
 |---|---|---|
-| Snippets of the rows shown | ~4 s | 0.06-0.3 s |
-| First strip on screen | 1-4.6 s | 0.3-0.4 s |
-| Every strip on screen | up to 15 s | 0.5-0.7 s |
-| A row scrolled into view | - | 0.1-0.3 s |
+| Rows on screen after Enter | 2.2-4.9 s | 0.3-0.44 s |
+| Places (page + positions) of the rows shown | - | 25-72 ms |
+| A strip after its row mounts | 1-4.6 s | 0.25-1.0 s |
 
 What made it fast, each one measured:
 
@@ -46,13 +45,16 @@ What made it fast, each one measured:
 5. **Only the strip is drawn, in grayscale.** The bitmap is the strip, not the page (`RenderLocked` draws with a negative
    start y), and it is 8-bit gray (`FPDFBitmap_CreateEx` gray, `RenderGrayscale`): about half the drawing time and a third of
    the PNG bytes of the whole page.
-6. **No word locating at snippet time.** Finding word boxes for every hit while answering snippets cost seconds. Snippets now
-   send only the hit's rough place (`PdfCenters`); the service finds the words while it draws that strip (the page's text is
-   already loaded then), and a scan without text is cut around the rough place.
+6. **No snippets for strips; the index's positions instead.** A PDF snippet costs its page's text (~0.1 s a page) and holds
+   the PDFium lock the strips draw under: 36 rows' snippets took 2-4 s before the first row showed. A row shown as a strip
+   asks no snippet: `userSpaceFolderIndexHitPlaces` returns its page and its matched word positions from the index
+   (`SearchSession.HitPositions`: line sources + the asked lines' postings, no text). The service boxes the words at those
+   positions while it draws (the page's text is loaded then anyway, numbered by the index's own scanner, FtsLib
+   `WordPositions`); a hit without positions falls back to the query's words. The snippet is read only for T or opening.
 7. **Only rows on screen ask.** The windowed scroller mounts extra rows above and below; a strip is asked for only when its row
    intersects the view (`IntersectionObserver` in the row's own window), so those extra rows do not queue ahead of the visible ones.
 8. **One strip per call, in order.** PDFium draws one page at a time (one lock per process). One call per strip makes each row
    show as soon as its own strip is drawn, instead of waiting for a whole batch. Strips are kept (LRU, 96) as object URLs.
 
-Dev builds print the timings to the console: `[folder search] snippets of N hits`, `page strip ... ms`, `strip shown ... ms
+Dev builds print the timings to the console: `[folder search] places of N PDF hits`, `snippets of N hits`, `page strip ... ms`, `strip shown ... ms
 after its row mounted`.

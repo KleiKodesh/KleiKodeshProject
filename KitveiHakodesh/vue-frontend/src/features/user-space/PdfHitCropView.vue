@@ -15,10 +15,14 @@ const props = defineProps<{
   page: number
   center: number
   words: string[]
+  /** The hit's matched word positions from the index: those exact words are boxed (`words` only when empty). */
+  positions?: number[]
   failed?: boolean
   /** The list's zoom (zoom x text size; 1 = as wide as the row): the strip grows / shrinks with the text. */
   scale?: number
 }>()
+/** Every strip's height as a share of its width: Core PdfiumPageImages.StripHeightOfWidth. */
+const STRIP_HEIGHT_OF_WIDTH = 0.24
 const scale = computed(() => Math.min(4, Math.max(0.3, props.scale ?? 1)))
 
 const root = ref<HTMLElement | null>(null)
@@ -37,7 +41,7 @@ function load() {
   const width = pageImageWidth((el.clientWidth || 600) * scale.value, el.ownerDocument.defaultView?.devicePixelRatio ?? 1)
   const asked = `${props.path}|${props.page}|${width}`
   lastAsked = asked
-  void pdfPageImage(props.path, props.page, width, props.words, props.center).then((got) => {
+  void pdfPageImage(props.path, props.page, width, props.words, props.center, false, props.positions ?? []).then((got) => {
     // a newer ask (another page, or another width after a zoom) owns the row now
     if (lastAsked !== asked) return
     if (!got.url) { broken.value = true; return }
@@ -76,10 +80,10 @@ watch(scale, () => {
   zoomTimer = setTimeout(() => { zoomTimer = null; load() }, 250)
 })
 onBeforeUnmount(() => { if (zoomTimer != null) clearTimeout(zoomTimer) })
-watch(() => `${props.path}|${props.page}|${props.center}|${props.words.join('')}`, () => { image.value = null; broken.value = false; retried = false; load() })
+watch(() => `${props.path}|${props.page}|${props.center}|${props.words.join(" ")}|${(props.positions ?? []).join(",")}`, () => { image.value = null; broken.value = false; retried = false; load() })
 
 /** The strip box: as wide as the row, as tall as the drawn strip at the zoom (so zooming in makes the row taller). */
-const boxStyle = computed(() => ({ aspectRatio: `1 / ${0.3 * scale.value}` }))
+const boxStyle = computed(() => ({ aspectRatio: `1 / ${STRIP_HEIGHT_OF_WIDTH * scale.value}` }))
 /** The drawn strip inside the box: `scale` x the row's width. Zoomed in, it is wider than the row: shifted to keep the words in
  *  view (else its right edge, where Hebrew lines start); zoomed out, it sits at the right. */
 const frameStyle = computed(() => {
@@ -128,7 +132,7 @@ const marks = computed(() => {
   position: relative;
   width: 100%;
   /* every strip as tall (Core PdfiumPageImages.StripHeightOfWidth), loading or drawn: rows never change height */
-  aspect-ratio: 1 / 0.3;
+  aspect-ratio: 1 / 0.24;
   overflow: hidden;
   border-radius: 2px;
 }
