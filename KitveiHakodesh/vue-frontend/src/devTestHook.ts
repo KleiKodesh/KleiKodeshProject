@@ -10,7 +10,8 @@ import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { openLocalFile as serveLocalFile } from '@/webview-host/bridge'
-import { serviceCall } from '@/webview-host/serviceClient'
+import { serviceCall, serviceStream } from '@/webview-host/serviceClient'
+import { allHostWindows } from '@/composables/detachedWindow/hostWindow'
 import { useUpdateNavState } from '@/composables/useUpdateNavState'
 
 export function installDevTestHook() {
@@ -45,6 +46,8 @@ export function installDevTestHook() {
   ;(window as unknown as Record<string, unknown>).__khTest = {
     openLocalFile,
     serviceCall,   // a raw service op, for the hosted rig's AOT checks
+    serviceStream, // a raw streamed op (the speed rig times full-text search frames)
+    allHostWindows, // every window the page draws (the speed rig types into their search boxes)
     fakeUpdate,
     tabStore,
     bookViewStore,

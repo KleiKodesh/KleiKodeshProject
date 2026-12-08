@@ -1,0 +1,28 @@
+# Issue #403: sizes, indexes, plans and cold/warm times of the book-view queries on Otzaria's seforim.db
+# (.github/scripts/seforim-db-probe.py). Runs when the probe changes, or by hand.
+name: seforim.db probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [speed-audit-403]
+    paths: ['.github/scripts/seforim-db-probe.py', '.github/workflows/db-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Otzaria seforim.db (the release the speed rig uses)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o seforim.db
+          echo "Otzaria release: $tag"; ls -l seforim.db
+      - name: Probe
+        run: python3 .github/scripts/seforim-db-probe.py seforim.db "sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null"

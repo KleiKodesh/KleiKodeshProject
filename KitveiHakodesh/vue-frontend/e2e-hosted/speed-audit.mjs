@@ -1,0 +1,680 @@
+#!/usr/bin/env node
+/**
+ * Speed rig (issue #403): the REAL desktop app, built at several commits, started and searched in turns
+ * on one machine, so every number has a before and an after from the same run.
+ *
+ *   node e2e-hosted/speed-audit.mjs --side base=<app folder> --side head=<app folder>
+ *        [--rounds 7] [--docs <folder of user files>] [--work <folder>]
+ *
+ * An <app folder> is a Release build output of KitveiHakodeshDesktopApp built with VITE_KH_TEST_HOOKS=1
+ * (the page's __khTest hook) and its own KitveiHakodeshService beside it. The library is wherever the
+ * service finds it (the workflow puts Otzaria's seforim.db in Otzaria's own folder).
+ *
+ * Each side gets its own app root (KHS_APP_ROOT: indexes, logs) and browser profile under --work. The
+ * host runs the real startup path (KH_TEST_FULL_START=1) with DevTools on a free port; the host starts
+ * its service itself, as for a user.
+ *
+ * Startup (per launch, nothing running before it; host, service and browser are ended after it):
+ *   spawn -> host main -> service pipe -> browser environment -> webview -> navigate -> page loaded
+ *   -> bundle ran (kh:main) -> mounted -> appReady -> contentReady (the snapshot goes: first usable UI).
+ *   Host stages come from logs/pdf-open.log ("startup ... at N ms" since process start), the service pipe
+ *   from polling \\.\pipe\, page stages from performance marks. DevTools attaches only after contentReady.
+ * Searches (one launch per side and turn, after startup settles):
+ *   - home quick search, TYPED into the home box (input events 90 ms apart): final rows painted after the
+ *     last keystroke; and the same op (globalSearch) called directly, with the service's per-source times;
+ *   - book catalog page search (catalogSearch), catalog TOC search (catalogTocSearch);
+ *   - library full-text search: typed into the search page + Enter, first result row painted; and the
+ *     stream (ftsSearchStream): first frame with hits, last frame;
+ *   - full-text search with expansion (word+ inflections, word= synonyms);
+ *   - user space quick search (userSpaceSearch) and indexed folder text search (userSpaceFolderIndexSearchStream);
+ *   - dictionary lookup (dictLookup);
+ *   - after 150 s idle: home quick search and full-text search again.
+ * Book view (what the reader sees; times from the action to the text drawn in its window):
+ *   - open a book (the openTab a result or catalog click makes) -> its lines on screen;
+ *   - click a line (a real mouse click) -> its commentaries on screen;
+ *   - the full-text search page opened -> its search box on screen;
+ *   - a start with the last session's book restored (desktop and Word pane): spawn -> lines, -> commentaries.
+ * Output: RESULT lines (median, quartiles, samples) and one TABLE at the end.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { chromium } from 'playwright'
+
+const argv = process.argv.slice(2)
+const options = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []))
+const option = (name, fallback) => options(name)[0] ?? fallback
+const sides = options('--side').map((s) => { const [name, dir] = s.split('='); return { name, dir: path.resolve(dir) } })
+if (sides.length === 0) throw new Error('--side name=<app folder> is required')
+const rounds = Number(option('--rounds', '7'))
+/** Which parts to run (default all): startup,wordpane,book,search. */
+const phases = new Set(option('--phases', 'startup,wordpane,book,search').split(','))
+const work = path.resolve(option('--work', 'C:\\speed-rig'))
+const docs = option('--docs', null)
+const idleSeconds = Number(option('--idle', '150'))
+
+const log = (msg) => console.log(`[speed ${new Date().toISOString().slice(11, 23)}] ${msg}`)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const samples = {} // metric -> side -> number[]
+const record = (metric, side, value) => {
+  if (value == null || Number.isNaN(value)) return
+  ;((samples[metric] ??= {})[side] ??= []).push(value)
+  log(`  ${metric} | ${side} | ${value.toFixed(0)} ms`)
+}
+
+async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
+  const end = Date.now() + timeoutMs
+  let last
+  while (Date.now() < end) {
+    try { last = await fn(); if (last) return last } catch (e) { last = e }
+    await sleep(stepMs)
+  }
+  throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer()
+    s.unref(); s.on('error', reject)
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
+  })
+}
+
+const PIPE = 'kitveihakodesh'
+const pipeUp = () => { try { return fs.readdirSync('\\\\.\\pipe\\').some((n) => n.toLowerCase() === PIPE) } catch { return false } }
+
+function killAll() {
+  for (const image of ['KitveiHakodeshService.exe', 'msedgewebview2.exe'])
+    spawnSync('taskkill', ['/F', '/T', '/IM', image], { stdio: 'ignore' })
+  for (const s of sides) {
+    const exe = hostExe(s)
+    spawnSync('taskkill', ['/F', '/T', '/IM', path.basename(exe)], { stdio: 'ignore' })
+  }
+}
+
+function hostExe(side) {
+  const exe = fs.readdirSync(side.dir).find((n) => n.endsWith('.exe') && !n.includes('vshost') && !n.startsWith('KitveiHakodeshService'))
+  if (!exe) throw new Error(`no host exe in ${side.dir}`)
+  return path.join(side.dir, exe)
+}
+
+const appRootOf = (side) => path.join(work, side.name, 'app-root')
+const startupLogOf = (side) => path.join(appRootOf(side), 'logs', 'pdf-open.log')
+
+/** Starts the host as a user does (nothing running before), returns the spawn time and the DevTools port. */
+async function launch(side, wordPane = false) {
+  killAll()
+  await waitFor('no service pipe before a launch', async () => !pipeUp(), 20_000, 100)
+  const port = await freePort()
+  const env = {
+    ...process.env,
+    KH_TEST_CDP_PORT: String(port),
+    KH_TEST_PROFILE_DIR: path.join(work, side.name, 'profile'),
+    KH_TEST_FULL_START: '1',
+    KHS_APP_ROOT: appRootOf(side),
+    // The Word pane's start: the viewer brings up the browser and the service itself.
+    ...(wordPane ? { KH_TEST_WORD_PANE: '1' } : {}),
+  }
+  const exe = hostExe(side)
+  const logBefore = fs.existsSync(startupLogOf(side)) ? fs.statSync(startupLogOf(side)).size : 0
+  const t0 = Date.now()
+  const child = spawn(exe, [], { cwd: side.dir, env, stdio: 'ignore', detached: false })
+  return { side, child, port, t0, logBefore }
+}
+
+/** The host's "startup <stage> at N ms" lines written since this launch. */
+function hostStages(run) {
+  const file = startupLogOf(run.side)
+  if (!fs.existsSync(file)) return {}
+  const fd = fs.openSync(file, 'r')
+  const size = fs.fstatSync(fd).size
+  const buf = Buffer.alloc(Math.max(0, size - run.logBefore))
+  fs.readSync(fd, buf, 0, buf.length, run.logBefore)
+  fs.closeSync(fd)
+  const out = {}
+  for (const m of buf.toString('utf8').matchAll(/\[startup\] (.+?) at (-?\d+) ms/g)) if (!(m[1] in out)) out[m[1]] = Number(m[2])
+  return out
+}
+
+async function attach(run) {
+  await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${run.port}/json/version`)).ok, 90_000, 200)
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${run.port}`)
+  const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
+  await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
+  return { browser, page }
+}
+
+/** One launch timed stage by stage, everything relative to the spawn. */
+async function timeStartup(side, wordPane = false) {
+  const run = await launch(side, wordPane)
+  const stage = wordPane ? 'word pane: ' : 'startup: '
+  let pipeAt = null
+  const pipePoll = (async () => { while (pipeAt == null && Date.now() - run.t0 < 60_000) { if (pipeUp()) pipeAt = Date.now() - run.t0; else await sleep(10) } })()
+  await waitFor('contentReady in the host log', async () => 'page contentReady' in hostStages(run), 120_000, 25)
+  await pipePoll
+  const host = hostStages(run)
+  const { browser, page } = await attach(run)
+  try {
+    const p = await page.evaluate(() => {
+      const mark = (n) => performance.getEntriesByName(n)[0]?.startTime ?? null
+      const rpc = performance.getEntriesByType('resource').filter((e) => e.name.includes('kitvei-service'))
+      return {
+        timeOrigin: performance.timeOrigin,
+        main: mark('kh:main'), mounted: mark('kh:mounted'), contentReady: mark('kh:contentReady'),
+        firstReply: rpc.length ? Math.min(...rpc.map((e) => e.responseEnd)) : null,
+        startupCalls: rpc.filter((e) => e.startTime < (mark('kh:contentReady') ?? Infinity)).length,
+      }
+    })
+    const page0 = p.timeOrigin - run.t0 // the page's navigation start, from the spawn
+    const at = (v) => (v == null ? null : page0 + v)
+    record(stage + 'host main', side.name, host['main'])
+    record(stage + 'service pipe listening', side.name, pipeAt)
+    record(stage + 'browser environment ready', side.name, host['browser environment ready'])
+    record(stage + 'webview ready', side.name, host['webview ready'])
+    record(stage + 'navigate', side.name, host['navigate'])
+    record(stage + 'page loaded (html)', side.name, host['page loaded'])
+    record(stage + 'bundle ran (kh:main)', side.name, at(p.main))
+    record(stage + 'mounted', side.name, at(p.mounted))
+    record(stage + 'first service reply', side.name, at(p.firstReply))
+    record(stage + 'first usable UI (contentReady)', side.name, at(p.contentReady))
+    record(stage + 'service calls before contentReady (count)', side.name, p.startupCalls)
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+// ── page-side helpers (run inside the page) ─────────────────────────────────
+const call = (page, op, args) => page.evaluate(async ([o, a]) => {
+  const t = performance.now()
+  const r = await window.__khTest.serviceCall(o, a)
+  return { ms: performance.now() - t, r }
+}, [op, args])
+
+async function stream(page, op, args) {
+  return page.evaluate(async ([o, a]) => {
+    const t = performance.now()
+    let first = null, frames = 0, hits = 0
+    for await (const f of window.__khTest.serviceStream(o, a)) {
+      frames++
+      const n = f.results?.length ?? (f.chunks ?? []).reduce((s, c) => s + c.count, 0)
+      if (n > 0 && first == null) first = performance.now() - t
+      hits += n
+      if (f.error) throw new Error(f.error)
+      if (f.done) break
+    }
+    return { first, all: performance.now() - t, frames, hits }
+  }, [op, args])
+}
+
+/** Opens a tab on `route`, waits until its `inputSelector` shows in one of the app's windows. */
+async function openRoute(page, route, inputSelector) {
+  await page.evaluate((r) => window.__khTest.tabStore.openTab({ route: r, title: r }), route)
+  await waitFor(`${route} input`, () => page.evaluate((sel) => window.__khTest.allHostWindows().some((w) => [...w.document.querySelectorAll(sel)].some((e) => e.offsetParent)), inputSelector), 30_000)
+}
+
+/**
+ * Types `text` into the visible `inputSelector` (input events `gapMs` apart, as a person types), then waits
+ * until the rows under `listSelector` stop changing for `quietMs`. Returns ms from the last keystroke to the
+ * last change of the rows (0 = the rows were final already), and ms from the first keystroke to the first row.
+ */
+const typeAndWatch = (page, a) => page.evaluate(async ({ inputSelector, listSelector, rowSelector, text, gapMs, quietMs, enter }) => {
+  const sleepIn = (ms) => new Promise((r) => setTimeout(r, ms))
+  let input = null, doc = null
+  for (const w of window.__khTest.allHostWindows()) {
+    const el = [...w.document.querySelectorAll(inputSelector)].find((e) => e.offsetParent)
+    if (el) { input = el; doc = w.document; break }
+  }
+  if (!input) throw new Error('no visible ' + inputSelector)
+  const view = doc.defaultView
+  const setValue = (v) => {
+    input.value = v
+    input.dispatchEvent(new view.InputEvent('input', { bubbles: true, inputType: 'insertText', data: v.slice(-1) }))
+  }
+  input.focus()
+  setValue('')
+  await sleepIn(800)
+  let lastChange = 0, firstRow = null
+  const inList = (n) => { const el = n.nodeType === 1 ? n : n.parentElement; return !!el?.closest?.(listSelector) }
+  const obs = new view.MutationObserver((muts) => {
+    if (!muts.some((m) => inList(m.target))) return
+    const now = performance.now()
+    lastChange = now
+    if (firstRow == null && doc.querySelector(rowSelector)) firstRow = now
+  })
+  obs.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true })
+  // the page's service calls ("[service] -> op") with their start time, to see what runs before the first row
+  const sent = []
+  const debug = console.debug
+  console.debug = (...args) => { if (typeof args[0] === 'string' && args[0].startsWith('[service] ')) sent.push([performance.now(), args[0].slice(10)]); return debug.apply(console, args) }
+  const t0 = performance.now()
+  let lastKey = t0
+  if (gapMs > 0) for (let i = 1; i <= text.length; i++) { setValue(text.slice(0, i)); lastKey = performance.now(); if (i < text.length) await sleepIn(gapMs) }
+  else { setValue(text); lastKey = performance.now() }
+  if (enter) input.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }))
+  const end = performance.now() + 60_000
+  while (performance.now() < end && (performance.now() - Math.max(lastChange, lastKey) < quietMs || !doc.querySelector(rowSelector))) await sleepIn(25)
+  obs.disconnect()
+  console.debug = debug
+  const rows = doc.querySelectorAll(rowSelector).length
+  if (!rows) throw new Error('no rows for ' + text)
+  const from = enter ? lastKey : t0
+  const calls = sent.filter(([t]) => t >= from && (firstRow == null || t <= firstRow)).map(([t, what]) => `${Math.round(t - from)} ${what}`)
+  return { final: Math.max(0, lastChange - lastKey), firstRow: firstRow == null ? null : firstRow - from, rows, calls }
+}, a)
+
+// Queries: book names, addresses, words. Distinct per repetition, the same list on every side.
+const HOME_QUERIES = ['ברכות', 'שולחן ערוך', 'משנה ברורה', 'רמבם הלכות', 'בראשית', 'חפץ חיים', 'מסילת ישרים']
+const FTS_QUERIES = ['אמר רבי יוחנן', 'שבת', 'משה', 'תשובה', 'קידוש השם', 'בית המקדש', 'אהבת ישראל']
+const FTS_EXPANSION = ['ברכה+', 'שמחה=', 'הלך+', 'אמונה=']
+const USER_QUERIES = ['תורה', 'שבת', 'table', 'picture', 'document', 'chapter', 'footnote']
+const DICT_WORDS = ['אב', 'בית', 'שלום', 'נפש', 'דרך', 'חסד', 'אמת']
+
+/** One measurement; a failure is logged and the run goes on (the metric just has no sample). */
+async function attempt(what, fn, limitMs = 300_000) {
+  let timer
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no end in ${limitMs} ms`)), limitMs) })
+  try { await Promise.race([fn(), limit]) } catch (e) { log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) } finally { clearTimeout(timer) }
+}
+
+const HOME_BOX = { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', gapMs: 90, quietMs: 1500 }
+const FTS_ARGS = (query) => ({ query, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
+const GLOBAL_ARGS = (q) => ({ query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })
+
+// ── book view: what the reader sees ─────────────────────────────────────────
+const BOOK_LINE = '.lines-content .line'
+const COMMENTARY_LINE = '.commentary-view .scroller-host .line'
+const BOOKS = ['ברכות', 'בראשית', 'משנה ברורה', 'רמבם הלכות']
+
+/**
+ * In the page: resolves with performance.now() when an element matching `selector` with text shows in one of the
+ * app's windows and its text is not `notText` (5 ms checks; the page's timers run unthrottled). `atStart` = it was
+ * there at the first check (then the time is only an upper bound).
+ */
+const waitDrawn = (page, selector, notText = null, timeoutMs = 60_000) => page.evaluate(([sel, not, limit]) => new Promise((resolve, reject) => {
+  const t0 = performance.now()
+  let first = true
+  const check = () => {
+    for (const w of window.__khTest.allHostWindows()) {
+      for (const e of w.document.querySelectorAll(sel)) {
+        const text = (e.textContent ?? '').trim()
+        if (text && e.offsetParent && text !== not) { resolve({ at: performance.now(), atStart: first, text }); return }
+      }
+    }
+    first = false
+    if (performance.now() - t0 > limit) reject(new Error(`${sel} not drawn in ${limit} ms`))
+    else setTimeout(check, 5)
+  }
+  check()
+}), [selector, notText, timeoutMs])
+
+const firstText = (page, selector) => page.evaluate((sel) => {
+  for (const w of window.__khTest.allHostWindows()) for (const e of w.document.querySelectorAll(sel)) { const t = (e.textContent ?? '').trim(); if (t && e.offsetParent) return t }
+  return null
+}, selector)
+
+async function bookIdOf(page, title) {
+  const r = await call(page, 'catalogSearch', { query: title, categoryIds: [], firstRows: 1 })
+  const id = r.r.firstRows?.[0]?.bookId
+  if (!id) throw new Error(`no book for ${title}`)
+  return id
+}
+
+/** The app window (Playwright page) that draws `selector`, and the screen point on the text of its `n`th match. */
+async function textPoint(browser, page, selector, n) {
+  // the windows the app draws in (allHostWindows), marked so their Playwright pages can be told apart
+  await page.evaluate(() => { for (const w of window.__khTest.allHostWindows()) w.__khRigWindow = true })
+  for (const pg of browser.contexts().flatMap((c) => c.pages())) {
+    const pt = await pg.evaluate(([sel, i]) => {
+      if (!window.__khRigWindow) return null
+      // lines with text inside the window's visible area (a click outside it reaches nothing)
+      const lines = [...document.querySelectorAll(sel)].filter((e) => {
+        if (!(e.textContent ?? '').trim() || !e.offsetParent) return false
+        const r = e.getBoundingClientRect()
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+      })
+      const line = lines[Math.min(i, lines.length - 1)]
+      if (!line) return null
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        if (!t.textContent.trim()) continue
+        const range = document.createRange(); range.setStart(t, 0); range.setEnd(t, Math.min(2, t.textContent.length))
+        const r = range.getBoundingClientRect()
+        if (r.width > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      return null
+    }, [selector, n]).catch(() => null)
+    if (pt) return { pg, pt }
+  }
+  throw new Error(`no text of ${selector} on screen`)
+}
+
+/** Clicks the `n`th book line (a real mouse click in its window); ms from the click to new commentary text drawn. */
+async function clickLineForCommentary(browser, page, n) {
+  const before = await firstText(page, COMMENTARY_LINE)
+  const { pg, pt } = await textPoint(browser, page, BOOK_LINE, n)
+  const clicked = page.evaluate(() => new Promise((resolve) => {
+    for (const w of window.__khTest.allHostWindows()) w.addEventListener('mousedown', () => resolve(performance.now()), { once: true, capture: true })
+  }))
+  await pg.mouse.click(pt.x, pt.y)
+  const t0 = await Promise.race([clicked, new Promise((_, reject) => setTimeout(() => reject(new Error('the click reached no app window')), 10_000))])
+  const drawn = await waitDrawn(page, COMMENTARY_LINE, before, 30_000)
+  return drawn.at - t0
+}
+
+/**
+ * Book view as a reader uses it: open a book (the same openTab a search result or catalog click makes) until its
+ * lines are on screen, then click lines until their commentaries are on screen; the full-text search page opened
+ * until its box shows. Leaves ברכות open with a line chosen and the commentary panel shown, for the restored start.
+ */
+async function bookSession(side) {
+  coldDisk()
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  // the page's own "[service] <- op N ms" lines, printed after each timed step: which calls the wait was made of
+  // Each as "op start-end ms" from the step's start (end = when the page logged it, start = end - its time).
+  let calls = []
+  let stepStart = Date.now()
+  page.on('console', (m) => {
+    const t = m.text()
+    const hit = /^\[service\] <- (\S+) (\d+) ms/.exec(t)
+    if (hit) { const end = Date.now() - stepStart; calls.push(`${hit[1]} ${end - Number(hit[2])}-${end}`) }
+  })
+  const showCalls = (step) => { log(`  BOOKCALL ${side.name} ${step}: ${calls.join(' | ') || '(none)'}`); calls = []; stepStart = Date.now() }
+  try {
+    await openRoute(page, '/', HOME_BOX.inputSelector)
+    const ids = {}
+    for (const title of BOOKS) await attempt(`book id ${title}`, async () => { ids[title] = await bookIdOf(page, title) })
+    for (const round of [0, 1]) {
+      for (const title of [...BOOKS].reverse()) {
+        if (!ids[title]) continue
+        await attempt(`open ${title}`, async () => {
+          await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route === '/book-view') s.closeTab(t.id) })
+          await waitFor('no book lines', async () => (await firstText(page, BOOK_LINE)) == null, 10_000, 20)
+          calls = []; stepStart = Date.now()
+          const t0 = await page.evaluate(([id, title]) => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId: id }); return t }, [ids[title], title])
+          const drawn = await waitDrawn(page, BOOK_LINE)
+          record(`book view: open a book -> lines on screen${round === 0 ? ' (first open, cold disk)' : ''}`, side.name, drawn.at - t0)
+          showCalls(`open ${title} ${(drawn.at - t0).toFixed(0)} ms`)
+          if (!(await page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))))) {
+            await page.evaluate(() => window.__khTest.bookViewStore.toggleCommentaryPanel('bottom'))
+            await waitFor('commentary panel', () => page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))), 10_000, 20)
+          }
+          for (const n of [2, 5]) {
+            calls = []; stepStart = Date.now()
+            const ms = await clickLineForCommentary(browser, page, n)
+            record('book view: click a line -> commentaries on screen', side.name, ms)
+            showCalls(`click line ${n} of ${title} ${ms.toFixed(0)} ms`)
+          }
+        })
+      }
+    }
+    await attempt('full-text search page', async () => {
+      const t0 = await page.evaluate(() => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/search', title: '/search' }); return t })
+      const shown = await page.evaluate(() => new Promise((resolve) => {
+        const check = () => window.__khTest.allHostWindows().some((w) => [...w.document.querySelectorAll('.search-input')].some((e) => e.offsetParent)) ? resolve(performance.now()) : setTimeout(check, 5)
+        check()
+      }))
+      record('full-text search page: open -> search box on screen', side.name, shown - t0)
+    })
+    // the restored start opens ברכות with a line chosen
+    await attempt('leave ברכות open', async () => {
+      await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route !== '/') s.closeTab(t.id) })
+      await page.evaluate(([id]) => window.__khTest.tabStore.openTab({ route: '/book-view', title: 'ברכות', bookId: id }), [ids['ברכות']])
+      await waitDrawn(page, BOOK_LINE)
+      await clickLineForCommentary(browser, page, 3)
+    })
+  } finally {
+    await browser.close().catch(() => {})
+    await closeGracefully(side)
+  }
+}
+
+/** Empties Windows' file cache (cold-disk.ps1): each side's first opens read the disk like after a reboot. */
+function coldDisk() {
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'cold-disk.ps1')], { encoding: 'utf8' })
+  log(`  ${(r.stdout || r.stderr || '').trim()}`)
+}
+
+/** Closes the app the way a user does (the window's close, so the session is saved), then makes sure all is gone. */
+async function closeGracefully(side) {
+  spawnSync('taskkill', ['/T', '/IM', path.basename(hostExe(side))], { stdio: 'ignore' })
+  const t0 = Date.now()
+  let closed = false
+  while (!closed && Date.now() < t0 + 20_000) {
+    const r = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${path.basename(hostExe(side))}`], { encoding: 'utf8' })
+    closed = !r.stdout.includes(path.basename(hostExe(side)))
+    if (!closed) await sleep(250)
+  }
+  log(`  ${side.name}: ${closed ? `closed itself in ${Date.now() - t0} ms` : 'did not close in 20 s (killed; its session may not be saved)'}`)
+  killAll()
+}
+
+/** A start with the last session's book restored: ms from the spawn until its lines, then its commentaries, are on screen. */
+async function timeBookStartup(side, wordPane = false) {
+  const stage = wordPane ? 'word pane, book restored: ' : 'startup, book restored: '
+  const run = await launch(side, wordPane)
+  // attach as early as the browser allows, so the page is watched while it draws
+  const { browser, page } = await attach(run)
+  try {
+    if (!(await page.evaluate(() => window.__khTest.tabStore.tabs.some((t) => t.route === '/book-view')))) throw new Error('no book tab restored')
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin)
+    const page0 = timeOrigin - run.t0
+    const lines = await waitDrawn(page, BOOK_LINE, null, 120_000)
+    const commentary = await waitDrawn(page, COMMENTARY_LINE, null, 60_000).catch(() => null)
+    if (lines.atStart) log(`  ${side.name}: lines were drawn before the rig could watch (time is an upper bound)`)
+    record(stage + 'lines on screen', side.name, page0 + lines.at)
+    if (commentary) record(stage + 'commentaries on screen', side.name, page0 + commentary.at)
+    await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 60_000, 25)
+    record(stage + 'snapshot hidden (contentReady)', side.name, hostStages(run)['page contentReady'])
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+async function searchSession(side, docsFolder) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  try {
+    // the first search right after startup: what a user does first
+    await attempt('first home search', async () => {
+      await openRoute(page, '/', HOME_BOX.inputSelector)
+      const r = await typeAndWatch(page, { ...HOME_BOX, text: 'רשי' })
+      record('search: first home search right after startup, final rows after last key (typed)', side.name, r.final)
+    })
+    await sleep(45_000) // startup's background work (the file index warm-up waits 30 s)
+    for (const [i, q] of HOME_QUERIES.entries()) {
+      await attempt(`home "${q}"`, async () => {
+        const r = await typeAndWatch(page, { ...HOME_BOX, text: q })
+        record('search: home quick search, final rows after last key (typed)', side.name, r.final)
+        record('search: home quick search, first row after first key (typed)', side.name, r.firstRow)
+      })
+      await attempt(`globalSearch "${q}"`, async () => {
+        const api = await call(page, 'globalSearch', GLOBAL_ARGS(q))
+        record('search: globalSearch call', side.name, api.ms)
+        record('search: globalSearch service catalog part', side.name, api.r.sourceMs?.[0])
+        record('search: globalSearch service HebrewBooks part', side.name, api.r.sourceMs?.[1])
+        record('search: globalSearch service files part', side.name, api.r.sourceMs?.[2])
+        if (i === 0) log(`  ${side.name} home "${q}": counts ${JSON.stringify(api.r.counts)}`)
+      })
+      await attempt(`catalogSearch "${q}"`, async () => record('search: catalogSearch call (catalog page)', side.name, (await call(page, 'catalogSearch', { query: q, categoryIds: [], firstRows: 0 })).ms))
+      await attempt(`catalogTocSearch "${q}"`, async () => record('search: catalogTocSearch call', side.name, (await call(page, 'catalogTocSearch', { query: q })).ms))
+    }
+    for (const q of FTS_QUERIES) {
+      await attempt(`full-text UI "${q}"`, async () => {
+        // a fresh search tab each time: no rows of the last search on screen
+        await openRoute(page, '/search', '.search-input')
+        const ui = await typeAndWatch(page, { inputSelector: '.search-input', listSelector: 'body', rowSelector: '.result-item .book-title', text: q, gapMs: 0, quietMs: 400, enter: true })
+        record('search: full-text, first result row painted after Enter (UI)', side.name, ui.firstRow)
+        log(`  FTSUI ${side.name} "${q}": first row ${Math.round(ui.firstRow)} ms; calls before it: ${ui.calls.join(' | ') || '(none)'}`)
+      })
+      await attempt(`full-text stream "${q}"`, async () => {
+        const s = await stream(page, 'ftsSearchStream', FTS_ARGS(q))
+        record('search: full-text stream, first hits', side.name, s.first)
+        record('search: full-text stream, all hits', side.name, s.all)
+        log(`  ${side.name} fts "${q}": ${s.hits} hits, ${s.frames} frames`)
+      })
+    }
+    for (const q of FTS_EXPANSION) {
+      await attempt(`full-text expansion "${q}"`, async () => {
+        const s = await stream(page, 'ftsSearchStream', FTS_ARGS(q))
+        record('search: full-text with expansion, first hits', side.name, s.first)
+        record('search: full-text with expansion, all hits', side.name, s.all)
+        log(`  ${side.name} fts "${q}": ${s.hits} hits`)
+      })
+    }
+    if (docsFolder) {
+      for (const q of USER_QUERIES) {
+        await attempt(`userSpaceSearch "${q}"`, async () => record('search: user space quick search (userSpaceSearch)', side.name, (await call(page, 'userSpaceSearch', { query: q, roots: [{ folder: docsFolder }] })).ms))
+        await attempt(`folder index search "${q}"`, async () => {
+          const s = await stream(page, 'userSpaceFolderIndexSearchStream', { options: { query: q, maxWordDistance: 10, requireOrdered: false, contextWords: 12 }, folders: [docsFolder] })
+          record('search: user space folder text search, first hits', side.name, s.first)
+          record('search: user space folder text search, all hits', side.name, s.all)
+          log(`  ${side.name} folder "${q}": ${s.hits} hits`)
+        })
+      }
+    }
+    for (const w of DICT_WORDS) await attempt(`dictLookup "${w}"`, async () => record('search: dictionary lookup (dictLookup)', side.name, (await call(page, 'dictLookup', { term: w })).ms))
+    // after an idle pause (the service's idle trim releases its indexes after 120 s without calls)
+    log(`  ${side.name}: idle ${idleSeconds} s`)
+    await sleep(idleSeconds * 1000)
+    await attempt('globalSearch after idle', async () => record('search: globalSearch call after idle', side.name, (await call(page, 'globalSearch', GLOBAL_ARGS('גמרא'))).ms))
+    log(`  ${side.name}: idle ${idleSeconds} s`)
+    await sleep(idleSeconds * 1000)
+    await attempt('full-text after idle', async () => record('search: full-text stream after idle, first hits', side.name, (await stream(page, 'ftsSearchStream', FTS_ARGS('גמרא'))).first))
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+/**
+ * Which service calls the page makes before it is usable: a reload with DevTools attached, the page's own
+ * "[service] <- op N ms" console lines, until kh:contentReady. A list, not a timing claim (a reload is not a cold start).
+ */
+async function bootCalls(side) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  try {
+    const seen = []
+    const t0 = Date.now()
+    page.on('console', (m) => { const t = m.text(); if (t.startsWith('[service] <-')) seen.push(`${String(Date.now() - t0).padStart(5)} ms  ${t}`) })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitFor('contentReady after reload', () => page.evaluate(() => performance.getEntriesByName('kh:contentReady').length > 0), 60_000, 25)
+    const at = Date.now() - t0
+    log(`${side.name}: service calls answered during a reload, contentReady at ${at} ms:`)
+    for (const line of seen) log(`  BOOTCALL ${side.name} ${line}`)
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+/** First launch of a side: first-run settings, every index built, the user folder indexed. A side after
+ *  the first starts from a copy of the first side's app root (its indexes), so the library is indexed once. */
+async function prepare(side, docsFolder, from) {
+  if (from) {
+    fs.rmSync(appRootOf(side), { recursive: true, force: true })
+    fs.cpSync(appRootOf(from), appRootOf(side), { recursive: true, filter: (src) => !src.includes(`${path.sep}logs`) })
+    // the indexes kept beside the service (AppFileLocator.DataRoot): every folder the build did not make
+    const svcFrom = path.join(from.dir, 'KitveiHakodeshService'), svcTo = path.join(side.dir, 'KitveiHakodeshService')
+    for (const e of fs.readdirSync(svcFrom, { withFileTypes: true }))
+      if (e.isDirectory() && !fs.existsSync(path.join(svcTo, e.name))) fs.cpSync(path.join(svcFrom, e.name), path.join(svcTo, e.name), { recursive: true })
+    log(`${side.name}: app root and service data copied from ${from.name}`)
+  }
+  const run = await launch(side)
+  const { browser, page } = await attach(run)
+  try {
+    const seeded = await page.evaluate(() => {
+      const keys = ['kitvei-hakodesh.app.setupDone', 'kitvei-hakodesh.app.termsAccepted']
+      const missing = keys.filter((k) => localStorage.getItem(k) !== 'true')
+      for (const k of missing) localStorage.setItem(k, 'true')
+      return missing.length
+    })
+    log(`${side.name}: seeded ${seeded} first-run settings`)
+    const t = Date.now()
+    await waitFor('full-text index ready', () => page.evaluate(async () => {
+      for await (const f of window.__khTest.serviceStream('ftsIndexProgressStream', {})) if (f.isReady && !f.isIndexing) return true; else if (f.failed || f.dbMissing) throw new Error(JSON.stringify(f))
+      return false
+    }), 40 * 60_000, 5_000)
+    log(`${side.name}: full-text index ready after ${((Date.now() - t) / 1000).toFixed(0)} s`)
+    await waitFor('catalog index ready', async () => { const s = (await call(page, 'catalogTocStatus', {})).r; return s.ready && !s.indexing }, 20 * 60_000, 3_000)
+    await sleep(35_000) // the file index starts 30 s after the service
+    await waitFor('file index built', async () => !(await call(page, 'localFileIndexStatus', {})).r.isBuilding, 20 * 60_000, 3_000)
+    if (docsFolder) {
+      await call(page, 'userSpaceFolderIndexAdd', { folder: docsFolder })
+      await waitFor('user folder index built', async () => {
+        const s = (await call(page, 'userSpaceFolderIndexStatus', {})).r
+        return (s.indexes ?? []).length > 0 && s.indexes.every((x) => !/build|queue|check|wait/i.test(x.phase ?? ''))
+      }, 30 * 60_000, 5_000)
+      log(`${side.name}: folder index status ${JSON.stringify((await call(page, 'userSpaceFolderIndexStatus', {})).r).slice(0, 400)}`)
+    }
+    log(`${side.name}: prepared in ${((Date.now() - t) / 1000).toFixed(0)} s`)
+    await sleep(5_000) // the tabs session is saved
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
+// ── report ──────────────────────────────────────────────────────────────────
+const sorted = (a) => [...a].sort((x, y) => x - y)
+const q = (a, p) => { const s = sorted(a); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
+function report() {
+  console.log('\n=== speed rig results ===')
+  for (const [metric, bySide] of Object.entries(samples))
+    for (const [side, a] of Object.entries(bySide))
+      console.log(`RESULT ${metric} | ${side} | median ${q(a, 0.5).toFixed(0)} (q1 ${q(a, 0.25).toFixed(0)}, q3 ${q(a, 0.75).toFixed(0)}) n=${a.length} | ${a.map((v) => v.toFixed(0)).join(',')}`)
+  console.log('\n=== TABLE (median ms) ===')
+  console.log(`| stage | ${sides.map((s) => s.name).join(' | ')} |`)
+  console.log(`|---|${sides.map(() => '---:').join('|')}|`)
+  for (const [metric, bySide] of Object.entries(samples))
+    console.log(`| ${metric} | ${sides.map((s) => (bySide[s.name]?.length ? q(bySide[s.name], 0.5).toFixed(0) : '-')).join(' | ')} |`)
+}
+
+let failed = false
+try {
+  fs.mkdirSync(work, { recursive: true })
+  for (const [i, side] of sides.entries()) await prepare(side, docs, i > 0 ? sides[0] : null)
+  if (phases.has('startup')) for (const side of sides) await attempt(`boot calls ${side.name}`, () => bootCalls(side))
+  // startup: rotate the order each round, so no side always goes first
+  for (let r = 0; r < rounds && phases.has('startup'); r++) {
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(i + r) % sides.length]
+      log(`startup round ${r} ${side.name}`)
+      await timeStartup(side)
+    }
+  }
+  for (let r = 0; r < rounds && phases.has('wordpane'); r++) {
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(i + r) % sides.length]
+      log(`word pane round ${r} ${side.name}`)
+      await attempt(`word pane ${side.name}`, () => timeStartup(side, true))
+    }
+  }
+  // book view: open, commentaries, the full-text page; then starts with that book restored
+  if (phases.has('book')) for (const side of sides) { log(`book session ${side.name}`); await attempt(`book session ${side.name}`, () => bookSession(side), 900_000) }
+  for (let r = 0; r < rounds && phases.has('book'); r++) {
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(i + r) % sides.length]
+      log(`book startup round ${r} ${side.name}`)
+      await attempt(`book startup ${side.name}`, () => timeBookStartup(side))
+      await attempt(`word pane book startup ${side.name}`, () => timeBookStartup(side, true))
+    }
+  }
+  // searches: one session per side, twice, in the order A B B A
+  const order = [...sides, ...[...sides].reverse()]
+  if (phases.has('search')) for (const side of order) { log(`search session ${side.name}`); await searchSession(side, docs) }
+} catch (e) {
+  failed = true
+  log(`ERROR ${e.stack ?? e}`)
+} finally {
+  killAll()
+  report()
+}
+process.exit(failed ? 1 : 0)

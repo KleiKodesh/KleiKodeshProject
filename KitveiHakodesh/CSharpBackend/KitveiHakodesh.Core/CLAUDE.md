@@ -49,6 +49,8 @@ The UI displays; it never builds queried data (grouping, ordering, joining) - th
   batched command returns details for the rows the window asks for (`stores/bookSummaries.ts`).
 - Derived data (tree order etc.) goes in the companion DB `seforim-db-companion.db` (schema
   `companion`), never DDL in seforim.db (it would move the schema version and rebuild indexes).
+  The companion is for SMALL derived data with a big gain (user 2026-12-08): never a copy of a big
+  table (e.g. the 7M-row link table as an index substitute).
 - Small DBs (dictionary, HebrewBooks catalog) may keep SQL consts atop their queries file.
 - **One strings file and one queries file PER DATABASE, never mixed** (user 2026-11-29): the seforim
   files hold only seforim.db SQL (its companion sidecar included). Other databases (dictionary,

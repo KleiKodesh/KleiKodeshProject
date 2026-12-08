@@ -47,7 +47,6 @@
 
 import { ref, shallowReactive, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
-import { uiThrottle } from '@/composables/uiThrottle'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import { normalizeAddinQuery, queryTargetsAddins } from '@/features/local-file-search/otzariaAddins'
 import {
@@ -282,7 +281,6 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
 
   function resume() {
     isPaused.value = false
-    shown.cancel()
     if (pending !== null) { show(pending); pending = null }
   }
 
@@ -310,17 +308,11 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     listVersion.value++
   }
 
-  // The search runs on every keystroke; the LIST on screen changes only when answers stop arriving
-  // (leading + trailing debounce, composables/uiThrottle), so fast typing does not flicker.
-  const shown = uiThrottle<SearchState>((state) => {
-    if (isPaused.value) pending = state
-    else show(state)
-  })
-
-  function apply(state: SearchState, immediate = false) {
-    if (isPaused.value) { shown.cancel(); pending = state; return }
-    if (immediate) shown.immediate(state)
-    else shown.push(state)
+  // The search runs on every keystroke and each answer shows as it lands (an older one is dropped
+  // by `generation`), so the list follows the typing with no wait of its own.
+  function apply(state: SearchState) {
+    if (isPaused.value) { pending = state; return }
+    show(state)
   }
 
   // Newer searches bump this; an older answer that lands later is discarded.
@@ -473,7 +465,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
-    apply(EMPTY_STATE, true)
+    apply(EMPTY_STATE)
     isLoading.value = false
   }
 
@@ -533,7 +525,7 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     generation++
     appliedQuery = null
     pending = null
-    shown.immediate(EMPTY_STATE)
+    apply(EMPTY_STATE)
     isLoading.value = false
     sourcePriority.value = 'catalog'
   }
