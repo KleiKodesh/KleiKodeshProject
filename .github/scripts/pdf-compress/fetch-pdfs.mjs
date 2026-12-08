@@ -20,7 +20,7 @@ const direct = [
   ['hebrewbooks-14000.pdf', 'https://download.hebrewbooks.org/downloadhandler.ashx?req=14000'],
   ['hebrewbooks-1500.pdf', 'https://download.hebrewbooks.org/downloadhandler.ashx?req=1500'],
 ]
-const hebrewNames = ['סריקה_נאס"א_א.pdf', 'מסמך_עברי_ב.pdf', 'קובץ ניסיון ג.pdf']
+const hebrewNames = ['סריקה_נאסא_א.pdf', 'מסמך_עברי_ב.pdf', 'קובץ ניסיון ג.pdf']
 
 async function get(url) {
   const r = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'pdf-compress-ci' } })

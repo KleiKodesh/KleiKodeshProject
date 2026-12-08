@@ -12,9 +12,10 @@ const pdfjs = await import(pathToFileURL(path.join(pdfjsDir, 'legacy/build/pdf.m
 const { verifyCompressedPdf } = await import(pathToFileURL(path.join(repo, 'KitveiHakodesh/vue-frontend/src/features/pdf-reader/compress/pdfCompressVerify.ts')).href)
 const { createCanvas } = await import('@napi-rs/canvas')
 const canvasFactory = { create: (w, h) => { const c = createCanvas(w, h); return { canvas: c, context: c.getContext('2d') } } }
+const u = (sub) => path.join(pdfjsDir, sub).replaceAll('\\', '/') + '/'
 const docOpts = (data) => ({
-  data, wasmUrl: path.join(pdfjsDir, 'wasm') + path.sep, cMapUrl: path.join(pdfjsDir, 'cmaps') + path.sep, cMapPacked: true,
-  standardFontDataUrl: path.join(pdfjsDir, 'standard_fonts') + path.sep, iccUrl: path.join(pdfjsDir, 'iccs') + path.sep,
+  data, wasmUrl: u('wasm'), cMapUrl: u('cmaps'), cMapPacked: true,
+  standardFontDataUrl: u('standard_fonts'), iccUrl: u('iccs'),
   isEvalSupported: false, verbosity: 0,
 })
 

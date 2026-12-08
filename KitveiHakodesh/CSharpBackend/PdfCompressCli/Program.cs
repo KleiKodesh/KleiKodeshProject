@@ -12,7 +12,8 @@ PdfCompressNativeLoader.Use(args[0]);
 var r = PdfCompressor.Compress(args[1], args[2]);
 Console.WriteLine(JsonSerializer.Serialize(new
 {
-    status = r.Status.ToString(), r.OriginalBytes, r.ResultBytes, savedPercent = Math.Round(r.SavedPercent, 2),
-    r.ImagesReencoded, r.DuplicatesMerged, r.ElapsedMs, r.Error,
+    status = r.Status.ToString(), originalBytes = r.OriginalBytes, resultBytes = r.ResultBytes,
+    savedPercent = Math.Round(r.SavedPercent, 2), imagesReencoded = r.ImagesReencoded,
+    duplicatesMerged = r.DuplicatesMerged, elapsedMs = r.ElapsedMs, error = r.Error,
 }));
 return r.Status == PdfCompressStatus.Failed ? 1 : 0;
