@@ -1,6 +1,7 @@
 # The setup exe's window (Build/installer-rs, native Win32 + GDI): fmt + clippy, the release
 # exe's size, and a screenshot of every screen (--shot) in Hebrew and English, light and dark
-# (artifact "installer-shots", with size.txt and perf.txt: time to the first painted screen).
+# (artifact "installer-shots", with size.txt and perf.txt: time to the first painted screen),
+# and "installer-preview": the exe with Preview*.cmd, to click through it sandboxed.
 name: installer-ui
 on:
   workflow_dispatch:
@@ -56,6 +57,18 @@ jobs:
             $img.Dispose()
             Remove-Item $_.FullName
           }
+      - name: A preview to click through (sandboxed)
+        run: |
+          mkdir -p "$RUNNER_TEMP/preview"
+          cp target/release/kleikodesh-setup.exe "$RUNNER_TEMP/preview/"
+          printf '%s\r\n' '@echo off' 'rem The installer window only: every file, shortcut and registry value goes under "sandbox" here.' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox"' > "$RUNNER_TEMP/preview/Preview.cmd"
+          printf '%s\r\n' '@echo off' 'rem The update screen (as if an older version were installed).' 'set KK_FAKE_UPDATE=minor' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox"' > "$RUNNER_TEMP/preview/Preview update.cmd"
+          printf '%s\r\n' '@echo off' 'rem The Modify screen (add or remove parts, repair, remove), as if everything were installed.' 'set KK_FAKE_INSTALLED=1' 'start "" "%~dp0kleikodesh-setup.exe" --sandbox "%~dp0sandbox" --manage' > "$RUNNER_TEMP/preview/Preview modify.cmd"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-preview
+          path: ${{ runner.temp }}/preview
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: installer-shots

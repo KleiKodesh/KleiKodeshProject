@@ -1109,7 +1109,7 @@ const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYS
 
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-pub fn run(ctx: Context, english: bool) -> Result<(), String> {
+pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
     STARTED.get_or_init(std::time::Instant::now);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1125,11 +1125,18 @@ pub fn run(ctx: Context, english: bool) -> Result<(), String> {
         };
         RegisterClassW(&wc);
 
+        // Previews (dev builds, or --sandbox only): KK_FAKE_INSTALLED=1 acts as if every product
+        // were installed (the Modify screen); KK_FAKE_UPDATE=patch|minor|major shows the update screen.
+        let previews = cfg!(debug_assertions) || ctx.layout.sandboxed;
+        let fake = std::env::var("KK_FAKE_UPDATE").ok().filter(|_| previews);
+        if previews && (std::env::var_os("KK_FAKE_INSTALLED").is_some() || fake.is_some()) {
+            ctx.installed = ALL.into_iter().collect();
+        }
         let word_installed = registry::hklm_exists(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe");
         let fresh = ctx.installed.is_empty();
         // A fresh install offers every program ticked. An update and Modify tick what is installed:
         // a product the user left out (Kitvei Hakodesh, say) never comes back by itself.
-        let landing = !(!fresh && (ctx.start_in_manage || ctx.payload.is_none()));
+        let landing = fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none()));
         let products: Vec<Row> = ALL
             .iter()
             .filter(|p| p.in_main_list())
@@ -1145,23 +1152,12 @@ pub fn run(ctx: Context, english: bool) -> Result<(), String> {
             })
             .collect();
         let calendar_installed = ctx.installed.contains(&Product::CalendarApp);
-        #[allow(unused_mut)]
-        let mut updating = !fresh && ctx.payload.is_some();
-        // Dev builds only: KK_FAKE_UPDATE=patch|minor|major previews that update screen.
-        #[cfg(debug_assertions)]
-        let fake = std::env::var("KK_FAKE_UPDATE").ok();
-        #[cfg(debug_assertions)]
-        if fake.is_some() {
-            updating = true;
-        }
-        #[cfg(debug_assertions)]
+        let updating = (!fresh && ctx.payload.is_some()) || fake.is_some();
         let fake_kind = fake.as_deref().map(|f| match f {
             "major" => 2,
             "minor" => 1,
             _ => 0,
         });
-        #[cfg(not(debug_assertions))]
-        let fake_kind: Option<i32> = None;
         let kind = if let Some(k) = fake_kind {
             k
         } else if updating {
