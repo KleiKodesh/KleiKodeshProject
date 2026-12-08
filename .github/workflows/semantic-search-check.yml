@@ -7,6 +7,11 @@ name: Semantic search check
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/**
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
+      - .github/workflows/semantic-search-check.yml
 
 permissions:
   contents: read
