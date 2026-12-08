@@ -127,21 +127,21 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const userHighlightsByLine = new Map<number, UserHighlightRow[]>()
 
   /** The text's rows plus, when the view wants them, their anchors and notes, and the user's
-   *  notes and highlights - one call, all landed. */
+   *  notes and highlights - one call, all landed except the anchors' colors (`colored`). */
   async function fetchWindow(id: number, start: number, end: number, version: number | null) {
     const treatmentsFor = options.wordLinkTreatments
-    // The book's marker treatments are asked at once, beside the window, but the text waits for
-    // them only when the window has anchors to color (applyWordLinkTreatments): the query reads
-    // every link of the book and, on a cold disk, took 18 s on בראשית, which has no anchors at all.
+    // The book's marker treatments are asked at once, beside the window, but the text never waits
+    // for them: the query reads every link of the book, and on a cold disk took 18 s on בראשית and
+    // 5.5 s on משנה ברורה, whose text was there after 0.5 s. The anchors land when colored.
     void treatmentsFor?.(id)
     const window = await getBookLineWindow(id, end - start, start, version ?? 0, !!treatmentsFor)
     const lineIds = window.rows.map((row) => row.id).filter((lineId) => lineId > 0)
     const user = { notes: window.userNotes, highlights: window.userHighlights }
-    if (!treatmentsFor) return { rows: window.rows, anchors: null, notes: null, lineIds, user }
+    if (!treatmentsFor) return { rows: window.rows, anchors: null, notes: null, lineIds, user, colored: null }
     // Notes that failed reject the window: written without them, its rows would grow later.
     if (window.notes instanceof Error) throw window.notes
-    await applyWordLinkTreatments(window.anchors, treatmentsFor)
-    return { rows: window.rows, anchors: window.anchors, notes: window.notes, lineIds, user }
+    const colored = applyWordLinkTreatments(window.anchors, treatmentsFor)
+    return { rows: window.rows, anchors: window.anchors, notes: window.notes, lineIds, user, colored }
   }
 
   function fetchRun(id: number, start: number, end: number): Promise<void> {
@@ -151,11 +151,19 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     const runs = inFlight
     const entry = { start, end, done: Promise.resolve() }
     entry.done = fetchWindow(id, start, end, version)
-      .then(({ rows, anchors, notes, lineIds, user }) => {
+      .then(({ rows, anchors, notes, lineIds, user, colored }) => {
         if (currentBookId !== id || activeVersionId.value !== version) return
-        if (anchors && notes) {
-          groupByLine(anchors, anchorsByLine, lineIds)
-          groupByLine(notes, notesByLine, lineIds)
+        if (notes) groupByLine(notes, notesByLine, lineIds)
+        if (anchors && !anchors.length) groupByLine(anchors, anchorsByLine, lineIds)
+        else if (anchors && colored) {
+          // Drawn with their colors only (never recolored), on the lines still holding this text.
+          void colored.then(() => {
+            if (currentBookId !== id || activeVersionId.value !== version) return
+            const table = lines.value
+            const held = new Set(rows.filter((row) => table.hasText(row.lineIndex) && table.idAt(row.lineIndex) === row.id).map((row) => row.id))
+            groupByLine(anchors.filter((anchor) => held.has(anchor.lineId)), anchorsByLine, [...held])
+            linesWritten()
+          }).catch(logged('useBookViewLinesTable: anchor colors'))
         }
         groupByLine(user.notes, userNotesByLine, lineIds)
         groupByLine(user.highlights, userHighlightsByLine, lineIds)
