@@ -83,7 +83,7 @@ async function imageSigs(page: any): Promise<string[]> {
     let img: any = null
     try { img = page.objs.has(id) ? page.objs.get(id) : page.commonObjs.has(id) ? page.commonObjs.get(id) : null } catch { img = null }
     if (!img || !img.data) continue
-    sigs.push(`${img.width}x${img.height}:${await hash(img.data)}`)
+    sigs.push(`${id}:${img.width}x${img.height}:${img.kind ?? ''}:${img.data.length}:${(await hash(img.data)).slice(0, 12)}`)
   }
   return sigs
 }
@@ -125,7 +125,11 @@ export async function verifyCompressedPdf(a: any, b: any, opts: VerifyOptions): 
       for (let i = 0; i < ra.length; i++)
         if (ra[i] !== rb[i]) return { ok: false, page: n, reason: `pixel differs at ${Math.floor(i / 4)}`, pages }
       const [ia, ib] = await Promise.all([imageSigs(pa), imageSigs(pb)])
-      if (ia.join() !== ib.join()) return { ok: false, page: n, reason: 'image samples differ', pages }
+      if (ia.join() !== ib.join()) {
+        let k = 0
+        while (k < ia.length && ia[k] === ib[k]) k++
+        return { ok: false, page: n, reason: `image samples differ: ${ia.length} vs ${ib.length} images, first at #${k}: ${ia[k] ?? '-'} / ${ib[k] ?? '-'}`, pages }
+      }
       images += ia.length
     } finally {
       pa.cleanup(); pb.cleanup()
