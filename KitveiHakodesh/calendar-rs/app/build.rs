@@ -5,8 +5,8 @@ fn main() {
         println!("cargo:rerun-if-changed=assets/app.manifest");
         let version = std::env::var("KK_VERSION").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "0.0.0".into());
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("../app/assets/calendar.ico")
-            .set_manifest_file("../app/assets/app.manifest")
+        res.set_icon("assets/calendar.ico")
+            .set_manifest_file("assets/app.manifest")
             .set("ProductName", "כלי קודש")
             .set("FileDescription", "לוח שנה עברי")
             .set("CompanyName", "צוות כלי קודש")

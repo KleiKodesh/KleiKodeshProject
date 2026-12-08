@@ -1,13 +1,14 @@
 [package]
 name = "kleikodesh-calendar-core"
 version = "0.1.0"
-description = "The calendar's library: Hebrew dates, holidays, zmanim, places and daily learning - linked into kleikodesh_calendar.dll (calendar-rs/dll), which the calendar and the Kitvei Hakodesh service share."
+description = "The calendar's library: Hebrew dates, holidays, zmanim, places and daily learning - one DLL (kleikodesh_calendar.dll) the calendar program and the Kitvei Hakodesh service share, through a JSON C API."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
 name = "kleikodesh_calendar"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kleikodesh-calendar-types = { path = "../types" }

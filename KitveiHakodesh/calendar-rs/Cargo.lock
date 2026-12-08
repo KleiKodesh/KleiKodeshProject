@@ -118,13 +118,6 @@ dependencies = [
 name = "kleikodesh-calendar"
 version = "0.1.0"
 dependencies = [
- "winresource",
-]
-
-[[package]]
-name = "kleikodesh-calendar-app"
-version = "0.1.0"
-dependencies = [
  "kleikodesh-calendar-core",
  "kleikodesh-calendar-types",
  "learning-log",
@@ -133,6 +126,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows",
+ "winresource",
 ]
 
 [[package]]
@@ -146,14 +140,6 @@ dependencies = [
  "rmp-serde",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "kleikodesh-calendar-dll"
-version = "0.1.0"
-dependencies = [
- "kleikodesh-calendar-app",
- "kleikodesh-calendar-core",
 ]
 
 [[package]]
