@@ -242,7 +242,8 @@ internal static class UserSpaceFolderIndexSearch
             var asked = file.ToList();
             try
             {
-                // read from the file only where PDFium needs it (a scanned book can be a hundred MB)
+                // FAST: read from the file only where PDFium needs it (a scanned book can be a hundred MB; reading it whole cost ~4 s
+                // per snippet request), the file kept open for the strips that follow
                 string?[] pages = PdfiumTextExtractor.ExtractPages(file.Key, asked.Select(r => r.Page).ToList());
                 for (int k = 0; k < asked.Count; k++) texts[asked[k].Slot] = pages[k];
             }
@@ -288,7 +289,8 @@ internal static class UserSpaceFolderIndexSearch
             hit.Marks = marks.ToArray();
             hit.Score = snippet.Score;
             hit.WordDistance = snippet.WordDistance;
-            // a PDF hit is shown as the strip of its page around its words: their rough place here (the page finds them exactly)
+            // a PDF hit is shown as the strip of its page around its words. FAST: only their rough place is sent here; the exact boxes
+            // are found when the strip is drawn (PdfiumPageImages), never for every hit while answering snippets (that cost seconds)
             if (hit.IsPdfPage && text.Length > 0)
                 hit.PdfCenter = (float)(snippet.Marks.Length >= 2 ? Math.Clamp(snippet.Marks[0], 0, text.Length) : start) / text.Length;
         }

@@ -9,6 +9,8 @@ namespace KitveiHakodesh.Core.PdfText;
 /// in quick succession; opening a big book costs PDFium a few hundred ms). Each file is read only where PDFium needs it
 /// (FPDF_LoadCustomDocument). A file not used for <see cref="IdleMs"/>, or changed on disk, is closed; at most
 /// <see cref="MaxOpen"/> stay open. Everything runs under <see cref="PdfiumTextExtractor.Gate"/>.
+/// Speed: a big book is never read whole (the read callback asks only for what PDFium needs), and the 0.3-0.5 s open is paid once
+/// per book, not per call (see vue-frontend/src/features/user-space/README.md "PDF results").
 /// </summary>
 internal static class PdfiumOpenFiles
 {

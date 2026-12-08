@@ -2,7 +2,7 @@
  * Strips of PDF pages around search hits, drawn by the service (PDFium: a scanned page in a fraction of the time pdf.js needs;
  * only the strip, not the page) and kept as object URLs. Asked for only by rows on screen (PdfHitCropView), one strip per call
  * so each shows as soon as it is drawn; rows of the same strip share it. With each strip come the boxes of its words. The newest
- * strips are kept; an older one is dropped (its URL revoked).
+ * strips are kept; an older one is dropped (its URL revoked). What makes this fast, with measurements: README.md "PDF results".
  */
 import { pdfPageImages } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'

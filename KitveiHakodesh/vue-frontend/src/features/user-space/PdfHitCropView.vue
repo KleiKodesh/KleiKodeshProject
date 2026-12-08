@@ -44,7 +44,8 @@ function onImageError() {
   retried = true
   load()
 }
-/** Drawn only once the row is on screen: the scroller's extra rows above and below wait their turn (the service draws one page at a time). */
+/** FAST: drawn only once the row is on screen - the scroller's extra rows above and below would otherwise queue ahead of the
+ *  visible ones (the service draws one page at a time). See README.md "PDF results". */
 let seen = false
 let observer: IntersectionObserver | null = null
 onMounted(() => {

@@ -17,6 +17,8 @@ public readonly record struct PdfStripRequest(int Page, string[] Words, float Ce
 /// strip is drawn (about half the time of the page, a third of the image). Every strip has the same shape
 /// (<see cref="StripHeightOfWidth"/>), so every row is as tall. The file is read only where PDFium needs it and kept open a while
 /// (<see cref="PdfiumOpenFiles"/>). Every PDFium call goes through <see cref="PdfiumTextExtractor.Gate"/>, one strip at a time.
+/// Speed (measured, see vue-frontend/src/features/user-space/README.md "PDF results"): native PDFium instead of pdf.js (0.15 s vs
+/// 1.5-2.8 s a scanned page), only the strip drawn (half the time), grayscale (a third of the bytes), file kept open.
 /// </summary>
 public static class PdfiumPageImages
 {
@@ -59,6 +61,8 @@ public static class PdfiumPageImages
                 ? (boxes.Min(b => b.T) + boxes.Max(b => b.B)) / 2
                 : (float.IsNaN(strip.Center) ? 0.5 : Math.Clamp(strip.Center, 0f, 1f)) * height;
             double top = Math.Clamp(center - stripHeight / 2, 0, height - stripHeight);
+            // FAST: the bitmap is only the strip - the page is drawn shifted up by topPx, so PDFium scales and fills just these
+            // rows (about half the time of the whole page), and 8-bit gray keeps the PNG to a third
             double scale = widthPx / width;
             int pageHeightPx = Math.Max(1, (int)Math.Round(height * scale));
             int topPx = (int)Math.Round(top * scale);
