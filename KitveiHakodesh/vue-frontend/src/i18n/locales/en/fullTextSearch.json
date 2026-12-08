@@ -57,7 +57,8 @@
     "indexNotReady": "The index is not ready for search — try again in a few moments",
     "indexMerging": "The index is merging — try again in a few moments",
     "searchFailed": "An error occurred while searching",
-    "unreadableRows": "{count} rows could not be read; the results may be incomplete"
+    "unreadableRows": "{count} rows could not be read; the results may be incomplete",
+    "semanticNotReady": "Semantic search is not ready — open the Semantic search tab in the search options"
   },
   "noResults": "No results found",
   "list": {
@@ -94,5 +95,68 @@
     "syntaxSynonyms": "Synonyms for a word",
     "no": "No",
     "yes": "Yes"
+  },
+  "semantic": {
+    "tab": "Semantic search",
+    "use": "Search by meaning",
+    "useHint": "Finds passages that say the same thing in other words. Uses Pardes's model and vectors.",
+    "library": "Library",
+    "kinds": {
+      "otzaria": "Otzaria",
+      "zayit": "Zayit",
+      "pardes": "Pardes",
+      "own": "The library this app downloaded",
+      "other": "Other library"
+    },
+    "pack": "Vectors and model",
+    "installedHere": "In use from {where}",
+    "whereLibrary": "Pardes's folder beside the library (no copy)",
+    "whereApp": "the app's folder",
+    "notInstalled": "Not installed",
+    "notFit": "Installed vectors are for another library release ({pack}; library {db})",
+    "unsupported": {
+      "otzariaLibrary": "Semantic search needs a Zayit or Pardes library (Otzaria's vectors are not supported yet).",
+      "noLibraryRelease": "This library has no release stamp, so no vectors can be matched to it."
+    },
+    "vectors": "{n} vectors",
+    "size": "Size",
+    "free": "Free space",
+    "folder": "Download folder",
+    "folderDefault": "(beside the app)",
+    "chooseFolder": "Choose…",
+    "resetFolder": "Default",
+    "download": "Download ({size})",
+    "update": "Update ({size})",
+    "check": "Check for updates",
+    "cancel": "Cancel",
+    "upToDate": "Up to date",
+    "available": "Available: {tag}",
+    "phase": {
+      "idle": "",
+      "listing": "Checking…",
+      "downloading": "Downloading…",
+      "verifying": "Verifying…",
+      "unpacking": "Unpacking…",
+      "staged": "Ready — restart the app to use the new pack",
+      "installed": "Installed",
+      "failed": "Failed: {error}",
+      "cancelled": "Cancelled",
+      "uptodate": "Up to date",
+      "none": "No pack for this library release"
+    },
+    "feedback": "Grading",
+    "feedbackHint": "Grade semantic results to improve the model. Grades are sent to Pardes only if you agree.",
+    "consent": "Send my grades to Pardes's feedback service",
+    "publish": "Grades may be published",
+    "send": "Send now ({n})",
+    "deleteSent": "Delete what I sent",
+    "sent": "Sent {n} grades",
+    "grade": {
+      "exact": "Exactly this",
+      "relevant": "Relevant",
+      "notRelevant": "Not relevant"
+    },
+    "credit": "Model: BEREL 3.0 by Dicta (Apache 2.0), fine-tuned and quantized by Pardes (efrul), CC BY-NC 4.0. Vectors: Pardes, CC BY-NC 4.0 — no commercial use.",
+    "timing": "{embed} ms + {search} ms"
   }
 }

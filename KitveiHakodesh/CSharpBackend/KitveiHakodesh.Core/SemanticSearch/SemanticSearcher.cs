@@ -1,0 +1,154 @@
+using KitveiHakodesh.Core.SeforimDbFullTextSearch;
+using MessagePack;
+using SeforimSearch.Engine;
+
+namespace KitveiHakodesh.Core.SemanticSearch;
+
+/// <summary>Arguments of one semantic search.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticSearchRequest
+{
+    public string Query { get; set; } = "";
+    /// <summary>The search filter's selection rules (as the full-text search's); null / empty = the whole library.</summary>
+    public List<KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? Selection { get; set; }
+    /// <summary>The search bar's '@' books on top of the rules; null = no '@' filter.</summary>
+    public List<int>? AtBookIds { get; set; }
+    /// <summary>Resolved by the library from the two above (not sent by the page).</summary>
+    [IgnoreMember] public long[]? BookIds { get; set; }
+    /// <summary>Pardes's k (150).</summary>
+    public int Count { get; set; } = 150;
+}
+
+/// <summary>A semantic search's answer: hits best first, in the full-text search's hit shape (the whole line is
+/// the snippet, no marks), with every hit's text.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticSearchResult
+{
+    public bool Ready { get; set; }
+    public string? Error { get; set; }
+    public List<FtsHit> Results { get; set; } = new();
+    public List<FtsSnippetText> SnippetTexts { get; set; } = new();
+    /// <summary>Cosine-derived score per hit (Lucene's (1+cos)/2), same order as Results.</summary>
+    public List<float> Scores { get; set; } = new();
+    public double EmbedMs { get; set; }
+    public double SearchMs { get; set; }
+}
+
+/// <summary>
+/// Semantic search over one library: Pardes's model embeds the query, the engine walks Pardes's Lucene
+/// vector index exactly as Lucene does (same hits as Pardes), the texts come from seforim.db.
+/// Opened once per (db, pack) and kept; thread-safe.
+/// </summary>
+public sealed class SemanticSearcher : IDisposable
+{
+    private readonly VectorKnnIndex _index;
+    private readonly SemanticQueryEmbedder _embedder;
+    private readonly string _dbPath;
+
+    public SemanticPackStatus Pack { get; }
+
+    private readonly object _leaseLock = new();
+    private int _leases;
+    private bool _retired;
+
+    /// <summary>Takes a lease for one search; false once the searcher is retired.</summary>
+    internal bool TryAcquire()
+    {
+        lock (_leaseLock)
+        {
+            if (_retired) return false;
+            _leases++;
+            return true;
+        }
+    }
+
+    internal void Release()
+    {
+        bool dispose;
+        lock (_leaseLock) dispose = --_leases == 0 && _retired;
+        if (dispose) Dispose();
+    }
+
+    /// <summary>No new leases; disposed when the last running search ends (now when none runs).</summary>
+    internal void Retire()
+    {
+        bool dispose;
+        lock (_leaseLock)
+        {
+            if (_retired) return;
+            _retired = true;
+            dispose = _leases == 0;
+        }
+        if (dispose) Dispose();
+    }
+
+    private SemanticSearcher(SemanticPackStatus pack, string dbPath, VectorKnnIndex index, SemanticQueryEmbedder embedder)
+    {
+        Pack = pack;
+        _dbPath = dbPath;
+        _index = index;
+        _embedder = embedder;
+    }
+
+    public string ModelAttribution => _embedder.Attribution;
+
+    /// <summary>Opens the pack's index and model for <paramref name="dbPath"/>. Throws when the pack does not fit.</summary>
+    public static SemanticSearcher Open(string dbPath, SemanticPackStatus pack)
+    {
+        if (!pack.Installed || !pack.Fits)
+            throw new InvalidOperationException(pack.Problem ?? "No semantic pack fits this library");
+        var index = VectorKnnIndex.Open(pack.IndexDir, SemanticPackLocation.VectorFields,
+            SemanticPackLocation.IdField, SemanticPackLocation.GroupField);
+        try
+        {
+            return new SemanticSearcher(pack, dbPath, index, SemanticQueryEmbedder.Open(pack.ModelDir));
+        }
+        catch
+        {
+            index.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Reads the index files once so the first search is instant (minutes on a cold disk; call in the background).</summary>
+    public void Warm()
+    {
+        _index.Prefetch();
+        _embedder.Embed("warm");
+    }
+
+    public SemanticSearchResult Search(SemanticSearchRequest request)
+    {
+        var result = new SemanticSearchResult { Ready = true };
+        string query = request.Query.Trim();
+        if (query.Length == 0) return result;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        float[] vector = _embedder.Embed(query);
+        result.EmbedMs = sw.Elapsed.TotalMilliseconds;
+        sw.Restart();
+        var options = new KnnOptions { K = request.Count > 0 ? request.Count : 150 };
+        if (request.BookIds is { Length: > 0 } books) options.Groups = books;
+        KnnResult found = _index.Search(vector, options);
+        result.SearchMs = sw.Elapsed.TotalMilliseconds;
+
+        var ids = new List<long>(found.Hits.Count);
+        foreach (var hit in found.Hits)
+        {
+            ids.Add(hit.Id);
+            result.Results.Add(new FtsHit { LineId = hit.Id, BookId = hit.Group, Score = (int)(hit.Score * 1_000_000) });
+            result.Scores.Add(hit.Score);
+        }
+        using (var corpus = new SeforimDbFtsCorpus(_dbPath, includeNotes: false))
+            result.SnippetTexts = corpus.FetchSnippetTexts(ids, Array.Empty<long>());
+        var lengths = new Dictionary<long, int>(result.SnippetTexts.Count);
+        foreach (var t in result.SnippetTexts) lengths[t.LineId] = t.Text.Length;
+        foreach (var h in result.Results) h.SnippetEnd = lengths.TryGetValue(h.LineId, out int n) ? n : 0;
+        return result;
+    }
+
+    public void Dispose()
+    {
+        _index.Dispose();
+        _embedder.Dispose();
+    }
+}

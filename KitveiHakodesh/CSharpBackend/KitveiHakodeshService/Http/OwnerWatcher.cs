@@ -34,6 +34,7 @@ public sealed class OwnerRegistry(
     global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexes userSpaceFolderIndexes,
     KitveiHakodeshService.KitveiHakodesh.Updater updater,
     KitveiHakodeshService.SeforimDb.SeforimLibraryDownloadService libraryDownload,
+    KitveiHakodeshService.SemanticSearch.SemanticSearchService semantic,
     ILogger<OwnerRegistry> logger)
 {
     private static readonly TimeSpan OwnerlessIdleLimit = TimeSpan.FromMinutes(5);
@@ -133,6 +134,7 @@ public sealed class OwnerRegistry(
         : userSpaceFolderIndexes.IsBusy ? "user space folder index"
         : updater.IsBusy ? "update check"
         : libraryDownload.IsBusy ? "library download"
+        : semantic.IsBusy ? "semantic pack download"
         : null;
 
     /// <summary>The last deferral logged, so a long job is reported once, not every poll.</summary>

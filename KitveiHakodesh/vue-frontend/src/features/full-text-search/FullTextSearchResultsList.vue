@@ -23,6 +23,8 @@ import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
 import { bookLibraryOf, bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
+import SemanticGradeButtons from './semantic/SemanticGradeButtons.vue'
+import { semanticGrades } from '@/webview-host/semanticApi'
 
 
 const props = defineProps<{
@@ -63,8 +65,21 @@ const SEARCH_ERROR_MESSAGES: Record<SearchFailReason, string> = {
   indexNotReady: t('fullTextSearch.error.indexNotReady'),
   indexMerging:  t('fullTextSearch.error.indexMerging'),
   searchFailed:  t('fullTextSearch.error.searchFailed'),
+  semanticNotReady: t('fullTextSearch.error.semanticNotReady'),
 }
 const settingsStore = useSettingsStore()
+
+// Semantic mode: the grades given for this query, shown on the rows' grade buttons.
+const semanticGradeOf = ref(new Map<number, number>())
+watch(() => [settingsStore.searchSemantic, props.searchQuery, props.resultsGeneration] as const, async ([semantic, q]) => {
+  semanticGradeOf.value = new Map()
+  if (semantic && q) semanticGradeOf.value = await semanticGrades(q).catch(() => new Map<number, number>())
+}, { immediate: true })
+function onSemanticGraded(lineId: number, grade: number | undefined) {
+  const next = new Map(semanticGradeOf.value)
+  if (grade === undefined) next.delete(lineId); else next.set(lineId, grade)
+  semanticGradeOf.value = next
+}
 
 // The scrolling list itself (windowed rows, tooltips, selection pins, copy, keyboard) is the shared
 // SearchResultsScroller; this component feeds it rows and decides what a row shows.
@@ -466,6 +481,15 @@ defineExpose({
             @open="openResult(index, wantsNewTab($event))"
           >
             <template #actions>
+              <SemanticGradeButtons
+                v-if="settingsStore.searchSemantic"
+                :query="searchQuery"
+                :line-id="shownResults[index]!.lineId"
+                :book-id="shownResults[index]!.bookId"
+                :rank="index"
+                :grade="semanticGradeOf.get(shownResults[index]!.lineId)"
+                @graded="onSemanticGraded(shownResults[index]!.lineId, $event)"
+              />
               <button
                 v-if="previewOf(shownResults[index]!)"
                 class="preview-recenter-btn"

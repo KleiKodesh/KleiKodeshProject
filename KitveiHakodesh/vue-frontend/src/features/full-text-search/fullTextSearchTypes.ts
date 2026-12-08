@@ -81,7 +81,7 @@ export function matchedTermIdsOf(hit: FullTextSearchResult): number[] {
  * indexMerging   — a segment merge is in progress; retry in a moment
  * searchFailed   — unexpected error during search execution
  */
-export type SearchFailReason = 'indexNotReady' | 'indexMerging' | 'searchFailed'
+export type SearchFailReason = 'indexNotReady' | 'indexMerging' | 'searchFailed' | 'semanticNotReady'
 
 /**
  * How the full-text-search results are ordered.

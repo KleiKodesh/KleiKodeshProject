@@ -1,0 +1,107 @@
+/**
+ * Semantic search (search by meaning) over the service: Core SemanticSearch does the work —
+ * Pardes's model embeds the query, the engine searches Pardes's vectors, seforim.db gives the texts.
+ * The page only calls these ops and shows what they return.
+ */
+import { serviceCall, serviceStream } from './serviceClient'
+import type { BookSelectionRule, FtsSnippetText } from './seforimApi'
+import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
+
+export interface SemanticPackProgress {
+  /** idle, listing, downloading, verifying, unpacking, staged, installed, failed, cancelled, uptodate, none */
+  phase: string
+  done: number
+  total: number
+  tag: string
+  error?: string | null
+  needsRestart: boolean
+}
+
+export interface SemanticPackStatus {
+  kind: string
+  /** library = Pardes's own folders beside seforim.db (used in place); app = our folder; '' = none */
+  source: string
+  indexDir: string
+  modelDir: string
+  installed: boolean
+  fits: boolean
+  packLibrary: string
+  dbLibrary: string
+  pack: number
+  modelId: string
+  vectors: number
+  bytes: number
+  problem?: string | null
+}
+
+export interface SemanticFeedbackState {
+  consent: boolean
+  publish: boolean
+  grades: number
+  unsent: number
+  lastSentAt: number
+}
+
+export interface SemanticSearchStatus {
+  /** otzaria, zayit, pardes, own, other */
+  libraryKind: string
+  dbPath: string
+  pack: SemanticPackStatus
+  folder: string
+  folderIsDefault: boolean
+  freeBytes: number
+  availableTag: string
+  availableBytes: number
+  updateBytes: number
+  updateAvailable: boolean
+  /** otzariaLibrary | noLibraryRelease | null */
+  unsupported?: string | null
+  ready: boolean
+  modelAttribution: string
+  progress: SemanticPackProgress
+  feedback: SemanticFeedbackState
+}
+
+export interface SemanticSearchResult {
+  ready: boolean
+  error?: string | null
+  results: FullTextSearchResult[]
+  snippetTexts: FtsSnippetText[]
+  scores: number[]
+  embedMs: number
+  searchMs: number
+}
+
+export const semanticStatus = () => serviceCall<SemanticSearchStatus>('semanticStatus')
+export const semanticCheckUpdates = () => serviceCall<SemanticSearchStatus>('semanticCheckUpdates')
+export const semanticInstall = () => serviceCall<SemanticPackProgress>('semanticInstall')
+export const semanticCancelInstall = () => serviceCall<SemanticPackProgress>('semanticCancelInstall')
+export const semanticPickFolder = () => serviceCall<SemanticSearchStatus>('semanticPickFolder')
+export const semanticResetFolder = () => serviceCall<SemanticSearchStatus>('semanticResetFolder')
+
+export function semanticSearch(query: string, selection: BookSelectionRule[], atBookIds: number[] | null) {
+  return serviceCall<SemanticSearchResult>('semanticSearch', {
+    query,
+    ...(selection.length ? { selection } : {}),
+    ...(atBookIds ? { atBookIds } : {}),
+  })
+}
+
+/** 3 = exactly this, 2 = relevant, 0 = not relevant, -1 = take the grade back. */
+export function semanticGrade(query: string, lineId: number, bookId: number, grade: number, rank: number, model?: string) {
+  return serviceCall<{ value: boolean }>('semanticGrade', { query, lineId, bookId, grade, rank, model: model ?? null, gradedAt: Date.now() })
+}
+
+export async function semanticGrades(query: string): Promise<Map<number, number>> {
+  const r = await serviceCall<{ lineIds: number[], grades: number[] }>('semanticGrades', { query })
+  return new Map((r.lineIds ?? []).map((id, i): [number, number] => [id, r.grades[i] ?? 0]))
+}
+
+export const semanticSetConsent = (consent: boolean, publish: boolean) =>
+  serviceCall<SemanticFeedbackState>('semanticFeedbackConsent', { consent, publish })
+export const semanticSendFeedback = () => serviceCall<{ sent: number, error: string }>('semanticFeedbackSend')
+export const semanticDeleteFeedback = () => serviceCall<{ sent: number, error: string }>('semanticFeedbackDelete')
+
+export function semanticProgressStream(signal?: AbortSignal) {
+  return serviceStream<SemanticPackProgress>('semanticProgressStream', {}, signal)
+}

@@ -25,6 +25,7 @@ import SearchBanner from './SearchBanner.vue'
 import FullTextSearchFilterPanel from './FullTextSearchFilterPanel.vue'
 import FullTextSearchIndexingOverlay from './FullTextSearchIndexingOverlay.vue'
 import FullTextSearchLayout from './FullTextSearchLayout.vue'
+import SemanticSearchTab from './semantic/SemanticSearchTab.vue'
 
 
 const paneNavigation = usePaneNavigation()
@@ -279,6 +280,10 @@ function onSearch(q: string) {
     handleSearch(term)
   }
 }
+/** The semantic switch changed: the shown query runs again in the other mode. */
+function onSemanticChanged() {
+  if (searchQuery.value.trim()) onSearch(searchQuery.value)
+}
 function onClearSearch() {
   paneNavigation.updateActiveTab({ searchQuery: undefined, title: t('fullTextSearch.tabTitle') })
   handleClearSearch()
@@ -508,10 +513,14 @@ onBeforeUnmount(() => {
     :card-filter-label="$t('fullTextSearch.bar.filterBooks')"
     :card-filter-active="filterActive || atFilters.length > 0"
     dock-filter-button
+    :options-extra-tab-label="$t('fullTextSearch.semantic.tab')"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     :instance-key="String(tabId)"
   >
+    <template #options-extra>
+      <SemanticSearchTab @changed="onSemanticChanged" />
+    </template>
     <template #bar>
       <FullTextSearchBar
         ref="searchBarRef"
