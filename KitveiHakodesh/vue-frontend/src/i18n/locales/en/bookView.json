@@ -88,6 +88,10 @@
     "recommended": "Recommended",
     "addFileShort": "From computer",
     "addHebrewBooksShort": "From HebrewBooks",
+    "inNewTab": "Open in a new tab",
+    "inNewTabHint": "Off: editions open beside the book. Ctrl+click or the row button opens the other way.",
+    "openInNewTab": "Open in a new tab (Ctrl+click)",
+    "openBeside": "Open beside the book (Ctrl+click)",
     "title": "Scanned editions"
   },
   "link": {

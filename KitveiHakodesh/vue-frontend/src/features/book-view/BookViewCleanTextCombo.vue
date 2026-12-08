@@ -110,33 +110,4 @@ defineExpose({ moreMenuRow, toggleCleaning, open: toggleDropdown })
   text-align: start;
   cursor: pointer;
 }
-.switch {
-  appearance: none;
-  flex: none;
-  order: 1;
-  position: relative;
-  width: 28px;
-  height: 16px;
-  margin: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text-primary) 30%, transparent);
-  transition: background 0.15s;
-}
-.switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  inset-inline-start: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  transition: inset-inline-start 0.15s;
-}
-/* main.css has a global `input:focus { background: none !important }` - it blanked the track of the clicked switch. */
-.switch:focus { background: color-mix(in srgb, var(--text-primary) 30%, transparent) !important; }
-.switch:checked,
-.switch:checked:focus { background: var(--accent-color) !important; }
-.switch:checked::after { inset-inline-start: 14px; }
-.switch:disabled { opacity: 0.5; cursor: default; }
 </style>

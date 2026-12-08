@@ -1,16 +1,25 @@
 <script setup lang="ts">
 /**
  * The scanned-editions panel of the book toolbar (BookViewHebrewBooksEditionsDropdown): the
- * editions as cards (a pick opens beside the book, in the tab's second pane - split view) - the reader's own first, Otzaria's tractate, the catalog's
+ * editions as cards (a pick opens beside the book, in the tab's second pane, or in a new tab) - the reader's own first, Otzaria's tractate, the catalog's
  * suggestions - and the two "add" actions as a footer that stays in view.
  * What a card does lives in useBookEditionsChoices (shared with the toolbar's "more" menu).
  * "Add from HebrewBooks" is asked of the host (`add-hebrew-book`): its search window outlives this panel.
+ * Where a pick opens - beside the book or in a new tab - follows the switch at the panel's foot;
+ * Ctrl+click or the row's hover button opens it the other way this once.
  */
 import {
   IconAdd16Regular,
   IconFolderOpen16Regular,
   IconDelete16Regular,
+  IconOpen16Regular,
+  IconSplitVertical16Regular,
 } from '@iconify-prerendered/vue-fluent'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { storeToRefs } from 'pinia'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 
@@ -29,6 +38,16 @@ const {
   removeUserItem,
   addPdfFromComputer,
 } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => emit('picked'))
+
+const { editionsInNewTab } = storeToRefs(useSettingsStore())
+const { t } = useI18n()
+/** The hover button opens the way the switch does not. */
+const otherWayLabel = computed(() => t(editionsInNewTab.value ? 'bookView.hebrewBooks.openBeside' : 'bookView.hebrewBooks.openInNewTab'))
+
+/** Ctrl (or Cmd) held: open the other way this once. Only where there are tabs. */
+function isOther(event: MouseEvent): boolean {
+  return hasNativeChromeTabs && (event.ctrlKey || event.metaKey)
+}
 </script>
 
 <template>
@@ -41,42 +60,63 @@ const {
             :class="{ off: !!unavailableReason(item) }"
             :aria-disabled="!!unavailableReason(item) || undefined"
             :title="unavailableReason(item) || item.filePath || item.title"
-            @click="openUserItem(item)"
+            @click="openUserItem(item, isOther($event))"
           >
             <span class="hb-title">{{ item.title }}</span>
             <span v-if="unavailableReason(item)" class="hb-meta">{{ unavailableReason(item) }}</span>
           </button>
-          <button class="hb-remove" :title="$t('bookView.hebrewBooks.remove')" :aria-label="$t('bookView.hebrewBooks.remove')" @click.stop="removeUserItem(item)">
-            <IconDelete16Regular />
-          </button>
+          <span class="hb-row-actions">
+            <button v-if="hasNativeChromeTabs && !unavailableReason(item)" class="hb-row-btn" :title="otherWayLabel" :aria-label="otherWayLabel" @click.stop="openUserItem(item, true)">
+              <IconSplitVertical16Regular v-if="editionsInNewTab" /><IconOpen16Regular v-else />
+            </button>
+            <button class="hb-row-btn hb-remove" :title="$t('bookView.hebrewBooks.remove')" :aria-label="$t('bookView.hebrewBooks.remove')" @click.stop="removeUserItem(item)">
+              <IconDelete16Regular />
+            </button>
+          </span>
         </div>
       </template>
 
-      <button v-if="talmudPdfPath" class="hb-card" :title="talmudPdfPath" @click="openTalmud">
-        <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
-      </button>
+      <div v-if="talmudPdfPath" class="hb-card-wrap">
+        <button class="hb-card" :title="talmudPdfPath" @click="openTalmud(isOther($event))">
+          <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+        </button>
+        <span class="hb-row-actions">
+          <button v-if="hasNativeChromeTabs" class="hb-row-btn" :title="otherWayLabel" :aria-label="otherWayLabel" @click.stop="openTalmud(true)">
+            <IconSplitVertical16Regular v-if="editionsInNewTab" /><IconOpen16Regular v-else />
+          </button>
+        </span>
+      </div>
 
       <template v-if="visibleEditions.length">
         <div v-if="userEditions.length || talmudPdfPath" class="hb-separator" role="separator" />
-        <button
-          v-for="edition in visibleEditions"
-          :key="edition.id"
-          class="hb-card"
-          :class="{ shown: isShownBeside(edition) }"
-          :aria-current="isShownBeside(edition) || undefined"
-          :title="edition.title"
-          @click="openHebrewBooksEdition(edition)"
-        >
-          <span class="hb-title-line">
-            <span class="hb-title">{{ edition.title }}</span>
-            <span v-if="edition.isBest" class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
-            <span v-if="!edition.isCertain" class="hb-pill">{{ $t('bookView.hebrewBooks.possibleMatch') }}</span>
+        <div v-for="edition in visibleEditions" :key="edition.id" class="hb-card-wrap">
+          <button
+            class="hb-card"
+            :class="{ shown: isShownBeside(edition) }"
+            :aria-current="isShownBeside(edition) || undefined"
+            :title="edition.title"
+            @click="openHebrewBooksEdition(edition, isOther($event))"
+          >
+            <span class="hb-title-line">
+              <span class="hb-title">{{ edition.title }}</span>
+              <span v-if="edition.isBest" class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
+              <span v-if="!edition.isCertain" class="hb-pill">{{ $t('bookView.hebrewBooks.possibleMatch') }}</span>
+            </span>
+            <span v-if="detailsFor(edition)" class="hb-meta">{{ detailsFor(edition) }}</span>
+          </button>
+          <span class="hb-row-actions">
+            <button v-if="hasNativeChromeTabs" class="hb-row-btn" :title="otherWayLabel" :aria-label="otherWayLabel" @click.stop="openHebrewBooksEdition(edition, true)">
+              <IconSplitVertical16Regular v-if="editionsInNewTab" /><IconOpen16Regular v-else />
+            </button>
           </span>
-          <span v-if="detailsFor(edition)" class="hb-meta">{{ detailsFor(edition) }}</span>
-        </button>
+        </div>
       </template>
     </div>
 
+    <label v-if="hasNativeChromeTabs" class="hb-new-tab" :title="$t('bookView.hebrewBooks.inNewTabHint')">
+      <input v-model="editionsInNewTab" type="checkbox" role="switch" class="switch" />
+      <span>{{ $t('bookView.hebrewBooks.inNewTab') }}</span>
+    </label>
     <footer class="hb-foot">
       <button class="hb-add" @click.stop="addPdfFromComputer"><IconFolderOpen16Regular />{{ $t('bookView.hebrewBooks.addFileShort') }}</button>
       <button class="hb-add" @click="emit('add-hebrew-book')"><IconAdd16Regular />{{ $t('bookView.hebrewBooks.addHebrewBooksShort') }}</button>
@@ -141,8 +181,9 @@ const {
   opacity: 0.55;
   cursor: default;
 }
+/* room for the hover buttons, kept always so titles do not shift on hover */
 .hb-card-wrap .hb-card {
-  padding-inline-end: 28px;
+  padding-inline-end: 52px;
 }
 .hb-title-line {
   display: flex;
@@ -181,11 +222,15 @@ const {
   color: var(--accent-color);
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
-.hb-remove {
+.hb-row-actions {
   position: absolute;
   inset-inline-end: 4px;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  gap: 2px;
+}
+.hb-row-btn {
   display: none;
   align-items: center;
   justify-content: center;
@@ -195,13 +240,32 @@ const {
   border-radius: 3px;
   color: var(--text-secondary);
 }
-.hb-card-wrap:hover .hb-remove,
-.hb-remove:focus-visible {
+.hb-card-wrap:hover .hb-row-btn,
+.hb-row-btn:focus-visible {
   display: flex;
+}
+.hb-row-btn:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 .hb-remove:hover {
   color: var(--status-danger);
   background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+}
+
+/* ── "Open in a new tab" switch ── */
+.hb-new-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.hb-new-tab span {
+  flex: 1;
 }
 
 /* ── Footer: always in view ── */

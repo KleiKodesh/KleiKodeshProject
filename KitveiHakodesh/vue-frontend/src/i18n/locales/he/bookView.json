@@ -88,6 +88,10 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
+    "inNewTab": "פתח בכרטיסייה חדשה",
+    "inNewTabHint": "כבוי: מהדורות נפתחות לצד הספר. Ctrl+לחיצה או הכפתור בשורה פותחים בדרך השנייה.",
+    "openInNewTab": "פתח בכרטיסייה חדשה (Ctrl+לחיצה)",
+    "openBeside": "פתח לצד הספר (Ctrl+לחיצה)",
     "title": "מהדורות סרוקות"
   },
   "link": {

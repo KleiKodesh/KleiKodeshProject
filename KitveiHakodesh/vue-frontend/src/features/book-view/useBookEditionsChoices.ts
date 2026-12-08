@@ -3,6 +3,7 @@ import { useOnline } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { pickLocalFilePath } from '@/webview-host/bridge'
 import { useBookEditionOpen, userItemAsEdition } from './useBookEditionOpen'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
@@ -16,6 +17,9 @@ import { useI18n } from 'vue-i18n'
  * Every pick opens at the outline entry for the section the reader is in now - read at click
  * time; a PDF whose bookmarks do not match opens at its start (useBookEditionOpen).
  * `onPicked` runs when something was picked (the host closes its list).
+ *
+ * Where it opens: beside the book, or in a new tab when the "open in a new tab" setting is on.
+ * `other` (Ctrl+click, the row's hover button) opens it the other way this once.
  */
 export function useBookEditionsChoices(
   getEditions: () => HebrewBooksEdition[],
@@ -28,6 +32,11 @@ export function useBookEditionsChoices(
   const userEditionsStore = useUserEditionsStore()
   const editionOpen = useBookEditionOpen()
   const isOnline = useOnline()
+  const settings = useSettingsStore()
+
+  function inNewTab(other: boolean): boolean {
+    return settings.editionsInNewTab !== other
+  }
 
   const bookId = computed(() => paneNavigation.activeTab.bookId ?? 0)
   const userEditions = computed(() => userEditionsStore.editionsOf(bookId.value))
@@ -67,25 +76,25 @@ export function useBookEditionsChoices(
     return item.isOnDisk || isOnline.value ? '' : t('bookView.hebrewBooks.notAvailableOffline')
   }
 
-  function openHebrewBooksEdition(edition: HebrewBooksEdition) {
+  function openHebrewBooksEdition(edition: HebrewBooksEdition, other = false) {
     onPicked()
-    editionOpen.openHebrewBooksEdition(edition)
+    editionOpen.openHebrewBooksEdition(edition, inNewTab(other))
   }
 
-  function openLocalPdf(filePath: string, title: string) {
+  function openLocalPdf(filePath: string, title: string, other = false) {
     onPicked()
-    editionOpen.openLocalPdf(filePath, title)
+    editionOpen.openLocalPdf(filePath, title, inNewTab(other))
   }
 
-  function openUserItem(item: UserEdition) {
+  function openUserItem(item: UserEdition, other = false) {
     if (unavailableReason(item)) return
-    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title)
-    else if (item.kind === 'hb' && item.hbId) openHebrewBooksEdition(userItemAsEdition(item))
+    if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title, other)
+    else if (item.kind === 'hb' && item.hbId) openHebrewBooksEdition(userItemAsEdition(item), other)
   }
 
-  function openTalmud() {
+  function openTalmud(other = false) {
     const path = getTalmudPdfPath()
-    if (path) openLocalPdf(path, paneNavigation.activeTab.title)
+    if (path) openLocalPdf(path, paneNavigation.activeTab.title, other)
   }
 
   /** Drops an item from the list (the file itself is never touched). */
