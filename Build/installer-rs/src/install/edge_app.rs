@@ -9,9 +9,7 @@ use crate::system::registry;
 const EDGE_APP_PATH: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe";
 
 pub fn edge_exe() -> Option<PathBuf> {
-    let found = registry::hklm_str(EDGE_APP_PATH, "")
-        .or_else(|| registry::hkcu_real_str(EDGE_APP_PATH, ""))
-        .map(PathBuf::from)?;
+    let found = registry::hklm_str(EDGE_APP_PATH, "").or_else(|| registry::hkcu_real_str(EDGE_APP_PATH, "")).map(PathBuf::from)?;
     found.exists().then_some(found)
 }
 

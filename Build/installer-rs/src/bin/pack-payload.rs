@@ -76,12 +76,7 @@ fn run() -> io::Result<()> {
     let mut filters = xz2::stream::Filters::new();
     filters.x86();
     filters.lzma2(&options);
-    let stream = xz2::stream::MtStreamBuilder::new()
-        .filters(filters)
-        .block_size(format::BLOCK_SIZE)
-        .threads(2)
-        .check(xz2::stream::Check::Crc32)
-        .encoder()?;
+    let stream = xz2::stream::MtStreamBuilder::new().filters(filters).block_size(format::BLOCK_SIZE).threads(2).check(xz2::stream::Check::Crc32).encoder()?;
     let mut encoder = xz2::write::XzEncoder::new_stream(target, stream);
     {
         let mut tar = tar::Builder::new(&mut encoder);

@@ -57,9 +57,5 @@ pub fn open(exe: &Path, args: &[&str]) -> std::io::Result<()> {
 /// A hidden cmd.exe that outlives this process: used to remove the install folder,
 /// which holds the running uninstaller itself.
 pub fn detached_cmd(command_line: &str) -> std::io::Result<()> {
-    Command::new("cmd.exe")
-        .raw_arg(format!("/C {command_line}"))
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
+    Command::new("cmd.exe").raw_arg(format!("/C {command_line}")).creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS).spawn().map(|_| ())
 }

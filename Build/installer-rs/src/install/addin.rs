@@ -84,10 +84,7 @@ fn remove_inclusion_entries(reg: &Hkcu, url: &str) {
         .enum_keys()
         .flatten()
         .filter(|name| {
-            inclusion
-                .open_subkey(name)
-                .and_then(|k| k.get_value::<String, _>("Url"))
-                .is_ok_and(|u| u.to_lowercase().starts_with(&url.to_lowercase()))
+            inclusion.open_subkey(name).and_then(|k| k.get_value::<String, _>("Url")).is_ok_and(|u| u.to_lowercase().starts_with(&url.to_lowercase()))
         })
         .collect();
     for name in ours {

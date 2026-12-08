@@ -94,7 +94,11 @@ impl Layout {
     pub fn has_shortcut(&self, names: &[&str], desktop: bool) -> bool {
         names.iter().any(|name| {
             let file = format!("{name}.lnk");
-            if desktop { self.desktop_dir.join(&file).exists() } else { self.start_menu_dirs().iter().any(|d| d.join(&file).exists()) }
+            if desktop {
+                self.desktop_dir.join(&file).exists()
+            } else {
+                self.start_menu_dirs().iter().any(|d| d.join(&file).exists())
+            }
         })
     }
 

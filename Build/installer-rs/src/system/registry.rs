@@ -69,9 +69,7 @@ pub fn hklm_exists(path: &str) -> bool {
 
 fn hklm_views(path: &str) -> impl Iterator<Item = RegKey> + '_ {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    [KEY_WOW64_64KEY, KEY_WOW64_32KEY]
-        .into_iter()
-        .filter_map(move |view| hklm.open_subkey_with_flags(path, KEY_READ | view).ok())
+    [KEY_WOW64_64KEY, KEY_WOW64_32KEY].into_iter().filter_map(move |view| hklm.open_subkey_with_flags(path, KEY_READ | view).ok())
 }
 
 /// HKCU read without the sandbox prefix: for facts about the machine (e.g. WebView2 per-user).

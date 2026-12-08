@@ -5,6 +5,7 @@
 //!   * register: `KitveiHakodeshService.exe --install` (also retires the legacy
 //!     DocumentLocatorSvc in the same run);
 //!   * remove:   `sc stop` + `sc delete`.
+//!
 //! If the user declines, the apps still work: they start the service themselves.
 
 use std::io::{Read, Write};
@@ -54,8 +55,8 @@ pub fn ensure_registered(layout: &Layout, force: bool) -> bool {
     if !exe.exists() {
         return true;
     }
-    let current = registry::hklm_str(&service_key(SERVICE_NAME), "ImagePath")
-        .is_some_and(|path| path.to_lowercase().contains(&exe.display().to_string().to_lowercase()));
+    let current =
+        registry::hklm_str(&service_key(SERVICE_NAME), "ImagePath").is_some_and(|path| path.to_lowercase().contains(&exe.display().to_string().to_lowercase()));
     let disabled = registry::hklm_dword(&service_key(SERVICE_NAME), "Start") == Some(4);
     let legacy = registry::hklm_exists(&service_key(LEGACY_SERVICE_NAME));
     if current && !disabled && !legacy && !force {

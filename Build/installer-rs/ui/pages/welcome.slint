@@ -36,7 +36,7 @@ component ProductCard inherits Rectangle {
 
     Timer {
         interval: 2600ms;
-        running: root.slides.length > 1;
+        running: Installer.animate && root.slides.length > 1;
         triggered => { root.at = Math.mod(root.at + 1, root.slides.length); }
     }
 

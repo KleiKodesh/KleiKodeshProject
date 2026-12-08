@@ -19,6 +19,7 @@ mod log;
 mod payload;
 mod products;
 mod release_notes;
+mod shot;
 mod system;
 mod ui;
 

@@ -3,9 +3,7 @@
 use std::path::Path;
 
 use windows::core::{Interface, HSTRING};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 pub struct Shortcut<'a> {

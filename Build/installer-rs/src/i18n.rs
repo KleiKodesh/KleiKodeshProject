@@ -13,7 +13,11 @@ impl Text {
     }
 
     pub fn get(self, english: bool) -> &'static str {
-        if english { self.en } else { self.he }
+        if english {
+            self.en
+        } else {
+            self.he
+        }
     }
 }
 

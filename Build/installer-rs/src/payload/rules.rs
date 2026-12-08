@@ -6,11 +6,7 @@ use crate::layout::{CALENDAR_DIR, CALENDAR_DLL, TUTOR_DIR};
 
 /// User data and runtime-built indexes/caches. Never shipped as real content, expensive
 /// or impossible to rebuild, so an existing copy always wins over the payload.
-const KEEP_FILES: &[&str] = &[
-    "WebSitesWhitelist.json",
-    "excluded_folders.json",
-    r"KitveiHakodeshService\excluded_folders.json",
-];
+const KEEP_FILES: &[&str] = &["WebSitesWhitelist.json", "excluded_folders.json", r"KitveiHakodeshService\excluded_folders.json"];
 
 const KEEP_FOLDERS: &[&str] = &[
     r"KitveiHakodesh\cache\",
@@ -38,8 +34,7 @@ const STALE_FILES: &[&str] = &[
 
 pub fn keep_existing(relative: &Path) -> bool {
     let path = normalize(relative);
-    KEEP_FILES.iter().any(|f| path.eq_ignore_ascii_case(f))
-        || KEEP_FOLDERS.iter().any(|dir| starts_with_ignore_case(&path, dir))
+    KEEP_FILES.iter().any(|f| path.eq_ignore_ascii_case(f)) || KEEP_FOLDERS.iter().any(|dir| starts_with_ignore_case(&path, dir))
 }
 
 /// Files only Kitvei Hakodesh uses: the service (search, library data, indexes), the
@@ -72,10 +67,7 @@ pub fn delete_kitvei_files(install_dir: &Path) {
             for item in inner.flatten().filter(|i| !i.file_name().to_string_lossy().eq_ignore_ascii_case("updates")) {
                 remove(&item.path());
             }
-        } else if name.eq_ignore_ascii_case("KitveiHakodesh")
-            || name.starts_with(KITVEI_ROOT_FILE_PREFIX)
-            || name.starts_with(PDF_SHELL_FILE_PREFIX)
-        {
+        } else if name.eq_ignore_ascii_case("KitveiHakodesh") || name.starts_with(KITVEI_ROOT_FILE_PREFIX) || name.starts_with(PDF_SHELL_FILE_PREFIX) {
             remove(&path);
         }
     }
@@ -143,16 +135,11 @@ pub fn purge_lucene_indexes(install_dir: &Path) {
 /// The app's rule (Core `LocalFileIndex.DeleteLuceneFiles`): segments files, the write lock,
 /// the format file and codec files `_N.ext`.
 fn is_lucene_file(name: &str) -> bool {
-    name.starts_with("segments")
-        || name == "write.lock"
-        || name == "format-version.txt"
-        || (name.starts_with('_') && name.find('.').is_some_and(|dot| dot > 1))
+    name.starts_with("segments") || name == "write.lock" || name == "format-version.txt" || (name.starts_with('_') && name.find('.').is_some_and(|dot| dot > 1))
 }
 
 fn has_lucene_files(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|e| e.path().is_file() && is_lucene_file(&e.file_name().to_string_lossy()))
-    })
+    std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.path().is_file() && is_lucene_file(&e.file_name().to_string_lossy())))
 }
 
 fn delete_lucene_files(dir: &Path) -> bool {

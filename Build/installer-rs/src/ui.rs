@@ -42,9 +42,8 @@ impl AddinOptions {
     /// Puts the saved options back on screen (open, Cancel, language change keeps edits).
     fn show_saved(&self, english: bool) {
         let saved = self.saved.borrow();
-        self.tools.set_vec(
-            TOOLS.iter().zip(&saved.tools_visible).map(|((_, name), on)| Choice { title: name.get(english).into(), on: *on }).collect::<Vec<_>>(),
-        );
+        self.tools
+            .set_vec(TOOLS.iter().zip(&saved.tools_visible).map(|((_, name), on)| Choice { title: name.get(english).into(), on: *on }).collect::<Vec<_>>());
         self.macros.set_vec(vec![Choice { title: MACROS_TITLE.get(english).into(), on: saved.macros }]);
         self.websites.set_vec(saved.sites.iter().map(|s| Choice { title: s.name.as_str().into(), on: s.visible }).collect::<Vec<_>>());
     }
@@ -114,9 +113,7 @@ pub struct Context {
 pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
     // Create the native window light: otherwise winit opens it with the Windows theme
     // and the title bar starts dark until the first `set_theme`.
-    slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|attrs| attrs.with_theme(Some(slint::winit_030::winit::window::Theme::Light)))
-        .select()?;
+    slint::BackendSelector::new().with_winit_window_attributes_hook(|attrs| attrs.with_theme(Some(slint::winit_030::winit::window::Theme::Light))).select()?;
     let ui = AppWindow::new()?;
     ui.global::<Lang>().set_en(english);
     let st = ui.global::<Installer>();
@@ -156,7 +153,11 @@ pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
         st.set_updating(true);
     }
     #[cfg(debug_assertions)]
-    let fake_kind = fake.as_deref().map(|f| match f { "major" => 2, "minor" => 1, _ => 0 });
+    let fake_kind = fake.as_deref().map(|f| match f {
+        "major" => 2,
+        "minor" => 1,
+        _ => 0,
+    });
     #[cfg(not(debug_assertions))]
     let fake_kind: Option<i32> = None;
     let kind = if let Some(k) = fake_kind {
@@ -194,6 +195,32 @@ pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
     wire(&ui, &products, &ctx, &answer, &addin);
 
     ui.show()?;
+    // `--shot <folder>`: every screen in each look, then exit (GitHub Actions).
+    let shot_timer = slint::Timer::default();
+    if let Some(dir) = crate::shot::folder() {
+        let _ = std::fs::create_dir_all(&dir);
+        ui.global::<Installer>().set_animate(false);
+        let (w, p, a) = (ui.as_weak(), products.clone(), addin.clone());
+        let step = std::cell::Cell::new(0usize);
+        let mut last: Option<std::path::PathBuf> = None;
+        shot_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(700), move || {
+            let Some(ui) = w.upgrade() else { return };
+            if let (Some(file), Some(h)) = (last.take(), native_handle(&ui)) {
+                crate::shot::capture(h, &file);
+            }
+            let i = step.get();
+            step.set(i + 1);
+            match crate::shot::variant(i) {
+                Some((scene, english, dark)) => {
+                    shot_scene(&ui, &p, &a, scene, english, dark);
+                    last = Some(crate::shot::file(&dir, scene, english, dark));
+                }
+                None => {
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        });
+    }
     {
         let w = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
@@ -203,6 +230,87 @@ pub fn run(ctx: Context, english: bool) -> Result<(), slint::PlatformError> {
         });
     }
     slint::run_event_loop()
+}
+
+/// Puts the window in one screenshot's state (`--shot`): every product offered, nothing run.
+fn shot_scene(ui: &AppWindow, products: &Products, addin: &AddinOptions, scene: &str, english: bool, dark: bool) {
+    let st = ui.global::<Installer>();
+    ui.global::<Lang>().set_en(english);
+    let theme = ui.global::<crate::Theme>();
+    if theme.get_dark() != dark {
+        theme.invoke_toggle();
+        set_title_bar_dark(ui, dark);
+    }
+    addin.show_saved(english);
+    show_websites_if_tool_on(ui, addin);
+    show_notes(ui, english);
+    let installed = scene.starts_with("welcome-") || scene.starts_with("manage") || scene == "whats-new";
+    for i in 0..products.row_count() {
+        let mut row = products.row_data(i).unwrap();
+        row.available = true;
+        row.selected = !(scene == "manage-remove" && row.id == Product::KitveiApp.id());
+        row.installed = installed;
+        products.set_row_data(i, row);
+    }
+    st.set_calendar_installed(installed);
+    st.set_calendar_selected(installed);
+    st.set_updating(scene.starts_with("welcome-") || scene == "whats-new");
+    st.set_update_kind(match scene {
+        "welcome-update" => 1,
+        "welcome-major" => 2,
+        _ => 0,
+    });
+    st.set_clean_install(scene == "welcome-major");
+    st.set_confirm_uninstall(scene == "manage-remove");
+    st.set_delete_kitvei_files(true);
+    st.set_desktop_shortcut(false);
+    st.set_file_associations(true);
+    st.set_pdf_preview(false);
+    st.set_seforim_db(SharedString::new());
+    st.set_installed_desktop_shortcut(false);
+    st.set_installed_file_associations(true);
+    st.set_installed_pdf_preview(false);
+    st.set_installed_seforim_db(SharedString::new());
+    retranslate(ui, products);
+    st.set_progress(0.42);
+    st.set_progress_title(progress_title(Action::Apply, false).get(english).into());
+    st.set_step_text(Text::new("מעתיק קבצים", "Copying files").get(english).into());
+    st.set_apps_to_close(if scene == "progress-close" { RunningApp::Word.name().get(english).into() } else { SharedString::new() });
+    let failed = scene == "done-failed";
+    st.set_failed(failed);
+    st.set_back_to_manage(false);
+    let mut rows: Vec<crate::ProductRow> = if failed { vec![] } else { products.iter().collect() };
+    if !failed {
+        let p = Product::CalendarApp;
+        rows.push(crate::ProductRow {
+            id: p.id().into(),
+            title: p.title().get(english).into(),
+            selected: true,
+            installed: true,
+            available: true,
+            ..Default::default()
+        });
+    }
+    st.set_launchables(ModelRc::new(VecModel::from(rows)));
+    let (title, text) = if failed {
+        (Text::new("ההתקנה לא הושלמה", "Setup did not finish"), Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."))
+    } else {
+        (Text::new("הכל מוכן", "You're all set"), Text::new("כתבי הקודש מופיע גם בתפריט ההתחלה.", "Kitvei Hakodesh is also in the Start menu."))
+    };
+    st.set_done_title(title.get(english).into());
+    st.set_done_text(text.get(english).into());
+    st.set_options_back(Page::Welcome);
+    st.set_addin_options_back(Page::Welcome);
+    st.set_whats_new_back(Page::Welcome);
+    st.set_page(match scene {
+        "options" => Page::Options,
+        "addin-options" => Page::AddinOptions,
+        "whats-new" => Page::WhatsNew,
+        "progress" | "progress-close" => Page::Progress,
+        "done" | "done-failed" => Page::Done,
+        "manage" | "manage-remove" => Page::Manage,
+        _ => Page::Welcome,
+    });
 }
 
 fn wire(ui: &AppWindow, products: &Products, ctx: &Rc<Context>, answer: &Arc<Mutex<Option<mpsc::Sender<bool>>>>, addin: &Rc<AddinOptions>) {
@@ -412,10 +520,8 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
     st.set_back_to_manage(from_manage && request.action != Action::Uninstall);
     let launch: Vec<crate::ProductRow> = match (&result, request.action) {
         (Ok(()), Action::Apply | Action::Repair) => {
-            let mut rows: Vec<crate::ProductRow> = products
-                .iter()
-                .filter(|p| Product::from_id(&p.id).is_some_and(|prod| request.products.contains(&prod)))
-                .collect();
+            let mut rows: Vec<crate::ProductRow> =
+                products.iter().filter(|p| Product::from_id(&p.id).is_some_and(|prod| request.products.contains(&prod))).collect();
             // Not in the products list (a Kitvei Hakodesh option), but launchable like the others.
             if request.products.contains(&Product::CalendarApp) {
                 let p = Product::CalendarApp;
@@ -437,11 +543,19 @@ fn finish(ui: &AppWindow, request: &Request, result: Result<(), install::Failure
     st.set_launchables(ModelRc::new(VecModel::from(launch)));
     let (title, text) = match (&result, request.action) {
         (Err(failure), _) => (Text::new("ההתקנה לא הושלמה", "Setup did not finish"), failure.text),
-        (Ok(()), Action::Uninstall) => (Text::new("כלי קודש הוסר", "Klei Kodesh was removed"), Text::new("תודה שהשתמשתם בכלי קודש.", "Thank you for using Klei Kodesh.")),
-        (Ok(()), Action::Repair) if files_restored => (Text::new("התיקון הושלם", "Repair complete"), Text::new("כל הקבצים הועתקו מחדש והרכיבים נרשמו מחדש.", "All files were copied again and everything was registered again.")),
+        (Ok(()), Action::Uninstall) => {
+            (Text::new("כלי קודש הוסר", "Klei Kodesh was removed"), Text::new("תודה שהשתמשתם בכלי קודש.", "Thank you for using Klei Kodesh."))
+        }
+        (Ok(()), Action::Repair) if files_restored => (
+            Text::new("התיקון הושלם", "Repair complete"),
+            Text::new("כל הקבצים הועתקו מחדש והרכיבים נרשמו מחדש.", "All files were copied again and everything was registered again."),
+        ),
         (Ok(()), Action::Repair) => (
             Text::new("התיקון הושלם", "Repair complete"),
-            Text::new("הרכיבים נרשמו מחדש. כדי לשחזר גם קבצים הריצו את קובץ ההתקנה המלא של כלי קודש.", "Everything was registered again. To restore files too, run the full Klei Kodesh setup file."),
+            Text::new(
+                "הרכיבים נרשמו מחדש. כדי לשחזר גם קבצים הריצו את קובץ ההתקנה המלא של כלי קודש.",
+                "Everything was registered again. To restore files too, run the full Klei Kodesh setup file.",
+            ),
         ),
         // Only Kitvei Hakodesh gets a Start-menu entry worth pointing at.
         (Ok(()), Action::Apply) => (
@@ -489,7 +603,7 @@ impl install::Reporter for UiReporter {
         let (tx, rx) = mpsc::channel();
         *self.answer.lock().unwrap() = Some(tx);
         let names: Vec<&str> = apps.iter().map(|a| a.name().get(self.english)).collect();
-        let joined = names.join(if self.english { ", " } else { ", " });
+        let joined = names.join(", ");
         let _ = self.ui.upgrade_in_event_loop(move |ui| ui.global::<Installer>().set_apps_to_close(joined.into()));
         let ok = rx.recv().unwrap_or(false);
         let _ = self.ui.upgrade_in_event_loop(|ui| ui.global::<Installer>().set_apps_to_close(SharedString::new()));
@@ -564,7 +678,10 @@ fn set_title_bar_dark(ui: &AppWindow, dark: bool) {
 
 /// The native window handle for taskbar calls; `None` if the backend cannot give one.
 fn native_handle(ui: &AppWindow) -> Option<isize> {
-    use slint::winit_030::{winit::raw_window_handle::{HasWindowHandle, RawWindowHandle}, WinitWindowAccessor};
+    use slint::winit_030::{
+        winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
+        WinitWindowAccessor,
+    };
     ui.window()
         .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),

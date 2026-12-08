@@ -53,15 +53,10 @@ pub struct AddinSettings {
 impl AddinSettings {
     pub fn load(layout: &Layout) -> Self {
         let reg = Hkcu::new(layout);
-        let tools_visible = TOOLS
-            .iter()
-            .map(|(id, _)| reg.get_str(RIBBON, &format!("{id}_Visible")).map_or(true, |v| !v.eq_ignore_ascii_case("false")))
-            .collect();
+        let tools_visible =
+            TOOLS.iter().map(|(id, _)| reg.get_str(RIBBON, &format!("{id}_Visible")).is_none_or(|v| !v.eq_ignore_ascii_case("false"))).collect();
         let sites = listed_sites(&read_sites(layout))
-            .map(|entry| Site {
-                name: entry["Name"].as_str().unwrap_or_default().to_string(),
-                visible: entry["IsVisible"].as_bool().unwrap_or(true),
-            })
+            .map(|entry| Site { name: entry["Name"].as_str().unwrap_or_default().to_string(), visible: entry["IsVisible"].as_bool().unwrap_or(true) })
             .collect();
         let macros = layout.word_startup_dir.join(MACROS_FILE).exists();
         Self { tools_visible, sites, macros }
@@ -76,7 +71,7 @@ impl AddinSettings {
         let mut all = read_sites(layout);
         if let Value::Array(entries) = &mut all {
             let mut wanted = self.sites.iter();
-            for entry in entries.iter_mut().filter(|e| e.get("AllowedUrls").map_or(true, Value::is_null)) {
+            for entry in entries.iter_mut().filter(|e| e.get("AllowedUrls").is_none_or(Value::is_null)) {
                 if let Some(site) = wanted.next() {
                     entry["IsVisible"] = Value::Bool(site.visible);
                 }
@@ -221,10 +216,7 @@ fn migrate(user: Value, default: Value) -> Value {
 }
 
 fn listed_sites(all: &Value) -> impl Iterator<Item = &Value> {
-    all.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|e| e.get("AllowedUrls").map_or(true, Value::is_null))
+    all.as_array().into_iter().flatten().filter(|e| e.get("AllowedUrls").is_none_or(Value::is_null))
 }
 
 #[cfg(test)]
