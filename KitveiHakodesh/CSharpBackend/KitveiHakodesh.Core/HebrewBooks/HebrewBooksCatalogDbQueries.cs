@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.SeforimDbCatalog;
 
 namespace KitveiHakodesh.Core.HebrewBooks
 {
@@ -27,14 +28,21 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private const string SelectColumns =
             "SELECT id, title, author, placeOfPublication, year, pageCount, categories FROM hebrewBooks";
 
+        /// <summary>SQL function registered per connection: the catalog search's index-side
+        /// tokenizer (abbreviations expanded, punctuation and vowel points dropped, lowercased).</summary>
+        private const string NormalizeFunction = "kh_catalog_norm";
+
         /// <summary>
-        /// Title, author and categories concatenated and lowercased, so one LIKE per word
-        /// filters inside SQLite and non-matching rows are never materialised. Lowercasing
-        /// matters for the Latin part only — SQLite's LIKE is case-insensitive for ASCII and
-        /// leaves Hebrew alone, which has no case to fold.
+        /// Title, author and categories run through the catalog tokenizer, so one LIKE per word
+        /// filters inside SQLite and non-matching rows are never materialised.
         /// </summary>
-        private const string SearchExpression =
-            "lower(coalesce(title,'') || ' ' || coalesce(author,'') || ' ' || coalesce(categories,''))";
+        private const string SearchExpression = "hay";
+
+        /// <summary>Each row tokenized ONCE (materialized), then filtered by one LIKE per word.</summary>
+        private const string SearchSource =
+            "WITH src AS MATERIALIZED (SELECT id, title, author, placeOfPublication, year, pageCount, categories, "
+            + NormalizeFunction + "(coalesce(title,'') || ' ' || coalesce(author,'') || ' ' || coalesce(categories,'')) AS hay"
+            + " FROM hebrewBooks) SELECT id, title, author, placeOfPublication, year, pageCount, categories FROM src";
 
         private readonly string _databasePath;
 
@@ -72,30 +80,50 @@ namespace KitveiHakodesh.Core.HebrewBooks
             var books = new List<HebrewBook>();
             if (!IsAvailable || string.IsNullOrWhiteSpace(query)) return books;
 
-            string[] words = NormalizeForSearch(query)
-                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length == 0) return books;
+            // Same abbreviation logic as the catalog search: the query side OR-expands every
+            // abbreviation's alternatives, the row side is tokenized by the catalog's index
+            // tokenizer (SQL function below), so "שו"ע" finds "שולחן ערוך" and back.
+            var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
+            if (tokens.Count == 0) return books;
 
             if (limit <= 0) limit = DefaultSearchLimit;
 
             var where = new StringBuilder();
-            for (int i = 0; i < words.Length; i++)
+            var parameters = new List<string>();
+            foreach (var token in tokens)
             {
-                if (i > 0) where.Append(" AND ");
-                where.Append(SearchExpression).Append(" LIKE @w").Append(i);
+                if (where.Length > 0) where.Append(" AND ");
+                where.Append('(');
+                for (int a = 0; a < token.Alternatives.Length; a++)
+                {
+                    if (a > 0) where.Append(" OR ");
+                    where.Append('(');
+                    var words = token.Alternatives[a];
+                    for (int w = 0; w < words.Length; w++)
+                    {
+                        if (w > 0) where.Append(" AND ");
+                        where.Append(SearchExpression).Append(" LIKE @w").Append(parameters.Count);
+                        parameters.Add(words[w]);
+                    }
+                    where.Append(')');
+                }
+                where.Append(')');
             }
 
             // limit is an int the caller cannot make into SQL, so it is concatenated;
             // every value that came from text is a parameter.
-            string sql = SelectColumns + " WHERE " + where + " ORDER BY title LIMIT " + limit;
+            string sql = SearchSource + " WHERE " + where + " ORDER BY title LIMIT " + limit;
 
             bool stampLocalFiles = !string.IsNullOrWhiteSpace(localFolder);
 
             using var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath);
+            connection.CreateFunction<string?, string>(NormalizeFunction,
+                text => string.Join(" ", SeforimDbCatalogTextNormalizer.Tokenize(text ?? "")),
+                isDeterministic: true);
             using var command = connection.CreateCommand();
             command.CommandText = sql;
-            for (int i = 0; i < words.Length; i++)
-                command.Parameters.AddWithValue("@w" + i, "%" + words[i] + "%");
+            for (int i = 0; i < parameters.Count; i++)
+                command.Parameters.AddWithValue("@w" + i, "%" + parameters[i] + "%");
 
             using var reader = command.ExecuteReader();
             while (reader.Read())
@@ -144,30 +172,6 @@ namespace KitveiHakodesh.Core.HebrewBooks
             while (reader.Read())
                 if (!reader.IsDBNull(1)) titles[reader.GetInt32(0)] = reader.GetString(1);
             return titles;
-        }
-
-        /// <summary>
-        /// Lowercases and strips Hebrew vowel points (U+05B0-U+05C2) so a pointed query still
-        /// matches the catalog's unpointed titles.
-        ///
-        /// DELIBERATELY NOT SHARED. The book viewer normalizes a wider range
-        /// (U+0591-U+05C7, cantillation included) for a different job; folding the two into one
-        /// helper would silently change what this search matches. Two normalizers, two purposes.
-        /// </summary>
-        private static string NormalizeForSearch(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return "";
-
-            text = text.ToLowerInvariant();
-
-            var normalized = new StringBuilder(text.Length);
-            foreach (char c in text)
-            {
-                if (c >= 'ְ' && c <= 'ׂ') continue;
-                normalized.Append(c);
-            }
-
-            return normalized.ToString().Trim();
         }
     }
 }
