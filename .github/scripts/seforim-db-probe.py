@@ -1,5 +1,6 @@
 """Issue #403 probe: sizes, indexes, plans and cold/warm times of the book-view queries on Otzaria's seforim.db.
 Usage: python seforim-db-probe.py <seforim.db> [drop-caches command]"""
+# Run: on push to these paths (a head commit without [skip ci]) or by hand.
 import sqlite3, subprocess, sys, time
 
 db, drop = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else None)
