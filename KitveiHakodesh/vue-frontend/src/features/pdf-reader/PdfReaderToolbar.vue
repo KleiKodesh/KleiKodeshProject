@@ -25,6 +25,8 @@ import {
   IconSave20Regular,
   IconSaveEdit20Regular,
   IconFolderOpen20Regular,
+  IconArrowMinimize20Regular,
+  IconFolderZip20Regular,
   IconSquare20Regular,
   IconSquareShadow20Regular,
 } from '@iconify-prerendered/vue-fluent'
@@ -112,6 +114,9 @@ const emit = defineEmits<{
   toggleToc: [toggleButton: HTMLElement]
   presentation: []
   properties: []
+  /** Lossless compression of this file / of the PDFs in a folder (compress/PdfCompressDialog). */
+  compress: []
+  compressFolder: []
   /** Write the page numbers into the document (annotations, saved by the next Save). */
   stampPageNumbers: []
   print: []
@@ -320,6 +325,12 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconChevronLeft20Regular, label: t('pdfReader.nextPage'), shortcut: K.nextPage, action: () => emit('goToPage', props.pageNumber + 1) })
     }
   }
+  // Lossless compression: rare file actions, always in "more".
+  if (props.filePath) {
+    items.push({ type: 'separator' })
+    items.push({ icon: IconArrowMinimize20Regular, label: t('pdfReader.compressFile'), action: () => emit('compress') })
+  }
+  items.push({ icon: IconFolderZip20Regular, label: t('pdfReader.compressFolder'), action: () => emit('compressFolder') })
   // Always in "more" (rare file actions): save as and document properties.
   return items
 })
