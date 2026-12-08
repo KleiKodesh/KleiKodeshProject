@@ -6,7 +6,8 @@ import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
-import { computed, ref } from 'vue'
+import { computed, provide, ref } from 'vue'
+import { SPLIT_PANE_BAR_SLOT_KEY } from './splitPaneBarSlot'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 import { useAppShellPane } from '@/composables/useAppShellPane'
@@ -59,6 +60,11 @@ const SPLIT_STACK_BELOW_WIDTH = 700
 const splitPlace = computed(() =>
   contentWidth.value > 0 && contentWidth.value < SPLIT_STACK_BELOW_WIDTH ? 'bottom' : 'left',
 )
+// Side by side, the second pane's bar moves up into the title bar row (TabSplitPaneBody teleports it).
+const splitBarsLevel = computed(() => !!splitPane.value && splitPlace.value === 'left')
+const secondPaneWidth = computed(() => Math.max(0, contentWidth.value * (1 - splitRatio.value)))
+const splitBarSlotEl = ref<HTMLElement | null>(null)
+provide(SPLIT_PANE_BAR_SLOT_KEY, splitBarSlotEl)
 function onFirstPaneEnter() {
   if (splitPane.value) tabStore.setKeyPane(pane.activeTabId.value)
 }
@@ -71,7 +77,17 @@ function onFirstPaneEnter() {
     <!-- Desktop: the page draws the tab strip; the window keeps only its caption buttons. -->
     <AppTabStrip v-if="hasNativeChromeTabs" />
     <!-- A click in the first pane's bar also puts the page keys on the first pane. -->
-    <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
+    <!-- Split side by side: the second pane's bar (teleported from TabSplitPaneBody) sits in this
+         row on the physical left, as wide as that pane, level with the first pane's bar. -->
+    <div class="app-shell-bar-row">
+      <div
+        v-if="splitBarsLevel"
+        ref="splitBarSlotEl"
+        class="app-shell-split-bar"
+        :style="{ width: `${secondPaneWidth}px` }"
+      />
+      <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
+    </div>
     <div class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->
@@ -138,9 +154,24 @@ function onFirstPaneEnter() {
   width: 100%;
   height: 100%;
 }
-/* Only catches clicks; adds no box to the shell's layout. */
+/* Physical order (LTR): the second pane's bar on the left, the first pane's bar filling the rest. */
+.app-shell-bar-row {
+  display: flex;
+  direction: ltr;
+  min-width: 0;
+}
 .app-shell-bar {
-  display: contents;
+  flex: 1;
+  min-width: 0;
+  direction: rtl;
+}
+.app-shell-split-bar {
+  flex-shrink: 0;
+  min-width: 0;
+  direction: rtl;
+  /* the same 1px line as the sash below it, continued up through the bar row */
+  border-right: 1px solid var(--border-color);
+  box-sizing: border-box;
 }
 .app-shell-split {
   height: 100%;
@@ -148,6 +179,11 @@ function onFirstPaneEnter() {
 /* SplitPane lays its row out LTR (physical sides); the pages inside read in the app's direction. */
 .app-shell-split > :deep(.pane) {
   direction: rtl;
+}
+/* Stacked: the sash is the only line between the panes, exactly as between the book text and
+   its bottom commentary - the second pane's bar drops its own top border. */
+.app-shell-split:not(.split-pane--beside) :deep(.title-bar--split-pane) {
+  border-top: none;
 }
 /* With the rail up the chrome wraps the content on two sides (title bar above, the rail -
    and the side panel when open - beside it), so the content reads as a sheet set into the frame, like

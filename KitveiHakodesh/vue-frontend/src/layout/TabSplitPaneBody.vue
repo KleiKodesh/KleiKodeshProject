@@ -8,7 +8,9 @@ import AppTitleBar from './AppTitleBar.vue'
 import AppPageView from './AppPageView.vue'
 import { useAppShellPane } from '@/composables/useAppShellPane'
 import { providePaneNavigation } from '@/composables/usePaneNavigation'
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
+import { SPLIT_PANE_BAR_SLOT_KEY } from './splitPaneBarSlot'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useTabStore } from '@/stores/tabStore'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
@@ -26,6 +28,10 @@ const zoomStyle = computed(() =>
   isNavPageRoute(pane.activeTab.value.route) ? { zoom: pageZoomForWidth(width.value) } : undefined,
 )
 
+const hostWindow = useHostWindow()
+const barSlotRef = inject(SPLIT_PANE_BAR_SLOT_KEY, null)
+const barSlot = computed(() => barSlotRef?.value ?? null)
+
 /** A click or focus in this pane (its bar too) puts the page keys here (tabStore setKeyPane). */
 function onEnter() {
   tabStore.setKeyPane(pane.activeTabId.value)
@@ -34,7 +40,12 @@ function onEnter() {
 
 <template>
   <div class="tab-split-pane" @pointerdown.capture="onEnter" @focusin="onEnter">
-    <AppTitleBar split-pane />
+    <!-- Side by side: the bar sits in the title bar row, level with the first pane's bar. -->
+    <Teleport :to="barSlot ?? hostWindow.document.body" :disabled="!barSlot">
+      <div class="tab-split-pane-bar" :class="{ 'tab-split-pane-bar--top': barSlot }" @pointerdown.capture="onEnter" @focusin="onEnter">
+        <AppTitleBar split-pane />
+      </div>
+    </Teleport>
     <div ref="contentEl" class="tab-split-pane-content">
       <div class="tab-split-pane-zoom" :style="zoomStyle">
         <AppPageView />
@@ -59,6 +70,14 @@ function onEnter() {
   /* Pages size their padding off the `app-shell` container: here, this pane's width. */
   container: app-shell / inline-size;
   background: var(--bg-primary);
+}
+/* In the title bar row: the main bar's height, no top line. */
+.tab-split-pane-bar--top {
+  height: 100%;
+}
+.tab-split-pane-bar--top :deep(.title-bar--split-pane) {
+  height: var(--title-bar-height);
+  border-top: none;
 }
 .tab-split-pane-zoom {
   width: 100%;
