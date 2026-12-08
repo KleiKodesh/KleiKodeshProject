@@ -17,14 +17,11 @@ use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ReleaseDC, SRCCOPY,
-    ScreenToClient, SelectObject, UpdateWindow,
+    HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
+    RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-    SetProcessDpiAwarenessContext,
-};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_DOWN, VK_HOME, VK_LEFT,
     VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
@@ -721,7 +718,7 @@ fn shot_step() {
                 // the light one is the default size.
                 act(Action::Tab(1));
                 unsafe {
-                    let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
+                    let s = dpi_of(main).max(96) as f32 / 96.0;
                     let _ = SetWindowPos(
                         main,
                         None,
@@ -740,7 +737,7 @@ fn shot_step() {
             capture(main, &dir.join("week-dark.bmp"));
             // A very narrow window: the week with the opened day.
             unsafe {
-                let s = GetDpiForWindow(main).max(96) as f32 / 96.0;
+                let s = dpi_of(main).max(96) as f32 / 96.0;
                 let _ =
                     SetWindowPos(main, None, 0, 0, (480.0 * s) as i32, (720.0 * s) as i32, SWP_NOZORDER | SWP_NOMOVE);
             }
@@ -759,7 +756,7 @@ fn shot_step() {
 fn resize_bench(main: HWND, file: &std::path::Path) {
     use std::fmt::Write;
     let mut out = String::new();
-    let s = unsafe { GetDpiForWindow(main).max(96) as f32 / 96.0 };
+    let s = unsafe { dpi_of(main).max(96) as f32 / 96.0 };
     for weekly in [false, true] {
         with_app(|app| app.settings.weekly = weekly);
         let mut times = Vec::new();
@@ -998,7 +995,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_GETMINMAXINFO => {
-                let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+                let s = dpi_of(hwnd).max(96) as f32 / 96.0;
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 info.ptMinTrackSize = POINT { x: (380.0 * s) as i32, y: (400.0 * s) as i32 };
                 LRESULT(0)
@@ -1012,9 +1009,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
+/// The DPI of the monitor a window is on. Calls that exist on every Windows 10 (8.1 and later):
+/// GetDpiForWindow / the *ForDpi calls need Windows 10 1607+, and an exe importing them does not
+/// start on older builds. Per-monitor scaling itself comes from app.manifest (PerMonitorV2).
+pub(crate) unsafe fn dpi_of(hwnd: HWND) -> u32 {
+    let (mut x, mut y) = (96u32, 96u32);
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x
+}
+
 pub fn run() {
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let class = w!("KleiKodeshCalendar");
         let wc = WNDCLASSW {
@@ -1109,7 +1115,7 @@ pub fn run() {
         ) else {
             return;
         };
-        let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let s = dpi_of(hwnd).max(96) as f32 / 96.0;
         // The default size in this screen's pixels (client area plus frame), centred on the work area.
         let mut frame = RECT {
             left: 0,
@@ -1117,13 +1123,7 @@ pub fn run() {
             right: (DEFAULT_SIZE.0 as f32 * s) as i32,
             bottom: (DEFAULT_SIZE.1 as f32 * s) as i32,
         };
-        let _ = AdjustWindowRectExForDpi(
-            &mut frame,
-            WS_OVERLAPPEDWINDOW,
-            false,
-            WINDOW_EX_STYLE::default(),
-            GetDpiForWindow(hwnd),
-        );
+        let _ = AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE::default());
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(
