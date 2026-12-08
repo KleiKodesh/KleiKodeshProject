@@ -22,7 +22,7 @@ pub const REVIEW_LABELS: [&str; 4] =
 /// or beside the exe (a copy run from its own folder).
 pub const DLL: &str = "kleikodesh_calendar.dll";
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 mod lib {
     use std::sync::OnceLock;
 
@@ -70,8 +70,8 @@ mod lib {
     }
 }
 
-/// Off Windows (the tests) the library is linked in.
-#[cfg(not(windows))]
+/// Off Windows and in the tests the library is linked in.
+#[cfg(any(not(windows), test))]
 mod lib {
     pub fn loaded() -> bool {
         true
