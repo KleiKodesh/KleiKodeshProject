@@ -1,3 +1,4 @@
+using SeforimSearch.Engine;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -25,7 +26,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// one connection for the corpus's life, streaming rows, instead of the per-method connection
     /// the request/response queries use. This file holds no SQL and no connection.
     /// </summary>
-    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus, ISeforimDbFtsSearchCorpus
+    public sealed class SeforimDbFtsCorpus : IFtsCorpus, IFtsScopedCorpus, IFtsPlacedCorpus, ISeforimDbFtsSearchCorpus, IFtsSemanticRowsCorpus
     {
         /// <summary>SQLite's default variable limit is 999; staying under it caps the IN-lists.
         /// How many ids a fetch is asked for at a time is the CALLER's decision (the searcher's
@@ -113,6 +114,58 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 foreach (var row in ReadBlockDocuments(bookId, bookSkip, ct)) yield return row;
             }
         }
+
+        /// <inheritdoc/>
+        public IList<VectorRow>? SemanticRowsOfBook(long blockId)
+        {
+            if (SeforimDbNoteIds.TryDecodeBook(blockId, out _)) return null;
+            var rows = new List<VectorRow>();
+            var rowOf = new Dictionary<long, VectorRow>();
+            foreach (var (id, content) in _session.ReadBookLines(blockId, 0))
+            {
+                var row = new VectorRow { LineId = id, Content = StoredBytes(content, id), Notes = new List<VectorRowNote>() };
+                rows.Add(row);
+                rowOf[id] = row;
+            }
+            if (_session.Schema.HasLineNoteTable)
+                foreach (var n in _session.ReadSemanticBookNotes(blockId))
+                    if (rowOf.TryGetValue(n.LineId, out var row)) row.Notes.Add(StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId));
+            return rows;
+        }
+
+        /// <inheritdoc/>
+        public IList<VectorRow> SemanticRows(IReadOnlyList<long> lineIds)
+        {
+            var rowOf = new Dictionary<long, VectorRow>();
+            for (int i = 0; i < lineIds.Count; i += 500)
+            {
+                var chunk = new List<long>();
+                for (int k = i; k < Math.Min(lineIds.Count, i + 500); k++) chunk.Add(lineIds[k]);
+                foreach (var (id, content) in _session.ReadSemanticLines(chunk))
+                    rowOf[id] = new VectorRow { LineId = id, Content = StoredBytes(content, id), Notes = new List<VectorRowNote>() };
+                if (_session.Schema.HasLineNoteTable)
+                    foreach (var n in _session.ReadSemanticLineNotes(chunk))
+                        if (rowOf.TryGetValue(n.LineId, out var row)) row.Notes.Add(StoredNote(n.LineIndex, n.CharPos, n.HasMarker, n.Body, n.LineId));
+            }
+            var rows = new List<VectorRow>(lineIds.Count);
+            // a line the database no longer holds reads as empty (Otzaria's Missing row)
+            foreach (long id in lineIds) rows.Add(rowOf.TryGetValue(id, out var r) ? r : new VectorRow { LineId = id });
+            return rows;
+        }
+
+        private byte[] StoredBytes(object? content, long lineId)
+        {
+            string? text = _codec.DecodeAsStored(content, lineId);
+            return text == null ? Array.Empty<byte>() : System.Text.Encoding.UTF8.GetBytes(text);
+        }
+
+        private VectorRowNote StoredNote(long lineIndex, long charPos, bool hasMarker, object? body, long lineId) => new()
+        {
+            LineIndex = lineIndex,
+            CharPos = charPos,
+            HasMarker = hasMarker,
+            Body = _codec.DecodeAsStored(body, lineId) ?? "",
+        };
 
         /// <summary>The guard, once per build: an id the notes encoding cannot hold fails the build
         /// here, naming it, instead of colliding silently.</summary>

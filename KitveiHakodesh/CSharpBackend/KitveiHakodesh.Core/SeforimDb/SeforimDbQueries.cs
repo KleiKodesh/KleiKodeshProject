@@ -3550,6 +3550,46 @@ namespace KitveiHakodesh.Core.SeforimDb
                     yield return (reader.IsDBNull(0) ? -1 : reader.GetInt32(0), RawValue(reader, 1));
             }
 
+            /// <summary>One book's notes for Otzaria's chunk keys: (lineId, lineIndex, charPos, hasMarker, raw body).</summary>
+            internal List<(long LineId, long LineIndex, long CharPos, bool HasMarker, object? Body)> ReadSemanticBookNotes(long bookId)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticBookNotes;
+                cmd.Parameters.AddWithValue("@b", bookId);
+                return ReadSemanticNotes(cmd);
+            }
+
+            private static List<(long, long, long, bool, object?)> ReadSemanticNotes(SqliteCommand cmd)
+            {
+                var rows = new List<(long, long, long, bool, object?)>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), reader.IsDBNull(2) ? -1 : reader.GetInt64(2),
+                        !reader.IsDBNull(3) && reader.GetInt64(3) != 0, RawValue(reader, 4)));
+                return rows;
+            }
+
+            /// <summary>Lines by id: (id, raw content); a missing line is absent.</summary>
+            internal List<(long Id, object? Content)> ReadSemanticLines(IReadOnlyList<long> ids)
+            {
+                var rows = new List<(long, object?)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticLines(Schema, ids.Count);
+                BindIds(cmd, "@p", ids);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) rows.Add((reader.GetInt64(0), RawValue(reader, 1)));
+                return rows;
+            }
+
+            /// <summary>The notes of lines by id: (lineId, lineIndex, charPos, hasMarker, raw body).</summary>
+            internal List<(long LineId, long LineIndex, long CharPos, bool HasMarker, object? Body)> ReadSemanticLineNotes(IReadOnlyList<long> ids)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticLineNotes(ids.Count);
+                BindIds(cmd, "@p", ids);
+                return ReadSemanticNotes(cmd);
+            }
+
             private static object? RawValue(SqliteDataReader reader, int ordinal)
                 => reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
 
