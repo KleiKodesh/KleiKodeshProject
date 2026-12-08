@@ -40,7 +40,7 @@ const props = defineProps<{
   noFilter?: boolean
 }>()
 
-const emit = defineEmits<{ closeOptions: []; toggleFilter: [] }>()
+const emit = defineEmits<{ closeOptions: []; toggleFilter: []; barInCard: [] }>()
 
 const optionsPanel = ref<InstanceType<typeof FullTextSearchOptionsPanel> | null>(null)
 const cardFilterBtn = ref<InstanceType<typeof FullTextSearchCardFilterButton> | null>(null)
@@ -62,6 +62,13 @@ useHostBoundingUpdates(resultsAreaRef, updateResultsArea)
 // puts it, so its height is what is left from there to the bottom of the results area.
 const cardBarSlotRef = ref<HTMLElement | null>(null)
 const dockBarSlotRef = ref<HTMLElement | null>(null)
+// Moving a node blurs it (Chromium), so focus given before the bar reaches the card is lost:
+// tell the page once the bar is in the card (after the DOM move) so it can focus it then.
+// Only when nothing holds focus: never take it from another field the user is in.
+watch(() => props.showOptionsCard && !!cardBarSlotRef.value, (inCard) => {
+  const active = cardBarSlotRef.value?.ownerDocument.activeElement
+  if (inCard && (!active || active === cardBarSlotRef.value?.ownerDocument.body)) emit('barInCard')
+}, { flush: 'post', immediate: true })
 const { bottom: cardBarSlotBottom, update: updateCardBarSlot } = useElementBounding(cardBarSlotRef)
 useHostBoundingUpdates(cardBarSlotRef, updateCardBarSlot)
 const CARD_BAR_SLOT_PADDING = 4

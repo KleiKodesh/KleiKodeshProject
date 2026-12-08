@@ -338,6 +338,7 @@ onMounted(async () => {
       dock-filter-button
       :dock-filter-active="checkedFilePaths.size > 0"
       @toggle-filter="isFilterOpen = !isFilterOpen"
+      @bar-in-card="searchBarRef?.focus({ silent: true })"
       :instance-key="`hbs-${tabId}`"
       :options-extra-tab-label="$t('hebrewBooks.fts.indexTab')"
       @close-options="isOptionsOpen = false"

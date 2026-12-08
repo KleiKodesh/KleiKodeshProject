@@ -689,6 +689,7 @@ onMounted(async () => {
     :dock-filter-active="!restoring && (atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size) > 0)"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
+    @bar-in-card="searchBarRef?.focus({ silent: true })"
     :instance-key="`us-${tabId}`"
     :options-extra-tab-label="$t('userSpace.folderIndex.tabIndexes')"
   >
