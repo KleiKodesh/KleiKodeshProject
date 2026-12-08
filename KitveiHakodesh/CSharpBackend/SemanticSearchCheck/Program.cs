@@ -8,6 +8,7 @@ string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";
 int failures = 0;
+Console.WriteLine($"cpu: {Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")}; avx2 {System.Runtime.Intrinsics.X86.Avx2.IsSupported}, avx512 {System.Runtime.Intrinsics.X86.Avx512F.IsSupported}, avx-vnni {System.Runtime.Intrinsics.X86.AvxVnni.IsSupported}");
 void Fail(string what) { failures++; Console.WriteLine("FAIL " + what); }
 
 // 1. Install the pack beside a library of that release, the way the app does.
