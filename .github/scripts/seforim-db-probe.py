@@ -50,3 +50,26 @@ for title, bid in books.items():
           "as target:", q("SELECT count(*) FROM link WHERE targetBookId=?", bid)[0][0])
     for row in q("EXPLAIN QUERY PLAN " + TARGETS, bid): print("  plan:", row[3])
     cold(); timed("targets cold", TARGETS, bid); timed("targets warm", TARGETS, bid)
+
+# getBookLineWindow's parts for a book's first 200 lines (useBookViewLinesTable PREFETCH_LINES), each cold then warm
+LINES = "SELECT l.id, l.lineIndex, c.content FROM line l LEFT JOIN line_content c ON c.id = l.id WHERE l.bookId = ? AND l.lineIndex >= 0 ORDER BY l.lineIndex LIMIT 200"
+def ids_sql(sql, n): return sql.replace("{ids}", ",".join("?" * n))
+FORWARD = """SELECT l.sourceLineId, la.charStart, la.charEnd, la.label, l.targetBookId, l.targetLineId, l.targetLineIndex, l.sourceBookId, b.title
+FROM link l JOIN link_anchor la ON la.linkId = l.id AND la.side = 0 LEFT JOIN book b ON b.id = l.targetBookId
+WHERE l.sourceLineId IN ({ids}) ORDER BY l.sourceLineId, la.charStart"""
+INCOMING = f"""SELECT l.targetLineId, la.charStart, la.charEnd, la.label, l.sourceBookId, l.sourceLineId, sl.lineIndex, l.targetBookId, b.title
+FROM link l JOIN link_anchor la ON la.linkId = l.id AND la.side = 1 JOIN line sl ON sl.id = l.sourceLineId LEFT JOIN book b ON b.id = l.sourceBookId
+WHERE l.targetLineId IN ({{ids}}) AND l.sourceBookId != l.targetBookId{hidden(1)} ORDER BY l.targetLineId, la.charStart"""
+NOTES = "SELECT lineId, noteIndex, charPos, hasMarker, body FROM line_note WHERE lineId IN ({ids}) ORDER BY lineId, noteIndex"
+for title in ("בראשית", "משנה ברורה", "רמבם הלכות"):
+    bid = book(title)
+    if bid is None: continue
+    ids = [r[0] for r in q(LINES, bid)]
+    print(f"== line window parts: {title} ({bid}), {len(ids)} lines;",
+          "links from them:", q(ids_sql("SELECT count(*) FROM link WHERE sourceLineId IN ({ids})", len(ids)), *ids)[0][0],
+          "links to them:", q(ids_sql("SELECT count(*) FROM link WHERE targetLineId IN ({ids})", len(ids)), *ids)[0][0])
+    for name, sql in (("text", LINES), ("forward anchors", FORWARD), ("incoming anchors", INCOMING), ("inline notes", NOTES)):
+        args = (bid,) if sql is LINES else ids
+        full = sql if sql is LINES else ids_sql(sql, len(ids))
+        for row in q("EXPLAIN QUERY PLAN " + full, *args): print(f"  {name} plan:", row[3])
+        cold(); timed(f"{name} cold", full, *args); timed(f"{name} warm", full, *args)
