@@ -321,7 +321,12 @@ async function textPoint(browser, page, selector, n) {
   for (const pg of browser.contexts().flatMap((c) => c.pages())) {
     const pt = await pg.evaluate(([sel, i]) => {
       if (!window.__khRigWindow) return null
-      const lines = [...document.querySelectorAll(sel)].filter((e) => (e.textContent ?? '').trim() && e.offsetParent)
+      // lines with text inside the window's visible area (a click outside it reaches nothing)
+      const lines = [...document.querySelectorAll(sel)].filter((e) => {
+        if (!(e.textContent ?? '').trim() || !e.offsetParent) return false
+        const r = e.getBoundingClientRect()
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+      })
       const line = lines[Math.min(i, lines.length - 1)]
       if (!line) return null
       const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
