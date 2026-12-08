@@ -3299,6 +3299,22 @@ namespace KitveiHakodesh.Core.SeforimDb
                     yield return (reader.GetInt64(0), RawValue(reader, 1));
             }
 
+            /// <summary>
+            /// One whole book's lines, read into a list on a command of their own: the semantic chunk keys read a
+            /// book while the build's scan still streams it on the shared book-lines command.
+            /// </summary>
+            internal List<(long Id, object? Content)> ReadSemanticBookLines(long bookId)
+            {
+                var rows = new List<(long, object?)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.FtsReadBookLines(Schema);
+                cmd.Parameters.AddWithValue("@b", bookId);
+                cmd.Parameters.AddWithValue("@skip", 0L);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) rows.Add((reader.GetInt64(0), RawValue(reader, 1)));
+                return rows;
+            }
+
             /// <summary>One book's notes in source order after skipping <paramref name="skip"/>,
             /// streamed: (source line id, note index, raw body).</summary>
             internal IEnumerable<(long LineId, long NoteIndex, object? Body)> ReadBookNotes(long bookId, long skip)

@@ -121,7 +121,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (SeforimDbNoteIds.TryDecodeBook(blockId, out _)) return null;
             var rows = new List<VectorRow>();
             var rowOf = new Dictionary<long, VectorRow>();
-            foreach (var (id, content) in _session.ReadBookLines(blockId, 0))
+            foreach (var (id, content) in _session.ReadSemanticBookLines(blockId))
             {
                 var row = new VectorRow { LineId = id, Content = StoredBytes(content, id), Notes = new List<VectorRowNote>() };
                 rows.Add(row);

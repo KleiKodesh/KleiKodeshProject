@@ -23,6 +23,7 @@ static class OtzariaCheck
         {
             var st = fts.Status();
             if (st.IsReady && !st.IsIndexing) break;
+            if (st.Failed) { Fail("index build failed"); return 1; }
             if (st.Percentage - lastPct >= 10) { lastPct = st.Percentage; Console.WriteLine($"  index {st.Percentage:F0}% ({sw.Elapsed.TotalMinutes:F1} min)"); }
             await Task.Delay(2000);
         }
