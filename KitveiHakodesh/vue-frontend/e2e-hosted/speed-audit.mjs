@@ -362,9 +362,15 @@ async function bookSession(side) {
   await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
   const { browser, page } = await attach(run)
   // the page's own "[service] <- op N ms" lines, printed after each timed step: which calls the wait was made of
+  // Each as "op start-end ms" from the step's start (end = when the page logged it, start = end - its time).
   let calls = []
-  page.on('console', (m) => { const t = m.text(); if (t.startsWith('[service] <-')) calls.push(t.slice(13)) })
-  const showCalls = (step) => { log(`  BOOKCALL ${side.name} ${step}: ${calls.join(' | ') || '(none)'}`); calls = [] }
+  let stepStart = Date.now()
+  page.on('console', (m) => {
+    const t = m.text()
+    const hit = /^\[service\] <- (\S+) (\d+) ms/.exec(t)
+    if (hit) { const end = Date.now() - stepStart; calls.push(`${hit[1]} ${end - Number(hit[2])}-${end}`) }
+  })
+  const showCalls = (step) => { log(`  BOOKCALL ${side.name} ${step}: ${calls.join(' | ') || '(none)'}`); calls = []; stepStart = Date.now() }
   try {
     await openRoute(page, '/', HOME_BOX.inputSelector)
     const ids = {}
@@ -375,7 +381,7 @@ async function bookSession(side) {
         await attempt(`open ${title}`, async () => {
           await page.evaluate(() => { const s = window.__khTest.tabStore; for (const t of [...s.tabs]) if (t.route === '/book-view') s.closeTab(t.id) })
           await waitFor('no book lines', async () => (await firstText(page, BOOK_LINE)) == null, 10_000, 20)
-          calls = []
+          calls = []; stepStart = Date.now()
           const t0 = await page.evaluate(([id, title]) => { const t = performance.now(); window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId: id }); return t }, [ids[title], title])
           const drawn = await waitDrawn(page, BOOK_LINE)
           record(`book view: open a book -> lines on screen${round === 0 ? ' (first open, cold disk)' : ''}`, side.name, drawn.at - t0)
@@ -385,7 +391,7 @@ async function bookSession(side) {
             await waitFor('commentary panel', () => page.evaluate(() => window.__khTest.allHostWindows().some((w) => w.document.querySelector('.commentary-view'))), 10_000, 20)
           }
           for (const n of [2, 5]) {
-            calls = []
+            calls = []; stepStart = Date.now()
             const ms = await clickLineForCommentary(browser, page, n)
             record('book view: click a line -> commentaries on screen', side.name, ms)
             showCalls(`click line ${n} of ${title} ${ms.toFixed(0)} ms`)
