@@ -139,6 +139,24 @@ public static class SeforimDbCatalogTextNormalizer
         return max;
     }
 
+    /// <summary>Word separators: whitespace, plus hyphen and maqaf, which join words
+    /// ("shmuel-b" is "shmuel b"); stripping them instead would glue the words into one token.</summary>
+    private static bool IsWordSeparator(char c)
+        => char.IsWhiteSpace(c) || c is '-' or '־' or '‐' or '‑' or '–' or '—';
+
+    private static string[] SplitWords(string text)
+    {
+        var words = new List<string>();
+        int start = -1;
+        for (int i = 0; i <= text.Length; i++)
+        {
+            bool sep = i == text.Length || IsWordSeparator(text[i]);
+            if (!sep) { if (start < 0) start = i; }
+            else if (start >= 0) { words.Add(text.Substring(start, i - start)); start = -1; }
+        }
+        return words.ToArray();
+    }
+
     /// <summary>
     /// Run the full pipeline on a text (a document's search text, or the order-rule
     /// reference) and return its tokens. This is the INDEX-side / plain tokenizer: an
@@ -151,7 +169,7 @@ public static class SeforimDbCatalogTextNormalizer
     public static List<string> Tokenize(string text)
     {
         var tokens = new List<string>();
-        var raws = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var raws = SplitWords(text);
         for (int i = 0; i < raws.Length; )
         {
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: true))
@@ -183,7 +201,7 @@ public static class SeforimDbCatalogTextNormalizer
         // A scratch list reused for the daf/amud lookback: the amud rule keys off the
         // PREVIOUS emitted plain token being "דף".
         var flat = new List<string>();
-        var raws = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var raws = SplitWords(text);
         for (int i = 0; i < raws.Length; )
         {
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: false))

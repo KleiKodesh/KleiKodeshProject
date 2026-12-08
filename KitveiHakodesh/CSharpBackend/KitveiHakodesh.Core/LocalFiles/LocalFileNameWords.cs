@@ -39,7 +39,7 @@ internal static class LocalFileNameWords
         => SeforimDbCatalogTextNormalizer.Tokenize(SeparatorsToSpaces(folders.Replace('\\', ' ')));
 
     /// <summary>File names use "_", "-", "+", "," and brackets as word breaks
-    /// ("bava_kamma_daf_5"); the catalog tokenizer only splits on whitespace and would glue
+    /// ("bava_kamma_daf_5"); the catalog tokenizer splits only on whitespace and hyphens and would glue
     /// them into one word, so the file could never match a typed word whole.</summary>
     public static string SeparatorsToSpaces(string s)
     {

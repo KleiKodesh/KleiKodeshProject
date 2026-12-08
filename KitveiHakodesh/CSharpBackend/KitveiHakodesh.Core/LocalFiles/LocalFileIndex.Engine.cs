@@ -12,7 +12,7 @@ namespace KitveiHakodesh.Core.LocalFiles
     {
         /// <summary>The engine index's document format (the payload of every commit). A different
         /// or missing stamp starts the index over, as the Lucene format file did.</summary>
-        internal const string EngineIndexFormatVersion = "7";
+        internal const string EngineIndexFormatVersion = "8";
         internal const string EnginePayloadPrefix = "local-files-format=";
         internal static string EnginePayload => EnginePayloadPrefix + EngineIndexFormatVersion;
 
