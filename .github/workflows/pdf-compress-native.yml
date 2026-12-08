@@ -57,11 +57,14 @@ jobs:
             -DSW_BUILD=OFF -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
             -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF -DCMAKE_C_FLAGS="$F" -DCMAKE_INSTALL_PREFIX="$PWD/lept"
           cmake --build b-lept && cmake --install b-lept
-          find lept -name '*.a'
+          # Leptonica's CMake builds a DLL whatever BUILD_SHARED_LIBS says: archive its objects instead.
+          find b-lept -path '*leptonica.dir*' \( -name '*.obj' -o -name '*.o' \) > objs.txt
+          wc -l objs.txt
+          ar rcs lept/libleptonica-static.a $(cat objs.txt)
 
       - name: kk_jbig2.dll
         run: |
-          LIB=$(find lept -name 'libleptonica*.a' | head -1)
+          LIB=lept/libleptonica-static.a
           g++ -std=c++17 -Os -s -shared -static -static-libgcc -static-libstdc++ \
             -ffunction-sections -fdata-sections -Wl,--gc-sections -DVERSION='"kk"' \
             -Ilept/include -Ilept/include/leptonica -Isrc-jbig2/src \
