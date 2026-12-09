@@ -383,6 +383,43 @@
                 </StackPanel>
             </Expander>
 
+            <!-- ══════════════════════════════════════════════════════
+                 SECTION: מספור עברי (HebrewNumbering\HebrewNumberingViewModel)
+            ══════════════════════════════════════════════════════ -->
+            <Expander Style="{StaticResource BandedExpander}" Header="{x:Static p:Strings.SectionHebrewNumbering}" IsExpanded="False">
+                <StackPanel Margin="10,4,10,6">
+                    <CheckBox Content="{x:Static p:Strings.HebNumEnabled}" ToolTip="{x:Static p:Strings.TipHebNumEnabled}"
+                              IsChecked="{Binding HebrewNumberingViewModel.Enabled}" Margin="0,2,0,6"/>
+                    <TextBlock Text="{x:Static p:Strings.HebNumUnavailable}" Foreground="#DC3545" Margin="0,0,0,6" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HebrewNumberingViewModel.IsAvailable}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <StackPanel IsEnabled="{Binding HebrewNumberingViewModel.Enabled}">
+                        <TextBlock Text="{x:Static p:Strings.HebNumMarks}" Opacity="0.75"/>
+                        <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.MarksOptions}"
+                                  SelectedIndex="{Binding HebrewNumberingViewModel.Marks}" Margin="0,2,0,4"/>
+                        <CheckBox Content="{x:Static p:Strings.HebNumFootnoteMarksNone}"
+                                  IsChecked="{Binding HebrewNumberingViewModel.FootnoteMarksNone}" Margin="0,0,0,6"/>
+                        <TextBlock Text="{x:Static p:Strings.HebNumThousands}" Opacity="0.75"/>
+                        <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.ThousandsOptions}"
+                                  SelectedIndex="{Binding HebrewNumberingViewModel.Thousands}" Margin="0,2,0,6"/>
+                        <TextBlock Text="{x:Static p:Strings.HebNumTaboo}" Opacity="0.75"/>
+                        <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.TabooOptions}"
+                                  SelectedIndex="{Binding HebrewNumberingViewModel.Taboo}" Margin="0,2,0,6"/>
+                        <TextBlock Text="{x:Static p:Strings.HebNumAlphabetic}" Opacity="0.75"/>
+                        <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.AlphabeticOptions}"
+                                  SelectedIndex="{Binding HebrewNumberingViewModel.Alphabetic}" Margin="0,2,0,2"/>
+                    </StackPanel>
+                </StackPanel>
+            </Expander>
+
         </StackPanel>
     </ScrollViewer>
 </UserControl>

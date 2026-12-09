@@ -84,6 +84,15 @@
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />
     <Compile Include="Helpers\Vsto.cs" />
+    <Compile Include="HebrewNumbering\HebrewNumberingFix.cs" />
+    <Compile Include="HebrewNumbering\HebrewNumberingViewModel.cs" />
+    <Content Include="HebrewNumbering\native\hebnum.dll">
+      <Link>hebnum.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="HebrewNumbering\native\hebnum.c" />
+    <None Include="HebrewNumbering\native\build.cmd" />
+    <None Include="HebrewNumbering\native\unittest.py" />
     <Compile Include="..\..\Helpers\ChunkedStyleWalk.cs"><Link>Helpers\ChunkedStyleWalk.cs</Link></Compile>
     <!-- Paragraphs -->
     <Compile Include="Paragraphs\CenterLastLine.cs" />

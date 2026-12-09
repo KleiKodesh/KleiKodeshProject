@@ -26,6 +26,8 @@ namespace KleiKodesh
         {
             WordToPdfConverter.HostApplication = this.Application;
             WordThesaurusProvider.HostApplication = this.Application;
+            // Hebrew numbering past 392 (native patch in this Word's memory; inert when switched off or on unknown builds)
+            DocDesignTaskPane.HebrewNumbering.HebrewNumberingFix.Load();
         }
 
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)

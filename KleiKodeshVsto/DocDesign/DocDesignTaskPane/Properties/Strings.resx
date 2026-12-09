@@ -51,4 +51,26 @@
 
 כדי לערוך את עיצובו, השתמש בכלי עריכת הסגנונות המובנה של וורד').</value></data>
   <data name="StyleCreatedTitle" xml:space="preserve"><value>סגנון נוצר</value></data>
+  <data name="SectionHebrewNumbering" xml:space="preserve"><value>מספור עברי</value></data>
+  <data name="HebNumEnabled" xml:space="preserve"><value>תיקון מספור עברי (מעבר לשצ״ב)</value></data>
+  <data name="TipHebNumEnabled" xml:space="preserve"><value>מספור עברי בוורד נעצר בשצ״ב. כשהאפשרות פעילה, מספרי עמודים, הערות שוליים ושדות בעברית ממשיכים כרגיל ובסגנון שנבחר כאן.</value></data>
+  <data name="HebNumUnavailable" xml:space="preserve"><value>התיקון אינו זמין בגרסת וורד זו.</value></data>
+  <data name="HebNumMarks" xml:space="preserve"><value>גרשיים</value></data>
+  <data name="HebNumMarksNone" xml:space="preserve"><value>ללא (כמו וורד)</value></data>
+  <data name="HebNumMarksUnicode" xml:space="preserve"><value>גרשיים וגרש (שצ״ג, ה׳)</value></data>
+  <data name="HebNumMarksAscii" xml:space="preserve"><value>מירכאות רגילות (שצ"ג, ה')</value></data>
+  <data name="HebNumFootnoteMarksNone" xml:space="preserve"><value>בלי גרשיים בסימני הערות שוליים</value></data>
+  <data name="HebNumTaboo" xml:space="preserve"><value>הימנעות מצירופים לא נאים</value></data>
+  <data name="HebNumTabooOff" xml:space="preserve"><value>ללא (רע, שד)</value></data>
+  <data name="HebNumTabooCommon" xml:space="preserve"><value>נפוץ (ער, דש)</value></data>
+  <data name="HebNumTabooFull" xml:space="preserve"><value>מלא (ער, ערב, עדר, רחצ, דש, שדמ, תער, תרחצ)</value></data>
+  <data name="HebNumThousands" xml:space="preserve"><value>אלפים</value></data>
+  <data name="HebNumThousandsGeresh" xml:space="preserve"><value>אות וגרש (ה׳תשפ״ז)</value></data>
+  <data name="HebNumThousandsGereshSpace" xml:space="preserve"><value>אות, גרש ורווח (ה׳ תשפ״ז)</value></data>
+  <data name="HebNumThousandsDrop" xml:space="preserve"><value>בלי האלפים (תשפ״ז)</value></data>
+  <data name="HebNumThousandsWord" xml:space="preserve"><value>במילה (אלף שצ״ג)</value></data>
+  <data name="HebNumThousandsTav" xml:space="preserve"><value>חזרת ת׳ (תתר = 1000)</value></data>
+  <data name="HebNumAlphabetic" xml:space="preserve"><value>מספור אלפביתי (א, ב, ג)</value></data>
+  <data name="HebNumAlphaWord" xml:space="preserve"><value>כמו וורד (אחרי ת׳: תא, תב)</value></data>
+  <data name="HebNumAlphaGematria" xml:space="preserve"><value>גימטריה (אחרי ת׳: כ״ג)</value></data>
 </root>

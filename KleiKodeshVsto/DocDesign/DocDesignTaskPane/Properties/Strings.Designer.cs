@@ -64,5 +64,27 @@ namespace DocDesignTaskPane.Properties
         public static string StyleExistsFormat => ResourceManager.GetString("StyleExistsFormat", resourceCulture);
         public static string StyleCreatedFormat => ResourceManager.GetString("StyleCreatedFormat", resourceCulture);
         public static string StyleCreatedTitle => ResourceManager.GetString("StyleCreatedTitle", resourceCulture);
+        public static string SectionHebrewNumbering => ResourceManager.GetString("SectionHebrewNumbering", resourceCulture);
+        public static string HebNumEnabled => ResourceManager.GetString("HebNumEnabled", resourceCulture);
+        public static string TipHebNumEnabled => ResourceManager.GetString("TipHebNumEnabled", resourceCulture);
+        public static string HebNumUnavailable => ResourceManager.GetString("HebNumUnavailable", resourceCulture);
+        public static string HebNumMarks => ResourceManager.GetString("HebNumMarks", resourceCulture);
+        public static string HebNumMarksNone => ResourceManager.GetString("HebNumMarksNone", resourceCulture);
+        public static string HebNumMarksUnicode => ResourceManager.GetString("HebNumMarksUnicode", resourceCulture);
+        public static string HebNumMarksAscii => ResourceManager.GetString("HebNumMarksAscii", resourceCulture);
+        public static string HebNumFootnoteMarksNone => ResourceManager.GetString("HebNumFootnoteMarksNone", resourceCulture);
+        public static string HebNumTaboo => ResourceManager.GetString("HebNumTaboo", resourceCulture);
+        public static string HebNumTabooOff => ResourceManager.GetString("HebNumTabooOff", resourceCulture);
+        public static string HebNumTabooCommon => ResourceManager.GetString("HebNumTabooCommon", resourceCulture);
+        public static string HebNumTabooFull => ResourceManager.GetString("HebNumTabooFull", resourceCulture);
+        public static string HebNumThousands => ResourceManager.GetString("HebNumThousands", resourceCulture);
+        public static string HebNumThousandsGeresh => ResourceManager.GetString("HebNumThousandsGeresh", resourceCulture);
+        public static string HebNumThousandsGereshSpace => ResourceManager.GetString("HebNumThousandsGereshSpace", resourceCulture);
+        public static string HebNumThousandsDrop => ResourceManager.GetString("HebNumThousandsDrop", resourceCulture);
+        public static string HebNumThousandsWord => ResourceManager.GetString("HebNumThousandsWord", resourceCulture);
+        public static string HebNumThousandsTav => ResourceManager.GetString("HebNumThousandsTav", resourceCulture);
+        public static string HebNumAlphabetic => ResourceManager.GetString("HebNumAlphabetic", resourceCulture);
+        public static string HebNumAlphaWord => ResourceManager.GetString("HebNumAlphaWord", resourceCulture);
+        public static string HebNumAlphaGematria => ResourceManager.GetString("HebNumAlphaGematria", resourceCulture);
     }
 }
