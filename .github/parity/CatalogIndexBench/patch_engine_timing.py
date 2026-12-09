@@ -16,11 +16,14 @@ new = """            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             BenchSerializeTicks += t1 - t0;
             BenchNativeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
             BenchWireBytes += bytes.Length;
+            BenchWireHash.AppendData(bytes);
             return added;"""
 if src.count(old) != 1:
     sys.exit("patch_engine_timing: DocumentsWriter.Add not found as expected")
 src = src.replace(old, new)
 anchor = "        internal DocumentsWriter(DocsWriterHandle handle) { _handle = handle; }"
-src = src.replace(anchor, anchor + "\n        public static long BenchSerializeTicks, BenchNativeTicks, BenchWireBytes;")
+src = src.replace(anchor, anchor + "\n        public static long BenchSerializeTicks, BenchNativeTicks, BenchWireBytes;"
+                  + "\n        public static System.Security.Cryptography.IncrementalHash BenchWireHash ="
+                  + " System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);")
 open(path, "w", encoding="utf-8", newline="").write(src)
 print("engine DocumentsWriter.Add patched with bench timing")

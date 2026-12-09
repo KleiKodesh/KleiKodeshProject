@@ -314,7 +314,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             lease.Index.Reload();
             stages.Mark("reload");
             LastBuildStages = stages.Describe()
-                + $"; whole build: database reads {stages.ReadTime.TotalSeconds:F1}s, document building {sink.DocBuildTime.TotalSeconds:F1}s, engine add {sink.EngineAddTime.TotalSeconds:F1}s";
+                + $"; whole build: database reads {stages.ReadTime.TotalSeconds:F1}s, document building {sink.DocBuildTime.TotalSeconds:F1}s ({sink.DescribeDocBuildTime()}), engine add {sink.EngineAddTime.TotalSeconds:F1}s";
             return docCount;
         }
         finally

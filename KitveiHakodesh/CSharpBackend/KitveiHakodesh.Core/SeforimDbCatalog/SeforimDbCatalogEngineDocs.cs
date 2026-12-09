@@ -96,21 +96,36 @@ public sealed partial class SeforimDbCatalogIndex
 
         private List<string> TokensOf(string text)
         {
+            _tokenizeCalls++;
             if (_tokensByText.TryGetValue(text, out var tokens)) return tokens;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             if (_tokensByText.Count >= MaxMemoized) _tokensByText.Clear();
             tokens = SeforimDbCatalogTextNormalizer.Tokenize(text);
             _tokensByText[text] = tokens;
+            _tokenizeMisses++;
+            _tokenizeTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             return tokens;
         }
 
         private string SkeletonTermOf(string word)
         {
             if (_skeletonByWord.TryGetValue(word, out var term)) return term;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             if (_skeletonByWord.Count >= MaxMemoized) _skeletonByWord.Clear();
             term = SeforimDbCatalogTextNormalizer.DecomposeSkeleton(word).Skeleton + SkeletonSeparator + word;
             _skeletonByWord[word] = term;
+            _skeletonTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             return term;
         }
+
+        private TimeSpan _tokenizeTime, _skeletonTime, _quotedKeysTime;
+        private long _tokenizeCalls, _tokenizeMisses;
+
+        /// <summary>Where document building spent its time (diagnostics for the build log).</summary>
+        public string DescribeDocBuildTime() =>
+            $"tokenize {_tokenizeTime.TotalSeconds:F1}s ({_tokenizeMisses} of {_tokenizeCalls} calls not memoized), "
+            + $"skeletons {_skeletonTime.TotalSeconds:F1}s, quoted keys {_quotedKeysTime.TotalSeconds:F1}s, "
+            + $"rest (field dictionaries) {(DocBuildTime - _tokenizeTime - _skeletonTime - _quotedKeysTime).TotalSeconds:F1}s";
 
         /// <summary>Host tokens as the engine takes them: the stored text and its words in order.</summary>
         private static Dictionary<string, object?> Tokens(string storedText, IEnumerable<string> words)
@@ -152,7 +167,9 @@ public sealed partial class SeforimDbCatalogIndex
                 // acronyms (Lucene's second, unstored value). The search only reads presence on this field.
                 var words = new List<string>(TokensOf(d.authors!));
                 foreach (var w in words) skeleton.Add(SkeletonTermOf(w));
+                long authorKeysStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var authorKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(d.authors);
+                _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(authorKeysStart);
                 if (authorKeys is not null) words.AddRange(TokensOf(string.Join(" ", authorKeys)));
                 doc[FieldAuthor] = Tokens(d.authors!, words);
             }
@@ -181,7 +198,10 @@ public sealed partial class SeforimDbCatalogIndex
                 doc[FieldLeafAddsTitleWordDv] = leafWords.Exists(w => !titleWords.Contains(w)) ? 1UL : 0UL;
             }
             var keys = new List<object?>();
-            foreach (string key in QuotedKeysOf(d.fullTocPath, d.catalogPath, d.authors)) keys.Add(key);
+            long keysStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            var quotedKeys = QuotedKeysOf(d.fullTocPath, d.catalogPath, d.authors);
+            _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(keysStart);
+            foreach (string key in quotedKeys) keys.Add(key);
             if (keys.Count > 0) doc[FieldQuotedKey] = keys;
             return doc;
         }
