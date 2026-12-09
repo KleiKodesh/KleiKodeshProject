@@ -313,7 +313,8 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             stages.Mark("merge");
             lease.Index.Reload();
             stages.Mark("reload");
-            LastBuildStages = stages.Describe();
+            LastBuildStages = stages.Describe()
+                + $"; whole build: database reads {stages.ReadTime.TotalSeconds:F1}s, document building {sink.DocBuildTime.TotalSeconds:F1}s, engine add {sink.EngineAddTime.TotalSeconds:F1}s";
             return docCount;
         }
         finally
@@ -349,6 +350,23 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             commit();
             _commitTime += sw.Elapsed;
             _commits++;
+        }
+
+        /// <summary>Time spent waiting on the database rows of every stream wrapped by <see cref="TimeReads"/>.</summary>
+        public TimeSpan ReadTime { get; private set; }
+
+        /// <summary>Passes a row stream through, timing each step of the database read.</summary>
+        public IEnumerable<T> TimeReads<T>(IEnumerable<T> rows)
+        {
+            using var e = rows.GetEnumerator();
+            while (true)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool more = e.MoveNext();
+                ReadTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+                if (!more) yield break;
+                yield return e.Current;
+            }
         }
 
         public string Describe() =>
@@ -495,7 +513,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         stages.Mark("book titles");
 
         // Regular TOC docs — one per entry, full root→leaf path prefixed by the title.
-        foreach (var group in StreamTocRowsByBook(session))
+        foreach (var group in stages.TimeReads(StreamTocRowsByBook(session)))
         {
             ct.ThrowIfCancellationRequested();
             if (!bookMeta.TryGetValue(group.BookId, out var book)) continue;
@@ -509,7 +527,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         foreach (var library in libraryScans)
         {
             using var librarySession = SeforimDbQueries.OpenScanSession(library.Path, scanTuning: false);
-            foreach (var group in StreamTocRowsByBook(librarySession))
+            foreach (var group in stages.TimeReads(StreamTocRowsByBook(librarySession)))
             {
                 ct.ThrowIfCancellationRequested();
                 int globalId = SeforimDbLibraryId.ToGlobalSmall(library.Slot, group.BookId);
@@ -521,7 +539,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         }
 
         // Alt-TOC docs — alternative structures (parshiot/aliyot, dapim, …), same shape.
-        foreach (var group in StreamAltTocRowsByStructure(session))
+        foreach (var group in stages.TimeReads(StreamAltTocRowsByStructure(session)))
         {
             ct.ThrowIfCancellationRequested();
             if (!altStructures.TryGetValue(group.StructureId, out var st)) continue;
