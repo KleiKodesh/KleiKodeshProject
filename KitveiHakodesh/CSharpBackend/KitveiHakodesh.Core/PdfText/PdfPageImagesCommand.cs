@@ -9,7 +9,7 @@ public sealed class PdfPageImagesRequest
     public string Path { get; set; } = "";
     /// <summary>Per strip: its 1-based page.</summary>
     public int[] Pages { get; set; } = [];
-    /// <summary>Per strip: the words to centre it on and box (the hit's marked words).</summary>
+    /// <summary>Per strip: the words to centre it on and box when it has no <see cref="Positions"/> (the hit's marked words, else the query's plain words).</summary>
     public string[][] Words { get; set; } = [];
     /// <summary>Per strip: the hit's rough place as a fraction of the page's height, for a page whose text does not hold the words
     /// (a scan); NaN = the middle.</summary>
@@ -50,7 +50,7 @@ public static class PdfPageImagesCommand
         try { images = PdfiumPageImages.Render(request.Path, asks, request.WidthPx, cancel); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            // gone, locked or unreadable: the rows show their text instead
+            // gone, locked or unreadable: the rows show their text instead (the page reads it when a strip comes back empty)
             Common.HandledErrorLog.Report($"Page images of {request.Path} could not be drawn", exception);
             images = new PdfStripImage?[count];
         }

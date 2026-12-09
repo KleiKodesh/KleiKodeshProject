@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
-import { pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
+import { isWithdrawn, pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
 
 /**
  * A PDF hit shown as its strip of the page (pdfPageImages): standard height, around the hit's words, which are boxed over it.
  * The service finds the words in the page's text as it draws the strip; a page without text (a scan) is cut around the hit's
- * rough place (`center`, from the index). A loading animation shows until the strip is drawn; only when it cannot be drawn does the slot (the hit's text) show. Mounted only for the rows the
- * windowed scroller shows, so images are drawn on demand.
+ * rough place (`center`, from the index). A loading animation shows until the strip is drawn; only when it cannot be drawn does
+ * the slot (the hit's text) show, and `broken` tells the list to read that text. Mounted only for the rows the windowed scroller
+ * shows, so images are drawn on demand; a row that leaves before its strip is drawn withdraws its ask.
  */
 const props = defineProps<{
   path: string
-  /** 1-based; 0 while the hit's snippet has not come. */
+  /** 1-based; 0 while the hit's place (page) has not come. */
   page: number
   center: number
   words: string[]
@@ -21,6 +22,7 @@ const props = defineProps<{
   /** The list's zoom (zoom x text size; 1 = as wide as the row): the strip grows / shrinks with the text. */
   scale?: number
 }>()
+const emit = defineEmits<{ broken: [] }>()
 /** Every strip's height as a share of its width: Core PdfiumPageImages.StripHeightOfWidth. */
 const STRIP_HEIGHT_OF_WIDTH = 0.24
 const scale = computed(() => Math.min(4, Math.max(0.3, props.scale ?? 1)))
@@ -28,22 +30,31 @@ const scale = computed(() => Math.min(4, Math.max(0.3, props.scale ?? 1)))
 const root = ref<HTMLElement | null>(null)
 const image = shallowRef<PageImage | null>(null)
 const broken = ref(false)
+watch(broken, (now) => { if (now) emit('broken') })
 /** When the row mounted (dev timing: how long until its strip shows). */
 const mountedAt = performance.now()
 
 /** Asks again once when a shown image breaks (its URL was dropped from the kept pages while this row still held it). */
 let retried = false
 let lastAsked = ''
+/** The ask not yet answered: withdrawn when the row leaves or asks anew (the service then never draws it). */
+let pending: AbortController | null = null
+onBeforeUnmount(() => pending?.abort())
+/** Everything the strip depends on but its width. */
+const askKey = computed(() => `${props.path}|${props.page}|${props.center}|${props.words.join(' ')}|${(props.positions ?? []).join(',')}`)
 function load() {
   const el = root.value
   if (!el || props.page < 1 || !seen) return
   // drawn at the size shown: a zoomed-in strip is drawn wider (sharp), not stretched
   const width = pageImageWidth((el.clientWidth || 600) * scale.value, el.ownerDocument.defaultView?.devicePixelRatio ?? 1)
-  const asked = `${props.path}|${props.page}|${width}`
+  const asked = `${askKey.value}|${width}`
   lastAsked = asked
-  void pdfPageImage(props.path, props.page, width, props.words, props.center, false, props.positions ?? []).then((got) => {
-    // a newer ask (another page, or another width after a zoom) owns the row now
-    if (lastAsked !== asked) return
+  pending?.abort()
+  const mine = (pending = new AbortController())
+  void pdfPageImage(props.path, props.page, width, props.words, props.center, false, props.positions ?? [], false, mine.signal).then((got) => {
+    // a newer ask (another page, words, or width after a zoom) owns the row now
+    if (lastAsked !== asked || isWithdrawn(got)) return
+    if (pending === mine) pending = null
     if (!got.url) { broken.value = true; return }
     image.value = got
     if (import.meta.env.DEV) console.debug(`[folder search] strip shown ${Math.round(performance.now() - mountedAt)} ms after its row mounted (page ${props.page})`)
@@ -80,7 +91,7 @@ watch(scale, () => {
   zoomTimer = setTimeout(() => { zoomTimer = null; load() }, 250)
 })
 onBeforeUnmount(() => { if (zoomTimer != null) clearTimeout(zoomTimer) })
-watch(() => `${props.path}|${props.page}|${props.center}|${props.words.join(" ")}|${(props.positions ?? []).join(",")}`, () => { image.value = null; broken.value = false; retried = false; load() })
+watch(askKey, () => { image.value = null; broken.value = false; retried = false; load() })
 
 /** The strip box: as wide as the row, as tall as the drawn strip at the zoom (so zooming in makes the row taller). */
 const boxStyle = computed(() => ({ aspectRatio: `1 / ${STRIP_HEIGHT_OF_WIDTH * scale.value}` }))

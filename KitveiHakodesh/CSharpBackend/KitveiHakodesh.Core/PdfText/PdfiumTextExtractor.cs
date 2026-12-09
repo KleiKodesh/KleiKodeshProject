@@ -18,7 +18,8 @@ public static class PdfiumTextExtractor
     {
         return WithDocument(pdf, document =>
         {
-            int count = PdfiumNative.GetPageCount(document);
+            int count;
+            lock (Gate) count = PdfiumNative.GetPageCount(document);   // every PDFium call under the lock (page images draw beside it)
             if (maxPages > 0) count = Math.Min(count, maxPages);
             var pages = new string?[Math.Max(0, count)];
             for (int i = 0; i < pages.Length; i++)
@@ -35,7 +36,8 @@ public static class PdfiumTextExtractor
     {
         return WithDocument(pdf, document =>
         {
-            int count = PdfiumNative.GetPageCount(document);
+            int count;
+            lock (Gate) count = PdfiumNative.GetPageCount(document);   // every PDFium call under the lock (page images draw beside it)
             var pages = new string?[pageNumbers.Count];
             for (int i = 0; i < pages.Length; i++)
             {
@@ -73,7 +75,7 @@ public static class PdfiumTextExtractor
 
     /// <summary>Opens the document, runs <paramref name="read"/>, closes it. The lock is taken per PDFium call group (open, each
     /// page, close), not for the whole document: a snippet's few pages never wait for a whole book being indexed.</summary>
-    internal static unsafe T WithDocument<T>(byte[] pdf, Func<nint, T> read)
+    private static unsafe T WithDocument<T>(byte[] pdf, Func<nint, T> read)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         // the bytes stay pinned while the document is open (PDFium reads them in place)

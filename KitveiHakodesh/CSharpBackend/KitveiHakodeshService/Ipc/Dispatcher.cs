@@ -1765,7 +1765,7 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.PdfText.PdfiumOutline.Run(a), ct)));
                 }
 
-                // Page images of a PDF's results on screen (one call per file: opened once, read only where needed).
+                // A strip (or whole page, or page top) of a PDF result on screen: one image per call, the file kept open between calls.
                 case "pdfPageImages":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfPageImagesRequest>(req.Args);

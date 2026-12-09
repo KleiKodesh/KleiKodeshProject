@@ -955,8 +955,9 @@ export async function pdfTocPaths(request: { path: string; pages: number[] }): P
   return serviceCall('pdfTocPaths', request)
 }
 
-/** The TOC paths (headings over each hit's block, top level first) of indexed files' hits in FastDocView formats. */
-export async function folderIndexTocPaths(request: { paths: string[]; blocks: number[] }): Promise<{ paths: string[][] }> {
+/** The TOC paths (headings over each hit's block, top level first) of indexed files' hits in FastDocView formats; null = the
+ *  file could not be read now (ask again later), [] = no heading over the block. */
+export async function folderIndexTocPaths(request: { paths: string[]; blocks: number[] }): Promise<{ paths: (string[] | null)[] }> {
   return serviceCall('userSpaceFolderIndexTocPaths', request)
 }
 

@@ -408,6 +408,8 @@ export class FolderSearchResults {
     return c.marks.subarray(hit > 0 ? c.markEnds[hit - 1]! : 0, c.markEnds[hit]!)
   }
 
+  /** A hit of the indexed search (its file's TOC and blocks are served by the folder index); false = the no-index scan's. */
+  isIndexed(row: number): boolean { return !!this.chunks[this.locate(this.globalRow(row)).chunk]!.snippetSource }
   /** A PDF hit's matched word positions (empty = none known: its strip finds the query's words). */
   pdfPositionsOf(row: number): number[] { return this.pdfPositions.get(this.globalRow(row)) ?? NO_POSITIONS }
   /** A pending PDF hit whose place the index could not give (its line is gone): it needs its snippet to show anything. */

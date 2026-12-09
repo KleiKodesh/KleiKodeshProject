@@ -18,7 +18,7 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// <item><b>Background.</b> Passes run one at a time on one below-normal thread (the engine's OS background mode inside); progress
 /// streams to the page (<see cref="StreamStatusAsync"/>); removing a folder cancels its pass and deletes its whole directory.</item>
 /// <item><b>PDFs.</b> A pass lists new and changed PDFs as waiting; after it their page texts are extracted in the background with the
-/// app's pdf.js (<see cref="UserSpaceFolderIndexPdfText"/>).</item>
+/// PDFium (<see cref="UserSpaceFolderIndexPdfText"/>).</item>
 /// </list>
 /// </summary>
 public sealed class UserSpaceFolderIndexes : IDisposable
@@ -47,6 +47,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private long _fileReadsUsed;
     private Timer? _fileReadsIdle;
     private const int FileReadsIdleMs = 30_000;
+    /// <summary>The indexes' files-indexed counts summed at the last status report: a change means a file was re-indexed.</summary>
+    private long _filesIndexedSeen;
     /// <summary>The latest searches, kept for the snippets of the rows their pages show (one per tab, a few at most); each closed when
     /// it falls out (unless still streaming), and all by a removal, a set rebuild and the shutdown.</summary>
     private readonly List<UserSpaceFolderIndexSearch.Live> _lives = new();
@@ -338,6 +340,10 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             lock (entry.State) { entry.State.Phase = "failed"; entry.State.Error = exception.ToString(); }
             HandledErrorLog.Report($"Folder index {entry.Folder}: the pass over the folder failed", exception);
         }
+        // its commit comes after the last count change: reads opened in between hold the old stamps, so they close here
+        bool reindexed;
+        lock (entry.State) reindexed = entry.State.FilesIndexed > 0;
+        if (reindexed) DropFileReads();
         NotifyStatus();
     }
 
@@ -404,9 +410,20 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             lock (_lives) live = request.SearchId == 0 ? null : _lives.FirstOrDefault(l => l.Id == request.SearchId);
             if (live is not null)
             {
-                var pdfIds = ids.Where((_, i) => pages[i] > 0).ToList();
+                // a file changed since it was indexed: its positions number the old text's words, so its strips box by the
+                // query's words instead (as its snippet refuses to read it)
+                var asIndexed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                bool Current(int i)
+                {
+                    string path = UserSpaceFolderIndexPaths.WindowsForm(sources[i]!.Path);
+                    if (!asIndexed.TryGetValue(path, out bool same)) asIndexed[path] = same = live.Documents.IsFileAsIndexed(path);
+                    return same;
+                }
+                var pdfIds = new List<long>();
+                var wanted = new List<int>();
+                await Task.Run(() => { for (int i = 0; i < ids.Count; i++) if (pages[i] > 0 && Current(i)) { pdfIds.Add(ids[i]); wanted.Add(i); } }, linked.Token).ConfigureAwait(false);
                 int[]?[] found = await Task.Run(() => { lock (live.Lock) return live.Disposed ? new int[]?[pdfIds.Count] : live.Session.HitPositions(pdfIds); }, linked.Token).ConfigureAwait(false);
-                for (int i = 0, k = 0; i < ids.Count; i++) if (pages[i] > 0) positions[i] = found[k++];
+                for (int k = 0; k < wanted.Count; k++) positions[wanted[k]] = found[k];
             }
             var ends = new int[ids.Count];
             var all = new List<int>();
@@ -424,20 +441,24 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         await Opened().ConfigureAwait(false);
         if (request.Paths.Length != request.Blocks.Length) throw new ArgumentException("Paths and Blocks differ in length.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-        (IDisposable reading, _, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
         {
-            UserSpaceFolderIndexSearch.OpenDocuments reads = FileReads(all);
-            var result = new UserSpaceFolderIndexTocPathsResult { Paths = new string[request.Paths.Length][] };
+            // FAST: the newest search over this set has the files of its rows open already (their snippets): read the headings
+            // there; a file it has not opened (or a search closed meanwhile) goes to the reads kept for TOC paths and previews
+            UserSpaceFolderIndexSearch.OpenDocuments? searchDocuments = NewestLiveDocuments(set);
+            var result = new UserSpaceFolderIndexTocPathsResult { Paths = new string[]?[request.Paths.Length] };
             await Task.Run(() =>
             {
                 foreach (var file in Enumerable.Range(0, request.Paths.Length).GroupBy(i => request.Paths[i], StringComparer.OrdinalIgnoreCase))
                 {
                     int[] rows = file.ToArray();
-                    string[][]? paths = reads.TocPaths(file.Key, rows.Select(i => request.Blocks[i]).ToArray());
-                    for (int k = 0; k < rows.Length; k++) result.Paths[rows[k]] = paths?[k] ?? [];
+                    int[] blocks = rows.Select(i => request.Blocks[i]).ToArray();
+                    string[][]? paths = searchDocuments is not null && searchDocuments.IsOpen(file.Key) ? searchDocuments.TocPaths(file.Key, blocks) : null;
+                    paths ??= ReadFromFileReads(all, reads => reads.TocPaths(file.Key, blocks));
+                    // null = not readable now: the page asks again with the row
+                    for (int k = 0; k < rows.Length; k++) result.Paths[rows[k]] = paths?[k];
                 }
-                reads.Trim();
             }, linked.Token).ConfigureAwait(false);
             return result;
         }
@@ -451,10 +472,34 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         (IDisposable reading, _, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
         {
-            UserSpaceFolderIndexSearch.OpenDocuments reads = FileReads(all);
-            var read = await Task.Run(() => reads.Blocks(request.Path, request.From, request.Count), linked.Token).ConfigureAwait(false);
+            var read = await Task.Run(() => ReadFromFileReads(all, reads => reads.Blocks(request.Path, request.From, request.Count)), linked.Token).ConfigureAwait(false);
             return read is { } got ? new UserSpaceFolderIndexBlocksResult { Texts = got.Texts, BlockCount = got.BlockCount } : new UserSpaceFolderIndexBlocksResult { BlockCount = -1 };
         }
+    }
+
+    /// <summary>Reads through the kept file reads; when they were closed during the read (a pass re-indexed a file, the idle
+    /// timer) - not when the file is unreadable - once more through fresh ones. Trims them after.</summary>
+    private T? ReadFromFileReads<T>(List<UserSpaceFolderIndexEntry> all, Func<UserSpaceFolderIndexSearch.OpenDocuments, T?> read)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            UserSpaceFolderIndexSearch.OpenDocuments reads = FileReads(all);
+            T? got = read(reads);
+            if (got is not null || !reads.IsDisposed || attempt == 1)
+            {
+                reads.Trim();
+                return got;
+            }
+        }
+    }
+
+    /// <summary>The open documents of the newest kept search over <paramref name="set"/> (null = none).</summary>
+    private UserSpaceFolderIndexSearch.OpenDocuments? NewestLiveDocuments(UserSpaceIndexSet set)
+    {
+        lock (_lives)
+            for (int i = _lives.Count - 1; i >= 0; i--)
+                if (_lives[i].Set == set) return _lives[i].Documents;
+        return null;
     }
 
     private UserSpaceFolderIndexSearch.OpenDocuments FileReads(List<UserSpaceFolderIndexEntry> all)
@@ -466,7 +511,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             if (_fileReads is null || !all.SequenceEqual(_fileReadEntries))
             {
                 stale = _fileReads;
-                _fileReads = new UserSpaceFolderIndexSearch.OpenDocuments(all);
+                _fileReads = new UserSpaceFolderIndexSearch.OpenDocuments(all, rememberFailedOpens: false);
                 _fileReadEntries = all;
                 _fileReadsIdle ??= new Timer(_ => DropIdleFileReads(), null, FileReadsIdleMs, FileReadsIdleMs);
             }
@@ -487,15 +532,19 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private void DropFileReads()
     {
         UserSpaceFolderIndexSearch.OpenDocuments? closing;
-        lock (_setLock)
-        {
-            closing = _fileReads;
-            _fileReads = null;
-            _fileReadEntries = [];
-            _fileReadsIdle?.Dispose();
-            _fileReadsIdle = null;
-        }
-        closing?.Dispose();
+        lock (_setLock) closing = DetachFileReadsLocked();
+        closing?.Dispose();   // outside the lock: it waits for a read in progress
+    }
+
+    /// <summary>Takes the file reads out (under <see cref="_setLock"/>); the caller disposes them after leaving the lock.</summary>
+    private UserSpaceFolderIndexSearch.OpenDocuments? DetachFileReadsLocked()
+    {
+        UserSpaceFolderIndexSearch.OpenDocuments? closing = _fileReads;
+        _fileReads = null;
+        _fileReadEntries = [];
+        _fileReadsIdle?.Dispose();
+        _fileReadsIdle = null;
+        return closing;
     }
 
     /// <summary>
@@ -546,6 +595,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private async Task<(IDisposable Reading, UserSpaceIndexSet Set, List<UserSpaceFolderIndexEntry> All)> ReadSetAsync(CancellationToken token)
     {
         IDisposable reading = await _searchGate.ReadAsync(token).ConfigureAwait(false);
+        UserSpaceFolderIndexSearch.OpenDocuments? closingReads = null;
         try
         {
             lock (_setLock)
@@ -556,7 +606,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 {
                     // the lead stays the first index and the order is kept: the old set's indexes are a prefix of the new one's
                     bool grows = _set is not null && _setEntries.Count <= all.Count && _setEntries.SequenceEqual(all.Take(_setEntries.Count));
-                    if (_set is not null && !grows) { CloseLives(); DropFileReads(); }   // not reached outside a removal (which detached already); safe anyway
+                    if (_set is not null && !grows) { CloseLives(); closingReads = DetachFileReadsLocked(); }   // not reached outside a removal (which detached already); safe anyway
                     _set = new UserSpaceIndexSet(all.Select(e => e.Engine).ToList());
                     _setEntries = all;
                 }
@@ -567,6 +617,10 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         {
             reading.Dispose();
             throw;
+        }
+        finally
+        {
+            closingReads?.Dispose();   // outside the lock: it waits for a read in progress
         }
     }
 
@@ -726,8 +780,11 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     private void NotifyStatus()
     {
-        // a pass may have re-indexed a file: the opened files' stamps and kept indexes are of the last version
-        DropFileReads();
+        // a pass re-indexed a file: the opened files' stamps and kept indexes are of the last version. Only then - a report of
+        // files checked, a phase or a PDF's text changes nothing the reads hold, and closing them would fail reads in progress
+        long indexed = 0;
+        foreach (UserSpaceFolderIndexEntry entry in Entries()) lock (entry.State) indexed += entry.State.FilesIndexed;
+        if (Interlocked.Exchange(ref _filesIndexedSeen, indexed) != indexed) DropFileReads();
         lock (_statusSubscribers)
             foreach (var channel in _statusSubscribers) channel.Writer.TryWrite(true);
     }

@@ -17,7 +17,7 @@ import PdfHitCropView from './PdfHitCropView.vue'
 import { IconDismiss24Regular, IconDocumentHeader24Regular, IconEye24Regular, IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
 import PdfPagePreviewDialog from './PdfPagePreviewDialog.vue'
 import PdfPageTopTip from './PdfPageTopTip.vue'
-import { blockTocPathOf, clearTocPaths, requestBlockTocPaths, requestTocPaths, tocPathOf } from './pdfTocPaths'
+import { createTocPaths } from './pdfTocPaths'
 import { useFolderFilePreview } from './useFolderFilePreview'
 import FullTextSearchResultPreview from '@/features/full-text-search/FullTextSearchResultPreview.vue'
 import { useI18n } from 'vue-i18n'
@@ -88,6 +88,8 @@ function askNames(first: number, last: number) {
 }
 
 let lastStart = 0
+/** This list's TOC paths (cleared with its rows). */
+const toc = createTocPaths()
 /**
  * The scroller asks for rows before it shows them (the library list's model): the chunks they touch are decoded now, so the
  * rows mount with their text, and the chunks ahead in the scroll direction are decoded with them.
@@ -118,34 +120,35 @@ async function ensureRows(start: number, end: number): Promise<void> {
   }
   const ahead = forward ? [last + 1, last + 1 + SNIPPET_ROWS_AHEAD] : [Math.max(0, start - SNIPPET_ROWS_AHEAD), start]
   void props.results.loadPdfPlaces(ahead[0]!, ahead[1]!, stripOnly)
-    .then(async (gotPlaces) => { askTocPaths(ahead[0]!, ahead[1]!); return (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces })
+    .then(async (gotPlaces) => (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces)
     .then((got) => { if (got) snippetsVersion.value++ })
     .catch((e) => logError('folder search: snippets of the next rows', e))
 }
 
-/** The TOC paths of the rows among `[start, end)` whose places are known: a PDF row's page, another file's block (their headers
- *  show them; nothing waits on them). */
+/** The TOC paths of the rows among `[start, end)` - the window on screen only, never the rows ahead - whose places are known: a
+ *  PDF row's page (read from the file itself), an indexed file's block (the folder index serves those; the no-index scan's rows
+ *  have none). Their headers show them; nothing waits on them. */
 function askTocPaths(start: number, end: number) {
   const pages: { path: string; page: number }[] = []
   const blocks: { path: string; block: number }[] = []
   for (let row = start; row < Math.min(end, rowCount.value); row++) {
     const at = props.results.blockOf(row)
     if (isPdfRow(row)) { if (at > 0) pages.push({ path: props.results.pathOf(row), page: at }) }
-    else if (!props.results.isPending(row) && at >= 0) blocks.push({ path: props.results.pathOf(row), block: at })
+    else if (props.results.isIndexed(row) && !props.results.isPending(row) && at >= 0) blocks.push({ path: props.results.pathOf(row), block: at })
   }
-  requestTocPaths(pages)
-  requestBlockTocPaths(blocks)
+  toc.requestTocPaths(pages)
+  toc.requestBlockTocPaths(blocks)
 }
 /** A row's header path: a PDF row's TOC or page number (pdfHeaderPath), another file's TOC over its block ('' = none). */
 function headerPath(index: number): string {
   if (isPdfRow(index)) return pdfHeaderPath(index)
   const block = props.results.blockOf(index)
-  return props.results.isPending(index) || block < 0 ? '' : blockTocPathOf(props.results.pathOf(index), block) ?? ''
+  return !props.results.isIndexed(index) || props.results.isPending(index) || block < 0 ? '' : toc.blockTocPathOf(props.results.pathOf(index), block) ?? ''
 }
 
 /** The eye button of a non-PDF row: the library's live preview over the file's blocks, around the hit's. */
 const filePreview = useFolderFilePreview()
-watch(() => props.generation, () => { filePreview.clearPreviews(); clearTocPaths(); pageTop.value = null })
+watch(() => props.generation, () => { filePreview.clearPreviews(); toc.clear(); pageTop.value = null })
 function fileTarget(index: number) {
   return {
     key: props.results.globalRow(index),
@@ -163,7 +166,7 @@ const renderPreviewHtml = (html: string) => html
 function pdfHeaderPath(index: number): string {
   const page = props.results.blockOf(index)
   if (page < 1) return ''
-  return tocPathOf(props.results.pathOf(index), page) || i18n.t('userSpace.folderSearchPdfPage', { page })
+  return toc.tocPathOf(props.results.pathOf(index), page) || i18n.t('userSpace.folderSearchPdfPage', { page })
 }
 
 /** A PDF hit (a pending hit is known by its file's extension until its snippet says so). */
@@ -187,11 +190,26 @@ function toggleText(index: number) {
 // rows are rebuilt (a new search, a filter): the switched rows were other hits
 watch(() => props.generation, () => { textRows.value = new Set() })
 
+/** A strip its page could not be drawn for (the file moved, locked, unreadable): the row shows its text instead, so its
+ *  snippet is read now (strip rows skip theirs). */
+function onStripBroken(index: number) {
+  if (!props.results.isPending(index)) return
+  void props.results.loadSnippets(index, index + 1)
+    .then((got) => { if (got) snippetsVersion.value++ })
+    .catch((e) => logError('folder search: the text of a row whose page could not be drawn', e))
+}
+
 /** The words a PDF row's strip is centred on: the ones the query language marked, else (a plain word) the query's own words. */
 function wordsToBox(index: number): string[] {
   const marked = props.results.markedWordsOf(index)
-  return marked.length ? marked : props.query.split(/\s+/).filter(Boolean)
+  return marked.length ? marked : queryWords.value
 }
+/** The query's plain words (the strip's fallback): its operators, outer quotes (a gershayim inside a word stays), wildcards, brackets and field prefixes left out. */
+const queryWords = computed(() => props.query
+  .replace(/[()[\]{}]/g, ' ')
+  .split(/\s+/)
+  .map((w) => w.replace(/^[+\-!"']+|["']+$/g, '').replace(/[*?~^].*$/, '').replace(/^[^:]*:/, ''))
+  .filter((w) => w && !/^(AND|OR|NOT|&&|\|\|)$/.test(w)))
 
 /** The strips' zoom: the list's zoom and text size, as the text's (1 = the strip as wide as the row). */
 const stripScale = computed(() => ((props.zoom ?? 100) / 100) * (settingsStore.fontSize / 100))
@@ -217,7 +235,12 @@ function openPreview(index: number) {
 async function openRow(index: number, openInNewTab = false) {
   if (index >= rowCount.value) return
   shell.value?.setActive(index)
-  // a pending row knows its place only once its snippet came
+  // a pending PDF row whose page is known opens there at once (no wait for its snippet behind the strips' PDFium lock)
+  if (props.results.isPending(index) && isPdfRow(index) && props.results.blockOf(index) > 0) {
+    emit('open', props.results.pathOf(index), props.results.blockOf(index), false, true, openInNewTab)
+    return
+  }
+  // another pending row knows its place only once its snippet came
   if (props.results.isPending(index)) {
     try { await props.results.loadSnippets(index, index + 1) } catch (e) { logError('folder search: the opened row', e) }
     if (props.results.isPending(index)) return
@@ -239,7 +262,7 @@ function buildCopyHtml(range: { firstRowIndex: number; lastRowIndex: number } | 
   return buildSelectedResultsHtml(
     Array.from({ length: last + 1 }, (_, row) => row),
     range,
-    (row) => hitHtml(row),
+    (row) => hitHtml(row) || escapeHtml(headerPath(row)),
     (row) => resultReference(fileName(props.results.pathOf(row)), folderText(props.results.pathOf(row))),
     settingsStore.copyCleanFlags,
   )
@@ -381,7 +404,7 @@ function markedHtml(row: number): string {
             <button
               class="row-mode-btn"
               :title="filePreview.previewOf(results.globalRow(index)) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
-              :disabled="results.isPending(index) || results.blockOf(index) < 0"
+              :disabled="!results.isIndexed(index) || results.isPending(index) || results.blockOf(index) < 0"
               @click.stop="toggleFilePreview(index)"
             >
               <IconDismiss24Regular v-if="filePreview.previewOf(results.globalRow(index))" />
@@ -405,6 +428,7 @@ function markedHtml(row: number): string {
             :positions="results.pdfPositionsOf(index)"
             :failed="!results.isPending(index) && !results.isPdfPage(index)"
             :scale="stripScale"
+            @broken="onStripBroken(index)"
           >
             <FullTextSearchSnippet :style="teamimFontStyle(results.textOf(index))" :html="hitHtml(index)" />
           </PdfHitCropView>

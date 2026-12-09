@@ -294,16 +294,15 @@ internal static class UserSpaceFolderIndexSearch
             if (hit.IsPdfPage && text.Length > 0)
                 hit.PdfCenter = (float)(snippet.Marks.Length >= 2 ? Math.Clamp(snippet.Marks[0], 0, text.Length) : start) / text.Length;
         }
-        // the rows' page images come next (PdfPageImagesCommand): their files are opened now, beside the answer, not after it
-        var pdfPaths = result.Where(r => r.Hit.IsPdfPage && r.Path.Length > 0).Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (pdfPaths.Count > 0) _ = Task.Run(() => PdfiumOpenFiles.Warm(pdfPaths));
         return result;
     }
 
     /// <summary>The FastDocView documents a search reads its snippet texts from, opened with the sidecar kept in their folder
     /// index's directory; the last few stay open (rows near each other often share a file), all closed with the search.
-    /// <see cref="ReadText"/> may run on several threads at once for DIFFERENT files; <see cref="Trim"/> runs between batches.</summary>
-    internal sealed class OpenDocuments(IReadOnlyList<UserSpaceFolderIndexEntry> entries) : IDisposable
+    /// <see cref="ReadText"/> may run on several threads at once for DIFFERENT files; <see cref="Trim"/> runs between batches.
+    /// <paramref name="rememberFailedOpens"/>: a file that failed to open is not tried again (a search's batch of its hits); false
+    /// for the long-lived reads of TOC paths and previews, where a file locked a moment ago is tried again on the next call.</summary>
+    internal sealed class OpenDocuments(IReadOnlyList<UserSpaceFolderIndexEntry> entries, bool rememberFailedOpens = true) : IDisposable
     {
         private readonly Dictionary<string, IWordWindowedDocument?> _open = new(StringComparer.OrdinalIgnoreCase);
         private readonly LinkedList<string> _order = new();
@@ -314,6 +313,12 @@ internal static class UserSpaceFolderIndexSearch
         /// <summary>Per file: held while it is opened, read, closed (a FastDocView document is read by one thread at a time).</summary>
         private readonly Dictionary<string, object> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
         private bool _disposed;
+
+        /// <summary>True once closed: a null answer then means "closed", not "unreadable" (the caller asks a fresh one).</summary>
+        public bool IsDisposed { get { lock (_sync) return _disposed; } }
+
+        /// <summary>True when the file is open here already (read without opening it again).</summary>
+        public bool IsOpen(string path) { lock (_sync) return !_disposed && _open.TryGetValue(path, out IWordWindowedDocument? document) && document is not null; }
 
         private object FileLock(string path)
         {
@@ -344,13 +349,15 @@ internal static class UserSpaceFolderIndexSearch
                 if (document is null) return null;
                 IReadOnlyList<WordDocumentHeading> headings = document.Headings;
                 var paths = new string[blocks.Count][];
+                // one walk over the headings for all the blocks, taken in block order
+                int[] order = Enumerable.Range(0, blocks.Count).OrderBy(i => blocks[i]).ToArray();
                 var chain = new List<WordDocumentHeading>();
-                for (int i = 0; i < blocks.Count; i++)
+                int next = 0;
+                foreach (int i in order)
                 {
-                    chain.Clear();
-                    foreach (WordDocumentHeading heading in headings)
+                    for (; next < headings.Count && headings[next].BlockIndex <= blocks[i]; next++)
                     {
-                        if (heading.BlockIndex > blocks[i]) break;
+                        WordDocumentHeading heading = headings[next];
                         while (chain.Count > 0 && chain[^1].Level >= heading.Level) chain.RemoveAt(chain.Count - 1);
                         chain.Add(heading);
                     }
@@ -412,6 +419,7 @@ internal static class UserSpaceFolderIndexSearch
             IWordWindowedDocument? document = null;
             UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
             if (owner is not null && !IsAsIndexed(owner, path)) owner = null;   // changed since its pass (queued): its hits are unreadable
+            bool failed = false;
             if (owner is not null)
             {
                 try
@@ -422,6 +430,7 @@ internal static class UserSpaceFolderIndexSearch
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
                     HandledErrorLog.Report($"Folder index search: could not open {path} for its snippets", exception);
+                    failed = true;
                 }
             }
             lock (_sync)
@@ -432,7 +441,8 @@ internal static class UserSpaceFolderIndexSearch
                     document?.Dispose();
                     return null;
                 }
-                _open[path] = document;   // a failed open is remembered too: the file's other hits are not tried again
+                if (failed && !rememberFailedOpens) return null;
+                _open[path] = document;   // a failed open is remembered too (unless asked not to): the file's other hits are not tried again
                 _order.AddFirst(path);
             }
             return document;
@@ -458,6 +468,14 @@ internal static class UserSpaceFolderIndexSearch
                 }
                 finally { Monitor.Exit(gate); }
             }
+        }
+
+        /// <summary>True when the file on disk is the one its folder index read (same stamp as its last pass): its indexed word
+        /// positions still number its words.</summary>
+        public bool IsFileAsIndexed(string path)
+        {
+            UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
+            return owner is not null && IsAsIndexed(owner, path);
         }
 
         /// <summary>True when the file on disk is the one the index read (same stamp as its last pass).</summary>

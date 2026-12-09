@@ -147,8 +147,9 @@ public sealed class UserSpaceFolderIndexTocPathsRequest
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexTocPathsResult
 {
-    /// <summary>Per hit, in order: the headings over its block, top level first; empty = none (or the file cannot be read now).</summary>
-    public string[][] Paths { get; set; } = [];
+    /// <summary>Per hit, in order: the headings over its block, top level first; empty = none; null = the file cannot be read now
+    /// (the page asks again later).</summary>
+    public string[]?[] Paths { get; set; } = [];
 }
 
 /// <summary>A range of an indexed file's blocks (a result row's preview).</summary>

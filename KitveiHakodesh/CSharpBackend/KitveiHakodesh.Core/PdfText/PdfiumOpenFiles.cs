@@ -16,6 +16,8 @@ internal static class PdfiumOpenFiles
 {
     private const int MaxOpen = 4;
     private const int IdleMs = 30_000;
+    /// <summary>How often idle files are looked for: a file closes at most this long after its <see cref="IdleMs"/>.</summary>
+    private const int IdleCheckMs = 5_000;
 
     private sealed unsafe class OpenFile(SafeFileHandle file, GCHandle handle, PdfiumNative.FileAccess* access, nint document, long length, DateTime written)
     {
@@ -31,29 +33,54 @@ internal static class PdfiumOpenFiles
     private static readonly Dictionary<string, OpenFile> Open = new(StringComparer.OrdinalIgnoreCase);
     private static Timer? _idleTimer;
 
+    /// <summary>The last exception the read callback swallowed (nothing may escape into PDFium); reported in full after the
+    /// native call that caused it. Under <see cref="PdfiumTextExtractor.Gate"/>.</summary>
+    private static Exception? _readError;
+
     /// <summary>Runs <paramref name="read"/> on the file's open document, under the PDFium lock. Throws IOException /
     /// UnauthorizedAccessException when the file cannot be opened, InvalidDataException when PDFium cannot read it.</summary>
     public static T Use<T>(string path, Func<nint, T> read)
     {
         lock (PdfiumTextExtractor.Gate)
         {
-            OpenFile file = Get(path);
-            file.LastUsed = Environment.TickCount64;
-            return read(file.Document);
+            try
+            {
+                OpenFile file = Get(path);
+                file.LastUsed = Environment.TickCount64;
+                return read(file.Document);
+            }
+            finally { ReportReadError(path); }
         }
     }
 
-    /// <summary>Opens the files (the first few) ahead of the calls that will read them.</summary>
-    public static void Warm(IEnumerable<string> paths)
+    /// <summary>As <see cref="Use"/>, for a one-off read (a file's outline, read once per version): a file already open is read
+    /// there; else it is opened, read and closed at once, so it takes none of the <see cref="MaxOpen"/> places the page images
+    /// keep their books in.</summary>
+    public static T UseOnce<T>(string path, Func<nint, T> read)
     {
-        foreach (string path in paths.Take(MaxOpen))
+        lock (PdfiumTextExtractor.Gate)
         {
-            try { Use(path, _ => 0); }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or DllNotFoundException)
+            try
             {
-                Common.HandledErrorLog.Report($"PDF {path} could not be opened ahead of its page images", exception);
+                var info = new FileInfo(path);
+                if (Open.TryGetValue(path, out OpenFile? open) && info.Exists && info.Length == open.Length && info.LastWriteTimeUtc == open.Written)
+                {
+                    open.LastUsed = Environment.TickCount64;
+                    return read(open.Document);
+                }
+                OpenFile file = OpenNew(path, info);
+                try { return read(file.Document); }
+                finally { Release(file); }
             }
+            finally { ReportReadError(path); }
         }
+    }
+
+    private static void ReportReadError(string path)
+    {
+        if (_readError is not { } error) return;
+        _readError = null;
+        Common.HandledErrorLog.Report($"PDF {path}: reading the file for PDFium failed", error);
     }
 
     private static OpenFile Get(string path)
@@ -72,36 +99,47 @@ internal static class PdfiumOpenFiles
         }
         file = OpenNew(path, info);
         Open[path] = file;
-        _idleTimer ??= new Timer(_ => CloseIdle(), null, IdleMs, IdleMs);
+        _idleTimer ??= new Timer(_ => CloseIdle(), null, IdleCheckMs, IdleCheckMs);
         return file;
     }
 
     private static unsafe OpenFile OpenNew(string path, FileInfo info)
     {
+        PdfiumTextExtractor.EnsureInitialised();   // first: a missing DLL throws before anything is held
         var handleFile = System.IO.File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
-        long length = RandomAccess.GetLength(handleFile);
-        if (length > uint.MaxValue) { handleFile.Dispose(); throw new InvalidDataException("The PDF is larger than PDFium reads (4 GB)."); }
-        var handle = GCHandle.Alloc(handleFile);
-        var access = (PdfiumNative.FileAccess*)NativeMemory.Alloc((nuint)sizeof(PdfiumNative.FileAccess));
-        access->FileLength = (uint)length;
-        access->GetBlock = &ReadBlock;
-        access->Param = GCHandle.ToIntPtr(handle);
-        PdfiumTextExtractor.EnsureInitialised();
-        nint document = PdfiumNative.LoadCustomDocument(access, null);
-        if (document == 0)
+        GCHandle handle = default;
+        PdfiumNative.FileAccess* access = null;
+        try
         {
-            uint error = PdfiumNative.GetLastError();
-            NativeMemory.Free(access);
-            handle.Free();
-            handleFile.Dispose();
-            throw new InvalidDataException($"PDFium could not open the PDF: {PdfiumNative.ErrorText(error)}");
+            long length = RandomAccess.GetLength(handleFile);
+            if (length > uint.MaxValue) throw new InvalidDataException("The PDF is larger than PDFium reads (4 GB).");
+            handle = GCHandle.Alloc(handleFile);
+            access = (PdfiumNative.FileAccess*)NativeMemory.Alloc((nuint)sizeof(PdfiumNative.FileAccess));
+            access->FileLength = (uint)length;
+            access->GetBlock = &ReadBlock;
+            access->Param = GCHandle.ToIntPtr(handle);
+            nint document = PdfiumNative.LoadCustomDocument(access, null);
+            if (document == 0)
+                throw new InvalidDataException($"PDFium could not open the PDF: {PdfiumNative.ErrorText(PdfiumNative.GetLastError())}");
+            return new OpenFile(handleFile, handle, access, document, length, info.LastWriteTimeUtc);
         }
-        return new OpenFile(handleFile, handle, access, document, length, info.LastWriteTimeUtc);
+        catch
+        {
+            if (access != null) NativeMemory.Free(access);
+            if (handle.IsAllocated) handle.Free();
+            handleFile.Dispose();
+            throw;
+        }
     }
 
-    private static unsafe void Close(string path, OpenFile file)
+    private static void Close(string path, OpenFile file)
     {
         Open.Remove(path);
+        Release(file);
+    }
+
+    private static unsafe void Release(OpenFile file)
+    {
         PdfiumNative.CloseDocument(file.Document);
         NativeMemory.Free(file.Access);
         file.Handle.Free();
@@ -137,7 +175,7 @@ internal static class PdfiumOpenFiles
             }
             return 1;
         }
-        // nothing may escape into PDFium: a failed read is PDFium's "no data"
-        catch (Exception) { return 0; }
+        // nothing may escape into PDFium: a failed read is PDFium's "no data", reported after the call (ReportReadError)
+        catch (Exception exception) { _readError = exception; return 0; }
     }
 }

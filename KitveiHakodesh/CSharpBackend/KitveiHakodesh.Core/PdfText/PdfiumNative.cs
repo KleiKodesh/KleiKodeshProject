@@ -61,6 +61,16 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDFText_GetCharBox")]
     internal static unsafe partial int TextGetCharBox(nint textPage, int index, double* left, double* right, double* bottom, double* top);
 
+    /// <summary>The character index of position <paramref name="textIndex"/> in the page's text (FPDFText_GetText leaves some
+    /// characters out and adds others, so the two differ); -1 = none.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFText_GetCharIndexFromTextIndex")]
+    internal static partial int TextGetCharIndexFromTextIndex(nint textPage, int textIndex);
+
+    /// <summary>A point in page space to the device space of a page drawn at (startX, startY) sized sizeX x sizeY with
+    /// <paramref name="rotate"/> (0-3 quarter turns on top of the page's own /Rotate). The page's rotation and crop box are applied.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDF_PageToDevice")]
+    internal static unsafe partial int PageToDevice(nint page, int startX, int startY, int sizeX, int sizeY, int rotate, double pageX, double pageY, int* deviceX, int* deviceY);
+
     [LibraryImport(Library, EntryPoint = "FPDF_GetPageWidthF")]
     internal static partial float GetPageWidthF(nint page);
 

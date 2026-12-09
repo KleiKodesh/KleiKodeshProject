@@ -97,7 +97,7 @@ public static class PdfiumOutline
                 return kept;
             }
         }
-        Entry[] entries = PdfiumOpenFiles.Use(path, ReadLocked);
+        Entry[] entries = PdfiumOpenFiles.UseOnce(path, ReadLocked);   // read once per version: takes none of the page images' open-file places
         int[] byPage = Enumerable.Range(0, entries.Length).Where(i => entries[i].Page >= 0).OrderBy(i => entries[i].Page).ThenBy(i => i).ToArray();
         var outline = new Outline(stamp, entries, byPage);
         lock (KeptLock)
