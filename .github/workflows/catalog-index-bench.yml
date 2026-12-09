@@ -12,6 +12,9 @@ on:
       runs:
         description: "Builds in a row (the first one reads the DB cold)"
         default: "2"
+      deep:
+        description: "Also time inside Rust and the C# batch writer (builds the native library from source, ~15 min more)"
+        default: "false"
 
 permissions:
   contents: read
@@ -42,9 +45,16 @@ jobs:
       - name: Build the catalog index and time it
         run: |
           set -o pipefail
+          engine=code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
           python .github/parity/CatalogIndexBench/patch_engine_timing.py \
-            code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/csharp/SeforimSearch.Engine/DocumentsIndex.cs
-          dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q \
+            $engine/csharp/SeforimSearch.Engine/DocumentsIndex.cs
+          native=""
+          if [ "${{ inputs.deep }}" = "true" ]; then
+            python .github/parity/CatalogIndexBench/patch_engine_deep_timing.py $engine
+            (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
+            native="-p:SeforimFetchPrebuiltNative=false"
+          fi
+          dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q $native \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
-          rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE|WIREHASH|RESULTS)' bench.txt
+          rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' 2>&1 | tee bench.txt
+          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE|WIREHASH|RESULTS|RUSTTIME|INTERN)' bench.txt
