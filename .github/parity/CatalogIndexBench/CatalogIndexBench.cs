@@ -20,4 +20,10 @@ for (int run = 1; run <= runs; run++)
     long bytes = Directory.EnumerateFiles(indexPath).Sum(f => new FileInfo(f).Length);
     Console.WriteLine($"BUILD run {run}: {sw.Elapsed.TotalSeconds:F1}s, {docs} docs, index {bytes / (1024 * 1024)} MB");
     Console.WriteLine($"STAGES run {run}: {index.LastBuildStages}");
+    // Set only when the workflow patched the engine checkout (patch_engine_timing.py).
+    var writerType = typeof(SeforimSearch.Engine.DocumentsWriter);
+    long Ticks(string name) => (long)(writerType.GetField(name)?.GetValue(null) ?? 0L);
+    double Sec(long t) => t / (double)Stopwatch.Frequency;
+    Console.WriteLine($"ENGINE run {run}: C# serialization {Sec(Ticks("BenchSerializeTicks")):F1}s, native add {Sec(Ticks("BenchNativeTicks")):F1}s, wire {Ticks("BenchWireBytes") / (1024 * 1024)} MB");
+    foreach (var f in new[] { "BenchSerializeTicks", "BenchNativeTicks", "BenchWireBytes" }) writerType.GetField(f)?.SetValue(null, 0L);
 }
