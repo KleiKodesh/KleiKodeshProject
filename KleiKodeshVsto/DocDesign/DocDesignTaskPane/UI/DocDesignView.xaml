@@ -19,6 +19,84 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/DocDesignTaskPane;component/ui/docdesigndictionary.xaml"/>
             </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+
+            <!-- Side rail tab: icon only while the rail is narrow; the caption shows
+                 when the rail widens on hover. Selected = soft fill, accent icon/text,
+                 short accent bar on the leading edge (like the app's settings side nav). -->
+            <Style x:Key="RailTab" TargetType="RadioButton">
+                <Setter Property="GroupName" Value="DocDesignSections"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Border x:Name="Bd" Height="34" Margin="4,1" CornerRadius="4" Background="Transparent">
+                                <Grid>
+                                    <Border x:Name="Bar" Width="3" Height="16" CornerRadius="1.5"
+                                            HorizontalAlignment="Left" Background="{StaticResource AccentBrush}"
+                                            Visibility="Collapsed"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="18" Height="18" Margin="9,0,0,0" FlowDirection="LeftToRight">
+                                            <Canvas Width="20" Height="20">
+                                                <Path x:Name="Glyph" Fill="{StaticResource TextSecBrush}"
+                                                      Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <ContentPresenter x:Name="Caption" Margin="12,0,8,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource HoverBrush}"/>
+                                    <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="Glyph" Property="Fill" Value="{StaticResource AccentBrush}"/>
+                                    <Setter TargetName="Caption" Property="TextElement.Foreground" Value="{StaticResource AccentBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Rail: 44 px of icons; widens over the content on hover (drawer). -->
+            <Style x:Key="SideRail" TargetType="Border">
+                <Setter Property="Background" Value="White"/>
+                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+                <Setter Property="BorderThickness" Value="0,0,1,0"/>
+                <Setter Property="ClipToBounds" Value="True"/>
+                <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Trigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Width" To="170"
+                                                     BeginTime="0:0:0.2" Duration="0:0:0.15">
+                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="Width" To="44" Duration="0:0:0.12"/>
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.ExitActions>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Margin" Value="10,10,10,6"/>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -26,13 +104,15 @@
         <local:DocDesignViewModel/>
     </UserControl.DataContext>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel>
+    <Grid>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="44,0,0,0">
+        <Grid>
 
             <!-- ══════════════════════════════════════════════════════
                  SECTION: עיצוב פסקה
             ══════════════════════════════════════════════════════ -->
-            <Expander Style="{StaticResource BandedExpander}" Header="{x:Static p:Strings.SectionParagraph}" IsExpanded="True">
+            <StackPanel Visibility="{Binding IsChecked, ElementName=TabParagraph, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="{x:Static p:Strings.SectionParagraph}"/>
                 <StackPanel Margin="10,4,10,4">
 
                     <!-- Shared min-line group: buttons hug the start (right, RTL),
@@ -220,12 +300,13 @@
                     </Grid>
 
                 </StackPanel>
-            </Expander>
+            </StackPanel>
 
             <!-- ══════════════════════════════════════════════════════
                  SECTION: איזון טורים
             ══════════════════════════════════════════════════════ -->
-            <Expander Style="{StaticResource BandedExpander}" Header="{x:Static p:Strings.SectionColumns}">
+            <StackPanel Visibility="{Binding IsChecked, ElementName=TabColumns, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="{x:Static p:Strings.SectionColumns}"/>
                 <StackPanel Margin="10,4,10,4">
 
                     <StackPanel Orientation="Horizontal" Margin="0,2,0,4">
@@ -256,12 +337,13 @@
                     </Grid>
 
                 </StackPanel>
-            </Expander>
+            </StackPanel>
 
             <!-- ══════════════════════════════════════════════════════
                  SECTION: מרווחים
             ══════════════════════════════════════════════════════ -->
-            <Expander Style="{StaticResource BandedExpander}" Header="{x:Static p:Strings.SectionSpacing}">
+            <StackPanel Visibility="{Binding IsChecked, ElementName=TabSpacing, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="{x:Static p:Strings.SectionSpacing}"/>
                 <StackPanel Margin="10,4,10,6">
 
                     <Grid ap:GridSetup.Columns="auto * auto auto auto"
@@ -381,12 +463,13 @@
                     </Grid>
 
                 </StackPanel>
-            </Expander>
+            </StackPanel>
 
             <!-- ══════════════════════════════════════════════════════
                  SECTION: מספור עברי (HebrewNumbering\HebrewNumberingViewModel)
             ══════════════════════════════════════════════════════ -->
-            <Expander Style="{StaticResource BandedExpander}" Header="{x:Static p:Strings.SectionHebrewNumbering}" IsExpanded="False">
+            <StackPanel Visibility="{Binding IsChecked, ElementName=TabNumbering, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="{x:Static p:Strings.SectionHebrewNumbering}"/>
                 <StackPanel Margin="10,4,10,6">
                     <CheckBox Content="{x:Static p:Strings.HebNumEnabled}" ToolTip="{x:Static p:Strings.TipHebNumEnabled}"
                               IsChecked="{Binding HebrewNumberingViewModel.Enabled}" Margin="0,2,0,6"/>
@@ -418,8 +501,28 @@
                                   SelectedIndex="{Binding HebrewNumberingViewModel.Alphabetic}" Margin="0,2,0,2"/>
                     </StackPanel>
                 </StackPanel>
-            </Expander>
+            </StackPanel>
 
-        </StackPanel>
+        </Grid>
     </ScrollViewer>
+
+    <!-- Side rail: icon tabs on the start edge; on hover it widens over the
+         content and shows each section's caption. Click = open that section. -->
+    <Border Style="{StaticResource SideRail}" Width="44" HorizontalAlignment="Left" Panel.ZIndex="1">
+        <StackPanel Margin="0,6,0,0">
+            <RadioButton x:Name="TabParagraph" Style="{StaticResource RailTab}" IsChecked="True"
+                         Tag="{StaticResource Icon.FirstWordStyle}" Content="{x:Static p:Strings.SectionParagraph}"
+                         ToolTip="{x:Static p:Strings.SectionParagraph}"/>
+            <RadioButton x:Name="TabColumns" Style="{StaticResource RailTab}"
+                         Tag="{StaticResource Icon.AlignColumns}" Content="{x:Static p:Strings.SectionColumns}"
+                         ToolTip="{x:Static p:Strings.SectionColumns}"/>
+            <RadioButton x:Name="TabSpacing" Style="{StaticResource RailTab}"
+                         Tag="{StaticResource Icon.Spacing}" Content="{x:Static p:Strings.SectionSpacing}"
+                         ToolTip="{x:Static p:Strings.SectionSpacing}"/>
+            <RadioButton x:Name="TabNumbering" Style="{StaticResource RailTab}"
+                         Tag="{StaticResource Icon.Numbering}" Content="{x:Static p:Strings.SectionHebrewNumbering}"
+                         ToolTip="{x:Static p:Strings.SectionHebrewNumbering}"/>
+        </StackPanel>
+    </Border>
+    </Grid>
 </UserControl>
