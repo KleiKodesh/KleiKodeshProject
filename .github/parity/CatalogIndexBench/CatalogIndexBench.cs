@@ -37,6 +37,14 @@ for (int run = 1; run <= runs; run++)
     // SHA-256 of every byte sent to the engine: equal hashes = identical documents.
     if (writerType.GetField("BenchWireHash")?.GetValue(null) is IncrementalHash hash)
         Console.WriteLine($"WIREHASH run {run}: {Convert.ToHexString(hash.GetHashAndReset())}");
+    // Set only by patch_engine_deep_timing.py: time spent interning strings in DocumentBatch.
+    var batchType = typeof(SeforimSearch.Engine.DocumentBatch);
+    if (batchType.GetField("BenchStringIdTicks") is { } internTicks && batchType.GetField("BenchStringIdCalls") is { } internCalls)
+    {
+        Console.WriteLine($"INTERN run {run}: {Sec((long)internTicks.GetValue(null)!):F1}s in {(long)internCalls.GetValue(null)!} string lookups");
+        internTicks.SetValue(null, 0L);
+        internCalls.SetValue(null, 0L);
+    }
 }
 
 // ── Result sets ────────────────────────────────────────────────────────────────
