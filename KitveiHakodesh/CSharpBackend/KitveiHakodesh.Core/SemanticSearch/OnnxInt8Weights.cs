@@ -77,6 +77,33 @@ public static class OnnxInt8Weights
         return copy;
     }
 
+    /// <summary>Diagnostics: the graph's op types (count) and its initializers' data types (count).</summary>
+    public static string Describe(byte[] model)
+    {
+        var graph = Fields(model, 0, model.Length).FirstOrDefault(f => f.No == 7 && f.Wire == 2);
+        if (graph.Len == 0) return "no graph";
+        var graphFields = Fields(model, graph.Start, graph.Len);
+        var ops = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var node in graphFields.Where(f => f.No == 1 && f.Wire == 2))
+        {
+            var op = Fields(model, node.Start, node.Len).FirstOrDefault(f => f.No == 4 && f.Wire == 2);
+            string name = op.Len > 0 ? Str(model, op) : "?";
+            ops[name] = ops.GetValueOrDefault(name) + 1;
+        }
+        var types = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var init in graphFields.Where(f => f.No == 5 && f.Wire == 2))
+        {
+            var tf = Fields(model, init.Start, init.Len);
+            var type = tf.FirstOrDefault(f => f.No == 2 && f.Wire == 0);
+            bool raw = tf.Any(f => f.No == 9 && f.Wire == 2);
+            int at = type.Start;
+            string key = (type.Len > 0 ? Varint(model, ref at).ToString() : "?") + (raw ? "/raw" : "/typed");
+            types[key] = types.GetValueOrDefault(key) + 1;
+        }
+        return "ops " + string.Join(", ", ops.Select(kv => $"{kv.Key} {kv.Value}"))
+            + "; initializer types " + string.Join(", ", types.Select(kv => $"{kv.Key} {kv.Value}"));
+    }
+
     private readonly record struct Field(int No, int Wire, int Start, int Len);
 
     /// <summary>A message's fields; a varint field's Start/Len is its encoded value.</summary>

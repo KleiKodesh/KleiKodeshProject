@@ -41,6 +41,7 @@ float[] expected = new float[new FileInfo(Path.Combine(data, "vectors.f32")).Len
 Buffer.BlockCopy(File.ReadAllBytes(Path.Combine(data, "vectors.f32")), 0, expected, 0, expected.Length * 4);
 using var embedder = SemanticQueryEmbedder.Open(pack.ModelDir);
 Console.WriteLine($"int8 weight tensors loaded as uint8: {embedder.Uint8Tensors}");
+Console.WriteLine("model: " + OnnxInt8Weights.Describe(File.ReadAllBytes(Directory.GetFiles(pack.ModelDir, "*.onnx")[0])));
 if (embedder.Uint8Tensors == 0) Fail("no int8 weights moved to uint8");
 var tokenizer = SemanticTokenizer.FromFile(Path.Combine(pack.ModelDir, "tokenizer.json"));
 int idDiffs = 0;
