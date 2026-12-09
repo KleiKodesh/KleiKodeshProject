@@ -162,25 +162,51 @@ __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int foo
     return g_orig != NULL;
 }
 
+// MSO!MsoNfcFirstLast (export ordinal 42491): void (int nfc, int* first, int* last, DWORD flags).
+// Word asks it for a format's allowed range; for hebrew1/hebrew2 Office's data says 1..392, so Word refuses a list
+// "start at" above 392 (WWLIB!NValidateNfcNStartAt -> OurNfcFirstLast, which caps last at 0x7FFF itself).
+typedef void (WINAPI *PFN_FL)(int, int*, int*, DWORD);
+static PFN_FL g_origFL;
+static const BYTE kPrologueFL[16] = {      // 16.0.20625: mov [rsp+8],rbx; push rbp,rsi,rdi,r14,r15; sub rsp,20h
+    0x48,0x89,0x5c,0x24,0x08, 0x55, 0x56, 0x57, 0x41,0x56, 0x41,0x57, 0x48,0x83,0xec,0x20 };
+#define HEBREW_LAST 32767                  // Word's own list maximum
+#define ALPHA_WORD_LAST 999                // Word-style hebrew2 = one tav per 22: 999 is 46 letters; 5787 (264) overflows
+                                           // Word's list buffer and shows nothing
+
+static void WINAPI HookFL(int nfc, int* first, int* last, DWORD flags) {
+    g_origFL(nfc, first, last, flags);
+    if (!g_enabled || !last || *last <= 0 || (nfc != 45 && nfc != 47)) return;
+    int lim = (nfc == 47 && g_alpha == ALPHA_WORD) ? ALPHA_WORD_LAST : HEBREW_LAST;
+    if (*last < lim) *last = lim;
+}
+
+// Inline hook: verify the exact prologue (len >= 14, position independent), copy it to a trampoline that jumps back,
+// then write `jmp [rip]` to the hook. Returns the trampoline, or NULL (unknown build: nothing changed).
+static void* InlineHook(BYTE* target, const BYTE* prologue, int len, void* hook) {
+    if (!target || memcmp(target, prologue, len) != 0) return NULL;
+    BYTE* tr = (BYTE*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tr) return NULL;
+    memcpy(tr, target, len);
+    tr[len] = 0xFF; tr[len + 1] = 0x25; *(DWORD*)(tr + len + 2) = 0;     // jmp [rip+0]
+    *(ULONG_PTR*)(tr + len + 6) = (ULONG_PTR)(target + len);
+    DWORD old;
+    VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &old);
+    BYTE patch[16]; patch[0] = 0xFF; patch[1] = 0x25; *(DWORD*)(patch + 2) = 0;
+    *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)hook;
+    for (int i = 14; i < len; i++) patch[i] = 0x90;
+    if (!VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }
+    memcpy(target, patch, len);
+    VirtualProtect(target, len, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), target, len);
+    return tr;
+}
+
 static BOOL Install(void) {
     HMODULE mso = GetModuleHandleW(L"mso.dll");
     if (!mso) return FALSE;
-    BYTE* target = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(12096));
-    if (!target || memcmp(target, kPrologue, sizeof kPrologue) != 0) return FALSE;   // unknown build: do nothing
-    BYTE* tr = (BYTE*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!tr) return FALSE;
-    memcpy(tr, target, 15);                                   // original prologue (position independent)
-    tr[15] = 0xFF; tr[16] = 0x25; *(DWORD*)(tr + 17) = 0;     // jmp [rip+0]
-    *(ULONG_PTR*)(tr + 21) = (ULONG_PTR)(target + 15);
-    DWORD old;
-    VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &old);
-    g_orig = (PFN)tr;
-    BYTE patch[15]; patch[0] = 0xFF; patch[1] = 0x25; *(DWORD*)(patch + 2) = 0;
-    *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)Hook; patch[14] = 0x90;
-    if (!VirtualProtect(target, 15, PAGE_EXECUTE_READWRITE, &old)) { g_orig = NULL; return FALSE; }
-    memcpy(target, patch, 15);
-    VirtualProtect(target, 15, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), target, 15);
+    g_orig = (PFN)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(12096)), kPrologue, sizeof kPrologue, (void*)Hook);
+    if (!g_orig) return FALSE;                                // the range hook only makes sense with the formatter
+    g_origFL = (PFN_FL)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(42491)), kPrologueFL, sizeof kPrologueFL, (void*)HookFL);
     return TRUE;
 }
 
