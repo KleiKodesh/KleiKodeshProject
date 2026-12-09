@@ -42,8 +42,8 @@ new_batch = """            long t0 = System.Diagnostics.Stopwatch.GetTimestamp()
             BenchNativeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
             BenchWireBytes += bytes.Length;
             BenchWireHash.AppendData(bytes);
-            BenchDump?.Write(BitConverter.GetBytes(bytes.Length));
-            BenchDump?.Write(bytes); BenchDump?.Flush();
+            BenchDump?.Write(BitConverter.GetBytes(bytes.Length), 0, 4);
+            BenchDump?.Write(bytes, 0, bytes.Length); BenchDump?.Flush();
             return added;"""
 if src.count(old_batch) == 1:
     src = src.replace(old_batch, new_batch)
