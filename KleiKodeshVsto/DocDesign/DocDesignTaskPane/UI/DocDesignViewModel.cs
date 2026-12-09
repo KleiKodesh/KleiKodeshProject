@@ -10,6 +10,7 @@ namespace DocDesignTaskPane.UI
         public ColumnsViewModel ColumnsViewModel { get; } = new ColumnsViewModel();
         public SpacingViewModel SpacingViewModel { get; } = new SpacingViewModel();
         public HebrewNumbering.HebrewNumberingViewModel HebrewNumberingViewModel { get; } = new HebrewNumbering.HebrewNumberingViewModel();
+        public FootnoteLayout.FootnoteLayoutViewModel FootnoteLayoutViewModel { get; } = new FootnoteLayout.FootnoteLayoutViewModel();
         public DocDesignViewModel() { }
 
     }

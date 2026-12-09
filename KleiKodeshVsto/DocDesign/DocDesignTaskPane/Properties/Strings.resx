@@ -78,4 +78,9 @@
   <data name="HebNumAlphabetic" xml:space="preserve"><value>מספור אלפביתי (א, ב, ג)</value></data>
   <data name="HebNumAlphaWord" xml:space="preserve"><value>כמו וורד (אחרי ת׳: תא, תב)</value></data>
   <data name="HebNumAlphaGematria" xml:space="preserve"><value>גימטריה (אחרי ת׳: כ״ג)</value></data>
+  <data name="FtnColumnsTitle" xml:space="preserve"><value>טורי הערות שוליים</value></data>
+  <data name="FtnGapEnabled" xml:space="preserve"><value>מרווח בין טורי הערות שוליים</value></data>
+  <data name="TipFtnGapEnabled" xml:space="preserve"><value>וורד קובע מרווח קבוע של 36 נק׳ בין טורי הערות השוליים. כשהאפשרות פעילה, המרווח הוא מה שנבחר כאן.</value></data>
+  <data name="FtnGapPoints" xml:space="preserve"><value>מרווח (נק׳)</value></data>
+  <data name="FtnLayoutUnavailable" xml:space="preserve"><value>האפשרות אינה זמינה בגרסת וורד זו.</value></data>
 </root>

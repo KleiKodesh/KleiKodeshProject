@@ -91,5 +91,10 @@ namespace DocDesignTaskPane.Properties
         public static string HebNumAlphabetic => ResourceManager.GetString("HebNumAlphabetic", resourceCulture);
         public static string HebNumAlphaWord => ResourceManager.GetString("HebNumAlphaWord", resourceCulture);
         public static string HebNumAlphaGematria => ResourceManager.GetString("HebNumAlphaGematria", resourceCulture);
+        public static string FtnColumnsTitle => ResourceManager.GetString("FtnColumnsTitle", resourceCulture);
+        public static string FtnGapEnabled => ResourceManager.GetString("FtnGapEnabled", resourceCulture);
+        public static string TipFtnGapEnabled => ResourceManager.GetString("TipFtnGapEnabled", resourceCulture);
+        public static string FtnGapPoints => ResourceManager.GetString("FtnGapPoints", resourceCulture);
+        public static string FtnLayoutUnavailable => ResourceManager.GetString("FtnLayoutUnavailable", resourceCulture);
     }
 }

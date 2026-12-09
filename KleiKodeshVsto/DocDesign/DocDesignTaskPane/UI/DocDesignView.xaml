@@ -369,6 +369,33 @@
                                                 Width="38" Height="26"/>
                     </Grid>
 
+                    <!-- Footnote columns (FootnoteLayout\FootnoteLayoutViewModel) -->
+                    <TextBlock Text="{x:Static p:Strings.FtnColumnsTitle}" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                    <CheckBox Content="{x:Static p:Strings.FtnGapEnabled}" ToolTip="{x:Static p:Strings.TipFtnGapEnabled}"
+                              IsChecked="{Binding FootnoteLayoutViewModel.GapEnabled}" Margin="0,2,0,4"/>
+                    <TextBlock Text="{x:Static p:Strings.FtnLayoutUnavailable}" Foreground="#DC3545" Margin="0,0,0,4" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.IsAvailable}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Grid Margin="0,0,0,2" IsEnabled="{Binding FootnoteLayoutViewModel.GapEnabled}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="5"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Static p:Strings.FtnGapPoints}" Opacity="0.65" VerticalAlignment="Center"/>
+                        <controls:UpDownFloatTextBox Grid.Column="2" Step="1"
+                                                     Value="{Binding FootnoteLayoutViewModel.GapPoints}"
+                                                     Width="44" Height="26"/>
+                    </Grid>
+
                 </StackPanel>
             </StackPanel>
 

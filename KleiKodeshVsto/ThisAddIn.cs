@@ -30,6 +30,8 @@ namespace KleiKodesh
             DocDesignTaskPane.HebrewNumbering.HebrewNumberingFix.Load();
             // Clean center-last-line (native hook; loaded only when the user chose clean mode, inert on unknown builds)
             DocDesignTaskPane.CenterLastLinePatch.CenterLastLineFix.Load();
+            // Gap between footnote columns (native hook in this Word's memory; inert when off or on unknown builds)
+            DocDesignTaskPane.FootnoteLayout.FootnoteLayoutFix.Load();
         }
 
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)

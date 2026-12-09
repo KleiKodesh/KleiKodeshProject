@@ -78,4 +78,9 @@ To edit its formatting, use Word's built-in style editor.</value></data>
   <data name="HebNumAlphabetic" xml:space="preserve"><value>Alphabetic numbering (א, ב, ג)</value></data>
   <data name="HebNumAlphaWord" xml:space="preserve"><value>Like Word (after ת: תא, תב)</value></data>
   <data name="HebNumAlphaGematria" xml:space="preserve"><value>Gematria (after ת: כ״ג)</value></data>
+  <data name="FtnColumnsTitle" xml:space="preserve"><value>Footnote columns</value></data>
+  <data name="FtnGapEnabled" xml:space="preserve"><value>Gap between footnote columns</value></data>
+  <data name="TipFtnGapEnabled" xml:space="preserve"><value>Word always puts 36 pt between footnote columns. When on, the gap is the one set here.</value></data>
+  <data name="FtnGapPoints" xml:space="preserve"><value>Gap (pt)</value></data>
+  <data name="FtnLayoutUnavailable" xml:space="preserve"><value>Not available for this Word version.</value></data>
 </root>
