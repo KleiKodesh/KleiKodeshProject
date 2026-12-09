@@ -111,18 +111,40 @@ namespace FtsLib.Index
         {
             var engine = Engine();
             var options = new OtzariaSemanticOptions { K = k, Books = books };
+            var stats = new OtzariaSearchStats();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             for (int round = 0; round < 16; round++)
             {
                 ct.ThrowIfCancellationRequested();
+                long t0 = sw.ElapsedTicks;
                 var found = engine.SemanticSearch(vector, options);
-                if (found.NeedRows.Count == 0) return found.Hits;
+                stats.EngineMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (found.NeedRows.Count == 0) { LastOtzariaSearchStats = stats; return found.Hits; }
+                stats.Rounds++;
+                stats.Rows += found.NeedRows.Count;
+                t0 = sw.ElapsedTicks;
                 using var corpus = _openCorpus();
                 var rows = corpus as IFtsSemanticRowsCorpus
                     ?? throw new InvalidOperationException("the corpus gives no semantic rows (IFtsSemanticRowsCorpus)");
-                engine.AddVectorRows(rows.SemanticRows(found.NeedRows));
+                var read = rows.SemanticRows(found.NeedRows);
+                stats.ReadMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                t0 = sw.ElapsedTicks;
+                engine.AddVectorRows(read);
+                stats.AddMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             }
             throw new InvalidOperationException("Otzaria's semantic search kept asking for rows");
         }
+
+        /// <summary>Where the last Otzaria semantic search spent its time (diagnostics).</summary>
+        public sealed class OtzariaSearchStats
+        {
+            public int Rounds, Rows;
+            public double EngineMs, ReadMs, AddMs;
+            public override string ToString() =>
+                $"rounds {Rounds}, rows {Rows}, engine {EngineMs:F0} ms, read {ReadMs:F0} ms, add {AddMs:F0} ms";
+        }
+
+        public static OtzariaSearchStats LastOtzariaSearchStats { get; private set; }
 
         /// <summary>The library changed: rows read for Otzaria's search are dropped.</summary>
         public void OtzariaLibraryChanged()

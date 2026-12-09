@@ -56,7 +56,7 @@ static class OtzariaCheck
 
         int empty = 0;
         var times = new List<double>();
-        foreach (string q in File.ReadAllLines(queriesFile).Take(20))
+        foreach (string q in File.ReadAllLines(queriesFile).Take(20).SelectMany(q => new[] { q, q }))
         {
             var t = System.Diagnostics.Stopwatch.StartNew();
             var r = lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 });
@@ -64,7 +64,7 @@ static class OtzariaCheck
             if (!r.Ready) { Fail("search not ready: " + r.Error); break; }
             times.Add(t.Elapsed.TotalMilliseconds);
             if (r.Results.Count == 0) empty++;
-            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms");
+            Console.WriteLine($"  query {times.Count}: {r.Results.Count} hits, embed {r.EmbedMs:F0} ms, search {r.SearchMs:F0} ms, total {t.Elapsed.TotalMilliseconds:F0} ms; {FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats}");
         }
         if (empty > 0) Fail($"{empty} queries with no hits");
         if (times.Count > 1) Console.WriteLine($"median after the first: {times.Skip(1).OrderBy(x => x).ElementAt((times.Count - 1) / 2):F0} ms");
