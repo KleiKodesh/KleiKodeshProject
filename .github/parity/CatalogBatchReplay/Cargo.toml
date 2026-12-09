@@ -1,0 +1,13 @@
+[package]
+name = "catalog-batch-replay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# CI-only (.github/workflows/catalog-index-bench.yml, profile=true): replays the catalog build's
+# real document batches through the engine's add_batch so perf can show where the Rust time goes.
+
+[dependencies]
+seforim-engine = { path = "../../../code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/seforim-engine" }
+
+[profile.release]
+debug = true

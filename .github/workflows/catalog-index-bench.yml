@@ -18,6 +18,9 @@ on:
       allocator:
         description: "With deep: the native library's allocator (system | mimalloc)"
         default: "system"
+      profile:
+        description: "Sample the C# build with dotnet-trace and replay its batches through the engine under perf on Linux (one build)"
+        default: "false"
 
 permissions:
   contents: read
@@ -59,5 +62,43 @@ jobs:
           fi
           dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q $native \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
-          rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' 2>&1 | tee bench.txt
+          if [ "${{ inputs.profile }}" = "true" ]; then
+            mkdir -p /c/dump; export BENCH_DUMP_DIR='C:/dump'
+            dotnet tool install -g dotnet-trace >/dev/null; export PATH="$PATH:$USERPROFILE/.dotnet/tools"
+            dotnet-trace collect -o /c/dump/build.nettrace -- rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' 1 2>&1 | tee bench.txt
+            echo "CSHARP TOP (exclusive)"; dotnet-trace report /c/dump/build.nettrace topN -n 40 || true
+            echo "CSHARP TOP (inclusive)"; dotnet-trace report /c/dump/build.nettrace topN -n 40 --inclusive || true
+            rm -f /c/dump/build.nettrace; ls -l /c/dump
+          else
+            rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' 2>&1 | tee bench.txt
+          fi
           echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE|WIREHASH|RESULTS|RUSTTIME|INTERN)' bench.txt
+      - if: inputs.profile == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: catalog-batches, path: "C:/dump", retention-days: 1, compression-level: 1 }
+
+  replay:
+    if: inputs.profile == 'true'
+    needs: bench
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: code
+          ref: "${{ inputs.ref }}"
+      - uses: actions/download-artifact@v4
+        with: { name: catalog-batches, path: dump }
+      - name: Replay the batches under perf
+        env: { RUSTFLAGS: "-C force-frame-pointers=yes" }
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq linux-tools-common linux-tools-generic linux-tools-$(uname -r) >/dev/null || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          cargo build --release --manifest-path .github/parity/CatalogBatchReplay/Cargo.toml 2>&1 | tail -3
+          bin=.github/parity/CatalogBatchReplay/target/release/catalog-batch-replay
+          $bin dump/spec.json dump/batches.bin /tmp/replay-index
+          perf record -F 999 -g -o perf.data $bin dump/spec.json dump/batches.bin /tmp/replay-index
+          echo "RUST TOP (self)"; perf report -i perf.data --no-children --stdio --sort symbol -g none --percent-limit 0.7 2>/dev/null | grep -v '^#' | head -60
+          echo "RUST TOP (with children)"; perf report -i perf.data --children --stdio --sort symbol -g none --percent-limit 2 2>/dev/null | grep -v '^#' | head -60

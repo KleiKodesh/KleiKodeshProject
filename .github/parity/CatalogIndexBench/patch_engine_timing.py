@@ -42,6 +42,8 @@ new_batch = """            long t0 = System.Diagnostics.Stopwatch.GetTimestamp()
             BenchNativeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
             BenchWireBytes += bytes.Length;
             BenchWireHash.AppendData(bytes);
+            BenchDump?.Write(BitConverter.GetBytes(bytes.Length));
+            BenchDump?.Write(bytes); BenchDump?.Flush();
             return added;"""
 if src.count(old_batch) == 1:
     src = src.replace(old_batch, new_batch)
@@ -50,5 +52,16 @@ anchor = "        internal DocumentsWriter(DocsWriterHandle handle) { _handle = 
 src = src.replace(anchor, anchor + "\n        public static long BenchSerializeTicks, BenchNativeTicks, BenchWireBytes;"
                   + "\n        public static System.Security.Cryptography.IncrementalHash BenchWireHash ="
                   + " System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);")
-open(path, "w", encoding="utf-8", newline="").write(src)
+# BENCH_DUMP_DIR set: the first build's schema spec and batches go there for the Linux replay.
+src = src.replace(anchor, anchor + "\n        public static System.IO.FileStream? BenchDump ="
+                  + " Environment.GetEnvironmentVariable(\"BENCH_DUMP_DIR\") is string bd"
+                  + " ? System.IO.File.Create(System.IO.Path.Combine(bd, \"batches.bin\")) : null;")
+old_create = "            byte[] spec = DocsWire.Request(schemaSpecJson);"
+if src.count(old_create) != 1:
+    sys.exit("patch_engine_timing: DocumentsIndex.Create not found as expected")
+src = src.replace(old_create, old_create
+                  + "\n            if (Environment.GetEnvironmentVariable(\"BENCH_DUMP_DIR\") is string bdir"
+                  + " && !System.IO.File.Exists(System.IO.Path.Combine(bdir, \"spec.json\")))"
+                  + " System.IO.File.WriteAllText(System.IO.Path.Combine(bdir, \"spec.json\"), schemaSpecJson);")
+open(path, "w",encoding="utf-8", newline="").write(src)
 print("engine DocumentsWriter.Add patched with bench timing")
