@@ -34,7 +34,7 @@ namespace DocDesignTaskPane.HebrewNumbering
             OnPropertyChanged(name);
             _s.Save();
             HebrewNumberingFix.Apply();
-            RefreshActiveDocument();
+            if (HebrewNumberingFix.IsActive) RefreshActiveDocument();
         }
 
         /// <summary>Re-renders Hebrew numbers in the active document: Hebrew-format fields in every story, then layout
@@ -45,15 +45,39 @@ namespace DocDesignTaskPane.HebrewNumbering
             {
                 Document doc = Vsto.ActiveDocument;
                 if (doc == null) return;
-                foreach (Range story in doc.StoryRanges)
+                // One undo step for the whole refresh.
+                UndoRecord undo = doc.Application.UndoRecord;
+                bool own = !undo.IsRecordingCustomRecord;
+                if (own) undo.StartCustomRecord("Hebrew numbering");
+                try
                 {
-                    for (Range r = story; r != null; r = r.NextStoryRange)
-                        foreach (Field f in r.Fields)
-                            if (f.Code.Text.IndexOf("hebrew", System.StringComparison.OrdinalIgnoreCase) >= 0) f.Update();
+                    foreach (Range story in doc.StoryRanges)
+                        for (Range r = story; r != null; r = r.NextStoryRange)
+                            foreach (Field f in r.Fields)
+                                try { if (f.Code.Text.IndexOf("hebrew", System.StringComparison.OrdinalIgnoreCase) >= 0) f.Update(); }
+                                catch { }   // a locked/protected field must not stop the rest
+                    try { RedrawNoteMarks(doc); } catch { }
                 }
+                finally { if (own) undo.EndCustomRecord(); }
                 doc.Repaginate();
             }
             catch { }   // a refresh must never break the pane
         }
+
+        /// <summary>Word caches drawn footnote/endnote marks; toggling a Hebrew number style away and back forces a redraw.</summary>
+        static void RedrawNoteMarks(Document doc)
+        {
+            {
+                foreach (Section s in doc.Sections)
+                {
+                    FootnoteOptions fo = s.Range.FootnoteOptions;
+                    if (IsHebrew((int)fo.NumberStyle)) { var st = fo.NumberStyle; fo.NumberStyle = WdNoteNumberStyle.wdNoteNumberStyleArabic; fo.NumberStyle = st; }
+                    EndnoteOptions eo = s.Range.EndnoteOptions;
+                    if (IsHebrew((int)eo.NumberStyle)) { var st = eo.NumberStyle; eo.NumberStyle = WdNoteNumberStyle.wdNoteNumberStyleArabic; eo.NumberStyle = st; }
+                }
+            }
+        }
+
+        static bool IsHebrew(int nfc) => nfc == 45 || nfc == 47;
     }
 }
