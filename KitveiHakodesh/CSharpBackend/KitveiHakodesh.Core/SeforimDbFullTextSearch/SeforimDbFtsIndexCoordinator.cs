@@ -915,6 +915,37 @@ public sealed class SeforimDbFtsIndexCoordinator
     }
 
     /// <summary>
+    /// Otzaria's semantic search over its own vector set (<paramref name="vectorsDir"/>), resolved to lines
+    /// by this index's chunk keys: the best <paramref name="k"/> lines for Otzaria's query vector, best first.
+    /// Null while the index is not ready.
+    /// </summary>
+    public IReadOnlyList<SeforimSearch.Engine.OtzariaSemanticHit>? OtzariaSemanticSearch(
+        string vectorsDir, float[] vector, int k, ICollection<long>? books, CancellationToken ct = default)
+    {
+        EnsureIndexing();
+        if (!HasDb || !_isReady) return null;
+        lock (_lock) _activeOneShotSearches++;
+        try
+        {
+            var index = GetEngine().Index;
+            index.EnsureOtzariaVectors(vectorsDir);
+            return index.OtzariaSemanticSearch(vector, k, books, ct);
+        }
+        finally
+        {
+            lock (_lock) _activeOneShotSearches--;
+        }
+    }
+
+    /// <summary>Releases Otzaria's vector set (before it is replaced on disk); the next semantic search reopens it.</summary>
+    public void CloseOtzariaVectors()
+    {
+        SeforimDbFtsEngine? engine;
+        lock (_lock) engine = _engine;
+        engine?.Index.CloseOtzariaVectors();
+    }
+
+    /// <summary>
     /// Scoped substring candidates (SeforimDbLineSubstringSearch narrows with it): the lines inside <paramref name="ranges"/>
     /// that may hold <paramref name="query"/> as a substring, from the index — the book
     /// view's in-book search (one range: the book) and the commentary panel's (one range

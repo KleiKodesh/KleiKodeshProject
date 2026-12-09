@@ -196,7 +196,7 @@ jobs:
           $install = Join-Path $sandbox 'Install'
           $files = @(Get-ChildItem $install -Recurse -File -ErrorAction SilentlyContinue)
           Write-Host "installed files: $($files.Count)"
-          $required = 'KleiKodesh.vsto', 'KitveiHakodeshService/KitveiHakodeshService.exe', 'KitveiHakodeshService/seforim_search_native.dll', 'KitveiHakodeshService/pdfium.dll', 'KitveiHakodesh/pdfjs-dist-res/build/pdf.worker.min.mjs', 'TypingTutor/index.html'   # the folder indexes: native search engine and PDF text (PDFium)
+          $required = 'KleiKodesh.vsto', 'KitveiHakodeshService/KitveiHakodeshService.exe', 'KitveiHakodeshService/seforim_search_native.dll', 'KitveiHakodeshService/pdfium.dll', 'KitveiHakodeshService/onnxruntime.dll', 'KitveiHakodesh/pdfjs-dist-res/build/pdf.worker.min.mjs', 'TypingTutor/index.html'   # the folder indexes: native search engine and PDF text (PDFium); semantic search's query model runtime
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $install $_)) }
           Get-ChildItem (Join-Path $sandbox 'StartMenu') -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "start menu: $($_.Name)" }
           if ($p.ExitCode -ne 0 -or $missing) { throw "test install failed; missing: $($missing -join ', ')" }

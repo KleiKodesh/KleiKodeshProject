@@ -913,3 +913,33 @@ public sealed class PdfCompressListResult
     public List<string> Files { get; set; } = [];
     public string? Error { get; set; }
 }
+
+// ── Semantic search (Core SemanticSearch) ─────────────────────────
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticGradesArgs
+{
+    public string Query { get; set; } = "";
+}
+
+/// <summary>The grades of one query: parallel arrays, line id and grade (3 / 2 / 0).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticGradesResult
+{
+    public long[] LineIds { get; set; } = [];
+    public int[] Grades { get; set; } = [];
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticConsentArgs
+{
+    public bool Consent { get; set; }
+    public bool Publish { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SemanticFeedbackSendResult
+{
+    public int Sent { get; set; }
+    public string Error { get; set; } = "";
+}

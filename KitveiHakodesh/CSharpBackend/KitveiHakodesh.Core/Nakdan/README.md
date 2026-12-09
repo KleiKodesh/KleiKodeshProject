@@ -9,7 +9,7 @@ which owns the service only while a call runs. Without Kitvei Hakodesh installed
 | File | Size | Lands in the service output as |
 |---|---|---|
 | `Nakdimon.int8.ort` | 5.5 MB | `Nakdan\Nakdimon.int8.ort`: the model, 8-bit weights, ORT format |
-| `onnxruntime.dll` | 2.7 MB | `onnxruntime.dll` beside the exe: minimal ONNX Runtime 1.28.0, 64-bit |
+| `onnxruntime.dll` | from NuGet | `onnxruntime.dll` beside the exe: the full ONNX Runtime 1.28.0 (`Microsoft.ML.OnnxRuntime`), shared with semantic search since 2026-12-08 (the minimal build below is no longer shipped) |
 
 The managed wrapper comes from NuGet (`Microsoft.ML.OnnxRuntime.Managed` 1.28.0, Core csproj).
 It works under native AOT (CI check 2026-12-01: 0 trim/AOT warnings, model loads and runs).

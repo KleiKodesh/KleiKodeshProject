@@ -63,6 +63,7 @@ namespace FtsLib.Index
                 {
                     _engine = SeforimIndex.Open(_indexPath);
                     _engineMeta = stamp;
+                    if (_vectorsPath != null) _engine.OpenVectors(_vectorsPath);
                 }
                 else if (_engineMeta != stamp)
                 {
@@ -71,6 +72,62 @@ namespace FtsLib.Index
                 }
                 return _engine;
             }
+        }
+
+        // ── Otzaria's semantic search (its vectors, resolved to lines by the index's chunk keys) ──
+
+        string _vectorsPath;   // Otzaria's vector set, reopened with the engine
+
+        /// <summary>Opens Otzaria's vector set (read-only) on this index unless it is open already.</summary>
+        public void EnsureOtzariaVectors(string path)
+        {
+            var engine = Engine();
+            lock (_lock)
+            {
+                if (string.Equals(_vectorsPath, path, StringComparison.Ordinal) && ReferenceEquals(engine, _engine)) return;
+                engine.OpenVectors(path);
+                _vectorsPath = path;
+            }
+        }
+
+        /// <summary>The open vector set's info JSON ("null" when none is open).</summary>
+        public string OtzariaVectorsInfo() => Engine().VectorsInfoJson();
+
+        public void CloseOtzariaVectors()
+        {
+            lock (_lock)
+            {
+                _vectorsPath = null;
+                _engine?.CloseVectors();
+            }
+        }
+
+        /// <summary>
+        /// Otzaria's semantic search: the best <paramref name="k"/> lines for Otzaria's query vector, best
+        /// first. The engine asks for the rows it must read the lines from (Otzaria's text check); the
+        /// corpus reads them and the search runs again.
+        /// </summary>
+        public IReadOnlyList<OtzariaSemanticHit> OtzariaSemanticSearch(float[] vector, int k, ICollection<long> books, CancellationToken ct)
+        {
+            var engine = Engine();
+            var options = new OtzariaSemanticOptions { K = k, Books = books };
+            for (int round = 0; round < 16; round++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var found = engine.SemanticSearch(vector, options);
+                if (found.NeedRows.Count == 0) return found.Hits;
+                using var corpus = _openCorpus();
+                var rows = corpus as IFtsSemanticRowsCorpus
+                    ?? throw new InvalidOperationException("the corpus gives no semantic rows (IFtsSemanticRowsCorpus)");
+                engine.AddVectorRows(rows.SemanticRows(found.NeedRows));
+            }
+            throw new InvalidOperationException("Otzaria's semantic search kept asking for rows");
+        }
+
+        /// <summary>The library changed: rows read for Otzaria's search are dropped.</summary>
+        public void OtzariaLibraryChanged()
+        {
+            lock (_lock) _engine?.VectorsLibraryChanged();
         }
 
         void CloseEngine()
@@ -885,6 +942,8 @@ namespace FtsLib.Index
             long session = 0;
             int sinceCommit = 0;
             bool refreshFailed = false;
+            var semanticRows = corpus as IFtsSemanticRowsCorpus;
+            long keyedBook = long.MinValue;
             foreach (var (id, text) in ordered.ReadDocumentsInResultOrder(skip, ct))
             {
                 ct.ThrowIfCancellationRequested();
@@ -898,7 +957,16 @@ namespace FtsLib.Index
                     continue;
                 }
                 if (limit > 0 && session >= limit) break;
-                writer.Add(new LineDocument { LineId = id, Position = state.LinesDone, BookId = BlockOfNext(), Text = text ?? "" });
+                long bookId = BlockOfNext();
+                if (semanticRows != null && bookId != keyedBook)
+                {
+                    // Otzaria's chunk keys (its vectors' map to lines): the book's raw rows before
+                    // its lines; a resumed build keys its first book again.
+                    keyedBook = bookId;
+                    var rows = semanticRows.SemanticRowsOfBook(bookId);
+                    if (rows != null && rows.Count > 0) writer.BookChunkKeys(rows);
+                }
+                writer.Add(new LineDocument { LineId = id, Position = state.LinesDone, BookId = bookId, Text = text ?? "" });
                 state.LinesDone++;
                 state.LastLineId = id;
                 session++;

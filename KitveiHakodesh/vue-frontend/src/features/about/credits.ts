@@ -30,6 +30,8 @@ export const CREDIT_GROUPS: CreditGroup[] = [
       { id: 'biographies', name: 'Toldot Gedolei Yisrael (abaye)', license: 'AGPL-3.0 with attribution, non-commercial', url: 'https://github.com/abaye123/toldot-gedolei-yisrael' },
       { id: 'sefaria', name: 'Sefaria', license: 'Per text (CC0, CC BY, CC BY-SA, CC BY-NC, public domain)', url: 'https://www.sefaria.org' },
       { id: 'dicta', name: 'Dicta', license: 'Used with permission', url: 'https://dicta.org.il' },
+      { id: 'pardesSemantic', name: 'Pardes semantic model and vectors (BEREL 3.0 by Dicta, fine-tuned by Pardes)', license: 'CC BY-NC 4.0 (base model Apache 2.0)', url: 'https://github.com/efrul/Pardes' },
+      { id: 'otzariaSemantic', name: 'Otzaria semantic search: Meivin model and library vectors (Otzaria Project)', license: 'Used with permission, non-commercial', url: 'https://www.otzaria.org' },
       { id: 'hebrewbooks', name: 'HebrewBooks', license: 'Each book keeps its own rights', url: 'https://hebrewbooks.org' },
       { id: 'wiktionary', name: 'Hebrew Wiktionary', license: 'CC BY-SA 4.0', url: 'https://he.wiktionary.org' },
       { id: 'wikidata', name: 'Wikidata', license: 'CC0 1.0', url: 'https://www.wikidata.org' },

@@ -81,7 +81,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // over the tantivy engine) instead of SQLite FTS5; an fts15 folder is reset and rebuilt.
         // fts17 (2026-12-08): the engine now requires engine_options.json in the index folder; an fts16
         // index built before that has none and every search failed ("cannot read the index options").
-        public const string IndexFormatVersion = "fts17";
+        // fts18 (2026-12-08): each book's Otzaria chunk keys (the map from Otzaria's semantic vectors
+        // to lines), written with its lines.
+        public const string IndexFormatVersion = "fts18";
 
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";

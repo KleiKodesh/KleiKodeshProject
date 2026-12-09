@@ -23,6 +23,8 @@ import { ensureSnippets, snippetHtmlOf } from './fullTextSearchSnippets'
 import { bookLibraryOf, bookTitleOf, requestReferences, tocPathOf } from './fullTextSearchReferences'
 import type { FullTextSearchResult, SearchFailReason } from './fullTextSearchTypes'
 import { teamimFontStyle } from '@/utils/teamimFont'
+import SemanticGradeButtons from './semantic/SemanticGradeButtons.vue'
+import { semanticGrades, semanticStatus, semanticSetConsent } from '@/webview-host/semanticApi'
 
 
 const props = defineProps<{
@@ -63,8 +65,32 @@ const SEARCH_ERROR_MESSAGES: Record<SearchFailReason, string> = {
   indexNotReady: t('fullTextSearch.error.indexNotReady'),
   indexMerging:  t('fullTextSearch.error.indexMerging'),
   searchFailed:  t('fullTextSearch.error.searchFailed'),
+  semanticNotReady: t('fullTextSearch.error.semanticNotReady'),
 }
 const settingsStore = useSettingsStore()
+
+// Semantic mode: the grades given for this query, shown on the rows' grade buttons.
+const semanticGradeOf = ref(new Map<number, number>())
+watch(() => [settingsStore.searchSemantic, props.searchQuery, props.resultsGeneration] as const, async ([semantic, q]) => {
+  semanticGradeOf.value = new Map()
+  if (semantic && q) semanticGradeOf.value = await semanticGrades(q).catch(() => new Map<number, number>())
+}, { immediate: true })
+// Sending grades is off until the user agrees: asked once, on the first semantic results (user, 2026-12-08).
+const askConsent = ref(false)
+watch(() => settingsStore.searchSemantic && props.results.length > 0 && props.resultsVersion >= 0, async (show) => {
+  if (!show || askConsent.value) return
+  const s = await semanticStatus().catch(() => null)
+  askConsent.value = !!s && !s.feedback.asked
+}, { immediate: true })
+async function answerConsent(consent: boolean) {
+  askConsent.value = false
+  await semanticSetConsent(consent, false).catch(() => {/* asked again next time */})
+}
+function onSemanticGraded(lineId: number, grade: number | undefined) {
+  const next = new Map(semanticGradeOf.value)
+  if (grade === undefined) next.delete(lineId); else next.set(lineId, grade)
+  semanticGradeOf.value = next
+}
 
 // The scrolling list itself (windowed rows, tooltips, selection pins, copy, keyboard) is the shared
 // SearchResultsScroller; this component feeds it rows and decides what a row shows.
@@ -435,6 +461,11 @@ defineExpose({
       <span v-else-if="hasSearched && !loadedCount" class="empty-msg ui-chrome">{{ $t('fullTextSearch.noResults') }}</span>
     </div>
     <template v-else>
+      <div v-if="askConsent && settingsStore.searchSemantic" class="semantic-consent ui-chrome">
+        <span>{{ $t('fullTextSearch.semantic.consentAsk') }}</span>
+        <button @click="answerConsent(true)">{{ $t('fullTextSearch.semantic.consentYes') }}</button>
+        <button @click="answerConsent(false)">{{ $t('fullTextSearch.semantic.consentNo') }}</button>
+      </div>
       <!-- Created AT its start row; a new one (the key) for another saved row or a
            new search - see "Where the list opens" in the script. -->
       <SearchResultsScroller
@@ -466,6 +497,15 @@ defineExpose({
             @open="openResult(index, wantsNewTab($event))"
           >
             <template #actions>
+              <SemanticGradeButtons
+                v-if="settingsStore.searchSemantic"
+                :query="searchQuery"
+                :line-id="shownResults[index]!.lineId"
+                :book-id="shownResults[index]!.bookId"
+                :rank="index"
+                :grade="semanticGradeOf.get(shownResults[index]!.lineId)"
+                @graded="onSemanticGraded(shownResults[index]!.lineId, $event)"
+              />
               <button
                 v-if="previewOf(shownResults[index]!)"
                 class="preview-recenter-btn"
@@ -507,6 +547,10 @@ defineExpose({
 </template>
 
 <style scoped>
+.semantic-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; font-size: 13px;
+  border-bottom: 1px solid var(--border-color); background: var(--bg-secondary); }
+.semantic-consent button { padding: 2px 10px; border: 1px solid var(--border-color); border-radius: 4px;
+  background: var(--bg-primary); color: inherit; cursor: pointer; }
 .results-wrap {
   flex: 1;
   overflow: hidden;

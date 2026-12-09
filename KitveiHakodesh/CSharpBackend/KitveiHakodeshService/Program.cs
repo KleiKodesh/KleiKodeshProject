@@ -115,6 +115,9 @@ internal static partial class Program
         // Singleton too, so the diagnostics endpoint can trigger a trim on the same instance.
         builder.Services.AddSingleton<IdleMemoryTrimmer>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<IdleMemoryTrimmer>());
+        // Semantic search: warms the library's pack after start, keeps it up to date (Core SemanticSearch).
+        builder.Services.AddSingleton<KitveiHakodeshService.SemanticSearch.SemanticSearchService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<KitveiHakodeshService.SemanticSearch.SemanticSearchService>());
         // Downloads Otzaria's library when none is installed, and resumes a pending download on
         // start. Singleton too, so the owner watcher can see a download in progress.
         builder.Services.AddSingleton<SeforimLibraryDownloadService>();

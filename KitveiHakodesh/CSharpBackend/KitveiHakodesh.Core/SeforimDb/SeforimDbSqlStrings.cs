@@ -1441,6 +1441,24 @@ namespace KitveiHakodesh.Core.SeforimDb
             "SELECT n.lineId, n.noteIndex, n.body FROM line_note n JOIN line l ON l.id = n.lineId" +
             " WHERE l.bookId = @b ORDER BY l.lineIndex, l.id, n.noteIndex LIMIT -1 OFFSET @skip";
 
+        /// <summary>One book's notes for Otzaria's semantic chunk keys: the source line's
+        /// id, lineIndex, charPos, hasMarker, body (non-NULL), in lineIndex, id, noteIndex order.</summary>
+        internal const string SemanticBookNotes =
+            "SELECT n.lineId, l.lineIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId" +
+            " WHERE l.bookId = @b AND n.body IS NOT NULL ORDER BY l.lineIndex, l.id, n.noteIndex";
+
+        /// <summary>Lines by id for Otzaria's semantic resolver: id, content.</summary>
+        internal static string SemanticLines(SeforimDbSchema schema, int count) =>
+            "SELECT l.id, " + C_ContentColumn(schema, "l") +
+            " FROM line l" + C_ContentJoin(schema, "l") +
+            $" WHERE l.id IN ({InPlaceholders("p", count)})";
+
+        /// <summary>The notes of lines by id for Otzaria's semantic resolver: lineId, lineIndex,
+        /// charPos, hasMarker, body (non-NULL), in lineId, noteIndex order.</summary>
+        internal static string SemanticLineNotes(int count) =>
+            "SELECT n.lineId, l.lineIndex, n.charPos, n.hasMarker, n.body FROM line_note n JOIN line l ON l.id = n.lineId" +
+            $" WHERE n.lineId IN ({InPlaceholders("p", count)}) AND n.body IS NOT NULL ORDER BY n.lineId, n.noteIndex";
+
         /// <summary>Every note of the given source lines with the source placement:
         /// lineId, noteIndex, body, bookId, lineIndex. The caller keeps the notes it asked for.</summary>
         internal static string FtsFetchNotes(int count) =>

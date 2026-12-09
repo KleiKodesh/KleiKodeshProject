@@ -112,8 +112,13 @@ namespace KitveiHakodesh.Core.Settings
         public static void ClearSavedPath() =>
             AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryValueName, "");
 
+        /// <summary>Zayit's library (it comes without the Talmud scans Otzaria's has).</summary>
+        public static string ZayitDatabasePath =>
+            Path.Combine(UserProfile.RoamingAppData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db");
+
         /// <summary>
-        /// The install locations worth probing, in order. Otzaria first, then Zayit —
+        /// The install locations worth probing, in order. Otzaria first, then Zayit, then Pardes
+        /// (<see cref="PardesDbLocation"/>, its own order) —
         /// Otzaria is the primary supported source, so it wins when both are installed.
         /// Last, the copy this app downloads when neither is installed
         /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last because
@@ -122,19 +127,17 @@ namespace KitveiHakodesh.Core.Settings
         /// service (SeforimDbLocator.ResolveDefaultDbPath) already probe in; Core had it
         /// reversed, which made a settings reset settle on Zayit when both were present.
         /// </summary>
-        /// <summary>Zayit's library (it comes without the Talmud scans Otzaria's has).</summary>
-        public static string ZayitDatabasePath =>
-            Path.Combine(UserProfile.RoamingAppData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db");
-
         public static string[] DefaultLocations()
         {
             string appData = UserProfile.RoamingAppData;
-            return new[]
+            var list = new System.Collections.Generic.List<string>
             {
                 Path.Combine(appData, "otzaria", "books", "seforim.db"),
                 ZayitDatabasePath,
-                SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath,
             };
+            list.AddRange(PardesDbLocation.Candidates());
+            list.Add(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath);
+            return list.ToArray();
         }
 
         private static bool FileExists(string path)
