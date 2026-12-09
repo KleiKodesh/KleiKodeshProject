@@ -66,9 +66,17 @@ public sealed partial class SeforimDbCatalogIndex
 
         public void Add(in CatalogDocInput d)
         {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             _pending.Add(EngineDoc(d, _seq++));
+            DocBuildTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             if (_pending.Count >= Batch) Flush();
         }
+
+        /// <summary>Time spent turning inputs into engine documents (tokenizing, skeletons, keys).</summary>
+        public TimeSpan DocBuildTime { get; private set; }
+
+        /// <summary>Time spent inside the engine writer's Add (handing batches to the engine).</summary>
+        public TimeSpan EngineAddTime { get; private set; }
 
         /// <summary>An interim commit (no payload: an index without the payload is incomplete).</summary>
         public void Commit()
@@ -80,7 +88,9 @@ public sealed partial class SeforimDbCatalogIndex
         public void Flush()
         {
             if (_pending.Count == 0) return;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             writer.Add(_pending);
+            EngineAddTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             _pending.Clear();
         }
 
