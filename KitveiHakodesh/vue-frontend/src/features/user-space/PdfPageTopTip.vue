@@ -4,12 +4,12 @@
  * tooltip-style bubble under the row's button. Drawn on demand by the service (pdfPageImages `pageTop`, PDFium), only when the
  * reader asks; closes on a click outside, Escape or the button again.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onClickOutside, onKeyStroke, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { logError } from '@/utils/errorLog'
-import { pageImageWidth, pdfPageImage } from './pdfPageImages'
+import { isWithdrawn, pageImageWidth, pdfPageImage } from './pdfPageImages'
 
 const props = defineProps<{ path: string; page: number; anchor: DOMRect; ignore?: HTMLElement | null }>()
 const emit = defineEmits<{ close: [] }>()
@@ -24,9 +24,12 @@ const style = computed(() => {
 
 const url = ref<string | null>(null)
 const failed = ref(false)
+/** Withdrawn when the bubble closes before its image came (it is then never drawn). */
+const asking = new AbortController()
+onBeforeUnmount(() => asking.abort())
 onMounted(() => {
-  pdfPageImage(props.path, props.page, pageImageWidth(width.value, hostWindow.devicePixelRatio || 1), [], NaN, false, [], true)
-    .then((got) => { if (got.url) url.value = got.url; else failed.value = true })
+  pdfPageImage(props.path, props.page, pageImageWidth(width.value, hostWindow.devicePixelRatio || 1), [], NaN, false, [], true, asking.signal)
+    .then((got) => { if (isWithdrawn(got)) return; if (got.url) url.value = got.url; else failed.value = true })
     .catch((e) => { failed.value = true; logError(`folder search: the top of page ${props.page} of ${props.path}`, e) })
 })
 

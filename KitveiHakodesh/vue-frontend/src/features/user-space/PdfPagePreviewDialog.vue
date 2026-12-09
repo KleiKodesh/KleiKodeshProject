@@ -4,7 +4,7 @@ import { useEventListener } from '@vueuse/core'
 import DialogShell from '@/components/DialogShell.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
+import { isWithdrawn, pageImageWidth, pdfPageImage, type PageImage } from './pdfPageImages'
 
 /**
  * A PDF hit's whole page, in a dialog over the results (the row's eye button): the page drawn by the service like the row's
@@ -26,10 +26,16 @@ const MIN_ZOOM = 0.5
 const MAX_ZOOM = 4
 function setZoom(next: number) { zoom.value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next)) }
 
+/** The drawing asked last: withdrawn by a newer zoom or the dialog closing, so a closed preview is never drawn. */
+let asking: AbortController | null = null
+onBeforeUnmount(() => asking?.abort())
 function load() {
   const width = pageImageWidth(cssWidth.value * zoom.value, hostWindow.devicePixelRatio || 1)
   const asked = zoom.value
-  void pdfPageImage(props.path, props.page, width, props.words, NaN, true, props.positions ?? []).then((got) => {
+  asking?.abort()
+  asking = new AbortController()
+  void pdfPageImage(props.path, props.page, width, props.words, NaN, true, props.positions ?? [], false, asking.signal).then((got) => {
+    if (isWithdrawn(got)) return
     if (asked !== zoom.value && image.value) return   // zoomed again meanwhile: that drawing is coming
     if (got.url) image.value = got
     else if (!image.value) failed.value = true

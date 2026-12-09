@@ -48,7 +48,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private Timer? _fileReadsIdle;
     private const int FileReadsIdleMs = 30_000;
     /// <summary>The indexes' files-indexed counts summed at the last status report: a change means a file was re-indexed.</summary>
-    private long _filesIndexedSeen;
+    private long _filesIndexedSeen;   // the first report may drop reads once: none are open before the first search
     /// <summary>The latest searches, kept for the snippets of the rows their pages show (one per tab, a few at most); each closed when
     /// it falls out (unless still streaming), and all by a removal, a set rebuild and the shutdown.</summary>
     private readonly List<UserSpaceFolderIndexSearch.Live> _lives = new();

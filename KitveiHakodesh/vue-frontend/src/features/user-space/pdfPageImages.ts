@@ -5,7 +5,7 @@
  * strips are kept; an older one is dropped (its URL revoked). What makes this fast, with measurements: README.md "PDF results".
  *
  * FAST: the service draws one page at a time (one PDFium lock), so at most MAX_IN_FLIGHT calls are out at once and the rest wait
- * here, NEWEST FIRST: the rows the reader stopped on are drawn before the ones scrolled past. A waiting ask whose rows all left
+ * here, NEWEST FIRST (an image the reader clicked for - the whole page, the page top - before any strip): the rows the reader stopped on are drawn before the ones scrolled past. A waiting ask whose rows all left
  * (their `signal` aborted) is dropped without a call - scrolling through many rows queues nothing.
  */
 import { pdfPageImages } from '@/webview-host/bridge'
@@ -39,6 +39,8 @@ interface Ask {
   /** The askers still waiting (an ask without a signal counts for good). */
   waiting: number
   started: boolean
+  /** Asked by the reader's own click (the whole page, the page top): drawn before any waiting strip. */
+  urgent: boolean
 }
 const asks = new Map<string, Ask>()
 /** Asks not yet sent, oldest first (the newest is sent next). */
@@ -85,7 +87,7 @@ export function pdfPageImage(path: string, page: number, widthPx: number, words:
   } else {
     let resolve!: (image: PageImage) => void
     const promise = new Promise<PageImage>((r) => { resolve = r })
-    ask = { key, promise, resolve, waiting: 1, started: false, run: () => draw(path, page, widthPx, words, center, wholePage, positions, pageTop) }
+    ask = { key, promise, resolve, waiting: 1, started: false, urgent: wholePage || pageTop, run: () => draw(path, page, widthPx, words, center, wholePage, positions, pageTop) }
     asks.set(key, ask)
     queue.push(ask)
   }
@@ -107,7 +109,10 @@ function withdraw(ask: Ask) {
 
 function pump() {
   while (inFlight < MAX_IN_FLIGHT && queue.length) {
-    const ask = queue.pop()!
+    // the newest click-asked image first, else the newest strip
+    let at = queue.length - 1
+    for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.urgent) { at = i; break }
+    const ask = queue.splice(at, 1)[0]!
     ask.started = true
     inFlight++
     void ask.run().then(({ image, bytes }) => {
