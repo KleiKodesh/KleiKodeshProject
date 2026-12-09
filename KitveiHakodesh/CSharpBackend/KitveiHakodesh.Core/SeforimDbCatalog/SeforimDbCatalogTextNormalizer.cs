@@ -169,6 +169,30 @@ public static class SeforimDbCatalogTextNormalizer
     public static List<string> Tokenize(string text)
     {
         var tokens = new List<string>();
+        TokenizeInto(tokens, text);
+        return tokens;
+    }
+
+    /// <summary>
+    /// <c>Tokenize(prefixText + " / " + rest)</c>, given <paramref name="prefixTokens"/> =
+    /// <c>Tokenize(prefixText)</c>: only <paramref name="rest"/> is tokenized. Identical in every
+    /// case, because the path separator raw word cuts every cross-word rule: an abbreviation
+    /// never matches across it (TryMatchAbbrev's window stops at it), the numeral rule's
+    /// look-back sees the separator, and the separator emits no token. The one state that
+    /// does carry over, the previous emitted token (the daf/amud rule in
+    /// EmitNormalizedToken), is the prefix's last token, present here because the loop
+    /// continues on a copy of the prefix's tokens.
+    /// </summary>
+    public static List<string> TokenizeAfterPathSeparator(IReadOnlyList<string> prefixTokens, string rest)
+    {
+        var tokens = new List<string>(prefixTokens.Count + 8);
+        tokens.AddRange(prefixTokens);
+        TokenizeInto(tokens, " " + PathSeparator + " " + rest);
+        return tokens;
+    }
+
+    private static void TokenizeInto(List<string> tokens, string text)
+    {
         var raws = SplitWords(text);
         for (int i = 0; i < raws.Length; )
         {
@@ -185,7 +209,6 @@ public static class SeforimDbCatalogTextNormalizer
             EmitNormalizedToken(raws[i], tokens);
             i++;
         }
-        return tokens;
     }
 
     /// <summary>

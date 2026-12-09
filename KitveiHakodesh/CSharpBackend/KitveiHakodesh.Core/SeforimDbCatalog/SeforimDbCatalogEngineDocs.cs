@@ -96,17 +96,58 @@ public sealed partial class SeforimDbCatalogIndex
             _batch.Clear();
         }
 
+        /// <summary>The joint between a path's segments ("title / chapter / section").</summary>
+        private const string PathJoint = " / ";
+
+        /// <summary>A text's tokens, memoized. A path continues its parent's tokens (the parent
+        /// is almost always memoized: it was the previous document's path), so only the last
+        /// segment is tokenized; identical to tokenizing the whole path
+        /// (<see cref="SeforimDbCatalogTextNormalizer.TokenizeAfterPathSeparator"/>).</summary>
         private List<string> TokensOf(string text)
         {
             _tokenizeCalls++;
             if (_tokensByText.TryGetValue(text, out var tokens)) return tokens;
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            _tokenizeDepth++;
+            try
+            {
+                int joint = text.LastIndexOf(PathJoint, StringComparison.Ordinal);
+                tokens = joint > 0
+                    ? SeforimDbCatalogTextNormalizer.TokenizeAfterPathSeparator(TokensOf(text[..joint]), text[(joint + PathJoint.Length)..])
+                    : SeforimDbCatalogTextNormalizer.Tokenize(text);
+            }
+            finally { _tokenizeDepth--; }
             if (_tokensByText.Count >= MaxMemoized) _tokensByText.Clear();
-            tokens = SeforimDbCatalogTextNormalizer.Tokenize(text);
             _tokensByText[text] = tokens;
             _tokenizeMisses++;
-            _tokenizeTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+            if (_tokenizeDepth == 0) _tokenizeTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             return tokens;
+        }
+
+        private int _tokenizeDepth;
+        private readonly Dictionary<string, string[]> _keysByText = new(StringComparer.Ordinal);
+
+        /// <summary>A text's quoted-acronym keys, memoized. The keys are per word (whitespace
+        /// words, one key at most each), so a path's keys are its parent's plus its last
+        /// segment's: the same set as reading the whole path.</summary>
+        private string[] KeysOf(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return [];
+            if (_keysByText.TryGetValue(text, out var keys)) return keys;
+            int joint = text.LastIndexOf(PathJoint, StringComparison.Ordinal);
+            if (joint > 0)
+            {
+                var set = new HashSet<string>(KeysOf(text[..joint]), StringComparer.Ordinal);
+                set.UnionWith(KeysOf(text[(joint + PathJoint.Length)..]));
+                keys = [.. set];
+            }
+            else
+            {
+                keys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(text) is { } found ? [.. found] : [];
+            }
+            if (_keysByText.Count >= MaxMemoized) _keysByText.Clear();
+            _keysByText[text] = keys;
+            return keys;
         }
 
         private string SkeletonTermOf(string word)
@@ -165,9 +206,9 @@ public sealed partial class SeforimDbCatalogIndex
                 var words = new List<string>(TokensOf(d.authors!));
                 foreach (var w in words) skeleton.Add(SkeletonTermOf(w));
                 long authorKeysStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                var authorKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(d.authors);
+                var authorKeys = KeysOf(d.authors);
                 _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(authorKeysStart);
-                if (authorKeys is not null) words.AddRange(TokensOf(string.Join(" ", authorKeys)));
+                if (authorKeys.Length > 0) words.AddRange(TokensOf(string.Join(" ", authorKeys)));
                 b.AddTokens(FieldAuthor, d.authors!, words);
             }
             b.AddTokens(FieldVariantSkeleton, "", skeleton);
@@ -192,7 +233,10 @@ public sealed partial class SeforimDbCatalogIndex
                 b.AddU64(FieldLeafAddsTitleWordDv, leafWords.Exists(w => !titleWords.Contains(w)) ? 1UL : 0UL);
             }
             long keysStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            var quotedKeys = QuotedKeysOf(d.fullTocPath, d.catalogPath, d.authors);
+            // Every quoted-acronym key of the path, the catalog path and the authors, from the memo.
+            var quotedKeys = new HashSet<string>(KeysOf(d.fullTocPath), StringComparer.Ordinal);
+            quotedKeys.UnionWith(KeysOf(d.catalogPath));
+            quotedKeys.UnionWith(KeysOf(d.authors));
             _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(keysStart);
             foreach (string key in quotedKeys) b.AddString(FieldQuotedKey, key);
         }

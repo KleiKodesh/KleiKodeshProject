@@ -746,17 +746,6 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         return value;
     }
 
-    /// <summary>The distinct quoted-acronym keys of the given texts (null entries skipped).</summary>
-    private static HashSet<string> QuotedKeysOf(params string?[] texts)
-    {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var text in texts)
-        {
-            var found = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(text);
-            if (found is not null) keys.UnionWith(found);
-        }
-        return keys;
-    }
 
     /// <summary>Index one TOC tree (regular or alt): title-variant roots are dropped
     /// from the PATHS (display only — "בראשית / בראשית / פרק א" would be noise), then
