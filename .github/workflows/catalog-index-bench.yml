@@ -1,0 +1,48 @@
+name: Catalog index bench
+
+# Builds the real catalog (title + TOC) index over the Otzaria seforim.db and prints where the
+# build spends its time. Read the BUILD / STAGES lines at the end of the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The commit/branch to measure"
+        default: "master"
+      runs:
+        description: "Builds in a row (the first one reads the DB cold)"
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: code
+          ref: "${{ inputs.ref }}"
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Download Otzaria seforim.db (streamed)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          command -v zstd >/dev/null || choco install zstandard -y --no-progress
+          mkdir -p /c/dlwork
+          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
+          for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
+          echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
+      - name: Build the catalog index and time it
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' | tee bench.txt
+          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES)' bench.txt

@@ -338,7 +338,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
                 Interlocked.Exchange(ref _failedBuilds, 0);
                 _gaveUp = false;
                 _log(CatalogIndexLogLevel.Information,
-                    $"catalog TOC index build complete — {docs} docs in {sw.Elapsed.TotalSeconds:F1}s (switched atomically)",
+                    $"catalog TOC index build complete — {docs} docs in {sw.Elapsed.TotalSeconds:F1}s (switched atomically); stages: {GetIndex(databasePath).LastBuildStages}",
                     null);
             }
             catch (OperationCanceledException)

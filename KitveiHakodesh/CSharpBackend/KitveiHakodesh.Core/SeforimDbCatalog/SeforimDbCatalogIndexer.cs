@@ -286,6 +286,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     /// </summary>
     public int BuildAndSwitch(string dbHash, Action<int, int>? onProgress = null, CancellationToken ct = default)
     {
+        var stages = new BuildStageTimer();
         IndexLease lease;
         lock (_lock)
         {
@@ -302,19 +303,58 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         {
             using var writer = lease.Index.OpenWriter(BuildHeapBytes);
             var sink = new EngineCatalogDocSink(writer);
-            int docCount = BuildInPlace(sink, onProgress, ct);
+            int docCount = BuildInPlace(sink, onProgress, stages, ct);
             // Build finished: publish the hash with the last documents (the Tanach verse
             // pass), then merge to one segment.
             sink.Flush();
             writer.Commit(dbHash);
+            stages.Mark("final commit");
             writer.Merge();
+            stages.Mark("merge");
             lease.Index.Reload();
+            stages.Mark("reload");
+            LastBuildStages = stages.Describe();
             return docCount;
         }
         finally
         {
             lock (_lock) _building = false;
         }
+    }
+
+    /// <summary>Where the last finished build spent its time, one "stage Ns" item per stage
+    /// plus the time spent in mid-build commits; null before the first build. Logged with
+    /// the build-complete line.</summary>
+    public string? LastBuildStages { get; private set; }
+
+    /// <summary>Times the build's stages back to back, and the mid-build commits apart.</summary>
+    private sealed class BuildStageTimer
+    {
+        private readonly System.Diagnostics.Stopwatch _total = System.Diagnostics.Stopwatch.StartNew();
+        private readonly List<string> _stages = [];
+        private TimeSpan _stageStart;
+        private TimeSpan _commitTime;
+        private int _commits;
+
+        public void Mark(string stage)
+        {
+            TimeSpan now = _total.Elapsed;
+            _stages.Add($"{stage} {(now - _stageStart).TotalSeconds:F1}s");
+            _stageStart = now;
+        }
+
+        public void TimeCommit(Action commit)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            commit();
+            _commitTime += sw.Elapsed;
+            _commits++;
+        }
+
+        public string Describe() =>
+            string.Join(", ", _stages)
+            + $"; mid-build commits {_commits} taking {_commitTime.TotalSeconds:F1}s (inside the stages above)"
+            + $"; total {_total.Elapsed.TotalSeconds:F1}s";
     }
 
     /// <summary>The build writer's heap (Lucene's RAM buffer was the same).</summary>
@@ -364,8 +404,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         return true;
     }
 
-    private int BuildInPlace(ICatalogDocSink writer, Action<int, int>? onProgress, CancellationToken ct)
+    private int BuildInPlace(ICatalogDocSink writer, Action<int, int>? onProgress, BuildStageTimer stages, CancellationToken ct)
     {
+        stages.Mark("close + wipe old index");
         using var session = SeforimDbQueries.OpenScanSession(dbPath, scanTuning: false);
         var categoryList = session.ReadCatalogIndexCategories();
         var books = session.ReadCatalogIndexBooks();
@@ -408,8 +449,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         void Progress(int done, int total)
         {
             onProgress?.Invoke(done, total);
-            writer.Commit();
+            stages.TimeCommit(writer.Commit);
         }
+        stages.Mark("read catalog");
 
         var bookMeta = books.ToDictionary(b => b.Id, b => b);
         // Per-book doc sequence: 0 = the book-title doc, then TOC entries in original
@@ -435,7 +477,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             ct.ThrowIfCancellationRequested();
             // Refresh the live reader during the title pass too, so book titles are
             // searchable long before the first 1000 TOC books are done.
-            if (docCount > 0 && docCount % 2000 == 0) writer.Commit();
+            if (docCount > 0 && docCount % 2000 == 0) stages.TimeCommit(writer.Commit);
             writer.Add(new CatalogDocInput(
                 catalogPath: catalogPathByBook.GetValueOrDefault(b.Id, ""),
                 authors: b.Authors,
@@ -450,6 +492,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 mainWork: mainWorkByBook.GetValueOrDefault(b.Id)));
             docCount++;
         }
+        stages.Mark("book titles");
 
         // Regular TOC docs — one per entry, full root→leaf path prefixed by the title.
         foreach (var group in StreamTocRowsByBook(session))
@@ -460,6 +503,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 catalogPathByBook.GetValueOrDefault(group.BookId, ""), ancestorsByBook.GetValueOrDefault(group.BookId, []), RegularTocStructureId, mainWorkByBook);
             if (++bookNo % CommitEveryBooks == 0) Progress(bookNo, books.Count);
         }
+        stages.Mark("contents");
 
         // Extra libraries' regular TOC docs (their alt structures are not read: the community libraries have none).
         foreach (var library in libraryScans)
@@ -488,8 +532,10 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
 
         // 1+2. The normal index is complete — commit it before the slower verse pass,
         // and refresh so every book/TOC entry is searchable before verses stream in.
-        writer.Commit();
+        stages.Mark("extra libraries + alt contents");
+        stages.TimeCommit(writer.Commit);
         Progress(books.Count, books.Count);
+        stages.Mark("commit before verses");
 
         // 3-5. Second pass, Tanach only: the seforim DB's Tanach TOCs stop at chapters,
         // so verse-level entries are generated from the LINE TEXT and added as ordinary
@@ -497,7 +543,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         // is left OPEN — the caller writes the ver file, does the final NRT refresh (so
         // the verses become visible), then disposes it.
         docCount += IndexTanachVerses(writer, session, mainBooks, TreeOrder, catalogPathByBook, ancestorsByBook, mainWorkByBook, ct);
-        writer.Commit();
+        stages.Mark("Tanach verses");
+        stages.TimeCommit(writer.Commit);
+        stages.Mark("commit after verses");
         return docCount;
     }
 
