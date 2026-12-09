@@ -332,6 +332,52 @@ internal static class UserSpaceFolderIndexSearch
             lock (FileLock(path)) return ReadTextLocked(path, block, noteIndex, out label);
         }
 
+        /// <summary>Each block's TOC path: the document's headings over it, from the top level down (empty = none). FAST: the
+        /// headings come from the file's kept FastDocView index (read once with it), no text is read. Null when the file cannot be
+        /// read now (reported in full).</summary>
+        public string[][]? TocPaths(string path, IReadOnlyList<int> blocks)
+        {
+            lock (FileLock(path))
+            {
+                lock (_sync) if (_disposed) return null;
+                IWordWindowedDocument? document = Get(path);
+                if (document is null) return null;
+                IReadOnlyList<WordDocumentHeading> headings = document.Headings;
+                var paths = new string[blocks.Count][];
+                var chain = new List<WordDocumentHeading>();
+                for (int i = 0; i < blocks.Count; i++)
+                {
+                    chain.Clear();
+                    foreach (WordDocumentHeading heading in headings)
+                    {
+                        if (heading.BlockIndex > blocks[i]) break;
+                        while (chain.Count > 0 && chain[^1].Level >= heading.Level) chain.RemoveAt(chain.Count - 1);
+                        chain.Add(heading);
+                    }
+                    paths[i] = chain.Select(h => h.Text.Trim()).Where(t => t.Length > 0).ToArray();
+                }
+                return paths;
+            }
+        }
+
+        /// <summary>The texts of blocks <paramref name="from"/> .. (at most <paramref name="count"/>), as indexed, and the document's
+        /// block count (its kept index is complete). Null when the file cannot be read now (reported in full).</summary>
+        public (string[] Texts, int BlockCount)? Blocks(string path, int from, int count)
+        {
+            lock (FileLock(path))
+            {
+                lock (_sync) if (_disposed) return null;
+                IWordWindowedDocument? document = Get(path);
+                if (document is null) return null;
+                try { return (UserSpaceFolderIndexFastDocViewText.ReadBlockRange(document, from, count), document.KnownBlockCount); }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    HandledErrorLog.Report($"Folder index: could not read blocks {from}+{count} of {path}", exception);
+                    return null;
+                }
+            }
+        }
+
         private string? ReadTextLocked(string path, int block, int noteIndex, out string label)
         {
             label = "";

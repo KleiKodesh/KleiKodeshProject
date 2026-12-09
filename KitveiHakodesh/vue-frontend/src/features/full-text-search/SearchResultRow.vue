@@ -18,9 +18,11 @@ const props = withDefaults(defineProps<{
   pathIsFilePath?: boolean
   /** Draw the path as a gray subtitle line under the title, not inline after it. */
   pathAsSubtitle?: boolean
+  /** The subtitle (when `path` is not drawn as it) is a file-system path: drawn left to right. */
+  subtitleIsFilePath?: boolean
   /** The keyboard highlight (useInputListNavigation). */
   focused?: boolean
-}>(), { subtitle: '', path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, focused: false })
+}>(), { subtitle: '', path: '', tooltip: '', pathIsFilePath: false, pathAsSubtitle: false, subtitleIsFilePath: false, focused: false })
 
 const emit = defineEmits<{ open: [event: MouseEvent] }>()
 /** The gray line under the title: the path itself when drawn as a subtitle, else the given subtitle. */
@@ -37,7 +39,7 @@ const subtitleText = computed(() => (props.pathAsSubtitle ? props.path : props.s
       </template>
       <slot name="actions" />
     </div>
-    <div v-if="subtitleText" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathIsFilePath && pathAsSubtitle }">{{ subtitleText }}</span></div>
+    <div v-if="subtitleText" class="result-subtitle" :title="tooltip"><span class="subtitle-text" :class="{ 'file-path': pathAsSubtitle ? pathIsFilePath : subtitleIsFilePath }">{{ subtitleText }}</span></div>
     <slot />
   </div>
 </template>

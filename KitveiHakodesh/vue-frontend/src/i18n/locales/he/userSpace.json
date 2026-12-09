@@ -42,6 +42,7 @@
   "folderSearchPdfPage": "עמוד {page}:",
   "folderSearchShowText": "הצג טקסט",
   "folderSearchShowPage": "הצג את הדף",
+  "folderSearchShowPageTop": "הצג את ראש הדף (היכן בספר)",
   "folderSearchShowWholePage": "הצג את הדף כולו",
   "folderSearchPageFailed": "לא ניתן להציג את הדף.",
   "folderIndex": {

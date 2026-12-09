@@ -12,7 +12,7 @@ public sealed record PdfStripImage(byte[] Png, float[] Marks);
 /// <see cref="WholePage"/>: the whole page instead of a strip (the row's page preview), its words boxed the same way.
 /// <see cref="Positions"/>: the hit's matched word positions from the index (the engine's word numbering of this page's text,
 /// <see cref="FtsLib.Tokenization.WordPositions"/>): those exact words are boxed, <see cref="Words"/> only when there are none.</summary>
-public readonly record struct PdfStripRequest(int Page, string[] Words, float Center, bool WholePage = false, int[]? Positions = null);
+public readonly record struct PdfStripRequest(int Page, string[] Words, float Center, bool WholePage = false, int[]? Positions = null, bool PageTop = false);
 
 /// <summary>
 /// Strips of PDF pages drawn with PDFium for the folder search's PDF results (each row shows the strip of its page around its
@@ -29,6 +29,8 @@ public static class PdfiumPageImages
     private const int MaxWidthPx = 2000;
     /// <summary>Every strip's height as a share of the page's width: a few lines around the words.</summary>
     public const double StripHeightOfWidth = 0.24;
+    /// The page's top (<see cref="PdfStripRequest.PageTop"/>) as a share of the page's height: its running head, which tells where in the book the page is.
+    public const double PageTopOfHeight = 0.12;
 
     /// <summary>The strips asked for, drawn <paramref name="widthPx"/> wide, in the order asked; null for a page missing or not
     /// drawable. Throws IOException / UnauthorizedAccessException when the file cannot be opened, InvalidDataException when PDFium
@@ -58,12 +60,12 @@ public static class PdfiumPageImages
             double width = PdfiumNative.GetPageWidthF(page), height = PdfiumNative.GetPageHeightF(page);
             if (width <= 0 || height <= 0) return null;
             // the words' boxes in page points (top-down); the strip centred on them, else on the hit's rough place
-            var boxes = strip.Words.Length > 0 || strip.Positions is { Length: > 0 } ? WordBoxesLocked(page, strip, height) : [];
-            double stripHeight = strip.WholePage ? height : Math.Min(height, width * StripHeightOfWidth);
+            var boxes = !strip.PageTop && (strip.Words.Length > 0 || strip.Positions is { Length: > 0 }) ? WordBoxesLocked(page, strip, height) : [];
+            double stripHeight = strip.WholePage ? height : strip.PageTop ? height * PageTopOfHeight : Math.Min(height, width * StripHeightOfWidth);
             double center = boxes.Count > 0
                 ? (boxes.Min(b => b.T) + boxes.Max(b => b.B)) / 2
                 : (float.IsNaN(strip.Center) ? 0.5 : Math.Clamp(strip.Center, 0f, 1f)) * height;
-            double top = Math.Clamp(center - stripHeight / 2, 0, height - stripHeight);
+            double top = strip.PageTop ? 0 : Math.Clamp(center - stripHeight / 2, 0, height - stripHeight);
             // FAST: the bitmap is only the strip - the page is drawn shifted up by topPx, so PDFium scales and fills just these
             // rows (about half the time of the whole page), and 8-bit gray keeps the PNG to a third
             double scale = widthPx / width;

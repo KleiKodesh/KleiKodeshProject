@@ -17,6 +17,8 @@ public sealed class PdfPageImagesRequest
     /// <summary>Per strip: the hit's matched word positions from the index (0-based, the engine's word numbering of the page's
     /// text): those words are boxed exactly. Missing or empty = <see cref="Words"/> found in the text.</summary>
     public int[][] Positions { get; set; } = [];
+    /// <summary>Per strip: the page's top instead (its running head: where in the book the page is). Missing = strips.</summary>
+    public bool[] PageTops { get; set; } = [];
     /// <summary>Per strip: the whole page instead (the page preview). Missing = strips.</summary>
     public bool[] WholePages { get; set; } = [];
     /// <summary>The drawn width in pixels (the row's width times the screen's pixel ratio).</summary>
@@ -43,7 +45,7 @@ public static class PdfPageImagesCommand
         var asks = new PdfStripRequest[count];
         for (int i = 0; i < count; i++)
             asks[i] = new PdfStripRequest(request.Pages[i], i < request.Words.Length ? request.Words[i] ?? [] : [], i < request.Centers.Length ? request.Centers[i] : float.NaN,
-                i < request.WholePages.Length && request.WholePages[i], i < request.Positions.Length ? request.Positions[i] ?? [] : []);
+                i < request.WholePages.Length && request.WholePages[i], i < request.Positions.Length ? request.Positions[i] ?? [] : [], i < request.PageTops.Length && request.PageTops[i]);
         PdfStripImage?[] images;
         try { images = PdfiumPageImages.Render(request.Path, asks, request.WidthPx, cancel); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)

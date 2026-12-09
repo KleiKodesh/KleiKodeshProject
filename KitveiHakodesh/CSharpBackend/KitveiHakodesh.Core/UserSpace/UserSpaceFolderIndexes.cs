@@ -38,6 +38,15 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private UserSpaceIndexSet? _set;
     private List<UserSpaceFolderIndexEntry> _setEntries = new();
     private readonly object _setLock = new();
+    /// <summary>The indexed files opened for TOC paths and previews (their kept FastDocView indexes), over the entries they were
+    /// opened for; replaced when the entries change.</summary>
+    private UserSpaceFolderIndexSearch.OpenDocuments? _fileReads;
+    private List<UserSpaceFolderIndexEntry> _fileReadEntries = [];
+    /// <summary>When <see cref="_fileReads"/> was last used (Environment.TickCount64); idle past <see cref="FileReadsIdleMs"/> it is
+    /// closed, so no opened file (its FastDocView index, headings) stays in memory after the reader stops looking.</summary>
+    private long _fileReadsUsed;
+    private Timer? _fileReadsIdle;
+    private const int FileReadsIdleMs = 30_000;
     /// <summary>The latest searches, kept for the snippets of the rows their pages show (one per tab, a few at most); each closed when
     /// it falls out (unless still streaming), and all by a removal, a set rebuild and the shutdown.</summary>
     private readonly List<UserSpaceFolderIndexSearch.Live> _lives = new();
@@ -234,6 +243,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             using (await _searchGate.WriteAsync(CancellationToken.None).ConfigureAwait(false))      // no search reads it now
             {
                 CloseLives();
+                DropFileReads();   // its files may hold the index directory being deleted
                 DetachSet();
                 foreach (UserSpaceFolderIndexEntry other in Entries()) other.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
                 entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
@@ -406,6 +416,89 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     }
 
     /// <summary>
+    /// The TOC paths of indexed files' hits (FastDocView formats): the headings over each hit's block. FAST: the headings come with
+    /// the file's kept FastDocView index (opened once and kept a while), no text is read.
+    /// </summary>
+    public async Task<UserSpaceFolderIndexTocPathsResult> TocPathsAsync(UserSpaceFolderIndexTocPathsRequest request, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        if (request.Paths.Length != request.Blocks.Length) throw new ArgumentException("Paths and Blocks differ in length.");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        (IDisposable reading, _, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        using (reading)
+        {
+            UserSpaceFolderIndexSearch.OpenDocuments reads = FileReads(all);
+            var result = new UserSpaceFolderIndexTocPathsResult { Paths = new string[request.Paths.Length][] };
+            await Task.Run(() =>
+            {
+                foreach (var file in Enumerable.Range(0, request.Paths.Length).GroupBy(i => request.Paths[i], StringComparer.OrdinalIgnoreCase))
+                {
+                    int[] rows = file.ToArray();
+                    string[][]? paths = reads.TocPaths(file.Key, rows.Select(i => request.Blocks[i]).ToArray());
+                    for (int k = 0; k < rows.Length; k++) result.Paths[rows[k]] = paths?[k] ?? [];
+                }
+                reads.Trim();
+            }, linked.Token).ConfigureAwait(false);
+            return result;
+        }
+    }
+
+    /// <summary>A range of an indexed file's blocks, as indexed (the result row's preview scrolls through the file with them).</summary>
+    public async Task<UserSpaceFolderIndexBlocksResult> BlocksAsync(UserSpaceFolderIndexBlocksRequest request, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        (IDisposable reading, _, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        using (reading)
+        {
+            UserSpaceFolderIndexSearch.OpenDocuments reads = FileReads(all);
+            var read = await Task.Run(() => reads.Blocks(request.Path, request.From, request.Count), linked.Token).ConfigureAwait(false);
+            return read is { } got ? new UserSpaceFolderIndexBlocksResult { Texts = got.Texts, BlockCount = got.BlockCount } : new UserSpaceFolderIndexBlocksResult { BlockCount = -1 };
+        }
+    }
+
+    private UserSpaceFolderIndexSearch.OpenDocuments FileReads(List<UserSpaceFolderIndexEntry> all)
+    {
+        UserSpaceFolderIndexSearch.OpenDocuments? stale = null;
+        UserSpaceFolderIndexSearch.OpenDocuments reads;
+        lock (_setLock)
+        {
+            if (_fileReads is null || !all.SequenceEqual(_fileReadEntries))
+            {
+                stale = _fileReads;
+                _fileReads = new UserSpaceFolderIndexSearch.OpenDocuments(all);
+                _fileReadEntries = all;
+                _fileReadsIdle ??= new Timer(_ => DropIdleFileReads(), null, FileReadsIdleMs, FileReadsIdleMs);
+            }
+            _fileReadsUsed = Environment.TickCount64;
+            reads = _fileReads;
+        }
+        stale?.Dispose();   // outside the lock: it waits for a read in progress
+        return reads;
+    }
+
+    private void DropIdleFileReads()
+    {
+        lock (_setLock) if (Environment.TickCount64 - _fileReadsUsed < FileReadsIdleMs) return;
+        DropFileReads();
+    }
+
+    /// <summary>Closes the files opened for TOC paths and previews (the next call opens what it needs again).</summary>
+    private void DropFileReads()
+    {
+        UserSpaceFolderIndexSearch.OpenDocuments? closing;
+        lock (_setLock)
+        {
+            closing = _fileReads;
+            _fileReads = null;
+            _fileReadEntries = [];
+            _fileReadsIdle?.Dispose();
+            _fileReadsIdle = null;
+        }
+        closing?.Dispose();
+    }
+
+    /// <summary>
     /// The snippets of hits the page shows (its rows on screen), from the live search when <paramref name="request"/> names it; else
     /// (a restored tab, or a search since) the request's options and folders open a new live search for them (its id is returned).
     /// A hit whose text cannot be read now comes back with an empty text.
@@ -463,7 +556,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 {
                     // the lead stays the first index and the order is kept: the old set's indexes are a prefix of the new one's
                     bool grows = _set is not null && _setEntries.Count <= all.Count && _setEntries.SequenceEqual(all.Take(_setEntries.Count));
-                    if (_set is not null && !grows) CloseLives();   // not reached outside a removal (which detached already); safe anyway
+                    if (_set is not null && !grows) { CloseLives(); DropFileReads(); }   // not reached outside a removal (which detached already); safe anyway
                     _set = new UserSpaceIndexSet(all.Select(e => e.Engine).ToList());
                     _setEntries = all;
                 }
@@ -633,6 +726,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
 
     private void NotifyStatus()
     {
+        // a pass may have re-indexed a file: the opened files' stamps and kept indexes are of the last version
+        DropFileReads();
         lock (_statusSubscribers)
             foreach (var channel in _statusSubscribers) channel.Writer.TryWrite(true);
     }
@@ -655,6 +750,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
         _searchGate.WriteAsync(CancellationToken.None).GetAwaiter().GetResult();   // held to the end: nothing reads after the shutdown
         CloseLives();
+        DropFileReads();
         DetachSet();
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Index.AttachUserIndexes(Array.Empty<UserSpaceIndex>());
         foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Dispose();

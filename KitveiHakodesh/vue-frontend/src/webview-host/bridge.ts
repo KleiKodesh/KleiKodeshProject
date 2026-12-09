@@ -940,7 +940,7 @@ export async function folderIndexSnippets(request: {
  *  page's text; else around `centers[i]`, a fraction of the page's height). Per strip a grayscale PNG (empty: not drawable) and
  *  its word boxes (4 numbers each: x of the width, y of the strip; `markEnds`). `wholePages[i]`: the whole page instead. */
 // `positions`: per strip, the hit's matched word positions from the index (those exact words are boxed; empty = `words`)
-export async function pdfPageImages(request: { path: string; pages: number[]; words: string[][]; centers: number[]; wholePages?: boolean[]; positions?: number[][]; widthPx: number }): Promise<{ pngs: Uint8Array[]; markEnds: number[]; marks: number[] }> {
+export async function pdfPageImages(request: { path: string; pages: number[]; words: string[][]; centers: number[]; wholePages?: boolean[]; positions?: number[][]; pageTops?: boolean[]; widthPx: number }): Promise<{ pngs: Uint8Array[]; markEnds: number[]; marks: number[] }> {
   return serviceCall('pdfPageImages', request)
 }
 
@@ -948,6 +948,21 @@ export async function pdfPageImages(request: { path: string; pages: number[]; wo
  *  matched word positions of each (a run per hit, `positionEnds`; empty when the search is gone). */
 export async function folderIndexHitPlaces(request: { searchId: number; lineIdHighs: number[]; lineIdLows: number[] }): Promise<{ pages: number[]; positionEnds: number[]; positions: number[] }> {
   return serviceCall('userSpaceFolderIndexHitPlaces', request)
+}
+
+/** The TOC paths (outline entries from the top down) of pages of a PDF; an empty path = none over that page. */
+export async function pdfTocPaths(request: { path: string; pages: number[] }): Promise<{ paths: string[][] }> {
+  return serviceCall('pdfTocPaths', request)
+}
+
+/** The TOC paths (headings over each hit's block, top level first) of indexed files' hits in FastDocView formats. */
+export async function folderIndexTocPaths(request: { paths: string[]; blocks: number[] }): Promise<{ paths: string[][] }> {
+  return serviceCall('userSpaceFolderIndexTocPaths', request)
+}
+
+/** A range of an indexed file's blocks, as indexed, and the file's block count (-1 = cannot be read now). */
+export async function folderIndexBlocks(request: { path: string; from: number; count: number }): Promise<{ texts: string[]; blockCount: number }> {
+  return serviceCall('userSpaceFolderIndexBlocks', request)
 }
 
 /** Indexes a folder: a new index built in the background, or the indexed folder that already holds it (`created` false). */

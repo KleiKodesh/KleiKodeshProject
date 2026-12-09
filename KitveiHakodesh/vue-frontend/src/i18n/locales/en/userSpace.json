@@ -42,6 +42,7 @@
   "folderSearchPdfPage": "Page {page}:",
   "folderSearchShowText": "Show the text",
   "folderSearchShowPage": "Show the page",
+  "folderSearchShowPageTop": "Show the top of the page (where in the book it is)",
   "folderSearchShowWholePage": "Show the whole page",
   "folderSearchPageFailed": "The page could not be drawn.",
   "folderIndex": {

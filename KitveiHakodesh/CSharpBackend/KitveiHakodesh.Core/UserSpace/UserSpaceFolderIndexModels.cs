@@ -136,6 +136,39 @@ public sealed class UserSpaceFolderIndexHitPlacesResult
     public int[] Positions { get; set; } = [];
 }
 
+/// <summary>The TOC paths of indexed files' hits (FastDocView formats) the page shows: per hit its file and block.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexTocPathsRequest
+{
+    public string[] Paths { get; set; } = [];
+    public int[] Blocks { get; set; } = [];
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexTocPathsResult
+{
+    /// <summary>Per hit, in order: the headings over its block, top level first; empty = none (or the file cannot be read now).</summary>
+    public string[][] Paths { get; set; } = [];
+}
+
+/// <summary>A range of an indexed file's blocks (a result row's preview).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexBlocksRequest
+{
+    public string Path { get; set; } = "";
+    public int From { get; set; }
+    public int Count { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexBlocksResult
+{
+    /// <summary>The blocks' texts from <see cref="UserSpaceFolderIndexBlocksRequest.From"/>, as indexed ("" = a block without text).</summary>
+    public string[] Texts { get; set; } = [];
+    /// <summary>The file's block count; -1 when it cannot be read now.</summary>
+    public int BlockCount { get; set; }
+}
+
 /// <summary>Snippets for hits of an indexed folder search the page shows (its rows on screen): by the search's id while it is the
 /// live one, else (a restored tab) the same options and folders searched again for the snippets only.</summary>
 [MessagePackObject(keyAsPropertyName: true)]

@@ -87,6 +87,26 @@ public static class UserSpaceFolderIndexFastDocViewText
         return batch.Entries.Count == 1 && batch.Entries[0].Index == blockIndex ? OneLine(batch.Entries[0].Text) : "";
     }
 
+    /// <summary>The texts of blocks <paramref name="from"/> .. <paramref name="from"/> + <paramref name="count"/> - 1 (those the
+    /// document has), as <see cref="ReadAllLines"/> indexed them; a block without text gives "".</summary>
+    public static string[] ReadBlockRange(IWordWindowedDocument document, int from, int count)
+    {
+        from = Math.Max(0, from);
+        int end = Math.Min(document.KnownBlockCount, from + Math.Max(0, count));
+        if (end <= from) return [];
+        var texts = new string[end - from];
+        Array.Fill(texts, "");
+        for (int at = from; at < end;)
+        {
+            WordDocumentTextBatch batch = WordDocumentText.ReadBlocks(document, at, end - at);
+            foreach (WordDocumentEntryText entry in batch.Entries)
+                if (entry.Index >= from && entry.Index < end) texts[entry.Index - from] = OneLine(entry.Text);
+            if (batch.ReachedEnd || batch.Next <= at) break;
+            at = batch.Next;
+        }
+        return texts;
+    }
+
     /// <summary>The text and mark of one note, as <see cref="ReadAllLines"/> indexed it; null when the document has no such note now.</summary>
     public static (string Text, string Label)? ReadNote(IWordWindowedDocument document, int noteIndex)
     {

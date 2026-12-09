@@ -14,8 +14,13 @@ import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import { logError } from '@/utils/errorLog'
 import type { FolderSearchResults } from './folderSearchResults'
 import PdfHitCropView from './PdfHitCropView.vue'
-import { IconEye24Regular, IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDismiss24Regular, IconDocumentHeader24Regular, IconEye24Regular, IconTextT24Regular, IconImage24Regular } from '@iconify-prerendered/vue-fluent'
 import PdfPagePreviewDialog from './PdfPagePreviewDialog.vue'
+import PdfPageTopTip from './PdfPageTopTip.vue'
+import { blockTocPathOf, clearTocPaths, requestBlockTocPaths, requestTocPaths, tocPathOf } from './pdfTocPaths'
+import { useFolderFilePreview } from './useFolderFilePreview'
+import FullTextSearchResultPreview from '@/features/full-text-search/FullTextSearchResultPreview.vue'
+import { useI18n } from 'vue-i18n'
 
 /**
  * The folder search's results, drawn like the library search's list (FullTextSearchResultsList): a windowed
@@ -49,6 +54,7 @@ const CHUNKS_AHEAD = 2
 const SNIPPET_ROWS_AHEAD = 40
 
 const settingsStore = useSettingsStore()
+const i18n = useI18n()
 const shell = ref<InstanceType<typeof SearchResultsScroller> | null>(null)
 
 const rowCount = computed(() => { void props.version; return props.results.rowCount })
@@ -104,6 +110,7 @@ async function ensureRows(start: number, end: number): Promise<void> {
   try {
     const [gotPages, gotSnippets] = await Promise.all([pages, props.results.loadSnippets(start, last + 1, stripOnly)])
     if (gotPages || gotSnippets) snippetsVersion.value++
+    askTocPaths(start, last + 1)
     // rows the index had no place for (their line is gone) need their snippet after all
     if (gotPages && (await props.results.loadSnippets(start, last + 1, stripOnly))) snippetsVersion.value++
   } catch (e) {
@@ -111,9 +118,52 @@ async function ensureRows(start: number, end: number): Promise<void> {
   }
   const ahead = forward ? [last + 1, last + 1 + SNIPPET_ROWS_AHEAD] : [Math.max(0, start - SNIPPET_ROWS_AHEAD), start]
   void props.results.loadPdfPlaces(ahead[0]!, ahead[1]!, stripOnly)
-    .then(async (gotPlaces) => (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces)
+    .then(async (gotPlaces) => { askTocPaths(ahead[0]!, ahead[1]!); return (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces })
     .then((got) => { if (got) snippetsVersion.value++ })
     .catch((e) => logError('folder search: snippets of the next rows', e))
+}
+
+/** The TOC paths of the rows among `[start, end)` whose places are known: a PDF row's page, another file's block (their headers
+ *  show them; nothing waits on them). */
+function askTocPaths(start: number, end: number) {
+  const pages: { path: string; page: number }[] = []
+  const blocks: { path: string; block: number }[] = []
+  for (let row = start; row < Math.min(end, rowCount.value); row++) {
+    const at = props.results.blockOf(row)
+    if (isPdfRow(row)) { if (at > 0) pages.push({ path: props.results.pathOf(row), page: at }) }
+    else if (!props.results.isPending(row) && at >= 0) blocks.push({ path: props.results.pathOf(row), block: at })
+  }
+  requestTocPaths(pages)
+  requestBlockTocPaths(blocks)
+}
+/** A row's header path: a PDF row's TOC or page number (pdfHeaderPath), another file's TOC over its block ('' = none). */
+function headerPath(index: number): string {
+  if (isPdfRow(index)) return pdfHeaderPath(index)
+  const block = props.results.blockOf(index)
+  return props.results.isPending(index) || block < 0 ? '' : blockTocPathOf(props.results.pathOf(index), block) ?? ''
+}
+
+/** The eye button of a non-PDF row: the library's live preview over the file's blocks, around the hit's. */
+const filePreview = useFolderFilePreview()
+watch(() => props.generation, () => { filePreview.clearPreviews(); clearTocPaths(); pageTop.value = null })
+function fileTarget(index: number) {
+  return {
+    key: props.results.globalRow(index),
+    path: props.results.pathOf(index),
+    block: props.results.blockOf(index),
+    hitHtml: hitHtml(index),
+    toHtml: (text: string) => censorDivineNames(highlightFastDocViewSearchMatches(escapeHtml(text), props.query), settingsStore.censorOptions),
+  }
+}
+function toggleFilePreview(index: number) {
+  void filePreview.togglePreview(fileTarget(index)).catch((e) => logError('folder search: the file preview', e))
+}
+const renderPreviewHtml = (html: string) => html
+/** A PDF row's header path: the file's TOC over its page, else its page number (until the TOC is known: the page number). */
+function pdfHeaderPath(index: number): string {
+  const page = props.results.blockOf(index)
+  if (page < 1) return ''
+  return tocPathOf(props.results.pathOf(index), page) || i18n.t('userSpace.folderSearchPdfPage', { page })
 }
 
 /** A PDF hit (a pending hit is known by its file's extension until its snippet says so). */
@@ -145,6 +195,17 @@ function wordsToBox(index: number): string[] {
 
 /** The strips' zoom: the list's zoom and text size, as the text's (1 = the strip as wide as the row). */
 const stripScale = computed(() => ((props.zoom ?? 100) / 100) * (settingsStore.fontSize / 100))
+
+/** The PDF row whose page top (its running head) shows in a bubble under its button; null = none. */
+const pageTop = shallowRef<{ key: string; path: string; page: number; anchor: DOMRect; button: HTMLElement } | null>(null)
+function togglePageTop(index: number, event: MouseEvent) {
+  const path = props.results.pathOf(index)
+  const page = props.results.blockOf(index)
+  const key = `${page}|${path}`
+  if (pageTop.value?.key === key) { pageTop.value = null; return }
+  const button = event.currentTarget as HTMLElement
+  pageTop.value = { key, path, page, anchor: button.getBoundingClientRect(), button }
+}
 
 /** The PDF row whose whole page shows in the preview dialog (the eye button); null = none. */
 const preview = ref<{ path: string; page: number; words: string[]; positions: number[]; title: string } | null>(null)
@@ -280,20 +341,27 @@ function markedHtml(row: number): string {
         <SearchResultRow
           v-if="index < rowCount && snippetsVersion >= 0"
           :title="fileName(results.pathOf(index))"
-          :path="folderText(results.pathOf(index))"
+          :path="headerPath(index)"
+          :subtitle="folderText(results.pathOf(index))"
           :tooltip="tooltipOf(results.pathOf(index))"
-          path-is-file-path
-          path-as-subtitle
+          subtitle-is-file-path
           :focused="focused"
           @open="openRow(index, wantsNewTab($event))"
         >
           <span v-if="results.isNote(index)" class="note-label">{{
             $t(results.isEndnote(index) ? 'userSpace.folderSearchEndnote' : 'userSpace.folderSearchFootnote', { label: results.labelOf(index) })
           }}</span>
-          <span v-else-if="results.isPdfPage(index)" class="note-label">{{ $t('userSpace.folderSearchPdfPage', { page: results.blockOf(index) }) }}</span>
           <template v-if="isPdfRow(index)" #actions>
             <button
               class="row-mode-btn"
+              :title="$t('userSpace.folderSearchShowPageTop')"
+              :disabled="results.blockOf(index) < 1"
+              @click.stop="togglePageTop(index, $event)"
+            >
+              <IconDocumentHeader24Regular />
+            </button>
+            <button
+              class="row-mode-btn row-mode-btn--next"
               :title="$t('userSpace.folderSearchShowWholePage')"
               :disabled="results.blockOf(index) < 1"
               @click.stop="openPreview(index)"
@@ -309,8 +377,27 @@ function markedHtml(row: number): string {
               <IconTextT24Regular v-else />
             </button>
           </template>
+          <template v-else-if="!results.isNote(index)" #actions>
+            <button
+              class="row-mode-btn"
+              :title="filePreview.previewOf(results.globalRow(index)) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
+              :disabled="results.isPending(index) || results.blockOf(index) < 0"
+              @click.stop="toggleFilePreview(index)"
+            >
+              <IconDismiss24Regular v-if="filePreview.previewOf(results.globalRow(index))" />
+              <IconEye24Regular v-else />
+            </button>
+          </template>
+          <FullTextSearchResultPreview
+            v-if="!isPdfRow(index) && filePreview.previewOf(results.globalRow(index))"
+            :state="filePreview.previewOf(results.globalRow(index))!"
+            :render-html="renderPreviewHtml"
+            :load-above="() => filePreview.loadAbove(results.globalRow(index))"
+            :load-below="() => filePreview.loadBelow(results.globalRow(index))"
+            :reseed="() => filePreview.reseedPreview(results.globalRow(index))"
+          />
           <PdfHitCropView
-            v-if="isPdfRow(index) && !showsText(index)"
+            v-else-if="isPdfRow(index) && !showsText(index)"
             :path="results.pathOf(index)"
             :page="results.blockOf(index)"
             :center="results.pdfCenterOf(index)"
@@ -326,6 +413,7 @@ function markedHtml(row: number): string {
       </template>
     </SearchResultsScroller>
     <PdfPagePreviewDialog v-if="preview" v-bind="preview" @close="preview = null" />
+    <PdfPageTopTip v-if="pageTop" :key="pageTop.key" :path="pageTop.path" :page="pageTop.page" :anchor="pageTop.anchor" :ignore="pageTop.button" @close="pageTop = null" />
   </div>
 </template>
 

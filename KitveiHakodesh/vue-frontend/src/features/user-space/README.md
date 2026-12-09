@@ -21,6 +21,21 @@ row switches that row to its text, and the eye button opens the whole page in a 
 the same way with `wholePage`; Escape or a click outside closes it). Every strip has the same height (24% of the row's width; Core
 `PdfiumPageImages.StripHeightOfWidth`), and so does the loading animation that holds its place, so rows never jump.
 
+A PDF row's header shows the file's TOC over its page (its outline / bookmarks, `PdfiumOutline`: read once per file version
+and kept, then a lookup; asked for the rows on screen only, after their pages, `pdfTocPaths.ts`), as the library search shows a
+line's TOC path; a file without an outline shows the page number. The file's folder is the gray line under the title.
+
+A PDF row's page-top button (`PdfPageTopTip.vue`) shows the top of its page - the running head that tells where in the book
+the page is - in a bubble under the button: drawn on demand by the same strip call (`pageTop`, the top 12% of the page), in
+about 70 ms.
+
+Other file results (FastDocView formats) show the headings over the hit's block in their header (`userSpaceFolderIndexTocPaths`:
+the headings of the file's kept FastDocView index, which the folder index already holds - no file parse; 180 ms the first time
+a file is opened, then a lookup), and nothing when the file has none. Their eye button opens the library search's live preview
+(`FullTextSearchResultPreview`) over the file's blocks (`useFolderFilePreview.ts`, `userSpaceFolderIndexBlocks`: ~100 ms the
+first time, ~7 ms after): seeded around the hit's block, a chunk loaded at the edge the reader scrolls to, the far edge trimmed
+past 120 blocks.
+
 **pdf.js is the viewer's engine only.** Everything outside the viewer - indexing, snippets, these strips - uses PDFium in the
 service. The viewer's speed is the target to measure against, not a reason to use pdf.js here.
 
