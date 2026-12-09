@@ -42,7 +42,9 @@ jobs:
       - name: Build the catalog index and time it
         run: |
           set -o pipefail
+          python .github/parity/CatalogIndexBench/patch_engine_timing.py \
+            code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/csharp/SeforimSearch.Engine/DocumentsIndex.cs
           dotnet build -c Release .github/parity/CatalogIndexBench -o rig -v q \
             -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
           rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES)' bench.txt
+          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE)' bench.txt
