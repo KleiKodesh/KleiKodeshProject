@@ -356,10 +356,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
         </div>
       </template>
     </TocTreeSection>
-    <template v-if="editable" #actions>
+    <template v-if="editable || edit?.generating.value" #actions>
       <button
         type="button"
         class="pill-btn"
+        :disabled="!editable"
         :title="$t('pdfReader.outline.add')"
         :aria-label="$t('pdfReader.outline.add')"
         @click="addEntry()"

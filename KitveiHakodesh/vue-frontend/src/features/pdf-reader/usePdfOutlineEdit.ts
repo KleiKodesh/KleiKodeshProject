@@ -1,7 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { PdfOutline, PdfOutlineEntry } from './usePdfOutline'
-import { buildHeaderOutline } from './pdfHeaderOutline'
+import { streamHeaderOutline, type HeaderOutlineEntry } from './pdfHeaderOutline'
 
 /** One entry of saveDocument({ outline }) in our PDF.js fork (KleiKodesh/pdf.js 954500124). */
 export interface EditedOutlineItem {
@@ -26,8 +26,14 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   const dirty = shallowRef(false)
   watch(pdfDocument, () => (dirty.value = false))
 
-  /** XFA documents: the save skips their outline, so edits would be silently lost. */
-  const canEdit = computed(() => !!pdfDocument.value && !pdfDocument.value.isPureXfa)
+  /** True while the page headers are being read: the outline is locked meanwhile. */
+  const generating = shallowRef(false)
+
+  /**
+   * XFA documents: the save skips their outline, so edits would be silently lost. While the
+   * header scan fills the outline, hand edits wait (the scan replaces its rows on each update).
+   */
+  const canEdit = computed(() => !!pdfDocument.value && !pdfDocument.value.isPureXfa && !generating.value)
 
   interface Location { list: PdfOutlineEntry[]; index: number; parent: PdfOutlineEntry | null }
 
@@ -158,28 +164,51 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
     return true
   }
 
-  /** True while the page headers are being read. */
-  const generating = shallowRef(false)
-
   /**
-   * Adds a table of contents built from the running headers at the top of the pages (the
-   * scan runs in the PDF.js worker). An empty outline gets the entries as its rows; an
-   * existing one gets them under one new entry titled `groupTitle`, so nothing is replaced.
-   * Returns how many entries were added (0 = no headers found), or null when it did not run.
+   * Adds a table of contents built from the running headers at the top of the pages. The
+   * headers stream from the PDF.js worker page by page; the entries appear and are refined
+   * while the scan runs. An empty outline gets the entries as its rows; an existing one gets
+   * them under one new entry titled `groupTitle`, so nothing is replaced. Returns how many
+   * entries there are at the end (0 = no headers found), or null when it did not finish.
    */
   async function generateFromHeaders(groupTitle: string): Promise<number | null> {
     const doc = pdfDocument.value
     if (!canEdit.value || !doc || generating.value) return null
     generating.value = true
-    try {
-      const found = await buildHeaderOutline(doc)
-      if (pdfDocument.value !== doc || !found.length) return pdfDocument.value === doc ? 0 : null
+    const roots = outline.roots()
+    const group = roots.length ? { ...newEntry(groupTitle), children: [] as PdfOutlineEntry[] } : null
+    if (group) {
+      roots.push(group)
+      outline.commit()
+    }
+    /** The rows this scan added last time (replaced on each update). */
+    let added: PdfOutlineEntry[] = []
+    const place = (found: HeaderOutlineEntry[]) => {
+      if (!found.length && !added.length) return
+      const list = group ? group.children : roots
+      const start = list.indexOf(added[0]!)
       const entries = found.map(({ title, pageIndex }) => ({ ...newEntry(title), pageIndex }))
-      const roots = outline.roots()
-      if (roots.length) roots.push({ ...newEntry(groupTitle), pageIndex: entries[0]!.pageIndex, children: entries })
-      else roots.push(...entries)
+      list.splice(start < 0 ? list.length : start, added.length, ...entries)
+      added = entries
+      if (group) group.pageIndex = entries[0]?.pageIndex ?? group.pageIndex
       changed()
-      return entries.length
+    }
+    const dropEmptyGroup = () => {
+      const at = group && !group.children.length ? roots.indexOf(group) : -1
+      if (at >= 0 && pdfDocument.value === doc) {
+        roots.splice(at, 1)
+        outline.commit()
+      }
+    }
+    try {
+      const found = await streamHeaderOutline(doc, () => pdfDocument.value === doc, place)
+      if (found === null) return null
+      dropEmptyGroup()
+      return found.length
+    } catch (error) {
+      console.error('usePdfOutlineEdit: reading the page headers failed', error)
+      dropEmptyGroup()
+      return null
     } finally {
       generating.value = false
     }
