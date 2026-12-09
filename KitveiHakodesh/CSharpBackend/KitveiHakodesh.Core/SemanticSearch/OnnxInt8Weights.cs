@@ -8,7 +8,7 @@ namespace KitveiHakodesh.Core.SemanticSearch;
 /// ONNX Runtime's uint8 x int8 kernel on AVX2 CPUs without VNNI adds pairs of products in 16 bits and saturates
 /// (its documented "U8S8 saturation"): query vectors drifted (min cosine 0.997, 3 of 64 Pardes result lists changed
 /// on a Zen 3 runner). Its uint8 x uint8 kernel widens first and is exact everywhere, so each MatMulInteger weight
-/// and weight zero point is moved from int8 to uint8 (+128 on both, the same product). Edited in place: same sizes.
+/// and weight zero point is moved from int8 to uint8 (+128 on both, the same product): re-encoded as uint8 raw_data.
 /// </summary>
 public static class OnnxInt8Weights
 {
@@ -18,21 +18,15 @@ public static class OnnxInt8Weights
     public static byte[] ToUint8(byte[] model, out int converted)
     {
         converted = 0;
-        var graph = Fields(model, 0, model.Length).FirstOrDefault(f => f.No == 7 && f.Wire == 2);
+        var modelFields = Fields(model, 0, model.Length);
+        var graph = modelFields.FirstOrDefault(f => f.No == 7 && f.Wire == 2);
         if (graph.Len == 0) return model;
         var graphFields = Fields(model, graph.Start, graph.Len);
 
-        // int8 initializers stored as raw_data with a one-byte data_type varint (quantize_dynamic writes them so)
-        var int8 = new Dictionary<string, (int Type, int RawStart, int RawLen)>(StringComparer.Ordinal);
+        // int8 initializers: raw_data, or int32_data (quantize_dynamic writes scalar zero points so)
+        var int8 = new HashSet<string>(StringComparer.Ordinal);
         foreach (var init in graphFields.Where(f => f.No == 5 && f.Wire == 2))
-        {
-            var tf = Fields(model, init.Start, init.Len);
-            var name = tf.FirstOrDefault(f => f.No == 8 && f.Wire == 2);
-            var type = tf.FirstOrDefault(f => f.No == 2 && f.Wire == 0);
-            var raw = tf.FirstOrDefault(f => f.No == 9 && f.Wire == 2);
-            if (name.Len > 0 && type.Len == 1 && model[type.Start] == TensorInt8 && raw.Len > 0)
-                int8[Str(model, name)] = (type.Start, raw.Start, raw.Len);
-        }
+            if (Int8Name(model, init) is { } n) int8.Add(n);
 
         // a MatMulInteger's weight (input 1) moves only with its zero point (input 3): both int8 initializers
         var nodes = graphFields.Where(f => f.No == 1 && f.Wire == 2).Select(n =>
@@ -43,7 +37,7 @@ public static class OnnxInt8Weights
         }).ToList();
         var targets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (op, inputs) in nodes)
-            if (op == "MatMulInteger" && inputs.Count > 3 && int8.ContainsKey(inputs[1]) && int8.ContainsKey(inputs[3]))
+            if (op == "MatMulInteger" && inputs.Count > 3 && int8.Contains(inputs[1]) && int8.Contains(inputs[3]))
             {
                 targets.Add(inputs[1]);
                 targets.Add(inputs[3]);
@@ -66,15 +60,88 @@ public static class OnnxInt8Weights
         }
         if (targets.Count == 0) return model;
 
-        var copy = (byte[])model.Clone();
-        foreach (string name in targets)
+        // the graph again, each target initializer re-encoded as uint8 raw_data; every other field as it was
+        var newGraph = new MemoryStream(graph.Len + 4096);
+        int at = graph.Start;
+        foreach (var f in graphFields)
         {
-            var (type, rawStart, rawLen) = int8[name];
-            copy[type] = TensorUint8;
-            for (int i = rawStart; i < rawStart + rawLen; i++) copy[i] ^= 0x80; // int8 v -> uint8 v + 128
-            converted++;
+            int fieldStart = at;
+            at = f.Start + f.Len; // the field ends where its value does
+            if (f.No == 5 && f.Wire == 2 && Int8Name(model, f) is { } name && targets.Contains(name))
+            {
+                WriteLen(newGraph, 5, Uint8Tensor(model, f));
+                converted++;
+            }
+            else newGraph.Write(model, fieldStart, at - fieldStart);
         }
-        return copy;
+        var output = new MemoryStream(model.Length + 4096);
+        at = 0;
+        foreach (var f in modelFields)
+        {
+            int fieldStart = at;
+            at = f.Start + f.Len;
+            if (f.No == 7 && f.Wire == 2) WriteLen(output, 7, newGraph.ToArray());
+            else output.Write(model, fieldStart, at - fieldStart);
+        }
+        return output.ToArray();
+    }
+
+    /// <summary>The name of an int8 initializer (raw_data or int32_data), else null.</summary>
+    private static string? Int8Name(byte[] b, Field init)
+    {
+        var tf = Fields(b, init.Start, init.Len);
+        var name = tf.FirstOrDefault(f => f.No == 8 && f.Wire == 2);
+        var type = tf.FirstOrDefault(f => f.No == 2 && f.Wire == 0);
+        if (name.Len == 0 || type.Len != 1 || b[type.Start] != TensorInt8) return null;
+        if (tf.Any(f => f.No is 4 or 6 or 7 or 10 or 11 or 13 or 14)) return null; // other storage (external data, ...)
+        return Str(b, name);
+    }
+
+    /// <summary>An int8 tensor as uint8 raw_data (+128 each value); every other field kept.</summary>
+    private static byte[] Uint8Tensor(byte[] b, Field init)
+    {
+        var tf = Fields(b, init.Start, init.Len);
+        var values = new List<byte>();
+        foreach (var f in tf)
+        {
+            if (f.No == 9 && f.Wire == 2)
+                for (int i = f.Start; i < f.Start + f.Len; i++) values.Add((byte)(b[i] ^ 0x80)); // int8 v -> v + 128
+            else if (f.No == 5 && f.Wire == 2) // packed int32_data
+            {
+                int p = f.Start;
+                while (p < f.Start + f.Len) values.Add((byte)((sbyte)(int)Varint(b, ref p) + 128));
+            }
+            else if (f.No == 5 && f.Wire == 0)
+            {
+                int p = f.Start;
+                values.Add((byte)((sbyte)(int)Varint(b, ref p) + 128));
+            }
+        }
+        var output = new MemoryStream();
+        int at = init.Start;
+        foreach (var f in tf)
+        {
+            int fieldStart = at;
+            at = f.Start + f.Len;
+            if (f.No is 5 or 9) continue;
+            if (f.No == 2 && f.Wire == 0) { WriteVarint(output, (2 << 3) | 0); WriteVarint(output, TensorUint8); continue; }
+            output.Write(b, fieldStart, at - fieldStart);
+        }
+        WriteLen(output, 9, values.ToArray());
+        return output.ToArray();
+    }
+
+    private static void WriteLen(Stream s, int no, byte[] value)
+    {
+        WriteVarint(s, (ulong)((no << 3) | 2));
+        WriteVarint(s, (ulong)value.Length);
+        s.Write(value, 0, value.Length);
+    }
+
+    private static void WriteVarint(Stream s, ulong v)
+    {
+        while (v >= 0x80) { s.WriteByte((byte)(v | 0x80)); v >>= 7; }
+        s.WriteByte((byte)v);
     }
 
     /// <summary>Diagnostics: the graph's op types (count) and its initializers' data types (count).</summary>
