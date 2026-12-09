@@ -52,14 +52,16 @@ public sealed class SemanticQueryEmbedder : IDisposable
             IntraOpNumThreads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)),
             InterOpNumThreads = 1,
         };
-        // AVX2 CPUs without VNNI: ONNX Runtime's u8s8 int8 kernel saturates 16-bit sums, so query vectors drift
-        // (min cosine 0.997, 3 of 64 Pardes result lists changed on a Zen 3 runner). High precision fixes it.
-        options.AddSessionConfigEntry("session.x64quantprecision", "1");
-        _session = new InferenceSession(onnx, options);
+        // int8 weights as uint8: the same vectors on every CPU (OnnxInt8Weights)
+        _session = new InferenceSession(OnnxInt8Weights.ToUint8(File.ReadAllBytes(onnx), out int moved), options);
+        Uint8Tensors = moved;
     }
 
     private static string Str(JsonElement m, string name, string fallback) =>
         m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
+
+    /// <summary>How many int8 weight tensors the model loaded as uint8 (OnnxInt8Weights).</summary>
+    public int Uint8Tensors { get; private set; }
 
     /// <summary>Opens the model folder; throws when the manifest or a file is missing or of another kind.</summary>
     public static SemanticQueryEmbedder Open(string modelDir)

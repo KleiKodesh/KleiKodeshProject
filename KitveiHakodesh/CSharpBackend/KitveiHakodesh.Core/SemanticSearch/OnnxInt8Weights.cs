@@ -1,0 +1,117 @@
+using System.Text;
+
+namespace KitveiHakodesh.Core.SemanticSearch;
+
+/// <summary>
+/// Makes a dynamically quantized ONNX model (onnxruntime's quantize_dynamic: DynamicQuantizeLinear gives uint8
+/// activations, MatMulInteger multiplies them by int8 weights) compute the same on every x64 CPU.
+/// ONNX Runtime's uint8 x int8 kernel on AVX2 CPUs without VNNI adds pairs of products in 16 bits and saturates
+/// (its documented "U8S8 saturation"): query vectors drifted (min cosine 0.997, 3 of 64 Pardes result lists changed
+/// on a Zen 3 runner). Its uint8 x uint8 kernel widens first and is exact everywhere, so each MatMulInteger weight
+/// and weight zero point is moved from int8 to uint8 (+128 on both, the same product). Edited in place: same sizes.
+/// </summary>
+public static class OnnxInt8Weights
+{
+    private const int TensorInt8 = 3, TensorUint8 = 2;
+
+    /// <summary>The model's bytes with its MatMulInteger int8 weights as uint8; how many tensors were moved.</summary>
+    public static byte[] ToUint8(byte[] model, out int converted)
+    {
+        converted = 0;
+        var graph = Fields(model, 0, model.Length).FirstOrDefault(f => f.No == 7 && f.Wire == 2);
+        if (graph.Len == 0) return model;
+        var graphFields = Fields(model, graph.Start, graph.Len);
+
+        // int8 initializers stored as raw_data with a one-byte data_type varint (quantize_dynamic writes them so)
+        var int8 = new Dictionary<string, (int Type, int RawStart, int RawLen)>(StringComparer.Ordinal);
+        foreach (var init in graphFields.Where(f => f.No == 5 && f.Wire == 2))
+        {
+            var tf = Fields(model, init.Start, init.Len);
+            var name = tf.FirstOrDefault(f => f.No == 8 && f.Wire == 2);
+            var type = tf.FirstOrDefault(f => f.No == 2 && f.Wire == 0);
+            var raw = tf.FirstOrDefault(f => f.No == 9 && f.Wire == 2);
+            if (name.Len > 0 && type.Len == 1 && model[type.Start] == TensorInt8 && raw.Len > 0)
+                int8[Str(model, name)] = (type.Start, raw.Start, raw.Len);
+        }
+
+        // a MatMulInteger's weight (input 1) moves only with its zero point (input 3): both int8 initializers
+        var nodes = graphFields.Where(f => f.No == 1 && f.Wire == 2).Select(n =>
+        {
+            var nf = Fields(model, n.Start, n.Len);
+            var op = nf.FirstOrDefault(f => f.No == 4 && f.Wire == 2);
+            return (Op: op.Len > 0 ? Str(model, op) : "", Inputs: nf.Where(f => f.No == 1 && f.Wire == 2).Select(f => Str(model, f)).ToList());
+        }).ToList();
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (op, inputs) in nodes)
+            if (op == "MatMulInteger" && inputs.Count > 3 && int8.ContainsKey(inputs[1]) && int8.ContainsKey(inputs[3]))
+            {
+                targets.Add(inputs[1]);
+                targets.Add(inputs[3]);
+            }
+        // a tensor any other node reads (or a MatMulInteger in another slot, or without a movable pair) stays as it is
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (var (op, inputs) in nodes)
+            {
+                bool pair = op == "MatMulInteger" && inputs.Count > 3 && targets.Contains(inputs[1]) && targets.Contains(inputs[3]);
+                for (int i = 0; i < inputs.Count; i++)
+                {
+                    if (!targets.Contains(inputs[i]) || pair && (i == 1 || i == 3)) continue;
+                    targets.Remove(inputs[i]);
+                    changed = true;
+                }
+            }
+        }
+        if (targets.Count == 0) return model;
+
+        var copy = (byte[])model.Clone();
+        foreach (string name in targets)
+        {
+            var (type, rawStart, rawLen) = int8[name];
+            copy[type] = TensorUint8;
+            for (int i = rawStart; i < rawStart + rawLen; i++) copy[i] ^= 0x80; // int8 v -> uint8 v + 128
+            converted++;
+        }
+        return copy;
+    }
+
+    private readonly record struct Field(int No, int Wire, int Start, int Len);
+
+    /// <summary>A message's fields; a varint field's Start/Len is its encoded value.</summary>
+    private static List<Field> Fields(byte[] b, int start, int len)
+    {
+        var fields = new List<Field>();
+        int p = start, end = start + len;
+        while (p < end)
+        {
+            ulong key = Varint(b, ref p);
+            int no = (int)(key >> 3), wire = (int)(key & 7);
+            switch (wire)
+            {
+                case 0: { int s = p; Varint(b, ref p); fields.Add(new Field(no, 0, s, p - s)); break; }
+                case 1: fields.Add(new Field(no, 1, p, 8)); p += 8; break;
+                case 2: { int n = checked((int)Varint(b, ref p)); fields.Add(new Field(no, 2, p, n)); p += n; break; }
+                case 5: fields.Add(new Field(no, 5, p, 4)); p += 4; break;
+                default: throw new InvalidDataException("ONNX model: unsupported protobuf wire type " + wire);
+            }
+        }
+        if (p != end) throw new InvalidDataException("ONNX model: truncated message");
+        return fields;
+    }
+
+    private static ulong Varint(byte[] b, ref int p)
+    {
+        ulong v = 0;
+        for (int shift = 0; shift < 64; shift += 7)
+        {
+            byte x = b[p++];
+            v |= (ulong)(x & 0x7F) << shift;
+            if ((x & 0x80) == 0) return v;
+        }
+        throw new InvalidDataException("ONNX model: bad varint");
+    }
+
+    private static string Str(byte[] b, Field f) => Encoding.UTF8.GetString(b, f.Start, f.Len);
+}

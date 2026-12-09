@@ -51,15 +51,17 @@ public sealed class MeivinQueryEmbedder : IDisposable
             IntraOpNumThreads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)),
             InterOpNumThreads = 1,
         };
-        // AVX2 CPUs without VNNI: ONNX Runtime's u8s8 int8 kernel saturates 16-bit sums, so query vectors drift
-        // (min cosine 0.997, 3 of 64 Pardes result lists changed on a Zen 3 runner). High precision fixes it.
-        options.AddSessionConfigEntry("session.x64quantprecision", "1");
-        _session = new InferenceSession(onnx, options);
+        // int8 weights as uint8: the same vectors on every CPU (OnnxInt8Weights)
+        _session = new InferenceSession(OnnxInt8Weights.ToUint8(File.ReadAllBytes(onnx), out int moved), options);
+        Uint8Tensors = moved;
         _inputs = _session.InputMetadata.Keys.ToArray();
         _output = _session.OutputMetadata.Keys.First();
     }
 
     /// <summary>Opens an Otzaria model folder; throws when a file is missing or of another kind.</summary>
+    /// <summary>How many int8 weight tensors the model loaded as uint8 (OnnxInt8Weights).</summary>
+    public int Uint8Tensors { get; private set; }
+
     public static MeivinQueryEmbedder Open(string modelDir, string graph = GraphFileName) => new(modelDir, graph);
 
     /// <summary>The query text Otzaria feeds the tokenizer (normalized, then the role recipe).</summary>

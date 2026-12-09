@@ -40,6 +40,8 @@ string[] ids = File.ReadAllLines(Path.Combine(data, "token-ids.txt"));
 float[] expected = new float[new FileInfo(Path.Combine(data, "vectors.f32")).Length / 4];
 Buffer.BlockCopy(File.ReadAllBytes(Path.Combine(data, "vectors.f32")), 0, expected, 0, expected.Length * 4);
 using var embedder = SemanticQueryEmbedder.Open(pack.ModelDir);
+Console.WriteLine($"int8 weight tensors loaded as uint8: {embedder.Uint8Tensors}");
+if (embedder.Uint8Tensors == 0) Fail("no int8 weights moved to uint8");
 var tokenizer = SemanticTokenizer.FromFile(Path.Combine(pack.ModelDir, "tokenizer.json"));
 int idDiffs = 0;
 double minCos = 1;
