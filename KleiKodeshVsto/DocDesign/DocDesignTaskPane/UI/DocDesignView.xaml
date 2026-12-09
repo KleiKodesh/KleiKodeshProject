@@ -395,6 +395,18 @@
                                                      Value="{Binding FootnoteLayoutViewModel.GapPoints}"
                                                      Width="44" Height="26"/>
                     </Grid>
+                    <TextBlock Text="{x:Static p:Strings.FtnGapNote}" TextWrapping="Wrap" Foreground="#B8860B" Margin="0,4,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.GapEnabled}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
 
                 </StackPanel>
             </StackPanel>

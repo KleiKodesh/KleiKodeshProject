@@ -96,5 +96,6 @@ namespace DocDesignTaskPane.Properties
         public static string TipFtnGapEnabled => ResourceManager.GetString("TipFtnGapEnabled", resourceCulture);
         public static string FtnGapPoints => ResourceManager.GetString("FtnGapPoints", resourceCulture);
         public static string FtnLayoutUnavailable => ResourceManager.GetString("FtnLayoutUnavailable", resourceCulture);
+        public static string FtnGapNote => ResourceManager.GetString("FtnGapNote", resourceCulture);
     }
 }

@@ -83,4 +83,5 @@ To edit its formatting, use Word's built-in style editor.</value></data>
   <data name="TipFtnGapEnabled" xml:space="preserve"><value>Word always puts 36 pt between footnote columns. When on, the gap is the one set here.</value></data>
   <data name="FtnGapPoints" xml:space="preserve"><value>Gap (pt)</value></data>
   <data name="FtnLayoutUnavailable" xml:space="preserve"><value>Not available for this Word version.</value></data>
+  <data name="FtnGapNote" xml:space="preserve"><value>Note: the chosen gap shows only where KleiKodesh is installed. On another computer, in Word Online, or in a PDF made without the add-in, the footnote columns go back to Word's 0.5" gap.</value></data>
 </root>
