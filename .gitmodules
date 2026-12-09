@@ -16,3 +16,6 @@
 [submodule "KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine"]
 	path = KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
 	url = https://github.com/KleiKodesh/SeforimLibrarySearchEngine.git
+[submodule "KleiKodeshVsto/MsWordPatch"]
+	path = KleiKodeshVsto/MsWordPatch
+	url = https://github.com/KleiKodesh/MsWordPatch.git
