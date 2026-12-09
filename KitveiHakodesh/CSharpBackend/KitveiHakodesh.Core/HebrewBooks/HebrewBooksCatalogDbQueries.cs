@@ -50,6 +50,21 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private const string OptimizeSearchTableSql =
             "INSERT INTO " + SearchTable + "(" + SearchTable + ") VALUES('optimize')";
 
+        /// <summary>One row: a hash of the text the word index was built from, so CI rebuilds (and
+        /// commits the binary DB) only when that text changed - a rebuild is never byte-identical.</summary>
+        private const string SourceHashTable = "hebrewBooksSearchSource";
+
+        private const string SelectSourceHashSql =
+            "SELECT hash FROM " + SourceHashTable + " WHERE (SELECT count(*) FROM sqlite_master WHERE name = '" + SearchTable + "') = 1";
+
+        private const string SourceHashTableExistsSql =
+            "SELECT count(*) FROM sqlite_master WHERE name = '" + SourceHashTable + "'";
+
+        private const string StoreSourceHashSql =
+            "DROP TABLE IF EXISTS " + SourceHashTable + ";"
+            + "CREATE TABLE " + SourceHashTable + "(hash TEXT NOT NULL);"
+            + "INSERT INTO " + SourceHashTable + "(hash) VALUES (@hash)";
+
         /// <summary>The index's word list and its per-word book list (fts5vocab), per connection.</summary>
         private const string CreateVocabularyTablesSql =
             "CREATE VIRTUAL TABLE IF NOT EXISTS temp.searchWords USING fts5vocab(main, " + SearchTable + ", row);"
@@ -218,12 +233,41 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// <summary>
         /// (Re)builds the word index in a catalog file: every book's title, author and categories
         /// through the catalog tokenizer. Run by CI after each catalog or tokenizer change
-        /// (HebrewBooksCatalogIndexBuilder); the app only reads the result.
+        /// (HebrewBooksCatalogIndexBuilder); the app only reads the result. Returns false, and
+        /// leaves the file untouched, when the index already holds exactly this text.
         /// </summary>
-        public static void BuildSearchIndex(string databasePath)
+        public static bool BuildSearchIndex(string databasePath)
         {
             using var connection = new SqliteConnection("Data Source=" + databasePath);
             connection.Open();
+
+            var rows = new List<(long Id, string Text)>();
+            using (var select = connection.CreateCommand())
+            {
+                select.CommandText = SelectSearchTextSourceSql;
+                using var reader = select.ExecuteReader();
+                while (reader.Read())
+                    rows.Add((reader.GetInt64(0), string.Join(" ", SeforimDbCatalogTextNormalizer.Tokenize(reader.GetString(1)))));
+            }
+
+            string hash;
+            using (var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+            {
+                foreach (var row in rows)
+                    sha.AppendData(Encoding.UTF8.GetBytes(row.Id + "\t" + row.Text + "\n"));
+                hash = Convert.ToHexString(sha.GetHashAndReset());
+            }
+
+            using (var check = connection.CreateCommand())
+            {
+                check.CommandText = SourceHashTableExistsSql;
+                if (Convert.ToInt64(check.ExecuteScalar()) == 1)
+                {
+                    check.CommandText = SelectSourceHashSql;
+                    if (check.ExecuteScalar() is string stored && stored == hash) return false;
+                }
+            }
+
             using (var create = connection.CreateCommand())
             {
                 create.CommandText = CreateSearchTableSql;
@@ -237,22 +281,18 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 insert.CommandText = InsertSearchRowSql;
                 var id = insert.Parameters.Add("@id", SqliteType.Integer);
                 var text = insert.Parameters.Add("@text", SqliteType.Text);
-
-                var rows = new List<(long Id, string Text)>();
-                using (var select = connection.CreateCommand())
-                {
-                    select.Transaction = transaction;
-                    select.CommandText = SelectSearchTextSourceSql;
-                    using var reader = select.ExecuteReader();
-                    while (reader.Read())
-                        rows.Add((reader.GetInt64(0), string.Join(" ", SeforimDbCatalogTextNormalizer.Tokenize(reader.GetString(1)))));
-                }
                 foreach (var row in rows)
                 {
                     id.Value = row.Id;
                     text.Value = row.Text;
                     insert.ExecuteNonQuery();
                 }
+
+                using var store = connection.CreateCommand();
+                store.Transaction = transaction;
+                store.CommandText = StoreSourceHashSql;
+                store.Parameters.AddWithValue("@hash", hash);
+                store.ExecuteNonQuery();
                 transaction.Commit();
             }
 
@@ -261,6 +301,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
             finish.ExecuteNonQuery();
             finish.CommandText = "VACUUM";
             finish.ExecuteNonQuery();
+            return true;
         }
 
         /// <summary>The catalog titles of <paramref name="ids"/> (ids the catalog does not list are left out).</summary>
