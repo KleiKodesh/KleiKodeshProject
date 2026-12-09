@@ -63,6 +63,22 @@ for (int q = 0; q < queries.Length; q++)
     minCos = Math.Min(minCos, dot / Math.Sqrt(a * b));
 }
 Console.WriteLine($"tokens: {queries.Length - idDiffs}/{queries.Length} identical; vectors: min cosine {minCos:F6}; embed {sw.Elapsed.TotalMilliseconds / queries.Length:F1} ms/query");
+foreach (var level in new[] { Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_ENABLE_ALL, Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_ENABLE_EXTENDED, Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_ENABLE_BASIC, Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_DISABLE_ALL })
+    foreach (bool u8 in new[] { false, true })
+    {
+        SemanticQueryEmbedder.Diagnostics = (level, u8);
+        using var e2 = SemanticQueryEmbedder.Open(pack.ModelDir);
+        double worst = 1;
+        for (int q = 0; q < queries.Length; q++)
+        {
+            float[] v = e2.Embed(queries[q]);
+            double dot = 0, a = 0, b = 0;
+            for (int i = 0; i < v.Length; i++) { float e = expected[q * v.Length + i]; dot += v[i] * e; a += v[i] * v[i]; b += e * e; }
+            worst = Math.Min(worst, dot / Math.Sqrt(a * b));
+        }
+        Console.WriteLine($"  diag {level} uint8 {u8}: min cosine {worst:F6}");
+    }
+SemanticQueryEmbedder.Diagnostics = null;
 if (idDiffs > 0) Fail("token ids differ");
 if (minCos < 0.999) Fail("query vectors differ");
 
