@@ -15,6 +15,9 @@ on:
       deep:
         description: "Also time inside Rust and the C# batch writer (builds the native library from source, ~15 min more)"
         default: "false"
+      allocator:
+        description: "With deep: the native library's allocator (system | mimalloc)"
+        default: "system"
 
 permissions:
   contents: read
@@ -50,7 +53,7 @@ jobs:
             $engine/csharp/SeforimSearch.Engine/DocumentsIndex.cs
           native=""
           if [ "${{ inputs.deep }}" = "true" ]; then
-            python .github/parity/CatalogIndexBench/patch_engine_deep_timing.py $engine
+            python .github/parity/CatalogIndexBench/patch_engine_deep_timing.py $engine ${{ inputs.allocator }}
             (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
             native="-p:SeforimFetchPrebuiltNative=false"
           fi
