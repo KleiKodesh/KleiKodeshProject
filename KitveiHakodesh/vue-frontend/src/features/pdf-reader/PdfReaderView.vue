@@ -78,6 +78,8 @@ import PdfPasswordDialog from './PdfPasswordDialog.vue'
 import { usePdfSelectionActions } from './usePdfSelectionActions'
 import type { OcrScript } from './pdfOcrTypes'
 import { findOutlineItem, type OutlineItemLike } from './findOutlineItem'
+import type { BookPdfControls } from './bookPdfControls'
+import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 
@@ -95,10 +97,19 @@ const props = defineProps<{
   initialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean } | null
   /** The /pdf-view tab showing this view: registers it for the title bar and the close / leave guards. */
   tabId?: string | null
+  /** A scanned edition shown in its book's own tab (the book view): the toolbar's way back and the book's panels. */
+  book?: BookPdfControls | null
 }>()
 
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
-const emit = defineEmits<{ loading: [loading: boolean]; progress: [percent: number] }>()
+const emit = defineEmits<{
+  loading: [loading: boolean]
+  progress: [percent: number]
+  /** A scanned edition in its book's tab: back to the book's text. */
+  backToText: []
+  /** A scanned edition in its book's tab: open or close one of the book's commentary panels. */
+  toggleCommentary: [slot: CommentarySlot]
+}>()
 
 const container = ref<HTMLDivElement | null>(null)
 const pdf = usePdfScroller(container)
@@ -865,6 +876,11 @@ usePdfReaderShortcuts(root, container, pdf, {
   adjacentSection: goToAdjacentSection,
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
+/**
+ * For the book view, when it shows a scanned edition in the text's place: the outline rows (in
+ * document order) and the one the current page is in, so it can match them to the book's TOC.
+ */
+defineExpose({ outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
 function cycle<V>(options: V[], current: V | null): V {
   return options[(options.indexOf(current as V) + 1) % options.length] as V
 }
@@ -889,6 +905,9 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
     <PdfReaderToolbar
       v-if="toolbarVisible"
+      :book="book ?? null"
+      @back-to-text="emit('backToText')"
+      @toggle-commentary="emit('toggleCommentary', $event)"
       :file-path="filePath ?? null"
       :page-number="pdf.pageNumber.value"
       :page-count="pdf.pageCount.value"

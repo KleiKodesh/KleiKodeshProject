@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.Settings;
+using KitveiHakodesh.Core.TalmudPdf;
 
 namespace KitveiHakodesh.Core.SeforimLibraryDownload
 {
@@ -24,6 +25,10 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
     /// update. Patches apply in place; when no patch route exists the whole library downloads
     /// to a staged file that <see cref="SeforimLibraryStagedDatabase"/> swaps in at the next start.
     ///
+    /// TALMUD SCANS. Once a day (<see cref="UpdateIfDueAsync"/>, also right after the restart that
+    /// opens a new download) the Talmud Bavli scans are brought up to date beside our library or
+    /// Zayit's, which come without them (<see cref="TalmudBavliPdfDownload"/>). Otzaria's own library is left to Otzaria.
+    ///
     /// One run at a time per process.
     /// </summary>
     public sealed class SeforimLibraryDownloader : IDisposable
@@ -32,6 +37,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         private readonly SeforimLibraryFullDownload _fullDownload;
         private readonly SeforimLibraryPatchUpdate _patchUpdate;
+        private readonly TalmudBavliPdfDownload _talmudPdfs;
         private readonly SeforimLibraryDownloadProgressReporter _progress = new SeforimLibraryDownloadProgressReporter();
         private readonly object _gate = new object();
 
@@ -42,6 +48,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         {
             _fullDownload = new SeforimLibraryFullDownload(http);
             _patchUpdate = new SeforimLibraryPatchUpdate(http);
+            _talmudPdfs = new TalmudBavliPdfDownload(http);
             _progress.Changed += () => Changed?.Invoke(Progress);
         }
 
@@ -166,15 +173,34 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         // ── Update ──────────────────────────────────────────────────────────────────
 
         /// <summary>Updates the library this app downloaded, when it is the one in use and a day
-        /// has passed since the last check. A no-op otherwise, and while another run is going.</summary>
+        /// has passed since the last check; then the Talmud scans beside it (or beside Zayit's
+        /// library), on their own daily check. A no-op otherwise, and while another run is going.</summary>
         public Task UpdateIfDueAsync(CancellationToken hostStopping)
         {
             if (AppSettingsRegistry.GetTurnOffLibraryUpdates()) return Task.CompletedTask;
-            if (!IsOwnLibraryInUse) return Task.CompletedTask;
+            string? inUse = SeforimDbPathResolver.Resolve().Path;
+            bool own = IsOwnLibraryInUse;
             string ours = SeforimLibraryDownloadLocations.DatabasePath;
-            if (SeforimLibraryStagedDatabase.Exists) return Task.CompletedTask; // a newer one is already waiting
-            if (DateTime.UtcNow - LastUpdateCheck() < UpdateCheckInterval) return Task.CompletedTask;
-            return RunExclusiveAsync(ct => UpdateAsync(ours, ct), hostStopping);
+            bool updateDue = own
+                && !SeforimLibraryStagedDatabase.Exists // a newer one is already waiting
+                && DateTime.UtcNow - LastUpdateCheck() >= UpdateCheckInterval;
+            bool talmudDue = inUse != null && (own || IsZayitLibrary(inUse))
+                && DateTime.UtcNow - LastStamp(TalmudPdfsCheckedValue) >= UpdateCheckInterval;
+            if (!updateDue && !talmudDue) return Task.CompletedTask;
+            return RunExclusiveAsync(async ct =>
+            {
+                if (updateDue)
+                {
+                    await UpdateAsync(ours, ct).ConfigureAwait(false);
+                    // A new library makes the page restart the service: the scans wait for that start.
+                    if (_progress.Snapshot().Phase == SeforimLibraryDownloadPhase.Completed) return;
+                }
+                if (talmudDue)
+                {
+                    await FetchTalmudPdfsAsync(inUse!, ct).ConfigureAwait(false);
+                    Stamp(TalmudPdfsCheckedValue);
+                }
+            }, hostStopping);
         }
 
         /// <summary>How long "check now" waits for the update to decide before answering Updating.</summary>
@@ -248,16 +274,44 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             _progress.Phase(SeforimLibraryDownloadPhase.Idle);
         }
 
-        private static DateTime LastUpdateCheck()
+        // -- Talmud scans ---------------------------------------------------------------
+
+        /// <summary>The scans beside <paramref name="dbPath"/>, never in the run that completes a library
+        /// (the service restarts then):         /// their failure is reported as its own (the library stays in use) and retried next day.
+        /// Ends Idle when anything ran: Completed again would make the page restart the service twice.</summary>
+        private async Task FetchTalmudPdfsAsync(string dbPath, CancellationToken cancellationToken)
         {
-            string stamp = AppSettingsRegistry.Get("KitveiHakodesh", "Database", "LibraryUpdateCheckedUtc", "");
+            try
+            {
+                if (await _talmudPdfs.RunAsync(dbPath, _progress, cancellationToken).ConfigureAwait(false))
+                    _progress.Phase(SeforimLibraryDownloadPhase.Idle);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _progress.Fail(SeforimLibraryDownloadFailure.TalmudPdfs, ex.ToString());
+            }
+        }
+
+        private static bool IsZayitLibrary(string path) => string.Equals(
+            Path.GetFullPath(path), Path.GetFullPath(SeforimDbPathResolver.ZayitDatabasePath), StringComparison.OrdinalIgnoreCase);
+
+        private const string TalmudPdfsCheckedValue = "TalmudPdfsCheckedUtc";
+
+        private static DateTime LastUpdateCheck() => LastStamp("LibraryUpdateCheckedUtc");
+
+        private static void RecordUpdateCheck() => Stamp("LibraryUpdateCheckedUtc");
+
+        private static DateTime LastStamp(string valueName)
+        {
+            string stamp = AppSettingsRegistry.Get("KitveiHakodesh", "Database", valueName, "");
             return DateTime.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var when)
                 ? when
                 : DateTime.MinValue;
         }
 
-        private static void RecordUpdateCheck() =>
-            AppSettingsRegistry.Set("KitveiHakodesh", "Database", "LibraryUpdateCheckedUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+        private static void Stamp(string valueName) =>
+            AppSettingsRegistry.Set("KitveiHakodesh", "Database", valueName, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
 
         // ── One run at a time ───────────────────────────────────────────────────────
 

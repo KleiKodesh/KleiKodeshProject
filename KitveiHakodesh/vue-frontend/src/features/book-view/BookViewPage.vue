@@ -16,6 +16,10 @@ import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
 import BookViewLinesContent from './lines/BookViewLinesContent.vue'
 import BookViewPagesView from './pages/BookViewPagesView.vue'
+import BookViewScannedPdf from './scanned/BookViewScannedPdf.vue'
+import { provideScannedPdfSwitch } from './scanned/scannedPdfSwitch'
+import type { BookPdfControls } from '@/features/pdf-reader/bookPdfControls'
+import type { TocEntry } from '@/webview-host/queries.types'
 import { usePrintBook } from './pages/usePrintBook'
 import BookViewPrintDialog from './pages/BookViewPrintDialog.vue'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
@@ -45,7 +49,7 @@ import { cancelWordExport, isVstoEnvironment } from '@/webview-host/bridge'
 import { getLinesPaged } from '@/webview-host/seforimApi'
 import { useSidePanelLayout } from '@/composables/useSidePanelLayout'
 import { slotForSearchMode, isSideCommentarySlot, SIDE_COMMENTARY_SLOTS, COMMENTARY_SLOTS } from './bookViewTypes'
-import type { CommentarySlot } from './bookViewTypes'
+import type { CommentarySlot, ScannedPdfSource } from './bookViewTypes'
 import { useI18n } from 'vue-i18n'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
@@ -120,11 +124,11 @@ const {
   searchHighlightLineIndex, searchHighlightOffset, searchHighlightMarks, searchHighlightTerms,
   openNoteIndex,
   searchVisible,
-  selectedLineId, searchMode,
+  selectedLineId, commentaryLineId, searchMode,
   activeTocEntryId, activeAltTocEntryId,
   tocVisible,
   sidePanelVisible, sidePanelToggleButtonEl,
-  panels, anyCommentaryVisible, openCommentarySlots, commentaryPersistState, tocPersistState,
+  panels, anyCommentaryVisible, anyPanelFollowsReading, openCommentarySlots, commentaryPersistState, tocPersistState,
   tabId, bookId, lines, linesRevision, lineDecorations, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc,
   bookHasTeamim,
   bookIsCommentary,
@@ -142,7 +146,7 @@ const {
   prepareCommentaryExportData, prepareCommentaryExportTargets, resolveCommentaryWordLinkTarget,
   commentaryTocPaths,
   currentScrollLineIndex,
-  idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
+  idbResolved, restoredPagesView, restoredPages, restoredScannedPdf, initialLineIndex, initialScrollTop, initialScrollOffset,
   flashOpenLine,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
@@ -431,6 +435,81 @@ async function togglePagesView() {
     if (lastRead?.pagesView) void tabStore.setLastReadPos(bookId, { ...lastRead, pagesView: undefined })
   }
 }
+
+// ── A scanned edition in the text's place (the editions list's "switch to the PDF") ──
+// The book view stays around it: its commentary panels (open ones stay open), their places and
+// filters. Kept per book in the tab (BookState.scannedPdf) until the reader switches back.
+const scannedPdf = ref<ScannedPdfSource | null>(bookId != null ? peekBookViewState(tabId, bookId)?.scannedPdf ?? null : null)
+watch(restoredScannedPdf, (saved) => { scannedPdf.value = saved ?? null }, { flush: 'sync' })
+/** The section the PDF opens at: the reader's section when they switched (none on a restore: the PDF's own saved place). */
+const scannedOutlineTarget = ref<string | null>(null)
+/** The book's TOC entry of the PDF's page; null when the PDF's outline is not the book's TOC. */
+const scannedSection = ref<TocEntry | null>(null)
+/** Just switched: the first section found opens every panel there (after that, only following panels move). */
+let scannedJustSwitched = false
+
+async function switchToScannedPdf(source: ScannedPdfSource) {
+  if (bookId == null) return
+  scannedOutlineTarget.value = tabStore.tabs.find((tab) => tab.id === tabId)?.tocPath ?? null
+  scannedJustSwitched = true
+  scannedSection.value = null
+  scannedPdf.value = source
+  // after the text view's own leaving save (it unmounts with this change)
+  await nextTick()
+  const saved = peekBookViewState(tabId, bookId)
+  void tabStore.setBookViewState(tabId, bookId, { scrollIndex: currentScrollLineIndex.value, scrollOffset: 0, ...saved, scannedPdf: source })
+}
+provideScannedPdfSwitch((source) => void switchToScannedPdf(source))
+
+/** Back to the text, at the section the PDF shows (when its outline is the book's TOC). */
+function switchBackToText() {
+  if (bookId == null) return
+  const lineIndex = scannedSection.value?.lineIndex ?? null
+  if (lineIndex != null) {
+    initialLineIndex.value = undefined
+    initialScrollTop.value = lineIndex
+    initialScrollOffset.value = 0
+  }
+  scannedPdf.value = null
+  scannedSection.value = null
+  const { scannedPdf: _dropped, ...saved } = peekBookViewState(tabId, bookId) ?? { scrollIndex: 0, scrollOffset: 0 }
+  void tabStore.setBookViewState(tabId, bookId, { ...saved, ...(lineIndex != null ? { scrollIndex: lineIndex, scrollOffset: 0 } : {}) })
+}
+
+/** The PDF shows another section of the book: the TOC and the tab's breadcrumb follow it, and so do the panels that follow the reading. */
+function onScannedSection(entry: TocEntry | null) {
+  scannedSection.value = entry
+  if (!entry) return
+  if (activeTocEntryId.value !== entry.id) {
+    activeTocEntryId.value = entry.id
+    tabStore.updateTabWithoutHistory(tabId, { tocPath: getTocPath(entry) })
+  }
+  if (entry.lineId == null) return
+  if (scannedJustSwitched) {
+    // Opening the PDF opens the commentary at its section, in every panel: as a TOC line picked in the text.
+    scannedJustSwitched = false
+    onLineSelected(entry.lineId, false)
+    return
+  }
+  if (anyPanelFollowsReading.value && commentaryLineId.value !== entry.lineId) {
+    selectedLineId.value = entry.lineId
+    commentaryLineId.value = entry.lineId
+  }
+}
+
+/** What the PDF toolbar adds for this book: the way back, the commentary panels, the related books. */
+const scannedPdfControls = computed<BookPdfControls | null>(() => bookId == null ? null : {
+  bookId,
+  relatedLineIndex: () => scannedSection.value?.lineIndex ?? currentScrollLineIndex.value,
+  hasRelatedBooks: hasRelatedBooks.value,
+  hasCommentaries: hasCommentaries.value,
+  canUseSidePanel: isWideScreen.value,
+  open: {
+    bottom: panels.bottom.visible.value,
+    side: sideCommentaryOpen.value || isDetached('side'),
+    'side-left': sideLeftCommentaryOpen.value || isDetached('side-left'),
+  },
+})
 
 /** Print: a dedicated paginator prepares every page from either view; the reader's view is never switched. */
 const print = usePrintBook({
@@ -747,8 +826,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
     />
     <!-- The toolbar docks to the edge the reader dragged it to (reading-frame, readingToolbar.css). -->
     <div class="reading-frame" :class="`toolbar-at-${toolbarPosition}`">
+    <!-- A scanned edition in the text's place has the PDF's own toolbar (with the book's controls on it). -->
     <BookViewToolbar
-      v-if="toolbarVisible"
+      v-if="toolbarVisible && !scannedPdf"
       ref="toolbarRefEl"
       v-bind="toolbarProps"
       @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
@@ -794,7 +874,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           Inline side panel — rendered as a sibling of content-area inside main-area.
           RTL: first child in a flex row = physical right, so the panel appears on the right.
         -->
-        <template v-if="sidePanelVisible && !sidePanelIsOverlay">
+        <template v-if="sidePanelVisible && !sidePanelIsOverlay && !scannedPdf">
           <ReaderSideBar
             v-model:mode="sideMode"
             :modes="sideModes"
@@ -901,8 +981,18 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                        scroller takes its start row as an argument of its creation,
                        it is never opened at the top and moved afterwards. -->
                   <!-- The Pages view takes the lines view's place (the commentary panels stay as they are). -->
+                  <BookViewScannedPdf
+                    v-if="idbResolved && scannedPdf && scannedPdfControls"
+                    :source="scannedPdf"
+                    :outline-target="scannedOutlineTarget"
+                    :book="scannedPdfControls"
+                    :toc-entries="tocEntries"
+                    @section="onScannedSection"
+                    @back-to-text="switchBackToText"
+                    @toggle-commentary="toggleCommentaryPanel"
+                  />
                   <BookViewPagesView
-                    v-if="idbResolved && pagesView"
+                    v-else-if="idbResolved && pagesView"
                     ref="pagesViewRef"
                     :lines="lines"
                     :line-character-counts="lineCharacterCounts"
@@ -1033,7 +1123,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           <!-- Search bar (floats inside content-area) -->
           <BookViewSearchBar
             ref="searchBarRef"
-            :visible="searchVisible"
+            :visible="searchVisible && !scannedPdf"
             :toolbar-position="toolbarPosition"
             :match-count="activeMatchCount"
             :current-match="activeMatchIdx"
@@ -1050,7 +1140,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
 
           <!-- Overlay side panel: only rendered when screen is too narrow for inline mode -->
           <ReaderSideBar
-            v-if="sidePanelVisible && sidePanelIsOverlay"
+            v-if="sidePanelVisible && sidePanelIsOverlay && !scannedPdf"
             v-model:mode="sideMode"
             :modes="sideModes"
             :toggle-button-el="sidePanelToggleButtonEl"

@@ -11,29 +11,37 @@ const normalize = (text: string | undefined) =>
 /**
  * Finds the outline item for a middle-dot-separated section path (a book view breadcrumb).
  * Deepest segment first, then shallower ones; among items whose title matches a segment, the
- * one with the most matching ancestors wins. Exact normalised equality beats containment.
+ * one with the most matching ancestors wins. Titles equal as written (trimmed) beat normalised
+ * equality, which beats containment: normalising drops punctuation, so the two sides of a daf
+ * ("2." and "2:") are alike once normalised and only the written title tells them apart.
  * Returns null when nothing matches. (Same rule the old PDF.js viewer used for its outline jump.)
  */
 export function findOutlineItem<T extends OutlineItemLike>(outline: readonly T[], path: string): T | null {
-  const segments = path.split('·').map(normalize).filter(Boolean)
-  const flat: { item: T; title: string; ancestors: string[] }[] = []
-  const walk = (items: readonly T[], ancestors: string[]) => {
+  const rawSegments = path.split('·').map((s) => s.trim()).filter(Boolean)
+  const segments = rawSegments.map(normalize)
+  const flat: { item: T; raw: string; title: string; rawAncestors: string[]; ancestors: string[] }[] = []
+  const walk = (items: readonly T[], rawAncestors: string[], ancestors: string[]) => {
     for (const item of items) {
+      const raw = (item.title || '').trim()
       const title = normalize(item.title)
-      flat.push({ item, title, ancestors })
-      walk((item.items ?? []) as T[], [...ancestors, title])
+      flat.push({ item, raw, title, rawAncestors, ancestors })
+      walk((item.items ?? []) as T[], [...rawAncestors, raw], [...ancestors, title])
     }
   }
-  walk(outline, [])
-  const matches = (title: string, segment: string, exact: boolean) =>
-    exact ? title === segment : title.includes(segment) || (title.length > 0 && segment.includes(title))
-  for (const exact of [true, false]) {
-    for (let i = segments.length - 1; i >= 0; i--) {
+  walk(outline, [], [])
+  type Mode = 'raw' | 'exact' | 'contains'
+  const matches = (title: string, segment: string, mode: Mode) =>
+    mode === 'contains' ? title.includes(segment) || (title.length > 0 && segment.includes(title)) : title === segment
+  for (const mode of ['raw', 'exact', 'contains'] as const) {
+    const segs = mode === 'raw' ? rawSegments : segments
+    for (let i = segs.length - 1; i >= 0; i--) {
       let best: T | null = null
       let bestScore = -1
       for (const entry of flat) {
-        if (!entry.item.dest || !matches(entry.title, segments[i]!, exact)) continue
-        const score = segments.slice(0, i).filter((s) => entry.ancestors.some((a) => matches(a, s, exact))).length
+        const title = mode === 'raw' ? entry.raw : entry.title
+        const ancestors = mode === 'raw' ? entry.rawAncestors : entry.ancestors
+        if (!entry.item.dest || !matches(title, segs[i]!, mode)) continue
+        const score = segs.slice(0, i).filter((s) => ancestors.some((a) => matches(a, s, mode))).length
         if (score > bestScore) {
           best = entry.item
           bestScore = score

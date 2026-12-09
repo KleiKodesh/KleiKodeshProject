@@ -125,6 +125,8 @@ const props = defineProps<{
   /** The panel is shown in its own window, and whether it follows the book there. */
   detached?: boolean
   followsBook?: boolean
+  /** This panel follows the reading position by itself (its header's toggle). */
+  followsReading?: boolean
   /**
    * The place this panel was last at (row + pixels into it), or null. Kept by the
    * panel's owner so it outlives this view. It is what a scroller is CREATED at when
@@ -143,6 +145,7 @@ const emit = defineEmits<{
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
+  'toggle-follows-reading': []
   scroll: [scrollIndex: number, scrollOffset: number]
   /** The reader put this panel on a commentator (scrolled it there, or picked it). */
   commentator: [group: { bookId: number; sectionLabel: string; subSectionLabel: string }]
@@ -974,6 +977,8 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           :follows-book="props.followsBook"
           @toggle-detached="emit('toggle-detached')"
           @toggle-follows-book="emit('toggle-follows-book')"
+          :follows-reading="props.followsReading"
+          @toggle-follows-reading="emit('toggle-follows-reading')"
           @navigate-section="(d, id) => emit('navigate-section', d, id)"
           @toggle-filter="emit('toggle-filter-panel')"
           @toggle-search="emit('toggle-search')"

@@ -122,13 +122,17 @@ namespace KitveiHakodesh.Core.Settings
         /// service (SeforimDbLocator.ResolveDefaultDbPath) already probe in; Core had it
         /// reversed, which made a settings reset settle on Zayit when both were present.
         /// </summary>
+        /// <summary>Zayit's library (it comes without the Talmud scans Otzaria's has).</summary>
+        public static string ZayitDatabasePath =>
+            Path.Combine(UserProfile.RoamingAppData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db");
+
         public static string[] DefaultLocations()
         {
             string appData = UserProfile.RoamingAppData;
             return new[]
             {
                 Path.Combine(appData, "otzaria", "books", "seforim.db"),
-                Path.Combine(appData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db"),
+                ZayitDatabasePath,
                 SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath,
             };
         }

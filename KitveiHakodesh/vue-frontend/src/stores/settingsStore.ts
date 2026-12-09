@@ -90,7 +90,7 @@ const KEYS = {
   SETTINGS_SHOW_FREQUENT_FOLDERS: 'app.showFrequentFolders',
   SETTINGS_SELECTION_TOOLBAR_ENABLED: 'app.selectionToolbarEnabled',
   SETTINGS_RESUME_LAST_READ: 'app.resumeLastRead',
-  SETTINGS_EDITIONS_SPLIT_VIEW: 'bookView.editionsSplitView',
+  SETTINGS_EDITIONS_OPEN_MODE: 'bookView.editionsOpenMode',
   SETTINGS_RELATED_SPLIT_VIEW: 'bookView.relatedSplitView',
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
   SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES: 'app.keepScreenOn.idleMinutes',
@@ -103,7 +103,7 @@ const KEYS = {
   SETTINGS_TOOLBAR: 'bookView.toolbarVisible',
   SETTINGS_TOOLBAR_POSITION: 'bookView.toolbarPosition',
   SETTINGS_PDF_TOOLBAR_POSITION: 'pdfReader.toolbarPosition',
-  SETTINGS_AUTO_SELECT_TOP_LINE: 'bookView.autoSelectTopLine',
+  SETTINGS_COMMENTARY_SYNC: 'bookView.commentarySync',
 
   // Per-feature preferences
   SETTINGS_BOOKS_VIEW: 'books.view',
@@ -175,6 +175,21 @@ export interface PagesTextLayout {
 }
 /** Which edge of the book view the toolbar docks to. */
 export type ToolbarPosition = 'top' | 'bottom' | 'left' | 'right'
+
+/** Where a scanned edition opens from the book view: in the text's place, beside the book (split view), in a new tab. */
+export type EditionsOpenMode = 'switch' | 'split' | 'tab'
+
+/** Which commentary panels follow the reading position by themselves, by slot (bookViewTypes CommentarySlot). */
+export type CommentarySyncSlots = Record<'bottom' | 'side' | 'side-left', boolean>
+
+/** Every panel on `fallback`, except the panels a saved choice names. */
+function commentarySyncSlotsOf(fallback: boolean, saved?: Partial<CommentarySyncSlots> | null): CommentarySyncSlots {
+  return {
+    bottom: saved?.bottom ?? fallback,
+    side: saved?.side ?? fallback,
+    'side-left': saved?.['side-left'] ?? fallback,
+  }
+}
 /** Where a page shows its number in the PDF and Pages views. */
 export type PageNumberPlace = 'none' | 'top' | 'bottom' | 'left' | 'right'
 /** Where the Pages views (book view, FastDocView) put the page number: the footer (centre) or the header (odd pages on
@@ -261,7 +276,7 @@ const DEFAULTS = {
   pageNumberHebrew: false,
   pagesNumberPlace: 'footer' as PagesNumberPlace,
   resumeLastRead: true,
-  editionsSplitView: true,
+  editionsOpenMode: 'switch' as EditionsOpenMode,
   relatedSplitView: false,
   showClock: false,
   dateBarPinned: false,
@@ -315,7 +330,7 @@ const DEFAULTS = {
   pdfToolbarPosition: 'top' as ToolbarPosition,
   // Only a placeholder: both init() and reset() derive this from
   // defaultAutoSyncCommentary rather than reading this value.
-  autoSelectTopLine: false,
+  commentarySync: { bottom: false, side: false, 'side-left': false } as CommentarySyncSlots,
   // The always-on icon rail beside the page (AppNavSidebar). On by default in the standalone
   // desktop app, which has the width for it and no other chrome competing down that side; off in
   // the VSTO task pane (too narrow to give 44px away) and in the dev browser, which mirrors
@@ -423,7 +438,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const pagesNumberPlace = ref<PagesNumberPlace>(DEFAULTS.pagesNumberPlace)
   const resumeLastRead = ref(DEFAULTS.resumeLastRead)
   /** Scanned editions (book toolbar) open beside the book (split view); off: in a tab of their own. */
-  const editionsSplitView = ref(DEFAULTS.editionsSplitView)
+  /** Where a scanned edition picked in the book view opens: in the text's place, beside the book, or in a tab of its own. */
+  const editionsOpenMode = ref<EditionsOpenMode>(DEFAULTS.editionsOpenMode)
   /** Related books (book toolbar) open beside the book (split view); off: in a new tab. */
   const relatedSplitView = ref(DEFAULTS.relatedSplitView)
   const showClock = ref(DEFAULTS.showClock)
@@ -479,7 +495,8 @@ export const useSettingsStore = defineStore('settings', () => {
   /** The edge the reading toolbar docks to: the book view's (FastDocView shares it) and the PDF viewer's own. */
   const toolbarPosition = ref<ToolbarPosition>(DEFAULTS.toolbarPosition)
   const pdfToolbarPosition = ref<ToolbarPosition>(DEFAULTS.pdfToolbarPosition)
-  const autoSelectTopLine = ref(DEFAULTS.autoSelectTopLine)
+  /** Per commentary panel (bottom / side / left side): it follows the reading position by itself (the top line, a PDF's page). */
+  const commentarySync = ref<CommentarySyncSlots>({ ...DEFAULTS.commentarySync })
   // The nav rail's visibility.
   const navSidebarVisible = ref(DEFAULTS.navSidebarVisible)
 
@@ -666,7 +683,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_HEBREW, pageNumberHebrew)
     loadSetting(KEYS.SETTINGS_PAGES_NUMBER_PLACE, pagesNumberPlace)
     loadSetting(KEYS.SETTINGS_RESUME_LAST_READ, resumeLastRead)
-    loadSetting(KEYS.SETTINGS_EDITIONS_SPLIT_VIEW, editionsSplitView)
+    loadSetting(KEYS.SETTINGS_EDITIONS_OPEN_MODE, editionsOpenMode)
     loadSetting(KEYS.SETTINGS_RELATED_SPLIT_VIEW, relatedSplitView)
     loadSetting(KEYS.SETTINGS_SHOW_CLOCK, showClock)
     loadSetting(KEYS.SETTINGS_DATE_BAR_PINNED, dateBarPinned)
@@ -736,8 +753,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
     // No stored value means "follow the commentary default" rather than the bare
     // `false` — that fallback was bookViewStore.init()'s and has to survive the move.
-    const storedAutoSelect = lsGet<boolean>(KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
-    autoSelectTopLine.value = storedAutoSelect ?? defaultAutoSyncCommentary.value
+    const storedSync = lsGet<Partial<CommentarySyncSlots>>(KEYS.SETTINGS_COMMENTARY_SYNC)
+    commentarySync.value = commentarySyncSlotsOf(defaultAutoSyncCommentary.value, storedSync)
     loadSetting(KEYS.SETTINGS_NAV_SIDEBAR, navSidebarVisible)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN), navSidePanelOpen)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE), navSidePanelRoute)
@@ -794,7 +811,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pageNumberHebrew, KEYS.SETTINGS_PAGE_NUMBER_HEBREW)
   persistSetting(pagesNumberPlace, KEYS.SETTINGS_PAGES_NUMBER_PLACE)
   persistSetting(resumeLastRead, KEYS.SETTINGS_RESUME_LAST_READ)
-  persistSetting(editionsSplitView, KEYS.SETTINGS_EDITIONS_SPLIT_VIEW)
+  persistSetting(editionsOpenMode, KEYS.SETTINGS_EDITIONS_OPEN_MODE)
   persistSetting(relatedSplitView, KEYS.SETTINGS_RELATED_SPLIT_VIEW)
   persistSetting(showClock, KEYS.SETTINGS_SHOW_CLOCK)
   persistSetting(dateBarPinned, KEYS.SETTINGS_DATE_BAR_PINNED)
@@ -836,7 +853,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
-  persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
+  persistSetting(commentarySync, KEYS.SETTINGS_COMMENTARY_SYNC)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
   persistInWorkspace(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
   persistInWorkspace(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
@@ -1005,7 +1022,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pagesNumberPlace.value = DEFAULTS.pagesNumberPlace
     applyPageNumberPlace()
     resumeLastRead.value = DEFAULTS.resumeLastRead
-    editionsSplitView.value = DEFAULTS.editionsSplitView
+    editionsOpenMode.value = DEFAULTS.editionsOpenMode
     relatedSplitView.value = DEFAULTS.relatedSplitView
     // Reset re-teaches the address bar: the key is not in PRESERVE_KEYS, so it is
     // cleared from disk, and the ref has to follow or the hint stays retired for the
@@ -1050,7 +1067,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // Mirrors the load-time rule (no stored value => follow defaultAutoSyncCommentary)
     // rather than the bare default, so the state right after a reset matches the state
     // after the reload that follows it. Assigned after defaultAutoSyncCommentary above.
-    autoSelectTopLine.value = defaultAutoSyncCommentary.value
+    commentarySync.value = commentarySyncSlotsOf(defaultAutoSyncCommentary.value)
     navSidebarVisible.value = DEFAULTS.navSidebarVisible
     navSidePanelOpen.value = false
     navSidePanelRoute.value = ''
@@ -1081,10 +1098,10 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsSplitView, relatedSplitView,
+    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
-    toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
+    toolbarVisible, toolbarPosition, pdfToolbarPosition, commentarySync,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,

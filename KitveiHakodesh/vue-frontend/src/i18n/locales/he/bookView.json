@@ -51,7 +51,10 @@
     "detachBlocked": "לא ניתן היה לפתוח את החלון הנפרד",
     "detachedTitle": "{book} - מפרשים",
     "followBookStart": "חזור לעקוב אחר הספר",
-    "followBookStop": "הפסק לעקוב אחר הספר (הישאר בשורה זו)"
+    "followBookStop": "הפסק לעקוב אחר הספר (הישאר בשורה זו)",
+    "followReading": "סנכרון עם מקום הקריאה",
+    "followReadingOffTitle": "סנכרון עם מקום הקריאה\nהחלונית תעקוב אחר השורה העליונה (בספר סרוק: אחר העמוד)",
+    "followReadingOnTitle": "מסונכרן עם מקום הקריאה\nלחץ להפסקה: החלונית תשתנה רק לפי השורה שתבחר"
   },
   "copy": {
     "copy": "העתק",
@@ -73,6 +76,9 @@
   "copyLimitedByPublisher": "המו״ל הגביל ספר זה: ניתן להעתיק עד {max} שורות בכל פעם.",
   "exportRestricted": "המו״ל הגביל ספר זה: לא ניתן לייצא אותו לוורד.",
   "printRestricted": "המו״ל הגביל ספר זה: לא ניתן להדפיס אותו.",
+  "scanned": {
+    "openFailed": "לא ניתן היה לפתוח את הספר הסרוק"
+  },
   "hebrewBooks": {
     "addFile": "הוסף קובץ PDF מהמחשב לרשימה...",
     "addFromHebrewBooks": "הוסף מהיברו בוקס לרשימה...",
@@ -90,8 +96,13 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
-    "splitView": "פתח בתצוגה מפוצלת",
-    "splitViewHint": "כבוי: נפתח בכרטיסייה משלו. Ctrl+לחיצה פותח בדרך השנייה.",
+    "openIn": "פתח:",
+    "openInHint": "היכן ייפתח ספר סרוק. Ctrl+לחיצה פותחת בכרטיסייה חדשה.",
+    "openMode": {
+      "switch": "כאן",
+      "split": "לצד הספר",
+      "tab": "כרטיסייה חדשה"
+    },
     "title": "מהדורות סרוקות"
   },
   "link": {
@@ -279,6 +290,7 @@
     "open_right": "חלונית מפרשים מימין (Ctrl+Shift+J)",
     "prevLine": "שורה קודמת",
     "search": "חיפוש (Ctrl+F)",
+    "switchToScan": "מעבר לדף הסרוק",
     "syncCommentaries": "סנכרן מפרשים",
     "flowTextOn": "הפעל תצוגת פסקה",
     "flowTextOff": "כבה תצוגת פסקה",

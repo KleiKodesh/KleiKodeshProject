@@ -15,7 +15,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
     public static class TalmudBavliPdfLocator
     {
         /// <summary>The category and folder name (Hebrew "Talmud Bavli").</summary>
-        private const string TalmudBavliName = "תלמוד בבלי";
+        internal const string TalmudBavliName = "תלמוד בבלי";
 
         /// <summary>Second-level category prefix (Hebrew "Seder ").</summary>
         private const string SederPrefix = "סדר ";
@@ -65,7 +65,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
             if (!string.IsNullOrEmpty(libraryRoot)) yield return Path.Combine(libraryRoot, TalmudBavliName);
         }
 
-        private static bool IsInstalling(string folder)
+        internal static bool IsInstalling(string folder)
         {
             string versionFile = Path.Combine(folder, ".version");
             return File.Exists(versionFile)

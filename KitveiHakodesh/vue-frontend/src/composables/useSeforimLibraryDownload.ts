@@ -13,6 +13,8 @@ export enum SeforimLibraryDownloadPhase {
   Patching = 5,
   Completed = 6,
   Failed = 7,
+  DownloadingTalmudPdfs = 8,
+  ExtractingTalmudPdfs = 9,
 }
 
 /** Core's SeforimLibraryDownloadFailure, by value. */
@@ -28,6 +30,7 @@ enum SeforimLibraryDownloadFailure {
   Unexpected = 8,
   ImportIncomplete = 9,
   ImportNotALibrary = 10,
+  TalmudPdfs = 11,
 }
 
 /** One frame of `seforimLibraryDownloadStream` (Core SeforimLibraryDownloadProgress, camelCased). */
@@ -84,6 +87,7 @@ const failureText: Record<SeforimLibraryDownloadFailure, string> = {
   [SeforimLibraryDownloadFailure.Unexpected]: 'composables.libraryDownload.failedUnexpected',
   [SeforimLibraryDownloadFailure.ImportIncomplete]: 'composables.libraryDownload.failedImportIncomplete',
   [SeforimLibraryDownloadFailure.ImportNotALibrary]: 'composables.libraryDownload.failedImportNotALibrary',
+  [SeforimLibraryDownloadFailure.TalmudPdfs]: 'composables.libraryDownload.failedTalmudPdfs',
 }
 
 const phaseText: Partial<Record<SeforimLibraryDownloadPhase, string>> = {
@@ -93,6 +97,8 @@ const phaseText: Partial<Record<SeforimLibraryDownloadPhase, string>> = {
   [SeforimLibraryDownloadPhase.Extracting]: 'composables.libraryDownload.extracting',
   [SeforimLibraryDownloadPhase.Patching]: 'composables.libraryDownload.patching',
   [SeforimLibraryDownloadPhase.Completed]: 'composables.libraryDownload.completed',
+  [SeforimLibraryDownloadPhase.DownloadingTalmudPdfs]: 'composables.libraryDownload.downloadingTalmudPdfs',
+  [SeforimLibraryDownloadPhase.ExtractingTalmudPdfs]: 'composables.libraryDownload.extractingTalmudPdfs',
 }
 
 const gigabytes = (bytes: number) => (bytes / 1024 ** 3).toFixed(2)

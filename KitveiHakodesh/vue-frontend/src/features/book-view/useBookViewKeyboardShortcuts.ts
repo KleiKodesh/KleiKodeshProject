@@ -56,6 +56,8 @@ export function useBookViewKeyboardShortcuts(
     if (paneNavigation.activeTab.route !== '/book-view') return
     // Split view: the keys belong to the pane the reader is in.
     if (paneNavigation.takesKeys === false) return
+    // No text view on screen (a scanned edition shown in its place): the PDF viewer's keys apply.
+    if (!linesContentRef()) return
     const ctrl = event.ctrlKey || event.metaKey
 
     // Enter: select the line the caret sits in (caret browsing), as a click would.

@@ -32,6 +32,9 @@
     "cancelled": "The download was cancelled. Click again to continue from where it stopped.",
     "failedUnexpected": "The download failed unexpectedly. Click again to try again.",
     "failedImportIncomplete": "A part of the library is missing or was not fully downloaded. Put all the parts in one folder and try again.",
-    "failedImportNotALibrary": "The chosen file is not a book library file. Choose the file downloaded from the website."
+    "failedImportNotALibrary": "The chosen file is not a book library file. Choose the file downloaded from the website.",
+    "downloadingTalmudPdfs": "Downloading the scanned Talmud Bavli pages... {percent}% ({received} of {total} GB)",
+    "extractingTalmudPdfs": "Unpacking the scanned Talmud Bavli pages... {percent}%",
+    "failedTalmudPdfs": "The library is ready, but downloading the scanned Talmud Bavli pages failed. It will be tried again tomorrow."
   }
 }
