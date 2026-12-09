@@ -63,6 +63,7 @@ const KEYS = {
 
   // Full-text search
   SETTINGS_SEARCH_CONTEXT_MARGIN: 'search.contextMargin',
+  SETTINGS_SEARCH_SEMANTIC: 'search.semantic',
   SETTINGS_SEARCH_MAX_WORD_DISTANCE: 'search.maxWordDistance',
   SETTINGS_SEARCH_REQUIRE_ORDERED: 'search.requireOrdered',
   SETTINGS_SEARCH_EXPAND_KETIV: 'search.expandKetiv',
@@ -268,6 +269,8 @@ const DEFAULTS = {
   defaultAutoSyncCommentary: false,
   // Number of characters of context shown before and after the matched terms in a search snippet.
   searchContextMarginWords: 30,
+  // Search by meaning (Pardes's model and vectors) instead of by words.
+  searchSemantic: false,
   // Full-text search options
   searchMaxWordDistance: 10,
   searchRequireOrdered: false,
@@ -434,6 +437,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const termsAccepted = ref(false)
   const addressBarHintDone = ref(false)
   const searchContextMarginWords = ref(DEFAULTS.searchContextMarginWords)
+  const searchSemantic = ref(DEFAULTS.searchSemantic)
   const searchMaxWordDistance = ref(DEFAULTS.searchMaxWordDistance)
   const searchRequireOrdered = ref(DEFAULTS.searchRequireOrdered)
   const searchExpandKetiv = ref(DEFAULTS.searchExpandKetiv)
@@ -676,6 +680,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_TERMS_ACCEPTED, termsAccepted)
     loadSetting(KEYS.SETTINGS_ADDRESS_BAR_HINT_DONE, addressBarHintDone)
     loadSetting(KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN, searchContextMarginWords)
+    loadSetting(KEYS.SETTINGS_SEARCH_SEMANTIC, searchSemantic)
     loadSetting(KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE, searchMaxWordDistance)
     loadSetting(KEYS.SETTINGS_SEARCH_REQUIRE_ORDERED, searchRequireOrdered)
     loadSetting(KEYS.SETTINGS_SEARCH_EXPAND_KETIV, searchExpandKetiv)
@@ -800,6 +805,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(dateBarPinned, KEYS.SETTINGS_DATE_BAR_PINNED)
   persistSetting(defaultAutoSyncCommentary, KEYS.SETTINGS_DEFAULT_AUTO_SYNC_COMMENTARY)
   persistSetting(searchContextMarginWords, KEYS.SETTINGS_SEARCH_CONTEXT_MARGIN)
+  persistSetting(searchSemantic, KEYS.SETTINGS_SEARCH_SEMANTIC)
   persistSetting(searchMaxWordDistance, KEYS.SETTINGS_SEARCH_MAX_WORD_DISTANCE)
   persistSetting(searchRequireOrdered, KEYS.SETTINGS_SEARCH_REQUIRE_ORDERED)
   persistSetting(searchExpandKetiv, KEYS.SETTINGS_SEARCH_EXPAND_KETIV)
@@ -1015,6 +1021,7 @@ export const useSettingsStore = defineStore('settings', () => {
     dateBarPinned.value = DEFAULTS.dateBarPinned
     defaultAutoSyncCommentary.value = DEFAULTS.defaultAutoSyncCommentary
     searchContextMarginWords.value = DEFAULTS.searchContextMarginWords
+    searchSemantic.value = DEFAULTS.searchSemantic
     searchMaxWordDistance.value = DEFAULTS.searchMaxWordDistance
     searchRequireOrdered.value = DEFAULTS.searchRequireOrdered
     searchExpandKetiv.value = DEFAULTS.searchExpandKetiv
@@ -1085,7 +1092,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
-    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords,
+    defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
     fastDocViewIgnoreMargins,

@@ -540,6 +540,8 @@
       "biographies": "The biographies widget; the biographies were edited by abaye",
       "sefaria": "Many of the texts, and the dictionaries (including Jastrow) used by search",
       "dicta": "Abbreviation expansions",
+      "pardesSemantic": "Semantic search: the query model and the library's vectors (downloaded on request, no commercial use)",
+      "otzariaSemantic": "Semantic search in Otzaria libraries: Otzaria's Meivin model and vectors (downloaded on request, no commercial use)",
       "hebrewbooks": "Scanned books",
       "wiktionary": "Synonyms for search",
       "wikidata": "Synonyms for search and place coordinates",

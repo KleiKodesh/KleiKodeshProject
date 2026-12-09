@@ -32,6 +32,7 @@ import { sourceBookOf } from './noteIds'
 import type { BookSelectionRule } from '@/webview-host/seforimApi'
 import { logged } from '@/utils/errorLog'
 import { mergeByPosition, positionBitmap } from './heldResults'
+import { semanticSearch } from '@/webview-host/semanticApi'
 
 // Flush cadence. A flush publishes the hits appended since the last one: the result
 // array is ONE array grown in place for the whole stream, and `resultsVersion` is what
@@ -383,6 +384,33 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     void finalizeSort().catch((err) => console.error('[useFullTextSearch] sort failed:', err))
   })
 
+  /**
+   * Search by meaning (settings.searchSemantic): one call, the hits best first (Pardes's order), their
+   * texts riding along. Not cached and never refined in place: a filter change runs it again.
+   */
+  async function runSemanticSearch(q: string, scope: SearchScope, acc: FullTextSearchResult[], isSuperseded: () => boolean) {
+    try {
+      const r = await semanticSearch(q, scope.rules, scope.atBookIds)
+      if (isSuperseded()) return
+      if (!r.ready) { searchError.value = r.error === 'indexBuilding' ? 'indexNotReady' : 'semanticNotReady'; return }
+      seedSnippetTexts(r.snippetTexts)
+      for (const hit of r.results ?? []) acc.push(hit)
+      resultsVersion.value++
+    } catch (err) {
+      if (!isSuperseded()) {
+        console.error('[useFullTextSearch] semantic search failed:', err)
+        searchError.value = 'searchFailed'
+      }
+    } finally {
+      if (!isSuperseded()) {
+        isSearching.value = false
+        runningState = null
+        currentStage.value = null
+        clearStageLabel()
+      }
+    }
+  }
+
   async function cancelSearch() {
     currentRunId++
     runningState = null
@@ -431,6 +459,11 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     searchError.value = null
     unreadableRowCount.value = 0
     executedQuery.value = q
+
+    if (settings.searchSemantic) {
+      await runSemanticSearch(q, scope, acc, isSuperseded)
+      return
+    }
 
     const cacheKey = _buildCacheKey(state)
     if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
@@ -600,6 +633,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     const q = executedQuery.value
     const state = held.value
     if (!q || !state || !hasSearched.value) return
+    if (settings.searchSemantic) return executeSearch(q)
     const run = currentRunId
     const wanted = await freshHeld(q)
     if (run !== currentRunId) return   // a search started meanwhile: it runs under the current state

@@ -3299,6 +3299,22 @@ namespace KitveiHakodesh.Core.SeforimDb
                     yield return (reader.GetInt64(0), RawValue(reader, 1));
             }
 
+            /// <summary>
+            /// One whole book's lines, read into a list on a command of their own: the semantic chunk keys read a
+            /// book while the build's scan still streams it on the shared book-lines command.
+            /// </summary>
+            internal List<(long Id, object? Content)> ReadSemanticBookLines(long bookId)
+            {
+                var rows = new List<(long, object?)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.FtsReadBookLines(Schema);
+                cmd.Parameters.AddWithValue("@b", bookId);
+                cmd.Parameters.AddWithValue("@skip", 0L);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) rows.Add((reader.GetInt64(0), RawValue(reader, 1)));
+                return rows;
+            }
+
             /// <summary>One book's notes in source order after skipping <paramref name="skip"/>,
             /// streamed: (source line id, note index, raw body).</summary>
             internal IEnumerable<(long LineId, long NoteIndex, object? Body)> ReadBookNotes(long bookId, long skip)
@@ -3548,6 +3564,46 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                     yield return (reader.IsDBNull(0) ? -1 : reader.GetInt32(0), RawValue(reader, 1));
+            }
+
+            /// <summary>One book's notes for Otzaria's chunk keys: (lineId, lineIndex, charPos, hasMarker, raw body).</summary>
+            internal List<(long LineId, long LineIndex, long CharPos, bool HasMarker, object? Body)> ReadSemanticBookNotes(long bookId)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticBookNotes;
+                cmd.Parameters.AddWithValue("@b", bookId);
+                return ReadSemanticNotes(cmd);
+            }
+
+            private static List<(long, long, long, bool, object?)> ReadSemanticNotes(SqliteCommand cmd)
+            {
+                var rows = new List<(long, long, long, bool, object?)>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), reader.IsDBNull(2) ? -1 : reader.GetInt64(2),
+                        !reader.IsDBNull(3) && reader.GetInt64(3) != 0, RawValue(reader, 4)));
+                return rows;
+            }
+
+            /// <summary>Lines by id: (id, raw content); a missing line is absent.</summary>
+            internal List<(long Id, object? Content)> ReadSemanticLines(IReadOnlyList<long> ids)
+            {
+                var rows = new List<(long, object?)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticLines(Schema, ids.Count);
+                BindIds(cmd, "@p", ids);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) rows.Add((reader.GetInt64(0), RawValue(reader, 1)));
+                return rows;
+            }
+
+            /// <summary>The notes of lines by id: (lineId, lineIndex, charPos, hasMarker, raw body).</summary>
+            internal List<(long LineId, long LineIndex, long CharPos, bool HasMarker, object? Body)> ReadSemanticLineNotes(IReadOnlyList<long> ids)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.SemanticLineNotes(ids.Count);
+                BindIds(cmd, "@p", ids);
+                return ReadSemanticNotes(cmd);
             }
 
             private static object? RawValue(SqliteDataReader reader, int ordinal)

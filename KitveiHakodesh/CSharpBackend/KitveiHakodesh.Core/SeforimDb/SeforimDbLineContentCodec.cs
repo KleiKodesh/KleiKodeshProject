@@ -374,6 +374,20 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
         }
 
+        /// <summary>The content as stored, decoded but with a leading BOM KEPT (Otzaria's semantic
+        /// chunker reads it so); null for NULL. Throws like <see cref="Decode(object?, long)"/>.</summary>
+        public string? DecodeAsStored(object? value, long lineId)
+        {
+            try
+            {
+                return DecodeValue(value);
+            }
+            catch (SeforimDbContentCodecException exception) when (lineId >= 0)
+            {
+                throw new SeforimDbContentCodecException("Line " + lineId + ": " + exception.Message);
+            }
+        }
+
         /// <summary>Drops one leading U+FEFF (byte order mark) a row may carry (issue #13), so
         /// it neither reaches the index nor shifts the offsets the page reads.</summary>
         private static string? StripBom(string? text)

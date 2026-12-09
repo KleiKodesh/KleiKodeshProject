@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks semantic search on a real machine (CI: semantic-search-check.yml): installs Pardes's pack the way
+       the app does, then compares token ids, query vectors and k-NN hits with the reference in testdata\
+       (made on Linux, where they were identical to Pardes's Python tokenizer / ONNX model and to Lucene).
+       Also runs the Nakdan model once (both models share the full ONNX Runtime). Not shipped. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\KitveiHakodesh.Core\KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>

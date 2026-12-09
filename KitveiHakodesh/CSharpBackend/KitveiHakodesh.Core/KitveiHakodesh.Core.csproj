@@ -99,14 +99,10 @@
   </ItemGroup>
 
   <!-- Offline nikud (Nakdan\README.md): the Nakdimon model flows into every referencing project's output as
-       Nakdan\Nakdimon.int8.ort; our minimal ONNX Runtime (64-bit, only this model's operators) lands beside
-       the exe as onnxruntime.dll, where the managed wrapper's [DllImport("onnxruntime")] finds it. -->
+       Nakdan\Nakdimon.int8.ort. The ONNX Runtime is the full one (NuGet Microsoft.ML.OnnxRuntime, below): the
+       semantic search query model (SemanticSearch\) needs operators the old minimal build left out. -->
   <ItemGroup>
     <Content Include="Nakdan\Nakdimon.int8.ort">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="Nakdan\onnxruntime.dll">
-      <Link>onnxruntime.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -137,9 +133,9 @@
          SQLite file, and 11.x keeps the handle open after Dispose (pooling), so the move
          fails with a sharing violation. Matches the version KitveiHakodeshService uses. -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
-    <!-- Offline nikud for the Word add-in's Nakdan pane (Nakdan\README.md). Managed only: the native
-         runtime is our minimal build, Nakdan\onnxruntime.dll, copied beside the service below. -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.28.0" />
+    <!-- ONNX Runtime 1.28 with its native onnxruntime.dll (win-x64): offline nikud (Nakdan\README.md) and the
+         semantic search query model (SemanticSearch\). -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.28.0" />
     <!-- Lifts the native SQLite past 2.1.11 (GHSA-2m69-gcr7-jv3q) that Microsoft.Data.Sqlite 10.0.9 pulls in. -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
     <!-- Line content in SeforimLibrary schema 6+ is zstd-compressed with a dictionary that

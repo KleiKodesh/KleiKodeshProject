@@ -113,7 +113,8 @@ namespace KitveiHakodesh.Core.Settings
             AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryValueName, "");
 
         /// <summary>
-        /// The install locations worth probing, in order. Otzaria first, then Zayit —
+        /// The install locations worth probing, in order. Otzaria first, then Zayit, then Pardes
+        /// (<see cref="PardesDbLocation"/>, its own order) —
         /// Otzaria is the primary supported source, so it wins when both are installed.
         /// Last, the copy this app downloads when neither is installed
         /// (<see cref="SeforimLibraryDownload.SeforimLibraryDownloadLocations"/>) — last because
@@ -125,12 +126,14 @@ namespace KitveiHakodesh.Core.Settings
         public static string[] DefaultLocations()
         {
             string appData = UserProfile.RoamingAppData;
-            return new[]
+            var list = new System.Collections.Generic.List<string>
             {
                 Path.Combine(appData, "otzaria", "books", "seforim.db"),
                 Path.Combine(appData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db"),
-                SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath,
             };
+            list.AddRange(PardesDbLocation.Candidates());
+            list.Add(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath);
+            return list.ToArray();
         }
 
         private static bool FileExists(string path)

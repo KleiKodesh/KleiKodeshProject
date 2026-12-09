@@ -60,6 +60,13 @@ export const curatedGroups = [
         url: 'https://dicta.org.il',
       },
       {
+        name: 'Pardes semantic model and vectors',
+        use: 'Semantic search: the query model and the library vectors, downloaded on request (not shipped). Its NOTICE.md is kept in the pack folder',
+        copyright: 'BEREL 3.0 by Dicta - the Israel Center for Text Analysis (Apache 2.0); fine-tuned, converted to ONNX and quantized by Pardes (efrul)',
+        license: 'CC BY-NC 4.0 (no commercial use); base model Apache 2.0',
+        url: 'https://github.com/efrul/Pardes',
+      },
+      {
         name: 'HebrewBooks',
         use: 'Scanned books shown and downloaded from hebrewbooks.org',
         copyright: 'HebrewBooks.org',

@@ -40,6 +40,7 @@ public sealed class Dispatcher(
     KitveiHakodeshService.Http.OwnerRegistry owners,
     KitveiHakodeshService.KitveiHakodesh.Updater updater,
     SeforimLibraryDownloadService libraryDownload,
+    KitveiHakodeshService.SemanticSearch.SemanticSearchService semantic,
     IHostApplicationLifetime lifetime,
     ILogger<Dispatcher> logger)
 {
@@ -858,6 +859,68 @@ public sealed class Dispatcher(
 
                 // Download Otzaria's library into the app's own folder (no DB installed). Returns at
                 // once; progress arrives on seforimLibraryDownloadStream. Resumes from bytes on disk.
+                // ── Semantic search (Core SemanticSearch; the service only translates) ──
+                case "semanticStatus":
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));
+                case "semanticCheckUpdates":
+                    return RpcResponse.Ok(MsgPack.Ser(await semantic.CheckNowAsync()));
+                case "semanticSearch":
+                {
+                    IdleMemoryTrimmer.Touch();
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => semantic.Search(a), ct)));
+                }
+                case "semanticInstall":
+                    semantic.StartInstall();
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Library.Progress));
+                case "semanticCancelInstall":
+                    semantic.CancelInstall();
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Library.Progress));
+                case "semanticPickFolder":
+                {
+                    string? folder = await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic search pack folder");
+                    if (folder != null) global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchLibrary.SetFolder(folder);
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));
+                }
+                case "semanticResetFolder":
+                    global::KitveiHakodesh.Core.SemanticSearch.SemanticSearchLibrary.SetFolder(null);
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Status()));
+                case "semanticGrade":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticGrade>(req.Args);
+                    semantic.Library.Feedback.Grade(a);
+                    return RpcResponse.Ok(MsgPack.Ser(new BoolResult { Value = true }));
+                }
+                case "semanticGrades":
+                {
+                    var a = MsgPack.De<SemanticGradesArgs>(req.Args);
+                    var grades = semantic.Library.Feedback.GradesOf(a.Query ?? "");
+                    return RpcResponse.Ok(MsgPack.Ser(new SemanticGradesResult
+                    {
+                        LineIds = grades.Keys.ToArray(), Grades = grades.Values.ToArray(),
+                    }));
+                }
+                case "semanticFeedbackConsent":
+                {
+                    var a = MsgPack.De<SemanticConsentArgs>(req.Args);
+                    semantic.Library.Feedback.SetConsent(a.Consent, a.Publish);
+                    return RpcResponse.Ok(MsgPack.Ser(semantic.Library.Feedback.State()));
+                }
+                case "semanticFeedbackSend":
+                {
+                    var r = new SemanticFeedbackSendResult();
+                    try { r.Sent = await semantic.SendFeedbackAsync(); }
+                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { r.Error = ex.Message; }
+                    return RpcResponse.Ok(MsgPack.Ser(r));
+                }
+                case "semanticFeedbackDelete":
+                {
+                    var r = new SemanticFeedbackSendResult();
+                    try { await semantic.DeleteFeedbackAsync(); }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { r.Error = ex.Message; }
+                    return RpcResponse.Ok(MsgPack.Ser(r));
+                }
+
                 case "startSeforimLibraryDownload":
                 {
                     libraryDownload.Start();
@@ -1897,6 +1960,12 @@ public sealed class Dispatcher(
             }
 
             // Library download: a snapshot per change, open for the app's session.
+            case "semanticProgressStream":
+            {
+                await semantic.StreamProgressAsync(p => writeFrame(RpcResponse.Ok(MsgPack.Ser(p))), ct);
+                return true;
+            }
+
             case "seforimLibraryDownloadStream":
             {
                 await libraryDownload.StreamProgressAsync(
