@@ -83,7 +83,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // index built before that has none and every search failed ("cannot read the index options").
         // fts18 (2026-12-08): each book's Otzaria chunk keys (the map from Otzaria's semantic vectors
         // to lines), written with its lines.
-        public const string IndexFormatVersion = "fts18";
+        // fts19 (2026-12-09): every window past a line's first (window_keys): a semantic hit on a long
+        // line's later window resolves without reading its book.
+        public const string IndexFormatVersion = "fts19";
 
         private const string CompletedStampFileName = "fts.ver";
         private const string StartedStampFileName = "fts.src";
