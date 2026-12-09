@@ -65,7 +65,7 @@ jobs:
           if [ "${{ inputs.profile }}" = "true" ]; then
             mkdir -p /c/dump; export BENCH_DUMP_DIR='C:/dump'
             dotnet tool install -g dotnet-trace >/dev/null; export PATH="$PATH:$USERPROFILE/.dotnet/tools"
-            dotnet-trace collect -o /c/dump/build.nettrace -- rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' 1 2>&1 | tee bench.txt
+            dotnet-trace collect --show-child-io -o /c/dump/build.nettrace -- rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' 1 2>&1 | tee bench.txt
             echo "CSHARP TOP (exclusive)"; dotnet-trace report /c/dump/build.nettrace topN -n 40 || true
             echo "CSHARP TOP (inclusive)"; dotnet-trace report /c/dump/build.nettrace topN -n 40 --inclusive || true
             rm -f /c/dump/build.nettrace; ls -l /c/dump
