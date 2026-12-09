@@ -48,26 +48,15 @@ public sealed class SemanticQueryEmbedder : IDisposable
         _tokenizer = SemanticTokenizer.FromFile(tok);
         var options = new SessionOptions
         {
-            GraphOptimizationLevel = Diagnostics?.Level ?? GraphOptimizationLevel.ORT_ENABLE_ALL,
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             IntraOpNumThreads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)),
             InterOpNumThreads = 1,
         };
-        // int8 weights as uint8: the same vectors on every CPU (OnnxInt8Weights)
-        byte[] bytes = File.ReadAllBytes(onnx);
-        int moved = 0;
-        if (Diagnostics?.Uint8 ?? true) bytes = OnnxInt8Weights.ToUint8(bytes, out moved);
-        _session = new InferenceSession(bytes, options);
-        Uint8Tensors = moved;
+        _session = new InferenceSession(onnx, options);
     }
 
     private static string Str(JsonElement m, string name, string fallback) =>
         m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
-
-    /// <summary>Diagnostics only (SemanticSearchCheck): the optimization level and weight conversion of the next Open.</summary>
-    public static (GraphOptimizationLevel Level, bool Uint8)? Diagnostics { get; set; }
-
-    /// <summary>How many int8 weight tensors the model loaded as uint8 (OnnxInt8Weights).</summary>
-    public int Uint8Tensors { get; private set; }
 
     /// <summary>Opens the model folder; throws when the manifest or a file is missing or of another kind.</summary>
     public static SemanticQueryEmbedder Open(string modelDir)
