@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CI-only rig (.github/workflows/catalog-index-bench.yml): builds the real catalog (title + TOC)
+       index with the checked-out commit's Core and prints where the build spends its time. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>CatalogIndexBench</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CoreDir)/KitveiHakodesh.Core.csproj" />
+  </ItemGroup>
+</Project>

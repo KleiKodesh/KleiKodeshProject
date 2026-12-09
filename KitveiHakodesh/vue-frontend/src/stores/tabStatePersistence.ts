@@ -67,7 +67,6 @@ export interface BookState {
   cleanTextOptions?: number
   /** This book's own font choices (the toolbar's font dropdown); absent = the global settings. */
   fontOverrides?: BookFontOverrides
-  autoSelectTopLine?: boolean
   /** Both commentary panels' saved place, keyed by slot. */
   commentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates
   /** The TOC side panel, which survives tab switches the same way the panels do. */
@@ -80,6 +79,8 @@ export interface BookState {
   versionTitle?: string | null
   /** The book is shown as pages (the Pages view) in the lines view's place; absent = lines. */
   pagesView?: boolean
+  /** A scanned edition of the book shown in the text's place (the book's own tab); absent = the text. */
+  scannedPdf?: import('@/features/book-view/bookViewTypes').ScannedPdfSource
   /** The Pages view's fit ('manual' = the reader's own zoom), paper and arrangement; kept while the lines view is shown. */
   pages?: {
     fit?: 'width' | 'page' | 'text' | 'actual' | 'auto' | 'manual'

@@ -3,7 +3,7 @@ import { IconRename20Regular, IconTarget20Regular, IconAdd20Regular, IconTextInd
 import { computed, nextTick, ref, shallowRef, type Directive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
-import { IconAdd16Regular, IconMoreHorizontal16Regular } from '@iconify-prerendered/vue-fluent'
+import { IconAdd16Regular, IconDocumentHeader16Regular, IconMoreHorizontal16Regular } from '@iconify-prerendered/vue-fluent'
 import TocTreeLayout from '@/components/TocTreeLayout.vue'
 import TocTreeSection from '@/components/TocTreeSection.vue'
 import TreeNode from '@/components/TreeNode.vue'
@@ -165,6 +165,22 @@ function onRowContextMenu(event: MouseEvent, node: TreeNodeItem) {
 function onRowMenuButton(event: MouseEvent, node: TreeNodeItem) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   openRowMenu(node, rect.left, rect.bottom)
+}
+
+// ── From page headers ──────────────────────────────────────────────────────
+
+/** Set when a scan found no headers: shown as the button's tooltip until the next try. */
+const noHeaders = ref(false)
+
+async function generateFromHeaders() {
+  if (!props.edit) return
+  query.value = ''
+  try {
+    const added = await props.edit.generateFromHeaders(t('pdfReader.outline.fromHeadersGroup'))
+    noHeaders.value = added === 0
+  } catch (error) {
+    console.error('PdfReaderToc: building the contents from page headers failed', error)
+  }
 }
 
 // ── Keyboard (from the search box or the list) ─────────────────────────────
@@ -340,15 +356,27 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
         </div>
       </template>
     </TocTreeSection>
-    <template v-if="editable" #actions>
+    <template v-if="editable || edit?.generating.value" #actions>
       <button
         type="button"
         class="pill-btn"
+        :disabled="!editable"
         :title="$t('pdfReader.outline.add')"
         :aria-label="$t('pdfReader.outline.add')"
         @click="addEntry()"
       >
         <IconAdd16Regular />
+      </button>
+      <button
+        type="button"
+        class="pill-btn"
+        :class="{ 'is-busy': edit?.generating.value }"
+        :disabled="edit?.generating.value"
+        :title="$t(edit?.generating.value ? 'pdfReader.outline.fromHeadersBusy' : noHeaders ? 'pdfReader.outline.fromHeadersNone' : 'pdfReader.outline.fromHeaders')"
+        :aria-label="$t('pdfReader.outline.fromHeaders')"
+        @click="generateFromHeaders()"
+      >
+        <IconDocumentHeader16Regular />
       </button>
     </template>
   </TocTreeLayout>
@@ -414,6 +442,10 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   padding: 0 4px;
   line-height: calc(var(--rh, 28px) - 6px);
   outline: none;
+}
+.pill-btn.is-busy {
+  cursor: progress;
+  opacity: 0.5;
 }
 .outline-drop-line {
   position: fixed;

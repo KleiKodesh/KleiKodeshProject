@@ -1,0 +1,38 @@
+name: HebrewBooks catalog search compare
+
+# Current HebrewBooks catalog search vs a word-list FTS5 version: same results on ~1000 queries,
+# timings, and how much the FTS5 index adds to the DB. Read the SIZE / RESULTS / TIMING lines.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The commit/branch to measure"
+        default: "master"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: code
+          ref: "${{ inputs.ref }}"
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Compare
+        run: |
+          set -o pipefail
+          dotnet build -c Release .github/parity/HebrewBooksCatalogSearchCompare -o rig -v q \
+            -p:CoreDir="$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
+          rig/HebrewBooksCatalogSearchCompare.exe \
+            "$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksCatalog.db" \
+            'C:/hbwork' | tee compare.txt
+          echo; echo "SUMMARY"; grep -E '^(SIZE|RESULTS|TIMING)' compare.txt

@@ -6,8 +6,7 @@
 import { useHostWindow, onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { IconSearch20Regular, IconNavigation20Regular, IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
-import { useDropdownClose } from '@/composables/useDropdownClose'
+import { IconSearch20Regular, IconDismiss16Regular } from '@iconify-prerendered/vue-fluent'
 import {
   getSettingsScrollTop,
   setSettingsScrollTop,
@@ -50,23 +49,6 @@ const noResults = ref(false)
 const activeLabel = computed(
   () => navEntries.value.find((e) => e.id === activeSection.value)?.label ?? '',
 )
-
-// ── Narrow screen: the sidebar becomes a drawer ──────────────────────────────
-const drawerOpen = ref(false)
-const drawerToggleRef = ref<HTMLElement | null>(null)
-const sideNavWrapRef = ref<HTMLElement | null>(null)
-const { justClosed } = useDropdownClose(sideNavWrapRef, () => { drawerOpen.value = false }, {
-  toggleButton: drawerToggleRef,
-  fitToViewport: false,
-  // The sidebar is always mounted (it is the drawer on narrow screens), so the
-  // outside-click watch must run only while the drawer is open: otherwise a
-  // click on the toggle while closed counts as "just closed" and is swallowed.
-  enabled: () => drawerOpen.value,
-})
-function toggleDrawer() {
-  if (justClosed.value) return
-  drawerOpen.value = !drawerOpen.value
-}
 
 // ── One category at a time ───────────────────────────────────────────────────
 // Sections are marked, not unmounted: the search walks the rendered DOM text of
@@ -144,8 +126,12 @@ onMounted(() => {
   })
 })
 
+// Narrow pane: a click on a category folds the expanded icon rail back until the mouse leaves it.
+const railClosed = ref(false)
+
 function openCategory(sectionId: string) {
-  drawerOpen.value = false
+  railClosed.value = true
+  ;(hostWindow.document.activeElement as HTMLElement | null)?.blur()
   searchQuery.value = ''
   activeSection.value = sectionId
   setSettingsScrollTop(0)
@@ -161,7 +147,11 @@ function clearSearch() {
 <template>
   <div class="settings-page office-controls" :class="{ searching: isSearching }">
 
-    <div ref="sideNavWrapRef" class="side-nav-wrap" :class="{ open: drawerOpen }">
+    <div
+      class="side-nav-wrap"
+      :class="{ 'rail-closed': railClosed }"
+      @mouseleave="railClosed = false"
+    >
       <SettingsPageSideNav
         :entries="navEntries"
         :active-id="isSearching ? '' : activeSection"
@@ -175,15 +165,6 @@ function clearSearch() {
         <!-- Sticky search bar over the content area -->
         <div class="pane-toolbar">
           <div class="search-box">
-            <!-- narrow pane: the nav drawer button sits inside the bar, at its start -->
-            <button
-              ref="drawerToggleRef"
-              class="drawer-toggle"
-              :aria-label="$t('settings.page.nav')"
-              @click="toggleDrawer"
-            >
-              <IconNavigation20Regular />
-            </button>
             <input
               ref="searchInputRef"
               v-model="searchQuery"
@@ -247,6 +228,10 @@ function clearSearch() {
   flex-shrink: 0;
   height: 100%;
 }
+/* Shrinks with the page (232px wide down to 160px) before folding into the icon rail. */
+.side-nav-wrap :deep(.settings-side-nav) {
+  width: clamp(160px, 26cqi, 232px);
+}
 
 .settings-body {
   flex: 1;
@@ -291,28 +276,6 @@ function clearSearch() {
   margin: 0;
   font: inherit;
   color: inherit;
-}
-
-.drawer-toggle {
-  display: none;
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  margin-inline-start: -6px;
-  padding: 0;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
-  background: transparent;
-  border: none;
-  border-radius: 999px;
-}
-.drawer-toggle svg {
-  width: 16px;
-  height: 16px;
-}
-.drawer-toggle:hover {
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
 
 .no-results {
@@ -377,30 +340,40 @@ function clearSearch() {
   color: var(--text-primary);
 }
 
-/* ── Narrow: sidebar slides over as a drawer ── */
-@container settings-page (max-width: 860px) {
-  .drawer-toggle {
-    display: flex;
-  }
+/* ── Narrow: sidebar collapses to an icon rail that expands over the page on hover ── */
+@container settings-page (max-width: 600px) {
   .side-nav-wrap {
+    position: relative;
+    z-index: 20;
+    width: 48px;
+  }
+  .side-nav-wrap :deep(.settings-side-nav) {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    z-index: 20;
-    background: var(--bg-toolbar);
+    width: 48px;
+    transition: width 200ms cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 200ms;
+  }
+  .side-nav-wrap :deep(.side-nav-title),
+  .side-nav-wrap :deep(.side-nav-label) {
+    white-space: nowrap;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 150ms;
+  }
+  /* short delay so passing the mouse over the rail does not pop it open */
+  .side-nav-wrap:not(.rail-closed):hover :deep(.settings-side-nav),
+  .side-nav-wrap:not(.rail-closed):focus-within :deep(.settings-side-nav) {
+    width: 232px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
-    /* Slides in from, and back out to, its own edge (right in RTL). */
-    visibility: hidden;
-    translate: -100% 0;
-    transition: translate 350ms cubic-bezier(0.25, 0.8, 0.25, 1), visibility 0s linear 350ms;
+    transition-delay: 150ms;
   }
-  .side-nav-wrap:dir(rtl) {
-    translate: 100% 0;
-  }
-  .side-nav-wrap.open {
-    visibility: visible;
-    translate: 0 0;
-    transition: translate 350ms cubic-bezier(0.25, 0.8, 0.25, 1);
+  .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-title),
+  .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-label),
+  .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-title),
+  .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-label) {
+    opacity: 1;
+    transition-delay: 150ms;
   }
   .settings-body-inner {
     padding: 12px 16px 32px;
@@ -415,14 +388,16 @@ function clearSearch() {
 @container settings-page (max-width: 600px) {
   /* In a tab or window: the whole page takes the cards' own fill (over the page tint). */
   .settings-body,
-  .pane-toolbar {
+  .pane-toolbar,
+  .side-nav-wrap :deep(.settings-side-nav) {
     background:
       linear-gradient(color-mix(in srgb, var(--text-primary) 6%, transparent) 0 0),
       var(--bg-toolbar);
   }
   /* In the app's side panel: the plain app background. */
   :global(.nav-side-panel) .settings-body,
-  :global(.nav-side-panel) .pane-toolbar {
+  :global(.nav-side-panel) .pane-toolbar,
+  :global(.nav-side-panel) .side-nav-wrap :deep(.settings-side-nav) {
     background: var(--bg-primary);
   }
 }

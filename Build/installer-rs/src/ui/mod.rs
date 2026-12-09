@@ -21,7 +21,7 @@ use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EndPaint, InvalidateRect, ScreenToClient, SelectObject,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EndPaint, InvalidateRect, ScreenToClient, SelectObject, SetLayout, DC_LAYOUT,
     PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
@@ -246,7 +246,28 @@ impl App {
         let t = format!("{}{}", Text::new("התקנת כלי קודש ", "Klei Kodesh Setup ").get(self.en), self.version);
         unsafe {
             let _ = SetWindowTextW(self.hwnd, &HSTRING::from(t));
+            // The title bar follows the language: mirrored (right to left) in Hebrew.
+            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let rtl = WS_EX_LAYOUTRTL.0 as isize;
+            let want = if self.en { ex & !rtl } else { ex | rtl };
+            if want != ex {
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, want);
+                let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags);
+                let _ = InvalidateRect(self.hwnd, None, false);
+            }
         }
+    }
+
+    /// A client x of the window as the page's own left-to-right x: the window is mirrored in
+    /// Hebrew only for its title bar (the flip is its own inverse).
+    fn unmirror(&self, x: i32) -> i32 {
+        if self.en {
+            return x;
+        }
+        let mut rc = RECT::default();
+        let _ = unsafe { GetClientRect(self.hwnd, &mut rc) };
+        rc.right - x
     }
 
     fn set_dark(&mut self, dark: bool) {
@@ -363,7 +384,7 @@ impl App {
 
     /// Logical client coordinates of a mouse message.
     fn point(&self, lp: LPARAM) -> (f32, f32) {
-        (loword(lp.0 as usize) as f32 / self.s, hiword(lp.0 as usize) as f32 / self.s)
+        (self.unmirror(loword(lp.0 as usize)) as f32 / self.s, hiword(lp.0 as usize) as f32 / self.s)
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Act> {
@@ -903,6 +924,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = BeginPaint(hwnd, &mut ps);
+                // Mirrored only for the RTL title bar; the page lays itself out.
+                SetLayout(hdc, DC_LAYOUT(0));
                 with_app(|app| app.paint(hdc));
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
@@ -992,7 +1015,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let mut p = POINT { x: loword(lp.0 as usize), y: hiword(lp.0 as usize) };
                 let _ = ScreenToClient(hwnd, &mut p);
                 with_app(|app| {
-                    let (x, y) = (p.x as f32 / app.s, p.y as f32 / app.s);
+                    let (x, y) = (app.unmirror(p.x) as f32 / app.s, p.y as f32 / app.s);
                     // The innermost view under the mouse (listed outer first).
                     let found = app.frame.scrolls.iter().enumerate().rev().find(|(_, s)| s.maximum > 0.0 && s.view.contains(x, y)).map(|(i, s)| (i, *s));
                     if let Some((id, sc)) = found {

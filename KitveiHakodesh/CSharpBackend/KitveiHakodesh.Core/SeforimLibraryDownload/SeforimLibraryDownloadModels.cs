@@ -29,6 +29,12 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         /// <summary>The run stopped; <see cref="SeforimLibraryDownloadProgress.Failure"/> says why.</summary>
         Failed,
+
+        /// <summary>Fetching Otzaria's Talmud Bavli scans (one archive), after the library is in place.</summary>
+        DownloadingTalmudPdfs,
+
+        /// <summary>Unpacking those scans into the folder beside the library.</summary>
+        ExtractingTalmudPdfs,
     }
 
     /// <summary>Why a run failed. The host words the message — Core never phrases one.</summary>
@@ -65,6 +71,9 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         /// <summary>Import: the picked file is not a library archive.</summary>
         ImportNotALibrary,
+
+        /// <summary>The library is in place; only the Talmud Bavli scans failed (detail says why). Tried again at the next daily check.</summary>
+        TalmudPdfs,
     }
 
     /// <summary>A snapshot of the current run, pushed to the apps while it runs.

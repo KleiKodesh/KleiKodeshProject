@@ -1793,6 +1793,20 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
                 }
 
+                // TOC paths of indexed-search hits in FastDocView formats (their kept index's headings; Core UserSpaceFolderIndexes).
+                case "userSpaceFolderIndexTocPaths":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexTocPathsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.TocPathsAsync(a, ct)));
+                }
+
+                // A range of an indexed file's blocks (a result row's preview; Core UserSpaceFolderIndexes).
+                case "userSpaceFolderIndexBlocks":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexBlocksRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.BlocksAsync(a, ct)));
+                }
+
                 // Snippets of indexed-search hits the page shows (its rows on screen), from the live search (Core UserSpaceFolderIndexes).
                 case "userSpaceFolderIndexSnippets":
                 {
@@ -1800,7 +1814,21 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.SnippetsAsync(a, ct)));
                 }
 
-                // Page images of a PDF's results on screen (one call per file: opened once, read only where needed).
+                // Pages of indexed-search PDF hits shown as page strips (no text read; Core UserSpaceFolderIndexes).
+                case "userSpaceFolderIndexHitPlaces":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexHitPlacesRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.HitPlacesAsync(a, ct)));
+                }
+
+                // TOC paths of pages of a PDF's results on screen (its outline, read once per file; Core PdfiumOutline).
+                case "pdfTocPaths":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfTocPathsRequest>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.PdfText.PdfiumOutline.Run(a), ct)));
+                }
+
+                // A strip (or whole page, or page top) of a PDF result on screen: one image per call, the file kept open between calls.
                 case "pdfPageImages":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfPageImagesRequest>(req.Args);

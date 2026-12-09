@@ -90,10 +90,8 @@ export const useBookViewStore = defineStore('bookView', () => {
   const openSearchSignal = ref<{ count: number }>({ count: 0 })
   const toggleTocPanelSignal = ref<{ count: number }>({ count: 0 })
   const toggleSearchPanelSignal = ref<{ count: number }>({ count: 0 })
-  const autoSelectTopLine = computed<boolean>({
-    get: () => settings.autoSelectTopLine,
-    set: (value) => { settings.autoSelectTopLine = value },
-  })
+  /** Per commentary panel: it follows the reading position (the top line, a PDF's page) by itself. App-wide, per slot. */
+  const commentarySync = computed(() => settings.commentarySync)
 
   /** Toggles ONE commentary panel. Ctrl+J targets 'bottom', Ctrl+Shift+J 'side', Ctrl+Alt+J 'side-left'. */
   function toggleCommentaryPanel(slot: CommentarySlot = 'bottom') {
@@ -358,12 +356,9 @@ export const useBookViewStore = defineStore('bookView', () => {
     toolbarPosition.value = pos
   }
 
-  function toggleAutoSelectTopLine() {
-    autoSelectTopLine.value = !autoSelectTopLine.value
-  }
-
-  function setAutoSelectTopLine(value: boolean) {
-    autoSelectTopLine.value = value
+  /** One panel follows the reading position by itself, or stops. */
+  function toggleCommentarySync(slot: CommentarySlot) {
+    settings.commentarySync = { ...settings.commentarySync, [slot]: !settings.commentarySync[slot] }
   }
 
   // Resolve which tab's zoom a zoom action targets. Callers inside a pane pass
@@ -560,9 +555,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     resetBookFont,
     getCommentaryZoom,
     setCommentaryZoom,
-    autoSelectTopLine,
-    toggleAutoSelectTopLine,
-    setAutoSelectTopLine,
+    commentarySync,
+    toggleCommentarySync,
     getSearchQuery,
     setSearchQuery,
     getCommentarySearchQuery,

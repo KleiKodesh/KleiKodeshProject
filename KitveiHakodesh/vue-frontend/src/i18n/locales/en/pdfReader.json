@@ -177,7 +177,11 @@
     "addAfter": "Add entry after",
     "addChild": "Add sub-entry",
     "delete": "Delete",
-    "rowMenu": "Actions"
+    "rowMenu": "Actions",
+    "fromHeaders": "Build the contents from the page headers (the line at the top of each page)",
+    "fromHeadersBusy": "Reading the page headers…",
+    "fromHeadersNone": "No page headers were found (scanned pages need OCR first)",
+    "fromHeadersGroup": "From page headers"
   },
   "find": {
     "options": "Search options",
@@ -301,6 +305,7 @@
   "pageNumbersStaged": "Numbers added to {count} pages. Save to keep them in the file (then turn the page numbers off here).",
   "pageNumbersFailed": "The page numbers could not be added.",
   "compressFile": "Compress file (lossless)",
+  "backToText": "Back to the book's text",
   "compressFolder": "Compress PDFs in a folder\u2026",
   "compress": {
     "title": "Lossless compression",

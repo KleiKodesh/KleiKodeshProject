@@ -5,6 +5,7 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import {
   IconSearch20Regular,
+  IconScanText20Regular,
   IconInfo20Regular,
   IconPrint20Regular,
   IconLayoutRowTwo20Regular,
@@ -15,8 +16,6 @@ import {
   IconPanelLeft20Filled,
   IconZoomIn20Regular,
   IconZoomOut20Regular,
-  IconTimeline20Regular,
-  IconTimeline20Filled,
   IconChevronLeft20Regular,
   IconChevronRight20Regular,
   IconMoreHorizontal24Regular,
@@ -49,6 +48,8 @@ import ToolbarDropPreview from '@/components/ToolbarDropPreview.vue'
 import { useBookViewToolbarOverflow, barHasKey, TOOLBAR_ITEMS, type ToolbarOverflowKey } from './useBookViewToolbarOverflow'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
+import { injectScannedPdfSwitch } from './scanned/scannedPdfSwitch'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { COMMENTARY_SLOTS } from './bookViewTypes'
 import type { BookVersionRow, HebrewBooksEdition } from '@/webview-host/queries.types'
@@ -83,6 +84,7 @@ const props = defineProps<{
   bookId: number | undefined
   /** The publisher forbids editable export of this book (Core's book protection). */
   exportRestricted?: boolean
+  printRestricted?: boolean
   // True while an export to Word runs; the button shows a spinner.
   exportingToWord?: boolean
   // The book's alternate versions. Empty for most books, which hides the control.
@@ -118,7 +120,7 @@ const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; togg
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
-const { zoom, commentaryZoom, toolbarPosition, autoSelectTopLine } = storeToRefs(bookViewStore)
+const { zoom, commentaryZoom, toolbarPosition } = storeToRefs(bookViewStore)
 
 /** The export control's name - its tooltip on the toolbar, its text in the flyout. */
 const EXPORT_TO_WORD_LABEL = t('bookView.toolbar.exportToWord')
@@ -126,13 +128,6 @@ const EXPORT_RESTRICTED_LABEL = t('bookView.exportRestricted')
 
 /** The overflow button's name - the same word the nav rail's overflow button wears. */
 const MORE_LABEL = t('bookView.toolbar.more')
-
-/**
- * The name the sync-commentaries row shows. It is the first line of that control's own
- * tooltip - the tooltip carries the name followed by an explanation, and a row wants just
- * the name.
- */
-const SYNC_COMMENTARIES_LABEL = t('bookView.toolbar.syncCommentaries')
 
 /** Paragraph view: the lines between headings run on as one paragraph. One app-wide setting. */
 const flowText = computed(() => settingsStore.linesLayout === 'flow')
@@ -207,12 +202,6 @@ function startContinuousZoom(direction: 'in' | 'out') {
   zoomRepeat.start(() => zoomStep(direction))
 }
 const stopContinuousZoom = zoomRepeat.stop
-
-const autoSelectTopLineTitle = computed(() =>
-  autoSelectTopLine.value
-    ? t('bookView.toolbar.syncOnTitle')
-    : t('bookView.toolbar.syncOffTitle'),
-)
 
 // This tab's zoom percentages, read directly by tab and book id.
 const linesZoomPct = computed(() =>
@@ -303,6 +292,14 @@ const wordLinkMarkersPresent = ref(false)
  * component - or the toolbar counts room for a control that is not there, or misses one
  * that is and leaves it overflowing the pane.
  */
+// Otzaria's scan of this tractate, shown in this tab in the text's place (its own button, whatever the editions list opens in).
+const scannedPdfSwitch = injectScannedPdfSwitch()
+const paneNavigation = usePaneNavigation()
+function switchToScan() {
+  const filePath = props.hebrewBooksTalmudPdfPath
+  if (filePath && scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath })
+}
+
 function isPresent(key: ToolbarOverflowKey): boolean {
   return barHasKey(key) && isRendered(key)
 }
@@ -317,8 +314,8 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'pages-view': return !isVstoEnvironment
     case 'pages-paper': return true
     case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
-    case 'sync-commentaries': return props.hasCommentaries
     case 'related-books': return props.hasRelatedBooks
+    case 'scanned-pdf': return scannedPdfSwitch != null && !!props.hebrewBooksTalmudPdfPath
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
     case 'bottom-commentary': return props.hasCommentaries
     default: return true
@@ -423,8 +420,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       case 'bottom-commentary':
         items.push({ type: 'checkbox', icon: props.bottomCommentaryVisible ? IconLayoutRowTwoFocusBottom20Filled : IconLayoutRowTwo20Regular, label: bottomCommentaryTitle.value, checked: !!props.bottomCommentaryVisible, onChange: () => { hide(); emit('toggleBottomCommentary') } })
         break
-      case 'sync-commentaries':
-        items.push({ type: 'checkbox', icon: autoSelectTopLine.value ? IconTimeline20Filled : IconTimeline20Regular, label: SYNC_COMMENTARIES_LABEL, title: autoSelectTopLineTitle.value, checked: autoSelectTopLine.value, onChange: () => { bookViewStore.toggleAutoSelectTopLine(); hide() } })
+      case 'scanned-pdf':
+        items.push({ icon: IconScanText20Regular, label: t('bookView.toolbar.switchToScan'), action: () => { hide(); switchToScan() } })
         break
       case 'related-books':
         if (relatedBooksRef.value) items.push(relatedBooksRef.value.moreMenuRow())
@@ -442,7 +439,8 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ type: 'checkbox', icon: props.readAloudOpen ? IconReadAloud20Filled : IconReadAloud20Regular, label: readAloudLabel.value, title: readAloudTitle.value, checked: !!props.readAloudOpen, onChange: () => { hide(); emit('toggleReadAloud') } })
         break
       case 'print':
-        items.push({ icon: IconPrint20Regular, label: t('bookView.toolbar.print'), action: () => emit('printPages') })
+        // A publisher-restricted book keeps the row: a click shows the reason (BookViewPage.onPrintPages).
+        items.push({ icon: IconPrint20Regular, label: t('bookView.toolbar.print'), title: props.printRestricted ? t('bookView.printRestricted') : undefined, action: () => emit('printPages') })
         break
       case 'book-info':
         items.push({ icon: IconInfo20Regular, label: t('bookView.bookInfo.title'), disabled: props.bookId == null, action: () => { bookDetailsOpen.value = true } })
@@ -520,22 +518,6 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconPanelLeft20Filled v-if="sideLeftCommentaryVisible" />
       <IconPanelLeft20Regular v-else />
     </button>
-    <!--
-      Hidden with the panel toggles above, though it is one app-wide persisted
-      setting rather than a panel: it only ever syncs the commentary panel, so a
-      book with no commentaries has nothing for it to act on. Its default still
-      lives in the app settings, so it is not stranded while a plain book is open.
-    -->
-    <button
-      v-if="hasCommentaries"
-      v-bind="collapseAttrs('sync-commentaries')"
-      :class="{ active: autoSelectTopLine }"
-      :title="autoSelectTopLineTitle"
-      @click="bookViewStore.toggleAutoSelectTopLine()"
-    >
-      <IconTimeline20Filled v-if="autoSelectTopLine" />
-      <IconTimeline20Regular v-else />
-    </button>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>
     <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
@@ -585,6 +567,15 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       @click="$emit('toggleSearch')"
     >
       <IconSearch20Regular />
+    </button>
+    <button
+      v-if="scannedPdfSwitch && hebrewBooksTalmudPdfPath"
+      v-bind="collapseAttrs('scanned-pdf')"
+      class="switch-to-scan"
+      :title="$t('bookView.toolbar.switchToScan')"
+      @click="switchToScan"
+    >
+      <IconScanText20Regular />
     </button>
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"

@@ -31,7 +31,8 @@ const { t } = useI18n()
 
 const props = defineProps<{
   bookId: number | undefined
-  currentScrollLineIndex: number
+  /** The book's top line now; a function when it is read only at click time (the PDF view's source book). */
+  currentScrollLineIndex: number | (() => number)
 }>()
 
 const emit = defineEmits<{ 'open-change': [isOpen: boolean] }>()
@@ -129,7 +130,8 @@ async function onBookClick(book: RelatedBook, event?: MouseEvent) {
   if (openingBookId.value != null || props.bookId == null) return
   openingBookId.value = book.bookId
   const fromBookId = props.bookId
-  const topLineIndex = props.currentScrollLineIndex
+  const line = props.currentScrollLineIndex
+  const topLineIndex = typeof line === 'function' ? line() : line
   setOpen(false)
   try {
     // A failed lookup still opens the book (at its start) rather than nothing.

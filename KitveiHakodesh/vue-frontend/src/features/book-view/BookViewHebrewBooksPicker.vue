@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
  * The scanned-editions panel of the book toolbar (BookViewHebrewBooksEditionsDropdown): the
- * editions as cards (a pick opens beside the book, in the tab's second pane - split view - or, with the switch off, in a tab of its own) - the reader's own first, Otzaria's tractate, the catalog's
+ * editions as cards (a pick opens in the text's place in this tab, beside the book - split view - or in a tab of its own) - the reader's own first, Otzaria's tractate, the catalog's
  * suggestions - and the two "add" actions as a footer that stays in view.
  * What a card does lives in useBookEditionsChoices (shared with the toolbar's "more" menu).
  * "Add from HebrewBooks" is asked of the host (`add-hebrew-book`): its search window outlives this panel.
- * The switch at the panel's foot sets where a pick opens; Ctrl+click opens it the other way this once.
+ * The choice at the panel's foot sets where a pick opens; Ctrl+click opens it in a new tab this once.
  */
 import {
   IconAdd16Regular,
@@ -13,6 +13,7 @@ import {
   IconDelete16Regular,
   IconCheckmarkCircle16Filled,
 } from '@iconify-prerendered/vue-fluent'
+import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isVstoEnvironment } from '@/webview-host/bridge'
@@ -35,7 +36,9 @@ const {
   addPdfFromComputer,
 } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => emit('picked'))
 
-const { editionsSplitView } = storeToRefs(useSettingsStore())
+const { editionsOpenMode } = storeToRefs(useSettingsStore())
+/** Where a pick opens: in the Word pane there is no tab of its own. */
+const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((mode) => mode !== 'tab' || !isVstoEnvironment))
 
 /** Ctrl (or Cmd) held: open the other way this once. Not in the Word pane. */
 function isOther(event: MouseEvent): boolean {
@@ -95,10 +98,18 @@ function isOther(event: MouseEvent): boolean {
       </template>
     </div>
 
-    <label v-if="!isVstoEnvironment" class="hb-new-tab" :title="$t('bookView.hebrewBooks.splitViewHint')">
-      <input v-model="editionsSplitView" type="checkbox" role="switch" class="switch" />
-      <span>{{ $t('bookView.hebrewBooks.splitView') }}</span>
-    </label>
+    <div class="hb-open-mode" role="radiogroup" :aria-label="$t('bookView.hebrewBooks.openIn')" :title="$t('bookView.hebrewBooks.openInHint')">
+      <span class="hb-open-caption">{{ $t('bookView.hebrewBooks.openIn') }}</span>
+      <button
+        v-for="mode in openModes"
+        :key="mode"
+        class="hb-open-choice"
+        :class="{ on: editionsOpenMode === mode }"
+        role="radio"
+        :aria-checked="editionsOpenMode === mode"
+        @click="editionsOpenMode = mode"
+      >{{ $t(`bookView.hebrewBooks.openMode.${mode}`) }}</button>
+    </div>
     <footer class="hb-foot">
       <button class="hb-add" @click.stop="addPdfFromComputer"><IconFolderOpen16Regular />{{ $t('bookView.hebrewBooks.addFileShort') }}</button>
       <button class="hb-add" @click="emit('add-hebrew-book')"><IconAdd16Regular />{{ $t('bookView.hebrewBooks.addHebrewBooksShort') }}</button>
@@ -233,19 +244,35 @@ function isOther(event: MouseEvent): boolean {
   background: color-mix(in srgb, var(--status-danger) 12%, transparent);
 }
 
-/* ── Where a pick opens: switch ── */
-.hb-new-tab {
+/* ── Where a pick opens: three choices ── */
+.hb-open-mode {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 6px 0 10px;
   border-top: 1px solid var(--border-color);
   color: var(--text-secondary);
-  cursor: pointer;
 }
-.hb-new-tab span {
+.hb-open-caption {
   flex: 1;
+  white-space: nowrap;
+}
+.hb-open-choice {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.hb-open-choice:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.hb-open-choice.on {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
 }
 
 /* ── Footer: always in view ── */

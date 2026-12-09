@@ -61,6 +61,16 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDFText_GetCharBox")]
     internal static unsafe partial int TextGetCharBox(nint textPage, int index, double* left, double* right, double* bottom, double* top);
 
+    /// <summary>The character index of position <paramref name="textIndex"/> in the page's text (FPDFText_GetText leaves some
+    /// characters out and adds others, so the two differ); -1 = none.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFText_GetCharIndexFromTextIndex")]
+    internal static partial int TextGetCharIndexFromTextIndex(nint textPage, int textIndex);
+
+    /// <summary>A point in page space to the device space of a page drawn at (startX, startY) sized sizeX x sizeY with
+    /// <paramref name="rotate"/> (0-3 quarter turns on top of the page's own /Rotate). The page's rotation and crop box are applied.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDF_PageToDevice")]
+    internal static unsafe partial int PageToDevice(nint page, int startX, int startY, int sizeX, int sizeY, int rotate, double pageX, double pageY, int* deviceX, int* deviceY);
+
     [LibraryImport(Library, EntryPoint = "FPDF_GetPageWidthF")]
     internal static partial float GetPageWidthF(nint page);
 
@@ -103,4 +113,28 @@ internal static partial class PdfiumNative
         6 => "page not found or content error",
         _ => $"error {code}",
     };
+
+    // The outline (bookmarks): a PDF's table of contents.
+    [LibraryImport(Library, EntryPoint = "FPDFBookmark_GetFirstChild")]
+    internal static partial nint BookmarkGetFirstChild(nint document, nint bookmark);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBookmark_GetNextSibling")]
+    internal static partial nint BookmarkGetNextSibling(nint document, nint bookmark);
+
+    /// <summary>The title as UTF-16LE with a terminating NUL; returns the bytes needed (unsigned long = 32 bits on Windows).</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFBookmark_GetTitle")]
+    internal static unsafe partial uint BookmarkGetTitle(nint bookmark, void* buffer, uint length);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBookmark_GetDest")]
+    internal static partial nint BookmarkGetDest(nint document, nint bookmark);
+
+    [LibraryImport(Library, EntryPoint = "FPDFBookmark_GetAction")]
+    internal static partial nint BookmarkGetAction(nint bookmark);
+
+    [LibraryImport(Library, EntryPoint = "FPDFAction_GetDest")]
+    internal static partial nint ActionGetDest(nint document, nint action);
+
+    /// <summary>The destination's 0-based page; -1 when none.</summary>
+    [LibraryImport(Library, EntryPoint = "FPDFDest_GetDestPageIndex")]
+    internal static partial int DestGetPageIndex(nint document, nint dest);
 }

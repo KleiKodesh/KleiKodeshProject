@@ -40,7 +40,6 @@
     "noTextWarning": "No text in this book (a scan without a text layer, or a file that could not be read): search does not find it",
     "textPendingWarning": "This book's text is still being read: search finds it when that is done",
     "ocrLabel": "Common OCR mistakes",
-    "ocrHint": "Also find words the scan misread with a look-alike letter (ה/ח/ת, ד/ר, ו/ז/י, ב/כ, ג/נ, ס/ם, ע/צ)",
     "noIndex": "There is no search index for your HebrewBooks folder yet.",
     "buildFailed": "Building the index failed: {error}",
     "found": "{n} results in {books} books",

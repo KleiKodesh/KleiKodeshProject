@@ -9,11 +9,16 @@ public sealed class PdfPageImagesRequest
     public string Path { get; set; } = "";
     /// <summary>Per strip: its 1-based page.</summary>
     public int[] Pages { get; set; } = [];
-    /// <summary>Per strip: the words to centre it on and box (the hit's marked words).</summary>
+    /// <summary>Per strip: the words to centre it on and box when it has no <see cref="Positions"/> (the hit's marked words, else the query's plain words).</summary>
     public string[][] Words { get; set; } = [];
     /// <summary>Per strip: the hit's rough place as a fraction of the page's height, for a page whose text does not hold the words
     /// (a scan); NaN = the middle.</summary>
     public float[] Centers { get; set; } = [];
+    /// <summary>Per strip: the hit's matched word positions from the index (0-based, the engine's word numbering of the page's
+    /// text): those words are boxed exactly. Missing or empty = <see cref="Words"/> found in the text.</summary>
+    public int[][] Positions { get; set; } = [];
+    /// <summary>Per strip: the page's top instead (its running head: where in the book the page is). Missing = strips.</summary>
+    public bool[] PageTops { get; set; } = [];
     /// <summary>Per strip: the whole page instead (the page preview). Missing = strips.</summary>
     public bool[] WholePages { get; set; } = [];
     /// <summary>The drawn width in pixels (the row's width times the screen's pixel ratio).</summary>
@@ -40,12 +45,12 @@ public static class PdfPageImagesCommand
         var asks = new PdfStripRequest[count];
         for (int i = 0; i < count; i++)
             asks[i] = new PdfStripRequest(request.Pages[i], i < request.Words.Length ? request.Words[i] ?? [] : [], i < request.Centers.Length ? request.Centers[i] : float.NaN,
-                i < request.WholePages.Length && request.WholePages[i]);
+                i < request.WholePages.Length && request.WholePages[i], i < request.Positions.Length ? request.Positions[i] ?? [] : [], i < request.PageTops.Length && request.PageTops[i]);
         PdfStripImage?[] images;
         try { images = PdfiumPageImages.Render(request.Path, asks, request.WidthPx, cancel); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            // gone, locked or unreadable: the rows show their text instead
+            // gone, locked or unreadable: the rows show their text instead (the page reads it when a strip comes back empty)
             Common.HandledErrorLog.Report($"Page images of {request.Path} could not be drawn", exception);
             images = new PdfStripImage?[count];
         }

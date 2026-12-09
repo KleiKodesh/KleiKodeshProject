@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
@@ -173,6 +174,21 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             return null;
         }
 
+        /// <summary>The release a GitHub "releases/latest" API URL names (another Otzaria repo's, e.g. the Talmud scans').</summary>
+        public async Task<SeforimLibraryRelease> LatestReleaseAsync(string latestReleaseApiUrl, CancellationToken cancellationToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, latestReleaseApiUrl);
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var release = await JsonSerializer.DeserializeAsync(
+                body, SeforimLibraryReleaseJsonContext.Default.GithubRelease, cancellationToken).ConfigureAwait(false);
+            if (release == null || string.IsNullOrEmpty(release.TagName))
+                throw new InvalidDataException("GitHub returned no release for " + latestReleaseApiUrl);
+            return ToRelease(release);
+        }
+
         /// <summary>"v32-20261010190601" -> 32; 0 when the tag carries no version.</summary>
         public static int VersionOfTag(string tag)
         {
@@ -216,5 +232,6 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
     }
 
     [JsonSerializable(typeof(List<GithubRelease>))]
+    [JsonSerializable(typeof(GithubRelease))]
     internal sealed partial class SeforimLibraryReleaseJsonContext : JsonSerializerContext;
 }

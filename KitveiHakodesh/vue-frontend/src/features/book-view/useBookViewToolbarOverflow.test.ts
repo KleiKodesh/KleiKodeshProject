@@ -37,7 +37,7 @@ describe('collapse order', () => {
       'book-info',
       'export-to-word',
       'read-aloud',
-      'sync-commentaries',
+      'scanned-pdf',
       'related-books',
       'clean-text',
       'font-settings',
@@ -118,7 +118,7 @@ describe('keysToCollapse', () => {
   it('counts zoom as the two buttons it is', () => {
     // Editions, versions, export and sync free one each, and zoom's two clear the rest.
     // Were zoom counted as one, the toolbar would still be a button over.
-    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'sync-commentaries', 'zoom']
+    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'read-aloud', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 6 * BUTTON
     expect(keysToCollapse(room, PINNED, present)).toEqual(present)
   })
@@ -146,7 +146,7 @@ describe('keysToCollapse', () => {
   })
 
   it('never collapses more than what is present', () => {
-    const present: ToolbarOverflowKey[] = ['export-to-word', 'sync-commentaries']
+    const present: ToolbarOverflowKey[] = ['export-to-word', 'read-aloud']
     expect(keysToCollapse(1, PINNED, present)).toEqual(present)
   })
 

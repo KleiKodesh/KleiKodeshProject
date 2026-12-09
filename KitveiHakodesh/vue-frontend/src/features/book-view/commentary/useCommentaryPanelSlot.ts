@@ -105,6 +105,8 @@ export interface SharedCommentaryDeps {
   getNotesForLine: (lineId: number) => Note[]
   getWordLinkAnchorsForLine: (lineId: number) => WordLinkAnchor[]
   getLineNotesForLine: (lineId: number) => LineNote[]
+  /** Some open panel of this book view follows the reading position by itself. */
+  anyPanelFollowsReading: () => boolean
 }
 
 export function useCommentaryPanelSlot(
@@ -125,7 +127,12 @@ export function useCommentaryPanelSlot(
   // The line this panel shows and its commentary: the book's, unless the panel is in
   // its own window and was told to stop following the book.
   const detachment = useCommentaryPanelDetach(slot)
-  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook)
+  // Whether this panel follows the reading position by itself (its toolbar's toggle; app-wide per slot).
+  const followsReading = computed(() => bookViewStore.commentarySync[slot])
+  const source = useCommentaryPanelSource(
+    slot, shared.bookId, shared, detachment.followsBook,
+    () => !followsReading.value && shared.anyPanelFollowsReading(),
+  )
 
   // Books with content on the line this panel shows - the filter tree greys the rest.
   // null: no line to compare with. Kept as it was while a load is in flight, so the
@@ -248,6 +255,8 @@ export function useCommentaryPanelSlot(
     closeFilter,
     fraction,
     detachment,
+    followsReading,
+    toggleFollowsReading: () => bookViewStore.toggleCommentarySync(slot),
     source,
     pinnedCommentaryGroup,
     isPinSettled,

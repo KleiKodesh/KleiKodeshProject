@@ -54,7 +54,7 @@ public sealed class UserSpaceFolderTextSearchChunk
     public bool AllPending { get; set; }
     public int[] LineIdLows { get; set; } = [];
     /// <summary>Indexed search, per hit: a PDF hit's place on its page, as a fraction of the page's text (where its first marked
-    /// word is; NaN = not a PDF hit). The page shows the strip of the page image around it, found exactly by the words in pdf.js.</summary>
+    /// word is; NaN = not a PDF hit). Used when the strip finds no words to box (a scan): the strip is cut around it.</summary>
     public float[] PdfCenters { get; set; } = [];
 
     public const byte FlagNote = 1;

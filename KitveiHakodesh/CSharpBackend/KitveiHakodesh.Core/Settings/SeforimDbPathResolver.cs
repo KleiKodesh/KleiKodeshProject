@@ -112,6 +112,10 @@ namespace KitveiHakodesh.Core.Settings
         public static void ClearSavedPath() =>
             AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryValueName, "");
 
+        /// <summary>Zayit's library (it comes without the Talmud scans Otzaria's has).</summary>
+        public static string ZayitDatabasePath =>
+            Path.Combine(UserProfile.RoamingAppData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db");
+
         /// <summary>
         /// The install locations worth probing, in order. Otzaria first, then Zayit, then Pardes
         /// (<see cref="PardesDbLocation"/>, its own order) —
@@ -129,7 +133,7 @@ namespace KitveiHakodesh.Core.Settings
             var list = new System.Collections.Generic.List<string>
             {
                 Path.Combine(appData, "otzaria", "books", "seforim.db"),
-                Path.Combine(appData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db"),
+                ZayitDatabasePath,
             };
             list.AddRange(PardesDbLocation.Candidates());
             list.Add(SeforimLibraryDownload.SeforimLibraryDownloadLocations.DatabasePath);

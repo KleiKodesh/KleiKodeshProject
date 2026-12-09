@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, ClientToScreen, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC,
     HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW,
-    RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, UpdateWindow,
+    RedrawWindow, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetLayout, DC_LAYOUT, UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -607,7 +607,7 @@ fn menu(m: Menu) {
                 item(h, i, label);
             }
         }
-        let mut p = POINT { x: at.right, y: at.bottom };
+        let mut p = POINT { x: unmirror(hwnd, at.right), y: at.bottom };
         let _ = ClientToScreen(hwnd, &mut p);
         let flags = TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_LAYOUTRTL | TPM_TOPALIGN;
         let cmd = TrackPopupMenuEx(h, flags.0, p.x, p.y, hwnd, None);
@@ -822,6 +822,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = BeginPaint(hwnd, &mut ps);
+                // The window is mirrored only for its RTL title bar; the page lays itself out.
+                SetLayout(hdc, DC_LAYOUT(0));
                 with_app(|app| app.paint(hdc));
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
@@ -832,7 +834,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
-                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
                 with_app(|app| {
                     let before = app.hit(app.mouse.0, app.mouse.1);
                     app.mouse = (x, y);
@@ -867,7 +869,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
                 if let Some(Some(a)) = with_app(|app| {
                     app.hide_tip();
                     app.hit(x, y)
@@ -878,7 +880,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             // Middle click on a learning line opens it too (the app opens it in a new tab).
             WM_MBUTTONUP => {
-                let (x, y) = (loword(lp.0 as usize), hiword(lp.0 as usize));
+                let (x, y) = (unmirror(hwnd, loword(lp.0 as usize)), hiword(lp.0 as usize));
                 if let Some(Some(a @ Action::OpenLine(_))) = with_app(|app| app.hit(x, y)) {
                     act(a);
                 }
@@ -888,6 +890,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let delta = hiword(wp.0);
                 let mut p = POINT { x: loword(lp.0 as usize), y: hiword(lp.0 as usize) };
                 let _ = ScreenToClient(hwnd, &mut p);
+                p.x = unmirror(hwnd, p.x);
                 let ctrl = (wp.0 & 0x8) != 0;
                 let month = with_app(|app| {
                     app.hide_tip();
@@ -1012,6 +1015,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 /// The DPI of the monitor a window is on. Calls that exist on every Windows 10 (8.1 and later):
 /// GetDpiForWindow / the *ForDpi calls need Windows 10 1607+, and an exe importing them does not
 /// start on older builds. Per-monitor scaling itself comes from app.manifest (PerMonitorV2).
+/// A client x of the mirrored main window (WS_EX_LAYOUTRTL) as the page's own left-to-right x,
+/// and back (the flip is its own inverse).
+fn unmirror(hwnd: HWND, x: i32) -> i32 {
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+    rc.right - x
+}
+
 pub(crate) unsafe fn dpi_of(hwnd: HWND) -> u32 {
     let (mut x, mut y) = (96u32, 96u32);
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -1099,8 +1110,9 @@ pub fn run() {
         let shooting = app.shot.is_some();
         APP.with(|a| *a.borrow_mut() = Some(app));
 
+        // Mirrored: the title bar reads right to left (icon and title on the right).
         let Ok(hwnd) = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            WS_EX_LAYOUTRTL,
             class,
             w!("לוח שנה כתבי הקודש"),
             WS_OVERLAPPEDWINDOW,
@@ -1123,7 +1135,7 @@ pub fn run() {
             right: (DEFAULT_SIZE.0 as f32 * s) as i32,
             bottom: (DEFAULT_SIZE.1 as f32 * s) as i32,
         };
-        let _ = AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE::default());
+        let _ = AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, false, WS_EX_LAYOUTRTL);
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let mut work = RECT::default();
         let _ = SystemParametersInfoW(

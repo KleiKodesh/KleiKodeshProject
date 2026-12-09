@@ -2,6 +2,7 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useHebrewBooks } from '@/features/hebrewbooks/useHebrewBooks'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useTabStore, type Tab } from '@/stores/tabStore'
+import { peekBookViewState } from '@/stores/tabStatePersistence'
 import { isVstoEnvironment } from '@/webview-host/bridge'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
 
@@ -34,22 +35,25 @@ export function useBookEditionOpen() {
   const { openEditionIn } = useHebrewBooks()
   const localFileStore = useLocalFileStore()
 
+  /** The fields every edition tab starts with: the reader's section, and the text book (for its related books in the PDF). */
+  function sourceFields(): Omit<Tab, 'id' | 'title'> {
+    const book = paneNavigation.activeTab
+    return {
+      route: '/pdf-view',
+      pdfInitialOutlineTarget: book.tocPath || undefined,
+      pdfSourceBookId: book.bookId,
+      pdfSourceLineIndex: book.bookId != null ? peekBookViewState(book.id, book.bookId)?.scrollIndex : undefined,
+    }
+  }
+
   /** Shows a /pdf-view placeholder beside the book, at the reader's section. Returns its tab id. */
   function openBeside(fields: Omit<Tab, 'id' | 'route'>): string {
-    return tabStore.showBeside(paneNavigation.activeTabId, {
-      route: '/pdf-view',
-      pdfInitialOutlineTarget: paneNavigation.activeTab.tocPath || undefined,
-      ...fields,
-    })
+    return tabStore.showBeside(paneNavigation.activeTabId, { ...sourceFields(), ...fields })
   }
 
   /** Opens a /pdf-view placeholder in a new tab, at the reader's section. Returns its tab id. */
   function openInNewTab(fields: Omit<Tab, 'id' | 'route'>): string {
-    return tabStore.openTab({
-      route: '/pdf-view',
-      pdfInitialOutlineTarget: paneNavigation.activeTab.tocPath || undefined,
-      ...fields,
-    }).id
+    return tabStore.openTab({ ...sourceFields(), ...fields }).id
   }
 
   /**

@@ -96,6 +96,8 @@ export function useBookViewSessionRestore(
   const restoredPagesView = ref(false)
   /** The tab's saved Pages view choices (fit, paper, arrangement), or null for none. Applied by BookViewPage. */
   const restoredPages = ref<NonNullable<BookState['pages']> | null>(null)
+  /** The scanned edition the tab showed in the text's place, or null for the text. Applied by BookViewPage. */
+  const restoredScannedPdf = ref<BookState['scannedPdf'] | null>(null)
 
   /** Resolved per-panel saved state, filled by _applyRestoreData. */
   let _restoredPanels: CommentaryPanelPersistStates = {}
@@ -146,11 +148,10 @@ export function useBookViewSessionRestore(
     // Lines or pages: a tab's own save (pagesView absent = lines) wins over last-read.
     restoredPagesView.value = bookSaved ? bookSaved.pagesView === true : useLastRead && lastRead?.pagesView === true
     restoredPages.value = bookSaved?.pages ?? null
-    // autoSelectTopLine is deliberately NOT restored here. It is a single app-wide
-    // preference (one ref, persisted in localStorage, toggled from the toolbar) — there is
-    // no per-tab storage for it, so writing a per-(tab, book) snapshot into it does not
-    // restore anything, it flips the setting for every other tab and the other split pane.
-    // The field stays in the saved state as a record of what was in force at the time.
+    // The tab's own choice only: a book opened anew shows its text.
+    restoredScannedPdf.value = bookSaved?.scannedPdf ?? null
+    // Which panels follow the reading position (settings commentarySync) is app-wide per panel,
+    // never per tab: nothing of it is saved or restored here.
 
     // Per-panel state: the tab's own save wins, then the book's last-read save.
     // Merged per slot rather than per field so a panel never restores half of one
@@ -257,5 +258,5 @@ export function useBookViewSessionRestore(
     }
   }
 
-  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restore }
+  return { initialLineIndex, initialScrollTop, initialScrollOffset, idbResolved, restoredVersionTitle, restoredPagesView, restoredPages, restoredScannedPdf, restore }
 }

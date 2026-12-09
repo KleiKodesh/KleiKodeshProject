@@ -51,7 +51,10 @@
     "detachBlocked": "The separate window could not be opened",
     "detachedTitle": "{book} - Commentaries",
     "followBookStart": "Follow the book again",
-    "followBookStop": "Stop following the book (stay on this line)"
+    "followBookStop": "Stop following the book (stay on this line)",
+    "followReading": "Follow the reading position",
+    "followReadingOffTitle": "Follow the reading position\nThis panel will follow the top line (in a scanned edition: the page)",
+    "followReadingOnTitle": "Follows the reading position\nClick to stop: the panel changes only with the line you pick"
   },
   "copy": {
     "copy": "Copy",
@@ -72,6 +75,10 @@
   "exportReady": "Export is ready - click Export to Word again",
   "copyLimitedByPublisher": "The publisher has restricted this book: you can copy up to {max} lines at a time.",
   "exportRestricted": "The publisher has restricted this book: it cannot be exported to Word.",
+  "printRestricted": "The publisher has restricted this book: it cannot be printed.",
+  "scanned": {
+    "openFailed": "The scanned edition could not be opened"
+  },
   "hebrewBooks": {
     "addFile": "Add a PDF from the computer to the list...",
     "addFromHebrewBooks": "Add from HebrewBooks to the list...",
@@ -89,8 +96,13 @@
     "recommended": "Recommended",
     "addFileShort": "From computer",
     "addHebrewBooksShort": "From HebrewBooks",
-    "splitView": "Open in split view",
-    "splitViewHint": "Off: opens in a tab of its own. Ctrl+click opens the other way.",
+    "openIn": "Open:",
+    "openInHint": "Where a scanned edition opens. Ctrl+click opens it in a new tab.",
+    "openMode": {
+      "switch": "Here",
+      "split": "Beside",
+      "tab": "New tab"
+    },
     "title": "Scanned editions"
   },
   "link": {
@@ -278,6 +290,7 @@
     "open_right": "Right commentary panel (Ctrl+Shift+J)",
     "prevLine": "Previous line",
     "search": "Search (Ctrl+F)",
+    "switchToScan": "Switch to the scanned page",
     "syncCommentaries": "Sync commentaries",
     "flowTextOn": "Turn on paragraph view",
     "flowTextOff": "Turn off paragraph view",
