@@ -6,6 +6,7 @@ import { useTabStore } from '@/stores/tabStore'
 import PdfReaderView from './PdfReaderView.vue'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import { useLocalFileStore } from '@/stores/localFileStore'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import './pdfReaderTheme.css'
@@ -141,8 +142,9 @@ useIntervalFn(() => {
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />
-  <!-- The download's status in the viewer, under the loading bar: progress and cancel. -->
+  <!-- The download's status in the middle of the viewer: HebrewBooks icon, progress, cancel. -->
   <div v-if="preparing && paneNavigation.activeTab.localFileLoadingType === 'downloading'" class="pdf-reader-download">
+    <IconHebrewBooks class="pdf-reader-download-icon" />
     <span class="pdf-reader-download-progress"><template v-if="paneNavigation.activeTab.localFileDownloadProgress">{{ $t('stores.downloading') }} {{ paneNavigation.activeTab.localFileDownloadProgress }}</template><template v-else>{{ $t('stores.preparingDownload') }}</template></span>
     <button class="pdf-reader-cancel" @click="localFileStore.cancelConversion(paneNavigation.activeTab.id)">{{ $t('stores.downloadCancel') }}</button>
   </div>
@@ -174,26 +176,25 @@ useIntervalFn(() => {
   height: 100%;
   min-height: 0;
 }
-/* The download's status: a small strip floating in the viewer's pages area, under the loading bar. */
+/* The download's status: icon, text and cancel, plain, in the middle of the viewer's pages area. */
 .pdf-reader-download {
   position: absolute;
-  top: 12px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   z-index: 6;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 4px 4px 4px 12px;
   max-width: calc(100% - 24px);
   box-sizing: border-box;
-  background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
-.pdf-reader-download:dir(rtl) {
-  padding: 4px 12px 4px 4px;
+.pdf-reader-download-icon {
+  /* greyed like the HebrewBooks catalog empty state (.state-icon) */
+  font-size: 36px;
+  color: var(--text-secondary);
+  opacity: 0.5;
 }
 .pdf-reader-download-progress {
   font-size: 12px;

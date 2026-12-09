@@ -1572,10 +1572,9 @@ export function revealHbLocalFile(
   localFolder: string,
 ): Promise<{ ok?: boolean; notFound?: boolean; error?: string }> {
   if (typeof window.__webviewAction !== 'function') {
-    // Dev: no WinForms "reveal in Explorer" path. Hand the file to the OS default program via
-    // the service's openInDefaultApp (same op the "open in default program" button uses).
+    // Dev: the service's revealInFolder (explorer /select) does the same as the host's action.
     const sep = localFolder.endsWith('\\') || localFolder.endsWith('/') ? '' : '\\'
-    return serviceCall<{ ok?: boolean; error?: string }>('openInDefaultApp', {
+    return serviceCall<{ ok?: boolean; error?: string }>('revealInFolder', {
       filePath: `${localFolder}${sep}${bookId}.pdf`,
     }).catch(() => ({ error: 'failed' }))
   }
