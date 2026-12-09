@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { PdfOutline, PdfOutlineEntry } from './usePdfOutline'
+import { buildHeaderOutline } from './pdfHeaderOutline'
 
 /** One entry of saveDocument({ outline }) in our PDF.js fork (KleiKodesh/pdf.js 954500124). */
 export interface EditedOutlineItem {
@@ -157,6 +158,33 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
     return true
   }
 
+  /** True while the page headers are being read. */
+  const generating = shallowRef(false)
+
+  /**
+   * Adds a table of contents built from the running headers at the top of the pages (the
+   * scan runs in the PDF.js worker). An empty outline gets the entries as its rows; an
+   * existing one gets them under one new entry titled `groupTitle`, so nothing is replaced.
+   * Returns how many entries were added (0 = no headers found), or null when it did not run.
+   */
+  async function generateFromHeaders(groupTitle: string): Promise<number | null> {
+    const doc = pdfDocument.value
+    if (!canEdit.value || !doc || generating.value) return null
+    generating.value = true
+    try {
+      const found = await buildHeaderOutline(doc)
+      if (pdfDocument.value !== doc || !found.length) return pdfDocument.value === doc ? 0 : null
+      const entries = found.map(({ title, pageIndex }) => ({ ...newEntry(title), pageIndex }))
+      const roots = outline.roots()
+      if (roots.length) roots.push({ ...newEntry(groupTitle), pageIndex: entries[0]!.pageIndex, children: entries })
+      else roots.push(...entries)
+      changed()
+      return entries.length
+    } finally {
+      generating.value = false
+    }
+  }
+
   /**
    * The edited outline in saveDocument({ outline }) form, or null when nothing was edited
    * (then the save must leave the outline as it is). Entries whose destination never
@@ -181,8 +209,8 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   }
 
   return {
-    dirty, canEdit,
-    rename, addAfter, addChild, remove, retarget, moveSibling, indent, outdent, canDrop, moveTo,
+    dirty, canEdit, generating,
+    rename, generateFromHeaders, addAfter, addChild, remove, retarget, moveSibling, indent, outdent, canDrop, moveTo,
     buildSaveOutline,
   }
 }
