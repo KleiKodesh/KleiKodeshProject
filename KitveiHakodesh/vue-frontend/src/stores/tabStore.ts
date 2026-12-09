@@ -106,6 +106,11 @@ export interface Tab {
   // A folder search's query, put in the PDF's search bar once when its hit opens (marked through the bar, dismissed by
   // closing it), with that search's word distance and order. One-shot like pdfInitialPage. Not persisted.
   pdfInitialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean }
+  // Persisted - a /pdf-view tab opened as a scanned edition of a text book: that book, so the PDF's toolbar offers
+  // its related books; and its top line when the PDF opened (where a related book opens when the book is not beside it).
+  // Dropped when the tab leaves the PDF view.
+  pdfSourceBookId?: number
+  pdfSourceLineIndex?: number
   // Kiwix ZIM state — removed; feature deferred to a later stage
   // Book reader state
   bookId?: number
@@ -338,6 +343,8 @@ const WATCHED_FIELDS = [
   'splitOf',
   'splitRatio',
   'lastSplit',
+  'pdfSourceBookId',
+  'pdfSourceLineIndex',
 ] as const satisfies readonly (keyof Tab)[]
 
 /** Drops every field that must not outlive the process. */
@@ -1108,6 +1115,7 @@ export const useTabStore = defineStore('tabs', () => {
     if (changesIdentity(tab, patch)) {
       for (const field of POSITION_FIELDS) delete tab[field]
     }
+    dropPdfSourceBookIfLeaving(tab, patch)
     // A file location carries only its path: the served URL the tab holds belongs to the
     // document it is leaving. Kept, the view went on showing that document while the tab
     // (and so the saved session) named the target - a reload then opened the other file.
@@ -1650,6 +1658,24 @@ export const useTabStore = defineStore('tabs', () => {
   }
 
   /**
+   * A scanned edition's text book belongs to that one PDF: dropped when the tab leaves the PDF view or
+   * replaces the document it shows (unless the patch names a source book itself). A placeholder getting its
+   * first document (a HebrewBooks download stamping its book id) is not a replacement. Back/Forward does
+   * not bring it back.
+   */
+  function dropPdfSourceBookIfLeaving(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
+    if (patch.pdfSourceBookId !== undefined || tab.pdfSourceBookId === undefined) return
+    const leavesPdf = patch.route !== undefined && patch.route !== '/pdf-view'
+    const replacesDocument = IDENTITY_FIELDS.some(
+      (field) => statesIdentity(patch, field) && tab[field] !== undefined && patch[field] !== tab[field],
+    )
+    if (leavesPdf || replacesDocument) {
+      delete tab.pdfSourceBookId
+      delete tab.pdfSourceLineIndex
+    }
+  }
+
+  /**
    * Applies a patch to a tab and, when it is a real navigation, records it: the
    * position the tab is LEAVING is folded into the records that describe the old
    * location first, then the new location is pushed onto that tab's history and
@@ -1690,6 +1716,7 @@ export const useTabStore = defineStore('tabs', () => {
     if (changesIdentity(tab, patch)) {
       for (const field of POSITION_FIELDS) delete tab[field]
     }
+    dropPdfSourceBookIfLeaving(tab, patch)
 
     // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
     // blank; Back/Forward and tab switches never come through here, so they restore the last search.

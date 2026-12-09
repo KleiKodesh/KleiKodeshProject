@@ -61,6 +61,10 @@ import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
 import { usePaperChoices } from '@/components/pagedView/usePaperChoices'
 import { PDF_KEYS as K, withKey } from './usePdfReaderShortcuts'
 import { MAX_SCALE, MIN_SCALE, ScrollMode, SpreadMode, type ScalePreset } from './usePdfScroller'
+import BookViewRelatedBooksDropdown from '@/features/book-view/BookViewRelatedBooksDropdown.vue'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useTabStore } from '@/stores/tabStore'
+import { peekBookViewState } from '@/stores/tabStatePersistence'
 
 const props = defineProps<{
   pageNumber: number
@@ -136,6 +140,21 @@ const settings = useSettingsStore()
 const { pdfToolbarPosition: toolbarPosition, pdfPageFilters, pdfPaperColor, pdfFlatPages } = storeToRefs(settings)
 const toolbarEl = ref<HTMLElement | null>(null)
 
+// A scanned edition opened from a text book: that book's related books, as in the book view.
+const paneNavigation = usePaneNavigation()
+const tabStore = useTabStore()
+const sourceBookId = computed(() => paneNavigation.activeTab.pdfSourceBookId)
+const relatedBooksRef = ref<InstanceType<typeof BookViewRelatedBooksDropdown> | null>(null)
+/** The text book's top line: live when it is beside the PDF (the other pane), else where it was when the PDF opened. */
+function sourceLineIndex(): number {
+  const tab = paneNavigation.activeTab
+  const bookId = tab.pdfSourceBookId
+  const otherId = tab.splitOf ?? tabStore.splitPaneOf(tab.id)?.id
+  const other = otherId ? tabStore.tabs.find((t) => t.id === otherId) : undefined
+  const live = bookId != null && other?.bookId === bookId ? peekBookViewState(other.id, bookId)?.scrollIndex : undefined
+  return live ?? tab.pdfSourceLineIndex ?? 0
+}
+
 const pageNumbers = usePageNumberPlace(() => emit('stampPageNumbers'))
 // Dropdowns: the button shows the chosen item's icon, its name in the tooltip.
 const presetOptions = computed<IconDropdownOption<ScalePreset>[]>(() => [
@@ -183,12 +202,13 @@ const { moreMenuRow: paperMoreMenuRow } = usePaperChoices(() => paperValue.value
 const OVERFLOW_ORDER = [
   'properties', 'file-location', 'save-as', 'print', 'organize', 'presentation', 'rotate', 'page-numbers', 'paper', 'scroll', 'preset',
   'hand', 'zoom', 'first-last', 'search', 'save', 'toc', 'pages',
-  'bookmark', 'note', 'edit', 'ocr',
+  'bookmark', 'note', 'edit', 'ocr', 'related',
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 /** The controls in the order the toolbar shows them, with their group, zone and width. */
 const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'toc', group: 'panels', zone: 'start' },
+  { key: 'related', group: 'panels', zone: 'start' },
   { key: 'bookmark', group: 'panels', zone: 'start' },
   { key: 'note', group: 'panels', zone: 'start' },
   { key: 'scroll', group: 'layout', zone: 'start' },
@@ -216,7 +236,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 const isVertical = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 /** What the top bar draws (and collapses into "more" when narrow). */
-const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['toc', 'related', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
 /** The file and layout controls: always in the "more" menu, never drawn on the bar. */
 const MORE_ONLY_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(TOOLBAR_ITEMS.map((it) => it.key).filter((k) => !TOP_BAR_KEYS.has(k)))
 const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k)
@@ -258,7 +278,7 @@ const { hasToolbarOverflow, overflowedInToolbarOrder, toolbarButtonVisible: grou
   TOOLBAR_ITEMS,
   OVERFLOW_ORDER,
   // Save only while there is something to save: no room is kept for a button not drawn.
-  (k) => !onThisBar(k) ? false : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
+  (k) => !onThisBar(k) ? false : k === 'related' ? sourceBookId.value != null : k === 'file-location' ? !!props.filePath : k === 'save' ? !!props.canSave : true,
   isVertical,
 )
 /** Whether a control is drawn on this bar now: it belongs here and has not collapsed. */
@@ -318,7 +338,9 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfFirstPage, label: t('pdfReader.firstPage'), shortcut: K.firstPage, action: () => emit('jumpToPage', 1) })
       items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), shortcut: K.lastPage, action: () => emit('jumpToPage', props.pageCount) })
     } else if (key === 'search') items.push({ type: 'checkbox', label: withKey(t('pdfReader.search'), K.search), icon: IconSearch20Regular, checked: props.searchVisible, onChange: () => { emit('toggleSearch'); moreMenu.value?.hide() } })
-    else if (key === 'toc') {
+    else if (key === 'related') {
+      if (sourceBookId.value != null && relatedBooksRef.value) items.push(relatedBooksRef.value.moreMenuRow())
+    } else if (key === 'toc') {
       if (props.hasOutline) items.push({ type: 'checkbox', label: withKey(t('pdfReader.sidePanel'), K.toc), title: sidePanelTitle.value, icon: IconReaderSideBar, checked: props.tocVisible, onChange: () => { if (moreButton.value) emit('toggleToc', moreButton.value); moreMenu.value?.hide() } })
     } else if (key === 'pages') {
       items.push({ icon: IconChevronRight20Regular, label: t('pdfReader.prevPage'), shortcut: K.prevPage, action: () => emit('goToPage', props.pageNumber - 1) })
@@ -388,6 +410,15 @@ function discardZoom(event: KeyboardEvent) {
       <IconReaderSideBar :filled="tocVisible" />
     </button>
     </template>
+    <!-- Kept mounted while collapsed: the "more" menu's row uses it. -->
+    <BookViewRelatedBooksDropdown
+      v-if="sourceBookId != null"
+      v-show="shown('related')"
+      ref="relatedBooksRef"
+      :inert="!shown('related')"
+      :book-id="sourceBookId"
+      :current-scroll-line-index="sourceLineIndex"
+    />
     <template v-if="shown('bookmark')">
     <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
       <IconBookmarkAdd20Regular />
