@@ -1,10 +1,11 @@
-// hebnum.dll - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
+﻿// hebnum.dll - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
 // Inline-hooks MSO!MsoCchFormatLongNfc (export ordinal 12096):
 //   int MsoCchFormatLongNfc(long n, wchar_t* buf, int nfc, int cch, WORD lid, int flags)
 // nfc 45 (hebrew1, gematria) and 47 (hebrew2, alphabetic) are produced here; every other format goes to Office.
 // No threads are started: the hook runs on whatever Word thread asks for a number.
 // See FINDINGS.md (MsWordPatch) for how the function, its 392 limit and the callers were found.
 #include <windows.h>
+#include <tlhelp32.h>
 
 typedef int (WINAPI *PFN)(long, wchar_t*, int, int, WORD, int);
 static PFN g_orig;                         // trampoline to the original function
@@ -30,14 +31,14 @@ static const wchar_t kHund[] = L"\0\x05E7\x05E8\x05E9";                         
 // Reordered forms (to avoid unpleasant words), keyed by the value below 1000.
 typedef struct { int n; int level; const wchar_t* s; } TABOO;
 static const TABOO kTaboo[] = {
-    { 270, TABOO_COMMON, L"\x05E2\x05E8" },               // ער  (not רע)
-    { 304, TABOO_COMMON, L"\x05D3\x05E9" },               // דש  (not שד)
-    { 272, TABOO_FULL,   L"\x05E2\x05E8\x05D1" },         // ערב (not רעב)
-    { 274, TABOO_FULL,   L"\x05E2\x05D3\x05E8" },         // עדר (not רעד)
-    { 298, TABOO_FULL,   L"\x05E8\x05D7\x05E6" },         // רחצ (not רצח)
-    { 344, TABOO_FULL,   L"\x05E9\x05D3\x05DE" },         // שדמ (not שמד)
-    { 670, TABOO_FULL,   L"\x05EA\x05E2\x05E8" },         // תער (not תרע)
-    { 698, TABOO_FULL,   L"\x05EA\x05E8\x05D7\x05E6" },   // תרחצ (not תרצח)
+    { 270, TABOO_COMMON, L"\x05E2\x05E8" },               // ׳¢׳¨  (not ׳¨׳¢)
+    { 304, TABOO_COMMON, L"\x05D3\x05E9" },               // ׳“׳©  (not ׳©׳“)
+    { 272, TABOO_FULL,   L"\x05E2\x05E8\x05D1" },         // ׳¢׳¨׳‘ (not ׳¨׳¢׳‘)
+    { 274, TABOO_FULL,   L"\x05E2\x05D3\x05E8" },         // ׳¢׳“׳¨ (not ׳¨׳¢׳“)
+    { 298, TABOO_FULL,   L"\x05E8\x05D7\x05E6" },         // ׳¨׳—׳¦ (not ׳¨׳¦׳—)
+    { 344, TABOO_FULL,   L"\x05E9\x05D3\x05DE" },         // ׳©׳“׳ (not ׳©׳׳“)
+    { 670, TABOO_FULL,   L"\x05EA\x05E2\x05E8" },         // ׳×׳¢׳¨ (not ׳×׳¨׳¢)
+    { 698, TABOO_FULL,   L"\x05EA\x05E8\x05D7\x05E6" },   // ׳×׳¨׳—׳¦ (not ׳×׳¨׳¦׳—)
 };
 
 // letters for 1..999 (hundreds above 400 as repeated tav); returns chars written
@@ -79,11 +80,11 @@ static int Gematria(long n, int marks, int taboo, int thousands, wchar_t* out) {
     }
     if (thousands == TH_DROP && rest) return Mark(out, Letters999(rest, taboo, out), marks);
     if (thousands == TH_WORD) {
-        if (th == 1) k += Copy(out + k, L"\x05D0\x05DC\x05E3");                           // אלף
-        else if (th == 2) k += Copy(out + k, L"\x05D0\x05DC\x05E4\x05D9\x05D9\x05DD");    // אלפיים
+        if (th == 1) k += Copy(out + k, L"\x05D0\x05DC\x05E3");                           // ׳׳׳£
+        else if (th == 2) k += Copy(out + k, L"\x05D0\x05DC\x05E4\x05D9\x05D9\x05DD");    // ׳׳׳₪׳™׳™׳
         else {
             int t = Letters999((int)th, taboo, out + k); k += Mark(out + k, t, marks);
-            k += Copy(out + k, L" \x05D0\x05DC\x05E4\x05D9\x05DD");                     // " אלפים"
+            k += Copy(out + k, L" \x05D0\x05DC\x05E4\x05D9\x05DD");                     // " ׳׳׳₪׳™׳"
         }
         if (rest) { out[k++] = L' '; int t = Letters999(rest, taboo, out + k); k += Mark(out + k, t, marks); }
         return k;
@@ -180,6 +181,31 @@ static void WINAPI HookFL(int nfc, int* first, int* last, DWORD flags) {
     if (*last < lim) *last = lim;
 }
 
+// Other threads of Word are paused while the jump is written, so none runs half-written bytes.
+static int SuspendOthers(HANDLE* th, int max) {
+    int n = 0; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    THREADENTRY32 te; te.dwSize = sizeof te;
+    for (BOOL ok = Thread32First(snap, &te); ok && n < max; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
+        if (!h) continue;
+        if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
+        th[n++] = h;
+    }
+    CloseHandle(snap);
+    return n;
+}
+static BOOL AnyInside(HANDLE* th, int n, BYTE* p, int len) {
+    for (int i = 0; i < n; i++) {
+        CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(th[i], &c) && c.Rip > (DWORD64)p && c.Rip < (DWORD64)(p + len)) return TRUE;
+    }
+    return FALSE;
+}
+static void ResumeAll(HANDLE* th, int n) { for (int i = 0; i < n; i++) { ResumeThread(th[i]); CloseHandle(th[i]); } }
+
 // Inline hook: verify the exact prologue (len >= 14, position independent), copy it to a trampoline that jumps back,
 // then write `jmp [rip]` to the hook. Returns the trampoline, or NULL (unknown build: nothing changed).
 static void* InlineHook(BYTE* target, const BYTE* prologue, int len, void* hook) {
@@ -195,8 +221,12 @@ static void* InlineHook(BYTE* target, const BYTE* prologue, int len, void* hook)
     *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)hook;
     for (int i = 14; i < len; i++) patch[i] = 0x90;
     if (!VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }
-    memcpy(target, patch, len);
+    HANDLE th[256]; int nth = SuspendOthers(th, 256);
+    BOOL busy = AnyInside(th, nth, target, len);
+    if (!busy) memcpy(target, patch, len);
+    ResumeAll(th, nth);
     VirtualProtect(target, len, old, &old);
+    if (busy) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }   // a thread was mid-prologue: leave Word as is
     FlushInstructionCache(GetCurrentProcess(), target, len);
     return tr;
 }
