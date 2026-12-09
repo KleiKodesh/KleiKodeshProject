@@ -21,6 +21,31 @@ new = """            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
 if src.count(old) != 1:
     sys.exit("patch_engine_timing: DocumentsWriter.Add not found as expected")
 src = src.replace(old, new)
+# The compact batch path (engine ABI 56+), timed the same way when present.
+old_batch = """            byte[] bytes = batch.ToBytes();
+            fixed (byte* b = bytes)
+            {
+                long added = NativeMethods.se_docs_writer_add_batch(_handle, b, (UIntPtr)bytes.Length);
+                if (added < 0) throw Interop.Fail(Interop.LastError());
+                return added;
+            }"""
+new_batch = """            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            byte[] bytes = batch.ToBytes();
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long added;
+            fixed (byte* b = bytes)
+            {
+                added = NativeMethods.se_docs_writer_add_batch(_handle, b, (UIntPtr)bytes.Length);
+                if (added < 0) throw Interop.Fail(Interop.LastError());
+            }
+            BenchSerializeTicks += t1 - t0;
+            BenchNativeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
+            BenchWireBytes += bytes.Length;
+            BenchWireHash.AppendData(bytes);
+            return added;"""
+if src.count(old_batch) == 1:
+    src = src.replace(old_batch, new_batch)
+    print("batch path patched too")
 anchor = "        internal DocumentsWriter(DocsWriterHandle handle) { _handle = handle; }"
 src = src.replace(anchor, anchor + "\n        public static long BenchSerializeTicks, BenchNativeTicks, BenchWireBytes;"
                   + "\n        public static System.Security.Cryptography.IncrementalHash BenchWireHash ="

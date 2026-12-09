@@ -54,22 +54,24 @@ public sealed partial class SeforimDbCatalogIndex
         void Commit();
     }
 
-    /// <summary>The engine writer: documents are buffered and sent in batches.</summary>
+    /// <summary>The engine writer: documents go straight into a compact batch (each distinct
+    /// string once), sent every <see cref="Batch"/> documents.</summary>
     internal sealed class EngineCatalogDocSink(DocumentsWriter writer) : ICatalogDocSink
     {
         private const int Batch = 2000;
         private const int MaxMemoized = 50_000;
-        private readonly List<Dictionary<string, object?>> _pending = new(Batch);
+        private readonly DocumentBatch _batch = new();
         private readonly Dictionary<string, List<string>> _tokensByText = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _skeletonByWord = new(StringComparer.Ordinal);
+        private readonly List<string> _skeleton = [];
         private ulong _seq;
 
         public void Add(in CatalogDocInput d)
         {
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            _pending.Add(EngineDoc(d, _seq++));
+            WriteDoc(d, _seq++);
             DocBuildTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
-            if (_pending.Count >= Batch) Flush();
+            if (_batch.Count >= Batch) Flush();
         }
 
         /// <summary>Time spent turning inputs into engine documents (tokenizing, skeletons, keys).</summary>
@@ -87,11 +89,11 @@ public sealed partial class SeforimDbCatalogIndex
 
         public void Flush()
         {
-            if (_pending.Count == 0) return;
+            if (_batch.Count == 0) return;
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            writer.Add(_pending);
+            writer.Add(_batch);
             EngineAddTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
-            _pending.Clear();
+            _batch.Clear();
         }
 
         private List<string> TokensOf(string text)
@@ -125,41 +127,36 @@ public sealed partial class SeforimDbCatalogIndex
         public string DescribeDocBuildTime() =>
             $"tokenize {_tokenizeTime.TotalSeconds:F1}s ({_tokenizeMisses} of {_tokenizeCalls} calls not memoized), "
             + $"skeletons {_skeletonTime.TotalSeconds:F1}s, quoted keys {_quotedKeysTime.TotalSeconds:F1}s, "
-            + $"rest (field dictionaries) {(DocBuildTime - _tokenizeTime - _skeletonTime - _quotedKeysTime).TotalSeconds:F1}s";
+            + $"rest (writing the batch) {(DocBuildTime - _tokenizeTime - _skeletonTime - _quotedKeysTime).TotalSeconds:F1}s";
 
-        /// <summary>Host tokens as the engine takes them: the stored text and its words in order.</summary>
-        private static Dictionary<string, object?> Tokens(string storedText, IEnumerable<string> words)
+        /// <summary>MakeDoc, field for field, written into the batch.</summary>
+        private void WriteDoc(in CatalogDocInput d, ulong seq)
         {
-            var list = new List<object?>();
-            foreach (var w in words) list.Add(new Dictionary<string, object?> { ["text"] = w });
-            return new Dictionary<string, object?> { ["text"] = storedText, ["tokens"] = list };
-        }
+            var b = _batch;
+            b.BeginDocument();
+            var pathWords = TokensOf(d.fullTocPath);
+            b.AddU64(FieldMainWorkDv, (ulong)d.mainWork);
+            b.AddTokens(FieldFullTocPath, d.fullTocPath, pathWords);
+            b.AddI64(FieldBookId, d.bookId);
+            b.AddI64(FieldLineIndex, d.lineIndex);
+            b.AddU64(FieldLevel, (ulong)d.level);
+            b.AddI64(FieldTreeOrder, d.treeOrder);
+            b.AddI64(FieldTitleLength, d.titleLength);
+            b.AddU64(FieldLevelDv, (ulong)d.level);
+            b.AddU64(FieldTreeOrderDv, (ulong)d.treeOrder);
+            b.AddU64(FieldStructureDv, (ulong)d.structureId);
+            b.AddU64(FieldBookIdDv, (ulong)d.bookId);
+            b.AddU64(FieldDocSeq, seq);
 
-        /// <summary>MakeDoc, field for field, as engine values.</summary>
-        private Dictionary<string, object?> EngineDoc(in CatalogDocInput d, ulong seq)
-        {
-            var doc = new Dictionary<string, object?>
-            {
-                [FieldMainWorkDv] = (ulong)d.mainWork,
-                [FieldFullTocPath] = Tokens(d.fullTocPath, TokensOf(d.fullTocPath)),
-                [FieldBookId] = (long)d.bookId,
-                [FieldLineIndex] = (long)d.lineIndex,
-                [FieldLevel] = (ulong)d.level,
-                [FieldTreeOrder] = d.treeOrder,
-                [FieldTitleLength] = (long)d.titleLength,
-                [FieldLevelDv] = (ulong)d.level,
-                [FieldTreeOrderDv] = (ulong)d.treeOrder,
-                [FieldStructureDv] = (ulong)d.structureId,
-                [FieldBookIdDv] = (ulong)d.bookId,
-                [FieldDocSeq] = seq,
-            };
             // Skeleton terms of every indexed text, one value (docs-only: value bounds do not matter).
-            var skeleton = new List<string>();
-            foreach (var w in TokensOf(d.fullTocPath)) skeleton.Add(SkeletonTermOf(w));
+            var skeleton = _skeleton;
+            skeleton.Clear();
+            foreach (var w in pathWords) skeleton.Add(SkeletonTermOf(w));
             if (d.catalogPath.Length > 0)
             {
-                doc[FieldCatalog] = Tokens(d.catalogPath, TokensOf(d.catalogPath));
-                foreach (var w in TokensOf(d.catalogPath)) skeleton.Add(SkeletonTermOf(w));
+                var catalogWords = TokensOf(d.catalogPath);
+                b.AddTokens(FieldCatalog, d.catalogPath, catalogWords);
+                foreach (var w in catalogWords) skeleton.Add(SkeletonTermOf(w));
             }
             if (!string.IsNullOrWhiteSpace(d.authors))
             {
@@ -171,39 +168,33 @@ public sealed partial class SeforimDbCatalogIndex
                 var authorKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(d.authors);
                 _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(authorKeysStart);
                 if (authorKeys is not null) words.AddRange(TokensOf(string.Join(" ", authorKeys)));
-                doc[FieldAuthor] = Tokens(d.authors!, words);
+                b.AddTokens(FieldAuthor, d.authors!, words);
             }
-            doc[FieldVariantSkeleton] = Tokens("", skeleton);
-            var ancestors = new List<object?>();
+            b.AddTokens(FieldVariantSkeleton, "", skeleton);
             foreach (int categoryId in d.categoryAncestors)
-                ancestors.Add(categoryId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (ancestors.Count > 0) doc[FieldCategoryAncestor] = ancestors;
+                b.AddString(FieldCategoryAncestor, categoryId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (d.level == 0)
             {
-                var titleWords = TokensOf(d.fullTocPath);
-                doc[FieldBookTitle] = Tokens("", titleWords);
-                doc[FieldBookTitleJoined] = string.Join(" ", titleWords);
-                var neededWords = new HashSet<string>(titleWords, StringComparer.Ordinal);
+                b.AddTokens(FieldBookTitle, "", pathWords);
+                b.AddString(FieldBookTitleJoined, string.Join(" ", pathWords));
+                var neededWords = new HashSet<string>(pathWords, StringComparer.Ordinal);
                 if (neededWords.Count > 1) neededWords.Remove(SeforimDbCatalogRankingKeys.GenericTitleWord);
-                doc[FieldBookTitleWordsDv] = (ulong)neededWords.Count;
-                doc[FieldBookTitleWordCountDv] = (ulong)titleWords.Count;
+                b.AddU64(FieldBookTitleWordsDv, (ulong)neededWords.Count);
+                b.AddU64(FieldBookTitleWordCountDv, (ulong)pathWords.Count);
             }
             else
             {
                 string leaf = SeforimDbCatalogRankingKeys.LastSegment(d.fullTocPath);
                 var leafWords = TokensOf(leaf);
                 var titleWords = TokensOf(d.titleLength > 0 && d.titleLength <= d.fullTocPath.Length ? d.fullTocPath.Substring(0, d.titleLength) : d.fullTocPath);
-                doc[FieldLeafWords] = Tokens("", leafWords);
-                doc[FieldLeafDistinctWordsDv] = (ulong)new HashSet<string>(leafWords, StringComparer.Ordinal).Count;
-                doc[FieldLeafAddsTitleWordDv] = leafWords.Exists(w => !titleWords.Contains(w)) ? 1UL : 0UL;
+                b.AddTokens(FieldLeafWords, "", leafWords);
+                b.AddU64(FieldLeafDistinctWordsDv, (ulong)new HashSet<string>(leafWords, StringComparer.Ordinal).Count);
+                b.AddU64(FieldLeafAddsTitleWordDv, leafWords.Exists(w => !titleWords.Contains(w)) ? 1UL : 0UL);
             }
-            var keys = new List<object?>();
             long keysStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var quotedKeys = QuotedKeysOf(d.fullTocPath, d.catalogPath, d.authors);
             _quotedKeysTime += System.Diagnostics.Stopwatch.GetElapsedTime(keysStart);
-            foreach (string key in quotedKeys) keys.Add(key);
-            if (keys.Count > 0) doc[FieldQuotedKey] = keys;
-            return doc;
+            foreach (string key in quotedKeys) b.AddString(FieldQuotedKey, key);
         }
     }
 }
