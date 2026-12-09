@@ -19,7 +19,7 @@ using (var c = new SqliteConnection("Data Source=" + db))
     c.Open();
     void X(string sql) { var k = c.CreateCommand(); k.CommandText = sql; k.ExecuteNonQuery(); }
     c.CreateFunction<string?, string>("norm", t => string.Join(" ", SeforimDbCatalogTextNormalizer.Tokenize(t ?? "")), true);
-    X("CREATE VIRTUAL TABLE f USING fts5(hay, content='', detail=none)");
+    X("CREATE VIRTUAL TABLE f USING fts5(hay, content='', detail=none, tokenize='ascii')");
     X("INSERT INTO f(rowid, hay) SELECT id, norm(coalesce(title,'')||' '||coalesce(author,'')||' '||coalesce(categories,'')) FROM hebrewBooks");
     X("INSERT INTO f(f) VALUES('optimize')");
     X("VACUUM");
@@ -82,42 +82,66 @@ for (int qi = 0; qi < queries.Count; qi++)
 Console.WriteLine($"RESULTS queries={queries.Count} same={same} diff={diff} missingIds={missing} extraIds={extra}");
 Console.WriteLine($"TIMING avgOldMs={tOld / (double)queries.Count:F1} maxOldMs={maxOld} avgNewMs={tNew / (double)queries.Count:F1} maxNewMs={maxNew}");
 
+// Per query word: the index words containing it (fts5vocab row). Few -> one MATCH over them;
+// many (a 1-2 letter word) -> the rows straight from the instance list, no huge OR.
+// The tokenizer is 'ascii' so FTS5 splits only where ours did (at spaces): unicode61 split
+// some of our tokens further, which made extra substring hits.
+const int MaxMatchTerms = 200;
+
 static HashSet<int> NewSearch(string db, string query)
 {
-    var ids = new HashSet<int>();
     var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
-    if (tokens.Count == 0) return ids;
+    if (tokens.Count == 0) return new HashSet<int>();
     using var c = new SqliteConnection("Data Source=" + db + ";Mode=ReadOnly");
     c.Open();
     var v = c.CreateCommand();
-    v.CommandText = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.v USING fts5vocab(main, f, row)";
+    v.CommandText = "CREATE VIRTUAL TABLE IF NOT EXISTS temp.vr USING fts5vocab(main, f, row);"
+        + "CREATE VIRTUAL TABLE IF NOT EXISTS temp.vi USING fts5vocab(main, f, instance)";
     v.ExecuteNonQuery();
-    var tparts = new List<string>();
+
+    HashSet<int>? result = null;
     foreach (var t in tokens)
     {
-        var aparts = new List<string>();
+        var tokenIds = new HashSet<int>();
         foreach (var alt in t.Alternatives)
         {
-            var wparts = new List<string>(); bool ok = true;
+            HashSet<int>? altIds = null;
             foreach (var w in alt)
             {
-                var tc = c.CreateCommand();
-                tc.CommandText = "SELECT term FROM temp.v WHERE instr(term, @w) > 0";
-                tc.Parameters.AddWithValue("@w", w);
-                var terms = new List<string>();
-                using (var tr = tc.ExecuteReader())
-                    while (tr.Read()) terms.Add("\"" + tr.GetString(0).Replace("\"", "\"\"") + "\"");
-                if (terms.Count == 0) { ok = false; break; }
-                wparts.Add("(" + string.Join(" OR ", terms) + ")");
+                var ids = WordRows(c, w);
+                if (altIds == null) altIds = ids; else altIds.IntersectWith(ids);
+                if (altIds.Count == 0) break;
             }
-            if (ok) aparts.Add("(" + string.Join(" AND ", wparts) + ")");
+            if (altIds != null) tokenIds.UnionWith(altIds);
         }
-        if (aparts.Count == 0) return ids;
-        tparts.Add("(" + string.Join(" OR ", aparts) + ")");
+        if (result == null) result = tokenIds; else result.IntersectWith(tokenIds);
+        if (result.Count == 0) break;
     }
+    return result ?? new HashSet<int>();
+}
+
+static HashSet<int> WordRows(SqliteConnection c, string w)
+{
+    var ids = new HashSet<int>();
+    var tc = c.CreateCommand();
+    tc.CommandText = "SELECT term FROM temp.vr WHERE instr(term, @w) > 0";
+    tc.Parameters.AddWithValue("@w", w);
+    var terms = new List<string>();
+    using (var tr = tc.ExecuteReader())
+        while (tr.Read()) terms.Add(tr.GetString(0));
+    if (terms.Count == 0) return ids;
+
     var cmd = c.CreateCommand();
-    cmd.CommandText = "SELECT rowid FROM f WHERE f MATCH @m";
-    cmd.Parameters.AddWithValue("@m", string.Join(" AND ", tparts));
+    if (terms.Count <= MaxMatchTerms)
+    {
+        cmd.CommandText = "SELECT rowid FROM f WHERE f MATCH @m";
+        cmd.Parameters.AddWithValue("@m", string.Join(" OR ", terms.Select(x => "\"" + x.Replace("\"", "\"\"") + "\"")));
+    }
+    else
+    {
+        cmd.CommandText = "SELECT DISTINCT doc FROM temp.vi WHERE instr(term, @w) > 0";
+        cmd.Parameters.AddWithValue("@w", w);
+    }
     using var r = cmd.ExecuteReader();
     while (r.Read()) ids.Add(r.GetInt32(0));
     return ids;
