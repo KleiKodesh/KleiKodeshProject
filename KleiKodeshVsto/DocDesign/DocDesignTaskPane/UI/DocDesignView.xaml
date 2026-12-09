@@ -219,6 +219,39 @@
                         </StackPanel>
                     </Grid>
 
+                    <!-- Center-last-line method: tab hack (any Word) or clean (centerlast.dll, add-in only) -->
+                    <StackPanel Margin="0,0,0,4">
+                        <ComboBox ItemsSource="{Binding ParagraphsViewModel.CenterLastLineModes}"
+                                  SelectedIndex="{Binding ParagraphsViewModel.CenterLastLineMode}"
+                                  ToolTip="{x:Static p:Strings.TipCenterLastLineMode}" Height="26"/>
+                        <TextBlock Text="{x:Static p:Strings.CenterLastLineCleanNote}" TextWrapping="Wrap"
+                                   Foreground="#B8860B" Margin="0,4,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ParagraphsViewModel.CenterLastLineIsClean}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{x:Static p:Strings.CenterLastLineCleanUnavailable}" TextWrapping="Wrap"
+                                   Foreground="#DC3545" Margin="0,4,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ParagraphsViewModel.CenterLastLineCleanUnavailable}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
                     <!-- Apply-to styles picker -->
                         <ToggleButton x:Name="ChooseStylesToggle"
                                       Grid.Column="0"

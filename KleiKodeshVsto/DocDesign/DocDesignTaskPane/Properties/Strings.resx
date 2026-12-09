@@ -13,6 +13,11 @@
   <data name="TipRemoveHanging" xml:space="preserve"><value>הסר עיצוב חלון</value></data>
   <data name="TipCenterLastLine" xml:space="preserve"><value>מירכוז שורה אחרונה</value></data>
   <data name="TipRemoveCenterLastLine" xml:space="preserve"><value>הסר מירכוז שורה אחרונה</value></data>
+  <data name="CenterLastLineModeHack" xml:space="preserve"><value>תואם לכל וורד (מוסיף טאב)</value></data>
+  <data name="CenterLastLineModeClean" xml:space="preserve"><value>נקי, בלי טאב (רק עם כלי קודש)</value></data>
+  <data name="TipCenterLastLineMode" xml:space="preserve"><value>שיטת מירכוז השורה האחרונה</value></data>
+  <data name="CenterLastLineCleanNote" xml:space="preserve"><value>שימו לב: במצב הנקי המירכוז נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, השורה האחרונה תיראה מפוזרת לכל רוחב השורה.</value></data>
+  <data name="CenterLastLineCleanUnavailable" xml:space="preserve"><value>המצב הנקי אינו זמין בגרסת וורד זו; תשמש שיטת הטאב.</value></data>
   <data name="ApplyTo" xml:space="preserve"><value>החל על ▾</value></data>
   <data name="SelectAll" xml:space="preserve"><value>סמן הכל</value></data>
   <data name="ChooseFirstWordStyle" xml:space="preserve"><value>בחר סגנון עבור עיצוב מילה ראשונה</value></data>

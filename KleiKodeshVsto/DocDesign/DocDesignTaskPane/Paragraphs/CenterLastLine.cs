@@ -9,6 +9,12 @@ namespace DocDesignTaskPane.Paragraphs
     {
         public void Apply(List<Style> styles, int minLineCount)
         {
+            if (CenterLastLinePatch.CenterLastLineFix.IsActive)
+            {
+                ApplyClean(styles, minLineCount);
+                return;
+            }
+
             if (!(Vsto.ActiveDocument.Name.EndsWith(".docx", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty( Vsto.ActiveDocument.Path)))
             {
                 Alternative(styles, minLineCount);
@@ -36,6 +42,28 @@ namespace DocDesignTaskPane.Paragraphs
                     paraRange.End -= 1;
                     paraRange.InsertAfter("\t");
                     paraRange.Characters.Last.Select();
+                }
+            }
+        }
+
+        /// <summary>Clean mode: Distribute alignment only; centerlast.dll centers the last line. No text added.
+        /// Clears any tab-hack first, so a paragraph never has both.</summary>
+        public void ApplyClean(List<Style> styles, int minLineCount)
+        {
+            RemoveHack();
+            RemoveAlternative();
+            using (new UndoRecordHelper(Properties.Strings.UndoCenterLastLine))
+            {
+                var paragraphs = ValidParagraphs(Vsto.Selection.Range, styles, minLineCount);
+                counter = 0;
+                foreach (var paragraph in paragraphs)
+                {
+                    if (counter++ >= MaxSafeIterations)
+                    {
+                        counter = 0;
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    paragraph.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphDistribute;
                 }
             }
         }
@@ -69,9 +97,42 @@ namespace DocDesignTaskPane.Paragraphs
 
         public void Remove(Range targetRange = null)
         {
+            if (CenterLastLinePatch.CenterLastLineFix.IsActive)
+            {
+                RemoveHack(targetRange);
+                RemoveAlternative(targetRange);
+                RemoveClean(targetRange);
+                return;
+            }
+            RemoveHack(targetRange);
+        }
+
+        /// <summary>Clean mode: Distribute back to Justify in the selected paragraphs (one native undo step).</summary>
+        public void RemoveClean(Range targetRange = null)
+        {
+            if (targetRange == null)
+                targetRange = Vsto.Selection.Range;
+            targetRange.Start = targetRange.Paragraphs.First.Range.Start;
+            targetRange.End = targetRange.Paragraphs.Last.Range.End;
+
+            var find = targetRange.Find;
+            find.ClearFormatting();
+            find.Replacement.ClearFormatting();
+            find.Text = "";
+            find.Replacement.Text = "";
+            find.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphDistribute;
+            find.Replacement.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphJustify;
+            find.Format = true;
+            find.Forward = true;
+            find.Wrap = WdFindWrap.wdFindStop;
+            find.Execute(Replace: WdReplace.wdReplaceAll);
+        }
+
+        public void RemoveHack(Range targetRange = null)
+        {
             if (!(Vsto.ActiveDocument.Name.EndsWith(".docx", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(Vsto.ActiveDocument.Path)))
             {
-                RemoveAlternative();
+                RemoveAlternative(targetRange);
                 return;
             }
 

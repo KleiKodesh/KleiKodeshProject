@@ -28,6 +28,8 @@ namespace KleiKodesh
             WordThesaurusProvider.HostApplication = this.Application;
             // Hebrew numbering past 392 (native patch in this Word's memory; inert when switched off or on unknown builds)
             DocDesignTaskPane.HebrewNumbering.HebrewNumberingFix.Load();
+            // Clean center-last-line (native hook; loaded only when the user chose clean mode, inert on unknown builds)
+            DocDesignTaskPane.CenterLastLinePatch.CenterLastLineFix.Load();
         }
 
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)

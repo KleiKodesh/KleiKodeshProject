@@ -31,6 +31,22 @@ namespace DocDesignTaskPane.Paragraphs
         public int FirstWordMinLineCount { get => _firstWordMinLineCount; set { if (SetProperty(ref _firstWordMinLineCount, Math.Max(1, value))) DocDesignSettings.Save(nameof(FirstWordMinLineCount), _firstWordMinLineCount); } }
         public int HangingMinLineCount { get => _hangingMinLineCount; set { if (SetProperty(ref _hangingMinLineCount, Math.Max(2, value))) DocDesignSettings.Save(nameof(HangingMinLineCount), _hangingMinLineCount); } }
         public int CenterLastLineMinLineCount { get => _centerLastLineMinLineCount; set { if (SetProperty(ref _centerLastLineMinLineCount, Math.Max(2, value))) DocDesignSettings.Save(nameof(CenterLastLineMinLineCount), _centerLastLineMinLineCount); } }
+        // Center-last-line method: 0 = tab hack (any Word), 1 = clean via centerlast.dll (needs this add-in).
+        public IList<string> CenterLastLineModes { get; } = new[] { Properties.Strings.CenterLastLineModeHack, Properties.Strings.CenterLastLineModeClean };
+        public int CenterLastLineMode
+        {
+            get => CenterLastLinePatch.CenterLastLineFix.Mode;
+            set
+            {
+                if (value < 0 || value == CenterLastLinePatch.CenterLastLineFix.Mode) return;
+                CenterLastLinePatch.CenterLastLineFix.Mode = value;   // saves and switches the hook
+                OnPropertyChanged(nameof(CenterLastLineMode));
+                OnPropertyChanged(nameof(CenterLastLineIsClean));
+                OnPropertyChanged(nameof(CenterLastLineCleanUnavailable));
+            }
+        }
+        public bool CenterLastLineIsClean => CenterLastLineMode == CenterLastLinePatch.CenterLastLineFix.ModeClean;
+        public bool CenterLastLineCleanUnavailable => CenterLastLineIsClean && !CenterLastLinePatch.CenterLastLineFix.IsActive;
         public bool? CheckAllStyles { get => _checkAllStyles; set { if (SetProperty(ref _checkAllStyles, value)) CheckAllChanged(value); } }
         public ObservableCollection<ActiveStyle> ActiveStyles { get => _activeStyles; set => SetProperty(ref _activeStyles, value); }
         public bool RefreshStyles { set => RefreshActiveStylesAction(); }

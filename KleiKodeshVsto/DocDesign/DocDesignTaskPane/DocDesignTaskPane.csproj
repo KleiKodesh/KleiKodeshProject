@@ -84,6 +84,13 @@
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />
     <Compile Include="Helpers\Vsto.cs" />
+    <Compile Include="CenterLastLinePatch\CenterLastLineFix.cs" />
+    <Content Include="CenterLastLinePatch\native\centerlast.dll">
+      <Link>centerlast.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="CenterLastLinePatch\native\centerlast.c" />
+    <None Include="CenterLastLinePatch\native\build.cmd" />
     <Compile Include="HebrewNumbering\HebrewNumberingFix.cs" />
     <Compile Include="HebrewNumbering\HebrewNumberingViewModel.cs" />
     <Content Include="HebrewNumbering\native\hebnum.dll">

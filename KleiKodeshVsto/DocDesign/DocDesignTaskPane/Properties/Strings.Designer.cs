@@ -28,6 +28,11 @@ namespace DocDesignTaskPane.Properties
         public static string TipRemoveHanging => ResourceManager.GetString("TipRemoveHanging", resourceCulture);
         public static string TipCenterLastLine => ResourceManager.GetString("TipCenterLastLine", resourceCulture);
         public static string TipRemoveCenterLastLine => ResourceManager.GetString("TipRemoveCenterLastLine", resourceCulture);
+        public static string CenterLastLineModeHack => ResourceManager.GetString("CenterLastLineModeHack", resourceCulture);
+        public static string CenterLastLineModeClean => ResourceManager.GetString("CenterLastLineModeClean", resourceCulture);
+        public static string TipCenterLastLineMode => ResourceManager.GetString("TipCenterLastLineMode", resourceCulture);
+        public static string CenterLastLineCleanNote => ResourceManager.GetString("CenterLastLineCleanNote", resourceCulture);
+        public static string CenterLastLineCleanUnavailable => ResourceManager.GetString("CenterLastLineCleanUnavailable", resourceCulture);
         public static string ApplyTo => ResourceManager.GetString("ApplyTo", resourceCulture);
         public static string SelectAll => ResourceManager.GetString("SelectAll", resourceCulture);
         public static string ChooseFirstWordStyle => ResourceManager.GetString("ChooseFirstWordStyle", resourceCulture);

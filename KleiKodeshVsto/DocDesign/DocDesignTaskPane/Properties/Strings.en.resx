@@ -13,6 +13,11 @@
   <data name="TipRemoveHanging" xml:space="preserve"><value>Remove window design</value></data>
   <data name="TipCenterLastLine" xml:space="preserve"><value>Center last line</value></data>
   <data name="TipRemoveCenterLastLine" xml:space="preserve"><value>Remove last line centering</value></data>
+  <data name="CenterLastLineModeHack" xml:space="preserve"><value>Works in any Word (adds a tab)</value></data>
+  <data name="CenterLastLineModeClean" xml:space="preserve"><value>Clean, no tab (KleiKodesh only)</value></data>
+  <data name="TipCenterLastLineMode" xml:space="preserve"><value>How the last line is centered</value></data>
+  <data name="CenterLastLineCleanNote" xml:space="preserve"><value>Note: clean centering shows only where KleiKodesh is installed. On another computer, in Word Online, or in a PDF made without the add-in, the last line appears stretched across the full width.</value></data>
+  <data name="CenterLastLineCleanUnavailable" xml:space="preserve"><value>Clean mode is not available for this Word version; the tab method is used.</value></data>
   <data name="ApplyTo" xml:space="preserve"><value>Apply to ▾</value></data>
   <data name="SelectAll" xml:space="preserve"><value>Select all</value></data>
   <data name="ChooseFirstWordStyle" xml:space="preserve"><value>Choose style for first word design</value></data>
