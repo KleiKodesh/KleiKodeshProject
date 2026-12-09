@@ -44,6 +44,26 @@ patch("seforim-engine/src/documents.rs",
       "        }\n"
       "        self.index.reload()")
 
+# Rust: time inside add_value (building the tantivy document) apart from parsing.
+patch("seforim-engine/src/documents/batch.rs",
+      "                self.add_value(&mut out, *field, spec, value)?;",
+      "                let bench_v0 = std::time::Instant::now();\n"
+      "                self.add_value(&mut out, *field, spec, value)?;\n"
+      "                BENCH_VALUE_NS.fetch_add(bench_v0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);")
+patch("seforim-engine/src/documents/batch.rs",
+      "pub static BENCH_ADD_NS:",
+      "pub static BENCH_VALUE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\npub static BENCH_ADD_NS:")
+patch("seforim-engine/src/documents.rs",
+      "eprintln!(\"RUSTTIME decode {:.1}s,",
+      "eprintln!(\"RUSTTIME add_value {:.1}s of\", batch::BENCH_VALUE_NS.load(Relaxed) as f64 / 1e9);\n"
+      "            eprintln!(\"RUSTTIME decode {:.1}s,")
+
+# Optional: mimalloc as the native library's allocator (argv[2] == "mimalloc").
+if len(sys.argv) > 2 and sys.argv[2] == "mimalloc":
+    patch("engine-ffi/Cargo.toml", "[dependencies]\n", "[dependencies]\nmimalloc = { version = \"0.1\", default-features = false }\n")
+    patch("engine-ffi/src/lib.rs", "pub const SE_ABI_VERSION", "#[global_allocator]\nstatic BENCH_GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;\n\npub const SE_ABI_VERSION")
+    print("engine-ffi uses mimalloc")
+
 # C#: time spent interning strings in the batch writer.
 patch("csharp/SeforimSearch.Engine/DocumentBatch.cs",
       "        private int StringId(string s)\n        {\n            if (_stringIds.TryGetValue(s, out int id)) return id;",
