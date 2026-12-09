@@ -1,0 +1,57 @@
+name: HebrewBooks catalog index
+
+# Rebuilds the word index (hebrewBooksSearch) inside HebrewBooksCatalog.db whenever the catalog
+# (the monthly update from KleiKodesh/HebrewBooksCatalog) or the catalog tokenizer changes, and
+# commits the DB. The app reads the index and has no fallback without it.
+# Pushes with GITHUB_TOKEN, which does not start workflows again.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksCatalog.db
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksCatalogDbQueries.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDbCatalog/SeforimDbCatalogTextNormalizer.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SeforimDbCatalog/SeforimDbCatalogAbbreviations.cs
+  workflow_dispatch:
+
+concurrency:
+  group: hebrewbooks-catalog-index
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  DB_PATH: KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksCatalog.db
+
+jobs:
+  index:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build the index tool
+        run: dotnet build -c Release .github/tools/HebrewBooksCatalogIndexBuilder -o tool -v q
+      - name: Rebuild the word index and commit the DB
+        # The DB is binary: a push that lost the race is never rebased. Each try starts from the
+        # newest master (e.g. the monthly catalog update landed meanwhile) and indexes it again.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q origin master
+            git reset -q --hard origin/master
+            tool/HebrewBooksCatalogIndexBuilder.exe "$DB_PATH"
+            if git diff --quiet -- "$DB_PATH"; then echo "Index unchanged."; exit 0; fi
+            git add -- "$DB_PATH"
+            git commit -q -m "HebrewBooks catalog: rebuild the word index" -m "User-facing: none"
+            git push origin HEAD:master && exit 0
+            sleep 10
+          done
+          echo "::error::Push to master failed"; exit 1
