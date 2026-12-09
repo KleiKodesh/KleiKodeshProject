@@ -6,8 +6,10 @@ using KitveiHakodesh.Core.HebrewBooks;
 string db = args[0];
 long before = new FileInfo(db).Length;
 var sw = Stopwatch.StartNew();
-HebrewBooksCatalogDbQueries.BuildSearchIndex(db);
-Console.WriteLine($"INDEX built in {sw.ElapsedMilliseconds} ms, size {before} -> {new FileInfo(db).Length}");
+bool rebuilt = HebrewBooksCatalogDbQueries.BuildSearchIndex(db);
+Console.WriteLine(rebuilt
+    ? $"INDEX built in {sw.ElapsedMilliseconds} ms, size {before} -> {new FileInfo(db).Length}"
+    : $"INDEX already up to date ({sw.ElapsedMilliseconds} ms)");
 
 var queries = new HebrewBooksCatalogDbQueries(db);
 // Hebrew samples as escapes: a short word, a two-word title, a quoted abbreviation.
