@@ -165,7 +165,11 @@ const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null
 // A fresh navigation to this page (not Back/Forward, not a tab switch) starts blank.
 const startFresh = tabStore.consumeFreshSearch(tabId)
 // A returning tab shows its saved query in the box from the first frame (the results follow in onMounted).
-if (!startFresh) searchQuery.value = paneNavigation.tabs.find((t) => t.id === tabId)?.searchQuery ?? ''
+// Text typed but not searched before a tab switch (issue #416) wins over the last searched query.
+const savedDraft = startFresh ? undefined : paneNavigation.tabs.find((t) => t.id === tabId)?.searchDraft
+if (!startFresh) searchQuery.value = savedDraft ?? paneNavigation.tabs.find((t) => t.id === tabId)?.searchQuery ?? ''
+// Consumed: the unmount handler writes it again if the box still holds unsearched text.
+if (savedDraft !== undefined) tabStore.updateTab(tabId, { searchDraft: undefined })
 const _scrollMirror = startFresh ? null : lsGet<{ i: number; o: number }>(scrollMirrorKey)
 const initialScrollIndex = ref<number | undefined>(_scrollMirror?.i)
 const initialScrollOffset = ref<number | undefined>(_scrollMirror?.o)
@@ -418,7 +422,7 @@ async function onSetDefaultSortOrder(order: IndexBookOrder) {
 async function restoreFromTab(heldBefore?: HeldSearch) {
   const savedQuery = paneNavigation.activeTab.searchQuery
   if (!savedQuery) return
-  searchQuery.value = savedQuery
+  searchQuery.value = savedDraft ?? savedQuery
   const { term, atFilters: tokens } = parseSearchQuery(savedQuery)
   setAtFilters(tokens)
   paneNavigation.updateActiveTab({ title: t('fullTextSearch.tabTitleQuery', { q: term || savedQuery }) })
@@ -495,6 +499,12 @@ onBeforeUnmount(() => {
     lsDelete(scrollMirrorKey) // tab closed — drop its scroll mirror too
   }
   saveFilterState()
+  // Keep unsearched text in the box across a tab switch (issue #416); in-place navigation or close drops it.
+  const tabNow = tabStore.tabs.find((t) => t.id === tabId)
+  if (tabNow) {
+    const draft = tabNow.route === '/search' && searchQuery.value !== (tabNow.searchQuery ?? '') ? searchQuery.value : undefined
+    if (draft !== tabNow.searchDraft) tabStore.updateTab(tabId, { searchDraft: draft })
+  }
   if (overlayHideTimer) clearTimeout(overlayHideTimer)
 })
 </script>
