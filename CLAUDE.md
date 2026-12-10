@@ -76,3 +76,4 @@ portable, dev). Registry settings and file associations are outside this rule; a
 "Take care of issue #N" means the whole loop, no further asking: fix, test (targeted check that
 reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
 says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
+Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".
