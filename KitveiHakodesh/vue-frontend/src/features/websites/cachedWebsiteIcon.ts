@@ -1,10 +1,10 @@
-import { serviceCall, serviceGetUrl } from '@/webview-host/serviceClient'
+import { serviceCall } from '@/webview-host/serviceClient'
 
 /**
  * A remote site icon served from the service's disk cache (Core WebsiteIconCache: refetched
  * weekly, stale copy kept when a refetch fails), instead of the browser asking the site each time.
- * Dev: the service's GET /website-icon URL (the browser caches it a day too). Hosted: the relay
- * is POST-only, so the bytes come through the `websiteIcon` op and become an object URL.
+ * The bytes come through the `websiteIcon` op and become an object URL; an icon that can't be had
+ * answers empty (the caller shows the globe), never a failed <img> load that logs an error.
  */
 
 /** What `websiteIcon` returns: one icon's bytes. */
@@ -28,8 +28,6 @@ export function cachedWebsiteIconSource(iconUrl: string): Promise<string | null>
 
 async function lookUp(iconUrl: string): Promise<string | null> {
   try {
-    const url = await serviceGetUrl(`/website-icon?url=${encodeURIComponent(iconUrl)}`)
-    if (url) return url
     const reply = await serviceCall<WebsiteIconReply | undefined>('websiteIcon', { url: iconUrl })
     if (!reply?.bytes?.length) return null
     return URL.createObjectURL(new Blob([reply.bytes as BlobPart], { type: reply.contentType }))

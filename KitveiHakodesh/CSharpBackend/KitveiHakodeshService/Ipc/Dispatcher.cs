@@ -277,7 +277,7 @@ public sealed class Dispatcher(
                 }
                 case "websiteIcon":
                 {
-                    // the hosted app's leg (its relay serves POST only); dev <img>s use GET /website-icon
+                    // Every app leg asks here (no GET route: a missing icon would be a failed <img> load).
                     // An icon that cannot be had is an EMPTY result, not an error: the page shows its globe.
                     var a = MsgPack.De<global::KitveiHakodesh.Core.WebsiteIcons.WebsiteIconArgs>(req.Args);
                     var icon = await websiteIcons.GetAsync(a.Url, ct);
