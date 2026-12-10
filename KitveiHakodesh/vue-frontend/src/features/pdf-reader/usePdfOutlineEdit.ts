@@ -32,6 +32,12 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   const progress = shallowRef<{ done: number; total: number } | null>(null)
   /** The "From page headers" row the running scan fills, if it made one (the panel opens it). */
   const generatingGroupId = shallowRef<number | null>(null)
+  /**
+   * Entries the scan found but is not sure of: the panel asks the reader to add or skip them.
+   * Cleared by either answer and when another document loads.
+   */
+  const unsureOffer = shallowRef<{ count: number; accept: () => void; dismiss: () => void } | null>(null)
+  watch(pdfDocument, () => (unsureOffer.value = null))
 
   /**
    * XFA documents: the save skips their outline, so edits would be silently lost. While the
@@ -178,6 +184,7 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   async function generateFromHeaders(groupTitle: string): Promise<number | null> {
     const doc = pdfDocument.value
     if (!canEdit.value || !doc || generating.value) return null
+    unsureOffer.value?.dismiss()
     generating.value = true
     progress.value = { done: 0, total: doc.numPages }
     const roots = outline.roots()
@@ -220,8 +227,31 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
     try {
       const found = await streamHeaderOutline(doc, () => pdfDocument.value === doc, place)
       if (found === null) return null
-      dropEmptyGroup()
-      return found.length
+      if (found.sure || !found.entries.length) {
+        dropEmptyGroup()
+        return found.sure ? found.entries.length : 0
+      }
+      // Not sure: the reader decides (the empty group row waits for the answer).
+      unsureOffer.value = {
+        count: found.entries.length,
+        accept: () => {
+          unsureOffer.value = null
+          if (pdfDocument.value !== doc) return
+          // The outline may have changed while the question was up: put the group back if gone.
+          const current = outline.roots()
+          if (group && !current.includes(group)) current.push(group)
+          else if (!group && current !== roots) return
+          if (group) generatingGroupId.value = group.id
+          place(found.entries, doc.numPages)
+          progress.value = null
+          outline.commit()
+        },
+        dismiss: () => {
+          unsureOffer.value = null
+          dropEmptyGroup()
+        },
+      }
+      return null
     } catch (error) {
       console.error('usePdfOutlineEdit: reading the page headers failed', error)
       dropEmptyGroup()
@@ -257,7 +287,7 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   }
 
   return {
-    dirty, canEdit, generating, progress, generatingGroupId,
+    dirty, canEdit, generating, progress, generatingGroupId, unsureOffer,
     rename, generateFromHeaders, addAfter, addChild, remove, retarget, moveSibling, indent, outdent, canDrop, moveTo,
     buildSaveOutline,
   }

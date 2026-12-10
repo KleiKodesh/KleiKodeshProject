@@ -181,6 +181,9 @@
     "fromHeaders": "Build the contents from the page headers (the line at the top of each page)",
     "fromHeadersBusy": "Reading the page headers…",
     "fromHeadersNone": "No page headers were found (scanned pages need OCR first)",
+    "fromHeadersUnsure": "Found {count} possible entries, but they may not be right.",
+    "fromHeadersAdd": "Add",
+    "fromHeadersSkip": "Skip",
     "fromHeadersGroup": "From page headers"
   },
   "find": {

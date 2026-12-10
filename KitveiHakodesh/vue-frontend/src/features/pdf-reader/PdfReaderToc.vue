@@ -319,6 +319,13 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
       <span class="header-scan-label">{{ $t('pdfReader.outline.fromHeadersBusy') }} {{ edit?.progress.value?.done ?? 0 }} / {{ edit?.progress.value?.total ?? 0 }}</span>
       <span class="header-scan-track"><span class="header-scan-fill" :style="{ width: `${progressPercent}%` }" /></span>
     </div>
+    <div v-if="edit?.unsureOffer.value" class="header-scan-offer">
+      <span>{{ $t('pdfReader.outline.fromHeadersUnsure', { count: edit.unsureOffer.value.count }) }}</span>
+      <span class="header-scan-offer-actions">
+        <button type="button" class="header-scan-offer-btn is-primary" @click="edit.unsureOffer.value.accept()">{{ $t('pdfReader.outline.fromHeadersAdd') }}</button>
+        <button type="button" class="header-scan-offer-btn" @click="edit.unsureOffer.value.dismiss()">{{ $t('pdfReader.outline.fromHeadersSkip') }}</button>
+      </span>
+    </div>
     <TocTreeSection
       ref="sectionRef"
       class="pdf-reader-toc-section"
@@ -483,6 +490,36 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   padding: 6px 10px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+.header-scan-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.header-scan-offer-actions {
+  display: flex;
+  gap: 6px;
+}
+.header-scan-offer-btn {
+  padding: 2px 12px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 20%, transparent);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.header-scan-offer-btn:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.header-scan-offer-btn.is-primary {
+  border-color: var(--accent-color, #3478f6);
+  background: var(--accent-color, #3478f6);
+  color: #fff;
 }
 .header-scan-track {
   height: 3px;

@@ -181,6 +181,9 @@
     "fromHeaders": "יצירת תוכן עניינים מכותרות העמודים (השורה שבראש כל עמוד)",
     "fromHeadersBusy": "קורא את כותרות העמודים…",
     "fromHeadersNone": "לא נמצאו כותרות עמודים (עמודים סרוקים צריכים זיהוי טקסט תחילה)",
+    "fromHeadersUnsure": "נמצאו {count} פריטים אפשריים, אבל ייתכן שאינם נכונים.",
+    "fromHeadersAdd": "הוספה",
+    "fromHeadersSkip": "דילוג",
     "fromHeadersGroup": "מכותרות העמודים"
   },
   "find": {

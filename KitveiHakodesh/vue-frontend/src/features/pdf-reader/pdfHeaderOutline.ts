@@ -26,13 +26,49 @@ const repairHebrew = (word: string) =>
 
 function words(header: string): string[] {
   // Maqaf and bullets separate words; geresh / gershayim are dropped (OCR scatters them).
-  return header.replace(/[\p{Cc}־•·]/gu, ' ').replace(/[׳״"']/g, '').split(/\s+/).map((w) => repairHebrew(w.replace(EDGE_PUNCT, ''))).filter((w) => w && !isNumber(w))
+  const list = header.replace(/[\p{Cc}־•·]/gu, ' ').replace(/[׳״"']/g, '').split(/\s+/).map((w) => repairHebrew(w.replace(EDGE_PUNCT, ''))).filter((w) => w && !isNumber(w))
+  // Letter-spaced words ("p r k", OCR of wide type): three or more single letters in a row are one word.
+  const out: string[] = []
+  let run: string[] = []
+  const flush = () => {
+    if (run.length >= 3) out.push(run.join(''))
+    else out.push(...run)
+    run = []
+  }
+  for (const word of list) {
+    if (/^[א-ת]$/.test(word)) run.push(word)
+    else {
+      flush()
+      out.push(word)
+    }
+  }
+  flush()
+  return out
 }
+
+/** Final letters as their base form (OCR swaps them; section words are compared folded). */
+const foldFinals = (word: string) => word.replace(/[ךםןףץ]/g, (c) => ({ ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' })[c]!)
 
 /** Words that name a section in seforim headers; the word after it is the section's number or name. */
 const SECTION_WORDS = new Set(['פרק', 'סימן', 'שער', 'חלק', 'מאמר', 'פרשת', 'פרשה', 'הלכות', 'מסכת', 'אות', 'דרוש', 'כלל', 'דף'])
 /** Abbreviations printed in headers (the geresh is already dropped), written out in titles. */
 const SECTION_ABBREVIATIONS: Record<string, string> = { 'סי': 'סימן' }
+
+const FOLDED_SECTION_WORDS = new Map([...SECTION_WORDS].map((w) => [foldFinals(w), w]))
+const FOLDED_ABBREVIATIONS = new Map(Object.entries(SECTION_ABBREVIATIONS).map(([a, w]) => [foldFinals(a), w]))
+/** One-letter prefixes glued to a section word ("ba-perek", "she-siman"). */
+const PREFIXES = 'שבוהל'
+
+/**
+ * The section word a header word is (written out), or null: the word itself, the part after a
+ * hyphen ("oc-si", OCR glue), final letters folded, a one-letter prefix allowed.
+ */
+function sectionWordOf(word: string): string | null {
+  const part = foldFinals(word.split(/[-–—]/).pop()!)
+  const direct = FOLDED_SECTION_WORDS.get(part) ?? FOLDED_ABBREVIATIONS.get(part)
+  if (direct) return direct
+  return part.length >= 4 && PREFIXES.includes(part[0]!) ? FOLDED_SECTION_WORDS.get(part.slice(1)) ?? null : null
+}
 
 /** Amud markers (ayin-alef / ayin-bet, the gershayim already dropped): the number before one is a daf. */
 const AMUD_MARKERS = new Set(['עא', 'עב'])
@@ -43,14 +79,12 @@ const AMUD_MARKERS = new Set(['עא', 'עב'])
  * not at all); else null.
  */
 function sectionTitle(w: string[]): string | null {
-  // The section word may be glued after a hyphen to the word before it (OCR: "oc-si N").
-  const tail = (word: string) => word.split(/[-–—]/).pop()!
-  const at = w.findIndex((word, i) => (SECTION_WORDS.has(tail(word)) || tail(word) in SECTION_ABBREVIATIONS) && i + 1 < w.length)
+  const at = w.findIndex((word, i) => sectionWordOf(word) != null && i + 1 < w.length)
   if (at < 0) {
     const amud = w.findIndex((word, i) => i > 0 && AMUD_MARKERS.has(word) && hebrewNumberValue(w[i - 1]!) != null)
     return amud < 0 ? null : `דף ${w[amud - 1]}`
   }
-  const keyword = SECTION_ABBREVIATIONS[tail(w[at]!)] ?? tail(w[at]!)
+  const keyword = sectionWordOf(w[at]!)!
   // A range ("X-Y": the page ends X and starts Y) is titled by its last part.
   const name = w[at + 1]!.split(/[^א-תA-Za-z0-9]+/).filter(Boolean).pop()
   return name ? `${keyword} ${name}` : null
@@ -152,7 +186,7 @@ function hebrewNumberText(value: number): string {
  * under four header pages are a leaf counter (daf books), not chapters. Returns one title per page, or null when
  * the book does not read this way.
  */
-function numberedChapterTitles(split: (string[] | null)[]): (string | null)[] | null {
+function numberedChapterTitles(split: (string[] | null)[], strict: boolean): (string | null)[] | null {
   // Only a number right after a word (the book's name, often misread): not after another number
   // (page counters printed beside the chapter), not after a section word, and not a daf (a
   // number before an amud marker).
@@ -199,8 +233,10 @@ function numberedChapterTitles(split: (string[] | null)[]): (string | null)[] | 
     current = step
   })
   // A leaf counter (both sides of a leaf show it) also steps by one: chapters that short
-  // are not chapters.
+  // are not chapters. `strict`: fewer than five, or chapters over 40 header pages long on
+  // average, may be stray numbers (offered to the reader instead of added).
   if (starts.length < 3 || starts.length > headerPages.length / 4) return null
+  if (strict && (starts.length < 5 || headerPages.length / starts.length > 40)) return null
   const titles: (string | null)[] = split.map(() => null)
   let s = 0
   for (let page = starts[0]!.page; page < split.length; page++) {
@@ -294,22 +330,70 @@ function onlyRepeated(titles: (string | null)[]): (string | null)[] {
   return titles.map((title) => (title && seen.get(title)! > 1 ? title : null))
 }
 
+/** Generated entries, and whether the rules are sure of them (else the reader decides). */
+export interface HeaderOutline {
+  entries: HeaderOutlineEntry[]
+  sure: boolean
+}
+
 /**
- * Turns each page's running header (null = none) into TOC entries.
- * 1. Seforim headers name the section ("perek X", "siman Y"): when enough pages do, that alone
- *    is the title - commentary names printed in the same line are ignored.
- * 2. Otherwise (only when `final`: it is unsteady on part of the book) words on most pages (the book's name) and page numbers are dropped and the rest
- *    is the title. Even and odd pages are judged apart (the name on one side, the section on
- *    the other).
+ * Turns each page's running header (null = none) into TOC entries. The first sure result of
+ * these rules wins; when none is sure, the first unsure one is returned (sure: false) for the
+ * reader to accept or skip.
+ * 1. Section words ("perek X", "siman Y", "daf N"): sure when the numbers form a rising run, or
+ *    the sections are long (10+ header pages each on average).
+ * 2. The parsha names (Chumashim): sure.
+ * 3. Chapters numbered with no section word: sure with five or more chapters, 40 header pages
+ *    or fewer each; fewer or longer ones are unsure.
+ * 4. Otherwise words on most pages of a side (the book's name) and page numbers are dropped and
+ *    the rest is the title: always unsure, and only for the final result (`final`): it changes
+ *    its mind as pages arrive.
+ * Interim updates (final = false) report sure results only.
  */
-export function headerOutlineFromHeaders(headers: (string | null)[], final = true): HeaderOutlineEntry[] {
+function editDistanceAtMost1(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]! <= 1
+}
+
+// Section results that look like running headers or OCR noise rather than a series: a lone
+// title on a real book (the book's own name), unnumbered titles that are misspelled
+// copies of each other, or several kinds of section mixed (siman beside daf or shaar).
+function doubtfulSections(entries: HeaderOutlineEntry[], pageCount: number): boolean {
+  if (entries.length === 1) return pageCount >= 40
+  const kinds = new Map<string, number>()
+  for (const e of entries) kinds.set(e.title.split(' ')[0]!, (kinds.get(e.title.split(' ')[0]!) ?? 0) + 1)
+  if (Math.max(...kinds.values()) < entries.length * 0.75) return true
+  const unnumbered = [...new Set(entries.map((e) => e.title.split(' ').slice(1).join(' ')))].filter((t) => t.length >= 4 && hebrewNumberValue(t) == null)
+  for (let i = 0; i < unnumbered.length; i++)
+    for (let j = i + 1; j < unnumbered.length; j++) if (editDistanceAtMost1(unnumbered[i]!, unnumbered[j]!)) return true
+  return false
+}
+
+export function analyzeHeaders(headers: (string | null)[], final = true): HeaderOutline {
+  const none: HeaderOutline = { entries: [], sure: false }
+  let unsure: HeaderOutline | null = null
+  const offer = (entries: HeaderOutlineEntry[] | null) => {
+    if (!unsure && entries && entries.length >= 2) unsure = { entries, sure: false }
+  }
   const split = headers.map((h) => (h ? words(h) : null))
   const withHeader = split.filter(Boolean).length
 
   const sectionTitles = split.map((w) => (w ? sectionTitle(w) : null))
   if (sectionTitles.filter(Boolean).length >= Math.max(2, withHeader * 0.3)) {
-    const entries = entriesFrom(sectionTitles)
-    if (entries) return inNumberSequence(entries)
+    const raw = entriesFrom(sectionTitles)
+    if (raw) {
+      const entries = inNumberSequence(raw)
+      const numbered = entries.filter((e) => hebrewNumberValue(e.title.split(' ')[1] ?? '') != null).length
+      if (entries.length && (numbered >= entries.length * 0.7 || entries.length <= withHeader * 0.1) && !doubtfulSections(entries, headers.length))
+        return { entries, sure: true }
+      offer(entries)
+    }
   }
 
   const constantBySide = [0, 1].map((side) => {
@@ -328,17 +412,17 @@ export function headerOutlineFromHeaders(headers: (string | null)[], final = tru
   const parshaTitles = split.map((w, i) => (w ? parshaTitle(withoutFirstConstant(w, constantBySide[i % 2]!), constantBySide[i % 2]!) : null))
   if (parshaTitles.filter(Boolean).length >= Math.max(2, withHeader * 0.3)) {
     const entries = confirmedEntries(parshaTitles)
-    if (entries.length) return entries
-  }
-  // Chapters given only as a number beside the book's name.
-  const chapterTitles = numberedChapterTitles(split)
-  if (chapterTitles) {
-    const entries = entriesFrom(chapterTitles)
-    if (entries) return entries
+    if (entries.length && !(entries.length === 1 && headers.length >= 40)) return { entries, sure: true }
   }
 
-  // The generic guess below changes its mind as pages arrive: only for the final result.
-  if (!final) return []
+  // Chapters given only as a number beside the book's name.
+  const strictChapters = numberedChapterTitles(split, true)
+  const strictEntries = strictChapters && entriesFrom(strictChapters)
+  if (strictEntries && !(strictEntries.length === 1 && headers.length >= 40)) return { entries: strictEntries, sure: true }
+  if (!final) return none
+  const looseChapters = numberedChapterTitles(split, false)
+  if (looseChapters) offer(entriesFrom(looseChapters))
+  if (unsure) return unsure
 
   const titles = split.map((w, i) => {
     if (!w) return null
@@ -349,18 +433,16 @@ export function headerOutlineFromHeaders(headers: (string | null)[], final = tru
     if (named.length === 1 && isHebrewNumber(named[0]!)) return null
     const title = named.join(' ')
     // Punctuation, stray marks and undecoded fonts are no title.
-    return (title.match(/[\u05d0-\u05ea]/g)?.length ?? 0) >= 2 ? title : null
+    return (title.match(/[\u05d0-\u05ea]/g)?.length ?? 0) >= 3 ? title : null
   })
-  const entries = entriesFrom(onlyRepeated(titles)) ?? []
-  // Titles that keep coming back (a whole running header in OCR variants) are no contents.
-  // (Only on the final result: it compares every title with all earlier ones.)
-  const seenBefore: string[] = []
-  let repeats = 0
-  for (const { title } of entries) {
-    if (seenBefore.some((t) => t === title || (t.length > 5 && Math.abs(t.length - title.length) <= 2 && within(t, title, 2)))) repeats++
-    seenBefore.push(title)
-  }
-  return repeats > entries.length * 0.3 ? [] : entries
+  offer(entriesFrom(onlyRepeated(titles)))
+  return unsure ?? none
+}
+
+/** The sure entries only (as the scan adds them without asking). */
+export function headerOutlineFromHeaders(headers: (string | null)[], final = true): HeaderOutlineEntry[] {
+  const result = analyzeHeaders(headers, final)
+  return result.sure ? result.entries : []
 }
 
 type HeaderChunk = { pageIndex: number; header: string | null }
@@ -375,14 +457,15 @@ const MIN_PAGES_FOR_UPDATE = 50
  * Builds the TOC from the running headers as they stream from the PDF.js worker (our fork's
  * streamPageHeaders: one page at a time, rendering served in between). `onUpdate` gets the
  * whole entry list so far and the pages read, at most every UPDATE_EVERY_MS and once at the end. Stops (and
- * cancels the worker's scan) as soon as `isCurrent()` is false. Returns the final entries,
- * or null when stopped.
+ * cancels the worker's scan) as soon as `isCurrent()` is false. `onUpdate` only ever gets sure
+ * entries; returns the final analysis (sure, or unsure for the reader to decide), or null when
+ * stopped.
  */
 export async function streamHeaderOutline(
   doc: PDFDocumentProxy,
   isCurrent: () => boolean,
   onUpdate: (entries: HeaderOutlineEntry[], pagesDone: number) => void,
-): Promise<HeaderOutlineEntry[] | null> {
+): Promise<HeaderOutline | null> {
   const headers: (string | null)[] = new Array(doc.numPages).fill(null)
   const reader = (doc as WithPageHeaders).streamPageHeaders().getReader()
   let lastUpdate = performance.now()
@@ -406,7 +489,7 @@ export async function streamHeaderOutline(
   } finally {
     reader.releaseLock()
   }
-  const entries = headerOutlineFromHeaders(headers)
-  onUpdate(entries, pagesDone)
-  return entries
+  const result = analyzeHeaders(headers)
+  onUpdate(result.sure ? result.entries : [], pagesDone)
+  return result
 }
