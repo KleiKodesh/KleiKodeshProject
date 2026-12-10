@@ -47,6 +47,7 @@ import { useBookViewSearchPanel } from './useBookViewSearchPanel'
 import { useBookViewTocNavigation } from './useBookViewTocNavigation'
 import { useBookViewCommentaryAnnotations } from './useBookViewCommentaryAnnotations'
 import { COMMENTARY_SLOTS } from './bookViewTypes'
+import { slotForSearchMode } from '@/components/readingSearchModes'
 import type { CommentaryGroup } from './commentary/useCommentary'
 import type { CommentaryPanel } from './commentary/useCommentaryPanelSlot'
 import type { OwnCommentaryAnchor } from './commentary/useCommentaryPanelSource'
@@ -502,8 +503,9 @@ export function useBookView(
   }
   watch(contentSearch.query, (q) => bookViewStore.setSearchQuery(tabId, q))
   // The query is kept above; the bar's open state survives a tab switch too (issue #416).
-  const findBar = useTabFindBar({ tabId, documentKey: bookId, visible: searchPanel.searchVisible, isMainSearch: () => searchPanel.searchMode.value === 'content' })
-  if (!openedSearchQuery) findBar.restore()
+  const findBar = useTabFindBar({ tabId, documentKey: bookId, visible: searchPanel.searchVisible,
+    mode: searchPanel.searchMode,
+    canRestoreMode: (saved) => { const slot = slotForSearchMode(saved); return !slot || panels[slot].visible.value } })
   for (const slot of COMMENTARY_SLOTS) {
     const search = panels[slot].search
     search.query.value = bookViewStore.getCommentarySearchQuery(tabId, slot)
@@ -779,6 +781,8 @@ export function useBookView(
     groups.value = []
     await restoreSession()
     if (unmounted) return // tab closed while restore awaited IndexedDB
+    // after the session restore: a commentary search comes back only when its panel is open again
+    if (!openedSearchQuery) findBar.restore()
 
     // After session restore the lines scroller opens on the saved line index, but
     // onLinesScrolled has not fired yet, so tocPath is empty and the breadcrumb

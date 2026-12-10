@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 import SearchPageLayout from '@/components/SearchPageLayout.vue'
 import { usePageGutterPx } from '@/composables/usePageDensity'
 import { computed, h, onMounted, ref } from 'vue'
@@ -43,6 +44,7 @@ onMounted(() => {
 })
 
 const query = ref('')
+useTabText('websites-search', query)
 const needle = computed(() => query.value.trim().toLowerCase())
 const matches = (...texts: (string | undefined)[]) =>
   !needle.value || texts.some((text) => (text ?? '').toLowerCase().includes(needle.value))
