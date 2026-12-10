@@ -1,0 +1,85 @@
+# Runs every model the service runs on ONNX Runtime (Nakdimon nikud, Otzaria's Meivin query model, Pardes's
+# query model) on OUR onnxruntime.dll (static MSVC runtime, committed beside Core) and on the stock NuGet build
+# of the same version, and fails when ours does not load a model or its outputs differ from the stock ones.
+# Models come from where the app gets them: Nakdimon from the repo, Meivin from Otzaria's model release,
+# Pardes's from the newest pack in Pardes's feed (the app's SemanticPackReleases.FeedUrl).
+name: onnxruntime-model-check
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/onnxruntime-model-check.yml'
+      - '.github/onnxruntime-model-check/**'
+      - 'KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll'
+permissions:
+  contents: read
+env:
+  ORT_VERSION: 1.28.0
+  OURS: KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: true }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Stock onnxruntime.dll (NuGet Microsoft.ML.OnnxRuntime)
+        shell: bash
+        run: |
+          mkdir -p work/stock models/nakdimon models/meivin models/pardes
+          curl -fsSL -o work/ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ORT_VERSION/microsoft.ml.onnxruntime.$ORT_VERSION.nupkg"
+          unzip -q -j work/ort.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d work/stock
+          ls -l work/stock "$OURS"
+      - name: Models
+        shell: bash
+        run: |
+          cp KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/Nakdan/Nakdimon.int8.ort models/nakdimon/
+          base=https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-meivin-qa491-int8-v1
+          curl -fsSL -o models/meivin/query.int8.onnx "$base/query.int8.onnx"
+          echo "82b87180616cee55357b90858f327f4d98b86b2e5589f6771d50b788ad383597  models/meivin/query.int8.onnx" | sha256sum -c
+          url=$(curl -fsSL https://efrul.github.io/Pardes/semantic.json | python -c "
+          import json,re,sys
+          for r in json.load(sys.stdin)['releases']:
+              if r.get('prerelease') or not re.match(r'semantic-\d+-', r['tag_name']): continue
+              a=[a for a in r['assets'] if a['name']=='pardes-semantic.tar.zst']
+              if a: print(a[0]['browser_download_url']); break")
+          echo "Pardes pack: $url"
+          test -n "$url"
+          curl -fsSL -o work/pardes.tar.zst "$url"
+          ls -l work/pardes.tar.zst
+          mkdir -p work/pardes && /c/Windows/System32/tar.exe -xf work/pardes.tar.zst -C work/pardes '*pardes-model/*'
+          manifest=$(find work/pardes -name pardes-model.json | head -1)
+          test -n "$manifest"
+          onnx=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['onnx'])" "$manifest")
+          cp "$(dirname "$manifest")/$onnx" models/pardes/
+          ls -l models/*/
+      - name: Build the check
+        run: dotnet build .github/onnxruntime-model-check -c Release -o work/check -nologo -v q
+      - name: Run each model on ours and on stock, compare
+        shell: pwsh
+        run: |
+          $fail = $false
+          foreach ($m in Get-ChildItem models -Recurse -File) {
+            $results = @{}
+            foreach ($kind in 'ours', 'stock') {
+              $dll = if ($kind -eq 'ours') { $env:OURS } else { 'work/stock/onnxruntime.dll' }
+              Write-Host "$($m.Name) on $kind"
+              & work/check/onnxruntime-model-check.exe $dll $m.FullName "work/$($m.Name).$kind.bin"
+              if ($LASTEXITCODE) { Write-Host "::error::$($m.Name) failed on $kind"; $fail = $true; continue }
+              $results[$kind] = [IO.File]::ReadAllBytes("work/$($m.Name).$kind.bin")
+            }
+            if ($results.Count -ne 2) { continue }
+            $a = $results.ours; $b = $results.stock
+            if ($a.Length -ne $b.Length) { Write-Host "::error::$($m.Name): output sizes differ"; $fail = $true; continue }
+            $max = 0.0
+            for ($i = 0; $i -lt $a.Length; $i += 4) {
+              $d = [Math]::Abs([BitConverter]::ToSingle($a, $i) - [BitConverter]::ToSingle($b, $i))
+              if ($d -gt $max) { $max = $d }
+            }
+            $line = "$($m.Name): $($a.Length / 4) values, max difference ours vs stock $max"
+            Write-Host $line; "- $line" >> $env:GITHUB_STEP_SUMMARY
+            if ($max -gt 1e-3) { Write-Host "::error::$($m.Name) outputs differ from stock"; $fail = $true }
+          }
+          if ($fail) { exit 1 }
