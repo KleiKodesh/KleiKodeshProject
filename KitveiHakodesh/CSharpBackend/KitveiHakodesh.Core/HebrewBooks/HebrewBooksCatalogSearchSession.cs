@@ -20,8 +20,14 @@ namespace KitveiHakodesh.Core.HebrewBooks
     /// Lives only while the user types: <see cref="TypingPause"/> after the last search the hits
     /// are dropped, so nothing is held between search sessions.
     /// </summary>
-    public sealed class HebrewBooksCatalogSearchSession
+    public sealed class HebrewBooksCatalogSearchSession : System.IDisposable
     {
+        public void Dispose()
+        {
+            _release.Dispose();
+            Forget();
+        }
+
         /// <summary>A pause this long ends the typing: the memory is released.</summary>
         private static readonly System.TimeSpan TypingPause = System.TimeSpan.FromSeconds(3);
 
@@ -68,7 +74,8 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 _tokens = tokens;
                 _hits = hits;
             }
-            _release.Change(TypingPause, System.Threading.Timeout.InfiniteTimeSpan);
+            try { _release.Change(TypingPause, System.Threading.Timeout.InfiniteTimeSpan); }
+            catch (System.ObjectDisposedException) { Forget(); }   // a search finishing during shutdown
         }
 
         /// <summary>True when every book matching <paramref name="next"/> also matches <paramref name="previous"/>.</summary>
@@ -91,7 +98,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 bool inside = false;
                 foreach (var other in within)
                 {
-                    // A 1-2 letter word matched word STARTS only (HebrewBooksCatalogDbQueries.WordStartOnlyMaxLength):
+                    // A 1-2 letter word matched word STARTS only (Common.ShortSearchWordRule):
                     // only a word still that short, starting with it, matches a subset of those books.
                     bool implied = HebrewBooksCatalogDbQueries.IsWordStartOnly(word)
                         ? HebrewBooksCatalogDbQueries.IsWordStartOnly(other) && other.StartsWith(word, System.StringComparison.Ordinal)

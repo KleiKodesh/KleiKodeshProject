@@ -676,6 +676,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         _index?.Dispose();
         _index = null;
         _buildGate.Dispose();
+        _typingSession.Dispose();
     }
 }
 

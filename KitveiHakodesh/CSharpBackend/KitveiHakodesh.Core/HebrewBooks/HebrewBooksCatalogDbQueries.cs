@@ -120,17 +120,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// this many; past it the index is faster.</summary>
         private const int MaxNarrowCandidates = 5000;
 
-        /// <summary>
-        /// RULE (user, 2026-12-10): a fragment of 1-2 letters matches only the START of a word; 3+
-        /// letters match anywhere inside a word. Results are NEVER capped, for any length: a short
-        /// fragment is made fast by matching less (word starts), not by dropping results. The same
-        /// rule holds in the local file search (LocalFileIndex.EngineSearch).
-        /// </summary>
-        internal const int WordStartOnlyMaxLength = 2;
+        /// <summary>RULE: 1-2 letters match word starts only, never capped (<see cref="Common.ShortSearchWordRule"/>).</summary>
+        internal static bool IsWordStartOnly(string fragment) => Common.ShortSearchWordRule.IsWordStartOnly(fragment);
 
-        internal static bool IsWordStartOnly(string fragment) => fragment.Length <= WordStartOnlyMaxLength;
-
-        /// <summary>The fragment's match test on one index word (see <see cref="WordStartOnlyMaxLength"/>).</summary>
+        /// <summary>The fragment's match test on one index word (see <see cref="Common.ShortSearchWordRule"/>).</summary>
         internal static bool WordMatches(string word, string fragment)
             => IsWordStartOnly(fragment)
                 ? word.StartsWith(fragment, StringComparison.Ordinal)
@@ -314,7 +307,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
         }
 
         /// <summary>Ranks of the books with an index word that contains <paramref name="fragment"/>
-        /// (starts with it, for 1-2 letters: <see cref="WordStartOnlyMaxLength"/>).</summary>
+        /// (starts with it, for 1-2 letters: <see cref="Common.ShortSearchWordRule"/>).</summary>
         private static HashSet<int> BooksWithWordContaining(SqliteConnection connection, string fragment)
         {
             var books = new HashSet<int>();

@@ -81,7 +81,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             var must = new List<string>();
             var mustNot = new List<string>();
             // Words of 4+ chars: their trigrams can match a path that lacks the word itself,
-            // so the path check re-checks those candidates.
+            // so the path check re-checks those candidates. Narrowed by typing: every word
+            // (set below), as no word clause runs in the engine.
             var checkWords = new List<string>();
             if (candidatePaths != null)
             {
@@ -93,7 +94,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             foreach (var word in candidatePaths != null ? Array.Empty<string>() : words)
             {
                 string lower = word.ToLowerInvariant();
-                if (lower.Length <= WordStartOnlyMaxLength)
+                if (Common.ShortSearchWordRule.IsWordStartOnly(lower))
                 {
                     must.Add(WordStartQuery(lower));
                     continue;
@@ -170,18 +171,11 @@ namespace KitveiHakodesh.Core.LocalFiles
             return results;
         }
 
-        /// <summary>
-        /// RULE (user, 2026-12-10): a typed word of 1-2 letters matches only the START of a word
-        /// (of the file name, a folder name, the add-in name or an alias); 3+ letters match anywhere
-        /// in the path. Results are NEVER capped, for any length: a short word is made fast by
-        /// matching less (word starts: a term-dictionary range instead of a scan of every path),
-        /// not by dropping results. The same rule holds in HebrewBooks
-        /// (HebrewBooksCatalogDbQueries.WordStartOnlyMaxLength).
-        /// </summary>
-        internal const int WordStartOnlyMaxLength = 2;
-
         /// <summary>Docs with a word starting with <paramref name="lower"/>: the name and folder
-        /// words, and the add-in name / alias terms (whole names: at their start or after a space).</summary>
+        /// words, and the add-in name / alias terms (whole names: at their start or after a space).
+        /// RULE (<see cref="Common.ShortSearchWordRule"/>): a typed word of 1-2 letters matches only
+        /// the START of a word; 3+ letters match anywhere in the path. Never capped: a short word is
+        /// fast by matching less (a term-dictionary range instead of a scan of every path).</summary>
         private static string WordStartQuery(string lower)
         {
             string afterSpace = "* " + EscapeWildcard(lower) + "*";
@@ -307,7 +301,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 _checkWords = checkWords;
                 _upperCheckWords = checkWords.Select(w => w.ToUpperInvariant()).ToArray();
                 _lowerSearchWords = lowerSearchWords;
-                // checkWords are the typed words longer than 3, in order.
+                // checkWords are the typed words longer than 3, in order (every typed word when
+                // wordsCheckedHere: the search was narrowed to the previous hits).
                 _checkWordOf = new int[checkWords.Count];
                 for (int w = 0, cw = 0; w < lowerSearchWords.Length && cw < _checkWordOf.Length; w++)
                     if (wordsCheckedHere || lowerSearchWords[w].Length > 3) _checkWordOf[cw++] = w;

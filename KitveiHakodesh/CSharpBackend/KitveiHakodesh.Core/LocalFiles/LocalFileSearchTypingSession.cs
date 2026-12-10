@@ -13,7 +13,7 @@ namespace KitveiHakodesh.Core.LocalFiles
     /// Lives only while the user types: <see cref="TypingPause"/> after the last search it is
     /// dropped. Tied to one index: a reopened or rebuilt index never uses it.
     /// </summary>
-    internal sealed class LocalFileSearchTypingSession
+    internal sealed class LocalFileSearchTypingSession : IDisposable
     {
         private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(3);
         /// <summary>Above this many matches the engine search over them is no cheaper: not kept.</summary>
@@ -43,10 +43,10 @@ namespace KitveiHakodesh.Core.LocalFiles
             lock (_gate)
             {
                 if (_paths == null || _words == null || !ReferenceEquals(_index, index)) return null;
-                // A 1-2 letter word matches word starts only (LocalFileIndex.WordStartOnlyMaxLength),
+                // A 1-2 letter word matches word starts only (Common.ShortSearchWordRule),
                 // a longer one anywhere: narrowing holds only between words of 3+ letters.
-                foreach (var w in words) if (w.Length <= LocalFileIndex.WordStartOnlyMaxLength) return null;
-                foreach (var w in _words) if (w.Length <= LocalFileIndex.WordStartOnlyMaxLength) return null;
+                foreach (var w in words) if (Common.ShortSearchWordRule.IsWordStartOnly(w)) return null;
+                foreach (var w in _words) if (Common.ShortSearchWordRule.IsWordStartOnly(w)) return null;
                 foreach (var previous in _words)
                 {
                     bool inside = false;
@@ -71,7 +71,14 @@ namespace KitveiHakodesh.Core.LocalFiles
                     _paths = allMatches.ConvertAll(e => (e.Path ?? "").ToLowerInvariant());
                 }
             }
-            _release.Change(TypingPause, Timeout.InfiniteTimeSpan);
+            try { _release.Change(TypingPause, Timeout.InfiniteTimeSpan); }
+            catch (ObjectDisposedException) { Forget(); }   // a search finishing during shutdown
+        }
+
+        public void Dispose()
+        {
+            _release.Dispose();
+            Forget();
         }
     }
 }

@@ -13,8 +13,15 @@ namespace KitveiHakodeshService.HebrewBooks;
 /// DOWNLOAD happens entirely here via <see cref="HttpClient"/> — never through the hosted
 /// app's WebView2 download interception, which stays in KitveiHakodeshLib.
 /// </summary>
-public sealed class HebrewBooksService
+public sealed class HebrewBooksService : IDisposable
 {
+    /// <summary>The DI container disposes the singleton at shutdown: the typing sessions' timers.</summary>
+    public void Dispose()
+    {
+        _typingSession.Dispose();
+        _quickSearchTypingSession.Dispose();
+    }
+
     /// <summary>Portable cache beside the exe (like WordConversionService's convert-cache),
     /// NOT %LOCALAPPDATA%. Passed to Core explicitly: left to itself Core would probe for the
     /// first writable app root, and the service deliberately keeps its data next to its
