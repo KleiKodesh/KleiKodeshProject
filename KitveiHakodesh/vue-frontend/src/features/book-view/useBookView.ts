@@ -19,6 +19,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  * - useBookViewSearchPanel        — search panel state and match navigation
  * - useCommentaryPanelSlot        — everything one commentary panel owns
  */
+import { useTabFindBar } from '@/composables/useTabFindBar'
 import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
 import { isPrintedOnScannedDaf } from './commentary/scannedDafCommentaries'
@@ -500,6 +501,9 @@ export function useBookView(
     searchPanel.searchVisible.value = true
   }
   watch(contentSearch.query, (q) => bookViewStore.setSearchQuery(tabId, q))
+  // The query is kept above; the bar's open state survives a tab switch too (issue #416).
+  const findBar = useTabFindBar({ tabId, documentKey: bookId, visible: searchPanel.searchVisible, isMainSearch: () => searchPanel.searchMode.value === 'content' })
+  if (!openedSearchQuery) findBar.restore()
   for (const slot of COMMENTARY_SLOTS) {
     const search = panels[slot].search
     search.query.value = bookViewStore.getCommentarySearchQuery(tabId, slot)
