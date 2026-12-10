@@ -16,6 +16,7 @@ HebrewBooks = היברו-בוקס
 File search = חיפוש קבצים
 Open file = פתח קובץ
 Dictionary = מילון
+Notebooks (one notebook per catalog book) = מחברות
 Calendar = לוח שנה
 Daily learning = לימוד יומי
 Zmanim = זמני היום
