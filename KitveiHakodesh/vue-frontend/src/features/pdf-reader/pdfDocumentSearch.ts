@@ -14,12 +14,12 @@ interface PdfDocumentSearchResult {
 
 /**
  * The PDF reader's in-document search, done wholly in the service (Core PdfDocumentSearch): it reads the file's
- * pages with PDFium into its on-disk index beside the app, shared by every window and the add-in. pdf.js never reads
- * page text for it - the reader only marks the words on the pages it draws. Shaped as FastDocView's search API (a
- * page is a "block"), so useFastDocViewSearch drives it: the same steps, count, Enter / Shift+Enter and syntax.
+ * pages with PDFium per step and keeps nothing. pdf.js never reads page text for it - the reader only marks the words
+ * on the pages it draws. Shaped as FastDocView's search API (a page is a "block"), so useFastDocViewSearch drives it:
+ * the same steps, count, Enter / Shift+Enter and syntax; a query typed on searches only the previous hit pages.
  * `documentId` is the PDF's file path.
  */
-export const pdfDocumentSearchApi: Pick<FastDocViewApi, 'search' | 'searchNotes'> = {
+export const pdfDocumentSearchApi: Pick<FastDocViewApi, 'search' | 'searchBlocks' | 'searchNotes'> = {
   async search(path: string, query: string, matchCase: boolean, fromPage: number, maxPages: number,
                language?: FastDocViewSearchLanguage | null): Promise<FastDocViewSearchStep> {
     const answer = await serviceCall<PdfDocumentSearchResult>('pdfDocumentSearch', {
@@ -40,6 +40,11 @@ export const pdfDocumentSearchApi: Pick<FastDocViewApi, 'search' | 'searchNotes'
       words: answer.words,
       language: answer.language,
     }
+  },
+  /** A plain search over the listed pages only (the previous query's hit pages), in one call. */
+  async searchBlocks(path: string, query: string, matchCase: boolean, pages: readonly number[]): Promise<FastDocViewSearchStep> {
+    const answer = await serviceCall<PdfDocumentSearchResult>('pdfDocumentSearch', { path, query, matchCase, fromPage: 0, maxPages: 0, pages: [...pages] })
+    return { hitBlocks: answer.hitPages, hitCounts: answer.hitCounts, nextBlock: -1, reachedEnd: true }
   },
   /** A PDF has no separate notes. */
   async searchNotes(): Promise<FastDocViewSearchStep> {

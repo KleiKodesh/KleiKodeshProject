@@ -1258,6 +1258,8 @@ public sealed class Dispatcher(
                 case "pdfDocumentSearch":
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfDocumentSearchArgs>(req.Args);
+                    if (a.Pages is { } pages)
+                        return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfDocumentSearch.SearchPages(a.Path, a.Query, a.MatchCase, pages, ct)));
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfDocumentSearch.Search(
                         a.Path, a.Query, a.MatchCase, a.FromPage, a.MaxPages, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, ct)));
                 }

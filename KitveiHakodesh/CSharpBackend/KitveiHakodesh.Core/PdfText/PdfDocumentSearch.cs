@@ -17,6 +17,8 @@ public sealed class PdfDocumentSearchArgs
     public bool Language { get; set; }
     public int? MaxWordDistance { get; set; }
     public bool RequireOrdered { get; set; }
+    /// <summary>Set: a plain search over these 0-based pages only (the previous query's hit pages, for a query typed on).</summary>
+    public int[]? Pages { get; set; }
 }
 
 /// <summary>One bounded step of the in-document PDF search (as FastDocView's): the pages of the scanned range that hold the
@@ -101,6 +103,43 @@ public static class PdfDocumentSearch
             Words = compiled?.TakeWords() ?? [],
             Language = compiled is not null,
         };
+    }
+
+    /// <summary>
+    /// A plain search over the listed 0-based pages only (ascending; others skipped): a query typed on from a finished
+    /// search can match only on the previous query's hit pages, so only those are read again. One call, all listed pages.
+    /// </summary>
+    public static PdfDocumentSearchResult SearchPages(string path, string query, bool matchCase, int[] pages, CancellationToken cancel = default)
+    {
+        int pageCount = PdfiumOpenFiles.Use(path, PdfiumNative.GetPageCount);
+        string needle = SeforimDbLineTextScan.NormalizeQuery(query ?? "");
+        if (!matchCase) needle = needle.ToLowerInvariant();
+        var hits = new List<int>();
+        var counts = new List<int>();
+        if (needle.Length > 0)
+        {
+            var matcher = new SeforimDbLineTextScan.Matcher(needle);
+            var listed = new List<int>(pages.Length);
+            foreach (int page in pages)
+                if (page >= 0 && page < pageCount && (listed.Count == 0 || page > listed[^1])) listed.Add(page);
+            for (int at = 0; at < listed.Count; at += PagesPerRead)
+            {
+                cancel.ThrowIfCancellationRequested();
+                int take = Math.Min(PagesPerRead, listed.Count - at);
+                var numbers = new List<int>(take);
+                for (int i = 0; i < take; i++) numbers.Add(listed[at + i] + 1);
+                string?[] read = PdfiumTextExtractor.ExtractPages(path, numbers, cancel);
+                for (int i = 0; i < read.Length; i++)
+                {
+                    string text = SeforimDbLineTextScan.PlainSearchText(read[i] ?? "");
+                    int n = SeforimDbLineTextScan.CountInPlain(matchCase ? text : text.ToLowerInvariant(), matcher);
+                    if (n == 0) continue;
+                    hits.Add(listed[at + i]);
+                    counts.Add(n);
+                }
+            }
+        }
+        return new PdfDocumentSearchResult { PageCount = pageCount, HitPages = hits.ToArray(), HitCounts = counts.ToArray(), NextPage = -1, ReachedEnd = true };
     }
 
     /// <summary>The raw text of the 0-based pages <paramref name="first"/>..+<paramref name="count"/>-1, read now with PDFium
