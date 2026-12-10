@@ -80,6 +80,55 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
     return `${lines.length} log lines, nothing stuck`
   })
 
+  // ── PDF in-document search (service, PDFium per step, nothing saved) ─────────
+  // A whole-PDF scan in steps, as the reader does it; then a query typed on searched over the previous hit pages only
+  // (the `pages` narrowing) must give exactly the whole-PDF answer for the longer query.
+  const fullScan = async (query) => {
+    const t0 = Date.now()
+    const hits = new Map()
+    let from = 0, firstMs = -1, pageCount = 0
+    for (;;) {
+      const r = await call('pdfDocumentSearch', { path: bigPdf, query, matchCase: false, fromPage: from, maxPages: 500 })
+      if (firstMs < 0) firstMs = Date.now() - t0
+      pageCount = r.pageCount
+      r.hitPages.forEach((p, i) => hits.set(p, r.hitCounts[i]))
+      if (r.reachedEnd) break
+      from = r.nextPage
+    }
+    return { hits, ms: Date.now() - t0, firstMs, pageCount }
+  }
+  const total = (hits) => [...hits.values()].reduce((a, b) => a + b, 0)
+  for (const [short, long] of [['ו', 'וה'], ['ש', 'של']]) {
+    await check(`PDF search: typed-on query narrowed to previous hit pages (${short.length}->${long.length} letters)`, async () => {
+      const a = await fullScan(short)
+      const b = await fullScan(long)
+      const t0 = Date.now()
+      const n = await call('pdfDocumentSearch', { path: bigPdf, query: long, matchCase: false, fromPage: 0, maxPages: 0, pages: [...a.hits.keys()] })
+      const narrowMs = Date.now() - t0
+      const narrowed = new Map(n.hitPages.map((p, i) => [p, n.hitCounts[i]]))
+      if (narrowed.size !== b.hits.size || total(narrowed) !== total(b.hits))
+        throw new Error(`narrowed ${narrowed.size} pages / ${total(narrowed)} hits, whole PDF ${b.hits.size} / ${total(b.hits)}`)
+      for (const [p, c] of b.hits) if (narrowed.get(p) !== c) throw new Error(`page ${p}: narrowed ${narrowed.get(p)}, whole ${c}`)
+      return `${a.pageCount} pages; short: ${a.hits.size} pages ${total(a.hits)} hits, full ${a.ms} ms (first ${a.firstMs} ms); ` +
+             `long: full ${b.ms} ms, narrowed ${narrowMs} ms, ${b.hits.size} pages ${total(b.hits)} hits (equal)`
+    })
+  }
+
+  await check('PDF search saved nothing beside the app', async () => {
+    const found = []
+    const walk = (dir, depth) => {
+      if (depth > 3 || !fs.existsSync(dir)) return
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name)
+        if (e.isDirectory()) { if (e.name === 'PdfSearchIndex') found.push(full); else walk(full, depth + 1) }
+        else if (e.name.endsWith('.searchtext')) found.push(full)
+      }
+    }
+    walk(appRoot, 0)
+    if (found.length) throw new Error(`saved search files: ${found.slice(0, 3).join(' | ')}`)
+    return 'no PdfSearchIndex, no .searchtext'
+  })
+
   // The library checks need seforim.db; --pdf-only (GitHub runners have no library) skips them.
   if (!pdfOnly) {
     // ── Dictionary: one call ──────────────────────────────────────────────────
