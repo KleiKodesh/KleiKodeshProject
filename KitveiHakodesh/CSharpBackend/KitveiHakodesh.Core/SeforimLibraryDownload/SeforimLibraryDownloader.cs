@@ -25,10 +25,10 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
     /// update. Patches apply in place; when no patch route exists the whole library downloads
     /// to a staged file that <see cref="SeforimLibraryStagedDatabase"/> swaps in at the next start.
     ///
-    /// TALMUD SCANS. Libraries other than Otzaria's come without the Talmud Bavli scans: the reader
-    /// asks for them (<see cref="StartTalmudPdfsAsync"/>, from the book view), they download beside
-    /// the library, and once there <see cref="UpdateIfDueAsync"/> keeps them up to date once a day
-    /// (<see cref="TalmudBavliPdfDownload"/>). Otzaria's own library is left to Otzaria.
+    /// TALMUD SCANS. When no Talmud Bavli scans are found (Otzaria's, beside its library, are used
+    /// wherever that library is) the reader asks for them (<see cref="StartTalmudPdfsAsync"/>, from
+    /// the book view), they download beside the app, and once there <see cref="UpdateIfDueAsync"/>
+    /// keeps that copy up to date once a day (<see cref="TalmudBavliPdfDownload"/>).
     ///
     /// One run at a time per process.
     /// </summary>
@@ -174,8 +174,8 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         // ── Update ──────────────────────────────────────────────────────────────────
 
         /// <summary>Updates the library this app downloaded, when it is the one in use and a day
-        /// has passed since the last check; then the Talmud scans already downloaded beside the
-        /// library in use (not Otzaria's), on their own daily check. A no-op otherwise, and while another run is going.</summary>
+        /// has passed since the last check; then the Talmud scans this app downloaded beside
+        /// itself, on their own daily check. A no-op otherwise, and while another run is going.</summary>
         public Task UpdateIfDueAsync(CancellationToken hostStopping)
         {
             if (AppSettingsRegistry.GetTurnOffLibraryUpdates()) return Task.CompletedTask;
@@ -185,8 +185,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
             bool updateDue = own
                 && !SeforimLibraryStagedDatabase.Exists // a newer one is already waiting
                 && DateTime.UtcNow - LastUpdateCheck() >= UpdateCheckInterval;
-            bool talmudDue = inUse != null && !IsOtzariaLibrary(inUse)
-                && Directory.Exists(TalmudBavliPdfDownload.FolderBeside(inUse))
+            bool talmudDue = Directory.Exists(TalmudBavliPdfDownload.AppFolder)
                 && DateTime.UtcNow - LastStamp(TalmudPdfsCheckedValue) >= UpdateCheckInterval;
             if (!updateDue && !talmudDue) return Task.CompletedTask;
             return RunExclusiveAsync(async ct =>
@@ -199,7 +198,7 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
                 }
                 if (talmudDue)
                 {
-                    await FetchTalmudPdfsAsync(inUse!, ct).ConfigureAwait(false);
+                    await FetchTalmudPdfsAsync(ct).ConfigureAwait(false);
                     Stamp(TalmudPdfsCheckedValue);
                 }
             }, hostStopping);
@@ -278,14 +277,14 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
 
         // -- Talmud scans ---------------------------------------------------------------
 
-        /// <summary>The scans beside <paramref name="dbPath"/>, never in the run that completes a library
+        /// <summary>The scans beside the app (<see cref="TalmudBavliPdfDownload.AppFolder"/>), never in the run that completes a library
         /// (the service restarts then): their failure is reported as its own (the library stays in use) and retried next day.
         /// Ends Idle when anything ran: Completed again would make the page restart the service twice.</summary>
-        private async Task FetchTalmudPdfsAsync(string dbPath, CancellationToken cancellationToken)
+        private async Task FetchTalmudPdfsAsync(CancellationToken cancellationToken)
         {
             try
             {
-                if (await _talmudPdfs.RunAsync(dbPath, _progress, cancellationToken).ConfigureAwait(false))
+                if (await _talmudPdfs.RunAsync(_progress, cancellationToken).ConfigureAwait(false))
                     _progress.Phase(SeforimLibraryDownloadPhase.Idle);
             }
             catch (OperationCanceledException) { throw; }
@@ -296,20 +295,15 @@ namespace KitveiHakodesh.Core.SeforimLibraryDownload
         }
 
         /// <summary>The reader asked for the Talmud scans (a tractate with none on disk): they download
-        /// beside the library in use, on the progress stream. A no-op for Otzaria's library and while another run is going.</summary>
+        /// beside the app, on the progress stream. A no-op while another run is going.</summary>
         public Task StartTalmudPdfsAsync(CancellationToken hostStopping)
         {
-            string? inUse = SeforimDbPathResolver.Resolve().Path;
-            if (inUse == null || IsOtzariaLibrary(inUse)) return Task.CompletedTask;
             return RunExclusiveAsync(async ct =>
             {
-                await FetchTalmudPdfsAsync(inUse, ct).ConfigureAwait(false);
+                await FetchTalmudPdfsAsync(ct).ConfigureAwait(false);
                 Stamp(TalmudPdfsCheckedValue);
             }, hostStopping);
         }
-
-        private static bool IsOtzariaLibrary(string path) => string.Equals(
-            Path.GetFullPath(path), Path.GetFullPath(SeforimDbPathResolver.OtzariaDatabasePath), StringComparison.OrdinalIgnoreCase);
 
         private const string TalmudPdfsCheckedValue = "TalmudPdfsCheckedUtc";
 

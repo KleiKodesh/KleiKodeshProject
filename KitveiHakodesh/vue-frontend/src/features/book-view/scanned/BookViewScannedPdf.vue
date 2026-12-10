@@ -74,7 +74,7 @@ async function openFile(filePath: string, token: number) {
   url.value = res.url
 }
 
-// The Talmud Bavli scans, downloaded here when the library came without them (the service puts them beside it).
+// The Talmud Bavli scans, downloaded here when the library came without them (the service puts them beside the app).
 const libraryDownload = useSeforimLibraryDownload()
 const talmudDownloading = ref(false)
 const talmudPath = async (bookId: number) => (await getHebrewBooksEditions(bookId)).talmudPdfPath

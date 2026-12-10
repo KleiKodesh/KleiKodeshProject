@@ -8,9 +8,10 @@ using KitveiHakodesh.Core.Common;
 namespace KitveiHakodesh.Core.TalmudPdf
 {
     /// <summary>
-    /// Otzaria's per-tractate Talmud Bavli PDFs: a folder named after the Talmud Bavli category,
-    /// beside seforim.db (fallback: the same folder one level up, the library root), holding
-    /// "tractate title.pdf". A folder whose ".version" reads "installing" is skipped.
+    /// The per-tractate Talmud Bavli PDFs ("tractate title.pdf"): first Otzaria's own, a folder named
+    /// after the Talmud Bavli category beside the library's seforim.db (or one level up, the library
+    /// root) - wherever that library is; then the copy this app downloads beside itself
+    /// (<see cref="TalmudBavliPdfDownload.AppFolder"/>). A folder whose ".version" reads "installing" is skipped.
     /// </summary>
     public static class TalmudBavliPdfLocator
     {
@@ -24,9 +25,8 @@ namespace KitveiHakodesh.Core.TalmudPdf
         /// (e.g. a commentary) or no PDF is on disk.</summary>
         public static string? TalmudPdfPathOf(int bookId) => Describe(bookId).Path;
 
-        /// <summary>The book as a Talmud Bavli tractate: its PDF on disk, or - when there is none and
-        /// the library is not Otzaria's (which brings and updates its own) - that the scans can be
-        /// downloaded beside the library (<see cref="TalmudBavliPdfDownload"/>).</summary>
+        /// <summary>The book as a Talmud Bavli tractate: its PDF on disk, or - when there is none
+        /// anywhere - that the scans can be downloaded beside the app (<see cref="TalmudBavliPdfDownload"/>).</summary>
         public static TalmudBavliTractate Describe(int bookId)
         {
             string? seforimDbPath = SeforimDbPathResolver.Resolve().Path;
@@ -58,11 +58,8 @@ namespace KitveiHakodesh.Core.TalmudPdf
                 }
                 catch { /* unreadable folder - try the next one */ }
             }
-            return new TalmudBavliTractate(null, !IsOtzariaLibrary(seforimDbPath!));
+            return new TalmudBavliTractate(null, true);
         }
-
-        private static bool IsOtzariaLibrary(string seforimDbPath) => string.Equals(
-            Path.GetFullPath(seforimDbPath), Path.GetFullPath(SeforimDbPathResolver.OtzariaDatabasePath), StringComparison.OrdinalIgnoreCase);
 
         private static IEnumerable<string> CandidateFolders(string seforimDbPath)
         {
@@ -71,6 +68,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
             yield return Path.Combine(dbFolder, TalmudBavliName);
             string? libraryRoot = Path.GetDirectoryName(dbFolder);
             if (!string.IsNullOrEmpty(libraryRoot)) yield return Path.Combine(libraryRoot, TalmudBavliName);
+            yield return TalmudBavliPdfDownload.AppFolder;
         }
 
         internal static bool IsInstalling(string folder)
