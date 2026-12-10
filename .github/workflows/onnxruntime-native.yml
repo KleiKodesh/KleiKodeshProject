@@ -1,0 +1,106 @@
+# ONNX Runtime for the service with NO runtime dependency: onnxruntime.dll built from source with the static
+# MSVC runtime (/MT, --enable_msvc_static_runtime), so it needs no VC++ redistributable (the NuGet build imports
+# MSVCP140 / VCRUNTIME140 / VCRUNTIME140_1). Full CPU build (Nakdimon .ort + the semantic search query models
+# .onnx), shared library, Release, ML (ai.onnx.ml) operators left out: no model the app runs uses them.
+# The version matches the managed wrapper Core references (Microsoft.ML.OnnxRuntime.Managed).
+# Published like kk_ocr.dll (NetFree blocks Actions artifacts): committed to the branch onnxruntime-native and
+# attached to the release onnxruntime-native-<version>; from there it is committed beside Core
+# (KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll) and ships with the app.
+# Source: our fork (microsoft/onnxruntime left GitHub, 404 on 2026-12-01).
+name: onnxruntime-native
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit in KleiKodesh/onnxruntime (default: v1.28.0, the official 1.28.0 source)'
+        default: da9b5e364c465de65c49d91e696cd6485270757f
+  push:
+    paths:
+      - '.github/workflows/onnxruntime-native.yml'
+permissions:
+  contents: write
+env:
+  ORT_VERSION: 1.28.0
+  ORT_COMMIT: ${{ inputs.commit || 'da9b5e364c465de65c49d91e696cd6485270757f' }}
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ONNX Runtime source
+        shell: bash
+        run: |
+          git init -q ort && cd ort
+          git remote add origin https://github.com/KleiKodesh/onnxruntime
+          git fetch -q --depth 1 origin "$ORT_COMMIT"
+          git checkout -q FETCH_HEAD
+          git submodule update -q --init --recursive --depth 1
+          echo "VERSION_NUMBER: $(cat VERSION_NUMBER)"
+          test "$(cat VERSION_NUMBER)" = "$ORT_VERSION"
+      - name: Build tools
+        run: pip install flatbuffers numpy
+      - name: Build (Release, static MSVC runtime)
+        shell: pwsh
+        working-directory: ort
+        run: |
+          $a = @('--config','Release','--build_shared_lib','--parallel','--skip_tests','--enable_msvc_static_runtime',
+                 '--disable_ml_ops','--cmake_generator','Visual Studio 18 2026','--compile_no_warning_as_error',
+                 '--cmake_extra_defines','onnxruntime_BUILD_UNIT_TESTS=OFF')
+          ./build.bat @a
+          if ($LASTEXITCODE) { exit 1 }
+          $d = Get-ChildItem build -Recurse -Filter onnxruntime.dll | Where-Object FullName -like '*\Release\*' | Select-Object -First 1
+          New-Item -ItemType Directory ../out | Out-Null
+          Copy-Item $d.FullName ../out/onnxruntime.dll
+          Copy-Item LICENSE ../out/onnxruntime-LICENSE.txt
+          Copy-Item ThirdPartyNotices.txt ../out/onnxruntime-ThirdPartyNotices.txt
+      - name: Size, hash and imports (fails on any C/C++ runtime or non-system DLL)
+        shell: pwsh
+        run: |
+          $f = Get-Item out/onnxruntime.dll
+          $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          '{0,12:N0}  {1}  {2}' -f $f.Length, $f.Name, $hash
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object FullName -like '*Hostx64\x64*' | Select-Object -First 1
+          $out = & $dumpbin.FullName /nologo /imports $f.FullName
+          $out | Write-Host
+          $dlls = $out | Where-Object { $_ -match '^\s{4}(\S+\.dll)\s*$' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique
+          Write-Host "Imports: $($dlls -join ' ')"
+          "- onnxruntime.dll $env:ORT_VERSION (/MT): $($f.Length) bytes, sha256 $hash; imports: $($dlls -join ' ')" >> $env:GITHUB_STEP_SUMMARY
+          $bad = $dlls | Where-Object {
+            $_ -match '^(msvcp|vcruntime|ucrtbase|api-ms-win-crt|concrt|vcomp|libstdc|libgcc|libwinpthread)' -or
+            (-not (Test-Path (Join-Path $env:SystemRoot "System32\$_")) -and $_ -notmatch '^(api|ext)-ms-win-') }
+          if ($bad) { Write-Host "::error::onnxruntime.dll depends on a runtime or non-system DLL: $($bad -join ' ')"; exit 1 }
+      - name: Smoke test (load, OrtGetApiBase, version)
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public static class O {
+            [DllImport("onnxruntime.dll")] public static extern IntPtr OrtGetApiBase();
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)] public delegate IntPtr Ver();
+            public static string Version() {
+              IntPtr fn = Marshal.ReadIntPtr(OrtGetApiBase(), IntPtr.Size);
+              return Marshal.PtrToStringAnsi(((Ver)Marshal.GetDelegateForFunctionPointer(fn, typeof(Ver)))()); } }
+          '@
+          $env:PATH = "$PWD\out;$env:PATH"
+          $v = [O]::Version(); Write-Host "onnxruntime $v"
+          if ($v -ne $env:ORT_VERSION) { exit 1 }
+      - name: Publish to branch onnxruntime-native and release onnxruntime-native-${{ env.ORT_VERSION }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="onnxruntime-native-$ORT_VERSION"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "ONNX Runtime $ORT_VERSION, static MSVC runtime (win-x64)" \
+            --notes "onnxruntime.dll built by .github/workflows/onnxruntime-native.yml from KleiKodesh/onnxruntime $ORT_COMMIT with /MT: imports only Windows system DLLs."
+          gh release upload "$tag" out/onnxruntime.dll out/onnxruntime-LICENSE.txt out/onnxruntime-ThirdPartyNotices.txt --clobber
+          git init -q pub && cd pub
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout -q --orphan onnxruntime-native
+          cp ../out/* .
+          git add . && git commit -qm "onnxruntime.dll $ORT_VERSION /MT, run ${{ github.run_id }} ($GITHUB_SHA)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" onnxruntime-native
