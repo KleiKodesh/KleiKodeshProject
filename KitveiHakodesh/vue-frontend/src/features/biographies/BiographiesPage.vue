@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 /**
  * Biographies widget, two tabs:
  * - People ("Toldot Gedolei Yisrael", Biographies.db): search by name or another name, filter
@@ -37,6 +38,8 @@ type BiographiesTab = 'people' | 'books'
 const tab = ref<BiographiesTab>('people')
 const query = ref('')
 const booksQuery = ref('')
+useTabText('biographies-people', query)
+useTabText('biographies-books', booksQuery)
 /** The search box edits the open tab's own query. */
 const searchText = computed({
   get: () => (tab.value === 'people' ? query.value : booksQuery.value),

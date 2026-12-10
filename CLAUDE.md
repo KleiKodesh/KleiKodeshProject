@@ -40,6 +40,18 @@ portable, dev). Registry settings and file associations are outside this rule; a
 
 - Main folder: commit your own files only (`git commit -o <paths>`), promptly, on master;
   no pull/push unless outside the main tree or the user asks.
+- Cloud sessions: commit and push straight to master; never push the session's `claude/*`
+  branch, even when the stop hook reports unpushed commits on it (user, 2026-12-10).
+  Before committing, `git checkout -B master origin/master` so the stop hook checks master.
+- GitHub issues: put `Fixes #N` in the fix commit; pushing it to master closes the issue
+  (no separate close call); the comment is as in "GitHub issues" below.
+- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before every
+  commit, no exceptions. Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
+  master, `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches
+  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there whenever possible,
+  and say in the reply what was verified in CI and what was not.
+- Cloud sessions, when the task is done: end the reply with one line saying whether the session
+  can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
@@ -58,3 +70,10 @@ portable, dev). Registry settings and file associations are outside this rule; a
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,
   no background the user knows, no narration of steps. More detail only when asked.
+
+# GitHub issues (user, 2026-12-10)
+
+"Take care of issue #N" means the whole loop, no further asking: fix, test (targeted check that
+reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
+says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
+Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".

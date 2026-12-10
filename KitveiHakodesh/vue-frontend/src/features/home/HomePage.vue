@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useBookCatalogCategoryNavigation } from '@/features/book-catalog/useBookCatalogCategoryNavigation'
@@ -52,6 +53,7 @@ const searchDropdownEl = computed(() => searchDropdownRef.value?.element ?? null
 
 
 const homeSearchQuery = ref('')
+useTabText('home-search', homeSearchQuery)
 
 const {
   total: searchTotal,

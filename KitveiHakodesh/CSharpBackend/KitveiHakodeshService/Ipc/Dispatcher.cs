@@ -1701,6 +1701,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new UpdateUserNoteResult { UpdatedAt = userSettings.UpdateNoteText(a.Id, a.Text ?? "") }));
                 }
 
+                case "getOtzariaNotesState":
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetOtzariaNotesState()));
+
+                case "moveNotesToOtzaria":
+                    return RpcResponse.Ok(MsgPack.Ser(new MoveNotesToOtzariaResult { Moved = userSettings.MoveNotesToOtzaria() }));
+
                 case "deleteUserNote":
                 {
                     var a = MsgPack.De<DeleteUserNoteArgs>(req.Args);

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { IconRename20Regular, IconTarget20Regular, IconAdd20Regular, IconTextIndentIncreaseRtl20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import { computed, nextTick, ref, shallowRef, watch, type Directive } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -32,6 +34,7 @@ const { t } = useI18n()
 const hostWindow = useHostWindow()
 
 const query = ref('')
+useTabText(`pdf-toc|${usePaneNavigation().activeTab.localFilePath ?? ''}`, query)
 const sectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
 const searchTree = computed(() => new SegmentSearchTree(props.outline))
 /** While the header scan fills the outline, rows keep their editable look but nothing can be changed. */

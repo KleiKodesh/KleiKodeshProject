@@ -1,8 +1,10 @@
-# Builds the service and type-checks the frontend on check/** branches (a Claude session's pre-merge check; no local builds).
+# Builds the service and type-checks the frontend: on check/** branches, or on demand for any ref
+# (workflow_dispatch, e.g. master after a push, so no leftover branch). Claude sessions' check; no local builds.
 name: Branch check
 on:
   push:
     branches: ['check/**']
+  workflow_dispatch:
 jobs:
   check:
     runs-on: windows-latest
@@ -14,6 +16,12 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - name: Build the service (Debug)
         run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo
+      # Quick selftests on synthetic files (seconds): user notes shared with Otzaria, library-switch merge.
+      - name: User notes selftests
+        shell: bash
+        run: |
+          dotnet run -c Debug --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --otzaria-notes-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --userdb-carryover-selftest
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend

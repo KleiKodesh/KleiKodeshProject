@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
@@ -287,9 +288,15 @@ async function saveScroll(pos: { scrollIndex: number; scrollOffset: number }) {
 }
 
 // A fresh navigation to this page starts blank; Back/Forward, a tab switch or a reload brings the last search back.
-const startFresh = tabStore.consumeFreshSearch(tabId) || !!tabStore.tabs.find((tab) => tab.id === tabId)?.userSpaceSearchBlank
+const freshNavigation = tabStore.consumeFreshSearch(tabId)
+const startFresh = freshNavigation || !!tabStore.tabs.find((tab) => tab.id === tabId)?.userSpaceSearchBlank
 restoring.value = !startFresh
 if (restoring.value) searchQuery.value = lsGet<string>(queryMirrorKey) ?? ''
+// Text typed but not searched before a tab switch comes back too (issue #416); a fresh navigation starts blank.
+// Always registered: its unmount save also replaces a draft left from before a fresh navigation.
+const savedDraft = useTabText('hebrewbooks-search', searchQuery, { restore: false, tabId })
+const typedDraft = freshNavigation ? undefined : savedDraft
+if (typedDraft) searchQuery.value = typedDraft
 
 async function restoreSavedResults() {
   if (startFresh) return
@@ -299,7 +306,7 @@ async function restoreSavedResults() {
   else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
   const search = await folderSearch.restore()
   if (!search) { restoredScroll.value = null; return }
-  searchQuery.value = search.typed
+  searchQuery.value = typedDraft ?? search.typed
   searched.value = true
 }
 

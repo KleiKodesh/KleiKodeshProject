@@ -155,6 +155,9 @@ export interface Tab {
   // like openTocLineIndex for book view. Not persisted: per-tab scroll already is
   // (TabState.searchScroll*), and this only describes one navigation.
   searchRestore?: { index: number; offset: number; nonce: number }
+  // Text typed into the FTS box but not searched, saved when the page unmounts on a tab switch so the
+  // box shows it again on return (issue #416). Persisted; dropped by a fresh navigation to /search.
+  searchDraft?: string
   // Seed query for the book-catalog page (route '/books'), pushed from the VSTO
   // host's "חיפוש ספר בכתבי הקודש" context menu. BookCatalogPage reads this on mount
   // into its reactive searchQuery. Kept separate from searchQuery, which the FTS page owns.
@@ -333,6 +336,7 @@ const WATCHED_FIELDS = [
   'widgetId',
   'bookId',
   'searchQuery',
+  'searchDraft',
   'catalogQuery',
   'booksSearchQuery',
   'hebrewBooksSearchQuery',
@@ -1728,6 +1732,7 @@ export const useTabStore = defineStore('tabs', () => {
       freshSearchTabs.add(tab.id)
       // The old query would keep the page out of its blank (options card) state.
       delete tab.searchQuery
+      delete tab.searchDraft
       if (patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search') tab.userSpaceSearchBlank = true
     } else if (restoringLocation && (patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search')) {
       delete tab.userSpaceSearchBlank

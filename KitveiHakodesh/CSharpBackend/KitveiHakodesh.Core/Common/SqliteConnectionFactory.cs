@@ -244,6 +244,31 @@ namespace KitveiHakodesh.Core.Common
             return connection;
         }
 
+        /// <summary>
+        /// Another app's user database that we read and write in place - today Otzaria's
+        /// personal_notes.db. Never created (ReadWrite, not ReadWriteCreate): no file, no open.
+        /// No journal_mode pragma: the file's owner sets it (WAL in Otzaria). Unpooled, busy
+        /// timeout, as <see cref="OpenUserData"/>: the owner app may be writing it right now.
+        /// </summary>
+        public static SqliteConnection OpenForeignUserData(string dbPath)
+        {
+            if (string.IsNullOrWhiteSpace(dbPath))
+                throw new ArgumentException("dbPath is required", nameof(dbPath));
+
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false,
+                DefaultTimeout = UserDataBusyTimeoutSeconds,
+            }.ConnectionString;
+
+            var connection = new SqliteConnection(connectionString);
+            connection.Open();
+            Execute(connection, "PRAGMA busy_timeout=" + (UserDataBusyTimeoutSeconds * 1000) + ";");
+            return connection;
+        }
+
         private static void Execute(SqliteConnection connection, string sql)
         {
             using var command = connection.CreateCommand();

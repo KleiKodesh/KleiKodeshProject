@@ -1,4 +1,5 @@
 import { computed } from 'vue'
+import { reanchorNotesByQuote } from './noteReanchor'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark } from '@/utils/hebrewTextProcessing'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { highlightSearchMatches as highlightMatches, highlightSearchWords } from '@/utils/searchMatchHighlight'
@@ -416,6 +417,8 @@ function noteMarker(event: { noteId: number; noteText: string }): string {
 
 export function applyUserNoteMarkers(content: string, notes: Note[]): string {
   if (!notes.length) return content
+  // Text changed since the note was made: its quote places it (see noteReanchor.ts).
+  notes = reanchorNotesByQuote(content, notes)
 
   interface NoteEvent {
     pos: number
