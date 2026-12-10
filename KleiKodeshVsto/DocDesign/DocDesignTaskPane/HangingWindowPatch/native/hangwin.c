@@ -72,11 +72,10 @@ __declspec(dllexport) int HangWinDecide(int window, int isFirst, LONG cp, LONG* 
 // with), so no line is ever matched to a neighbouring or out-of-date paragraph.
 // cps = the first k line starts after line 1 (the window lines); w = native W in twips (0 = not measured yet).
 typedef struct { Q doc; LONG k, firstCp, n, cps[KMAX], w; } PARA;
-// Hash table, open addressing: big enough for several long books at once (a full table overwrites the home slot).
-#define NPARA 65536
-#define PROBE 64
-static PARA g_para[NPARA]; static SRWLOCK g_lock = SRWLOCK_INIT;
-static int Home(Q doc, LONG firstCp) { unsigned long long h = (doc ^ (doc >> 17)) * 0x9E3779B97F4A7C15ull ^ (unsigned)firstCp * 0x85EBCA6Bu; return (int)((h ^ (h >> 29)) & (NPARA - 1)); }
+// Hash table, open addressing, grows (doubles) at 3/4 full: no limit, no entry is ever dropped. ~40 bytes a paragraph;
+// lives until Word exits (freed with the process).
+static PARA* g_para; static int g_cap, g_count; static SRWLOCK g_lock = SRWLOCK_INIT;
+static int Home(Q doc, LONG firstCp, int cap) { unsigned long long h = (doc ^ (doc >> 17)) * 0x9E3779B97F4A7C15ull ^ (unsigned)firstCp * 0x85EBCA6Bu; return (int)((h ^ (h >> 29)) & (unsigned)(cap - 1)); }
 
 // Document of a paraclient: [[pc+8]+0xf0] = DOD*.
 #define PC_DOCOBJ 0x8
@@ -97,17 +96,26 @@ static LONG ParaFirstCp(Q pc) {
 }
 
 static int Find(Q doc, LONG firstCp) {                  // lock held
-    for (int j = 0, i = Home(doc, firstCp); j < PROBE; j++, i = (i + 1) & (NPARA - 1)) {
-        if (!g_para[i].k) return -1;
+    if (!g_cap) return -1;
+    for (int i = Home(doc, firstCp, g_cap); g_para[i].k; i = (i + 1) & (g_cap - 1))
         if (g_para[i].doc == doc && g_para[i].firstCp == firstCp) return i;
-    }
     return -1;
 }
-static int Insert(Q doc, LONG firstCp) {                // lock held; not found before
-    int h = Home(doc, firstCp), i = h;
-    for (int j = 0; j < PROBE; j++, i = (i + 1) & (NPARA - 1)) if (!g_para[i].k) break;
-    if (g_para[i].k) i = h;
-    g_para[i].doc = doc; g_para[i].firstCp = firstCp; g_para[i].w = 0; g_para[i].n = 0; g_para[i].k = 0;
+static int Slot(PARA* t, int cap, Q doc, LONG firstCp) {
+    int i = Home(doc, firstCp, cap); while (t[i].k) i = (i + 1) & (cap - 1); return i;
+}
+static int Insert(Q doc, LONG firstCp, LONG k) {        // lock held; not found before. -1 only if out of memory
+    if ((g_count + 1) * 4 > g_cap * 3) {
+        int cap = g_cap ? g_cap * 2 : 4096;
+        PARA* t = (PARA*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)cap * sizeof(PARA));
+        if (!t) return -1;
+        for (int j = 0; j < g_cap; j++) if (g_para[j].k) t[Slot(t, cap, g_para[j].doc, g_para[j].firstCp)] = g_para[j];
+        if (g_para) HeapFree(GetProcessHeap(), 0, g_para);
+        g_para = t; g_cap = cap;
+    }
+    int i = Slot(g_para, g_cap, doc, firstCp);
+    g_para[i].doc = doc; g_para[i].firstCp = firstCp; g_para[i].w = 0; g_para[i].n = 0; g_para[i].k = k;
+    g_count++;
     return i;
 }
 
@@ -142,7 +150,8 @@ static void AfterLine(Q flils, Q restr, LONG cp) {
     int flag = 0;
     AcquireSRWLockExclusive(&g_lock);
     int i = Find(doc, paraCp);
-    if (i < 0) i = Insert(doc, paraCp);
+    if (i < 0) i = Insert(doc, paraCp, k);
+    if (i < 0) { ReleaseSRWLockExclusive(&g_lock); return; }
     if (g_para[i].k != k) { g_para[i].k = k; g_para[i].n = 0; }
     if (cp == paraCp) { t_firstCp = cp; t_spaceCp = -1; g_para[i].n = 0; }
     else flag = HangWinDecide(k, 0, cp, &g_para[i].firstCp, &g_para[i].n, g_para[i].cps);
