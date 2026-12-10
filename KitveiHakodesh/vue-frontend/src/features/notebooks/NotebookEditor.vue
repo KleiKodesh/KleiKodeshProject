@@ -1,19 +1,23 @@
 <script setup lang="ts">
 /**
- * The notebook editor: the notebook's paragraphs as FastDocView draws them, in one contenteditable. The browser
- * never changes the text itself: every input (typing, Enter, Backspace / Delete, paste, Tab, Shift+Enter) becomes an
- * edit of the .docx's runs in the service (useNotebookDocument), and the changed paragraphs are drawn again from it,
- * so what is shown is always what the file holds. Offsets are a paragraph's text offsets (notebookDomText); a
- * paragraph whose drawing shows other text than its runs (a list label, a field) is not edited here.
+ * The notebook editor: the notebook's paragraphs as FastDocView draws them, in one contenteditable.
+ *
+ * Typing inside one paragraph (characters, Backspace / Delete that leave text, an IME) is drawn by the browser at once,
+ * like VS Code's editor: no round trip per key. The paragraph's new text goes to the service as one edit when typing
+ * pauses (100 ms, at most every 500 ms) or before any other input; one undo step covers a run of typing, broken where
+ * VS Code breaks it (another kind of edit, the caret moved, a word typed after a space).
+ * Everything else (Enter, a join, paste, a selection over paragraphs, Tab, undo / redo) is an edit made by the
+ * service and drawn again from the file. Offsets are a paragraph's text offsets (notebookDomText); a paragraph whose
+ * drawing shows other text than its runs (a list label, a field) is not edited here.
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useEventListener, useStyleTag } from '@vueuse/core'
+import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { withoutEmbeddedFonts } from '@/features/fast-doc-view/useFastDocViewEmbeddedFonts'
 import { t } from '@/i18n'
 import { domOffset, domText, placeCaret } from './notebookDomText'
-import { useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
+import { NotebookTypingSkipped, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 
 const props = defineProps<{ location: NotebookLocation }>()
 
@@ -31,21 +35,23 @@ useStyleTag(scopedStylesheet, { document: hostWindow.document })
 const isEmpty = computed(() => notebook.blocks.value.length === 1 && !notebook.summary.value)
 
 notebook.onSaveFailed((error) => reportSaveFailed(error))
-
-watch(() => [props.location.folder, props.location.title, props.location.categoryPath.join('\u0001')], () => {
-  notebook.load(props.location).catch((error) => {
-    console.error('[notebooks] open failed', error)
-    showToast(t('notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
-  })
-}, { immediate: true })
+notebook.onBeforeRedraw(() => sendTyping(true))
 
 // Leaving the notebook / the app closing: saved now (the journal keeps the edits when this cannot finish).
 const reportSaveFailed = (error: unknown) => {
   console.error('[notebooks] save failed', error)
   showToast(t('notebooks.saveFailed', { message: messageOf(error) }), { variant: 'error', duration: 6000 })
 }
-onBeforeUnmount(() => { void notebook.close().catch(reportSaveFailed) })
-useEventListener(hostWindow, 'pagehide', () => { void notebook.save().catch(reportSaveFailed) })
+onBeforeUnmount(() => {
+  composing = false     // an IME still open: what it drew is sent
+  sendTyping()
+  void notebook.close().catch(reportSaveFailed)
+})
+useEventListener(hostWindow, 'pagehide', () => {
+  composing = false
+  sendTyping()
+  void notebook.save().catch(reportSaveFailed)
+})
 
 interface Place { block: number; offset: number }
 
@@ -168,6 +174,105 @@ async function deleteForward(at: Place): Promise<Place> {
   return at
 }
 
+// ---- Typing drawn by the browser (VS Code's model: the page first, the service after) ----
+
+type TypingKind = 'insert' | 'delete'
+
+/** The typing not sent yet: one paragraph, its text as the service has it, and whether it joins the last undo step. */
+let typing: { block: number; sentText: string; kind: TypingKind; continuesUndoStep: boolean } | null = null
+/** The last typing (sent or not): where its caret ended, to tell whether the next keys continue it. */
+let lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null = null
+let composing = false
+
+/**
+ * Sends the paragraph's text as one edit: the part that changed (common start and end kept). `redraw`: the blocks are
+ * about to be drawn from the file (a save that changed the count, a reopen), so the edit draws its paragraph again too.
+ */
+function sendTyping(redraw = false): void {
+  if (!typing || (composing && !redraw)) return
+  const { block, sentText, continuesUndoStep } = typing
+  typing = null
+  const element = blockElement(block)
+  if (!element) return
+  const text = domText(element)
+  if (text === sentText) return
+  let start = 0
+  while (start < text.length && start < sentText.length && text[start] === sentText[start]) start++
+  let end = 0
+  while (end < text.length - start && end < sentText.length - start && text[text.length - 1 - end] === sentText[sentText.length - 1 - end]) end++
+  // never split a surrogate pair
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(text[start] ?? sentText[start] ?? '')) start--
+  if (end > 0 && /[\uDC00-\uDFFF]/.test(text[text.length - end] ?? '')) end--
+  if (redraw) lastTyping = null
+  notebook.edit({
+    action: 'text', block, offset: start, length: sentText.length - start - end,
+    text: text.slice(start, text.length - end), continuesUndoStep: continuesUndoStep && !redraw,
+  }, redraw ? undefined : text).catch((error) => {
+    if (error instanceof NotebookTypingSkipped) return     // the failed edit before it already redraws
+    // The page drew text the file does not hold: typing not sent is dropped and every block drawn from the file again.
+    console.error('[notebooks] typing could not be saved', error)
+    typing = null
+    showToast(messageOf(error), { variant: 'error', duration: 6000 })
+    lastTyping = null
+    void notebook.reloadAll()
+  })
+}
+const sendTypingSoon = useDebounceFn(sendTyping, 100, { maxWait: 500 })
+
+/** The paragraph's text is known and shown as is (or the page is already ahead of it with typing not sent). */
+function drawnTextKnown(block: number): string | null {
+  if (typing?.block === block) return typing.sentText
+  if (notebook.blocks.value[block]?.kind !== 'paragraph' || !notebook.summary.value) return null
+  const known = notebook.knownText(block)
+  const element = blockElement(block)
+  return known !== undefined && element && domText(element) === known ? known : null
+}
+
+/**
+ * Lets the browser draw this input when it stays inside one known paragraph and leaves text in it (an emptied
+ * paragraph is drawn by the service: the browser would put a line break in it). Returns false for the service path.
+ */
+function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
+  if (pendingInputs > 0 || !start || !end || start.block !== end.block) return false
+  const kind: TypingKind | null =
+    type === 'insertText' || type === 'insertCompositionText' ? 'insert'
+      : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
+        : null
+  if (!kind || /[\r\n]/.test(text)) return false
+  const block = start.block
+  const sentText = drawnTextKnown(block)
+  if (sentText === null) return false
+  const shown = typing?.block === block ? domText(blockElement(block)!) : sentText
+  if (kind === 'delete' && (end.offset === start.offset || shown.length - (end.offset - start.offset) <= 0)) return false
+  // One undo step while the same kind of typing goes on where the last stopped (VS Code shouldPushStackElementBetween):
+  // a new one for a selection replaced, the caret moved, another kind, or a word started after a space.
+  // where this input starts from the caret's view: a backward delete's range ends at the caret
+  const backward = type === 'deleteContentBackward' || type === 'deleteWordBackward'
+  const from = backward ? end.offset : start.offset
+  const continues = !!lastTyping && lastTyping.block === block && lastTyping.kind === kind && lastTyping.caret === from
+    && (kind === 'delete' || start.offset === end.offset) && !(kind === 'insert' && lastTyping.endsWithSpace && !/^\s/.test(text))
+  if (typing && (typing.block !== block || !continues)) sendTyping()
+  if (!typing) typing = { block, sentText: drawnTextKnown(block) ?? sentText, kind, continuesUndoStep: continues }
+  lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+  return true
+}
+
+/** After the browser drew a typed input: where the caret ended, and the send scheduled. */
+function onInput() {
+  if (!typing) return
+  const places = selectionPlaces()
+  if (lastTyping && places && places[0].block === typing.block) lastTyping.caret = places[0].offset
+  if (!composing) void sendTypingSoon()
+}
+
+// The caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too.
+useEventListener(hostWindow.document, 'selectionchange', () => {
+  const places = selectionPlaces()
+  if (places && places[0].block === places[1].block && notebook.summary.value && notebook.knownText(places[0].block) === undefined
+      && notebook.blocks.value[places[0].block]?.kind === 'paragraph')
+    void notebook.paragraphText(places[0].block).catch((error) => console.error('[notebooks] reading a paragraph failed', error))
+})
+
 // Inputs run one at a time: each reads the caret only when its turn comes, after the edits before it are drawn
 // (a fast typist's keys would otherwise all read the same, not yet redrawn, place).
 let inputs: Promise<void> = Promise.resolve()
@@ -175,6 +280,8 @@ let pendingInputs = 0
 
 /** Queues one input's edits; when it runs, they run and the caret goes where they leave it. */
 function run(work: () => Promise<Place | null>): void {
+  sendTyping()          // typing drawn before goes first
+  lastTyping = null     // and an edit of the service ends its undo step
   pendingInputs++
   inputs = inputs.then(() => runNow(work)).finally(() => { pendingInputs-- })
 }
@@ -197,13 +304,15 @@ async function runNow(work: () => Promise<Place | null>): Promise<void> {
 
 function onBeforeInput(event: InputEvent) {
   if (event.isComposing || event.inputType === 'insertCompositionText') return
-  event.preventDefault()
   const type = event.inputType
   // Read now (the event's data is gone after it); the place too when nothing is queued (the DOM is current), so a
   // word delete keeps the browser's range; else the place is read from the selection when the input's turn comes.
   const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
   const target = pendingInputs === 0 ? event.getTargetRanges()[0] : undefined
   const targetPlaces = target ? [placeOf(target.startContainer, target.startOffset), placeOf(target.endContainer, target.endOffset)] as const : null
+  const typedAt = targetPlaces ?? (pendingInputs === 0 ? selectionPlaces() : null)
+  if (typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) return      // the browser draws it
+  event.preventDefault()
   run(async () => {
     const places = targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : selectionPlaces()
     const start = places?.[0], end = places?.[1]
@@ -234,10 +343,23 @@ function onBeforeInput(event: InputEvent) {
   })
 }
 
-// An IME composes in the DOM; the finished text is sent as one edit over the range it started on.
+// An IME composes in the DOM. Inside one known paragraph that is typing like any other (sent when it ends); elsewhere
+// (a selection over paragraphs, a notebook not made yet) the finished text is one service edit over the range it
+// started on, and the DOM the IME changed is drawn from the file again.
 let compositionStart: [Place, Place] | null = null
-function onCompositionStart() { compositionStart = selectionPlaces() }
+function onCompositionStart() {
+  const places = selectionPlaces()
+  if (typeInPage('insertCompositionText', '', places?.[0] ?? null, places?.[1] ?? null)) {
+    composing = true
+    compositionStart = null
+  } else compositionStart = places
+}
 function onCompositionEnd(event: CompositionEvent) {
+  if (composing) {
+    composing = false
+    onInput()
+    return
+  }
   const places = compositionStart
   compositionStart = null
   if (!places) return
@@ -259,6 +381,7 @@ function onKeyDown(event: KeyboardEvent) {
     })
   } else if (control && key === 's') {
     event.preventDefault()
+    sendTyping()
     void notebook.save().catch(reportSaveFailed)
   } else if (key === 'tab' && !control && !event.altKey) {
     event.preventDefault()
@@ -268,6 +391,16 @@ function onKeyDown(event: KeyboardEvent) {
     })
   }
 }
+
+// Opens the notebook shown (after the typing state above exists: this runs at once).
+watch(() => [props.location.folder, props.location.title, props.location.categoryPath.join('\u0001')], () => {
+  sendTyping()
+  lastTyping = null
+  notebook.load(props.location).catch((error) => {
+    console.error('[notebooks] open failed', error)
+    showToast(t('notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
+  })
+}, { immediate: true })
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -287,9 +420,10 @@ function messageOf(error: unknown): string {
     @beforeinput="onBeforeInput"
     @compositionstart="onCompositionStart"
     @compositionend="onCompositionEnd"
+    @input="onInput"
     @keydown="onKeyDown"
   >
-    <div v-for="(block, index) in notebook.blocks.value" :key="index" class="notebook-block" :class="`kind-${block.kind}`" :data-block="index" v-html="block.html" />
+    <div v-for="(block, index) in notebook.blocks.value" :key="block.key" class="notebook-block" :class="`kind-${block.kind}`" :data-block="index" v-html="block.html" />
   </div>
 </template>
 

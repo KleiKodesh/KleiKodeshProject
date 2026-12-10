@@ -9,7 +9,8 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// fastDocViewEdit: one edit of an open .docx (FastDocView docs/EDITING-PLAN.md). <see cref="Action"/>:
 /// "start" (attach the crash journal; unsaved edits from a crash are replayed), "text" (replace <see cref="Length"/>
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
-/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "undo", "redo".
+/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "undo", "redo", "flush" (the crash journal
+/// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewEditArgs
@@ -20,6 +21,8 @@ public sealed class FastDocViewEditArgs
     public int Offset { get; set; }
     public int Length { get; set; }
     public string? Text { get; set; }
+    /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
+    public bool ContinuesUndoStep { get; set; }
 }
 
 /// <summary>The document after an edit: the page lays it out again from <see cref="BlockCount"/> and puts the caret in <see cref="CaretBlock"/>.</summary>
@@ -63,7 +66,7 @@ public sealed partial class FastDocViewOpenDocuments
                     recovered = state == DocxEditJournalState.Recoverable;
                     break;
                 case "text":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? ""));
+                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep));
                     caret = args.Block;
                     break;
                 case "split":
@@ -77,6 +80,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "undo": caret = docx.Undo() ?? -1; break;
                 case "redo": caret = docx.Redo() ?? -1; break;
+                case "flush": docx.FlushJournalToDisk(); break;
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
             return new FastDocViewEditResult

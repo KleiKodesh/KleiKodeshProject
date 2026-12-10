@@ -22,8 +22,9 @@ export interface FastDocViewEditResult {
 }
 
 export type FastDocViewEditAction =
-  | { action: 'start' | 'undo' | 'redo' }
-  | { action: 'text'; block: number; offset: number; length: number; text: string }
+  | { action: 'start' | 'undo' | 'redo' | 'flush' }
+  /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
+  | { action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean }
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
 

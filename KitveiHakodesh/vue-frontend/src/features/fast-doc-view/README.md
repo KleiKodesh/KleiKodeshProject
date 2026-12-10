@@ -36,9 +36,11 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
 - `fastDocViewPicture` `{ documentId, pictureId }` -> `{ contentType, bytes }`, or an empty result (never an error) for an unknown picture or a document no longer open: the box stays empty and nothing is logged: one picture of a rendered block, by its `<img data-word-picture>` id - the hosted app's leg. In dev the `<img>` loads `GET /fast-doc-view-picture/<documentId>/<pictureId>` on the service's HTTP host directly (tokenless; the open document id is the capability). Block HTML never carries picture bytes; **useFastDocViewPictures.ts** sets each shown picture's `src` (one request per picture, bounded source map, object URLs revoked).
 - `fastDocViewClose` `{ documentId }` -> nothing.
 - Editing (notebooks, `webview-host/notebooksApi.ts`; a .docx only, Core `FastDocViewOpenDocuments.Editing.cs`):
-  - `fastDocViewEdit` `{ documentId, action, block, offset, length, text }` -> `{ blockCount, caretBlock, hasEdits, canUndo, canRedo, recovered }`.
+  - `fastDocViewEdit` `{ documentId, action, block, offset, length, text, continuesUndoStep }` -> `{ blockCount, caretBlock, hasEdits, canUndo, canRedo, recovered }`.
     `action`: `start` (attach the crash journal, replay unsaved edits), `text` (replace `length` characters of the paragraph's
-    text from `offset` with `text`), `split` (Enter at `offset`), `join` (with the next paragraph), `undo`, `redo`.
+    text from `offset` with `text`; `continuesUndoStep`: one undo takes it back with the previous text edit of the same
+    paragraph), `split` (Enter at `offset`), `join` (with the next paragraph), `undo`, `redo`, `flush` (the crash journal
+    forced to the disk).
   - `fastDocViewParagraphText` `{ documentId, block }` -> the paragraph's text as edit offsets count it.
   - `fastDocViewSaveEdits` `{ documentId }` -> the saved file opened again (a summary with a new `documentId`).
   - `notebookFile` `{ folder, categoryPath, title, create }` -> `{ path, exists }` (Core `Notebooks/NotebookFiles.cs`).
