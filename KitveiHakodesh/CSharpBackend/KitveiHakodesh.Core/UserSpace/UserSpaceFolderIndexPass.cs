@@ -9,8 +9,9 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// listed, later only the files the change scan reports (USN journal where it can be read, else size + write time,
 /// <see cref="UserSpaceFolderChangeScan"/>). A file whose stamp (size + write time) equals the index's is skipped, so an
 /// interrupted build resumes where it stopped. FastDocView files are opened with their full index (kept as a sidecar in the folder
-/// index's directory, rebuilt on change) and indexed by block and note without their text; PDFs are only listed as waiting for
-/// their page texts (extracted after the pass, in the background: <see cref="UserSpaceFolderIndexPdfText"/>). The caller holds the index's write gate and runs this on a background
+/// index's directory, reused while it is of the file as it is, else rebuilt) and indexed by block and note without their text; PDFs
+/// are listed as waiting for their page texts and handed to the background extraction as they are found, so it runs beside the
+/// pass (<see cref="UserSpaceFolderIndexPdfText"/>). The index is merged once per change, after the pass and its PDFs' texts. The caller holds the index's write gate and runs this on a background
 /// thread; this thread enters the OS background mode for the pass.
 /// </summary>
 internal static class UserSpaceFolderIndexPass
@@ -29,7 +30,11 @@ internal static class UserSpaceFolderIndexPass
 
     /// <param name="skippedFolders">Indexed folders inside this one: their files are in their own index.</param>
     /// <param name="report">Called after each file and on each phase change.</param>
-    internal static void Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, CancellationToken token)
+    /// <param name="queuePdf">Hands a PDF found new or changed (already listed as waiting) to the background extraction at once, so
+    /// its text is extracted beside the pass, not after it; false when it cannot (shutting down).</param>
+    /// <returns>Whether the pass changed the index (its merge then follows, once, after the pass and its PDFs: the caller's
+    /// <see cref="UserSpaceFolderIndexPdfText.HoldForPass"/>).</returns>
+    internal static bool Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token)
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
         UserSpaceFolderIndexMeta meta = entry.Meta;
@@ -63,6 +68,8 @@ internal static class UserSpaceFolderIndexPass
 
         var waitingPdfs = new HashSet<string>(meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
         bool wroteAnything = false;
+        // counted as files go in and out, not listed: Documents() returns every document (per commit that grows quadratic)
+        int documents = stamps.Count;
         SeforimIndexWriter? writer = null;
         int sinceCommit = 0;
         DateTime lastCommit = DateTime.UtcNow;
@@ -74,7 +81,7 @@ internal static class UserSpaceFolderIndexPass
             writer.Commit();
             sinceCommit = 0;
             lastCommit = DateTime.UtcNow;
-            lock (entry.State) entry.State.Documents = entry.Engine.Index.Documents().Count;
+            lock (entry.State) entry.State.Documents = documents;
         }
 
         try
@@ -82,6 +89,7 @@ internal static class UserSpaceFolderIndexPass
             if (deleted.Count > 0)
             {
                 Writer().DeleteDocuments(deleted.Select(UserSpaceFolderIndexPaths.EngineForm));
+                documents -= deleted.Count;
                 foreach (string path in deleted)
                 {
                     DeleteSidecarDirectory(entry, path);
@@ -95,10 +103,15 @@ internal static class UserSpaceFolderIndexPass
             foreach (string path in candidates)
             {
                 token.ThrowIfCancellationRequested();
+                bool isNew = true;
                 try
                 {
+                    isNew = !stamps.ContainsKey(UserSpaceFolderIndexPaths.EngineForm(path));
                     if (IndexFile(entry, path, stamps, waitingPdfs, Writer, token))
                     {
+                        // a PDF is counted when its text is put: a changed one's old document was deleted here
+                        if (IsPdf(path)) documents--;
+                        else if (isNew) documents++;
                         sinceCommit++;
                         wroteAnything = true;
                         lock (entry.State) entry.State.FilesIndexed++;
@@ -107,9 +120,17 @@ internal static class UserSpaceFolderIndexPass
                 catch (OperationCanceledException) { throw; }
                 catch (Exception exception)
                 {
-                    // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed
+                    // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed. A changed
+                    // FastDocView file's old document went with its failed put (IndexFile takes the partial one out)
+                    if (!isNew && !IsPdf(path)) { documents--; wroteAnything = true; }
                     lock (entry.State) entry.State.FilesFailed++;
                     HandledErrorLog.Report($"Folder index {entry.Folder}: could not index {path}", exception);
+                }
+                if (IsPdf(path) && waitingPdfs.Contains(path))
+                {
+                    // listed as waiting first (the extraction asks the meta), then queued
+                    lock (entry.State) { meta.PdfsWaitingForText.Add(path); entry.State.PdfsWaitingForText = meta.PdfsWaitingForText.Count; }
+                    queuePdf(path);
                 }
                 lock (entry.State) entry.State.FilesChecked++;
                 CommitIfDue(force: false);
@@ -117,32 +138,36 @@ internal static class UserSpaceFolderIndexPass
             }
 
             CommitIfDue(force: true);
-            if (writer is not null && wroteAnything)
+            if (writer is not null)
             {
-                // one segment again, so leading-* and fuzzy words expand through the FM sidecar instead of walking the dictionary
                 SeforimIndexWriter closing = writer;
                 writer = null;
-                closing.MergeAndClose();
-                BuildFmSidecar(entry);
+                closing.Dispose();
             }
+            // the merge to one segment and the FM sidecar (leading-* and fuzzy words) come ONCE per change, after the pass and
+            // its PDFs, from the PDF thread (the caller's HoldForPass): never in the middle of a pass and again after it
             meta.Marker = nextMarker;
             meta.LastPassUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            meta.PdfsWaitingForText = waitingPdfs.ToList();
-            meta.Write(entry.Directory);
             lock (entry.State)
             {
+                meta.PdfsWaitingForText = waitingPdfs;
                 entry.State.LastPassUtcMs = meta.LastPassUtcMs;
                 entry.State.PdfsWaitingForText = meta.PdfsWaitingForText.Count;
-                entry.State.Documents = entry.Engine.Index.Documents().Count;
+                entry.State.Documents = documents;
             }
+            meta.Write(entry.Directory);
+            return wroteAnything;
         }
         finally
         {
             writer?.Dispose();   // a cancelled pass: what was committed stays, the rest is rolled back and found again next pass
-            if (meta.PdfsWaitingForText.Count != waitingPdfs.Count || !waitingPdfs.SetEquals(meta.PdfsWaitingForText))
+            lock (entry.State)
             {
-                meta.PdfsWaitingForText = waitingPdfs.ToList();
-                lock (entry.State) entry.State.PdfsWaitingForText = waitingPdfs.Count;
+                if (!waitingPdfs.SetEquals(meta.PdfsWaitingForText))
+                {
+                    meta.PdfsWaitingForText = waitingPdfs;
+                    entry.State.PdfsWaitingForText = waitingPdfs.Count;
+                }
             }
         }
     }
@@ -165,12 +190,10 @@ internal static class UserSpaceFolderIndexPass
             return known is not null;
         }
 
-        // FastDocView: the kept sidecar is rebuilt for the file as it is now, then every block and note is indexed without its text
-        DeleteSidecarDirectory(entry, path);
-        using global::FastDocView.IWordWindowedDocument document = UserSpaceFolderIndexFastDocViewText.OpenWithKeptIndex(
-            path, UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(entry.Directory, path), token);
-        List<UserDocumentLine> lines = UserSpaceFolderIndexFastDocViewText.ReadAllLines(document, token);
-        writer().PutDocument(enginePath, stamp, lines, storeText: false);
+        // FastDocView: one pass builds the kept sidecar (reused when it is of the file as it is now, e.g. an interrupted build's;
+        // FastDocView checks its size and write time) and streams every block and note into the index, without its text
+        UserSpaceFolderIndexFastDocViewText.IndexFile(writer(), path, enginePath, stamp,
+            UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(entry.Directory, path), token);
         return true;
     }
 

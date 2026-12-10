@@ -19,7 +19,7 @@ internal static class PdfiumOpenFiles
     /// <summary>How often idle files are looked for: a file closes at most this long after its <see cref="IdleMs"/>.</summary>
     private const int IdleCheckMs = 5_000;
 
-    private sealed unsafe class OpenFile(SafeFileHandle file, GCHandle handle, PdfiumNative.FileAccess* access, nint document, long length, DateTime written)
+    internal sealed unsafe class OpenFile(SafeFileHandle file, GCHandle handle, PdfiumNative.FileAccess* access, nint document, long length, DateTime written)
     {
         public readonly SafeFileHandle File = file;
         public readonly GCHandle Handle = handle;
@@ -83,6 +83,40 @@ internal static class PdfiumOpenFiles
         lock (PdfiumTextExtractor.Gate)
         {
             if (Open.TryGetValue(path, out OpenFile? file)) Close(path, file);
+        }
+    }
+
+    /// <summary>A document opened for one long read of its own (a folder index's page texts): not among the files kept open, read
+    /// from the file only where PDFium needs it, and closed by <see cref="Dispose"/>. The caller takes
+    /// <see cref="PdfiumTextExtractor.Gate"/> around each call on <see cref="Document"/> (one page per turn) and then
+    /// <see cref="ReportReadErrors"/> under it.</summary>
+    internal sealed class OwnedDocument : IDisposable
+    {
+        private readonly OpenFile _file;
+        private readonly string _path;
+        private int _closed;
+        internal OwnedDocument(OpenFile file, string path) { _file = file; _path = path; }
+        public nint Document => _file.Document;
+        /// <summary>Reports what the read callback swallowed during the last call; under the lock.</summary>
+        public void ReportReadErrors() => ReportReadError(_path);
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _closed, 1) == 1) return;
+            lock (PdfiumTextExtractor.Gate)
+            {
+                Release(_file);
+                ReportReadError(_path);
+            }
+        }
+    }
+
+    /// <summary>Opens <paramref name="path"/> as an <see cref="OwnedDocument"/>. Throws as <see cref="Use"/>.</summary>
+    public static OwnedDocument OpenOwned(string path)
+    {
+        lock (PdfiumTextExtractor.Gate)
+        {
+            try { return new OwnedDocument(OpenNew(path, new FileInfo(path)), path); }
+            finally { ReportReadError(path); }
         }
     }
 

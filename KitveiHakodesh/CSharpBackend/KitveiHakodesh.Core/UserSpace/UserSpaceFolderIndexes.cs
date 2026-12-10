@@ -141,35 +141,28 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         NotifyStatus();
     }
 
-    /// <summary>The engine's error for an index of an older layout it no longer reads starts with this (a contract of
-    /// the engine's C ABI).</summary>
-    private const string EngineNeedsRebuildPrefix = "index needs rebuild: ";
-
-    /// <summary>Opens the folder's engine index. One of an older layout the engine no longer reads is deleted and created
-    /// fresh, like an add: the meta is kept with its change marker cleared, so the queued pass lists the whole folder again
-    /// and indexes every file (the new index holds no documents, so no stamp matches).</summary>
+    /// <summary>Opens the folder's engine index. One of an older layout - one the engine no longer reads, or one built before
+    /// a field was added to the line schema (it would open, but could not be searched together with the folder indexes built
+    /// now) - is created fresh in its place (<see cref="UserSpaceIndex.OpenOrRebuild"/>), like an add: the meta is kept with
+    /// its change marker cleared, so the queued pass lists the whole folder again and indexes every file (the new index holds
+    /// no documents, so no stamp matches), and its PDFs are extracted again.</summary>
     private static UserSpaceIndex OpenOrRebuild(string directory, UserSpaceFolderIndexMeta meta)
     {
         string engineDirectory = UserSpaceFolderIndexPaths.EngineDirectory(directory);
-        try
+        UserSpaceIndex engine = UserSpaceIndex.OpenOrRebuild(engineDirectory, new IndexOptions(), out bool rebuilt);
+        if (!rebuilt) return engine;
+        HandledErrorLog.Report($"Folder index: the index of {meta.Folder} has an older layout; rebuilding it",
+            new InvalidDataException("index needs rebuild: built by an older engine or before a schema field was added"));
+        meta.Marker = null;
+        meta.LastPassUtcMs = 0;
+        meta.PdfsWaitingForText = [];
+        try { meta.Write(directory); }
+        catch
         {
-            return UserSpaceIndex.Open(engineDirectory);
+            engine.Dispose();
+            throw;
         }
-        catch (SeforimEngineException exception) when (exception.Message.StartsWith(EngineNeedsRebuildPrefix, StringComparison.Ordinal))
-        {
-            HandledErrorLog.Report($"Folder index: the index of {meta.Folder} has an older layout; rebuilding it", exception);
-            if (Directory.Exists(engineDirectory)) Directory.Delete(engineDirectory, recursive: true);
-            UserSpaceIndex engine = UserSpaceIndex.Create(engineDirectory);
-            meta.Marker = null;
-            meta.LastPassUtcMs = 0;
-            try { meta.Write(directory); }
-            catch
-            {
-                engine.Dispose();
-                throw;
-            }
-            return engine;
-        }
+        return engine;
     }
 
     private List<UserSpaceFolderIndexEntry> Entries()
@@ -327,7 +320,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         try
         {
             List<string> inner = Entries().Where(e => e != entry && UserSpaceFolderIndexPaths.IsSameOrUnder(e.Folder, entry.Folder)).Select(e => e.Folder).ToList();
-            UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, token.Token);
+            using UserSpaceFolderIndexPdfText.PassHold hold = _pdfText.HoldForPass(entry);
+            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token);
             _pdfText.QueueWaiting(entry);   // before "ready": IsBusy never reads a moment with neither the pass nor its PDFs
             lock (entry.State) entry.State.Phase = "ready";
         }

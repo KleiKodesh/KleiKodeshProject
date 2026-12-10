@@ -12,41 +12,36 @@ public static class PdfiumTextExtractor
     internal static readonly object Gate = new();
     private static bool _initialised;
 
-    /// <summary>The text of pages 1..<paramref name="maxPages"/> (0: all); [i] = page i + 1, null for a page PDFium could not
-    /// read. Throws <see cref="InvalidDataException"/> when the document does not open (corrupt, encrypted).</summary>
-    public static string?[] Extract(byte[] pdf, int maxPages = 0, CancellationToken cancel = default)
+    /// <summary>
+    /// Every page's text of the PDF at <paramref name="path"/> ([i] = page i + 1, null for a page PDFium could not read), for a
+    /// folder index. FAST: the file is read only where PDFium needs it (never whole into memory: a 100 MB scan costs the few
+    /// reads its first pages need), opened once, and when its first <paramref name="probePages"/> pages are all blank (a scan
+    /// without a text layer) only those are returned - the rest is not read. The lock is taken per page, so snippets and page
+    /// images never wait for a whole book. Throws IOException / UnauthorizedAccessException when the file cannot be opened,
+    /// InvalidDataException when PDFium cannot read it.
+    /// </summary>
+    public static string?[] ExtractFile(string path, int probePages, CancellationToken cancel = default)
     {
-        return WithDocument(pdf, document =>
+        using PdfiumOpenFiles.OwnedDocument owned = PdfiumOpenFiles.OpenOwned(path);
+        int count;
+        lock (Gate) count = PdfiumNative.GetPageCount(owned.Document);
+        var pages = new List<string?>(Math.Max(0, count));
+        bool blank = true;
+        for (int i = 0; i < count; i++)
         {
-            int count;
-            lock (Gate) count = PdfiumNative.GetPageCount(document);   // every PDFium call under the lock (page images draw beside it)
-            if (maxPages > 0) count = Math.Min(count, maxPages);
-            var pages = new string?[Math.Max(0, count)];
-            for (int i = 0; i < pages.Length; i++)
+            cancel.ThrowIfCancellationRequested();
+            string? text;
+            lock (Gate)
             {
-                cancel.ThrowIfCancellationRequested();
-                pages[i] = PageText(document, i);
+                text = PageTextLocked(owned.Document, i);
+                owned.ReportReadErrors();
             }
-            return pages;
-        });
-    }
-
-    /// <summary>The text of the given 1-based pages (a page out of range or unreadable: null), in the order asked.</summary>
-    public static string?[] ExtractPages(byte[] pdf, IReadOnlyList<int> pageNumbers, CancellationToken cancel = default)
-    {
-        return WithDocument(pdf, document =>
-        {
-            int count;
-            lock (Gate) count = PdfiumNative.GetPageCount(document);   // every PDFium call under the lock (page images draw beside it)
-            var pages = new string?[pageNumbers.Count];
-            for (int i = 0; i < pages.Length; i++)
-            {
-                cancel.ThrowIfCancellationRequested();
-                int page = pageNumbers[i];
-                pages[i] = page >= 1 && page <= count ? PageText(document, page - 1) : null;
-            }
-            return pages;
-        });
+            pages.Add(text);
+            // a failed page (null) is not a blank one: the whole PDF is read
+            blank &= text is not null && string.IsNullOrWhiteSpace(text);
+            if (i + 1 == probePages && blank && count > probePages) break;
+        }
+        return pages.ToArray();
     }
 
     /// <summary>The text of the given 1-based pages of the PDF file at <paramref name="path"/>: read from the file only where
@@ -71,34 +66,6 @@ public static class PdfiumTextExtractor
         if (_initialised) return;
         PdfiumNative.InitLibrary();
         _initialised = true;
-    }
-
-    /// <summary>Opens the document, runs <paramref name="read"/>, closes it. The lock is taken per PDFium call group (open, each
-    /// page, close), not for the whole document: a snippet's few pages never wait for a whole book being indexed.</summary>
-    private static unsafe T WithDocument<T>(byte[] pdf, Func<nint, T> read)
-    {
-        ArgumentNullException.ThrowIfNull(pdf);
-        // the bytes stay pinned while the document is open (PDFium reads them in place)
-        var pin = System.Runtime.InteropServices.GCHandle.Alloc(pdf, System.Runtime.InteropServices.GCHandleType.Pinned);
-        try
-        {
-            nint document;
-            lock (Gate)
-            {
-                EnsureInitialised();
-                document = PdfiumNative.LoadMemDocument64((byte*)pin.AddrOfPinnedObject(), (nuint)pdf.Length, null);
-                if (document == 0)
-                    throw new InvalidDataException($"PDFium could not open the PDF: {PdfiumNative.ErrorText(PdfiumNative.GetLastError())}");
-            }
-            try { return read(document); }
-            finally { lock (Gate) PdfiumNative.CloseDocument(document); }
-        }
-        finally { pin.Free(); }
-    }
-
-    private static string? PageText(nint document, int pageIndex)
-    {
-        lock (Gate) return PageTextLocked(document, pageIndex);
     }
 
     private static unsafe string? PageTextLocked(nint document, int pageIndex)

@@ -18,7 +18,13 @@ public sealed class UserSpaceFolderIndexMeta
     public long LastPassUtcMs { get; set; }
     /// <summary>PDFs (Windows form) found new or changed whose page texts are not in the index yet: the queue of the background
     /// extraction (<see cref="UserSpaceFolderIndexPdfText"/>). Kept here so it survives a restart (the change scan reports a file once).</summary>
-    public List<string> PdfsWaitingForText { get; set; } = new();
+    // a set (paths compared ignoring case): the extraction asks per PDF whether it still waits, and thousands may wait.
+    public HashSet<string> PdfsWaitingForText
+    {
+        get => _pdfsWaitingForText;
+        set => _pdfsWaitingForText = new HashSet<string>(value ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+    private HashSet<string> _pdfsWaitingForText = new(StringComparer.OrdinalIgnoreCase);
 
     public static UserSpaceFolderIndexMeta? TryRead(string indexDirectory)
     {

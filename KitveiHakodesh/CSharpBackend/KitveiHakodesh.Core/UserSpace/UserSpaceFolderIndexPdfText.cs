@@ -39,6 +39,12 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private readonly ConcurrentDictionary<string, byte> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>PDFs of each index queued or being extracted: the last one done merges the index.</summary>
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, int> _pendingPerEntry = new();
+    /// <summary>Indexes whose pass runs now (it holds their write gate): their batches wait instead of blocking this thread on the gate.</summary>
+    private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, byte> _passing = new();
+    /// <summary>Indexes changed since their last merge (a PDF put, or a pass that wrote): the merge when their work runs dry.</summary>
+    private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, byte> _changed = new();
+    /// <summary>A due batch waits while its index's pass runs, up to this many PDFs (their page texts in memory); then it waits for the gate.</summary>
+    private const int MaxPdfsWaitingForPass = BatchMaxPdfs * 4;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Action _notifyStatus;
     private readonly object _gate = new();
@@ -59,15 +65,53 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         if (entry.IsRemoved || Volatile.Read(ref _disposed) == 1) return;
         List<string> waiting;
         lock (entry.State) waiting = entry.Meta.PdfsWaitingForText.ToList();
-        if (waiting.Count == 0) return;
-        StartThread();
-        foreach (string path in waiting)
+        foreach (string path in waiting) Queue(entry, path);
+    }
+
+    /// <summary>
+    /// Held by a pass over <paramref name="entry"/> for its whole length: the index's work does not run dry while the pass may
+    /// still queue PDFs, so the ONE merge (and FM build) of the change comes after the pass and its last PDF - never one in the
+    /// middle of the pass and another after it. Dispose after the pass: <paramref name="wrote"/> says whether the pass changed
+    /// the index (it then needs the merge even when no PDF came).
+    /// </summary>
+    public PassHold HoldForPass(UserSpaceFolderIndexEntry entry)
+    {
+        _pendingPerEntry.AddOrUpdate(entry, 1, (_, n) => n + 1);
+        _passing[entry] = 0;
+        return new PassHold(this, entry);
+    }
+
+    public sealed class PassHold(UserSpaceFolderIndexPdfText owner, UserSpaceFolderIndexEntry entry) : IDisposable
+    {
+        private int _done;
+        /// <summary>Set by the pass when it wrote anything.</summary>
+        public bool Wrote { get; set; }
+        public void Dispose()
         {
-            if (!_queued.TryAdd(path, 0)) continue;
-            _pendingPerEntry.AddOrUpdate(entry, 1, (_, n) => n + 1);
-            try { _queue.Add((entry, path)); }
-            catch (InvalidOperationException) { return; }   // shutting down
+            if (Interlocked.Exchange(ref _done, 1) == 1) return;
+            owner._passing.TryRemove(entry, out _);
+            if (Wrote) owner._changed[entry] = 0;
+            // the hold's count is released on the PDF thread, through the same "ran dry -> flush + merge" path as a PDF
+            owner.StartThread();
+            try { owner._queue.Add((entry, PassEndMarker)); }
+            catch (InvalidOperationException) { }   // shutting down: nothing more is merged
         }
+    }
+
+    /// <summary>The queue item that releases a pass's hold (never a real path).</summary>
+    private const string PassEndMarker = "\0pass-end";
+
+    /// <summary>Queues one waiting PDF (already in <see cref="UserSpaceFolderIndexMeta.PdfsWaitingForText"/>) unless queued; the
+    /// pass calls it as it finds each PDF, so extraction runs beside the pass instead of after it. False when shutting down.</summary>
+    public bool Queue(UserSpaceFolderIndexEntry entry, string path)
+    {
+        if (entry.IsRemoved || Volatile.Read(ref _disposed) == 1) return false;
+        StartThread();
+        if (!_queued.TryAdd(path, 0)) return true;
+        _pendingPerEntry.AddOrUpdate(entry, 1, (_, n) => n + 1);
+        try { _queue.Add((entry, path)); }
+        catch (InvalidOperationException) { return false; }   // shutting down
+        return true;
     }
 
     private void StartThread()
@@ -87,7 +131,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         {
             foreach (var item in _queue.GetConsumingEnumerable(_shutdown.Token))
             {
-                try { Process(item.Entry, item.Path); }
+                try { if (!ReferenceEquals(item.Path, PassEndMarker)) Process(item.Entry, item.Path); }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested || item.Entry.IsRemoved) { }
                 catch (Exception exception)
                 {
@@ -98,14 +142,15 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                     Interlocked.Increment(ref _finishing);   // still busy through the merge below
                     try
                     {
-                        _queued.TryRemove(item.Path, out _);
+                        if (!ReferenceEquals(item.Path, PassEndMarker)) _queued.TryRemove(item.Path, out _);
                         if (_pendingPerEntry.AddOrUpdate(item.Entry, 0, (_, n) => n - 1) <= 0)
                         {
                             _pendingPerEntry.TryRemove(item.Entry, out _);
                             if (!_shutdown.IsCancellationRequested)
                             {
                                 FlushQuietly(item.Entry, _shutdown.Token);
-                                MergeIndex(item.Entry);
+                                // once per change: only when something was put since the last merge
+                                if (_changed.TryRemove(item.Entry, out _)) MergeIndex(item.Entry);
                             }
                         }
                     }
@@ -130,21 +175,14 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             return;
         }
         string stamp = UserSpaceFolderIndexPass.StampOf(file);
-        byte[] bytes = File.ReadAllBytes(path);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
         string?[]? pages = null;
         Exception? failure = null;
-        try
-        {
-            // scan without a text layer: its first pages have no text, so the rest is not read (put with no pages, tried
-            // again only when the file changes, like a failure); a short PDF is read whole by the probe itself
-            pages = PdfiumTextExtractor.Extract(bytes, ScanProbePages, stop.Token);
-            // a failed page (null) is not a blank one: read the whole PDF
-            if (pages.Length >= ScanProbePages && !pages.All(p => p is not null && string.IsNullOrWhiteSpace(p)))
-                pages = PdfiumTextExtractor.Extract(bytes, 0, stop.Token);
-        }
-        catch (InvalidDataException exception) { failure = exception; }
+        // FAST: one open, the file read only where PDFium needs it; a scan without a text layer (its first pages blank) stops
+        // after them (put with no pages, tried again only when the file changes, like a failure)
+        try { pages = PdfiumTextExtractor.ExtractFile(path, ScanProbePages, stop.Token); }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException) { failure = exception; }
         if (entry.IsRemoved) return;
 
         var lines = new List<UserDocumentLine>();
@@ -171,7 +209,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
 
     private static bool IsStillWaiting(UserSpaceFolderIndexEntry entry, string path)
     {
-        lock (entry.State) return entry.Meta.PdfsWaitingForText.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        lock (entry.State) return entry.Meta.PdfsWaitingForText.Contains(path);
     }
 
     private void RemoveFromWaiting(UserSpaceFolderIndexEntry entry, string path)
@@ -181,7 +219,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         {
             lock (entry.State)
             {
-                entry.Meta.PdfsWaitingForText.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                entry.Meta.PdfsWaitingForText.Remove(path);
                 entry.State.PdfsWaitingForText = entry.Meta.PdfsWaitingForText.Count;
             }
             entry.Meta.Write(entry.Directory);
@@ -202,8 +240,12 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             batch.Items.Add(new BatchItem(path, stamp, lines, failure));
             due = batch.Items.Count >= BatchMaxPdfs || DateTime.UtcNow - batch.OldestUtc >= BatchMaxAge;
         }
-        if (due) Flush(entry, _shutdown.Token);
+        // while the index's pass runs (it holds the gate) a due batch waits, so extraction goes on beside the pass; past
+        // MaxPdfsWaitingForPass it waits for the gate (bounded memory)
+        if (due && (!_passing.ContainsKey(entry) || Count(batch) >= MaxPdfsWaitingForPass)) Flush(entry, _shutdown.Token);
     }
+
+    private static int Count(Batch batch) { lock (batch) return batch.Items.Count; }
 
     /// <summary>Commits the index's batch: one writer, one commit, one meta write for all its PDFs.</summary>
     private void Flush(UserSpaceFolderIndexEntry entry, CancellationToken stop)
@@ -244,8 +286,8 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             }
             lock (entry.State)
             {
-                var done = new HashSet<string>(live.Select(item => item.Path), StringComparer.OrdinalIgnoreCase);
-                entry.Meta.PdfsWaitingForText.RemoveAll(done.Contains);
+                foreach (BatchItem item in live) entry.Meta.PdfsWaitingForText.Remove(item.Path);
+                _changed[entry] = 0;
                 entry.State.PdfsWaitingForText = entry.Meta.PdfsWaitingForText.Count;
                 // counted, not listed: Documents() walks every document of the index (per batch that grows quadratic); the pass
                 // deleted a changed PDF's old document, and the merge after the queue counts them exactly
@@ -275,7 +317,8 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             try
             {
                 if (entry.IsRemoved) return;
-                entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: true).MergeAndClose();
+                // normal priority: a low-priority merge starves on Windows (the engine's build notes); short and bounded
+                entry.Engine.Index.OpenWriter(0, threads: 1, lowPriority: false).MergeAndClose();
                 UserSpaceFolderIndexPass.BuildFmSidecar(entry);
                 int documents = entry.Engine.Index.Documents().Count;
                 lock (entry.State) entry.State.Documents = documents;
