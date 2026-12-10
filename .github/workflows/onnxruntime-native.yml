@@ -76,17 +76,17 @@ jobs:
       - name: Smoke test (load, OrtGetApiBase, version)
         shell: pwsh
         run: |
+          # By full path: Windows ships its own System32\onnxruntime.dll (Windows ML, 1.17), which a load by name finds first.
           Add-Type -TypeDefinition @'
           using System; using System.Runtime.InteropServices;
           public static class O {
-            [DllImport("onnxruntime.dll")] public static extern IntPtr OrtGetApiBase();
-            [UnmanagedFunctionPointer(CallingConvention.StdCall)] public delegate IntPtr Ver();
-            public static string Version() {
-              IntPtr fn = Marshal.ReadIntPtr(OrtGetApiBase(), IntPtr.Size);
-              return Marshal.PtrToStringAnsi(((Ver)Marshal.GetDelegateForFunctionPointer(fn, typeof(Ver)))()); } }
+            [UnmanagedFunctionPointer(CallingConvention.StdCall)] public delegate IntPtr Fn();
+            public static string Version(string path) {
+              IntPtr lib = NativeLibrary.Load(path);
+              IntPtr api = Marshal.GetDelegateForFunctionPointer<Fn>(NativeLibrary.GetExport(lib, "OrtGetApiBase"))();
+              return Marshal.PtrToStringAnsi(Marshal.GetDelegateForFunctionPointer<Fn>(Marshal.ReadIntPtr(api, IntPtr.Size))()); } }
           '@
-          $env:PATH = "$PWD\out;$env:PATH"
-          $v = [O]::Version(); Write-Host "onnxruntime $v"
+          $v = [O]::Version((Resolve-Path out/onnxruntime.dll).Path); Write-Host "onnxruntime $v"
           if ($v -ne $env:ORT_VERSION) { exit 1 }
       - name: Publish to branch onnxruntime-native and release onnxruntime-native-${{ env.ORT_VERSION }}
         shell: bash
