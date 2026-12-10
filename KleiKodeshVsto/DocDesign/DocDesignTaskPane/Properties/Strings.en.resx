@@ -33,8 +33,9 @@
   <data name="TipAlignColumns" xml:space="preserve"><value>Align columns</value></data>
   <data name="TipColumnsSettings" xml:space="preserve"><value>Column settings</value></data>
   <data name="TipFindUneven" xml:space="preserve"><value>Find unbalanced columns</value></data>
-  <data name="VjFixEnabled" xml:space="preserve"><value>Fix vertical justification in columns</value></data>
-  <data name="TipVjFixEnabled" xml:space="preserve"><value>With vertical alignment "Justified" in right-to-left columns, Word swaps the extra space between columns and text runs into the footnotes. When on, each column gets its own space. Applies on the next layout of the document.</value></data>
+  <data name="AlignColumnsModeHack" xml:space="preserve"><value>Works in any Word (adds space after paragraphs)</value></data>
+  <data name="AlignColumnsModeClean" xml:space="preserve"><value>Clean, Word's vertical justification (KleiKodesh only)</value></data>
+  <data name="TipAlignColumnsMode" xml:space="preserve"><value>How columns are aligned</value></data>
   <data name="MaxSpaceBetween" xml:space="preserve"><value>Max space between sections</value></data>
   <data name="SectionSpacing" xml:space="preserve"><value>Spacing</value></data>
   <data name="SpaceAfter" xml:space="preserve"><value>Space after</value></data>

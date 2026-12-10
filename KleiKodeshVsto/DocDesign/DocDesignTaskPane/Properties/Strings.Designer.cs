@@ -75,8 +75,9 @@ namespace DocDesignTaskPane.Properties
         public static string StyleCreatedFormat => ResourceManager.GetString("StyleCreatedFormat", resourceCulture);
         public static string StyleCreatedTitle => ResourceManager.GetString("StyleCreatedTitle", resourceCulture);
         public static string SectionHebrewNumbering => ResourceManager.GetString("SectionHebrewNumbering", resourceCulture);
-        public static string VjFixEnabled => ResourceManager.GetString("VjFixEnabled", resourceCulture);
-        public static string TipVjFixEnabled => ResourceManager.GetString("TipVjFixEnabled", resourceCulture);
+        public static string AlignColumnsModeHack => ResourceManager.GetString("AlignColumnsModeHack", resourceCulture);
+        public static string AlignColumnsModeClean => ResourceManager.GetString("AlignColumnsModeClean", resourceCulture);
+        public static string TipAlignColumnsMode => ResourceManager.GetString("TipAlignColumnsMode", resourceCulture);
         public static string HebNumEnabled => ResourceManager.GetString("HebNumEnabled", resourceCulture);
         public static string TipHebNumEnabled => ResourceManager.GetString("TipHebNumEnabled", resourceCulture);
         public static string HebNumUnavailable => ResourceManager.GetString("HebNumUnavailable", resourceCulture);

@@ -33,8 +33,9 @@
   <data name="TipAlignColumns" xml:space="preserve"><value>יישור טורים</value></data>
   <data name="TipColumnsSettings" xml:space="preserve"><value>הגדרות טורים</value></data>
   <data name="TipFindUneven" xml:space="preserve"><value>חפש טורים שאינם מאוזנים</value></data>
-  <data name="VjFixEnabled" xml:space="preserve"><value>תיקון יישור אנכי בטורים</value></data>
-  <data name="TipVjFixEnabled" xml:space="preserve"><value>ביישור אנכי "מוצדק" בטורים מימין לשמאל, וורד מחליף את הריווח בין הטורים והטקסט עולה על הערות השוליים. כשהאפשרות פעילה, כל טור מקבל את הריווח שלו. השינוי חל בעימוד הבא של המסמך.</value></data>
+  <data name="AlignColumnsModeHack" xml:space="preserve"><value>תואם לכל וורד (מוסיף ריווח אחרי פסקאות)</value></data>
+  <data name="AlignColumnsModeClean" xml:space="preserve"><value>נקי, יישור אנכי של וורד (רק עם כלי קודש)</value></data>
+  <data name="TipAlignColumnsMode" xml:space="preserve"><value>שיטת יישור הטורים</value></data>
   <data name="MaxSpaceBetween" xml:space="preserve"><value>מרווח מקסימלי בין קטעים</value></data>
   <data name="SectionSpacing" xml:space="preserve"><value>מרווחים</value></data>
   <data name="SpaceAfter" xml:space="preserve"><value>מרווח אחרי</value></data>

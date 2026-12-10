@@ -390,8 +390,12 @@
                         </Button>
                     </StackPanel>
 
-                    <CheckBox Content="{x:Static p:Strings.VjFixEnabled}" ToolTip="{x:Static p:Strings.TipVjFixEnabled}"
-                              IsChecked="{Binding ColumnsViewModel.VjFixEnabled}" Margin="0,2,0,6"/>
+                    <!-- Align-columns method: space-after hack (any Word) or clean (vertical Justified + vjfix.dll, add-in only) -->
+                    <StackPanel Margin="0,0,0,4">
+                        <ComboBox ItemsSource="{Binding ColumnsViewModel.AlignColumnsModes}"
+                                  SelectedIndex="{Binding ColumnsViewModel.AlignColumnsMode}"
+                                  ToolTip="{x:Static p:Strings.TipAlignColumnsMode}" Height="26"/>
+                    </StackPanel>
 
                     <Grid Margin="0,0,0,2">
                         <Grid.ColumnDefinitions>

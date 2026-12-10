@@ -81,6 +81,11 @@ namespace DocDesignTaskPane.Columns
 
         public void Apply()
         {
+            if (VerticalJustifyPatch.VerticalJustifyFix.Mode == VerticalJustifyPatch.VerticalJustifyFix.ModeClean)
+            {
+                ApplyClean();
+                return;
+            }
             using (new UndoRecordHelper(Properties.Strings.UndoAlignColumns))
             {
                 Document document = Vsto.ActiveDocument;
@@ -116,6 +121,16 @@ namespace DocDesignTaskPane.Columns
                     catch { }
                 }
             }
+        }
+
+        /// <summary>Clean mode: only Word's own vertical alignment "Justified" on the selected sections; the native
+        /// patch (vjfix.dll) lays it out. Nothing is added to the text.</summary>
+        public void ApplyClean()
+        {
+            using (new UndoRecordHelper(Properties.Strings.UndoAlignColumns))
+                foreach (Section section in Vsto.Selection.Range.Sections)
+                    if (section.PageSetup.VerticalAlignment != WdVerticalAlignment.wdAlignVerticalJustify)
+                        section.PageSetup.VerticalAlignment = WdVerticalAlignment.wdAlignVerticalJustify;
         }
 
         List<ColumnObject> GetColumns(Document document, Range range)

@@ -11,10 +11,18 @@ namespace DocDesignTaskPane.Columns
         public RelayCommand OpenColumnsDialogCommand => new RelayCommand(() => Vsto.Application.Dialogs[WdWordDialog.wdDialogFormatColumns].Show());
         public RelayCommand FindNextUnevenColumnsCommand => new RelayCommand(() => AlignColumns.FindNext());
 
-        public bool VjFixEnabled
+        public System.Collections.Generic.IList<string> AlignColumnsModes { get; } =
+            new[] { Properties.Strings.AlignColumnsModeHack, Properties.Strings.AlignColumnsModeClean };
+
+        public int AlignColumnsMode
         {
-            get => VerticalJustifyPatch.VerticalJustifyFix.Enabled;
-            set { VerticalJustifyPatch.VerticalJustifyFix.Enabled = value; OnPropertyChanged(nameof(VjFixEnabled)); }
+            get => VerticalJustifyPatch.VerticalJustifyFix.Mode;
+            set
+            {
+                if (value < 0 || value == VerticalJustifyPatch.VerticalJustifyFix.Mode) return;
+                VerticalJustifyPatch.VerticalJustifyFix.Mode = value;
+                OnPropertyChanged(nameof(AlignColumnsMode));
+            }
         }
 
         public ColumnsViewModel()
