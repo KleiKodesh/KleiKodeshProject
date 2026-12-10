@@ -50,7 +50,11 @@
     "detachBlocked": "לא ניתן היה לפתוח את החלון הנפרד",
     "detachedTitle": "{book} - מפרשים",
     "followBookStart": "חזור לעקוב אחר הספר",
-    "followBookStop": "הפסק לעקוב אחר הספר (הישאר בשורה זו)"
+    "followBookStop": "הפסק לעקוב אחר הספר (הישאר בשורה זו)",
+    "syncByLine": "לפי שורה",
+    "syncBySection": "לפי תוכן העניינים",
+    "syncOff": "ללא סנכרון",
+    "sync": "סנכרון עם הטקסט"
   },
   "copy": {
     "copy": "העתק",
@@ -292,11 +296,8 @@
     "scanDownloadConfirm": "הורדה",
     "scanDownloading": "מוריד את הש״ס הסרוק...",
     "scanDownloadFailed": "הורדת הש״ס הסרוק נכשלה. נסו שוב מאוחר יותר.",
-    "syncCommentaries": "סנכרן מפרשים",
     "flowTextOn": "הפעל תצוגת פסקה",
     "flowTextOff": "כבה תצוגת פסקה",
-    "syncOffTitle": "סנכרן מפרשים\nמפרשים יתעדכנו אוטומטית לפי השורה העליונה",
-    "syncOnTitle": "סנכרן מפרשים\nלחץ לכיבוי הסנכרון האוטומטי",
     "toc": "תוכן עניינים (Ctrl+K)",
     "zoomInTitle": "הגדל (Ctrl+)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",
     "zoomOutTitle": "הקטן (Ctrl-)\nטקסט: {text}% {'|'} מפרשים: {commentary}\nאיפוס: Ctrl+0",

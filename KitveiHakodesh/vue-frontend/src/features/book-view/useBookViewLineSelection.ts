@@ -37,10 +37,10 @@ export function useBookViewLineSelection(
     manualSelectionRange.value = null
   }
 
-  /** The TOC section of the commentary line, as [fromIndex, toIndex); null when none. */
-  function tocSectionRange(): { fromIndex: number; toIndex: number } | null {
-    if (commentaryLineId.value == null || !tocEntries().length || !lines().length) return null
-    const tocEntry = tocEntries().find((e) => e.lineId === commentaryLineId.value)
+  /** The TOC section a heading line opens, as [fromIndex, toIndex); null when the line is no heading. */
+  function headingSectionRange(lineId: number | null): { fromIndex: number; toIndex: number } | null {
+    if (lineId == null || !tocEntries().length || !lines().length) return null
+    const tocEntry = tocEntries().find((e) => e.lineId === lineId)
     if (!tocEntry || tocEntry.lineIndex == null) return null
     const index = tocEntries().indexOf(tocEntry)
     const nextEntry = tocEntries()
@@ -49,19 +49,25 @@ export function useBookViewLineSelection(
     return { fromIndex: tocEntry.lineIndex, toIndex: nextEntry?.lineIndex ?? lines().length }
   }
 
+  /**
+   * The ids of the lines in a section range. Lines load on demand (an unloaded line has
+   * a negative id): until every line has its id this is null - the caller fetches the
+   * ids - so useCommentary waits for the real ones.
+   */
+  function sectionLineIdsIn(range: { fromIndex: number; toIndex: number } | null): number[] | null {
+    if (!range) return null
+    const section = lines().idsIn(range.fromIndex, range.toIndex)
+    if (!section.length || section.some((id) => id <= 0)) return null
+    return section
+  }
+
+  /** The TOC section of the commentary line, as [fromIndex, toIndex); null when none. */
+  const tocSectionRange = () => headingSectionRange(commentaryLineId.value)
+
   const selectedSectionLineIds = computed<number[] | null>(() => {
     // Manual multi-select takes priority over TOC-derived section range.
     if (manualSelectionLineIds.value != null) return manualSelectionLineIds.value
-
-    const range = tocSectionRange()
-    if (!range) return null
-    const { fromIndex, toIndex } = range
-    // Lines load on demand (an unloaded line has a negative id): until every line of
-    // the section has its id, return null — the watcher below fetches the ids — so
-    // useCommentary waits for the real ones.
-    const section = lines().idsIn(fromIndex, toIndex)
-    if (!section.length || section.some((id) => id <= 0)) return null
-    return section
+    return sectionLineIdsIn(tocSectionRange())
   })
 
   /**
@@ -79,14 +85,9 @@ export function useBookViewLineSelection(
     () => {
       // Nothing to fetch into before the line table is sized; reading its length here
       // makes the watcher fire again when it arrives (restore can set the line first).
-      if (!lines().length || manualSelectionLineIds.value != null || commentaryLineId.value == null) return null
-      const tocEntry = tocEntries().find((e) => e.lineId === commentaryLineId.value)
-      if (!tocEntry || tocEntry.lineIndex == null) return null
-      const index = tocEntries().indexOf(tocEntry)
-      const nextEntry = tocEntries()
-        .slice(index + 1)
-        .find((e) => e.lineIndex != null && e.level <= tocEntry.level)
-      return [tocEntry.lineIndex, nextEntry?.lineIndex ?? lines().length] as const
+      if (!lines().length || manualSelectionLineIds.value != null) return null
+      const range = tocSectionRange()
+      return range ? ([range.fromIndex, range.toIndex] as const) : null
     },
     (range) => {
       if (range) void ensureLineIds(range[0], range[1]).catch(logged('useBookViewLineSelection: ensureLineIds'))
@@ -150,5 +151,7 @@ export function useBookViewLineSelection(
     selectedSectionLineRange,
     clearManualSelection,
     onLineSelected,
+    headingSectionRange,
+    sectionLineIdsIn,
   }
 }

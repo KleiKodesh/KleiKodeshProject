@@ -11,7 +11,10 @@ import {
   IconLink20Regular,
   IconLinkDismiss20Regular,
   IconMoreHorizontal20Regular,
+  IconTimeline20Regular,
+  IconTimeline20Filled,
 } from '@iconify-prerendered/vue-fluent'
+import type { CommentarySyncMode } from '../useBookViewScrollSync'
 import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
@@ -33,6 +36,8 @@ const props = defineProps<{
   detached?: boolean
   /** A detached panel: whether it changes with the line picked in the book. */
   followsBook?: boolean
+  /** How the panel follows the book's scroll. */
+  syncMode: CommentarySyncMode
 }>()
 
 const emit = defineEmits<{
@@ -42,6 +47,7 @@ const emit = defineEmits<{
   'open-book': [bookId: number, lineIndex: number]
   'toggle-detached': []
   'toggle-follows-book': []
+  'set-sync-mode': [mode: CommentarySyncMode]
 }>()
 
 const filterBtnRef = ref<HTMLElement | null>(null)
@@ -65,9 +71,9 @@ const contentWidth = computed(() => {
   const style = hostWindow.getComputedStyle(el)
   return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
 })
-type OverflowKey = 'detach' | 'follow' | 'open-book' | 'sections' | 'groups'
-const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'open-book', 'sections', 'groups']
-const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
+type OverflowKey = 'detach' | 'follow' | 'sync' | 'open-book' | 'sections' | 'groups'
+const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'sync', 'open-book', 'sections', 'groups']
+const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, sync: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
 const MIN_SEARCH = 70
 const FIXED_WIDTH = 26 + 20 // the filter button, its separator and gaps
 const MORE_WIDTH = 26 // the more button: only counted once something has to collapse
@@ -109,9 +115,39 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   ])
   if (collapsed.has('open-book')) group([{ icon: IconBookOpen20Regular, label: openBookTooltip.value, action: openActiveBook }])
   if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
+  if (collapsed.has('sync')) group([{ type: 'submenu', icon: syncIcon.value, label: t('bookView.commentary.sync'), items: syncMenuItems.value }])
   if (collapsed.has('detach')) group([{ icon: DetachGlyph, label: props.detached ? t('bookView.commentary.attach') : t('bookView.commentary.detach'), action: () => emit('toggle-detached') }])
   return items
 })
+// ── Sync ──────────────────────────────────────────────────────────────────────
+// How this panel follows the book's scroll: by line, by TOC section, or not at all.
+const SYNC_MODES: CommentarySyncMode[] = ['line', 'section', 'off']
+/** The book toolbar's old sync icon: filled while the panel syncs, plain while it does not. */
+const syncIcon = computed(() => (props.syncMode === 'off' ? IconTimeline20Regular : IconTimeline20Filled))
+const SYNC_LABEL_KEYS: Record<CommentarySyncMode, string> = {
+  line: 'bookView.commentary.syncByLine',
+  section: 'bookView.commentary.syncBySection',
+  off: 'bookView.commentary.syncOff',
+}
+/** The button's tooltip: what it is, and the mode in force on a second line. The more-menu row shows only the name. */
+const syncTitle = computed(() => `${t('bookView.commentary.sync')}\n${t(SYNC_LABEL_KEYS[props.syncMode])}`)
+const syncBtnRef = ref<HTMLElement | null>(null)
+const syncMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const syncMenuItems = computed(() => SYNC_MODES.map((mode) => ({
+  type: 'checkbox' as const,
+  label: t(SYNC_LABEL_KEYS[mode]),
+  checked: props.syncMode === mode,
+  onChange: () => {
+    syncMenu.value?.hide()
+    moreMenu.value?.hide()
+    if (props.syncMode !== mode) emit('set-sync-mode', mode)
+  },
+})))
+function openSyncMenu() {
+  const r = syncBtnRef.value?.getBoundingClientRect()
+  if (r) void syncMenu.value?.showAtPosition(r.left, r.bottom + 3, r.right)
+}
+
 const componentId = Math.random().toString(36).slice(2)
 
 onMounted(() => nextTick(() => inputRef.value?.focus()))
@@ -297,6 +333,19 @@ function handleKeydown(e: KeyboardEvent) {
       <IconLinkDismiss20Regular v-else />
     </button>
     <button
+      v-if="!collapsedKeys.has('sync')"
+      ref="syncBtnRef"
+      class="btn c-pointer hover-bg"
+      :class="{ active: syncMode !== 'off' }"
+      data-testid="commentary-sync-mode"
+      :title="syncTitle"
+      aria-haspopup="menu"
+      @click.stop="openSyncMenu"
+    >
+      <component :is="syncIcon" />
+    </button>
+    <ContextMenu ref="syncMenu" :items="syncMenuItems" />
+    <button
       v-if="!collapsedKeys.has('detach')"
       class="btn c-pointer hover-bg"
       data-testid="commentary-toggle-detached"
@@ -339,8 +388,6 @@ function handleKeydown(e: KeyboardEvent) {
   --nav-col-inset: calc((100% - var(--lines-content-max-width, 100%)) / 2 + var(--commentary-pad-inline, 12px) - 6px);
   position: relative;
   padding-inline: max(6px, var(--nav-col-inset));
-  /* Room for the close button, which is pinned to the panel's end edge. */
-  padding-inline-end: max(30px, var(--nav-col-inset));
 }
 
 .btn {

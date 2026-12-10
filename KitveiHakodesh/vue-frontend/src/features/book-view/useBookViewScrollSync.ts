@@ -8,34 +8,93 @@
  * The auto-selected commentary (not the line highlight) loads once per scroll:
  * where a reader scroll stops (the lines scroller's moveend) or where a jump settles.
  *
- * Auto-select has two modes, chosen by what the commentary is anchored on when the
- * reader starts scrolling. There is no setting: the mode follows the reader's last selection.
+ * Each commentary panel picks how it follows the scroll (its toolbar's sync menu):
  *
- *   SECTION mode - the anchor is a TOC entry's line (the reader selected a TOC line).
- *     The commentary stays on that TOC section while the text scrolls inside it, and
- *     moves to the next (or previous) TOC entry only when the text crosses into it.
- *     It never drops to a single line. See followedTocSectionAt.
+ *   'line'    - the commentary follows the top line. TOC lines are skipped while the
+ *               reader scrolls (the next non-TOC line is used).
+ *   'section' - the commentary stays on the TOC section the top line is in, and moves
+ *               to the next (or previous) entry only when the text crosses into it.
+ *               Lines above the first TOC entry have no section: the line itself.
+ *   'off'     - only the reader's own clicks move it.
  *
- *   LINE mode - the anchor is a plain line. The commentary follows the top line.
- *     TOC lines are skipped (the next non-TOC line is used): a TOC line as the anchor
- *     would switch to SECTION mode on its own.
- *
- * Only an explicit selection changes the mode: a TOC line -> SECTION, a plain line -> LINE.
- * Lines above the first TOC entry have no section, so they are LINE behaviour.
+ * What follows is a CommentarySyncFollower: the book's own line (its highlight and the
+ * commentary load the panels share, in the mode of the first open panel), and every
+ * panel that keeps a line of its own because its mode differs (useCommentaryPanelSource).
  */
 import { onScopeDispose, ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { useBookViewStore } from '@/stores/bookViewStore'
 import type { Ref } from 'vue'
 import type { LinesTable } from './lines/linesTable'
 import type { TocEntry } from '@/webview-host/queries.types'
+
+export type CommentarySyncMode = 'line' | 'section' | 'off'
+
+/** One line that follows the scroll: the book's own, or a panel's own (see the header). */
+export interface CommentarySyncFollower {
+  mode: () => CommentarySyncMode
+  /** What the commentary loads for: set where the scroll stops. */
+  commentaryLineId: Ref<number | null>
+  /**
+   * The line whose commentary is owed, once the reader's scroll stops. Loading on every
+   * scroll step reloaded the panel ~30 times for 30 wheel steps; the reader only reads
+   * the commentary where the scroll comes to rest.
+   */
+  pending: number | null
+  /** The TOC level being followed, and the entry line the commentary landed on at that level. */
+  followedLevel: { lineId: number; level: number } | null
+}
+
+/** Every follower of one book view, and the scroll sync's hooks into them. */
+export interface CommentarySyncRegistry {
+  followers: Set<CommentarySyncFollower>
+  /** The last line the scroll sync loaded for the book's own follower (not the reader's choice). */
+  lastLiveCommit: number | null
+  /** The panels on a line of their own: each takes the book's line when the reader picks it. */
+  readerPicks: Set<() => void>
+  /** Moves a follower to the current place at once (a mode was just chosen). Set by the scroll sync. */
+  resync: (follower: CommentarySyncFollower) => void
+}
+
+export function createCommentarySyncRegistry(): CommentarySyncRegistry {
+  return { followers: new Set(), lastLiveCommit: null, readerPicks: new Set(), resync: () => {} }
+}
+
+/**
+ * A follower over these two lines, registered for as long as the calling scope lives.
+ * The reader's own selection (any change of commentaryLineId the scroll sync did not
+ * make) wins over an owed load and sets the level to follow from scratch.
+ */
+export function createCommentarySyncFollower(
+  registry: CommentarySyncRegistry,
+  mode: () => CommentarySyncMode,
+  commentaryLineId: Ref<number | null>,
+): CommentarySyncFollower {
+  // The sync moves only what the commentary shows; the reader's selected line is never touched.
+  const follower: CommentarySyncFollower = { mode, commentaryLineId, pending: null, followedLevel: null }
+  // Sync flush: the next scroll step must already see the cancelled value. Our own
+  // commit clears `pending` BEFORE it assigns, so it never cancels itself.
+  watch(commentaryLineId, (id) => {
+    if (follower.pending != null && id !== follower.pending) follower.pending = null
+    if (follower.followedLevel != null && id !== follower.followedLevel.lineId) follower.followedLevel = null
+  }, { flush: 'sync' })
+  watch(mode, (value) => {
+    if (value === 'off') follower.pending = null
+  })
+  registry.followers.add(follower)
+  onScopeDispose(() => {
+    follower.pending = null
+    registry.followers.delete(follower)
+  })
+  return follower
+}
+
 export function useBookViewScrollSync(
   lines: () => LinesTable,
   activeTocEntryId: Ref<number | undefined>,
   activeAltTocEntryId: Ref<number | undefined>,
-  selectedLineId: Ref<number | null>,
-  commentaryLineId: Ref<number | null>,
+  sync: CommentarySyncRegistry,
+  /** The book's own follower: its commit is not a reader's choice (lastLiveCommit). */
+  liveFollower: CommentarySyncFollower,
   getActiveTocEntry: (lineIndex: number) => TocEntry | null,
   getTocEntryById: (id: number) => TocEntry | null,
   getActiveAltTocEntry: (lineIndex: number) => TocEntry | null,
@@ -50,27 +109,16 @@ export function useBookViewScrollSync(
   tocEntries: () => TocEntry[],
 ) {
   const paneNavigation = usePaneNavigation()
-  const bookViewStore = useBookViewStore()
-  const { autoSelectTopLine } = storeToRefs(bookViewStore)
 
   const currentScrollLineIndex = ref(0)
   const currentFullLineIndex = ref(0)
-  /**
-   * The line whose commentary auto-select owes, once the reader's scroll stops.
-   * Loading on every scroll step reloaded the panel ~30 times for 30 wheel steps;
-   * the reader only reads the commentary where the scroll comes to rest.
-   */
-  let pendingCommentaryLineId: number | null = null
 
-  function commitPendingCommentary() {
-    const lineId = pendingCommentaryLineId
-    pendingCommentaryLineId = null
-    if (lineId == null || !autoSelectTopLine.value) return
-    commentaryLineId.value = lineId
-  }
-
-  function cancelPendingCommentary() {
-    pendingCommentaryLineId = null
+  function commitPending(follower: CommentarySyncFollower) {
+    const lineId = follower.pending
+    follower.pending = null
+    if (lineId == null || follower.mode() === 'off') return
+    if (follower === liveFollower) sync.lastLiveCommit = lineId
+    follower.commentaryLineId.value = lineId
   }
 
   /**
@@ -84,7 +132,7 @@ export function useBookViewScrollSync(
       const live = readLivePosition()
       if (live) applyPositionSync(live.lineIndex, live.fullLineIndex, false)
     }
-    commitPendingCommentary()
+    for (const follower of sync.followers) commitPending(follower)
   }
 
   /**
@@ -113,26 +161,25 @@ export function useBookViewScrollSync(
   }
 
   /**
-   * While the commentary is anchored on a TOC entry's line (a TOC line was selected,
-   * or the previous scroll step followed one), the entry whose section holds
-   * `lineIndex`: the last entry at the followed level or higher that starts at or
-   * before it. Null when the commentary is on a plain line, or the line is above
-   * every such entry (then the plain-line behaviour applies).
+   * The entry whose section holds `lineIndex`, at the level a follower follows: the
+   * last entry at that level or higher that starts at or before it. Null above every
+   * such entry (then the plain-line behaviour applies).
    *
-   * The followed level is the level of the TOC line the READER selected, and it is
-   * kept while the commentary moves along. Crossing into a higher-level heading (a
-   * chapter, while following sections) lands on that heading, but the level stays:
-   * the next step follows sections again instead of the whole chapter. The level is
-   * remembered per landed entry (followedLevel) and forgotten when the reader selects
-   * anything else.
+   * The level is the level of the TOC line the follower is anchored on (a TOC line the
+   * reader picked, or one an earlier step landed on), and it is kept while the
+   * commentary moves along: crossing into a higher-level heading (a chapter, while
+   * following sections) lands on that heading, but the next step follows sections
+   * again (followedLevel). A follower anchored on a plain line follows the deepest
+   * entry the line is in.
    */
-  function followedTocSectionAt(lineIndex: number): { entry: TocEntry; level: number } | null {
-    const anchorId = pendingCommentaryLineId ?? commentaryLineId.value
-    if (anchorId == null) return null
+  function sectionAt(follower: CommentarySyncFollower, lineIndex: number): { entry: TocEntry; level: number } | null {
+    const anchorId = follower.pending ?? follower.commentaryLineId.value
     const entries = tocEntries()
-    const anchor = entries.find((e) => e.lineId === anchorId)
-    if (!anchor) return null
-    const level = followedLevel?.lineId === anchorId ? followedLevel.level : anchor.level
+    const anchor = anchorId == null ? undefined : entries.find((e) => e.lineId === anchorId)
+    const level = anchor
+      ? (follower.followedLevel?.lineId === anchorId ? follower.followedLevel.level : anchor.level)
+      : getActiveTocEntry(lineIndex)?.level
+    if (level == null) return null
     let found: TocEntry | null = null
     for (const e of entries) {
       if (e.lineIndex == null || e.lineIndex > lineIndex) continue
@@ -140,9 +187,6 @@ export function useBookViewScrollSync(
     }
     return found ? { entry: found, level } : null
   }
-
-  /** The level being followed, and the entry line the commentary landed on at that level. */
-  let followedLevel: { lineId: number; level: number } | null = null
 
   // The ids of the lines that are TOC entries, rebuilt only when the TOC changes.
   let tocLineIdsFor: TocEntry[] | null = null
@@ -154,6 +198,31 @@ export function useBookViewScrollSync(
       tocLineIdSet = new Set(entries.flatMap((e) => (e.lineId != null ? [e.lineId] : [])))
     }
     return tocLineIdSet
+  }
+
+  /** The line a follower in this mode moves to for the top line `lineIndex`; null when none. */
+  function targetFor(follower: CommentarySyncFollower, lineIndex: number, fullLineIndex: number, isUserScroll: boolean): number | null {
+    if (follower.mode() === 'section') {
+      // The commentary stays on the section until the text crosses into another entry,
+      // then moves to THAT entry - never to a single line.
+      const section = sectionAt(follower, lineIndex)
+      const lineId = section?.entry.lineId
+      if (section && lineId != null) {
+        follower.followedLevel = { lineId, level: section.level }
+        return lineId
+      }
+      // Above the first heading there is no section: the line itself.
+    }
+    // By line: while the READER scrolls, a TOC line is skipped - passing over a heading
+    // must not load its whole section. A jump that comes to rest ON a TOC line (a click
+    // in the TOC panel) is the opposite: the reader chose that entry.
+    const headingIds = tocLineIds()
+    let line = lines().at(fullLineIndex)
+    for (let i = fullLineIndex + 1; line && isUserScroll && headingIds.has(line.id) && i < lines().length; i++) {
+      line = lines().at(i)
+    }
+    if (!line || line.content === null || (isUserScroll && headingIds.has(line.id))) return null
+    return line.id
   }
 
   /** Sync everything that tracks the reading position to this line index. */
@@ -176,38 +245,28 @@ export function useBookViewScrollSync(
       activeAltTocEntryId.value = altEntry?.id
     }
 
-    if (!autoSelectTopLine.value) return
-
-    // The reader is following a TOC section (a TOC line is the commentary's anchor):
-    // the commentary stays on that section until the text crosses into another entry,
-    // then moves to THAT entry — not to a single line.
-    const section = followedTocSectionAt(lineIndex)
-    const sectionEntry = section?.entry
-    if (section && sectionEntry?.lineId != null) {
-      followedLevel = { lineId: sectionEntry.lineId, level: section.level }
-      selectedLineId.value = sectionEntry.lineId
-      pendingCommentaryLineId = sectionEntry.lineId
-      if (!isUserScroll) commitPendingCommentary()
-      return
-    }
-
-    // Plain-line mode: while the READER scrolls, a TOC line is skipped. Passing over
-    // one must not make it the commentary's anchor, and the TOC line IS what switches
-    // to section mode. A jump that comes to rest ON a TOC line (a click in the TOC
-    // panel) is the opposite: the reader chose that entry, so it becomes the anchor.
-    const headingIds = tocLineIds()
-    const skipHeadings = isUserScroll
-    let line = lines().at(fullLineIndex)
-    for (let i = fullLineIndex + 1; line && skipHeadings && headingIds.has(line.id) && i < lines().length; i++) {
-      line = lines().at(i)
-    }
-    if (line && line.content !== null && !(skipHeadings && headingIds.has(line.id))) {
-      selectedLineId.value = line.id
-      pendingCommentaryLineId = line.id
+    for (const follower of sync.followers) {
+      if (follower.mode() === 'off') continue
+      const lineId = targetFor(follower, lineIndex, fullLineIndex, isUserScroll)
+      if (lineId == null) continue
+      follower.pending = lineId
       // A reader scroll loads where it stops (onLinesMoveEnd); a programmatic
       // jump reaches here only once it has settled, so it IS the stop.
-      if (!isUserScroll) commitPendingCommentary()
+      if (!isUserScroll) commitPending(follower)
     }
+  }
+
+  /** A follower's mode was just chosen: it moves to the place the view is at now, without waiting for a scroll. */
+  sync.resync = (follower) => {
+    if (follower.mode() === 'off') return
+    const live = readLivePosition()
+    if (!live) return
+    follower.pending = null
+    follower.followedLevel = null
+    const lineId = targetFor(follower, live.lineIndex, live.fullLineIndex, true)
+    if (lineId == null) return
+    follower.pending = lineId
+    commitPending(follower)
   }
 
   function onLinesScrolled(lineIndex: number, fullLineIndex: number, isUserScroll = false) {
@@ -255,29 +314,13 @@ export function useBookViewScrollSync(
     activeAltTocEntryId.value = getActiveAltTocEntry(lineIndex)?.id
   }
 
-  // The reader selected something themselves (a click, a keyboard move, section
-  // navigation) while a scroll's commentary was still owed. Their choice wins: the
-  // owed load must not overwrite it at moveend, and must not decide the mode
-  // (followedTocSectionAt reads the owed value first). Our own commit clears the
-  // owed value BEFORE it assigns, so it never cancels itself. Sync flush: the next
-  // scroll step must already see the cancelled value.
-  watch(
-    commentaryLineId,
-    (id) => {
-      if (pendingCommentaryLineId != null && id !== pendingCommentaryLineId) cancelPendingCommentary()
-      // A selection of the reader's own sets the level to follow from scratch.
-      if (followedLevel != null && id !== followedLevel.lineId) followedLevel = null
-    },
-    { flush: 'sync' },
-  )
-
   /**
    * The reader selected a line themselves (a click in the text): the level to follow
    * starts from scratch, even when the commentary already sits on that very line and
-   * nothing above fires.
+   * nothing in the followers' watchers fires.
    */
   function forgetFollowedLevel() {
-    followedLevel = null
+    for (const follower of sync.followers) follower.followedLevel = null
   }
 
   /**
@@ -286,17 +329,17 @@ export function useBookViewScrollSync(
    * follows reads it, takes the entry's own level, and lands on its section.
    */
   function onTocEntryChosen(lineId: number | null) {
-    followedLevel = null
-    if (lineId != null && autoSelectTopLine.value) pendingCommentaryLineId = lineId
+    for (const follower of sync.followers) {
+      follower.followedLevel = null
+      if (lineId != null && follower.mode() !== 'off') follower.pending = lineId
+    }
   }
 
-  watch(autoSelectTopLine, (enabled) => {
-    if (!enabled) cancelPendingCommentary()
+  // The owed loads must not outlive the view: firing after teardown sets a line and
+  // starts a commentary fetch for a panel that no longer exists.
+  onScopeDispose(() => {
+    for (const follower of sync.followers) follower.pending = null
   })
-
-  // The owed load must not outlive the view: firing after teardown sets commentaryLineId
-  // and starts a commentary fetch for a panel that no longer exists.
-  onScopeDispose(cancelPendingCommentary)
 
   return {
     forgetFollowedLevel,

@@ -14,8 +14,10 @@
  *   - the in-panel search (Ctrl+F) and its render cache
  *   - the divider position
  *   - whether it is shown in its own window (useCommentaryPanelDetach)
- *   - which line it shows: the book's, or its own while it does not follow the
- *     book (useCommentaryPanelSource)
+ *   - how it follows the book's scroll: by line, by TOC section, or not
+ *     (useCommentarySyncMode)
+ *   - which line it shows: the book's, or its own while it follows the scroll in
+ *     another mode or does not follow the book (useCommentaryPanelSource)
  *
  * That is what makes the two panels genuinely independent views of one line.
  */
@@ -28,7 +30,8 @@ import { useGroupsForDisplay, filterVisibleGroups } from './useCommentary'
 import { commentaryScopeKey } from './uncheckedCommentaryBooks'
 import { usePinnedCommentary } from '../useBookViewPinnedCommentary'
 import { useCommentaryPanelDetach } from './useCommentaryPanelDetach'
-import { useCommentaryPanelSource } from './useCommentaryPanelSource'
+import { useCommentaryPanelSource, type LiveCommentarySource } from './useCommentaryPanelSource'
+import { useCommentarySyncMode } from './useCommentarySyncMode'
 import { useBookViewCommentaryPanel } from '../useBookViewCommentaryPanel'
 import type { CommentaryGroup } from './useCommentary'
 import type { CommentarySlot, CommentaryTreeState } from '../bookViewTypes'
@@ -81,7 +84,7 @@ type CommentaryViewInstance = {
 }
 
 /** The fetch layer and line-level annotations both panels read from. */
-export interface SharedCommentaryDeps {
+export interface SharedCommentaryDeps extends LiveCommentarySource {
   bookId: number | undefined
   groups: import('vue').Ref<CommentaryGroup[]>
   staticFilterGroups: import('vue').Ref<CommentaryGroup[]>
@@ -124,10 +127,20 @@ export function useCommentaryPanelSlot(
   const getCommentaryZoom = () =>
     shared.bookId != null ? bookViewStore.getCommentaryZoom(tabId, shared.bookId, slot) : 100
 
-  // The line this panel shows and its commentary: the book's, unless the panel is in
-  // its own window and was told to stop following the book.
+  const panel = useBookViewCommentaryPanel(
+    shared.selectedLineId,
+    shared.commentaryLineId,
+    shared.lines,
+    shared.hasCommentaries,
+    shared.ensureStaticFilterGroupsLoaded,
+  )
+
+  // The line this panel shows and its commentary: the book's, unless the panel follows
+  // the scroll in another mode than the book's line, or is in its own window and was
+  // told to stop following the book.
   const detachment = useCommentaryPanelDetach(slot)
-  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook)
+  const { syncMode, setSyncMode } = useCommentarySyncMode(slot)
+  const source = useCommentaryPanelSource(slot, shared.bookId, shared, detachment.followsBook, syncMode, panel.commentaryVisible)
 
   // Books with content on the line this panel shows - the filter tree greys the rest.
   // null: no line to compare with. Kept as it was while a load is in flight, so the
@@ -179,14 +192,6 @@ export function useCommentaryPanelSlot(
   // so a flat index means the same row in both.
   const visibleGroups = computed(() =>
     filterVisibleGroups(groupsForDisplay.value, scopeKey, treeState.visibilityList).filter((group) => !shared.hiddenOnScan(group)),
-  )
-
-  const panel = useBookViewCommentaryPanel(
-    shared.selectedLineId,
-    shared.commentaryLineId,
-    shared.lines,
-    shared.hasCommentaries,
-    shared.ensureStaticFilterGroupsLoaded,
   )
 
   // ── This panel's filter tree ────────────────────────────────────────────────
@@ -250,6 +255,8 @@ export function useCommentaryPanelSlot(
     closeFilter,
     fraction,
     detachment,
+    syncMode,
+    setSyncMode,
     source,
     pinnedCommentaryGroup,
     isPinSettled,

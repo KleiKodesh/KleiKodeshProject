@@ -90,10 +90,6 @@ export const useBookViewStore = defineStore('bookView', () => {
   const openSearchSignal = ref<{ count: number }>({ count: 0 })
   const toggleTocPanelSignal = ref<{ count: number }>({ count: 0 })
   const toggleSearchPanelSignal = ref<{ count: number }>({ count: 0 })
-  const autoSelectTopLine = computed<boolean>({
-    get: () => settings.autoSelectTopLine,
-    set: (value) => { settings.autoSelectTopLine = value },
-  })
 
   /** Toggles ONE commentary panel. Ctrl+J targets 'bottom', Ctrl+Shift+J 'side', Ctrl+Alt+J 'side-left'. */
   function toggleCommentaryPanel(slot: CommentarySlot = 'bottom') {
@@ -358,14 +354,6 @@ export const useBookViewStore = defineStore('bookView', () => {
     toolbarPosition.value = pos
   }
 
-  function toggleAutoSelectTopLine() {
-    autoSelectTopLine.value = !autoSelectTopLine.value
-  }
-
-  function setAutoSelectTopLine(value: boolean) {
-    autoSelectTopLine.value = value
-  }
-
   // Resolve which tab's zoom a zoom action targets. Callers inside a pane pass
   // their own (tabId, bookId) so each view's controls change its own book — the
   // no-arg fallback (the active tab) exists for legacy callers only. An
@@ -560,9 +548,6 @@ export const useBookViewStore = defineStore('bookView', () => {
     resetBookFont,
     getCommentaryZoom,
     setCommentaryZoom,
-    autoSelectTopLine,
-    toggleAutoSelectTopLine,
-    setAutoSelectTopLine,
     getSearchQuery,
     setSearchQuery,
     getCommentarySearchQuery,

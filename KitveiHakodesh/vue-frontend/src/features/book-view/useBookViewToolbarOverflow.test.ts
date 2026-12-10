@@ -37,7 +37,6 @@ describe('collapse order', () => {
       'book-info',
       'export-to-word',
       'read-aloud',
-      'sync-commentaries',
       'scanned-pdf',
       'related-books',
       'clean-text',
@@ -117,9 +116,9 @@ describe('keysToCollapse', () => {
   })
 
   it('counts zoom as the two buttons it is', () => {
-    // Editions, versions, export and sync free one each, and zoom's two clear the rest.
+    // Editions, versions, export and read aloud free one each, and zoom's two clear the rest.
     // Were zoom counted as one, the toolbar would still be a button over.
-    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'sync-commentaries', 'zoom']
+    const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'versions', 'export-to-word', 'read-aloud', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 6 * BUTTON
     expect(keysToCollapse(room, PINNED, present)).toEqual(present)
   })
@@ -147,12 +146,12 @@ describe('keysToCollapse', () => {
   })
 
   it('never collapses more than what is present', () => {
-    const present: ToolbarOverflowKey[] = ['export-to-word', 'sync-commentaries']
+    const present: ToolbarOverflowKey[] = ['export-to-word', 'read-aloud']
     expect(keysToCollapse(1, PINNED, present)).toEqual(present)
   })
 
-  it('leaves a book without the sync control unaffected by its absence', () => {
-    // A book with no commentaries renders no sync button, so the control after it in the
+  it('leaves a book without the read-aloud control unaffected by its absence', () => {
+    // A system without speech renders no read-aloud button, so the control after it in the
     // order is the second concession rather than the third.
     const present: ToolbarOverflowKey[] = ['hebrewbooks-editions', 'export-to-word', 'zoom']
     const room = (PINNED + widthsOf(present)) * BUTTON - 2 * BUTTON

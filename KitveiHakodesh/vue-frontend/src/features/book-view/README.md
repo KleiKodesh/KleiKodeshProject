@@ -110,7 +110,7 @@ Ctrl+Click (or Cmd+Click on Mac) a line to start a consecutive range selection, 
 
 **useBookViewSearch.ts** - in-book content search, line-based.
 
-**useBookViewScrollSync.ts** - syncs the active TOC entry and auto-selects commentary as the user scrolls. Updates `activeTocEntryId` and triggers commentary load on scroll.
+**useBookViewScrollSync.ts** - syncs the active TOC entry as the user scrolls, and moves every commentary follower (the book's own line, and each panel's own line) in its panel's sync mode: by line, by TOC section, or off (the sync menu in each panel's toolbar, `commentary/useCommentarySyncMode.ts`).
 
 **useBookViewSessionRestore.ts** - restores per-book view state from IDB on mount: lines scroll position, selected line, zoom, and each commentary panel's visibility, scroll position, filter and pin.
 

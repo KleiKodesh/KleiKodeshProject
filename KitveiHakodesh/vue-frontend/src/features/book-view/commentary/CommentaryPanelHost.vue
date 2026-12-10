@@ -163,6 +163,8 @@ defineExpose({ view })
       :follows-book="panel.detachment.followsBook.value"
       @toggle-detached="panel.detachment.toggleDetached()"
       @toggle-follows-book="panel.detachment.toggleFollowsBook()"
+      :sync-mode="panel.syncMode.value"
+      @set-sync-mode="panel.setSyncMode"
       :filter-visible="panel.filterOpen.value"
       :get-highlights-for-line="getHighlightsForLine"
       :apply-highlight="applyHighlight"

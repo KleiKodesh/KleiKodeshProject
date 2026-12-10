@@ -67,7 +67,6 @@ export interface BookState {
   cleanTextOptions?: number
   /** This book's own font choices (the toolbar's font dropdown); absent = the global settings. */
   fontOverrides?: BookFontOverrides
-  autoSelectTopLine?: boolean
   /** Both commentary panels' saved place, keyed by slot. */
   commentaryPanels?: import('@/features/book-view/bookViewTypes').CommentaryPanelPersistStates
   /** The TOC side panel, which survives tab switches the same way the panels do. */

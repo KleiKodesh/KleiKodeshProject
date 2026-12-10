@@ -243,8 +243,8 @@
   "commentary": {
     "section": "Commentary display",
     "syncNav": "Sync commentaries",
-    "sync": "Sync commentaries by default when opening a book",
-    "syncHint": "Per book: toolbar sync button",
+    "sync": "Sync commentaries by line by default",
+    "syncHint": "Each commentary pane can change it: the sync button in its toolbar",
     "fontNav": "Commentary font"
   },
   "reset": {

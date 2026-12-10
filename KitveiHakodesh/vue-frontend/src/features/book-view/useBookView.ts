@@ -37,7 +37,7 @@ import { useBookViewSearch } from './useBookViewSearch'
 import { useCommentaryNavigation } from './commentary/useCommentaryNavigation'
 import { useCommentaryPanelSlot } from './commentary/useCommentaryPanelSlot'
 import { serializeCommentaryCheckState } from './commentary/uncheckedCommentaryBooks'
-import { useBookViewScrollSync } from './useBookViewScrollSync'
+import { useBookViewScrollSync, createCommentarySyncFollower, createCommentarySyncRegistry, type CommentarySyncMode } from './useBookViewScrollSync'
 import { useBookViewSessionRestore } from './useBookViewSessionRestore'
 import { useBookViewKeyboardShortcuts } from './useBookViewKeyboardShortcuts'
 import { useBookViewLineSelection } from './useBookViewLineSelection'
@@ -220,6 +220,7 @@ export function useBookView(
   const {
     manualSelectionLineIds,
     selectedSectionLineIds, selectedSectionLineRange, clearManualSelection, onLineSelected: onLineSelectedRaw,
+    headingSectionRange, sectionLineIdsIn,
   } = useBookViewLineSelection(
     () => lines.value,
     () => tocEntries.value,
@@ -250,7 +251,18 @@ export function useBookView(
 
   /** The book view shows the scanned PDF (BookViewPage sets it): the panels leave out what the daf prints. */
   const showingScannedPdf = ref(false)
+  // The lines that follow the scroll: the book's own, and each panel's own while its
+  // sync mode differs from the book's (see useBookViewScrollSync).
+  const commentarySync = createCommentarySyncRegistry()
+  // The book's line follows the scroll in the mode of the first open panel that follows
+  // the book; with none open it does not follow at all. Read once every panel exists.
+  let liveSyncMode = (): CommentarySyncMode => 'off'
   const sharedCommentaryDeps = {
+    sync: commentarySync,
+    liveSyncMode: () => liveSyncMode(),
+    headingSectionRange,
+    sectionLineIdsIn,
+    ensureLineIds,
     bookId,
     hiddenOnScan: (group: { bookTitle: string }) =>
       showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
@@ -282,6 +294,22 @@ export function useBookView(
     ]),
   ) as Record<CommentarySlot, CommentaryPanel>
 
+  /** The open panel whose sync mode the book's own line follows. */
+  const liveSyncPanel = computed(() =>
+    COMMENTARY_SLOTS.find((slot) => panels[slot].visible.value && panels[slot].detachment.followsBook.value) ?? null,
+  )
+  const liveSyncModeRef = computed<CommentarySyncMode>(() =>
+    liveSyncPanel.value ? panels[liveSyncPanel.value].syncMode.value : 'off',
+  )
+  liveSyncMode = () => liveSyncModeRef.value
+  const liveSyncFollower = createCommentarySyncFollower(commentarySync, liveSyncMode, commentaryLineId)
+  // The reader's own choice of line (anything the scroll sync did not load) ends the
+  // mark the panels' own lines skip the scroll sync's loads by.
+  watch(commentaryLineId, (id) => {
+    if (id !== commentarySync.lastLiveCommit) commentarySync.lastLiveCommit = null
+  }, { flush: 'sync' })
+  for (const slot of COMMENTARY_SLOTS) panels[slot].source.start()
+
   /** True when any panel shows commentary — gates line selection and the backfill hold. */
   const anyCommentaryVisible = computed(() =>
     COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value),
@@ -303,6 +331,12 @@ export function useBookView(
     // Before the no-op check below: a click on the line the commentary already sits on
     // is still the reader's own choice of what to follow.
     forgetFollowedLevel()
+    // A click on the very line the scroll sync loaded: no value changes, so the panels on
+    // their own line are told directly that the reader picked it.
+    if (commentarySync.lastLiveCommit === lineId && commentaryLineId.value === lineId && !isShiftClick) {
+      commentarySync.lastLiveCommit = null
+      for (const take of commentarySync.readerPicks) take()
+    }
     // Re-clicking the already-selected line is a no-op: the panels keep their
     // scroll positions instead of being reset to their pinned group.
     if (!onLineSelectedRaw(lineId, isShiftClick)) return
@@ -391,8 +425,8 @@ export function useBookView(
     () => lines.value,
     activeTocEntryId,
     activeAltTocEntryId,
-    selectedLineId,
-    commentaryLineId,
+    commentarySync,
+    liveSyncFollower,
     getActiveTocEntry,
     (id) => tocEntries.value.find((e) => e.id === id) ?? null,
     getActiveAltTocEntry,
@@ -400,6 +434,21 @@ export function useBookView(
     () => linesContentRef()?.readCurrentPosition() ?? null,
     () => tocEntries.value,
   )
+
+  // The book's line got another mode (a mode chosen, a panel opened or closed): it moves
+  // to it now - but only when the reader scrolled since the line was last set, so a
+  // restored or freshly clicked line is never overwritten.
+  let scrollTickAtLineSet = userScrollTick.value
+  watch(commentaryLineId, () => { scrollTickAtLineSet = userScrollTick.value }, { flush: 'sync' })
+  watch(liveSyncModeRef, () => {
+    if (userScrollTick.value !== scrollTickAtLineSet) commentarySync.resync(liveSyncFollower)
+  })
+  // The panel the book's line follows got a mode chosen in its menu: the line moves to it now.
+  for (const slot of COMMENTARY_SLOTS) {
+    watch(panels[slot].syncMode, () => {
+      if (liveSyncPanel.value === slot) commentarySync.resync(liveSyncFollower)
+    })
+  }
 
   // The alt sections finish loading after the reader is already scrolled, and no
   // scroll event follows, so resolve the active alt entry against the current position here.

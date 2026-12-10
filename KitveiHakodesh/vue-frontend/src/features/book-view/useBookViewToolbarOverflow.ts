@@ -19,7 +19,7 @@ export const CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS = 1 + (14 + 2 * 1 + 2 * 2) / TOOL
  * most essential last.
  *
  * Worst-first: reference panels about the book (scanned editions, versions, marker
- * filter), then one-off actions and settings (export, sync, related books, clean text,
+ * filter), then one-off actions and settings (export, related books, clean text,
  * zoom), then the panel toggles, and last what reading itself runs on - bookmarks, search,
  * section navigation and the TOC.
  *
@@ -37,7 +37,6 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'export-to-word',
   'print',
   'read-aloud',
-  'sync-commentaries',
   'scanned-pdf',
   'related-books',
   'clean-text',
@@ -70,7 +69,6 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'side-commentaries', group: 'commentary', zone: 'start', width: 2 },
   { key: 'bottom-commentary', group: 'commentary', zone: 'start' },
-  { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },

@@ -50,7 +50,11 @@
     "detachBlocked": "The separate window could not be opened",
     "detachedTitle": "{book} - Commentaries",
     "followBookStart": "Follow the book again",
-    "followBookStop": "Stop following the book (stay on this line)"
+    "followBookStop": "Stop following the book (stay on this line)",
+    "syncByLine": "By line",
+    "syncBySection": "By table of contents",
+    "syncOff": "Don't sync",
+    "sync": "Sync with the text"
   },
   "copy": {
     "copy": "Copy",
@@ -292,11 +296,8 @@
     "scanDownloadConfirm": "Download",
     "scanDownloading": "Downloading the scanned Talmud Bavli...",
     "scanDownloadFailed": "Downloading the scanned Talmud Bavli failed. Please try again later.",
-    "syncCommentaries": "Sync commentaries",
     "flowTextOn": "Turn on paragraph view",
     "flowTextOff": "Turn off paragraph view",
-    "syncOffTitle": "Sync commentaries\nCommentaries will follow the top line automatically",
-    "syncOnTitle": "Sync commentaries\nClick to turn off auto-sync",
     "toc": "Table of contents (Ctrl+K)",
     "zoomInTitle": "Zoom in (Ctrl+)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",
     "zoomOutTitle": "Zoom out (Ctrl-)\nText: {text}% {'|'} Commentaries: {commentary}\nReset: Ctrl+0",

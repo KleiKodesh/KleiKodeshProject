@@ -104,7 +104,6 @@ const KEYS = {
   SETTINGS_TOOLBAR: 'bookView.toolbarVisible',
   SETTINGS_TOOLBAR_POSITION: 'bookView.toolbarPosition',
   SETTINGS_PDF_TOOLBAR_POSITION: 'pdfReader.toolbarPosition',
-  SETTINGS_AUTO_SELECT_TOP_LINE: 'bookView.autoSelectTopLine',
 
   // Per-feature preferences
   SETTINGS_BOOKS_VIEW: 'books.view',
@@ -322,9 +321,6 @@ const DEFAULTS = {
   toolbarPosition: 'top' as ToolbarPosition,
   /** The PDF viewer's own toolbar edge (separate from the book view's). */
   pdfToolbarPosition: 'top' as ToolbarPosition,
-  // Only a placeholder: both init() and reset() derive this from
-  // defaultAutoSyncCommentary rather than reading this value.
-  autoSelectTopLine: false,
   // The always-on icon rail beside the page (AppNavSidebar). On by default in the standalone
   // desktop app, which has the width for it and no other chrome competing down that side; off in
   // the VSTO task pane (too narrow to give 44px away) and in the dev browser, which mirrors
@@ -491,7 +487,6 @@ export const useSettingsStore = defineStore('settings', () => {
   /** The edge the reading toolbar docks to: the book view's (FastDocView shares it) and the PDF viewer's own. */
   const toolbarPosition = ref<ToolbarPosition>(DEFAULTS.toolbarPosition)
   const pdfToolbarPosition = ref<ToolbarPosition>(DEFAULTS.pdfToolbarPosition)
-  const autoSelectTopLine = ref(DEFAULTS.autoSelectTopLine)
   // The nav rail's visibility.
   const navSidebarVisible = ref(DEFAULTS.navSidebarVisible)
 
@@ -748,10 +743,6 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(inWorkspace(KEYS.SETTINGS_TOOLBAR), toolbarVisible)
     loadSetting(KEYS.SETTINGS_TOOLBAR_POSITION, toolbarPosition)
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
-    // No stored value means "follow the commentary default" rather than the bare
-    // `false` — that fallback was bookViewStore.init()'s and has to survive the move.
-    const storedAutoSelect = lsGet<boolean>(KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
-    autoSelectTopLine.value = storedAutoSelect ?? defaultAutoSyncCommentary.value
     loadSetting(KEYS.SETTINGS_NAV_SIDEBAR, navSidebarVisible)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN), navSidePanelOpen)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE), navSidePanelRoute)
@@ -852,7 +843,6 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
-  persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
   persistInWorkspace(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
   persistInWorkspace(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
@@ -1065,10 +1055,6 @@ export const useSettingsStore = defineStore('settings', () => {
     toolbarVisible.value = DEFAULTS.toolbarVisible
     toolbarPosition.value = DEFAULTS.toolbarPosition
     pdfToolbarPosition.value = DEFAULTS.pdfToolbarPosition
-    // Mirrors the load-time rule (no stored value => follow defaultAutoSyncCommentary)
-    // rather than the bare default, so the state right after a reset matches the state
-    // after the reload that follows it. Assigned after defaultAutoSyncCommentary above.
-    autoSelectTopLine.value = defaultAutoSyncCommentary.value
     navSidebarVisible.value = DEFAULTS.navSidebarVisible
     navSidePanelOpen.value = false
     navSidePanelRoute.value = ''
@@ -1102,7 +1088,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
-    toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
+    toolbarVisible, toolbarPosition, pdfToolbarPosition,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,
