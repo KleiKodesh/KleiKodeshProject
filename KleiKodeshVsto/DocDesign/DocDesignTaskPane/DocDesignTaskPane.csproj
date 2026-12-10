@@ -116,6 +116,14 @@
     </Content>
     <None Include="FootnoteLayout\native\ftnlay.c" />
     <None Include="FootnoteLayout\native\build.cmd" />
+    <Compile Include="VerticalJustifyPatch\VerticalJustifyFix.cs" />
+    <Content Include="VerticalJustifyPatch\native\vjfix.dll">
+      <Link>vjfix.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="VerticalJustifyPatch\native\vjfix.c" />
+    <None Include="VerticalJustifyPatch\native\build.cmd" />
+    <None Include="VerticalJustifyPatch\native\unittest.py" />
     <Compile Include="..\..\Helpers\ChunkedStyleWalk.cs"><Link>Helpers\ChunkedStyleWalk.cs</Link></Compile>
     <!-- Paragraphs -->
     <Compile Include="Paragraphs\CenterLastLine.cs" />
