@@ -28,6 +28,7 @@ jobs:
           update: false
           install: >-
             git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-zlib mingw-w64-x86_64-libpng
 
       - name: Sources (latest stable tags)
         run: |
@@ -39,11 +40,12 @@ jobs:
           git clone -q --depth 1 -b "$TESS" https://github.com/tesseract-ocr/tesseract src-tess
           git clone -q --depth 1 -b "$LEPT" https://github.com/DanBloomberg/leptonica src-lept
 
-      - name: Leptonica (no image codecs - the service hands it raw gray pixels)
+      - name: Leptonica (static zlib + png only: the PDF renderer needs zlib; the service hands it raw gray pixels)
         run: |
           F="-O2 -ffunction-sections -fdata-sections"
           cmake -S src-lept -B b-lept -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_PROG=OFF \
-            -DSW_BUILD=OFF -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
+            -DSW_BUILD=OFF -DENABLE_ZLIB=ON -DENABLE_PNG=ON \
+            -DZLIB_LIBRARY=/mingw64/lib/libz.a -DPNG_LIBRARY=/mingw64/lib/libpng.a -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
             -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF -DCMAKE_C_FLAGS="$F" -DCMAKE_INSTALL_PREFIX="$PWD/lept"
           cmake --build b-lept && cmake --install b-lept
           # Leptonica's CMake may build a DLL whatever BUILD_SHARED_LIBS says: archive its objects instead.
@@ -67,7 +69,7 @@ jobs:
           TESSLIB=$(find b-tess -maxdepth 2 -name 'libtesseract*.a' | head -1)
           mkdir -p out
           g++ -shared -static -static-libgcc -static-libstdc++ -s -Wl,--gc-sections \
-            .github/scripts/ocr-native/kk_ocr.def "$TESSLIB" lept/libleptonica-static.a -lws2_32 -o out/kk_ocr.dll
+            .github/scripts/ocr-native/kk_ocr.def "$TESSLIB" lept/libleptonica-static.a /mingw64/lib/libpng.a /mingw64/lib/libz.a -lws2_32 -o out/kk_ocr.dll
 
       - name: Size and imports (fails on any C/C++ runtime DLL)
         run: |
