@@ -2,6 +2,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useEventListener } from '@vueuse/core'
+import { isFullscreenWindow } from '@/utils/isWindowFullscreen'
 
 const hostWindow = useHostWindow()
 
@@ -9,7 +10,7 @@ const currentTime = ref('')
 const isFullscreen = ref(false)
 
 function checkFullscreen() {
-  isFullscreen.value = hostWindow.innerHeight >= hostWindow.screen.height
+  isFullscreen.value = isFullscreenWindow(hostWindow)
 }
 
 function updateTime() {

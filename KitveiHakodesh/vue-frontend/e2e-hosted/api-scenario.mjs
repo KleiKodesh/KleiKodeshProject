@@ -51,7 +51,10 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
 
   await check('switching between the two PDF tabs keeps both drawn', async () => {
     const tabs = await page.evaluate(() => window.__khTest.tabStore.tabs.filter((t) => t.route === '/pdf-view').map((t) => t.id))
-    if (tabs.length < 2) throw new Error(`${tabs.length} PDF tabs`)
+    if (tabs.length < 2) {
+      const size = await page.evaluate(() => `inner ${innerWidth}x${innerHeight}, screen ${screen.width}x${screen.height}`)
+      throw new Error(`${tabs.length} PDF tabs (${size})`)
+    }
     for (const id of [tabs[0], tabs[1], tabs[0], tabs[1]]) {
       await page.evaluate((i) => window.__khTest.tabStore.switchTab(i), id)
       await waitFor('active', async () => (await activeTab(page))?.id === id, 10_000)
