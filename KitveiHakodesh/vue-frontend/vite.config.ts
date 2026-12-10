@@ -536,15 +536,25 @@ function buildKhsService(): Promise<void> {
   return new Promise((resolve, reject) => {
     console.log('[khs] source changed — building service (dotnet build -c Release)...')
     const t0 = Date.now()
-    const proc = spawn('dotnet', ['build', KHS_PROJECT, '-c', 'Release', '-v', 'q', '--nologo'], {
+    const proc = spawn('dotnet', ['build', KHS_PROJECT, '-c', 'Release', '-v', 'm', '--nologo', '-tl:off', '-clp:NoSummary'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    // Stream build progress line by line (each project as it builds/finishes), keep a tail for the failure report.
     let tail = ''
-    proc.stdout?.on('data', (d: Buffer) => { tail += d.toString(); if (tail.length > 4000) tail = tail.slice(-4000) })
-    proc.stderr?.on('data', (d: Buffer) => { tail += d.toString(); if (tail.length > 4000) tail = tail.slice(-4000) })
+    let partial = ''
+    const onData = (d: Buffer) => {
+      const s = d.toString()
+      tail += s; if (tail.length > 4000) tail = tail.slice(-4000)
+      const lines = (partial + s).split(/\r?\n/)
+      partial = lines.pop() ?? ''
+      for (const line of lines) if (line.trim()) console.log(`[khs build] ${line.trim()}`)
+    }
+    proc.stdout?.on('data', onData)
+    proc.stderr?.on('data', onData)
     proc.on('error', reject)
     proc.on('exit', (code) => {
+      if (partial.trim()) console.log(`[khs build] ${partial.trim()}`)
       if (code === 0) {
         console.log(`[khs] build complete (${((Date.now() - t0) / 1000).toFixed(1)}s)`)
         resolve()
