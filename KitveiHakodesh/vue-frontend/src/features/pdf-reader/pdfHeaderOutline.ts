@@ -26,19 +26,34 @@ const repairHebrew = (word: string) =>
 
 function words(header: string): string[] {
   // Maqaf and bullets separate words; geresh / gershayim are dropped (OCR scatters them).
-  return header.replace(/[\p{Cc}־•·]/gu, ' ').replace(/[׳״]/g, '').split(/\s+/).map((w) => repairHebrew(w.replace(EDGE_PUNCT, ''))).filter((w) => w && !isNumber(w))
+  return header.replace(/[\p{Cc}־•·]/gu, ' ').replace(/[׳״"']/g, '').split(/\s+/).map((w) => repairHebrew(w.replace(EDGE_PUNCT, ''))).filter((w) => w && !isNumber(w))
 }
 
 /** Words that name a section in seforim headers; the word after it is the section's number or name. */
-const SECTION_WORDS = new Set(['פרק', 'סימן', 'שער', 'חלק', 'מאמר', 'פרשת', 'פרשה', 'הלכות', 'מסכת', 'אות', 'דרוש', 'כלל'])
+const SECTION_WORDS = new Set(['פרק', 'סימן', 'שער', 'חלק', 'מאמר', 'פרשת', 'פרשה', 'הלכות', 'מסכת', 'אות', 'דרוש', 'כלל', 'דף'])
+/** Abbreviations printed in headers (the geresh is already dropped), written out in titles. */
+const SECTION_ABBREVIATIONS: Record<string, string> = { 'סי': 'סימן' }
 
-/** "section word + next word" (e.g. perek X) when the header has a section word, else null. */
+/** Amud markers (ayin-alef / ayin-bet, the gershayim already dropped): the number before one is a daf. */
+const AMUD_MARKERS = new Set(['עא', 'עב'])
+
+/**
+ * "section word + next word" (e.g. perek X) when the header has a section word; else "daf N"
+ * when it has a number followed by an amud marker (daf books print "daf" as a bare dalet or
+ * not at all); else null.
+ */
 function sectionTitle(w: string[]): string | null {
-  const at = w.findIndex((word, i) => SECTION_WORDS.has(word) && i + 1 < w.length)
-  if (at < 0) return null
+  // The section word may be glued after a hyphen to the word before it (OCR: "oc-si N").
+  const tail = (word: string) => word.split(/[-–—]/).pop()!
+  const at = w.findIndex((word, i) => (SECTION_WORDS.has(tail(word)) || tail(word) in SECTION_ABBREVIATIONS) && i + 1 < w.length)
+  if (at < 0) {
+    const amud = w.findIndex((word, i) => i > 0 && AMUD_MARKERS.has(word) && hebrewNumberValue(w[i - 1]!) != null)
+    return amud < 0 ? null : `דף ${w[amud - 1]}`
+  }
+  const keyword = SECTION_ABBREVIATIONS[tail(w[at]!)] ?? tail(w[at]!)
   // A range ("X-Y": the page ends X and starts Y) is titled by its last part.
   const name = w[at + 1]!.split(/[^א-תA-Za-z0-9]+/).filter(Boolean).pop()
-  return name ? `${w[at]} ${name}` : null
+  return name ? `${keyword} ${name}` : null
 }
 
 /** The weekly Torah portions: Chumash headers name them (often beside the sefer and perek). */
@@ -90,8 +105,8 @@ function parshaTitle(w: string[], constant: Set<string>): string | null {
 }
 
 const LETTER_VALUES: Record<string, number> = {
-  'א': 1, 'ב': 2, 'ג': 3, 'ד': 4, 'ה': 5, 'ו': 6, 'ז': 7, 'ח': 8, 'ט': 9, 'י': 10, 'כ': 20, 'ך': 20, 'ל': 30,
-  'מ': 40, 'ם': 40, 'נ': 50, 'ן': 50, 'ס': 60, 'ע': 70, 'פ': 80, 'ף': 80, 'צ': 90, 'ץ': 90, 'ק': 100, 'ר': 200,
+  'א': 1, 'ב': 2, 'ג': 3, 'ד': 4, 'ה': 5, 'ו': 6, 'ז': 7, 'ח': 8, 'ט': 9, 'י': 10, 'כ': 20, 'ל': 30,
+  'מ': 40, 'נ': 50, 'ס': 60, 'ע': 70, 'פ': 80, 'צ': 90, 'ק': 100, 'ר': 200, // final letters are never numerals
 }
 
 /** The value of a Hebrew letter-number up to 299 (letters in falling order; 15/16 as tet-vav / tet-zayin), else null. */
@@ -138,7 +153,20 @@ function hebrewNumberText(value: number): string {
  * the book does not read this way.
  */
 function numberedChapterTitles(split: (string[] | null)[]): (string | null)[] | null {
-  const numbers = split.map((w) => new Set((w ?? []).map(hebrewNumberValue).filter((n): n is number => n != null && n > 0)))
+  // Only a number right after a word (the book's name, often misread): not after another number
+  // (page counters printed beside the chapter), not after a section word, and not a daf (a
+  // number before an amud marker).
+  const numbers = split.map((w) => {
+    const found = new Set<number>()
+    w?.forEach((word, k) => {
+      const before = w[k - 1]
+      const n = hebrewNumberValue(word)
+      if (!n || !before || hebrewNumberValue(before) != null || AMUD_MARKERS.has(w[k + 1] ?? '')) return
+      if (SECTION_WORDS.has(before) || before in SECTION_ABBREVIATIONS || before === 'עמוד') return
+      found.add(n)
+    })
+    return found
+  })
   const headerPages = split.flatMap((w, i) => (w ? [i] : []))
   /** Chapter starts in page order. */
   const starts: { chapter: number; page: number }[] = []
@@ -180,6 +208,48 @@ function numberedChapterTitles(split: (string[] | null)[]): (string | null)[] | 
     if (split[page]) titles[page] = `פרק ${hebrewNumberText(starts[s]!.chapter)}`
   }
   return titles
+}
+
+/**
+ * Numbered sections ("siman N") come in rising order: per section word, only the entries on the
+ * longest rising run of numbers stay (the rest are OCR misreadings or stray lines); where most
+ * of a word's entries are numbered, its unnumbered ones (unreadable numbers) go too; and an
+ * entry repeating the number before it is merged into it.
+ */
+function inNumberSequence(entries: HeaderOutlineEntry[]): HeaderOutlineEntry[] {
+  const parsed = entries.map((entry) => {
+    const [word, name] = entry.title.split(' ')
+    return { entry, word: word!, value: hebrewNumberValue(name ?? '') }
+  })
+  const drop = new Set<HeaderOutlineEntry>()
+  const words = new Set(parsed.map((p) => p.word))
+  for (const word of words) {
+    const own = parsed.filter((p) => p.word === word)
+    const numbered = own.filter((p) => p.value != null)
+    if (numbered.length < own.length * 0.7) continue
+    for (const p of own) if (p.value == null) drop.add(p.entry)
+    // Longest non-decreasing run (patience sorting with back links).
+    const tails: number[] = []
+    const prev: number[] = []
+    numbered.forEach((item, i) => {
+      let lo = 0
+      let hi = tails.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (numbered[tails[mid]!]!.value! <= item.value!) lo = mid + 1
+        else hi = mid
+      }
+      prev[i] = lo > 0 ? tails[lo - 1]! : -1
+      tails[lo] = i
+    })
+    const onRun = new Set<number>()
+    for (let i = tails.at(-1) ?? -1; i >= 0; i = prev[i]!) onRun.add(i)
+    numbered.forEach((p, i) => {
+      if (!onRun.has(i)) drop.add(p.entry)
+    })
+  }
+  const kept = entries.filter((e) => !drop.has(e))
+  return kept.filter((e, i) => i === 0 || e.title !== kept[i - 1]!.title)
 }
 
 /** One entry per change of title; pages without a title keep the previous section. */
@@ -239,7 +309,7 @@ export function headerOutlineFromHeaders(headers: (string | null)[], final = tru
   const sectionTitles = split.map((w) => (w ? sectionTitle(w) : null))
   if (sectionTitles.filter(Boolean).length >= Math.max(2, withHeader * 0.3)) {
     const entries = entriesFrom(sectionTitles)
-    if (entries) return entries
+    if (entries) return inNumberSequence(entries)
   }
 
   const constantBySide = [0, 1].map((side) => {
@@ -277,9 +347,20 @@ export function headerOutlineFromHeaders(headers: (string | null)[], final = tru
     // it reads as one (a name such as Noach or Bo is also a valid number).
     const named = kept.filter((word, k) => k === kept.length - 1 || !isHebrewNumber(word))
     if (named.length === 1 && isHebrewNumber(named[0]!)) return null
-    return named.join(' ') || null
+    const title = named.join(' ')
+    // Punctuation, stray marks and undecoded fonts are no title.
+    return (title.match(/[\u05d0-\u05ea]/g)?.length ?? 0) >= 2 ? title : null
   })
-  return entriesFrom(onlyRepeated(titles)) ?? []
+  const entries = entriesFrom(onlyRepeated(titles)) ?? []
+  // Titles that keep coming back (a whole running header in OCR variants) are no contents.
+  // (Only on the final result: it compares every title with all earlier ones.)
+  const seenBefore: string[] = []
+  let repeats = 0
+  for (const { title } of entries) {
+    if (seenBefore.some((t) => t === title || (t.length > 5 && Math.abs(t.length - title.length) <= 2 && within(t, title, 2)))) repeats++
+    seenBefore.push(title)
+  }
+  return repeats > entries.length * 0.3 ? [] : entries
 }
 
 type HeaderChunk = { pageIndex: number; header: string | null }
