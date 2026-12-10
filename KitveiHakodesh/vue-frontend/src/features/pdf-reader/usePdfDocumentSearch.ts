@@ -38,6 +38,8 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
     documentId: options.filePath,
     currentBlock: () => Math.max(0, pdf.pageNumber.value - 1),
     language: (text) => (needsSearchLanguage(text) ? options.languageOptions(text) : null),
+    // the service's page cap per step (PdfDocumentSearch.MaxPagesPerStep)
+    blocksPerStep: 500,
   })
 
   /** Bumped whenever the controller is given a new search to mark (its found matches start over). */
@@ -48,7 +50,7 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
   let shownKey = ''
 
   watch(
-    [search.matches, search.markWords, search.isLanguageSearch, () => search.query.value],
+    [search.matches, search.markWords, search.isLanguageSearch, () => search.resultsQuery.value],
     ([matches, words, isLanguage]) => {
       if (matches.total === 0) {
         if (shownKey) marks.clearMatches()
@@ -57,7 +59,8 @@ export function usePdfDocumentSearch(pdf: PdfScroller, options: PdfDocumentSearc
         return
       }
       // A language search marks the words it matched (a step may add some); a plain one the typed text.
-      const query: string | string[] = isLanguage ? [...words] : search.query.value.trim()
+      // the query the shown results belong to, never the text still being typed
+      const query: string | string[] = isLanguage ? [...words] : search.resultsQuery.value.trim()
       const key = JSON.stringify(query)
       const rows = Array.from(matches.rows)
       if (key !== shownKey) {

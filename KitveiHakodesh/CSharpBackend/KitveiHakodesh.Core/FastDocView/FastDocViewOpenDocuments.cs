@@ -82,6 +82,35 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         });
     }
 
+    /// <summary>Per open document: the query language compiled for its last few searches, so a search's steps (and the
+    /// provisional recount) reuse one compiled query instead of compiling it per call. Small and bounded; dropped on close.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<KeyValuePair<string, UserSpace.UserSpaceFolderSearchQuery?>>> _compiledQueries = new(StringComparer.Ordinal);
+    private const int CompiledQueriesPerDocument = 4;
+
+    /// <summary>The compiled query for this search (null = a plain word), from the document's cache. Called inside the
+    /// document's lock (Use), so one document's calls never share it at once; the scope keeps the text and notes
+    /// searches' collected words apart.</summary>
+    private UserSpace.UserSpaceFolderSearchQuery? CompiledQuery(string documentId, string scope, string query, int maxWordDistance, bool requireOrdered)
+    {
+        string key = $"{scope}\u0001{maxWordDistance}\u0001{requireOrdered}\u0001{query}";
+        List<KeyValuePair<string, UserSpace.UserSpaceFolderSearchQuery?>> cached = _compiledQueries.GetOrAdd(documentId, _ => new());
+        lock (cached)
+        {
+            int found = cached.FindIndex(entry => entry.Key == key);
+            if (found >= 0)
+            {
+                var hit = cached[found];
+                cached.RemoveAt(found);
+                cached.Add(hit);
+                return hit.Value;
+            }
+            UserSpace.UserSpaceFolderSearchQuery? compiled = UserSpace.UserSpaceFolderSearchQuery.TryCompile(query, maxWordDistance, requireOrdered, collectWords: true);
+            cached.Add(new(key, compiled));
+            if (cached.Count > CompiledQueriesPerDocument) cached.RemoveAt(0);
+            return compiled;
+        }
+    }
+
     public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
         Use(documentId, document =>
         {
@@ -146,7 +175,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         Use(documentId, document =>
         {
             // The library search's query language, as the folder search read it (UserSpaceFolderSearchQuery); null for a single plain word.
-            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? CompiledQuery(documentId, "blocks", query ?? "", maxWordDistance, requireOrdered) : null;
             WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
@@ -162,7 +191,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
         Use(documentId, document =>
         {
-            UserSpace.UserSpaceFolderSearchQuery? words = language ? UserSpace.UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true) : null;
+            UserSpace.UserSpaceFolderSearchQuery? words = language ? CompiledQuery(documentId, "notes", query ?? "", maxWordDistance, requireOrdered) : null;
             WordDocumentSearchBatch batch = document.SearchNotes(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                                  Math.Max(0, fromNote), Math.Clamp(maxNotes, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
@@ -392,7 +421,11 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         { } wallTime => wallTime.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
     };
 
-    public void Close(string documentId) => _documents.Close(documentId);
+    public void Close(string documentId)
+    {
+        _compiledQueries.TryRemove(documentId, out _);
+        _documents.Close(documentId);
+    }
 
     /// <summary>Stops the open the page started with <paramref name="openId"/>, if it is still running. False when none is.</summary>
     public bool CancelOpen(string openId)

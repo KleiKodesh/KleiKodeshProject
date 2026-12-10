@@ -21,7 +21,12 @@ export function useFastDocViewSearchResults(options: {
   api: FastDocViewApi
   documentId: () => string | null | undefined
   matches: Readonly<Ref<SearchMatchIndex>>
+  /** The query the shown results belong to (the search's resultsQuery). */
   query: () => string
+  /** The words a query language matched (marked instead of the query), or null for a plain search. */
+  words?: () => readonly string[] | null
+  /** A block's HTML when the reader's own block cache already holds it (no fetch then); undefined when not cached. */
+  blockAt?: (index: number) => string | undefined
   outline: () => readonly FastDocViewOutlineNode[]
   /** The page's clean-text step, as its blocks are drawn. */
   clean: (html: string) => string
@@ -31,6 +36,8 @@ export function useFastDocViewSearchResults(options: {
   const pending = new Set<number>()
   const requested = new Set<number>()
   const version = ref(0)
+  /** Per block: its marked HTML for the last (html, query, words) it was marked with - a redraw of the list marks nothing again. */
+  const marked = new Map<number, { html: string; query: string; words: readonly string[] | null; marked: string }>()
   let generation = 0
   let flushScheduled = false
 
@@ -39,6 +46,7 @@ export function useFastDocViewSearchResults(options: {
     cache.clear()
     pending.clear()
     requested.clear()
+    marked.clear()
     version.value++
   })
 
@@ -69,12 +77,16 @@ export function useFastDocViewSearchResults(options: {
         requested.delete(key)
       }
       version.value++
-    } catch {
+    } catch (caught) {
+      console.error('useFastDocViewSearchResults: block fetch failed', caught)
       for (const block of blocks) requested.delete(block)
     }
   }
 
   function htmlOf(block: number): string | undefined {
+    // the reader's cache first: only blocks it does not hold are fetched (in runs, one call each)
+    const shown = options.blockAt?.(block)
+    if (shown !== undefined) return shown
     const html = cache.get(block)
     if (html !== undefined || requested.has(block)) return html
     requested.add(block)
@@ -125,8 +137,24 @@ export function useFastDocViewSearchResults(options: {
       if (previous === undefined || next === undefined) return null
       context = { before: previous ? plainTextOfHtml(options.clean(previous)) : '', after: next ? plainTextOfHtml(options.clean(next)) : '' }
     }
-    return snippetFromMarkedHtml(highlightFastDocViewSearchMatches(cleaned, options.query()), match.occurrence, context)
+    return snippetFromMarkedHtml(markedHtmlOf(match.row, cleaned), match.occurrence, context)
       ?? { before: '', match: '', after: '' }
+  }
+
+  /** The block's HTML with the search marks - a query language's matched words, else the query - cached per block. */
+  function markedHtmlOf(block: number, html: string): string {
+    const query = options.query()
+    const words = options.words?.() ?? null
+    const known = marked.get(block)
+    if (known && known.html === html && known.query === query && known.words === words) return known.marked
+    const result = highlightFastDocViewSearchMatches(html, query, words)
+    marked.delete(block)
+    marked.set(block, { html, query, words, marked: result })
+    for (const key of marked.keys()) {
+      if (marked.size <= CACHE_BLOCKS) break
+      marked.delete(key)
+    }
+    return result
   }
 
   return { keyOf, locationOf, snippetOf, rowsVersion: computed(() => version.value) }

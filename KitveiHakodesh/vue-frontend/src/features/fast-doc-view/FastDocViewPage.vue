@@ -488,7 +488,10 @@ function blockHtml(index: number): string {
   // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
   // the picture sources last (never searched or cleaned).
   const html = fastDocViewDisplayHtml(fastDocument.blockAt(index)?.html ?? '')
-  const marked = search.query.value.trim() && contentSearchShown.value ? highlightFastDocViewSearchMatches(html, search.query.value, search.isLanguageSearch.value ? search.markWords.value : null) : html
+  // The query the shown results belong to (never the text still being typed), and only on a block that has matches.
+  const resultsQuery = search.resultsQuery.value
+  const query = resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
+  const marked = query ? highlightFastDocViewSearchMatches(html, query, search.isLanguageSearch.value ? search.markWords.value : null) : html
   // The word being read aloud, as the book view marks it in its line.
   const word = readAloudWord.value
   const spoken = word && word.lineIndex === index ? markReadAloudWord(marked, word) : marked
@@ -688,8 +691,8 @@ watch(() => shownSideMode.value, (mode, previous) => { if (previous === 'toc' &&
 const sideSearchShown = computed(() => tocVisible.value && sideMode.value === 'search')
 /** The text's search marks show: the bar open on the text, or the side bar's search tab. */
 /** What the Pages view marks: the query (and the words a query language matched) while the text search is shown. */
-const pagedHighlight = computed(() => search.query.value.trim() && contentSearchShown.value
-  ? { query: search.query.value, words: search.isLanguageSearch.value ? search.markWords.value : null } : null)
+const pagedHighlight = computed(() => search.resultsQuery.value.trim() && contentSearchShown.value
+  ? { query: search.resultsQuery.value, words: search.isLanguageSearch.value ? search.markWords.value : null } : null)
 /** The match the search bar is on (its block and which of that block's matches). */
 const pagedStep = ref(0)                                          // each step of the bar lands again, also on the match it is already on
 // 0 = no step yet for this query: typing only highlights, the Pages view never scrolls to the nearest match by itself
@@ -700,7 +703,9 @@ const sideSearchResults = useFastDocViewSearchResults({
   api: fastDocViewApi,
   documentId: () => fastDocument.summary.value?.documentId,
   matches: search.matches,
-  query: () => search.query.value,
+  query: () => search.resultsQuery.value,
+  words: () => (search.isLanguageSearch.value ? search.markWords.value : null),
+  blockAt: (index) => fastDocument.blockAt(index)?.html,
   outline: () => outline.value,
   clean: (html) => fastDocViewDisplayHtml(html),
 })

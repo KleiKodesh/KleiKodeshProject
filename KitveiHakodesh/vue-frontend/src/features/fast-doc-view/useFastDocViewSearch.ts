@@ -2,8 +2,9 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { FastDocViewApi, FastDocViewSearchLanguage, FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 
-/** Blocks the service scans per search call (it stops sooner at the end of the known blocks). */
-export const FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP = 500
+/** Blocks the service scans per search call (it stops sooner at the end of the known blocks): the service's own
+ * cap (FastDocViewOpenDocuments.MaxBlocksPerSearch), so a scan takes as few round trips as the service allows. */
+export const FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP = 2000
 /** While the index still grows, the search waits this long before looking at new blocks. */
 const WAIT_FOR_INDEX_MS = 300
 /** The book view search's keystroke debounce (useBookViewSearch): a lone character waits longer. */
@@ -32,6 +33,8 @@ export interface FastDocViewSearchOptions {
   language?: (text: string) => FastDocViewSearchLanguage | null
   /** A failed step: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
+  /** Rows the service scans per call at most (its own cap: a step past it would leave rows unsearched). Default FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP. */
+  blocksPerStep?: number
 }
 
 /** One match: the block it is in and which occurrence of the query within that block (the book view's BookViewMatch). */
@@ -61,6 +64,11 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   const markWords = shallowRef<string[]>([])
   /** True once a step was matched by a query language: the page marks `markWords` (none yet = nothing), never the typed text. */
   const isLanguageSearch = ref(false)
+  /**
+   * The query the shown results belong to (the book view's resultsQuery): set when a run publishes its first
+   * results, so the marks never show the text being typed over the previous query's blocks. '' = no results.
+   */
+  const resultsQuery = ref('')
   const currentMatch = ref(0)
   const isSearching = ref(false)
   let generation = 0
@@ -74,17 +82,20 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   let runningDocumentId: string | null = null
 
   const matchCount = computed(() => matches.value.total)
+  const blocksPerStep = options.blocksPerStep ?? FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP
 
   /** One bounded scan of this search's scope. */
   const searchStep = (documentId: string, text: string, from: number, max: number) =>
     options.scope === 'notes'
-      ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null).then(noteWords)
-      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null).then(noteWords)
+      ? options.api.searchNotes(documentId, text, false, from, max, options.language?.(text) ?? null)
+      : options.api.search(documentId, text, false, from, max, options.language?.(text) ?? null)
 
-  /** A step's matched words joined to those found so far. */
+  /** A step's matched words joined to those found so far; a new list is published only when a word was new. */
   function noteWords(step: FastDocViewSearchStep): FastDocViewSearchStep {
-    if (step.language) isLanguageSearch.value = true
-    if (step.words?.length) markWords.value = [...new Set([...markWords.value, ...step.words])]
+    if (step.language && !isLanguageSearch.value) isLanguageSearch.value = true
+    const known = markWords.value
+    const added = step.words?.filter((word, i, all) => !known.includes(word) && all.indexOf(word) === i) ?? []
+    if (added.length) markWords.value = [...known, ...added]
     return step
   }
 
@@ -167,15 +178,18 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
         const counts: number[] = []
         for (let i = 0; i < blocks.length;) {
           let end = i + 1
-          while (end < blocks.length && blocks[end] === blocks[end - 1]! + 1 && end - i < FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP) end++
+          while (end < blocks.length && blocks[end] === blocks[end - 1]! + 1 && end - i < blocksPerStep) end++
           const first = blocks[i]!
           const count = end - i
           const step = await searchStep(documentId, text, first, count)
           if (myGeneration !== generation || options.documentId() !== documentId) return
+          noteWords(step)
+          // hitBlocks ascend: one walk beside the block range, no search per block
+          let hit = 0
           for (let block = first; block < first + count; block++) {
-            const hit = step.hitBlocks.indexOf(block)
+            while (hit < step.hitBlocks.length && step.hitBlocks[hit]! < block) hit++
             recounted.push(block)
-            counts.push(hit < 0 ? 0 : Math.max(1, step.hitCounts[hit] ?? 1))
+            counts.push(step.hitBlocks[hit] === block ? Math.max(1, step.hitCounts[hit] ?? 1) : 0)
           }
           i = end
         }
@@ -183,6 +197,7 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
       }
     } catch (caught) {
       // A failed recount leaves the matches found so far; the reader can search again. A changed file reopens (the search runs again).
+      console.error('useFastDocViewSearch: provisional recount failed', caught)
       void options.reopenIfSourceChanged?.(caught, documentId)
     } finally {
       isRecountingProvisional = false
@@ -196,51 +211,121 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   })
   if (options.isIndexComplete) watch(options.isIndexComplete, (complete) => { if (complete) void recountProvisional() })
 
+  /** The last plain query that searched the WHOLE final document, and its hit blocks: a query extending it (typed on)
+   * can only match inside those blocks, so it searches them alone. Null when the last run did not finish. */
+  let lastFullRun: { documentId: string; text: string; hitBlocks: readonly number[] } | null = null
+  /** More separate runs of previous hits than this: one scan of the whole document is cheaper than a call per run. */
+  const MAX_NARROWED_RUNS = 40
+
+  /** The runs of adjacent blocks among `blocks` (ascending), each at most one search step long: [first, count]. */
+  function blockRuns(blocks: readonly number[]): [number, number][] {
+    const runs: [number, number][] = []
+    for (let i = 0; i < blocks.length;) {
+      let end = i + 1
+      while (end < blocks.length && blocks[end] === blocks[end - 1]! + 1 && end - i < blocksPerStep) end++
+      runs.push([blocks[i]!, end - i])
+      i = end
+    }
+    return runs
+  }
+
   async function run(text: string) {
+    const previousRun = lastFullRun
+    lastFullRun = null
     const myGeneration = ++generation
-    matches.value = SearchMatchIndex.EMPTY
-    markWords.value = []
-    isLanguageSearch.value = false
-    currentMatch.value = 0
     isNavigationArmed = false
     provisionalBlocks = new Set<number>()
     const documentId = options.documentId()
     runningText = text
     runningDocumentId = documentId ?? null
+    // The previous results stay shown (count, marks) until this run's first answer replaces them - no flicker to 0
+    // while typing on; resultsQuery follows the results, never the typed text.
+    let hasStarted = false
+    const start = () => {
+      if (hasStarted) return
+      hasStarted = true
+      matches.value = SearchMatchIndex.EMPTY
+      markWords.value = []
+      isLanguageSearch.value = false
+      currentMatch.value = 0
+      resultsQuery.value = text.trim() ? text : ''
+    }
     if (!text.trim() || !documentId) {
+      start()
       isSearching.value = false
       return
     }
     isSearching.value = true
-    const start = Math.max(0, options.currentBlock())
+    const startBlock = Math.max(0, options.currentBlock())
     const isCurrent = () => myGeneration === generation && options.documentId() === documentId
+    const isPlain = !options.language?.(text)
+    const isFinal = options.isIndexComplete?.() ?? true
+    // Typed on from a finished plain search: only its hit blocks can match the longer text.
+    const narrowed = previousRun && isPlain && isFinal && previousRun.documentId === documentId && text.trim() !== previousRun.text.trim() &&
+      text.includes(previousRun.text.trim()) ? blockRuns(previousRun.hitBlocks) : null
+    if (narrowed && narrowed.length <= MAX_NARROWED_RUNS) {
+      try {
+        const blocks: number[] = []
+        const counts: number[] = []
+        for (const [first, count] of narrowed) {
+          const step = await searchStep(documentId, text, first, count)
+          if (!isCurrent()) return
+          for (let i = 0; i < step.hitBlocks.length; i++) {
+            const block = step.hitBlocks[i]!
+            if (block < first || block >= first + count) continue
+            blocks.push(block)
+            counts.push(Math.max(1, step.hitCounts[i] ?? 1))
+          }
+        }
+        // every narrowed run answered: the new results replace the old in one publish
+        start()
+        insertMatches(SearchMatchIndex.fromRowCounts(blocks, counts))
+        lastFullRun = { documentId, text, hitBlocks: blocks }
+      } catch (caught) {
+        console.error('useFastDocViewSearch: narrowed search failed', caught)
+        void options.reopenIfSourceChanged?.(caught, documentId)
+      } finally {
+        if (myGeneration === generation) { start(); isSearching.value = false }
+      }
+      return
+    }
+    let reachedEnd = false
     try {
       // From the reader's block to the end of the document...
-      let from = start
+      let from = startBlock
       while (isCurrent()) {
-        const step = await searchStep(documentId, text, from, FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP)
+        const step = await searchStep(documentId, text, from, blocksPerStep)
         if (!isCurrent()) return
+        start()
+        noteWords(step)
         insertMatches(matchesOf(step))
         noteProvisional(step)
-        if (step.reachedEnd || step.nextBlock < 0) break
+        if (step.reachedEnd || step.nextBlock < 0) { reachedEnd = !!step.reachedEnd; break }
         if (step.nextBlock <= from) await new Promise((resolve) => setTimeout(resolve, WAIT_FOR_INDEX_MS))
         from = Math.max(from, step.nextBlock)
       }
       // ...then from the start up to where it began.
       from = 0
-      while (isCurrent() && from < start) {
-        const step = await searchStep(documentId, text, from, Math.min(FAST_DOC_VIEW_SEARCH_BLOCKS_PER_STEP, start - from))
+      while (isCurrent() && from < startBlock) {
+        const step = await searchStep(documentId, text, from, Math.min(blocksPerStep, startBlock - from))
         if (!isCurrent()) return
-        insertMatches(matchesOf(step, (block) => block < start))
-        noteProvisional(step, (block) => block < start)
+        start()
+        noteWords(step)
+        insertMatches(matchesOf(step, (block) => block < startBlock))
+        noteProvisional(step, (block) => block < startBlock)
         if (step.nextBlock < 0 || step.nextBlock <= from) break
         from = step.nextBlock
       }
+      // every block searched, none provisionally: a query typed on from this one searches only its hits
+      if (isCurrent() && reachedEnd && isPlain && isFinal && (options.isIndexComplete?.() ?? true) && provisionalBlocks.size === 0) {
+        lastFullRun = { documentId, text, hitBlocks: [...matches.value.rows] }
+      }
     } catch (caught) {
       // A failed step leaves the matches found so far; the reader can search again. A changed file reopens (the search runs again).
+      console.error('useFastDocViewSearch: search step failed', caught)
       void options.reopenIfSourceChanged?.(caught, documentId)
     } finally {
-      if (myGeneration === generation) isSearching.value = false
+      if (myGeneration === generation) { start(); isSearching.value = false }
     }
   }
 
@@ -290,11 +375,15 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
     generation++
     provisionalBlocks = new Set<number>()
+    lastFullRun = null   // a reopened document may hold other text: never narrow from hits found before
     matches.value = SearchMatchIndex.EMPTY
+    markWords.value = []
+    isLanguageSearch.value = false
+    resultsQuery.value = ''
     currentMatch.value = 0
     isSearching.value = false
     isNavigationArmed = false
   }
 
-  return { query, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
+  return { query, resultsQuery, matches, markWords, isLanguageSearch, matchCount, currentMatch, currentMatchAsBlock, isSearching, step, select, onReaderScroll, clear }
 }
