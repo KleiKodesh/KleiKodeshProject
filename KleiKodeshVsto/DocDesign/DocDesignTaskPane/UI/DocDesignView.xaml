@@ -531,8 +531,19 @@
                                                      Width="44" Height="26"/>
                     </Grid>
 
+
+                </StackPanel>
+            </StackPanel>
+
+            <!-- ══════════════════════════════════════════════════════
+                 SECTION: הערות שוליים (FootnoteLayout)
+            ══════════════════════════════════════════════════════ -->
+            <StackPanel Visibility="{Binding IsChecked, ElementName=TabFootnotes, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Style="{StaticResource SectionTitle}" Text="{x:Static p:Strings.SectionFootnotes}"/>
+                <StackPanel Margin="10,4,10,6">
+
                     <!-- Footnote columns (FootnoteLayout\FootnoteLayoutViewModel) -->
-                    <TextBlock Text="{x:Static p:Strings.FtnColumnsTitle}" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                    <TextBlock Text="{x:Static p:Strings.FtnColumnsTitle}" FontWeight="SemiBold" Margin="0,2,0,2"/>
                     <CheckBox Content="{x:Static p:Strings.FtnGapEnabled}" ToolTip="{x:Static p:Strings.TipFtnGapEnabled}"
                               IsChecked="{Binding FootnoteLayoutViewModel.GapEnabled}" Margin="0,2,0,4"/>
                     <TextBlock Text="{x:Static p:Strings.FtnLayoutUnavailable}" Foreground="#DC3545" Margin="0,0,0,4" TextWrapping="Wrap">
@@ -571,6 +582,7 @@
                     </TextBlock>
 
                     <!-- Run-in footnotes (FootnoteLayout\RunInFootnotes), per document -->
+                    <TextBlock Text="{x:Static p:Strings.FtnRunInTitle}" FontWeight="SemiBold" Margin="0,12,0,2"/>
                     <CheckBox Content="{x:Static p:Strings.FtnRunIn}" ToolTip="{x:Static p:Strings.TipFtnRunIn}"
                               IsChecked="{Binding FootnoteLayoutViewModel.RunIn}"
                               IsEnabled="{Binding FootnoteLayoutViewModel.IsRunInAvailable}" Margin="0,8,0,2"/>
@@ -648,6 +660,9 @@
             <RadioButton x:Name="TabSpacing" Style="{StaticResource RailTab}"
                          Tag="{StaticResource Icon.Spacing}" Content="{x:Static p:Strings.SectionSpacing}"
                          ToolTip="{x:Static p:Strings.SectionSpacing}"/>
+            <RadioButton x:Name="TabFootnotes" Style="{StaticResource RailTab}"
+                         Tag="{StaticResource Icon.Footnotes}" Content="{x:Static p:Strings.SectionFootnotes}"
+                         ToolTip="{x:Static p:Strings.SectionFootnotes}"/>
             <RadioButton x:Name="TabNumbering" Style="{StaticResource RailTab}"
                          Tag="{StaticResource Icon.Numbering}" Content="{x:Static p:Strings.SectionHebrewNumbering}"
                          ToolTip="{x:Static p:Strings.SectionHebrewNumbering}"/>

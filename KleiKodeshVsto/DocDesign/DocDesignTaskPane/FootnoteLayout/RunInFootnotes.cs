@@ -102,13 +102,30 @@ namespace DocDesignTaskPane.FootnoteLayout
             for (int i = 1; i <= n; i++) SetMark(doc, i, false);
         }
 
-        // Footnote i's final paragraph mark hidden or shown; true if it changed.
+        /// <summary>Gap before the next note's number when joined, as a share of the font size (about an em space).
+        /// Made by widening the note's last character (formatting only, no text added); taken off when not joined.</summary>
+        const float GapEm = 0.9f;
+
+        // Footnote i's final paragraph mark hidden (joined, with the gap) or shown (gap removed); true if it changed.
         static bool SetMark(Document doc, int i, bool hidden)
         {
-            int end = doc.Footnotes[i].Range.End;
+            Range note = doc.Footnotes[i].Range;
+            int end = note.End;
             Range m = doc.StoryRanges[WdStoryType.wdFootnotesStory];
             m.SetRange(end, end + 1);
-            if ((m.Font.Hidden != 0) == hidden) return false;
+            bool wasHidden = m.Font.Hidden != 0;
+            Range last = null;
+            float gap = 0;
+            if (end > note.Start)
+            {
+                last = doc.StoryRanges[WdStoryType.wdFootnotesStory];
+                last.SetRange(end - 1, end);
+                gap = hidden ? (float)System.Math.Round(last.Font.Size * GapEm * 2) / 2 : 0;
+                if (gap < 0) gap = 0;   // mixed sizes (Size = 9999999): none
+            }
+            bool gapOk = last == null || last.Font.Spacing == gap || (!hidden && !wasHidden);
+            if (wasHidden == hidden && gapOk) return false;
+            if (last != null && (hidden || wasHidden)) last.Font.Spacing = gap;
             m.Font.Hidden = hidden ? 1 : 0;
             return true;
         }
