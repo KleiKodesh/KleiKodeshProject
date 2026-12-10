@@ -21,6 +21,9 @@ import type { CommentarySlot, ScannedPdfSource } from '../bookViewTypes'
 import type { TocEntry } from '@/webview-host/queries.types'
 import { disposeLocalFileHost, fetchHbPdfUrl, getHbDownloadProgress, openLocalFile } from '@/webview-host/bridge'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { getHebrewBooksEditions } from '@/webview-host/seforimApi'
+import { serviceCall } from '@/webview-host/serviceClient'
+import { useSeforimLibraryDownload, SeforimLibraryDownloadPhase } from '@/composables/useSeforimLibraryDownload'
 // After PdfReaderView (and so pdf_viewer.css): the viewer in the app's theme and page filter.
 import '@/features/pdf-reader/pdfReaderTheme.css'
 import '@/assets/styles/pageNumberPlace.css'
@@ -37,6 +40,8 @@ const emit = defineEmits<{
   /** The book's TOC entry of the page shown; null while the PDF's outline is not the book's TOC. */
   section: [entry: TocEntry | null]
   backToText: []
+  /** The Talmud scan the view downloaded (source.talmudBookId): the tab keeps this path instead. */
+  downloaded: [filePath: string]
   toggleCommentary: [slot: CommentarySlot]
 }>()
 
@@ -55,25 +60,85 @@ function releaseFile() {
   registeredPath = null
 }
 
+async function openFile(filePath: string, token: number) {
+  const res = await openLocalFile(filePath)
+  if (token !== resolveToken) {
+    if (res) disposeLocalFileHost(filePath)
+    return
+  }
+  if (!res) {
+    failure.value = t('bookView.scanned.openFailed')
+    return
+  }
+  registeredPath = filePath
+  url.value = res.url
+}
+
+// The Talmud Bavli scans, downloaded here when the library came without them (the service puts them beside it).
+const libraryDownload = useSeforimLibraryDownload()
+const talmudDownloading = ref(false)
+const talmudPath = async (bookId: number) => (await getHebrewBooksEditions(bookId)).talmudPdfPath
+/** How long the service may stay idle (not running, no scan yet) before the start is asked again. */
+const TALMUD_IDLE_RESTART_MS = 5000
+/** Starts asked at most: a start finding another run busy is a no-op, so it is asked again once that run ends. */
+const TALMUD_MAX_STARTS = 4
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+/**
+ * Polls, never waits on one frame: the stream's last frame may be an older run's (a stale Failed),
+ * a start may come while another run is busy (a no-op), and a short run may pass between frames.
+ * So: until the scan is on disk, a failure seen after our run ran, or too many starts.
+ */
+async function downloadTalmudScan(bookId: number, token: number) {
+  let path = await talmudPath(bookId)
+  if (token !== resolveToken) return
+  if (!path) {
+    talmudDownloading.value = true
+    try {
+      let starts = 0
+      let sawRunning = false
+      let idleSince = 0
+      for (;;) {
+        if (Date.now() - idleSince > TALMUD_IDLE_RESTART_MS) {
+          if (starts >= TALMUD_MAX_STARTS) break
+          await serviceCall('startTalmudPdfDownload', {})
+          starts++
+          sawRunning = false
+          idleSince = Date.now()
+        }
+        await pause(1000)
+        if (token !== resolveToken) return
+        const frame = libraryDownload.frame.value
+        if (frame?.running) { sawRunning = true; idleSince = Date.now(); continue }
+        path = await talmudPath(bookId)
+        if (token !== resolveToken) return
+        if (path) break
+        if (sawRunning && frame?.phase === SeforimLibraryDownloadPhase.Failed) break
+      }
+    } catch (error) {
+      console.error('[scanned-pdf] downloading the Talmud scans failed', error)
+    } finally {
+      if (token === resolveToken) talmudDownloading.value = false
+    }
+    if (token !== resolveToken) return
+  }
+  if (path) {
+    // Saved in the tab in place of the download request: a restore opens the file, never downloads again.
+    emit('downloaded', path)
+    await openFile(path, token)
+  } else {
+    failure.value = t('bookView.toolbar.scanDownloadFailed')
+    console.error('[scanned-pdf] the Talmud scan is still missing after the download', { bookId, frame: libraryDownload.frame.value })
+  }
+}
+
 async function resolve(source: ScannedPdfSource) {
   const token = ++resolveToken
   releaseFile()
   url.value = null
   failure.value = null
-  if (source.filePath) {
-    const res = await openLocalFile(source.filePath)
-    if (token !== resolveToken) {
-      if (res) disposeLocalFileHost(source.filePath)
-      return
-    }
-    if (!res) {
-      failure.value = t('bookView.scanned.openFailed')
-      return
-    }
-    registeredPath = source.filePath
-    url.value = res.url
-    return
-  }
+  if (source.filePath) return openFile(source.filePath, token)
+  if (source.talmudBookId) return downloadTalmudScan(source.talmudBookId, token)
   if (source.hbId) {
     const res = await fetchHbPdfUrl(source.hbId, settings.hebrewBooksLocalFolder || undefined, navigator.onLine)
     if (token !== resolveToken) return
@@ -87,7 +152,7 @@ async function resolve(source: ScannedPdfSource) {
   }
 }
 
-watch(() => [props.source.filePath, props.source.hbId] as const, () => void resolve(props.source), { immediate: true })
+watch(() => [props.source.filePath, props.source.hbId, props.source.talmudBookId] as const, () => void resolve(props.source), { immediate: true })
 onBeforeUnmount(() => {
   resolveToken++
   releaseFile()
@@ -109,7 +174,12 @@ const viewerLoading = ref(true)
 const viewerPercent = ref(0)
 watch(url, () => { viewerLoading.value = true; viewerPercent.value = 0 })
 const showBar = computed(() => !failure.value && (!url.value || viewerLoading.value))
-const barPercent = computed(() => (url.value ? viewerPercent.value : downloadPercent.value))
+const talmudPercent = computed(() => {
+  const f = libraryDownload.frame.value
+  return f?.phase === SeforimLibraryDownloadPhase.DownloadingTalmudPdfs && f.total > 0 ? Math.min(100, (f.received / f.total) * 100) : NaN
+})
+const barPercent = computed(() => (url.value ? viewerPercent.value : talmudDownloading.value ? talmudPercent.value : downloadPercent.value))
+const barLabel = computed(() => (!url.value && talmudDownloading.value ? libraryDownload.statusText.value || t('bookView.toolbar.scanDownloading') : t('pdfReader.load.progress')))
 
 // ── The PDF's outline as the book's TOC ───────────────────────────────────────
 const view = shallowRef<InstanceType<typeof PdfReaderView> | null>(null)
@@ -180,7 +250,9 @@ watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
       <span>{{ failure }}</span>
       <button class="scanned-back" @click="emit('backToText')">{{ $t('pdfReader.backToText') }}</button>
     </div>
-    <TopProgressBar v-if="showBar" :label="$t('pdfReader.load.progress')" :percent="barPercent" :delay-ms="0" />
+    <!-- The Talmud scans' download, in the middle of the viewer (as a HebrewBooks download is). -->
+    <div v-if="talmudDownloading && !url && !failure" class="scanned-download" role="status">{{ barLabel }}</div>
+    <TopProgressBar v-if="showBar" :label="barLabel" :percent="barPercent" :delay-ms="0" />
   </div>
 </template>
 
@@ -200,6 +272,17 @@ watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
 .scanned-body > :first-child {
   flex: 1;
   min-width: 0;
+}
+.scanned-download {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: var(--text-secondary);
+  text-align: center;
+  pointer-events: none;
 }
 .scanned-failure {
   display: flex;

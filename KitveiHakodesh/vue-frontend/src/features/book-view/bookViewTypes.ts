@@ -190,4 +190,6 @@ export interface ScannedPdfSource {
   filePath?: string
   /** A HebrewBooks book (fetched from the reader's folder, the cache, or the site). */
   hbId?: string
+  /** A Talmud Bavli tractate whose scan is not on disk yet: the view downloads the scans, then opens it. */
+  talmudBookId?: number
 }

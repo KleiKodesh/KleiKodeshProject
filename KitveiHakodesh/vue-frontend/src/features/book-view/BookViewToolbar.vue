@@ -43,6 +43,8 @@ import BookViewExportToWordGlyph from '@/components/WordDocumentGlyph.vue'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import ConversionActionButton from '@/components/ConversionActionButton.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { getHebrewBooksEditions } from '@/webview-host/seforimApi'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
 import { useToolbarDrag } from '@/composables/useToolbarDrag'
@@ -97,6 +99,8 @@ const props = defineProps<{
   hebrewBooksEditions: HebrewBooksEdition[]
   /** Otzaria's scanned tractate PDF on this computer (Talmud Bavli), or null. */
   hebrewBooksTalmudPdfPath: string | null
+  /** No scan on disk, but the library is not Otzaria's: the button offers to download the scans. */
+  hebrewBooksTalmudPdfDownloadable?: boolean
   currentScrollLineIndex: number
   bottomCommentaryVisible?: boolean
   sideCommentaryVisible?: boolean
@@ -312,7 +316,25 @@ const scannedPdfSwitch = injectScannedPdfSwitch()
 const paneNavigation = usePaneNavigation()
 function switchToScan() {
   const filePath = props.hebrewBooksTalmudPdfPath
-  if (filePath && scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath })
+  if (!scannedPdfSwitch) return
+  if (filePath) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath })
+  else if (props.hebrewBooksTalmudPdfDownloadable) void askOrOpenScan()
+}
+const scanAvailable = computed(() => !!(props.hebrewBooksTalmudPdfPath || props.hebrewBooksTalmudPdfDownloadable))
+
+// The scans are not on disk (a library other than Otzaria's): ask, then the scan view downloads them and opens this tractate.
+const askScanDownload = ref(false)
+/** Downloaded since the book opened (another tab, the daily update): open it, no question. */
+async function askOrOpenScan() {
+  const bookId = props.bookId
+  const path = bookId ? (await getHebrewBooksEditions(bookId)).talmudPdfPath : null
+  if (props.bookId !== bookId) return
+  if (path && scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, filePath: path })
+  else askScanDownload.value = true
+}
+function downloadScans() {
+  askScanDownload.value = false
+  if (scannedPdfSwitch) scannedPdfSwitch({ title: paneNavigation.activeTab.title, talmudBookId: props.bookId })
 }
 
 function isPresent(key: ToolbarOverflowKey): boolean {
@@ -330,7 +352,7 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'pages-paper': return true
     case 'pages-fit': case 'page-box': return !isVstoEnvironment && !!props.pagesView
     case 'related-books': return props.hasRelatedBooks
-    case 'scanned-pdf': return scannedPdfSwitch != null && !!props.hebrewBooksTalmudPdfPath
+    case 'scanned-pdf': return scannedPdfSwitch != null && scanAvailable.value
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
     case 'bottom-commentary': return props.hasCommentaries
     case 'sync-commentaries': return props.hasCommentaries
@@ -604,7 +626,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconSearch20Regular />
     </button>
     <button
-      v-if="scannedPdfSwitch && hebrewBooksTalmudPdfPath"
+      v-if="scannedPdfSwitch && scanAvailable"
       v-bind="collapseAttrs('scanned-pdf')"
       class="switch-to-scan"
       :title="$t('bookView.toolbar.switchToScan')"
@@ -762,6 +784,15 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
     </button>
     <!-- The toolbar's "more" menu: the PDF toolbar's ContextMenu, items built from data (moreItems). -->
     <ContextMenu :ref="more.menuRef" :items="moreItems" drill-in />
+    <ConfirmDialog
+      v-if="askScanDownload"
+      safe
+      :title="t('bookView.toolbar.scanDownloadTitle')"
+      :desc="t('bookView.toolbar.scanDownloadDesc')"
+      :confirm-label="t('bookView.toolbar.scanDownloadConfirm')"
+      @confirm="downloadScans"
+      @cancel="askScanDownload = false"
+    />
     <BookViewBookDetailsDialog v-if="bookDetailsOpen" :book-id="bookId" @close="bookDetailsOpen = false" />
   </div>
 </template>

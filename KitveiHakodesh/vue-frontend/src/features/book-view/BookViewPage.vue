@@ -135,7 +135,7 @@ const {
   bookProtection,
   publisherBanner,
   versions, activeVersionId, selectVersion, versionPersistState,
-  hebrewBooksEditions, hebrewBooksTalmudPdfPath,
+  hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable, showingScannedPdf,
   filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
   tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
@@ -387,6 +387,7 @@ const toolbarProps = computed(() => ({
   activeVersionId: activeVersionId.value,
   hebrewBooksEditions: hebrewBooksEditions.value,
   hebrewBooksTalmudPdfPath: hebrewBooksTalmudPdfPath.value,
+  hebrewBooksTalmudPdfDownloadable: hebrewBooksTalmudPdfDownloadable.value,
   currentScrollLineIndex: currentScrollLineIndex.value,
   bottomCommentaryVisible: panels.bottom.visible.value,
   sideCommentaryVisible: sideCommentaryOpen.value || isDetached('side'),
@@ -446,6 +447,8 @@ watch(restoredScannedPdf, (saved) => {
   scannedPdf.value = saved ?? null
   if (saved) scannedRestored = true
 }, { flush: 'sync' })
+// Over the scan the panels leave out the commentaries the daf prints itself.
+watch(scannedPdf, (source) => { showingScannedPdf.value = source != null }, { immediate: true })
 /** The section the PDF opens at: the reader's section when they switched (none on a restore: the PDF's own saved place). */
 const scannedOutlineTarget = ref<string | null>(null)
 /** The book's TOC entry of the PDF's page; null when the PDF's outline is not the book's TOC. */
@@ -463,6 +466,12 @@ async function switchToScannedPdf(source: ScannedPdfSource) {
   void tabStore.setBookViewState(tabId, bookId, { scrollIndex: currentScrollLineIndex.value, scrollOffset: 0, ...saved, scannedPdf: source })
 }
 provideScannedPdfSwitch((source) => void switchToScannedPdf(source))
+/** The Talmud scan downloaded in the view: the tab keeps its path, so a restore opens it and never downloads again. */
+function keepDownloadedScan(filePath: string) {
+  const saved = bookId != null ? peekBookViewState(tabId, bookId) : null
+  if (bookId == null || !saved?.scannedPdf?.talmudBookId) return
+  void tabStore.setBookViewState(tabId, bookId, { ...saved, scannedPdf: { title: saved.scannedPdf.title, filePath } })
+}
 
 /** Back to the text, at the section the PDF shows (when its outline is the book's TOC). */
 function switchBackToText() {
@@ -989,6 +998,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :toc-entries="tocEntries"
                     @section="onScannedSection"
                     @back-to-text="switchBackToText"
+                    @downloaded="keepDownloadedScan"
                     @toggle-commentary="toggleCommentaryPanel"
                   />
                   <BookViewPagesView

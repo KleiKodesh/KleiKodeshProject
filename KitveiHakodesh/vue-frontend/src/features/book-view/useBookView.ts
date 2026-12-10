@@ -21,6 +21,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
  */
 import { createCommentaryUserAnnotations } from './commentary/commentaryUserAnnotations'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
+import { isPrintedOnScannedDaf } from './commentary/scannedDafCommentaries'
 import { storeToRefs } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -171,7 +172,7 @@ export function useBookView(
     lines, linesRevision, prefetch, ensureLines, ensureLineIds, readLines,
     hasCommentaries, hasRelatedBooks, hasTeamim: bookHasTeamim, isCommentary: bookIsCommentary, title: bookTitleFromLibrary, categoryPath: bookCategoryPath, protection: bookProtection, publisherBanner, lineCharacterCounts,
     versions, activeVersionId, setVersion,
-    hebrewBooksEditions, hebrewBooksTalmudPdfPath,
+    hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
   } = useLines(() => bookId, {
     retainedRanges: () => linesContentRef()?.retainedLineRanges() ?? [],
     onTextEvicted: (lineIds) => linesContentRef()?.onLinesTextEvicted(lineIds),
@@ -247,8 +248,12 @@ export function useBookView(
 
   // ── The commentary panels (one per slot) ──────────────────────────────────
 
+  /** The book view shows the scanned PDF (BookViewPage sets it): the panels leave out what the daf prints. */
+  const showingScannedPdf = ref(false)
   const sharedCommentaryDeps = {
     bookId,
+    hiddenOnScan: (group: { bookTitle: string }) =>
+      showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
     groups,
     staticFilterGroups,
     staticFilterGroupsLoaded,
@@ -836,6 +841,7 @@ export function useBookView(
   // ── Public API ────────────────────────────────────────────────────────────
 
   return {
+    showingScannedPdf,
     // store state
     toolbarPosition,
     toolbarVisible: computed(() => bookViewStore.getToolbarVisible()),
@@ -850,7 +856,7 @@ export function useBookView(
     // alternate versions (empty for most books — the toolbar control hides)
     versions, activeVersionId, selectVersion, versionPersistState,
     // scanned editions: catalog suggestions on HebrewBooks, and Otzaria's tractate PDF (Talmud)
-    hebrewBooksEditions, hebrewBooksTalmudPdfPath,
+    hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable,
     // UI state
     selectedLineId,
     searchMode: searchPanel.searchMode,
