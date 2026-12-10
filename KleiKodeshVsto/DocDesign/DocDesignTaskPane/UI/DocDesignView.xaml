@@ -574,6 +574,10 @@
                     <CheckBox Content="{x:Static p:Strings.FtnRunIn}" ToolTip="{x:Static p:Strings.TipFtnRunIn}"
                               IsChecked="{Binding FootnoteLayoutViewModel.RunIn}"
                               IsEnabled="{Binding FootnoteLayoutViewModel.IsRunInAvailable}" Margin="0,8,0,2"/>
+                    <Button Content="{x:Static p:Strings.FtnRunInUpdate}" ToolTip="{x:Static p:Strings.TipFtnRunInUpdate}"
+                            Command="{Binding FootnoteLayoutViewModel.UpdateRunInCommand}"
+                            IsEnabled="{Binding FootnoteLayoutViewModel.RunIn}"
+                            HorizontalAlignment="Left" Padding="8,2" Margin="20,2,0,2"/>
                     <TextBlock Text="{x:Static p:Strings.FtnRunInNote}" TextWrapping="Wrap" Foreground="#B8860B" Margin="0,4,0,0">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">

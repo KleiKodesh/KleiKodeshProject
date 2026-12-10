@@ -53,6 +53,12 @@ namespace DocDesignTaskPane.FootnoteLayout
             });
         }
 
+        /// <summary>Brings the marks up to date for the current pages now (the pane's button; one Undo step).</summary>
+        public static void UpdateNow(Document doc)
+        {
+            if (doc != null && FootnoteLayoutFix.IsRunInActive && IsOn(doc)) Undo(doc, () => Update(doc));
+        }
+
         /// <summary>Brings the marks up to date for the current pages (before a save or print).</summary>
         static void Refresh(Document doc)
         {

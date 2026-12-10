@@ -43,6 +43,12 @@ namespace DocDesignTaskPane.FootnoteLayout
             }
         }
 
+        /// <summary>Joins the active document's footnotes again for its current pages.</summary>
+        public RelayCommand UpdateRunInCommand => new RelayCommand(() =>
+        {
+            try { RunInFootnotes.UpdateNow(Vsto.ActiveDocument); } catch { }
+        });
+
         void Changed([System.Runtime.CompilerServices.CallerMemberName] string name = null)
         {
             OnPropertyChanged(name);

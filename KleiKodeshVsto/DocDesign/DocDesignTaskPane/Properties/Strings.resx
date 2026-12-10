@@ -93,5 +93,7 @@
   <data name="FtnGapNote" xml:space="preserve"><value>שימו לב: המרווח שנבחר נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, המרווח בין טורי ההערות יחזור לחצי אינץ' של וורד.</value></data>
   <data name="FtnRunIn" xml:space="preserve"><value>הערות שוליים ברצף (במסמך זה)</value></data>
   <data name="TipFtnRunIn" xml:space="preserve"><value>ההערות שבאותו עמוד נכתבות זו אחר זו בפסקה אחת, במקום שורה חדשה לכל הערה.</value></data>
-  <data name="FtnRunInNote" xml:space="preserve"><value>שימו לב: הרצף נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, חלק מההערות עלולות להופיע מחוברות ופעמיים. הרצף מתעדכן לפי העמודים בכל שמירה והדפסה.</value></data>
+  <data name="FtnRunInNote" xml:space="preserve"><value>שימו לב: הרצף נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, חלק מההערות עלולות להופיע מחוברות ופעמיים. בזמן עריכה לחצו "עדכן רצף" כדי להתאים אותו לעמודים; הוא מתעדכן גם בכל שמירה והדפסה.</value></data>
+  <data name="FtnRunInUpdate" xml:space="preserve"><value>עדכן רצף</value></data>
+  <data name="TipFtnRunInUpdate" xml:space="preserve"><value>מחבר מחדש את ההערות לפי העמודים הנוכחיים. השתמשו בו אחרי עריכה; שמירה והדפסה עושות זאת לבד.</value></data>
 </root>
