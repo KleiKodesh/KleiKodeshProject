@@ -81,6 +81,13 @@ public sealed class SeforimLibraryDownloadService(
         _ = Task.Run(() => _downloader.StartAsync(_stopping));
     }
 
+    /// <summary>Downloads the Talmud Bavli scans the reader asked for, in the background. Returns at once.</summary>
+    public void StartTalmudPdfs()
+    {
+        logger.LogInformation("Talmud scans download requested");
+        _ = Task.Run(() => _downloader.StartTalmudPdfsAsync(_stopping));
+    }
+
     /// <summary>Installs a library the user downloaded by hand, in the background. Returns at once.</summary>
     public void Import(string pickedPath)
     {

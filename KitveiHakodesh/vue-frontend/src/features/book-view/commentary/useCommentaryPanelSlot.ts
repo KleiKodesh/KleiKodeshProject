@@ -105,6 +105,8 @@ export interface SharedCommentaryDeps {
   getNotesForLine: (lineId: number) => Note[]
   getWordLinkAnchorsForLine: (lineId: number) => WordLinkAnchor[]
   getLineNotesForLine: (lineId: number) => LineNote[]
+  /** Left out of every panel (over the scanned daf: the commentaries printed on it). */
+  hiddenOnScan: (group: CommentaryGroup) => boolean
 }
 
 export function useCommentaryPanelSlot(
@@ -176,7 +178,7 @@ export function useCommentaryPanelSlot(
   // Exactly the rows this panel renders. The panel's search scans this same list,
   // so a flat index means the same row in both.
   const visibleGroups = computed(() =>
-    filterVisibleGroups(groupsForDisplay.value, scopeKey, treeState.visibilityList),
+    filterVisibleGroups(groupsForDisplay.value, scopeKey, treeState.visibilityList).filter((group) => !shared.hiddenOnScan(group)),
   )
 
   const panel = useBookViewCommentaryPanel(

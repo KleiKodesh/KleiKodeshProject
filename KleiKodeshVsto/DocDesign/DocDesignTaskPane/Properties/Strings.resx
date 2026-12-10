@@ -89,4 +89,7 @@
   <data name="FtnGapPoints" xml:space="preserve"><value>מרווח (נק׳)</value></data>
   <data name="FtnLayoutUnavailable" xml:space="preserve"><value>האפשרות אינה זמינה בגרסת וורד זו.</value></data>
   <data name="FtnGapNote" xml:space="preserve"><value>שימו לב: המרווח שנבחר נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, המרווח בין טורי ההערות יחזור לחצי אינץ' של וורד.</value></data>
+  <data name="FtnRunIn" xml:space="preserve"><value>הערות שוליים ברצף (במסמך זה)</value></data>
+  <data name="TipFtnRunIn" xml:space="preserve"><value>ההערות שבאותו עמוד נכתבות זו אחר זו בפסקה אחת, במקום שורה חדשה לכל הערה.</value></data>
+  <data name="FtnRunInNote" xml:space="preserve"><value>הרצף נראה רק במחשב שמותקן בו כלי קודש (וב-PDF שנוצר בו). הקובץ נשמר עם הערות רגילות, ובמחשב אחר ההערות יוצגו כרגיל. כשסימני העיצוב (¶) מוצגים, ההערות מוצגות כרגיל.</value></data>
 </root>

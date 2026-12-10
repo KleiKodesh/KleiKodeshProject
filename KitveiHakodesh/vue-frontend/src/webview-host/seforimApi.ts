@@ -191,14 +191,14 @@ export async function getHebrewBooksEditions(
   bookId: number,
   localFolder?: string | null,
 ): Promise<HebrewBooksEditionsResult> {
-  const none: HebrewBooksEditionsResult = { editions: [], talmudPdfPath: null }
+  const none: HebrewBooksEditionsResult = { editions: [], talmudPdfPath: null, talmudPdfDownloadable: false }
   if (bookId <= 0) return none
   try {
     const r = await seforimOp<Partial<HebrewBooksEditionsResult>>('getHebrewBooksEditions', {
       bookId,
       localFolder: localFolder ?? null,
     })
-    return { editions: r.editions ?? [], talmudPdfPath: r.talmudPdfPath ?? null }
+    return { editions: r.editions ?? [], talmudPdfPath: r.talmudPdfPath ?? null, talmudPdfDownloadable: !!r.talmudPdfDownloadable }
   } catch {
     // Service not ready, or the DB swapped under us - same answer as "no editions".
     return none

@@ -189,6 +189,8 @@ export interface HebrewBooksEditionsResult {
   editions: HebrewBooksEdition[]
   /** Otzaria's own PDF of this tractate (Talmud Bavli only), or null. */
   talmudPdfPath: string | null
+  /** No PDF on disk, but the library is not Otzaria's: the scans can be downloaded. */
+  talmudPdfDownloadable: boolean
 }
 
 /** A scanned edition the user attached to a book: their own PDF ('file') or a HebrewBooks id ('hb'). */

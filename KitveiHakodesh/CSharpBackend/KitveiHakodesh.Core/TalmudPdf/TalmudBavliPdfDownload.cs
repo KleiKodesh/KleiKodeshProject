@@ -8,11 +8,12 @@ using System.Threading.Tasks;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
 using ZstdSharp;
 
+using KitveiHakodesh.Core.Common;
 namespace KitveiHakodesh.Core.TalmudPdf
 {
     /// <summary>
-    /// Fetches Otzaria's Talmud Bavli scans into the folder <see cref="TalmudBavliPdfLocator"/>
-    /// reads, beside a library that came without them (this app's own download, Zayit's).
+    /// Fetches Otzaria's Talmud Bavli scans into a folder beside the app (<see cref="AppFolder"/>),
+    /// which <see cref="TalmudBavliPdfLocator"/> reads when the library in use has none of its own.
     ///
     /// The same archive and marker Otzaria's own installer uses (Otzaria_Offline_update,
     /// companion_assets_installer.dart): the latest otzaria-library release's
@@ -38,16 +39,16 @@ namespace KitveiHakodesh.Core.TalmudPdf
             _download = new SeforimLibraryResumableFileDownload(http);
         }
 
-        /// <summary>The scans' folder beside <paramref name="databasePath"/>.</summary>
-        public static string FolderBeside(string databasePath) =>
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(databasePath))!, TalmudBavliPdfLocator.TalmudBavliName);
+        /// <summary>The scans this app downloads: a folder beside the app (never beside the library).</summary>
+        public static string AppFolder => AppFileLocator.ResolveWritablePath("TalmudBavliPdfs");
 
-        /// <summary>Brings the folder beside <paramref name="databasePath"/> to the latest release.
+        /// <summary>Brings <see cref="AppFolder"/> to the latest release.
         /// Returns false when it already was. Network, disk and archive errors propagate.</summary>
-        public async Task<bool> RunAsync(string databasePath, SeforimLibraryDownloadProgressReporter progress, CancellationToken cancellationToken)
+        public async Task<bool> RunAsync(SeforimLibraryDownloadProgressReporter progress, CancellationToken cancellationToken)
         {
-            string libraryFolder = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
-            string folder = FolderBeside(databasePath);
+            string folder = AppFolder;
+            // The archive's parts sit beside the folder, in the app folder too.
+            string libraryFolder = Path.GetDirectoryName(folder)!;
             string versionFile = Path.Combine(folder, VersionFileName);
 
             var release = await _feed.LatestReleaseAsync(LatestReleaseApiUrl, cancellationToken).ConfigureAwait(false);

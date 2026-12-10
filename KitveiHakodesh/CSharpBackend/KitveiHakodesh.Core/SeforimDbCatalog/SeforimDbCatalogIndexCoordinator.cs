@@ -312,7 +312,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
                 _lastBuildReason = IndexBuildReason.Now(reason);
                 _log(CatalogIndexLogLevel.Information,
                     "catalog TOC index building: " + reason
-                        + (opened ? " (serving the old index meanwhile)" : ""),
+                        + (opened ? " (rebuilt in place: the old index is wiped, searches see partial results until the build ends)" : ""),
                     null);
 
                 _buildStarted = true;

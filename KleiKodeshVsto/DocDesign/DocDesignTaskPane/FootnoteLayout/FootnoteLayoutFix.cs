@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace DocDesignTaskPane.FootnoteLayout
 {
     /// <summary>
-    /// Loads native\ftnlay.dll into Word's process and passes it the user's footnote column gap.
+    /// Loads native\ftnlay.dll into Word's process and passes it the user's footnote column gap (and enables run-in).
     /// Word fixes the gap between footnote columns at 0.5"; the DLL hooks Word's footnote column callback
     /// (WWLIB!FserrGetFootnoteColumnInfo) in memory only and sets the chosen gap, keeping the total width.
     /// Nothing on disk or in the documents changes; it starts no thread. Research: MsWordPatch\FINDINGS.md, case 2.
@@ -24,8 +24,12 @@ namespace DocDesignTaskPane.FootnoteLayout
 
         static bool _loaded;
 
-        /// <summary>True when the hook is installed in this Word (64-bit, recognised Word build).</summary>
+        /// <summary>True when the column gap hook is installed in this Word (64-bit, recognised Word build).</summary>
         public static bool IsActive { get; private set; }
+
+        /// <summary>True when the run-in hook is installed (see <see cref="RunInFootnotes"/>). It acts only on
+        /// footnotes that follow a hidden final paragraph mark, so it is always on.</summary>
+        public static bool IsRunInActive { get; private set; }
 
         /// <summary>Loads the DLL once and applies the saved settings. Never throws.</summary>
         public static void Load()
@@ -52,9 +56,11 @@ namespace DocDesignTaskPane.FootnoteLayout
             try
             {
                 var s = FootnoteLayoutSettings.Load();
-                IsActive = (FtnLayConfigure(s.GapEnabled ? s.GapTwips : -1, 0) & 1) != 0;
+                int hooks = FtnLayConfigure(s.GapEnabled ? s.GapTwips : -1, 1);
+                IsActive = (hooks & 1) != 0;
+                IsRunInActive = (hooks & 2) != 0;
             }
-            catch { IsActive = false; }
+            catch { IsActive = IsRunInActive = false; }
         }
     }
 

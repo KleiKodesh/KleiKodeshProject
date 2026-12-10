@@ -22,6 +22,8 @@ const props = defineProps<{
   enterAction?: 'confirm' | 'extra' | 'cancel'
   /** No red אישור button: a message with only the extra and cancel actions (e.g. "נסה שוב" / "סגירה"). */
   noConfirm?: boolean
+  /** The confirm is a welcome choice (a download, not a loss): the blue accent button, not the red one. */
+  safe?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,7 +55,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
       <div class="dlg-actions">
         <button class="dlg-btn" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
         <button v-if="extraLabel" class="dlg-btn primary" @click="emit('extra')">{{ extraLabel }}</button>
-        <button v-if="!noConfirm" class="dlg-btn danger" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+        <button v-if="!noConfirm" class="dlg-btn" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
       </div>
     </template>
   </DialogShell>

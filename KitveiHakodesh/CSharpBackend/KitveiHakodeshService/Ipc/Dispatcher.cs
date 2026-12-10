@@ -921,6 +921,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
 
+                // The reader asked for the Talmud Bavli scans; progress arrives on the download stream.
+                case "startTalmudPdfDownload":
+                {
+                    libraryDownload.StartTalmudPdfs();
+                    return RpcResponse.Ok(MsgPack.Ser(libraryDownload.Progress));
+                }
+
                 case "startSeforimLibraryDownload":
                 {
                     libraryDownload.Start();
@@ -1028,10 +1035,12 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<HebrewBooksEditionsArgs>(req.Args);
                     string folder = HebrewBooksLocalFolder.Resolve(a.LocalFolder);
+                    var tractate = global::KitveiHakodesh.Core.TalmudPdf.TalmudBavliPdfLocator.Describe(a.BookId);
                     return RpcResponse.Ok(MsgPack.Ser(new HebrewBooksEditionsResult
                     {
                         Editions = hebrewBooks.EditionsOf(a.BookId, folder),
-                        TalmudPdfPath = global::KitveiHakodesh.Core.TalmudPdf.TalmudBavliPdfLocator.TalmudPdfPathOf(a.BookId),
+                        TalmudPdfPath = tractate.Path,
+                        TalmudPdfDownloadable = tractate.Downloadable,
                     }));
                 }
 
@@ -1697,7 +1706,7 @@ public sealed class Dispatcher(
                         a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
                         a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
                         catalogToc.Coordinator, locator.Coordinator,
-                        (query, localFolder, limit) => hebrewBooks.Search(query, localFolder, limit).Books,
+                        (query, localFolder, limit, token) => hebrewBooks.Search(query, localFolder, limit, supersedePrevious: false, token).Books,
                         globalSearchSessions, ct)));
                 }
 

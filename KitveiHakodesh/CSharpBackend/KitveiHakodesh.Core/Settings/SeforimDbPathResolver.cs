@@ -112,6 +112,10 @@ namespace KitveiHakodesh.Core.Settings
         public static void ClearSavedPath() =>
             AppSettingsRegistry.Set(RegistryApp, RegistrySection, RegistryValueName, "");
 
+        /// <summary>Otzaria's library (it brings, and updates, its own Talmud Bavli scans).</summary>
+        public static string OtzariaDatabasePath =>
+            Path.Combine(UserProfile.RoamingAppData, "otzaria", "books", "seforim.db");
+
         /// <summary>Zayit's library (it comes without the Talmud scans Otzaria's has).</summary>
         public static string ZayitDatabasePath =>
             Path.Combine(UserProfile.RoamingAppData, "io.github.kdroidfilter.seforimapp", "databases", "seforim.db");
@@ -129,10 +133,9 @@ namespace KitveiHakodesh.Core.Settings
         /// </summary>
         public static string[] DefaultLocations()
         {
-            string appData = UserProfile.RoamingAppData;
             var list = new System.Collections.Generic.List<string>
             {
-                Path.Combine(appData, "otzaria", "books", "seforim.db"),
+                OtzariaDatabasePath,
                 ZayitDatabasePath,
             };
             list.AddRange(PardesDbLocation.Candidates());

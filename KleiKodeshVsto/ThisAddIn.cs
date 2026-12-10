@@ -34,6 +34,8 @@ namespace KleiKodesh
             DocDesignTaskPane.HangingWindowPatch.HangingWindowFix.Load();
             // Gap between footnote columns (native hook in this Word's memory; inert when off or on unknown builds)
             DocDesignTaskPane.FootnoteLayout.FootnoteLayoutFix.Load();
+            // Run-in footnotes: keeps the hidden footnote marks of documents that use it (see RunInFootnotes)
+            DocDesignTaskPane.FootnoteLayout.RunInFootnotes.Start(this.Application);
         }
 
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)

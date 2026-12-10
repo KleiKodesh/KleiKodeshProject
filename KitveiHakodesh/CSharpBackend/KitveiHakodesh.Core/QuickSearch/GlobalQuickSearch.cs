@@ -143,6 +143,23 @@ public sealed class GlobalQuickSearchSessions
     private readonly object _gate = new();
     private readonly List<(string Id, GlobalQuickSearchSession Session)> _open = new();
     private int _nextId;
+    private CancellationTokenSource? _latestSearch;
+
+    /// <summary>Starts a search: cancels the one still running (search-as-you-type, every keystroke
+    /// asks again), so a stale search never holds the sources the new one needs.</summary>
+    internal CancellationTokenSource BeginSearch(CancellationToken ct)
+    {
+        var mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try { Interlocked.Exchange(ref _latestSearch, mine)?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        return mine;
+    }
+
+    internal void EndSearch(CancellationTokenSource mine)
+    {
+        Interlocked.CompareExchange(ref _latestSearch, null, mine);
+        mine.Dispose();
+    }
 
     internal string Add(GlobalQuickSearchSession session)
     {
@@ -181,7 +198,27 @@ public static class GlobalQuickSearch
     public static async Task<GlobalQuickSearchResult> SearchAsync(
         string query, string fileQuery, string? hebrewBooksLocalFolder, int[] segmentOrder, int segmentMask,
         SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files,
-        Func<string, string?, int, List<HebrewBook>> hebrewBooksSearch, GlobalQuickSearchSessions sessions,
+        Func<string, string?, int, CancellationToken, List<HebrewBook>> hebrewBooksSearch, GlobalQuickSearchSessions sessions,
+        CancellationToken ct)
+    {
+        var mine = sessions.BeginSearch(ct);
+        try
+        {
+            return await SearchCoreAsync(query, fileQuery, hebrewBooksLocalFolder, segmentOrder, segmentMask,
+                catalog, files, hebrewBooksSearch, sessions, mine.Token);
+        }
+        catch (OperationCanceledException) when (mine.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // A newer search took over: same answer as a superseded catalog search (the page drops it).
+            return new GlobalQuickSearchResult { Catalog = new CatalogTocSearchResult { Superseded = true } };
+        }
+        finally { sessions.EndSearch(mine); }
+    }
+
+    private static async Task<GlobalQuickSearchResult> SearchCoreAsync(
+        string query, string fileQuery, string? hebrewBooksLocalFolder, int[] segmentOrder, int segmentMask,
+        SeforimDbCatalogIndexCoordinator catalog, LocalFileIndexCoordinator files,
+        Func<string, string?, int, CancellationToken, List<HebrewBook>> hebrewBooksSearch, GlobalQuickSearchSessions sessions,
         CancellationToken ct)
     {
         var result = new GlobalQuickSearchResult();
@@ -200,7 +237,8 @@ public static class GlobalQuickSearch
         }, ct);
         var hebrewBooksTask = Task.Run(() =>
         {
-            var books = hebrewBooksSearch(query, hebrewBooksLocalFolder, int.MaxValue);
+            var books = hebrewBooksSearch(query, hebrewBooksLocalFolder, int.MaxValue, ct);
+            ct.ThrowIfCancellationRequested();   // a cancelled HebrewBooks search answers empty, not with an error
             result.SourceMs[1] = (int)clock.ElapsedMilliseconds;
             return books;
         }, ct);

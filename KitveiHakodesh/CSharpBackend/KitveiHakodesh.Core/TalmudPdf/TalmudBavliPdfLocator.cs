@@ -8,9 +8,10 @@ using KitveiHakodesh.Core.Common;
 namespace KitveiHakodesh.Core.TalmudPdf
 {
     /// <summary>
-    /// Otzaria's per-tractate Talmud Bavli PDFs: a folder named after the Talmud Bavli category,
-    /// beside seforim.db (fallback: the same folder one level up, the library root), holding
-    /// "tractate title.pdf". A folder whose ".version" reads "installing" is skipped.
+    /// The per-tractate Talmud Bavli PDFs ("tractate title.pdf"): first Otzaria's own, a folder named
+    /// after the Talmud Bavli category beside the library's seforim.db (or one level up, the library
+    /// root) - wherever that library is; then the copy this app downloads beside itself
+    /// (<see cref="TalmudBavliPdfDownload.AppFolder"/>). A folder whose ".version" reads "installing" is skipped.
     /// </summary>
     public static class TalmudBavliPdfLocator
     {
@@ -22,10 +23,14 @@ namespace KitveiHakodesh.Core.TalmudPdf
 
         /// <summary>Full path of the tractate's PDF, or null when the book is not a tractate
         /// (e.g. a commentary) or no PDF is on disk.</summary>
-        public static string? TalmudPdfPathOf(int bookId)
+        public static string? TalmudPdfPathOf(int bookId) => Describe(bookId).Path;
+
+        /// <summary>The book as a Talmud Bavli tractate: its PDF on disk, or - when there is none
+        /// anywhere - that the scans can be downloaded beside the app (<see cref="TalmudBavliPdfDownload"/>).</summary>
+        public static TalmudBavliTractate Describe(int bookId)
         {
             string? seforimDbPath = SeforimDbPathResolver.Resolve().Path;
-            if (string.IsNullOrWhiteSpace(seforimDbPath) || !File.Exists(seforimDbPath)) return null;
+            if (string.IsNullOrWhiteSpace(seforimDbPath) || !File.Exists(seforimDbPath)) return TalmudBavliTractate.None;
 
             string? title = null;
             var categories = new List<string>();   // root first
@@ -36,12 +41,12 @@ namespace KitveiHakodesh.Core.TalmudPdf
                 categories.Add(folderTitle == null ? "" : folderTitle.Trim());
             }
 
-            if (string.IsNullOrWhiteSpace(title) || categories.Count == 0) return null;
-            if (!categories[0].StartsWith(TalmudBavliName, StringComparison.Ordinal)) return null;
-            if (categories.Count > 1 && !categories[1].StartsWith(SederPrefix, StringComparison.Ordinal)) return null;
+            if (string.IsNullOrWhiteSpace(title) || categories.Count == 0) return TalmudBavliTractate.None;
+            if (!categories[0].StartsWith(TalmudBavliName, StringComparison.Ordinal)) return TalmudBavliTractate.None;
+            if (categories.Count > 1 && !categories[1].StartsWith(SederPrefix, StringComparison.Ordinal)) return TalmudBavliTractate.None;
 
             string fileName = title!.Trim() + ".pdf";
-            if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+            if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return TalmudBavliTractate.None;
 
             foreach (string folder in CandidateFolders(seforimDbPath!))
             {
@@ -49,11 +54,11 @@ namespace KitveiHakodesh.Core.TalmudPdf
                 {
                     if (!Directory.Exists(folder) || IsInstalling(folder)) continue;
                     string path = Path.Combine(folder, fileName);
-                    if (File.Exists(path)) return path;
+                    if (File.Exists(path)) return new TalmudBavliTractate(path, false);
                 }
                 catch { /* unreadable folder - try the next one */ }
             }
-            return null;
+            return new TalmudBavliTractate(null, true);
         }
 
         private static IEnumerable<string> CandidateFolders(string seforimDbPath)
@@ -63,6 +68,7 @@ namespace KitveiHakodesh.Core.TalmudPdf
             yield return Path.Combine(dbFolder, TalmudBavliName);
             string? libraryRoot = Path.GetDirectoryName(dbFolder);
             if (!string.IsNullOrEmpty(libraryRoot)) yield return Path.Combine(libraryRoot, TalmudBavliName);
+            yield return TalmudBavliPdfDownload.AppFolder;
         }
 
         internal static bool IsInstalling(string folder)
@@ -71,5 +77,11 @@ namespace KitveiHakodesh.Core.TalmudPdf
             return File.Exists(versionFile)
                 && string.Equals(File.ReadAllText(versionFile).Trim(), "installing", StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    /// <summary>What <see cref="TalmudBavliPdfLocator.Describe"/> found: the PDF on disk, or whether it can be downloaded.</summary>
+    public sealed record TalmudBavliTractate(string? Path, bool Downloadable)
+    {
+        public static readonly TalmudBavliTractate None = new(null, false);
     }
 }

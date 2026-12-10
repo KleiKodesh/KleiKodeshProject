@@ -412,6 +412,8 @@ public sealed class HebrewBooksEditionsResult
     /// <summary>Otzaria's own PDF of this tractate when the book is a Talmud Bavli tractate
     /// and the PDF is on disk; otherwise null.</summary>
     public string? TalmudPdfPath { get; set; }
+    /// <summary>A tractate without its PDF whose library is not Otzaria's: the reader may download the scans.</summary>
+    public bool TalmudPdfDownloadable { get; set; }
 }
 
 /// <summary>Args for <c>listUserEditions</c>.</summary>

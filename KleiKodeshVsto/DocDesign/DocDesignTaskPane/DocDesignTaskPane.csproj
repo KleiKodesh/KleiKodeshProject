@@ -109,6 +109,7 @@
     <None Include="HebrewNumbering\native\unittest.py" />
     <Compile Include="FootnoteLayout\FootnoteLayoutFix.cs" />
     <Compile Include="FootnoteLayout\FootnoteLayoutViewModel.cs" />
+    <Compile Include="FootnoteLayout\RunInFootnotes.cs" />
     <Content Include="FootnoteLayout\native\ftnlay.dll">
       <Link>ftnlay.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

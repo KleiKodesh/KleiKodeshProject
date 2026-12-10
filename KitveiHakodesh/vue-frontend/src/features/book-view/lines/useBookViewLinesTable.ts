@@ -107,6 +107,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const hebrewBooksEditions = ref<HebrewBooksEdition[]>([])
   /** Otzaria's own tractate PDF for this book (Talmud Bavli), or null. */
   const hebrewBooksTalmudPdfPath = ref<string | null>(null)
+  const hebrewBooksTalmudPdfDownloadable = ref(false)
 
   let currentBookId: number | undefined
   // The reader's latest window: eviction keeps the text around it.
@@ -375,6 +376,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     activeVersionId.value = null
     hebrewBooksEditions.value = []
     hebrewBooksTalmudPdfPath.value = null
+    hebrewBooksTalmudPdfDownloadable.value = false
     lineCharacterCounts.value = null
     void getLineCharCounts(id)
       .then((counts) => { if (currentBookId === id) lineCharacterCounts.value = counts?.length ? counts : null })
@@ -419,6 +421,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
       if (currentBookId !== id) return
       hebrewBooksEditions.value = result.editions
       hebrewBooksTalmudPdfPath.value = result.talmudPdfPath
+      hebrewBooksTalmudPdfDownloadable.value = result.talmudPdfDownloadable
     }, (error) => console.error(`[book-view] book ${id}: reading the HebrewBooks editions failed`, error))
     try {
       const rows = await getBookVersions(id)
@@ -455,5 +458,6 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     versions, activeVersionId, setVersion,
     hebrewBooksEditions,
     hebrewBooksTalmudPdfPath,
+    hebrewBooksTalmudPdfDownloadable,
   }
 }

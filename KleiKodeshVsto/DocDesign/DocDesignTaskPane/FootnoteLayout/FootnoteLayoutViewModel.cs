@@ -29,6 +29,20 @@ namespace DocDesignTaskPane.FootnoteLayout
             }
         }
 
+        public bool IsRunInAvailable => FootnoteLayoutFix.IsRunInActive;
+
+        /// <summary>Run-in footnotes for the active document (stored in the document).</summary>
+        public bool RunIn
+        {
+            get { try { var d = Vsto.Application?.Documents.Count > 0 ? Vsto.ActiveDocument : null; return d != null && RunInFootnotes.IsOn(d); } catch { return false; } }
+            set
+            {
+                try { var d = Vsto.ActiveDocument; if (d != null && RunInFootnotes.IsOn(d) != value) RunInFootnotes.Set(d, value); }
+                catch { }
+                OnPropertyChanged(nameof(RunIn));
+            }
+        }
+
         void Changed([System.Runtime.CompilerServices.CallerMemberName] string name = null)
         {
             OnPropertyChanged(name);
