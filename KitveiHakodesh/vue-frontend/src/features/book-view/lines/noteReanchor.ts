@@ -51,28 +51,38 @@ function collapseSpaces(text: string): string {
   return text.replace(/\s+/g, ' ')
 }
 
-/** Notes with offsets fixed by their quote where the stored offsets no longer hold it. */
+/** Notes with offsets fixed by their quote where the stored offsets no longer hold it.
+ *  A note with no stored place (offsets 0..0 - a note read from Otzaria's notes file, which
+ *  keeps no offsets of ours) goes on its quote, and on its whole line when the quote is not
+ *  found there. */
 export function reanchorNotesByQuote(content: string, notes: Note[]): Note[] {
   let text: string | null = null
   let changed: Note[] | null = null
+  const place = (index: number, startOffset: number, endOffset: number) => {
+    changed ??= notes.slice()
+    changed[index] = { ...notes[index]!, startOffset, endOffset }
+  }
   notes.forEach((note, index) => {
+    const unplaced = note.startOffset === 0 && note.endOffset === 0
     const quote = quoteOnFirstLine(note.quote ?? '')
-    if (!quote) return
+    if (!quote && !unplaced) return
     text ??= annotationOffsetText(content)
-    const stored = text.slice(note.startOffset, note.endOffset)
-    // The quote is rendered text: whitespace runs come out as one space.
-    if (collapseSpaces(stored).trim() === collapseSpaces(quote)) return
-    if (text.slice(note.startOffset, note.startOffset + quote.length) === quote) return
-    // An entity or a whitespace run at the stored place cannot be compared with the quote:
-    // the note may be right, so it is never moved on that.
-    if (stored.includes(ENTITY_PLACEHOLDER) || /\s\s|[^\S ]/.test(stored)) return
+    if (!quote) { place(index, 0, text.length); return }
+    if (!unplaced) {
+      const stored = text.slice(note.startOffset, note.endOffset)
+      // The quote is rendered text: whitespace runs come out as one space.
+      if (collapseSpaces(stored).trim() === collapseSpaces(quote)) return
+      if (text.slice(note.startOffset, note.startOffset + quote.length) === quote) return
+      // An entity or a whitespace run at the stored place cannot be compared with the quote:
+      // the note may be right, so it is never moved on that.
+      if (stored.includes(ENTITY_PLACEHOLDER) || /\s\s|[^\S ]/.test(stored)) return
+    }
     let best = -1
     for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
       if (best === -1 || Math.abs(at - note.startOffset) < Math.abs(best - note.startOffset)) best = at
     }
-    if (best === -1) return
-    changed ??= notes.slice()
-    changed[index] = { ...note, startOffset: best, endOffset: best + quote.length }
+    if (best !== -1) place(index, best, best + quote.length)
+    else if (unplaced) place(index, 0, text.length)
   })
   return changed ?? notes
 }

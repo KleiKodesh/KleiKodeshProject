@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace KitveiHakodesh.Core.UserAnnotations
 {
@@ -17,6 +18,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
     {
         private readonly string _databasePath;
         private readonly UserAnnotationQueries _queries;
+        private readonly OtzariaPersonalNotes? _otzariaNotes;
         private readonly object _createLock = new();
         private bool _created;
 
@@ -36,8 +38,17 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return Path.Combine(folder, "Settings", "user_settings.db");
         }
 
-        public UserAnnotationStore(string databasePath)
+        public UserAnnotationStore(string databasePath) : this(databasePath, null) { }
+
+        /// <summary>
+        /// <paramref name="otzariaNotes"/>: Otzaria's notes file, when the library is Otzaria's
+        /// (<see cref="OtzariaPersonalNotes.Locate"/>). Then the notes of main-library books are
+        /// read from both files and new ones are written to Otzaria's only; highlights,
+        /// bookmarks and the notes of extra libraries stay here (issue #412).
+        /// </summary>
+        public UserAnnotationStore(string databasePath, OtzariaPersonalNotes? otzariaNotes)
         {
+            _otzariaNotes = otzariaNotes;
             if (string.IsNullOrWhiteSpace(databasePath))
                 throw new ArgumentException("databasePath is required", nameof(databasePath));
 
@@ -82,14 +93,16 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public (List<UserNote> Notes, List<UserHighlight> Highlights) GetNotesAndHighlightsForLines(List<long> bookIds, List<long> lineIds)
         {
             EnsureCreated();
-            return _queries.ReadNotesAndHighlightsForLines(bookIds ?? new(), lineIds ?? new());
+            var (notes, highlights) = _queries.ReadNotesAndHighlightsForLines(bookIds ?? new(), lineIds ?? new());
+            return (WithOtzariaNotesOfLines(notes, lineIds), highlights);
         }
 
         /// <summary>The notes and highlights on the given lines, whatever their books.</summary>
         public (List<UserNote> Notes, List<UserHighlight> Highlights) GetNotesAndHighlightsOfLines(List<long> lineIds)
         {
             EnsureCreated();
-            return _queries.ReadNotesAndHighlightsOfLines(lineIds ?? new());
+            var (notes, highlights) = _queries.ReadNotesAndHighlightsOfLines(lineIds ?? new());
+            return (WithOtzariaNotesOfLines(notes, lineIds), highlights);
         }
 
         /// <summary>Applies highlight edits in ONE transaction: all or none. Per edit, the new id
@@ -104,20 +117,29 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public UserNoteList GetNotes(List<long> bookIds, List<long> lineIds)
         {
             EnsureCreated();
-            return new UserNoteList { Notes = _queries.ReadNotes(bookIds ?? new(), lineIds ?? new()) };
+            var books = new HashSet<long>(bookIds ?? new());
+            var notes = WithOtzariaNotesOfLines(_queries.ReadNotes(bookIds ?? new(), lineIds ?? new()), lineIds);
+            return new UserNoteList { Notes = notes.Where(n => books.Contains(n.BookId)).ToList() };
         }
 
         /// <summary>Every note of one book, in reading order (the side bar notes tab).</summary>
         public UserNoteList GetBookNotes(long bookId)
         {
             EnsureCreated();
-            return new UserNoteList { Notes = _queries.ReadNotesOfBook(bookId) };
+            var notes = _queries.ReadNotesOfBook(bookId);
+            if (_otzariaNotes is not null && OtzariaPersonalNotes.Holds(bookId))
+                notes = notes.Concat(_otzariaNotes.ReadNotesOfBook(bookId))
+                    .OrderBy(n => n.LineId).ThenBy(n => n.StartOffset).ToList();
+            return new UserNoteList { Notes = notes };
         }
 
         /// <summary>A new, empty note on a range of a line; returns it with its id and times.</summary>
         public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote)
         {
             EnsureCreated();
+            if (_otzariaNotes is not null && OtzariaPersonalNotes.Holds(bookId)
+                && _otzariaNotes.AddNote(bookId, lineId, quote ?? "") is { } shared)
+                return shared;
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var note = new UserNote
             {
@@ -132,6 +154,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public long UpdateNoteText(long id, string text)
         {
             EnsureCreated();
+            if (OtzariaPersonalNotes.IsOtzariaNoteId(id)) return OtzariaNotes.UpdateNoteText(id, text ?? "");
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _queries.UpdateNoteText(id, text ?? "", now);
             return now;
@@ -140,6 +163,7 @@ namespace KitveiHakodesh.Core.UserAnnotations
         public void DeleteNote(long id)
         {
             EnsureCreated();
+            if (OtzariaPersonalNotes.IsOtzariaNoteId(id)) { OtzariaNotes.DeleteNote(id); return; }
             _queries.DeleteNote(id);
         }
 
@@ -176,7 +200,49 @@ namespace KitveiHakodesh.Core.UserAnnotations
             _queries.DeleteInBookRange(lo, hi);
         }
 
-        /// <summary>Deletes ALL the user's highlights, notes, bookmarks and added editions (every library, the main one too).</summary>
+        /// <summary>Whether Otzaria's notes file is in use, and how many of our notes could move
+        /// into it (the notes of main-library books still in user_settings.db).</summary>
+        public OtzariaNotesState GetOtzariaNotesState()
+        {
+            if (_otzariaNotes is null) return new OtzariaNotesState();
+            EnsureCreated();
+            // Only notes that can move: one whose line left the library stays here, and must not
+            // bring the question back on every start.
+            var ours = _queries.ReadNotesInBookRange(1, SeforimDb.SeforimDbLibraryId.SmallIdBand - 1)
+                .Where(n => OtzariaPersonalNotes.Holds(n.BookId)).ToList();
+            return new OtzariaNotesState { Shared = true, NotesToMove = _otzariaNotes.CountMovable(ours) };
+        }
+
+        /// <summary>
+        /// Moves our notes of main-library books into Otzaria's file: written there in one
+        /// transaction, then deleted here in one. Interrupted between the two, a second run finds
+        /// them there and only deletes them here. A note whose line is no longer in the library
+        /// stays here. Returns how many moved.
+        /// </summary>
+        public long MoveNotesToOtzaria()
+        {
+            EnsureCreated();
+            var ours = _queries.ReadNotesInBookRange(1, SeforimDb.SeforimDbLibraryId.SmallIdBand - 1)
+                .Where(n => OtzariaPersonalNotes.Holds(n.BookId)).ToList();
+            var moved = OtzariaNotes.WriteMovedNotes(ours);
+            _queries.DeleteNotes(moved);
+            return moved.Count;
+        }
+
+        private OtzariaPersonalNotes OtzariaNotes =>
+            _otzariaNotes ?? throw new InvalidOperationException("Otzaria's notes file is not in use for this library.");
+
+        /// <summary>Our notes on these lines and Otzaria's, in line order.</summary>
+        private List<UserNote> WithOtzariaNotesOfLines(List<UserNote> ours, List<long>? lineIds)
+        {
+            if (_otzariaNotes is null || lineIds is null || lineIds.Count == 0) return ours;
+            var shared = _otzariaNotes.ReadNotesOfLines(lineIds);
+            if (shared.Count == 0) return ours;
+            return ours.Concat(shared).OrderBy(n => n.LineId).ThenBy(n => n.StartOffset).ToList();
+        }
+
+        /// <summary>Deletes ALL the user's highlights, notes, bookmarks and added editions (every library, the main one too).
+        /// Notes in Otzaria's file are Otzaria's: they are not deleted.</summary>
         public void DeleteAll()
         {
             EnsureCreated();

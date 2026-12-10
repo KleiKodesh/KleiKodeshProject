@@ -364,5 +364,12 @@
       "medium": "Medium",
       "large": "Large"
     }
-  }
+  },
+  "otzariaNotesMoveTitle": "Move notes to Otzaria",
+  "otzariaNotesMoveDesc": "Your library is Otzaria's, and notes are now saved in Otzaria's notes file, so each note shows in both programs.\nYou have {count} older notes saved only here. Move them to Otzaria?\n(Highlight colors stay here: Otzaria has no saved highlights.)",
+  "otzariaNotesMoveConfirm": "Move",
+  "otzariaNotesMoveLater": "Not now",
+  "otzariaNotesMoveNever": "Don't ask again",
+  "otzariaNotesMoved": "{count} notes moved to Otzaria",
+  "otzariaNotesMoveFailed": "Moving the notes to Otzaria failed; the notes stayed here"
 }

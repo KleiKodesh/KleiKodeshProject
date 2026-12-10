@@ -11,6 +11,7 @@ import { useBookFont } from './useBookFont'
 import { ZOOM_CONFIG, PAGES_ZOOM_MIN } from '@/composables/useZoom'
 import { showToast } from '@/composables/useToast'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import BookViewOtzariaNotesMovePrompt from './BookViewOtzariaNotesMovePrompt.vue'
 import type { BookBookmark } from '@/stores/bookBookmarks'
 import BookViewToolbar from './BookViewToolbar.vue'
 import SplitPane from '@/components/SplitPane.vue'
@@ -814,6 +815,8 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
 
 <template>
   <div class="book-view" ref="bookViewRoot" :style="bookFontStyle">
+    <!-- Otzaria's library: offer once to move our older notes into its notes file (#412). -->
+    <BookViewOtzariaNotesMovePrompt />
     <!-- Word could not take the export: offer the same content as an HTML file. -->
     <ConfirmDialog
       v-if="exportFailedHtml"

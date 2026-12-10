@@ -257,6 +257,10 @@ public sealed class UpdateUserNoteArgs
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UpdateUserNoteResult { public long UpdatedAt { get; set; } }
 
+/// <summary>Result of <c>moveNotesToOtzaria</c>: how many notes moved into Otzaria's file.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class MoveNotesToOtzariaResult { public long Moved { get; set; } }
+
 /// <summary>Args for <c>deleteUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DeleteUserNoteArgs { public long Id { get; set; } }

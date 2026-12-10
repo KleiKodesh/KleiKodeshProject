@@ -3032,6 +3032,22 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal long? ReadLineIdAtIndex(long bookId, long lineIndex) => Scalar(SeforimDbSqlStrings.IdMapLineIdAt, bookId, lineIndex) as long?;
 
+            /// <summary>(line id, book id, lineIndex) of each given line that exists.</summary>
+            internal List<(long LineId, long BookId, long LineIndex)> ReadLinePlaces(IReadOnlyList<long> lineIds)
+            {
+                var list = new List<(long, long, long)>();
+                for (int start = 0; start < lineIds.Count; start += 500)
+                {
+                    int count = Math.Min(500, lineIds.Count - start);
+                    using var cmd = _conn.CreateCommand();
+                    cmd.CommandText = SeforimDbSqlStrings.LinePlacesOf(count);
+                    for (int i = 0; i < count; i++) cmd.Parameters.AddWithValue("@p" + i, lineIds[start + i]);
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read()) list.Add((r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)));
+                }
+                return list;
+            }
+
             internal string? ReadBookTitleById(long bookId)
             {
                 using var cmd = _conn.CreateCommand();

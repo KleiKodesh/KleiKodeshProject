@@ -43,3 +43,21 @@ describe('reanchorNotesByQuote - whitespace and entities', () => {
     expect(reanchorNotesByQuote('א&nbsp;ב x א ב', notes.map((n) => ({ ...n, endOffset: 3 })))[0]!.startOffset).toBe(0)
   })
 })
+
+describe('reanchorNotesByQuote - notes with no stored place (Otzaria)', () => {
+  it('places a 0..0 note on its words', () => {
+    const [placed] = reanchorNotesByQuote('אמר לו שלום עליך', [note(0, 0, 'שלום')])
+    expect([placed!.startOffset, placed!.endOffset]).toEqual([7, 11])
+  })
+  it('places a 0..0 note at the line start when its words begin the line', () => {
+    const [placed] = reanchorNotesByQuote('שלום עליך', [note(0, 0, 'שלום')])
+    expect([placed!.startOffset, placed!.endOffset]).toEqual([0, 4])
+  })
+  it('puts a 0..0 note whose words are not found on the whole line', () => {
+    const [placed] = reanchorNotesByQuote('<b>אב</b> גד', [note(0, 0, 'אין כזה')])
+    expect([placed!.startOffset, placed!.endOffset]).toEqual([0, 5])
+  })
+  it('draws the marker of a 0..0 note', () => {
+    expect(applyUserNoteMarkers('אב גד', [note(0, 0, '')])).toContain('גד<sup')
+  })
+})
