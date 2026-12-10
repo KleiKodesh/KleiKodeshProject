@@ -193,14 +193,29 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// own text only - the notes are searched separately (<see cref="SearchNotes"/>).</summary>
     public FastDocViewSearchResult Search(string documentId, string query, bool matchCase, int fromBlock, int maxBlocks,
         bool language = false, int maxWordDistance = int.MaxValue, bool requireOrdered = false) =>
-        Use(documentId, document =>
+        Use(documentId, (document, cachedSearch) =>
         {
             // The library search's query language, as the folder search read it (UserSpaceFolderSearchQuery); null for a single plain word.
+            // The cached search: after the document's first search, a query matches its cached search text, not the file.
             UserSpace.UserSpaceFolderSearchQuery? words = language ? CompiledQuery(documentId, "blocks", query ?? "", maxWordDistance, requireOrdered) : null;
-            WordDocumentSearchBatch batch = document.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
+            WordDocumentSearchBatch batch = cachedSearch.Search(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase, Query: words),
                                                             Math.Max(0, fromBlock), Math.Clamp(maxBlocks, 1, MaxBlocksPerSearch));
             return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
                                                  ProvisionalBlocks = batch.ProvisionalBlocks, Words = words?.TakeWords() ?? [], Language = words is not null };
+        });
+
+    /// <summary>Blocks one <see cref="SearchBlocks"/> call takes at most (the page sends a longer list in parts).</summary>
+    public const int MaxBlocksPerBlockListSearch = 20000;
+
+    /// <summary>A plain search over the listed blocks only (ascending, at most <see cref="MaxBlocksPerBlockListSearch"/>): the
+    /// previous query's hit blocks, for a query typed on from it - however widely they are spread, one call.</summary>
+    public FastDocViewSearchResult SearchBlocks(string documentId, string query, bool matchCase, int[] blocks) =>
+        Use(documentId, (document, cachedSearch) =>
+        {
+            int[] listed = blocks.Length > MaxBlocksPerBlockListSearch ? blocks[..MaxBlocksPerBlockListSearch] : blocks;
+            WordDocumentSearchBatch batch = cachedSearch.SearchBlocks(query ?? "", new WordDocumentSearchOptions(MatchCase: matchCase), listed);
+            return new FastDocViewSearchResult { HitBlocks = batch.HitBlocks, HitCounts = batch.HitCounts, NextBlock = batch.NextBlock, ReachedEnd = batch.ReachedEnd,
+                                                 ProvisionalBlocks = batch.ProvisionalBlocks, Words = [], Language = false };
         });
 
     /// <summary>
@@ -496,6 +511,12 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     }
 
     private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action)
+    {
+        try { return _documents.Use(documentId, action); }
+        catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }
+    }
+
+    private T Use<T>(string documentId, Func<IWordWindowedDocument, WordDocumentCachedSearch, T> action)
     {
         try { return _documents.Use(documentId, action); }
         catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }

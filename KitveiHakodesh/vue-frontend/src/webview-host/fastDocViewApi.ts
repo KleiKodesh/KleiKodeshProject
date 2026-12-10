@@ -158,6 +158,11 @@ export interface FastDocViewApi {
    */
   search(documentId: string, query: string, matchCase: boolean, fromBlock: number, maxBlocks: number, language?: FastDocViewSearchLanguage | null): Promise<FastDocViewSearchStep>
   /**
+   * A plain search over the listed blocks only (ascending; at most FAST_DOC_VIEW_SEARCH_BLOCK_LIST_MAX per call): the
+   * previous query's hit blocks, for a query typed on from it. Optional: a host without it narrows run by run.
+   */
+  searchBlocks?(documentId: string, query: string, matchCase: boolean, blocks: readonly number[]): Promise<FastDocViewSearchStep>
+  /**
    * Searches the NOTES - footnotes and endnotes, separately from the text (as the book view's
    * commentary panel search is separate from its lines): up to `maxNotes` notes from `fromNote`, in
    * the notes pane's own order. `hitBlocks` are note indexes; `nextBlock` the next note to continue from.
@@ -310,6 +315,9 @@ export const fastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewHeading[]>('fastDocViewHeadings', { documentId })) ?? [],
   search: async (documentId, query, matchCase, fromBlock, maxBlocks, language) =>
     (await serviceCall<FastDocViewSearchStep>('fastDocViewSearch', { documentId, query, matchCase, fromBlock, maxBlocks, language: !!language, maxWordDistance: language?.maxWordDistance, requireOrdered: language?.requireOrdered ?? false })) ??
+    { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
+  searchBlocks: async (documentId, query, matchCase, blocks) =>
+    (await serviceCall<FastDocViewSearchStep>('fastDocViewSearchBlocks', { documentId, query, matchCase, blocks: [...blocks] })) ??
     { hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true },
   searchNotes: async (documentId, query, matchCase, fromNote, maxNotes, language) =>
     (await serviceCall<FastDocViewSearchStep>('fastDocViewSearchNotes', { documentId, query, matchCase, fromNote, maxNotes, language: !!language, maxWordDistance: language?.maxWordDistance, requireOrdered: language?.requireOrdered ?? false })) ??

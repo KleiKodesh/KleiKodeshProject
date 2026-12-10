@@ -214,8 +214,12 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
   /** The last plain query that searched the WHOLE final document, and its hit blocks: a query extending it (typed on)
    * can only match inside those blocks, so it searches them alone. Null when the last run did not finish. */
   let lastFullRun: { documentId: string; text: string; hitBlocks: readonly number[] } | null = null
-  /** More separate runs of previous hits than this: one scan of the whole document is cheaper than a call per run. */
+  /** More separate runs of previous hits than this: one scan of the whole document is cheaper than a call per run
+   * (only without the host's block-list search, which takes any number of hit blocks in one call). */
   const MAX_NARROWED_RUNS = 40
+  /** Blocks per block-list search call (the service's FastDocViewOpenDocuments.MaxBlocksPerBlockListSearch). */
+  const BLOCK_LIST_MAX = 20000
+  const searchBlocks = options.scope === 'notes' ? undefined : options.api.searchBlocks?.bind(options.api)
 
   /** The runs of adjacent blocks among `blocks` (ascending), each at most one search step long: [first, count]. */
   function blockRuns(blocks: readonly number[]): [number, number][] {
@@ -261,23 +265,36 @@ export function useFastDocViewSearch(options: FastDocViewSearchOptions) {
     const isPlain = !options.language?.(text)
     const isFinal = options.isIndexComplete?.() ?? true
     // Typed on from a finished plain search: only its hit blocks can match the longer text.
-    const narrowed = previousRun && isPlain && isFinal && previousRun.documentId === documentId && text.trim() !== previousRun.text.trim() &&
-      text.includes(previousRun.text.trim()) ? blockRuns(previousRun.hitBlocks) : null
-    if (narrowed && narrowed.length <= MAX_NARROWED_RUNS) {
+    const narrowedBlocks = previousRun && isPlain && isFinal && previousRun.documentId === documentId && text.trim() !== previousRun.text.trim() &&
+      text.includes(previousRun.text.trim()) ? previousRun.hitBlocks : null
+    const narrowedRuns = narrowedBlocks && !searchBlocks ? blockRuns(narrowedBlocks) : null
+    if (narrowedBlocks && (searchBlocks || narrowedRuns!.length <= MAX_NARROWED_RUNS)) {
       try {
         const blocks: number[] = []
         const counts: number[] = []
-        for (const [first, count] of narrowed) {
-          const step = await searchStep(documentId, text, first, count)
-          if (!isCurrent()) return
+        const take = (step: FastDocViewSearchStep, first = 0, end = Infinity) => {
           for (let i = 0; i < step.hitBlocks.length; i++) {
             const block = step.hitBlocks[i]!
-            if (block < first || block >= first + count) continue
+            if (block < first || block >= end) continue
             blocks.push(block)
             counts.push(Math.max(1, step.hitCounts[i] ?? 1))
           }
         }
-        // every narrowed run answered: the new results replace the old in one publish
+        if (searchBlocks) {
+          // the previous hit blocks, however widely spread: one block-list call per BLOCK_LIST_MAX blocks
+          for (let first = 0; first < narrowedBlocks.length; first += BLOCK_LIST_MAX) {
+            const step = await searchBlocks(documentId, text, false, narrowedBlocks.slice(first, first + BLOCK_LIST_MAX))
+            if (!isCurrent()) return
+            take(step)
+          }
+        } else {
+          for (const [first, count] of narrowedRuns!) {
+            const step = await searchStep(documentId, text, first, count)
+            if (!isCurrent()) return
+            take(step, first, first + count)
+          }
+        }
+        // every narrowed part answered: the new results replace the old in one publish
         start()
         insertMatches(SearchMatchIndex.fromRowCounts(blocks, counts))
         lastFullRun = { documentId, text, hitBlocks: blocks }

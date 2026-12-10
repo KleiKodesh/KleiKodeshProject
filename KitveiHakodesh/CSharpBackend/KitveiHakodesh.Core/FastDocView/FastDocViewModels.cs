@@ -116,6 +116,16 @@ public sealed class FastDocViewPicture
     public byte[] Bytes { get; set; } = [];
 }
 
+/// <summary>A plain search over the listed blocks only (ascending): the previous query's hit blocks, for a query typed on from it.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSearchBlocksArgs
+{
+    public string DocumentId { get; set; } = "";
+    public string Query { get; set; } = "";
+    public bool MatchCase { get; set; }
+    public int[] Blocks { get; set; } = [];
+}
+
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewSearchArgs
 {
