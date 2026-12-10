@@ -35,4 +35,4 @@ jobs:
           rig/HebrewBooksCatalogSearchCompare.exe \
             "$GITHUB_WORKSPACE/code/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/HebrewBooks/HebrewBooksCatalog.db" \
             'C:/hbwork' | tee compare.txt
-          echo; echo "SUMMARY"; grep -E '^(SIZE|RESULTS|TIMING)' compare.txt
+          echo; echo "SUMMARY"; grep -E "^(SIZE|RESULTS|TIMING|TYPING)" compare.txt

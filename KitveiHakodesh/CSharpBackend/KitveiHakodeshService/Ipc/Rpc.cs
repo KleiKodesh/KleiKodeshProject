@@ -353,6 +353,10 @@ public sealed class HbSearchArgs
 public sealed class HbSearchResult
 {
     public List<HebrewBook> Books { get; set; } = new();
+
+    /// <summary>A newer <c>hbSearch</c> started before this one finished: it was cancelled and
+    /// <see cref="Books"/> is empty; the caller drops the answer.</summary>
+    public bool Superseded { get; set; }
 }
 
 /// <summary>Args for <c>triggerHbDownload</c> / <c>restoreHbPdf</c> — download/serve a book's PDF

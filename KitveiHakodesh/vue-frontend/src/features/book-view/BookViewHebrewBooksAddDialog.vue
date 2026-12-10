@@ -33,8 +33,9 @@ const runSearch = useDebounceFn(async (value: string) => {
   isSearching.value = true
   const books = await searchHbCatalog(value, settings.hebrewBooksLocalFolder || undefined)
   if (mine !== generation) return
-  results.value = books
   isSearching.value = false
+  if (books === null) return
+  results.value = books
 }, 200)
 
 function onInput() {

@@ -72,18 +72,27 @@ export function useHebrewBooks() {
     }
   }
 
+  // Each run's number: an answer that comes back after a newer run started is dropped, so a
+  // slow older search never overwrites the list (the service also cancels it: superseded).
+  let searchGeneration = 0
+
   const runSearch = useDebounceFn(async (term: string) => {
+    const mine = ++searchGeneration
     try {
       if (!term.trim()) {
-        books.value = await history.getHistory()
+        const historyBooks = await history.getHistory()
+        if (mine !== searchGeneration) return
+        books.value = historyBooks
         await refreshLocalFileIdsFromHistory(books.value)
       } else {
-        books.value = await searchHbCatalog(term, settings.hebrewBooksLocalFolder || undefined)
+        const found = await searchHbCatalog(term, settings.hebrewBooksLocalFolder || undefined)
+        if (mine !== searchGeneration || found === null) return
+        books.value = found
         applyLocalFileIdsFromSearchResults(books.value)
       }
     } finally {
-      // A newer term is still on its way: its own run ends the spinner.
-      if (term === searchTerm.value) isSearching.value = false
+      // A newer run is still on its way: its own run ends the spinner.
+      if (mine === searchGeneration) isSearching.value = false
     }
   }, 200)
 

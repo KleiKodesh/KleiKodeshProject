@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using Microsoft.Data.Sqlite;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.SeforimDbCatalog;
@@ -31,21 +32,44 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// <summary>
         /// The word index over each book's title, author and categories, AFTER the catalog
         /// tokenizer (abbreviations expanded, punctuation and vowel points dropped, lowercased):
-        /// contentless, rowid = book id. Tokenizer 'ascii' splits only at the spaces between our
-        /// tokens. Built by <see cref="BuildSearchIndex"/> in CI whenever the catalog or the
-        /// tokenizer changes (.github/workflows/hebrewbooks-catalog-index.yml).
+        /// contentless; rowid = the book's place in title order (<see cref="OrderTable"/>), so
+        /// the first hits by title are the smallest rowids and no hit list is ever sorted.
+        /// Tokenizer 'ascii' splits only at the spaces between our tokens. Built by
+        /// <see cref="BuildSearchIndex"/> in CI whenever the catalog or the tokenizer changes
+        /// (.github/workflows/hebrewbooks-catalog-index.yml).
         /// </summary>
         private const string SearchTable = "hebrewBooksSearch";
 
-        private const string CreateSearchTableSql =
+        /// <summary>rank (= the index rowid, title order) -> book id.</summary>
+        private const string OrderTable = "hebrewBooksSearchOrder";
+
+        /// <summary>Every distinct index word, as a plain table: scanning it for a fragment is
+        /// several times faster than reading the same list through fts5vocab.</summary>
+        private const string WordsTable = "hebrewBooksSearchWords";
+
+        private const string CreateSearchTablesSql =
             "DROP TABLE IF EXISTS " + SearchTable + ";"
-            + "CREATE VIRTUAL TABLE " + SearchTable + " USING fts5(text, content='', detail=none, tokenize='ascii')";
+            + "DROP TABLE IF EXISTS " + OrderTable + ";"
+            + "DROP TABLE IF EXISTS " + WordsTable + ";"
+            + "CREATE VIRTUAL TABLE " + SearchTable + " USING fts5(text, content='', detail=none, tokenize='ascii');"
+            + "CREATE TABLE " + OrderTable + "(rank INTEGER PRIMARY KEY, id INTEGER NOT NULL);"
+            + "CREATE TABLE " + WordsTable + "(word TEXT NOT NULL)";
 
         private const string InsertSearchRowSql =
-            "INSERT INTO " + SearchTable + "(rowid, text) VALUES (@id, @text)";
+            "INSERT INTO " + SearchTable + "(rowid, text) VALUES (@rank, @text);"
+            + "INSERT INTO " + OrderTable + "(rank, id) VALUES (@rank, @id)";
 
+        private const string FillWordsTableSql =
+            "CREATE VIRTUAL TABLE temp.buildWords USING fts5vocab(main, " + SearchTable + ", row);"
+            + "INSERT INTO " + WordsTable + "(word) SELECT term FROM temp.buildWords;"
+            + "DROP TABLE temp.buildWords";
+
+        private const string SearchTextExpression =
+            "coalesce(title,'') || ' ' || coalesce(author,'') || ' ' || coalesce(categories,'')";
+
+        /// <summary>Title order; id breaks ties so the order is stable.</summary>
         private const string SelectSearchTextSourceSql =
-            "SELECT id, coalesce(title,'') || ' ' || coalesce(author,'') || ' ' || coalesce(categories,'') FROM hebrewBooks";
+            "SELECT id, " + SearchTextExpression + " FROM hebrewBooks ORDER BY title, id";
 
         private const string OptimizeSearchTableSql =
             "INSERT INTO " + SearchTable + "(" + SearchTable + ") VALUES('optimize')";
@@ -55,7 +79,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private const string SourceHashTable = "hebrewBooksSearchSource";
 
         private const string SelectSourceHashSql =
-            "SELECT hash FROM " + SourceHashTable + " WHERE (SELECT count(*) FROM sqlite_master WHERE name = '" + SearchTable + "') = 1";
+            "SELECT hash FROM " + SourceHashTable + " WHERE (SELECT count(*) FROM sqlite_master WHERE name = '" + WordsTable + "') = 1";
 
         private const string SourceHashTableExistsSql =
             "SELECT count(*) FROM sqlite_master WHERE name = '" + SourceHashTable + "'";
@@ -65,13 +89,12 @@ namespace KitveiHakodesh.Core.HebrewBooks
             + "CREATE TABLE " + SourceHashTable + "(hash TEXT NOT NULL);"
             + "INSERT INTO " + SourceHashTable + "(hash) VALUES (@hash)";
 
-        /// <summary>The index's word list and its per-word book list (fts5vocab), per connection.</summary>
-        private const string CreateVocabularyTablesSql =
-            "CREATE VIRTUAL TABLE IF NOT EXISTS temp.searchWords USING fts5vocab(main, " + SearchTable + ", row);"
-            + "CREATE VIRTUAL TABLE IF NOT EXISTS temp.searchWordBooks USING fts5vocab(main, " + SearchTable + ", instance)";
+        /// <summary>The index's per-word book list (fts5vocab), per connection.</summary>
+        private const string CreateWordBooksTableSql =
+            "CREATE VIRTUAL TABLE IF NOT EXISTS temp.searchWordBooks USING fts5vocab(main, " + SearchTable + ", instance)";
 
         private const string SelectWordsContainingSql =
-            "SELECT term FROM temp.searchWords WHERE instr(term, @fragment) > 0";
+            "SELECT word FROM " + WordsTable + " WHERE instr(word, @fragment) > 0";
 
         private const string SelectBooksMatchingSql =
             "SELECT rowid FROM " + SearchTable + " WHERE " + SearchTable + " MATCH @match";
@@ -79,12 +102,23 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private const string SelectBooksWithWordContainingSql =
             "SELECT DISTINCT doc FROM temp.searchWordBooks WHERE instr(term, @fragment) > 0";
 
-        private const string SelectBooksByIdSql =
-            SelectColumns + " WHERE id IN (SELECT value FROM json_each(@ids)) ORDER BY title LIMIT @limit";
+        private const string SelectBooksByRankSql =
+            "SELECT h.id, h.title, h.author, h.placeOfPublication, h.year, h.pageCount, h.categories"
+            + " FROM " + OrderTable + " o JOIN hebrewBooks h ON h.id = o.id"
+            + " WHERE o.rank IN (SELECT value FROM json_each(@ranks)) ORDER BY o.rank";
+
+        private const string SelectSearchTextByRankSql =
+            "SELECT o.rank, " + SearchTextExpression
+            + " FROM " + OrderTable + " o JOIN hebrewBooks h ON h.id = o.id"
+            + " WHERE o.rank IN (SELECT value FROM json_each(@ranks))";
 
         /// <summary>A fragment inside more index words than this (a 1-2 letter fragment) reads its
         /// books from the per-word book list instead of one MATCH over a huge OR.</summary>
         private const int MaxMatchWords = 200;
+
+        /// <summary>Narrowing checks the previous hits in C# (tokenizing their text) only up to
+        /// this many; past it the index is faster.</summary>
+        private const int MaxNarrowCandidates = 5000;
 
         private readonly string _databasePath;
 
@@ -113,11 +147,17 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// Books whose title, author or categories contain EVERY word of the query.
         /// Sorted by title, capped at <paramref name="limit"/>.
         ///
+        /// With a <paramref name="session"/> (search-as-you-type), a query that only narrows the
+        /// session's previous one (see <see cref="Narrows"/>) checks just the previous hits instead
+        /// of the whole catalog; the result is exactly what a fresh search returns.
+        ///
         /// When <paramref name="localFolder"/> is given, each result is stamped with whether
         /// {id}.pdf is already sitting there — one <c>File.Exists</c> per row, which is why
-        /// the limit exists.
+        /// the limit exists. Throws <see cref="OperationCanceledException"/> once
+        /// <paramref name="ct"/> is cancelled (checked between index lookups and result rows).
         /// </summary>
-        public List<HebrewBook> Search(string query, string? localFolder = null, int limit = DefaultSearchLimit)
+        public List<HebrewBook> Search(string query, string? localFolder = null, int limit = DefaultSearchLimit,
+            CancellationToken ct = default, HebrewBooksCatalogSearchSession? session = null)
         {
             var books = new List<HebrewBook>();
             if (!IsAvailable || string.IsNullOrWhiteSpace(query)) return books;
@@ -131,46 +171,30 @@ namespace KitveiHakodesh.Core.HebrewBooks
             if (limit <= 0) limit = DefaultSearchLimit;
 
             using var connection = SqliteConnectionFactory.OpenCorpusRead(_databasePath);
-            using (var vocabulary = connection.CreateCommand())
-            {
-                vocabulary.CommandText = CreateVocabularyTablesSql;
-                vocabulary.ExecuteNonQuery();
-            }
 
-            // A book matches when it has, for EVERY query token, one alternative whose every word
-            // is inside one of the book's index words (what LIKE '%word%' did on the tokenized row).
-            HashSet<int>? matches = null;
-            foreach (var token in tokens)
-            {
-                var tokenBooks = new HashSet<int>();
-                foreach (var alternative in token.Alternatives)
-                {
-                    HashSet<int>? alternativeBooks = null;
-                    foreach (var word in alternative)
-                    {
-                        var wordBooks = BooksWithWordContaining(connection, word);
-                        if (alternativeBooks == null) alternativeBooks = wordBooks;
-                        else alternativeBooks.IntersectWith(wordBooks);
-                        if (alternativeBooks.Count == 0) break;
-                    }
-                    if (alternativeBooks != null) tokenBooks.UnionWith(alternativeBooks);
-                }
-                if (matches == null) matches = tokenBooks;
-                else matches.IntersectWith(tokenBooks);
-                if (matches.Count == 0) return books;
-            }
-            if (matches == null || matches.Count == 0) return books;
+            HashSet<int>? previous = session?.HitsNarrowedBy(tokens);
+            HashSet<int> matches = previous != null && previous.Count <= MaxNarrowCandidates
+                ? FilterCandidates(connection, previous, tokens, ct)
+                : SearchIndex(connection, tokens, ct);
+            session?.Remember(tokens, matches);
+            if (matches.Count == 0) return books;
+
+            // Ranks are title order: the first `limit` ranks are the page, no sort of the hits.
+            var page = new List<int>(matches);
+            page.Sort();
+            if (page.Count > limit) page.RemoveRange(limit, page.Count - limit);
 
             bool stampLocalFiles = !string.IsNullOrWhiteSpace(localFolder);
 
             using var command = connection.CreateCommand();
-            command.CommandText = SelectBooksByIdSql;
-            command.Parameters.AddWithValue("@ids", "[" + string.Join(",", matches) + "]");
-            command.Parameters.AddWithValue("@limit", limit);
+            command.CommandText = SelectBooksByRankSql;
+            command.Parameters.AddWithValue("@ranks", "[" + string.Join(",", page) + "]");
 
+            ct.ThrowIfCancellationRequested();
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
+                ct.ThrowIfCancellationRequested();
                 var book = new HebrewBook
                 {
                     Id = reader.GetInt32(0),
@@ -194,7 +218,86 @@ namespace KitveiHakodesh.Core.HebrewBooks
             return books;
         }
 
-        /// <summary>Ids of the books with an index word that contains <paramref name="fragment"/>.</summary>
+        /// <summary>
+        /// Ranks of the books that have, for EVERY query token, one alternative whose every word
+        /// is inside one of the book's index words (what LIKE '%word%' did on the tokenized row).
+        /// </summary>
+        private static HashSet<int> SearchIndex(SqliteConnection connection,
+            List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, CancellationToken ct)
+        {
+            HashSet<int>? matches = null;
+            foreach (var token in tokens)
+            {
+                var tokenBooks = new HashSet<int>();
+                foreach (var alternative in token.Alternatives)
+                {
+                    HashSet<int>? alternativeBooks = null;
+                    foreach (var word in alternative)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var wordBooks = BooksWithWordContaining(connection, word);
+                        if (alternativeBooks == null) alternativeBooks = wordBooks;
+                        else alternativeBooks.IntersectWith(wordBooks);
+                        if (alternativeBooks.Count == 0) break;
+                    }
+                    if (alternativeBooks != null) tokenBooks.UnionWith(alternativeBooks);
+                }
+                if (matches == null) matches = tokenBooks;
+                else matches.IntersectWith(tokenBooks);
+                if (matches.Count == 0) break;
+            }
+            return matches ?? new HashSet<int>();
+        }
+
+        /// <summary>
+        /// The <paramref name="candidates"/> (ranks) that match <paramref name="tokens"/>: each
+        /// candidate's text tokenized here by the same tokenizer the index was built with, then
+        /// the same rule as <see cref="SearchIndex"/>.
+        /// </summary>
+        private static HashSet<int> FilterCandidates(SqliteConnection connection, HashSet<int> candidates,
+            List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, CancellationToken ct)
+        {
+            var matches = new HashSet<int>();
+            if (candidates.Count == 0) return matches;
+
+            using var command = connection.CreateCommand();
+            command.CommandText = SelectSearchTextByRankSql;
+            command.Parameters.AddWithValue("@ranks", "[" + string.Join(",", candidates) + "]");
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                var words = SeforimDbCatalogTextNormalizer.Tokenize(reader.GetString(1));
+                if (MatchesAllTokens(words, tokens)) matches.Add(reader.GetInt32(0));
+            }
+            return matches;
+        }
+
+        private static bool MatchesAllTokens(List<string> words, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens)
+        {
+            foreach (var token in tokens)
+            {
+                bool tokenMatched = false;
+                foreach (var alternative in token.Alternatives)
+                {
+                    bool all = true;
+                    foreach (var fragment in alternative)
+                        if (!AnyWordContains(words, fragment)) { all = false; break; }
+                    if (all) { tokenMatched = true; break; }
+                }
+                if (!tokenMatched) return false;
+            }
+            return true;
+        }
+
+        private static bool AnyWordContains(List<string> words, string fragment)
+        {
+            foreach (var word in words)
+                if (word.Contains(fragment, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>Ranks of the books with an index word that contains <paramref name="fragment"/>.</summary>
         private static HashSet<int> BooksWithWordContaining(SqliteConnection connection, string fragment)
         {
             var books = new HashSet<int>();
@@ -222,6 +325,11 @@ namespace KitveiHakodesh.Core.HebrewBooks
             }
             else
             {
+                using (var create = connection.CreateCommand())
+                {
+                    create.CommandText = CreateWordBooksTableSql;
+                    create.ExecuteNonQuery();
+                }
                 lookup.CommandText = SelectBooksWithWordContainingSql;
                 lookup.Parameters.AddWithValue("@fragment", fragment);
             }
@@ -241,6 +349,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
             using var connection = new SqliteConnection("Data Source=" + databasePath);
             connection.Open();
 
+            // In title order: a row's place in this list is its rank (the index rowid).
             var rows = new List<(long Id, string Text)>();
             using (var select = connection.CreateCommand())
             {
@@ -254,7 +363,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
             using (var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
             {
                 foreach (var row in rows)
-                    sha.AppendData(Encoding.UTF8.GetBytes(row.Id + "\t" + row.Text + "\n"));
+                    sha.AppendData(Encoding.UTF8.GetBytes(row.Id + "\t" + row.Text + "\n"));   // order is part of it
                 hash = Convert.ToHexString(sha.GetHashAndReset());
             }
 
@@ -270,7 +379,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
 
             using (var create = connection.CreateCommand())
             {
-                create.CommandText = CreateSearchTableSql;
+                create.CommandText = CreateSearchTablesSql;
                 create.ExecuteNonQuery();
             }
 
@@ -279,26 +388,30 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 using var insert = connection.CreateCommand();
                 insert.Transaction = transaction;
                 insert.CommandText = InsertSearchRowSql;
+                var rank = insert.Parameters.Add("@rank", SqliteType.Integer);
                 var id = insert.Parameters.Add("@id", SqliteType.Integer);
                 var text = insert.Parameters.Add("@text", SqliteType.Text);
-                foreach (var row in rows)
+                for (int i = 0; i < rows.Count; i++)
                 {
-                    id.Value = row.Id;
-                    text.Value = row.Text;
+                    rank.Value = i + 1;
+                    id.Value = rows[i].Id;
+                    text.Value = rows[i].Text;
                     insert.ExecuteNonQuery();
                 }
-
-                using var store = connection.CreateCommand();
-                store.Transaction = transaction;
-                store.CommandText = StoreSourceHashSql;
-                store.Parameters.AddWithValue("@hash", hash);
-                store.ExecuteNonQuery();
                 transaction.Commit();
             }
 
             using var finish = connection.CreateCommand();
             finish.CommandText = OptimizeSearchTableSql;
             finish.ExecuteNonQuery();
+            // After the commit and merge: fts5vocab reads the written index.
+            finish.CommandText = FillWordsTableSql;
+            finish.ExecuteNonQuery();
+            // Last: a build that stopped earlier has no hash, so the next run builds again.
+            finish.CommandText = StoreSourceHashSql;
+            finish.Parameters.AddWithValue("@hash", hash);
+            finish.ExecuteNonQuery();
+            finish.Parameters.Clear();
             finish.CommandText = "VACUUM";
             finish.ExecuteNonQuery();
             return true;

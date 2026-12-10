@@ -101,13 +101,45 @@ public sealed class HebrewBooksService
         return cancelled;
     }
 
-    public HbSearchResult Search(string query, string? localFolder, int limit)
+    /// <summary>The running search-as-you-type search (<c>hbSearch</c>); a newer one cancels it.</summary>
+    private CancellationTokenSource? _latestSearch;
+
+    /// <summary>The search-as-you-type memory of those searches: typing more narrows the last hits.</summary>
+    private readonly CoreHebrewBooks.HebrewBooksCatalogSearchSession _typingSession = new();
+
+    /// <summary>
+    /// Catalog search. With <paramref name="supersedePrevious"/> (the HebrewBooks page and the
+    /// add-from-HebrewBooks dialog, which search on every keystroke) this search cancels the one
+    /// still running, which then answers <see cref="HbSearchResult.Superseded"/>, and narrows the
+    /// previous hits when the new text only adds to them. The home
+    /// quick search has its own sessions and passes false.
+    /// </summary>
+    public HbSearchResult Search(string query, string? localFolder, int limit,
+        bool supersedePrevious = false, CancellationToken ct = default)
     {
         if (_catalog is null) return new HbSearchResult();
 
+        CancellationTokenSource? mine = null;
+        if (supersedePrevious)
+        {
+            mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Cancel the previous search; its own finally disposes its source. A source it
+            // already disposed throws here, and then there is nothing left to cancel.
+            try { Interlocked.Exchange(ref _latestSearch, mine)?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            ct = mine.Token;
+        }
+
         try
         {
-            return new HbSearchResult { Books = _catalog.Search(query, localFolder, limit) };
+            return new HbSearchResult
+            {
+                Books = _catalog.Search(query, localFolder, limit, ct, supersedePrevious ? _typingSession : null),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new HbSearchResult { Superseded = true };
         }
         catch (Exception ex)
         {
@@ -115,6 +147,16 @@ public sealed class HebrewBooksService
             // that decides the user sees an empty result list rather than a broken pane.
             _logger.LogError(ex, "hbSearch failed");
             return new HbSearchResult();
+        }
+        finally
+        {
+            if (mine != null)
+            {
+                // Still the latest: nothing else will cancel it. Either way its linked
+                // registration on the request token is released here.
+                Interlocked.CompareExchange(ref _latestSearch, null, mine);
+                mine.Dispose();
+            }
         }
     }
 

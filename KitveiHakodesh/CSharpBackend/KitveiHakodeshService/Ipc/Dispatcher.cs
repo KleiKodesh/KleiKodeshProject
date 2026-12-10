@@ -826,7 +826,7 @@ public sealed class Dispatcher(
                 case "hbSearch":
                 {
                     var args = MsgPack.De<HbSearchArgs>(req.Args);
-                    var result = hebrewBooks.Search(args.Query ?? "", args.LocalFolder, args.Limit);
+                    var result = hebrewBooks.Search(args.Query ?? "", args.LocalFolder, args.Limit, supersedePrevious: true, ct);
                     return RpcResponse.Ok(
                         MsgPack.Ser(result));
                 }

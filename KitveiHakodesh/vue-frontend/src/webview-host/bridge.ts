@@ -1141,9 +1141,9 @@ export function hbSearch(
   query: string,
   localFolder?: string,
   limit?: number,
-): Promise<{ books?: unknown[]; error?: string }> {
+): Promise<{ books?: unknown[]; superseded?: boolean; error?: string }> {
   const args = { query, localFolder: localFolder || '', ...(limit !== undefined ? { limit } : {}) }
-  return serviceCall<{ books: unknown[] }>('hbSearch', args).catch((err) => ({
+  return serviceCall<{ books: unknown[]; superseded?: boolean }>('hbSearch', args).catch((err) => ({
     error: err instanceof Error ? err.message : 'Search error',
   }))
 }
