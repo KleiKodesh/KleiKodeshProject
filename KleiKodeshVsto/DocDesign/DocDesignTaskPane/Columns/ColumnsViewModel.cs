@@ -11,6 +11,12 @@ namespace DocDesignTaskPane.Columns
         public RelayCommand OpenColumnsDialogCommand => new RelayCommand(() => Vsto.Application.Dialogs[WdWordDialog.wdDialogFormatColumns].Show());
         public RelayCommand FindNextUnevenColumnsCommand => new RelayCommand(() => AlignColumns.FindNext());
 
+        public bool VjFixEnabled
+        {
+            get => VerticalJustifyPatch.VerticalJustifyFix.Enabled;
+            set { VerticalJustifyPatch.VerticalJustifyFix.Enabled = value; OnPropertyChanged(nameof(VjFixEnabled)); }
+        }
+
         public ColumnsViewModel()
         {
 
