@@ -40,7 +40,7 @@ jobs:
           git clone -q --depth 1 -b "$TESS" https://github.com/tesseract-ocr/tesseract src-tess
           git clone -q --depth 1 -b "$LEPT" https://github.com/DanBloomberg/leptonica src-lept
 
-      - name: Leptonica (static zlib + png only: the PDF renderer needs zlib; the service hands it raw gray pixels)
+      - name: Leptonica (static zlib + png only - the PDF renderer needs zlib; the service hands it raw gray pixels)
         run: |
           F="-O2 -ffunction-sections -fdata-sections"
           cmake -S src-lept -B b-lept -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_PROG=OFF \
@@ -109,5 +109,7 @@ jobs:
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
           git checkout -q --orphan ocr-native
           cp ../out/kk_ocr.dll .
+          cp ../src-tess/LICENSE tesseract-LICENSE.txt
+          cp "$(ls /mingw64/share/licenses/libpng/LICENSE* | head -1)" libpng-LICENSE.txt
           git add . && git commit -qm "kk_ocr.dll, run ${{ github.run_id }} (${{ github.sha }})"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ocr-native
