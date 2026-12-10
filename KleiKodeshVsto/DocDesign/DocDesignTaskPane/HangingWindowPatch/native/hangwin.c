@@ -40,6 +40,8 @@ static volatile LONG g_calls, g_flagged, g_window, g_measured, g_applied;
 #define FLILS_PARACLIENT 0x1d0      // FLILS::Plsparaclient (WWLIB build checked by the prologues)
 #define PC_LEFT 0x1ac               // paragraph left indent, twips
 #define PC_FIRST 0x1b0              // paragraph first-line indent, twips
+#define FMT_FIRST 0x30              // ILsFormatter: lspap copy at +0x10 -> first-line indent
+#define FMT_LEFT 0x34               //   left indent (page units)
 #define PAGE_UNITS_PER_TWIP 204.8   // page-layout passes; other passes use device units (~140/inch)
 
 // Marker in twips: first < 0 and left + first = 2k (k = 1..3). Returns k, 0 = not a window paragraph.
@@ -65,68 +67,105 @@ __declspec(dllexport) int HangWinDecide(int window, int isFirst, LONG cp, LONG* 
     return cp > cps[*n - 1];
 }
 
-// Window paragraphs seen, shared by all layout passes and threads (Word formats a paragraph's lines in several passes,
-// interleaved, with a fresh paraclient per line on some): keyed by first-line cp and k. A line belongs to the entry
-// with the same k and the largest first-line cp below it. w = native W in twips (0 = not measured yet).
-typedef struct { LONG k, firstCp, n, cps[KMAX], w; } PARA;
-#define NPARA 128
-static PARA g_para[NPARA]; static int g_paraNext; static SRWLOCK g_lock = SRWLOCK_INIT;
+// Window paragraphs seen, shared by all layout passes and threads. Keyed exactly by document + the paragraph's
+// first-line cp, which Word itself keeps on the paraclient (CpFirstLineTemp, what ApplyPapToLine compares the line cp
+// with), so no line is ever matched to a neighbouring or out-of-date paragraph.
+// cps = the first k line starts after line 1 (the window lines); w = native W in twips (0 = not measured yet).
+typedef struct { Q doc; LONG k, firstCp, n, cps[KMAX], w; } PARA;
+// Hash table, open addressing: big enough for several long books at once (a full table overwrites the home slot).
+#define NPARA 65536
+#define PROBE 64
+static PARA g_para[NPARA]; static SRWLOCK g_lock = SRWLOCK_INIT;
+static int Home(Q doc, LONG firstCp) { unsigned long long h = (doc ^ (doc >> 17)) * 0x9E3779B97F4A7C15ull ^ (unsigned)firstCp * 0x85EBCA6Bu; return (int)((h ^ (h >> 29)) & (NPARA - 1)); }
 
-static int FindFirst(LONG firstCp, LONG k) {            // lock held
-    for (int i = 0; i < NPARA; i++) if (g_para[i].k == k && g_para[i].firstCp == firstCp) return i;
+// Document of a paraclient: [[pc+8]+0xf0] = DOD*.
+#define PC_DOCOBJ 0x8
+#define DOCOBJ_DOD 0xf0
+static Q DocOf(Q pc) { Q d = 0; __try { Q o = *(Q*)(pc + PC_DOCOBJ); if (o) d = *(Q*)(o + DOCOBJ_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) {} return d; }
+
+// The paragraph's first-line cp, as ApplyPapToLine gets it (Am::FUseParaClientExtraProp ? extraprop : deprecated).
+typedef BOOLEAN (*PFN_FUSE)(void); typedef Q (*PFN_GETEXT)(Q); typedef LONG (*PFN_CPFIRST)(Q);
+static PFN_FUSE g_fUseExt; static PFN_GETEXT g_getExt; static PFN_CPFIRST g_cpFirstExt, g_cpFirstDep;
+#define RVA_FUSEEXT 0x67800
+#define RVA_GETEXT 0x67820
+#define RVA_CPFIRSTEXT 0x55350
+#define RVA_CPFIRSTDEP 0x1489350
+static LONG ParaFirstCp(Q pc) {
+    LONG cp = -1;
+    __try { cp = g_fUseExt() ? g_cpFirstExt(g_getExt(pc)) : g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
+    return cp;
+}
+
+static int Find(Q doc, LONG firstCp) {                  // lock held
+    for (int j = 0, i = Home(doc, firstCp); j < PROBE; j++, i = (i + 1) & (NPARA - 1)) {
+        if (!g_para[i].k) return -1;
+        if (g_para[i].doc == doc && g_para[i].firstCp == firstCp) return i;
+    }
     return -1;
 }
-static int FindOwner(LONG cp, LONG k, BOOL inclusive) { // lock held
-    int best = -1;
-    for (int i = 0; i < NPARA; i++)
-        if (g_para[i].k == k && (inclusive ? g_para[i].firstCp <= cp : g_para[i].firstCp < cp)
-            && (best < 0 || g_para[i].firstCp > g_para[best].firstCp)) best = i;
-    return best;
+static int Insert(Q doc, LONG firstCp) {                // lock held; not found before
+    int h = Home(doc, firstCp), i = h;
+    for (int j = 0; j < PROBE; j++, i = (i + 1) & (NPARA - 1)) if (!g_para[i].k) break;
+    if (g_para[i].k) i = h;
+    g_para[i].doc = doc; g_para[i].firstCp = firstCp; g_para[i].w = 0; g_para[i].n = 0; g_para[i].k = 0;
+    return i;
 }
 
+#ifdef HANGWIN_RESEARCH
+#include <stdio.h>
+static char g_log[400000]; static volatile LONG g_logn;
+static void Logf(const char* fmt, ...) { char b[600]; va_list a; va_start(a, fmt); int n = vsprintf(b, fmt, a); va_end(a);
+    LONG at = InterlockedExchangeAdd(&g_logn, n); if (at + n < (LONG)sizeof g_log) memcpy(g_log + at, b, n); }
+__declspec(dllexport) int WINAPI HangWinDump(int unused) {
+    (void)unused; FILE* f = fopen("C:\\Users\\Public\\Documents\\KleiKodeshProject\\KleiKodeshVsto\\MsWordPatch\\hangfirst\\probe.txt", "wb");
+    if (!f) return 0; fwrite(g_log, 1, g_logn < (LONG)sizeof g_log ? g_logn : (LONG)sizeof g_log, f); fclose(f); return g_logn; }
+#define LOGF(...) Logf(__VA_ARGS__)
+#else
+#define LOGF(...) ((void)0)
+#endif
 static __declspec(thread) LONG t_firstCp = -1, t_spaceCp = -1;   // line 1 being built on this thread, its first space
 
 static void AfterLine(Q flils, Q restr, LONG cp) {
     InterlockedIncrement(&g_calls);
     if (!restr || !flils || !g_enabled) return;
-    LONG left, first;
+    LONG left, first; Q pc;
     __try {
-        Q pc = *(Q*)(flils + FLILS_PARACLIENT); if (!pc) return;
+        pc = *(Q*)(flils + FLILS_PARACLIENT); if (!pc) return;
         left = *(LONG*)(pc + PC_LEFT); first = *(LONG*)(pc + PC_FIRST);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
     int k = HangWinWindowOf(left, first);
     if (!k) return;
     InterlockedIncrement(&g_window);
+    Q doc = DocOf(pc); LONG paraCp = ParaFirstCp(pc);
+    if (!doc || paraCp < 0 || cp < paraCp) return;
     DWORD* flags = (DWORD*)(restr + 0x20);
     int flag = 0;
     AcquireSRWLockExclusive(&g_lock);
-    if (*flags & FIRSTLINE_BIT) {
-        t_firstCp = cp; t_spaceCp = -1;
-        int i = FindFirst(cp, k);
-        if (i < 0) { i = g_paraNext; g_paraNext = (g_paraNext + 1) % NPARA; g_para[i].k = k; g_para[i].firstCp = cp; g_para[i].w = 0; }
-        g_para[i].n = 0;
-    } else {
-        int best = FindOwner(cp, k, FALSE);
-        if (best >= 0) flag = HangWinDecide(k, 0, cp, &g_para[best].firstCp, &g_para[best].n, g_para[best].cps);
-    }
+    int i = Find(doc, paraCp);
+    if (i < 0) i = Insert(doc, paraCp);
+    if (g_para[i].k != k) { g_para[i].k = k; g_para[i].n = 0; }
+    if (cp == paraCp) { t_firstCp = cp; t_spaceCp = -1; g_para[i].n = 0; }
+    else flag = HangWinDecide(k, 0, cp, &g_para[i].firstCp, &g_para[i].n, g_para[i].cps);
     ReleaseSRWLockExclusive(&g_lock);
+    LOGF("L doc=%llx para=%ld cp=%ld k=%d first=%d flag=%d\n", doc, paraCp, cp, k, (*flags & FIRSTLINE_BIT) != 0, flag);
     if (flag) { *flags |= FIRSTLINE_BIT; InterlockedIncrement(&g_flagged); }
 }
 
-// Before Word builds a paragraph's lspap: put the measured W into the paraclient's twips (sum, i.e. k, unchanged).
-static void ApplyW(Q pc, LONG cp) {
-    if (!pc || cp < 0 || !g_enabled) return;
+// Before Word builds the lspap: put the measured W into the paraclient's twips (sum, i.e. k, unchanged).
+static void ApplyW(Q pc, LONG paraCp) {
+    if (!pc || paraCp < 0 || !g_enabled) return;
     __try {
         LONG* l = (LONG*)(pc + PC_LEFT); LONG* f = (LONG*)(pc + PC_FIRST);
         LONG k = HangWinWindowOf(*l, *f); if (!k) return;
+        Q doc = DocOf(pc); if (!doc) return;
         AcquireSRWLockShared(&g_lock);
-        int i = FindOwner(cp, k, TRUE);
+        int i = Find(doc, paraCp);
         LONG w = i >= 0 ? g_para[i].w : 0;
         ReleaseSRWLockShared(&g_lock);
+        LOGF("A doc=%llx para=%ld k=%ld left=%ld first=%ld w=%ld\n", doc, paraCp, k, *l, *f, w);
         if (w > 0 && w != -*f) { *l = w + 2 * k; *f = -w; InterlockedIncrement(&g_applied); }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
-
 static void HookApl(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7) { g_apl(a1, a2, a3, a4, a5, a6, a7); AfterLine(a1, a3, (LONG)a4); }
 static void HookAplLeg(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9) {
     g_aplLeg(a1, a2, a3, a4, a5, a6, a7, a8, a9); AfterLine(a1, a3, (LONG)a4);
@@ -136,7 +175,7 @@ static LONG HookFp(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7) {
     ApplyW(a1, cp);
     return g_fp(a1, a2, a3, a4, a5, a6, a7);
 }
-static LONG HookFpLeg(Q a1, Q a2, Q a3, Q a4, Q a5) { ApplyW(a1, (LONG)a3); return g_fpLeg(a1, a2, a3, a4, a5); }
+static LONG HookFpLeg(Q a1, Q a2, Q a3, Q a4, Q a5) { if (a1) ApplyW(a1, ParaFirstCp(a1)); return g_fpLeg(a1, a2, a3, a4, a5); }
 
 // Text of line 1 of a window paragraph: note the cp of its first space.
 static LONG HookFr(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10) {
@@ -156,6 +195,7 @@ static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10,
     LONG firstCp = t_firstCp, spaceCp = t_spaceCp;
     __try {
         Q flils = *(Q*)a16; if (!flils) return;
+        LOGF("F first=%ld space=%ld cpmin=%ld\n", firstCp, spaceCp, g_cpMin(flils));
         if (g_cpMin(flils) != firstCp) return;
         t_spaceCp = -2;                                                 // once per line 1
         Q pc = *(Q*)(flils + FLILS_PARACLIENT); if (!pc) return;
@@ -166,14 +206,26 @@ static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10,
         memset(cell, 0, sizeof cell);
         if (g_query(flils, spaceCp + 1, 1, 16, sub, &depth, cell) != 0) return;
         LONG u = *(LONG*)(cell + 8);
+        LOGF("U first=%ld u=%ld\n", firstCp, u);
         if (u < 5000) return;                                           // device-unit pass: page passes measure
         LONG w = (LONG)(u / PAGE_UNITS_PER_TWIP + 0.5) - 2 * k;         // line 1 starts at the 2k-twip marker
         if (w <= 0 || w > 14400) return;
         AcquireSRWLockExclusive(&g_lock);
-        int i = FindFirst(firstCp, k);
+        int i = Find(DocOf(pc), firstCp);
         if (i >= 0) g_para[i].w = w;
+        LOGF("M doc=%llx first=%ld space=%ld u=%ld w=%ld slot=%d\n", DocOf(pc), firstCp, spaceCp, u, w, i);
         ReleaseSRWLockExclusive(&g_lock);
         InterlockedIncrement(&g_measured);
+        // Use it in this layout too: the paraclient (later passes) and the formatter's lspap copy (lines 2.. of this one).
+        if (w != -first) {
+            *(LONG*)(pc + PC_LEFT) = w + 2 * k; *(LONG*)(pc + PC_FIRST) = -w;
+            if (a14) {
+                LONG* ff = (LONG*)(a14 + FMT_FIRST); LONG* fl = (LONG*)(a14 + FMT_LEFT);
+                LONG sum = *ff + *fl, want = (LONG)((w + 2 * k) * PAGE_UNITS_PER_TWIP + 0.5);
+                if (*fl > 5000 && (*fl > (LONG)(left * PAGE_UNITS_PER_TWIP) - 1000 && *fl < (LONG)(left * PAGE_UNITS_PER_TWIP) + 1000)) { *fl = want; *ff = sum - want; }
+            }
+            InterlockedIncrement(&g_applied);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
@@ -236,7 +288,15 @@ static BOOL Install(void) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return FALSE; }
     static const BYTE cpMinBytes[] = { 0x40,0x53, 0x48,0x83,0xec,0x20, 0x48,0x8b,0xd9 };            // FLILS::CpMin
     static const BYTE queryBytes[] = { 0x48,0x8b,0xc4, 0x48,0x89,0x58,0x18, 0x55, 0x56, 0x57 };   // LserrQueryLineCpPpointCore
-    if (memcmp(wwlib + RVA_CPMIN, cpMinBytes, sizeof cpMinBytes) || memcmp(wwlib + RVA_QUERY, queryBytes, sizeof queryBytes)) return FALSE;
+    static const BYTE fUseBytes[] = { 0x8a,0x05 };                                              // Am::FUseParaClientExtraProp
+    static const BYTE getExtBytes[] = { 0x48,0x89,0x5c,0x24,0x08, 0x57, 0x48,0x83,0xec,0x20, 0x48,0x8d,0x59,0x08 };   // ParaClientExtrapropGetOrCreate
+    static const BYTE cpExtBytes[] = { 0x40,0x53, 0x48,0x83,0xec,0x20, 0x48,0x8b,0xd9, 0x48,0x8b,0x49,0x68 };   // ParaClientExtraProperty::CpFirstLineTemp
+    static const BYTE cpDepBytes[] = { 0x40,0x53, 0x48,0x83,0xec,0x20, 0x48,0x8b,0xd9, 0x48,0x8b,0x89,0x98,0x02,0x00,0x00 };   // lsparaclient::CpFirstLineTemp_Deprecated
+    if (memcmp(wwlib + RVA_CPMIN, cpMinBytes, sizeof cpMinBytes) || memcmp(wwlib + RVA_QUERY, queryBytes, sizeof queryBytes)
+        || memcmp(wwlib + RVA_FUSEEXT, fUseBytes, sizeof fUseBytes) || memcmp(wwlib + RVA_GETEXT, getExtBytes, sizeof getExtBytes)
+        || memcmp(wwlib + RVA_CPFIRSTEXT, cpExtBytes, sizeof cpExtBytes) || memcmp(wwlib + RVA_CPFIRSTDEP, cpDepBytes, sizeof cpDepBytes)) return FALSE;
+    g_fUseExt = (PFN_FUSE)(wwlib + RVA_FUSEEXT); g_getExt = (PFN_GETEXT)(wwlib + RVA_GETEXT);
+    g_cpFirstExt = (PFN_CPFIRST)(wwlib + RVA_CPFIRSTEXT); g_cpFirstDep = (PFN_CPFIRST)(wwlib + RVA_CPFIRSTDEP);
     g_cpMin = (PFN_CPMIN)(wwlib + RVA_CPMIN); g_query = (PFN_QRY)(wwlib + RVA_QUERY);
     for (int i = 0; i < (int)NDEFS; i++) {
         HOOKDEF* d = &g_defs[i];
