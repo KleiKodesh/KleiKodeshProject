@@ -27,7 +27,6 @@
   "close": "Close",
   "closeDialog": "Close",
   "commentary": {
-    "closePanel": "Close commentary panel",
     "hintClick": "Click a line in the book to show commentaries",
     "hintHeading": "Click a heading line to show commentaries for the whole section",
     "hintRange": "Ctrl+click a line to start selecting a range of lines",

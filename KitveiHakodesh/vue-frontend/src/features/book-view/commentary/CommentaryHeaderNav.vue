@@ -6,7 +6,6 @@ import {
   IconChevronUp20Regular,
   IconChevronRight20Regular,
   IconChevronLeft20Regular,
-  IconMinimize20Regular,
   IconBookOpen20Regular,
   IconFilter20Regular,
   IconLink20Regular,
@@ -43,7 +42,6 @@ const emit = defineEmits<{
   'open-book': [bookId: number, lineIndex: number]
   'toggle-detached': []
   'toggle-follows-book': []
-  close: []
 }>()
 
 const filterBtnRef = ref<HTMLElement | null>(null)
@@ -53,8 +51,7 @@ defineExpose({ filterBtnRef })
 
 // ── Overflow ──────────────────────────────────────────────────────────────────
 // A narrow panel cannot hold every button: they collapse into a "more" menu, worst-first, the way the
-// book toolbar's do. The filter button, the search box (kept at least MIN_SEARCH wide) and the close
-// button always stay. Widths are a button (24) plus the row's gap (2), a separator-and-gap for the pairs.
+// book toolbar's do. The filter button and the search box (kept at least MIN_SEARCH wide) always stay. Widths are a button (24) plus the row's gap (2), a separator-and-gap for the pairs.
 const navEl = ref<HTMLElement | null>(null)
 const navWidth = useHostElementSize(navEl).width
 const hostWindow = useHostWindow()
@@ -319,13 +316,6 @@ function handleKeydown(e: KeyboardEvent) {
       <IconMoreHorizontal20Regular />
     </button>
     <ContextMenu ref="moreMenu" :items="moreItems" />
-    <button
-      class="btn c-pointer hover-bg close-btn"
-      :title="$t('bookView.commentary.closePanel')"
-      @click.stop="emit('close')"
-    >
-      <IconMinimize20Regular />
-    </button>
   </div>
 </template>
 
@@ -424,11 +414,5 @@ function handleKeydown(e: KeyboardEvent) {
   display: none;
   opacity: 0;
   pointer-events: none;
-}
-.close-btn {
-  position: absolute;
-  inset-inline-end: 6px;
-  top: 50%;
-  transform: translateY(-50%);
 }
 </style>
