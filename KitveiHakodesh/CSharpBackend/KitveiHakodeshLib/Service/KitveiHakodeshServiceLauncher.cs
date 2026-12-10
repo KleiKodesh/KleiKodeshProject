@@ -107,7 +107,7 @@ namespace KitveiHakodeshLib.Service
             Task.Run(async () =>
             {
                 try { await launcher.EnsureRunningAsync(CancellationToken.None, allowElevation: false); }
-                catch { /* the viewer's own attempt reports it */ }
+                catch (Exception ex) { ServiceLaunchLog.Log("StartEarly", ex); /* the viewer's own attempt reports it to the page */ }
             });
         }
 
@@ -125,6 +125,7 @@ namespace KitveiHakodeshLib.Service
             {
                 registered = _pipeName == KitveiHakodeshServicePipeChannel.DefaultPipeName && IsRegistered();
                 if (!registered || IsInstalledServiceRunning()) return;
+                ServiceLaunchLog.Log("pipe '" + _pipeName + "' listening, but the registered service is not running (" + DescribeRegistration() + "): a console copy serves - starting the service");
             }
 
             // A start that just failed is not retried by every request queued behind it, each
@@ -140,12 +141,16 @@ namespace KitveiHakodeshLib.Service
             {
             try
             {
-                await machineGate.Acquired.ConfigureAwait(false);
+                if (!await machineGate.Acquired.ConfigureAwait(false))
+                    ServiceLaunchLog.Log("machine-wide launch mutex not acquired in 3 min (another process stuck launching) - going ahead");
+                // Inside the gates, after the fail-fast check: once per real attempt, not per failed request.
+            ServiceLaunchLog.Log("EnsureRunning: pipe '" + _pipeName + "' listening=" + IsListening() + " allowElevation=" + allowElevation +
+                " registration: " + DescribeRegistration() + " installedExe=" + (InstalledExecutable() ?? "none") + " foundExe=" + (FindExecutable() ?? "none"));
 
                 // A private pipe name means a spawner asked for an instance of its own.
                 if (_pipeName != KitveiHakodeshServicePipeChannel.DefaultPipeName)
                 {
-                    if (IsListening()) return;
+                    if (IsListening()) { ServiceLaunchLog.Log("private pipe now listening (another caller started it)"); return; }
                     await SpawnAsync(FindExecutable(), cancellationToken).ConfigureAwait(false);
                     return;
                 }
@@ -158,18 +163,19 @@ namespace KitveiHakodeshLib.Service
                     // a pipe. While it ends the copy it replaces (up to ~17 s) that may still be the
                     // copy's pipe: a request caught mid-swap fails once and the page retries it.
                     if (await StartRegisteredAndWaitRunningAsync(cancellationToken).ConfigureAwait(false)
-                        && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) return;
+                        && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) { ServiceLaunchLog.Log("installed service running, pipe open"); return; }
+                    ServiceLaunchLog.Log("installed service not up: " + DescribeRegistration() + " pipe listening=" + IsListening());
                     // Still coming up (a long shutdown of the copy it replaces): never "repair" a
                     // service that is on its way - that would stop, delete and recreate it.
                     if (IsInstalledServiceRunning())
                     {
-                        if (await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) return;
+                        if (await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) { ServiceLaunchLog.Log("installed service pipe opened late"); return; }
                         throw Unavailable(KitveiHakodeshServiceUnavailableReason.StartFailed,
                             "The KitveiHakodesh service is running but did not open its pipe in time.");
                     }
                 }
                 // Another caller (here or in another process) may have brought a copy up meanwhile.
-                else if (IsListening()) return;
+                else if (IsListening()) { ServiceLaunchLog.Log("pipe now listening (another caller started a copy)"); return; }
 
                 string installedExe = InstalledExecutable();
                 if (installedExe != null)
@@ -182,19 +188,23 @@ namespace KitveiHakodeshLib.Service
                     {
                         // Marked BEFORE the prompt: a crash or kill mid-prompt must not ask forever.
                         AppSettingsRegistry.SetServiceInstallPromptShown();
+                        ServiceLaunchLog.Log("asking for elevation to install / repair the service from " + installedExe);
                         try
                         {
                             await RunElevatedInstallAsync(installedExe, cancellationToken).ConfigureAwait(false);
                             if (await StartRegisteredAndWaitRunningAsync(cancellationToken).ConfigureAwait(false)
-                                && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) return;
+                                && await WaitForPipeAsync(cancellationToken).ConfigureAwait(false)) { ServiceLaunchLog.Log("repaired service running, pipe open"); return; }
+                            ServiceLaunchLog.Log("after repair the service is still not up: " + DescribeRegistration());
                         }
-                        catch (KitveiHakodeshServiceUnavailableException) { /* declined or failed: fall back below */ }
+                        catch (KitveiHakodeshServiceUnavailableException ex) { ServiceLaunchLog.Log("install / repair", ex); /* declined or failed: fall back below */ }
                     }
+                    else
+                        ServiceLaunchLog.Log("no elevation now (allowElevation=" + allowElevation + ", prompt already shown=" + AppSettingsRegistry.GetServiceInstallPromptShown() + "): running a console copy");
 
                     // No service: a console copy of the installed exe serves this user meanwhile,
                     // so the app keeps working (without the file index, which needs the service's
                     // MFT access). Once the service runs it ends that copy and takes over.
-                    if (IsListening()) return;
+                    if (IsListening()) { ServiceLaunchLog.Log("pipe now listening (another caller started a copy)"); return; }
                     await SpawnAsync(installedExe, cancellationToken).ConfigureAwait(false);
                     return;
                 }
@@ -212,7 +222,7 @@ namespace KitveiHakodeshLib.Service
                 if (executable == null)
                     throw Unavailable(KitveiHakodeshServiceUnavailableReason.NotInstalled,
                         "The KitveiHakodesh service is not installed and " + ExecutableName + " was not found.");
-                if (IsListening()) return;
+                if (IsListening()) { ServiceLaunchLog.Log("pipe now listening (another caller started a copy)"); return; }
                 await SpawnAsync(executable, cancellationToken).ConfigureAwait(false);
             }
             // Every failed start is remembered, so queued data requests fail fast instead of each
@@ -284,6 +294,9 @@ namespace KitveiHakodeshLib.Service
         private static async Task<bool> StartRegisteredAndWaitRunningAsync(CancellationToken cancellationToken)
         {
             DateTime deadline = DateTime.UtcNow + StartupTimeout;
+            DateTime began = DateTime.UtcNow;
+            ServiceControllerStatus? last = null;
+            int starts = 0;
             try
             {
                 using (var controller = new ServiceController(InstalledServiceName))
@@ -292,13 +305,29 @@ namespace KitveiHakodeshLib.Service
                     {
                         controller.Refresh();
                         ServiceControllerStatus status = controller.Status;
+                        if (status != last)
+                        {
+                            ServiceLaunchLog.Log("SCM status " + status + " after " + (int)(DateTime.UtcNow - began).TotalMilliseconds + " ms");
+                            last = status;
+                        }
                         if (status == ServiceControllerStatus.Running) return true;
-                        if (status == ServiceControllerStatus.Stopped) controller.Start();
+                        if (status == ServiceControllerStatus.Stopped)
+                        {
+                            // Stopped again after a start: it came up and exited (crashed, or stopped itself) - service.log says why.
+                            if (starts > 0) ServiceLaunchLog.Log("service stopped again after start #" + starts + " - " + LastExitDescription() + " (see logs\\service.log)");
+                            starts++;
+                            controller.Start();
+                        }
                         await Task.Delay(150, cancellationToken).ConfigureAwait(false);
                     }
+                    ServiceLaunchLog.Log("service did not reach Running in " + StartupTimeout.TotalSeconds + " s (last status " + last + ", " + starts + " start(s)) - " + LastExitDescription());
                 }
             }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is Win32Exception) { }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is Win32Exception)
+            {
+                // InvalidOperationException wraps the Win32 reason (disabled 1058, access denied 5, exe missing 2, logon 1069...).
+                ServiceLaunchLog.Log("starting the registered service (status " + last + ", " + DescribeRegistration() + ")", ex);
+            }
             return false;
         }
 
@@ -325,6 +354,75 @@ namespace KitveiHakodeshLib.Service
                 }
             }
             catch (InvalidOperationException) { return false; }
+        }
+
+        /// <summary>For the log: the registration as the SCM reports it (status, start type, exe path).</summary>
+        private static string DescribeRegistration()
+        {
+            try
+            {
+                using (var controller = new ServiceController(InstalledServiceName))
+                {
+                    string status = controller.Status.ToString();
+                    string startType;
+                    try { startType = controller.StartType.ToString(); } catch (Exception ex) { startType = "?" + ex.Message; }
+                    string image = "?";
+                    try
+                    {
+                        using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + InstalledServiceName))
+                        {
+                            string path = key?.GetValue("ImagePath") as string;
+                            if (path != null)
+                            {
+                                string t = path.Trim();
+                                string exe;
+                                if (t.StartsWith("\""))
+                                {
+                                    int q = t.IndexOf('"', 1);
+                                    exe = q > 0 ? t.Substring(1, q - 1) : t.Trim('"');
+                                }
+                                else
+                                {
+                                    int e = t.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                                    exe = e > 0 ? t.Substring(0, e + 4) : t;
+                                }
+                                image = path + (File.Exists(exe) ? "" : " [EXE MISSING]");
+                            }
+                        }
+                    }
+                    catch (Exception ex) { image = "?" + ex.Message; }
+                    return "registered, status " + status + ", start " + startType + ", image " + image;
+                }
+            }
+            catch (InvalidOperationException) { return "not registered"; }
+            catch (Exception ex) { return "SCM query failed: " + ex.Message; }
+        }
+
+        /// <summary>For the log: the service's last exit code as the SCM keeps it (sc query's WIN32_EXIT_CODE / SERVICE_EXIT_CODE).</summary>
+        private static string LastExitDescription()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("sc.exe", "query " + InstalledServiceName)
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    Task<string> read = p.StandardOutput.ReadToEndAsync();
+                    if (!read.Wait(3000)) { try { p.Kill(); } catch { } return "sc query timed out"; }
+                    string output = read.Result;
+                    var parts = new System.Collections.Generic.List<string>();
+                    foreach (string line in output.Split('\n'))
+                    {
+                        string t = line.Trim();
+                        if (t.StartsWith("WIN32_EXIT_CODE") || t.StartsWith("SERVICE_EXIT_CODE") || t.StartsWith("STATE"))
+                            parts.Add(System.Text.RegularExpressions.Regex.Replace(t, @"\s+", " "));
+                    }
+                    return parts.Count > 0 ? string.Join("; ", parts) : "sc query gave nothing";
+                }
+            }
+            catch (Exception ex) { return "sc query failed: " + ex.Message; }
         }
 
         /// <summary>
@@ -365,6 +463,7 @@ namespace KitveiHakodeshLib.Service
                     }
                 }, cancellationToken).ConfigureAwait(false);
 
+                ServiceLaunchLog.Log("elevated --install exited with code " + exitCode);
                 if (exitCode != 0)
                 {
                     _lastElevationFailure = KitveiHakodeshServiceUnavailableReason.InstallFailed;
@@ -418,32 +517,55 @@ namespace KitveiHakodeshLib.Service
             };
             startInfo.EnvironmentVariables[KitveiHakodeshServicePipeChannel.PipeNameEnvironmentVariable] = _pipeName;
             startInfo.EnvironmentVariables["KHS_OWNER_PID"] = Process.GetCurrentProcess().Id.ToString();
-            try { Process.Start(startInfo)?.Dispose(); }
+            Process spawned;
+            try { spawned = Process.Start(startInfo); }
             catch (Win32Exception ex)
             {
+                ServiceLaunchLog.Log("spawning console copy " + executable, ex);
                 throw new KitveiHakodeshServiceUnavailableException(
                     KitveiHakodeshServiceUnavailableReason.StartFailed, "Could not start " + executable + ".", ex);
             }
-
-            if (!await WaitForPipeAsync(cancellationToken).ConfigureAwait(false))
+            using (spawned)
+            {
+                DateTime began = DateTime.UtcNow;
+                ServiceLaunchLog.Log("spawned console copy pid " + (spawned?.Id.ToString() ?? "?") + ": " + executable + " pipe '" + _pipeName + "'");
+                if (await WaitForPipeAsync(cancellationToken, spawned).ConfigureAwait(false))
+                {
+                    ServiceLaunchLog.Log("console copy pid " + spawned?.Id + " opened its pipe after " + (int)(DateTime.UtcNow - began).TotalMilliseconds + " ms");
+                    return;
+                }
+                if (spawned != null && spawned.HasExited && spawned.ExitCode != 0)
+                    throw Unavailable(KitveiHakodeshServiceUnavailableReason.StartFailed,
+                        "The KitveiHakodesh service copy (pid " + spawned.Id + ") exited with code " + spawned.ExitCode +
+                        " (0x" + spawned.ExitCode.ToString("X8") + ") after " + (int)(DateTime.UtcNow - began).TotalMilliseconds +
+                        " ms without opening pipe '" + _pipeName + "' - see logs\\service.log.");
                 throw Unavailable(KitveiHakodeshServiceUnavailableReason.StartFailed,
-                    "The KitveiHakodesh service was started but did not open pipe '" + _pipeName + "' in time.");
+                    "The KitveiHakodesh service was started (pid " + spawned?.Id + ", still running) but did not open pipe '" + _pipeName + "' in " + StartupTimeout.TotalSeconds + " s.");
+            }
         }
 
-        private async Task<bool> WaitForPipeAsync(CancellationToken cancellationToken)
+        /// <param name="spawned">A copy this host started: the wait ends at once when it exits.</param>
+        private async Task<bool> WaitForPipeAsync(CancellationToken cancellationToken, Process spawned = null)
         {
             var deadline = DateTime.UtcNow + StartupTimeout;
             while (DateTime.UtcNow < deadline)
             {
                 if (IsListening()) return true;
+                // Exit code 0 is a copy that stepped aside on purpose (the installed service runs or
+                // was just started, another copy serves): keep waiting for that pipe.
+                if (spawned != null && spawned.HasExited && spawned.ExitCode != 0) return IsListening();
                 await Task.Delay(100, cancellationToken).ConfigureAwait(false);
             }
+            ServiceLaunchLog.Log("pipe '" + _pipeName + "' not listening after " + StartupTimeout.TotalSeconds + " s");
             return false;
         }
 
         private static KitveiHakodeshServiceUnavailableException Unavailable(
-            KitveiHakodeshServiceUnavailableReason reason, string message) =>
-            new KitveiHakodeshServiceUnavailableException(reason, message);
+            KitveiHakodeshServiceUnavailableReason reason, string message)
+        {
+            ServiceLaunchLog.LogCapped("UNAVAILABLE " + reason + ": " + message);
+            return new KitveiHakodeshServiceUnavailableException(reason, message);
+        }
 
         /// <summary>
         /// Where a console instance's executable is looked for, in order: the environment

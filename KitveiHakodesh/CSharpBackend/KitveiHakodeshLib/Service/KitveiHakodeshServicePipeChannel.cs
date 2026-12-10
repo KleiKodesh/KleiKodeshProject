@@ -67,9 +67,12 @@ namespace KitveiHakodeshLib.Service
                 {
                     // The service went away mid-request (it restarts itself after a database-path
                     // change): the same "not there" the caller retries, not a protocol failure.
+                    ServiceLaunchLog.LogCapped("service dropped the connection mid-request: " + ex.Message);
                     throw new KitveiHakodeshServiceUnavailableException(
                         "The KitveiHakodesh service dropped the connection.", ex);
                 }
+                if (response == null)
+                    ServiceLaunchLog.LogCapped("service closed the connection without answering");
                 if (response == null)
                     throw new KitveiHakodeshServiceUnavailableException(
                         "The KitveiHakodesh service closed the connection without answering.");
@@ -116,6 +119,10 @@ namespace KitveiHakodeshLib.Service
             catch (Exception ex) when (ex is TimeoutException || ex is IOException || ex is UnauthorizedAccessException)
             {
                 pipe.Dispose();
+                // Timeout = nothing listening (or every instance busy); Unauthorized = the pipe's ACL
+                // refuses this user (a service bound to another user / session).
+                ServiceLaunchLog.LogCapped("connect to pipe '" + _pipeName + "' failed: " + ex.GetType().Name + ": " + ex.Message +
+                    " (hr 0x" + ex.HResult.ToString("X8") + ")");
                 throw new KitveiHakodeshServiceUnavailableException(
                     "The KitveiHakodesh service is not reachable on pipe '" + _pipeName + "'.", ex);
             }

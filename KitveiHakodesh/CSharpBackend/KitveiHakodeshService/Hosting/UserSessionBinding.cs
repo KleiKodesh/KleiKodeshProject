@@ -81,6 +81,7 @@ public sealed class UserSessionBinding(
         }
 
         _dataHost = Program.BuildDataHost(Array.Empty<string>());
+        KitveiHakodeshService.Diagnostics.ServiceFileLog.WatchLifetime(_dataHost, "data host (bound)");
         await _dataHost.StartAsync(stoppingToken);
         // The request that told us who we serve is answered like any other, once the data host
         // is up - the first caller sees nothing special.

@@ -1,5 +1,6 @@
 using KitveiHakodeshService.Catalog;
 using KitveiHakodeshService.Common;
+using KitveiHakodeshService.Diagnostics;
 using KitveiHakodeshService.Dictionary;
 using KitveiHakodeshService.HebrewBooks;
 using KitveiHakodeshService.Hosting;
@@ -24,6 +25,23 @@ internal static partial class Program
 {
     private static int Main(string[] args)
     {
+        string mode = args.Length > 0 ? args[0] : WindowsServiceMode.IsWindowsService ? "windows service" : "console";
+        ServiceFileLog.Begin(args, mode);
+        try
+        {
+            int code = Run(args);
+            ServiceFileLog.Log("Main returned " + code);
+            return code;
+        }
+        catch (Exception ex)
+        {
+            ServiceFileLog.Log("CRASH in Main: " + ex);
+            throw;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
         if (args.Length > 0)
         {
             switch (args[0])
@@ -39,17 +57,23 @@ internal static partial class Program
             var service = Host.CreateApplicationBuilder(args);
             service.Services.AddWindowsService(options => options.ServiceName = WindowsServiceMode.ServiceName);
             service.Services.AddHostedService<UserSessionBinding>();
-            service.Build().Run();
+            service.Logging.AddProvider(new ServiceFileLoggerProvider());
+            IHost serviceHost = service.Build();
+            ServiceFileLog.WatchLifetime(serviceHost, "windows-service host");
+            serviceHost.Run();
             return 0;
         }
 
         if (!SingleInstanceInstalledServiceWins.ConsoleMayRun(out string reason))
         {
             Console.Error.WriteLine("Not starting: " + reason + ".");
+            ServiceFileLog.Log("console copy NOT starting: " + reason);
             return 0;
         }
 
-        BuildDataHost(args).Run();
+        IHost dataHost = BuildDataHost(args);
+        ServiceFileLog.WatchLifetime(dataHost, "data host");
+        dataHost.Run();
         return 0;
     }
 
@@ -63,6 +87,7 @@ internal static partial class Program
         KitveiHakodesh.Core.SeforimLibraryDownload.SeforimLibraryStagedDatabase.PromoteIfStaged();
 
         var builder = Host.CreateApplicationBuilder(args);
+        builder.Logging.AddProvider(new ServiceFileLoggerProvider());
 
         // One shared HttpClient for outbound fetches (HebrewBooks PDF download). A single long-lived
         // instance is the recommended pattern; a generous timeout covers large scanned-book PDFs, and a
