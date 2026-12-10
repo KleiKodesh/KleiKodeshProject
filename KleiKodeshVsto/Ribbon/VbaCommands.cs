@@ -61,6 +61,9 @@ namespace KleiKodesh.Ribbon
 
         void TogglePaneFocus();
         void מעבר_בין_מסמך_לחלונית();
+
+        void UpdateRunIn();
+        void עדכן_רצף_הערות();
     }
 
     [ComVisible(true)]
@@ -127,5 +130,12 @@ namespace KleiKodesh.Ribbon
 
         public void TogglePaneFocus() => Post(() => AddinCommands.TogglePaneFocus());
         public void מעבר_בין_מסמך_לחלונית() => TogglePaneFocus();
+
+        // Run-in footnotes: the pane's "Update run-in" button (fits the joins to the current pages; one Undo step)
+        public void UpdateRunIn() => Post(() =>
+        {
+            try { DocDesignTaskPane.FootnoteLayout.RunInFootnotes.UpdateNow(Globals.ThisAddIn.Application.ActiveDocument); } catch { }
+        });
+        public void עדכן_רצף_הערות() => UpdateRunIn();
     }
 }
