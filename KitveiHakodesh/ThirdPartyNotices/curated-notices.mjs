@@ -194,7 +194,7 @@ export const curatedGroups = [
       },
       {
         name: 'DictaRashi (Tesseract model)',
-        use: 'Text recognition of Rashi script in scanned pages (public/tesseract/DictaRashi.traineddata)',
+        use: 'Text recognition of Rashi script in scanned pages (Ocr/tessdata/DictaRashi.traineddata beside the service)',
         copyright: 'Dicta - The Israel Center for Text Analysis',
         license: 'CC BY-NC 4.0',
         url: 'https://github.com/Dicta-Israel-Center-for-Text-Analysis/dicta_ocr',
@@ -262,7 +262,7 @@ export const curatedGroups = [
       },
       {
         name: 'zlib',
-        use: 'Flate compression inside kk_qpdf.dll',
+        use: 'Flate compression inside kk_qpdf.dll and kk_ocr.dll',
         copyright: 'Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler',
         license: 'Zlib',
         url: 'https://zlib.net',
@@ -286,7 +286,7 @@ export const curatedGroups = [
       },
       {
         name: 'Leptonica',
-        use: 'Image library linked into kk_jbig2.dll',
+        use: 'Image library linked into kk_jbig2.dll and into the text recognition (Ocr/x64/kk_ocr.dll)',
         copyright: 'Copyright (C) 2001-2020 Leptonica',
         license: 'BSD-2-Clause',
         url: 'http://www.leptonica.org',
@@ -319,12 +319,20 @@ export const curatedGroups = [
         ],
       },
       {
-        name: 'Tesseract OCR engine (tesseract.js-core, worker)',
-        use: 'Text recognition in scanned pages',
-        copyright: 'Google, the Tesseract contributors and the tesseract.js authors',
+        name: 'Tesseract OCR engine',
+        use: 'Text recognition in scanned pages (linked into Ocr/x64/kk_ocr.dll beside the service)',
+        copyright: 'Google and the Tesseract contributors',
         license: 'Apache-2.0',
-        url: 'https://github.com/naptha/tesseract.js',
-        files: ['KitveiHakodesh/vue-frontend/public/LICENSE'],
+        url: 'https://github.com/tesseract-ocr/tesseract',
+        files: [L + 'tesseract-LICENSE.txt'],
+      },
+      {
+        name: 'libpng',
+        use: 'PNG support inside the text recognition (Ocr/x64/kk_ocr.dll)',
+        copyright: 'Copyright the PNG Reference Library Authors',
+        license: 'libpng-2.0',
+        url: 'http://www.libpng.org/pub/png/libpng.html',
+        files: [L + 'libpng-LICENSE.txt'],
       },
       {
         name: 'kiwix-js',

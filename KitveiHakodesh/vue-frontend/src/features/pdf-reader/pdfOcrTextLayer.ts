@@ -4,7 +4,7 @@ import { appendObjects, lastTrailer, latin1, readObjectValue, valueEnd } from '@
 
 /**
  * Adds a text layer to pages of a PDF from Tesseract's own "text only" PDF of each page (what
- * tesseract.js gives with `pdfTextOnly`): invisible text (render mode 3) in its GlyphLessFont, with
+ * the service's native Tesseract writes, Core Ocr/PdfOcr.cs TextOnlyPdf): invisible text (render mode 3) in its GlyphLessFont, with
  * Tesseract's own placement of every word and its own handling of right-to-left lines (a mirrored
  * text matrix, the letters in reading order). Nothing of that is redone here:
  * - the font objects of the first Tesseract page are copied once and shared;

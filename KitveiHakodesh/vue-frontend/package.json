@@ -26,7 +26,6 @@
     "@vueuse/core": "^10.0.0",
     "pdfjs-dist": "https://github.com/KleiKodesh/pdf.js/releases/download/kh-dist-7.0.314-76462e98a/pdfjs-dist.tgz",
     "pinia": "^3.0.3",
-    "tesseract.js": "^7.0.0",
     "vue": "^3.5.22",
     "vue-i18n": "^11.4.16"
   },

@@ -76,6 +76,16 @@ internal static class PdfiumOpenFiles
         }
     }
 
+    /// <summary>Closes the file now if it is open (a temporary copy about to be deleted: it must not hold one of the
+    /// <see cref="MaxOpen"/> places until it goes idle).</summary>
+    public static void Forget(string path)
+    {
+        lock (PdfiumTextExtractor.Gate)
+        {
+            if (Open.TryGetValue(path, out OpenFile? file)) Close(path, file);
+        }
+    }
+
     private static void ReportReadError(string path)
     {
         if (_readError is not { } error) return;

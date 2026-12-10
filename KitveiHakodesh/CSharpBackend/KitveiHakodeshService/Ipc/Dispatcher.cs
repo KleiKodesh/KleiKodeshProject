@@ -1835,6 +1835,16 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.PdfText.PdfPageImagesCommand.Run(a, ct), ct)));
                 }
 
+                // OCR of an area the PDF reader selected (Core PdfOcr: PDFium draws it, native Tesseract reads it).
+                case "pdfOcrArea":
+                {
+                    IdleMemoryTrimmer.Touch();
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.Ocr.PdfOcrAreaArgs>(req.Args);
+                    var areas = (a.Areas ?? []).Select(p => new global::KitveiHakodesh.Core.Ocr.PdfPageArea(p.PageIndex, p.Left, p.Top, p.Right, p.Bottom)).ToList();
+                    string text = await global::KitveiHakodesh.Core.Ocr.PdfOcr.ReadAreaAsync(a.Source ?? new(), areas, global::KitveiHakodesh.Core.Ocr.PdfOcrScripts.Parse(a.Script), ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.Ocr.PdfOcrAreaResult { Text = text }));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 
@@ -1920,6 +1930,27 @@ public sealed class Dispatcher(
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
                     selection: a.Selection, atBookIds: a.AtBookIds,
                     searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
+                return true;
+            }
+
+            // OCR text layer: one frame per page as it is read (any order); the stream ends when every page is done.
+            case "pdfOcrTextLayerStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<global::KitveiHakodesh.Core.Ocr.PdfOcrPagesArgs>(req.Args);
+                await global::KitveiHakodesh.Core.Ocr.PdfOcr.TextLayerAsync(a.Source ?? new(), a.Pages ?? [],
+                    global::KitveiHakodesh.Core.Ocr.PdfOcrScripts.Parse(a.Script), a.Dpi > 0 ? a.Dpi : 200,
+                    page => writeFrame(RpcResponse.Ok(MsgPack.Ser(page))), ct);
+                return true;
+            }
+
+            // Page headers read by OCR (the contents-from-headers scan of pages with no text): one frame per page.
+            case "pdfOcrHeadersStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<global::KitveiHakodesh.Core.Ocr.PdfOcrPagesArgs>(req.Args);
+                await global::KitveiHakodesh.Core.Ocr.PdfOcr.HeadersAsync(a.Source ?? new(), a.Pages ?? [],
+                    line => writeFrame(RpcResponse.Ok(MsgPack.Ser(line))), ct);
                 return true;
             }
 

@@ -71,6 +71,11 @@ internal static partial class PdfiumNative
     [LibraryImport(Library, EntryPoint = "FPDF_PageToDevice")]
     internal static unsafe partial int PageToDevice(nint page, int startX, int startY, int sizeX, int sizeY, int rotate, double pageX, double pageY, int* deviceX, int* deviceY);
 
+    /// <summary>The reverse of <see cref="PageToDevice"/>: a device pixel of the page drawn at (startX, startY) sized
+    /// sizeX x sizeY to page space (user space points).</summary>
+    [LibraryImport(Library, EntryPoint = "FPDF_DeviceToPage")]
+    internal static unsafe partial int DeviceToPage(nint page, int startX, int startY, int sizeX, int sizeY, int rotate, int deviceX, int deviceY, double* pageX, double* pageY);
+
     [LibraryImport(Library, EntryPoint = "FPDF_GetPageWidthF")]
     internal static partial float GetPageWidthF(nint page);
 

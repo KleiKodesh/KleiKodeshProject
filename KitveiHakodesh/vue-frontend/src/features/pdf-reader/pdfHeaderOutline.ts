@@ -350,15 +350,34 @@ export interface HeaderOutline {
  *    its mind as pages arrive.
  * Interim updates (final = false) report sure results only.
  */
-function editDistanceAtMost1(a: string, b: string): boolean {
-  if (Math.abs(a.length - b.length) > 1) return false
+function editDistanceAtMost(a: string, b: string, most: number): boolean {
+  if (Math.abs(a.length - b.length) > most) return false
   let row = Array.from({ length: b.length + 1 }, (_, j) => j)
   for (let i = 1; i <= a.length; i++) {
     const next = [i]
     for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
     row = next
   }
-  return row[b.length]! <= 1
+  return row[b.length]! <= most
+}
+const editDistanceAtMost1 = (a: string, b: string) => editDistanceAtMost(a, b, 1)
+
+/**
+ * OCR'd headers: each misread copy of a word the book repeats (the running title, "perek") becomes that word, so the
+ * misreadings do not look like new sections. A word of 4+ letters seen far less often than a word one letter away (two,
+ * from 6 letters) is taken as a misreading of it. Short words are left alone: they are mostly numbers.
+ */
+function mergeMisreadings(split: (string[] | null)[]): (string[] | null)[] {
+  const count = new Map<string, number>()
+  for (const w of split) for (const word of w ?? []) count.set(word, (count.get(word) ?? 0) + 1)
+  const frequent = [...count].filter(([word, n]) => word.length >= 4 && n >= 3).sort((a, b) => b[1] - a[1])
+  const canonical = new Map<string, string>()
+  for (const [word, n] of count) {
+    if (word.length < 4) continue
+    const target = frequent.find(([other, m]) => other !== word && m >= Math.max(3, n * 2) && editDistanceAtMost(word, other, word.length >= 6 ? 2 : 1))
+    if (target) canonical.set(word, target[0])
+  }
+  return split.map((w) => w && w.map((word) => canonical.get(word) ?? word))
 }
 
 // Section results that look like running headers or OCR noise rather than a series: a lone
@@ -375,13 +394,18 @@ function doubtfulSections(entries: HeaderOutlineEntry[], pageCount: number): boo
   return false
 }
 
-export function analyzeHeaders(headers: (string | null)[], final = true): HeaderOutline {
+/**
+ * `ocr`: the headers were read from page images: words with no Hebrew letter (page numbers, scan specks read as
+ * symbols) are dropped and misread copies of the book's repeated words merged.
+ */
+export function analyzeHeaders(headers: (string | null)[], final = true, ocr = false): HeaderOutline {
   const none: HeaderOutline = { entries: [], sure: false }
   let unsure: HeaderOutline | null = null
   const offer = (entries: HeaderOutlineEntry[] | null) => {
     if (!unsure && entries && entries.length >= 2) unsure = { entries, sure: false }
   }
-  const split = headers.map((h) => (h ? words(h) : null))
+  let split = headers.map((h) => (h ? words(h) : null))
+  if (ocr) split = mergeMisreadings(split.map((w) => w && w.filter((word) => /[א-ת]/.test(word))).map((w) => (w?.length ? w : null)))
   const withHeader = split.filter(Boolean).length
 
   const sectionTitles = split.map((w) => (w ? sectionTitle(w) : null))
@@ -440,8 +464,8 @@ export function analyzeHeaders(headers: (string | null)[], final = true): Header
 }
 
 /** The sure entries only (as the scan adds them without asking). */
-export function headerOutlineFromHeaders(headers: (string | null)[], final = true): HeaderOutlineEntry[] {
-  const result = analyzeHeaders(headers, final)
+export function headerOutlineFromHeaders(headers: (string | null)[], final = true, ocr = false): HeaderOutlineEntry[] {
+  const result = analyzeHeaders(headers, final, ocr)
   return result.sure ? result.entries : []
 }
 
@@ -449,6 +473,8 @@ type HeaderChunk = { pageIndex: number; header: string | null }
 type WithPageHeaders = PDFDocumentProxy & { streamPageHeaders(params?: { zone?: number }): ReadableStream<HeaderChunk> }
 
 /** How often (ms) the entries are rebuilt while headers stream in. */
+/** Below this share of pages with a text line at the top, the book counts as scanned (its tops are read by OCR). */
+const MIN_TEXT_SHARE = 0.3
 const UPDATE_EVERY_MS = 250
 /** Pages read before the first interim update. */
 const MIN_PAGES_FOR_UPDATE = 50
@@ -464,12 +490,21 @@ const MIN_PAGES_FOR_UPDATE = 50
 export async function streamHeaderOutline(
   doc: PDFDocumentProxy,
   isCurrent: () => boolean,
-  onUpdate: (entries: HeaderOutlineEntry[], pagesDone: number) => void,
+  onUpdate: (entries: HeaderOutlineEntry[], pagesDone: number, pagesTotal: number) => void,
+  ocrLines?: (pages: number[]) => AsyncIterable<{ pageIndex: number; line?: string | null }>,
 ): Promise<HeaderOutline | null> {
   const headers: (string | null)[] = new Array(doc.numPages).fill(null)
   const reader = (doc as WithPageHeaders).streamPageHeaders().getReader()
   let lastUpdate = performance.now()
   let pagesDone = 0
+  let ocr = false
+  const update = (done: number, total: number) => {
+    // Too few pages judge the book's name and sections badly (rows would come and go).
+    if (done >= MIN_PAGES_FOR_UPDATE && performance.now() - lastUpdate >= UPDATE_EVERY_MS) {
+      lastUpdate = performance.now()
+      onUpdate(headerOutlineFromHeaders(headers, false, ocr), done, total)
+    }
+  }
   try {
     for (;;) {
       const { value, done } = await reader.read()
@@ -479,17 +514,24 @@ export async function streamHeaderOutline(
       }
       if (done) break
       headers[value.pageIndex] = value.header
-      pagesDone++
-      // Too few pages judge the book's name and sections badly (rows would come and go).
-      if (pagesDone >= MIN_PAGES_FOR_UPDATE && performance.now() - lastUpdate >= UPDATE_EVERY_MS) {
-        lastUpdate = performance.now()
-        onUpdate(headerOutlineFromHeaders(headers, false), pagesDone)
-      }
+      update(++pagesDone, doc.numPages)
     }
   } finally {
     reader.releaseLock()
   }
-  const result = analyzeHeaders(headers)
-  onUpdate(result.sure ? result.entries : [], pagesDone)
+  // A scanned book (most pages without a text line at the top): the service reads those pages' tops by OCR.
+  const missing = headers.flatMap((h, i) => (h ? [] : [i]))
+  if (ocrLines && missing.length > doc.numPages * (1 - MIN_TEXT_SHARE)) {
+    ocr = true
+    let ocrDone = 0
+    for await (const { pageIndex, line } of ocrLines(missing)) {
+      if (!isCurrent()) return null
+      headers[pageIndex] = line?.trim() || null
+      update(++ocrDone, missing.length)
+    }
+    if (!isCurrent()) return null
+  }
+  const result = analyzeHeaders(headers, true, ocr)
+  onUpdate(result.sure ? result.entries : [], doc.numPages, doc.numPages)
   return result
 }

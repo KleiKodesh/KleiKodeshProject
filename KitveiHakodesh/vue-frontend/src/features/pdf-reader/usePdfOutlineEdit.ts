@@ -1,7 +1,8 @@
-import { computed, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { PdfOutline, PdfOutlineEntry } from './usePdfOutline'
 import { streamHeaderOutline, type HeaderOutlineEntry } from './pdfHeaderOutline'
+import { ocrHeaderLines, type PdfOcrSource } from './pdfOcrService'
 
 /** One entry of saveDocument({ outline }) in our PDF.js fork (KleiKodesh/pdf.js 954500124). */
 export interface EditedOutlineItem {
@@ -22,7 +23,12 @@ export type OutlineDropPosition = 'before' | 'after' | 'into'
  * usePdfOutline's tree; `dirty` is true after any real change, until a new document loads.
  * There is deliberately no visual dirty cue in the panel (as the old viewer).
  */
-export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocumentProxy | null>, pageNumber: Ref<number>) {
+export function usePdfOutlineEdit(
+  outline: PdfOutline,
+  pdfDocument: Ref<PDFDocumentProxy | null>,
+  pageNumber: Ref<number>,
+  ocrSourceOf: (doc: PDFDocumentProxy) => Promise<PdfOcrSource>,
+) {
   const dirty = shallowRef(false)
   watch(pdfDocument, () => (dirty.value = false))
 
@@ -181,12 +187,19 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
    * them under one new entry titled `groupTitle`, so nothing is replaced. Returns how many
    * entries there are at the end (0 = no headers found), or null when it did not finish.
    */
+  let abortScan: () => void = () => {}
+  onScopeDispose(() => abortScan())
+
   async function generateFromHeaders(groupTitle: string): Promise<number | null> {
     const doc = pdfDocument.value
     if (!canEdit.value || !doc || generating.value) return null
     unsureOffer.value?.dismiss()
     generating.value = true
     progress.value = { done: 0, total: doc.numPages }
+    // The service's OCR of page tops stops at once when another document is shown or the view closes.
+    const scanAbort = new AbortController()
+    const stopWatchingDoc = watch(pdfDocument, () => scanAbort.abort())
+    abortScan = () => scanAbort.abort()
     const roots = outline.roots()
     const group = roots.length ? { ...newEntry(groupTitle), children: [] as PdfOutlineEntry[] } : null
     if (group) {
@@ -198,8 +211,8 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
     let added: PdfOutlineEntry[] = []
     const sameRows = (entries: HeaderOutlineEntry[]) =>
       entries.length === added.length && entries.every((e, i) => e.title === added[i]!.title && e.pageIndex === added[i]!.pageIndex)
-    const place = (found: HeaderOutlineEntry[], pagesDone: number) => {
-      progress.value = { done: pagesDone, total: doc.numPages }
+    const place = (found: HeaderOutlineEntry[], pagesDone: number, pagesTotal: number) => {
+      progress.value = { done: pagesDone, total: pagesTotal }
       if (sameRows(found)) return
       const list = group ? group.children : roots
       const start = list.indexOf(added[0]!)
@@ -225,7 +238,11 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
       }
     }
     try {
-      const found = await streamHeaderOutline(doc, () => pdfDocument.value === doc, place)
+      // A scanned book's page tops are read by the service (OCR); the stream stops when this scan is no longer current.
+      const ocrLines = async function* (pages: number[]) {
+        yield* ocrHeaderLines(await ocrSourceOf(doc), pages, scanAbort.signal)
+      }
+      const found = await streamHeaderOutline(doc, () => pdfDocument.value === doc, place, ocrLines)
       if (found === null) return null
       if (found.sure || !found.entries.length) {
         dropEmptyGroup()
@@ -242,7 +259,7 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
           if (group && !current.includes(group)) current.push(group)
           else if (!group && current !== roots) return
           if (group) generatingGroupId.value = group.id
-          place(found.entries, doc.numPages)
+          place(found.entries, doc.numPages, doc.numPages)
           progress.value = null
           outline.commit()
         },
@@ -253,10 +270,13 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
       }
       return null
     } catch (error) {
+      if (scanAbort.signal.aborted) return null // another document shown or the view closed: not a failure
       console.error('usePdfOutlineEdit: reading the page headers failed', error)
       dropEmptyGroup()
       return null
     } finally {
+      stopWatchingDoc()
+      scanAbort.abort()
       generating.value = false
       progress.value = null
       generatingGroupId.value = null

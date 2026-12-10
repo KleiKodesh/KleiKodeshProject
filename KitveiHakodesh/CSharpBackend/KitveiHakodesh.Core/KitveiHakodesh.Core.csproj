@@ -116,6 +116,19 @@
     </Content>
   </ItemGroup>
 
+  <!-- OCR (Ocr\): kk_ocr.dll = static Tesseract 5 + Leptonica, x64, no runtime dependency besides Windows (built by
+       .github/workflows/ocr-native.yml, committed in Ocr\Native\), lands in the output as Ocr\x64\; the models
+       (Hebrew, English, Dicta's DictaRashi, CC BY-NC 4.0) as Ocr\tessdata\. -->
+  <ItemGroup>
+    <Content Include="Ocr\Native\kk_ocr.dll">
+      <Link>Ocr\x64\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Ocr\tessdata\heb.traineddata;Ocr\tessdata\eng.traineddata;Ocr\tessdata\DictaRashi.traineddata">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <!-- The HebrewBooks catalog. Flows into every referencing project's output as HebrewBooks\HebrewBooksCatalog.db. -->
   <ItemGroup>
     <Content Include="HebrewBooks\HebrewBooksCatalog.db">

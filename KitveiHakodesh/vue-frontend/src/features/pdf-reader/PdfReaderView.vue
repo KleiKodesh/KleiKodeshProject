@@ -56,6 +56,7 @@ import BookmarkNameMenuRow from '@/components/sideBar/BookmarkNameMenuRow.vue'
 import { usePdfOutline, type PdfOutlineNode } from './usePdfOutline'
 import { usePdfOutlineEdit } from './usePdfOutlineEdit'
 import { usePdfReaderOcr } from './usePdfReaderOcr'
+import { pdfOcrSourceOf } from './pdfOcrService'
 import PdfCompressDialog from './compress/PdfCompressDialog.vue'
 import { listFolderPdfs } from './compress/pdfCompressService'
 import { pickFolder } from '@/webview-host/bridge'
@@ -163,7 +164,9 @@ function onCompressClosed(changed: boolean) {
   if (changed && own) onOrganizerSaved()
 }
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
-const ocr = usePdfReaderOcr(container, pdf)
+// OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
+const ocrSourceOf = pdfOcrSourceOf(() => props.filePath ?? null, () => saving.dirty.value || organizerDirty.value)
+const ocr = usePdfReaderOcr(container, pdf, ocrSourceOf)
 const pdfOcrStore = usePdfOcrStore()
 // Editing bar: shown by the toolbar's edit toggle; hiding it leaves the active editor.
 const editing = usePdfEditing(pdf)
@@ -242,7 +245,7 @@ const settingsStore = useSettingsStore()
 // on a wide page, overlay on a narrow one - shared useSidePanelLayout + SidePanel).
 const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber)
 // Outline editing; outlineEdit.buildSaveOutline() is what the save passes as saveDocument({ outline }).
-const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber)
+const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber, ocrSourceOf)
 const tocVisible = ref(false)
 // The page's width at its zoom with nothing beside it. A fit preset (page width, auto, fit page)
 // re-fits to whatever room is left, so it is only read while the panel is not inline; a free
@@ -560,7 +563,7 @@ const pageEdits = usePdfPageEdits(pdf, saving, {
 })
 
 // The OCR bar's "add text layer": OCR of the document or a page range into invisible text.
-const ocrTextLayer = usePdfOcrTextLayer(pdf, pageEdits)
+const ocrTextLayer = usePdfOcrTextLayer(pdf, pageEdits, ocrSourceOf)
 // The editing bar's crop and blur-overlay tools (drag a rectangle on a page).
 const regionTools = usePdfRegionTools(pdf, editing, pageEdits)
 

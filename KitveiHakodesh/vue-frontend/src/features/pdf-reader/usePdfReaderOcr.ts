@@ -1,20 +1,13 @@
-import { ref, watch, onUnmounted, type Ref, type ShallowRef } from 'vue'
+import { ref, onUnmounted, type Ref, type ShallowRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePdfOcrStore } from '@/stores/pdfOcrStore'
-import { joinOcrWorkerPool, ocrWorker, ocrWorkerUsed } from './ocrWorkerPool'
+import { ocrArea, type PdfOcrPiece, type PdfOcrSource } from './pdfOcrService'
 import type { OcrScript, OcrSelectionResult } from './pdfOcrTypes'
 import { logged } from '@/utils/errorLog'
 
-/** Output resolution for the re-rendered area: 300 DPI (PDF units are 1/72 inch). */
-const OCR_RENDER_SCALE = 300 / 72
-/** Cap on the re-rendered area's pixels (keeps a whole-page box from allocating a huge canvas). */
-const MAX_RENDER_PIXELS = 16_000_000
-/** RenderingStates in pdf_viewer.mjs. */
-const PAGE_VIEW_RUNNING = 1
-const PAGE_VIEW_FINISHED = 3
 
 const cleanText = (text: string) =>
   text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0).join('\n').replace(/\s+/g, ' ').trim()
@@ -63,22 +56,17 @@ interface AreaPart {
 }
 interface CapturedArea { parts: AreaPart[]; width: number; height: number }
 
-/** Frees a canvas's pixel buffer now instead of at the next GC. */
-function releaseCanvas(c: HTMLCanvasElement) {
-  c.width = 0
-  c.height = 0
-}
-
 /**
  * OCR for the PDF view: while on, dragging a box over the pages reads its text - from the page's
- * own text content when it is readable (unless force is on), otherwise by rendering that area of
- * the viewer's own pages at 300 DPI and recognising it with Tesseract (shared workers,
- * ocrWorkerPool). The box maps to the pages through each PDFPageView's viewport, so zoom, scroll,
- * rotation and spreads all hold. The result box can re-run the same area with force on/off.
+ * own text content when it is readable (unless force is on), otherwise the service reads that area
+ * (pdfOcrService: PDFium draws it at 300 DPI, native Tesseract reads it). The box maps to the pages
+ * through each PDFPageView's viewport, so zoom, scroll, rotation and spreads all hold. The result box
+ * can re-run the same area with force on/off.
  */
 export function usePdfReaderOcr(
   scroller: Ref<HTMLElement | null>,
   pdf: { pdfDocument: Ref<PDFDocumentProxy | null>; viewer: ShallowRef<PDFViewer | null> },
+  sourceOf: (doc: PDFDocumentProxy) => Promise<PdfOcrSource>,
 ) {
   const hostWindow = useHostWindow()
   const store = usePdfOcrStore()
@@ -93,12 +81,8 @@ export function usePdfReaderOcr(
   let disposed = false
   /** Bumped by each recognition and by closing the result: a late result of an older run is dropped. */
   let runGeneration = 0
-  const leavePool = joinOcrWorkerPool()
-
-  // Warm the chosen script's worker while OCR mode is on.
-  watch([isActive, () => store.script], ([active, s]) => {
-    if (active) ocrWorker(s).catch(logged('usePdfReaderOcr: ocrWorker'))
-  })
+  /** Stops the service call of a run that is no longer wanted. */
+  let runAbort: AbortController | null = null
 
   // ── Selection rectangle ──
   let selectionDiv: HTMLDivElement | null = null
@@ -220,11 +204,6 @@ export function usePdfReaderOcr(
     return { page: await doc.getPage(pageNumber), view }
   }
 
-  /** Frees a page's render resources after our render, unless the viewer is showing that page. */
-  function releasePage(page: PDFPageProxy, view: PageViewLike | null) {
-    if (!(view && (view.renderingState === PAGE_VIEW_FINISHED || view.renderingState === PAGE_VIEW_RUNNING))) page.cleanup()
-  }
-
   // ── Text short-cut: the page's own text content (what the viewer's text layer draws) ──
   async function extractText(area: CapturedArea): Promise<string | null> {
     const words: string[] = []
@@ -247,63 +226,25 @@ export function usePdfReaderOcr(
     return text || null
   }
 
-  /** True while the viewer draws a page (RenderingStates.RUNNING). */
-  function viewerDrawing(): boolean {
-    const viewer = pdf.viewer.value
-    if (!viewer) return false
-    for (let i = 0; i < viewer.pagesCount; i++) {
-      if ((viewer.getPageView(i) as unknown as PageViewLike | undefined)?.renderingState === PAGE_VIEW_RUNNING) return true
-    }
-    return false
-  }
-  /** Runs `cont` once no page draw is running, checked each frame of the window it is drawn in. */
-  function yieldToPageDraws(cont: () => void) {
-    if (disposed || !viewerDrawing()) return cont()
-    hostWindow.requestAnimationFrame(() => yieldToPageDraws(cont))
-  }
-
-  // ── Image of the area: each part rendered from the viewer's page at 300 DPI, composited ──
-  async function renderArea(area: CapturedArea, doc: Document): Promise<HTMLCanvasElement | null> {
-    // Output pixels per CSS pixel: 300 DPI of the overlapped pages, capped by area.
-    let outPerCss = Infinity
-    for (const p of area.parts) outPerCss = Math.min(outPerCss, OCR_RENDER_SCALE / p.cssPerPdf)
-    outPerCss = Math.max(1, Math.min(outPerCss, Math.sqrt(MAX_RENDER_PIXELS / (area.width * area.height))))
-
-    const out = doc.createElement('canvas')
-    out.width = Math.max(1, Math.round(area.width * outPerCss))
-    out.height = Math.max(1, Math.round(area.height * outPerCss))
-    const ctx = out.getContext('2d')!
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, out.width, out.height)
-
+  /** The area's parts as pieces of their pages as shown with the page's own rotation (fractions, top-down), top to bottom. */
+  async function piecesOf(area: CapturedArea): Promise<PdfOcrPiece[]> {
+    const pieces: (PdfOcrPiece & { dy: number })[] = []
     for (const part of area.parts) {
       const got = await pageFor(part.pageNumber)
       if (!got) continue
-      const { page, view } = got
-      const scale = part.cssPerPdf * outPerCss
-      const full = page.getViewport({ scale, rotation: part.rotation })
-      // Both corners (this PDF.js has no convertToViewportRectangle).
-      const [rx0, ry0] = full.convertToViewportPoint(part.pdfRect[0], part.pdfRect[1])
-      const [rx1, ry1] = full.convertToViewportPoint(part.pdfRect[2], part.pdfRect[3])
-      const w = Math.max(1, Math.round(Math.abs(rx1 - rx0)))
-      const h = Math.max(1, Math.round(Math.abs(ry1 - ry0)))
-      const viewport = page.getViewport({ scale, rotation: part.rotation, offsetX: -Math.min(rx0, rx1), offsetY: -Math.min(ry0, ry1) })
-      const partCanvas = doc.createElement('canvas')
-      partCanvas.width = w
-      partCanvas.height = h
-      try {
-        const task = page.render({ canvas: partCanvas, viewport, background: '#ffffff' })
-        // Lower priority than the viewer's own page draws, as its rendering queue gives a
-        // background view: between operator chunks, wait while any page view is drawing.
-        task.onContinue = (cont: () => void) => yieldToPageDraws(cont)
-        await task.promise
-        ctx.drawImage(partCanvas, Math.round(part.dx * outPerCss), Math.round(part.dy * outPerCss))
-      } finally {
-        releaseCanvas(partCanvas)
-        releasePage(page, view)
-      }
+      const base = got.page.getViewport({ scale: 1 })
+      const [x0, y0] = base.convertToViewportPoint(part.pdfRect[0], part.pdfRect[1])
+      const [x1, y1] = base.convertToViewportPoint(part.pdfRect[2], part.pdfRect[3])
+      pieces.push({
+        pageIndex: part.pageNumber - 1,
+        left: Math.min(x0, x1) / base.width,
+        right: Math.max(x0, x1) / base.width,
+        top: Math.min(y0, y1) / base.height,
+        bottom: Math.max(y0, y1) / base.height,
+        dy: part.dy,
+      })
     }
-    return out
+    return pieces.sort((a, b) => a.dy - b.dy).map(({ dy: _dy, ...piece }) => piece)
   }
 
   async function processArea(area: CapturedArea, force: boolean) {
@@ -324,24 +265,26 @@ export function usePdfReaderOcr(
     isProcessing.value = true
     processingProgress.value = 0
     let progressInterval: ReturnType<typeof setInterval> | null = null
-    let canvas: HTMLCanvasElement | null = null
     const target: OcrScript = store.script
+    runAbort?.abort()
+    const abort = (runAbort = new AbortController())
     try {
-      const [c, worker] = await Promise.all([renderArea(area, el.ownerDocument), ocrWorker(target)])
-      canvas = c
-      if (disposed || generation !== runGeneration || !canvas) return
+      const doc = pdf.pdfDocument.value
+      if (!doc) return
+      const [pieces, source] = await Promise.all([piecesOf(area), sourceOf(doc)])
+      if (disposed || generation !== runGeneration || !pieces.length) return
       progressInterval = setInterval(() => {
         if (processingProgress.value < 0.9) processingProgress.value += Math.random() * 0.3
       }, 200)
-      const { data } = await worker.recognize(canvas)
-      ocrWorkerUsed(target)
+      const text = await ocrArea(source, pieces, target, abort.signal)
       processingProgress.value = 1
-      if (generation === runGeneration && result.value) result.value = { text: cleanText(data.text), isOcr: true, forced: force }
+      if (generation === runGeneration && result.value) result.value = { text: cleanText(text), isOcr: true, forced: force }
     } catch (error) {
+      if (abort.signal.aborted) return
       console.error('[PdfReaderOcr] OCR failed:', error)
       if (generation === runGeneration && result.value) result.value = { text: '', isOcr: true, forced: force }
     } finally {
-      if (canvas) releaseCanvas(canvas)
+      if (runAbort === abort) runAbort = null
       if (progressInterval != null) clearInterval(progressInterval)
       if (generation === runGeneration) {
         isProcessing.value = false
@@ -392,6 +335,7 @@ export function usePdfReaderOcr(
   }
   function dismissResult() {
     runGeneration++
+    runAbort?.abort()
     result.value = null
     lastArea = null
     isProcessing.value = false
@@ -411,10 +355,10 @@ export function usePdfReaderOcr(
   onUnmounted(() => {
     disposed = true
     runGeneration++
+    runAbort?.abort()
     removeSelection()
     lastArea = null
     result.value = null
-    leavePool()
   })
 
   return { isBarOpen, isActive, isDrawing, closeBar, toggleSelecting, isProcessing, processingProgress, result, toggle, activate, deactivate, dismissResult, startNew, rerunWithForce }

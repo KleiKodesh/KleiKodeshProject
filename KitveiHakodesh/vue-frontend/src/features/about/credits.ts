@@ -65,7 +65,7 @@ export const CREDIT_GROUPS: CreditGroup[] = [
       { id: 'hebcal', name: 'Hebcal (@hebcal/core, hdate, noaa, learning)', license: 'GPL-2.0, LGPL-2.1, BSD-2-Clause', url: 'https://github.com/hebcal' },
       { id: 'pdfjs', name: 'PDF.js', license: 'Apache-2.0', url: 'https://github.com/mozilla/pdf.js' },
       { id: 'qpdf', name: 'qpdf, jbig2enc, Leptonica, zlib, libjpeg-turbo', license: 'Apache-2.0, BSD-2-Clause, Zlib, IJG', url: 'https://github.com/qpdf/qpdf' },
-      { id: 'tesseract', name: 'Tesseract / tesseract.js', license: 'Apache-2.0', url: 'https://github.com/naptha/tesseract.js' },
+      { id: 'tesseract', name: 'Tesseract', license: 'Apache-2.0', url: 'https://github.com/tesseract-ocr/tesseract' },
       { id: 'dictarashi', name: 'DictaRashi OCR model (Dicta - The Israel Center for Text Analysis)', license: 'CC BY-NC 4.0', url: 'https://github.com/Dicta-Israel-Center-for-Text-Analysis/dicta_ocr' },
       { id: 'kiwix', name: 'kiwix-js', license: 'GPL-3.0', url: 'https://github.com/kiwix/kiwix-js' },
       { id: 'vue', name: 'Vue, Pinia, VueUse, vue-i18n', license: 'MIT', url: 'https://vuejs.org' },
