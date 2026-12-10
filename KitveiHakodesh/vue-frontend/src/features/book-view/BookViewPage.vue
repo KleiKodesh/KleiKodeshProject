@@ -823,40 +823,9 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
       @start="print.start"
       @cancel="print.cancel"
     />
-    <!-- The toolbar docks to the edge the reader dragged it to (reading-frame, readingToolbar.css). -->
-    <div class="reading-frame" :class="`toolbar-at-${toolbarPosition}`">
-    <!-- A scanned edition in the text's place has the PDF's own toolbar (with the book's controls on it). -->
-    <BookViewToolbar
-      v-if="toolbarVisible && !scannedPdf"
-      ref="toolbarRefEl"
-      v-bind="toolbarProps"
-      @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
-      @toggle-side-commentary="toggleCommentaryPanel('side')"
-      @toggle-side-left-commentary="toggleCommentaryPanel('side-left')"
-      @toggle-search="toggleSearch"
-      @toggle-toc="toggleTocPanel"
-      @export-to-word="onExportToWord"
-      @print-pages="onPrintPages"
-      @cancel-export-to-word="onCancelExportToWord"
-      @go-to-next-line="stepLine(1)"
-      @add-bookmark="createBookmark"
-      :note-tool-armed="noteToolArmed"
-      @toggle-note-tool="noteToolArmed = !noteToolArmed"
-      @toggle-pages-view="togglePagesView"
-      @set-pages-fit="setPagesSetting({ fit: $event })"
-      @set-pages-paper="setPagesSetting({ paper: $event })"
-      @set-pages-scroll="setPagesSetting({ scroll: $event })"
-      @set-pages-spread="setPagesSetting({ spread: $event })"
-      @go-to-page="pagesViewRef?.goToPage($event)"
-      @go-to-previous-line="stepLine(-1)"
-      @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
-      @navigate-to-next-section="navigateToAdjacentTocSection('next')"
-      @select-version="selectVersion"
-      @toggle-read-aloud="toggleReadAloud"
-    />
     <!-- The page body: main area (RTL: first child = physical right) -->
     <!-- dir=rtl in both UI languages: left/right settings and the side/side-left commentary slots name PHYSICAL sides, laid out as in Hebrew. -->
-    <div class="body-row reading-frame-body" dir="rtl">
+    <div class="body-row" dir="rtl">
 
       <!--
         main-area: flex row containing the inline side panel (when wide) + content-area.
@@ -973,7 +942,39 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               <div class="sash sash-v" @pointerdown="onSplitDividerPointerDown($event, 'side')" />
             </template>
 
-            <div class="side-lines">
+            <!-- The toolbar docks to the edge of the text column only (reading-frame, readingToolbar.css):
+                 the side commentary columns run the full height beside it. -->
+            <div class="side-lines reading-frame" :class="`toolbar-at-${toolbarPosition}`">
+              <!-- A scanned edition in the text's place has the PDF's own toolbar (with the book's controls on it). -->
+              <BookViewToolbar
+                v-if="toolbarVisible && !scannedPdf"
+                ref="toolbarRefEl"
+                v-bind="toolbarProps"
+                @toggle-bottom-commentary="toggleCommentaryPanel('bottom')"
+                @toggle-side-commentary="toggleCommentaryPanel('side')"
+                @toggle-side-left-commentary="toggleCommentaryPanel('side-left')"
+                @toggle-search="toggleSearch"
+                @toggle-toc="toggleTocPanel"
+                @export-to-word="onExportToWord"
+                @print-pages="onPrintPages"
+                @cancel-export-to-word="onCancelExportToWord"
+                @go-to-next-line="stepLine(1)"
+                @add-bookmark="createBookmark"
+                :note-tool-armed="noteToolArmed"
+                @toggle-note-tool="noteToolArmed = !noteToolArmed"
+                @toggle-pages-view="togglePagesView"
+                @set-pages-fit="setPagesSetting({ fit: $event })"
+                @set-pages-paper="setPagesSetting({ paper: $event })"
+                @set-pages-scroll="setPagesSetting({ scroll: $event })"
+                @set-pages-spread="setPagesSetting({ spread: $event })"
+                @go-to-page="pagesViewRef?.goToPage($event)"
+                @go-to-previous-line="stepLine(-1)"
+                @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
+                @navigate-to-next-section="navigateToAdjacentTocSection('next')"
+                @select-version="selectVersion"
+                @toggle-read-aloud="toggleReadAloud"
+              />
+              <div class="reading-frame-body side-lines-body">
               <SplitPane v-model="panels.bottom.fraction.value" :bottom-visible="bottomCommentaryOpen">
                 <template #top>
                   <!-- Created only once the saved position has been read: a windowed
@@ -1092,6 +1093,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                   />
                 </template>
               </SplitPane>
+              </div>
             </div>
 
             <!-- RTL: last child sits physically left, opposite the 'side' column. -->
@@ -1227,7 +1229,6 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
         </div><!-- end .content-area -->
       </div><!-- end .main-area -->
     </div><!-- end .body-row -->
-    </div><!-- end .reading-frame -->
 
     <!-- Commentary panels the reader moved to their own window. -->
     <DetachedWindow
@@ -1334,10 +1335,18 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
 .side-lines {
   position: relative;
   flex: 1;
+  /* Visible: the toolbar's own dropdowns open past the column's edge. The body clips its content. */
+  overflow: visible;
+  min-width: 0;
+}
+
+.side-lines-body {
+  position: relative;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 /* VS Code's sash model, as in SplitPane: a hairline at rest, a wide invisible grab

@@ -290,7 +290,7 @@ useEventListener(hostWindow, 'resize', () => {
   isWindowResizing.value = true
   void endWindowResize()
 })
-const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.book-view')
+const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.side-lines')
 const isVerticalToolbar = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 
 const hasVersions = computed(() => props.versions.length > 0)
