@@ -326,6 +326,8 @@ body {
   --item-title: 13px;
   /* Large icon: cards and tiles share it. */
   --item-large-icon: 28px;
+  /* Cards' title: a step under the list/tree title, so long names fit their lines. */
+  --item-card-title: 12px;
   --item-card-path: 11px;
   --item-tile-label: 11px;
   /* Three lines, then "…"; the selected item shows the whole name — measured on

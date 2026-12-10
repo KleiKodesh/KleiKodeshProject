@@ -7,7 +7,7 @@ import type { BookCatalogSearchSource, SearchFsItem } from './useBookCatalogSear
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import WindowedCardGrid from '@/components/WindowedCardGrid.vue'
 import { dotPath } from './dotPath'
-import { stripCommentaryTarget } from './stripCommentaryTarget'
+import { bookTagsLine } from './bookTagsLine'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 
 // Drop-in replacement for BookCatalogSearch.Tiles.vue: same props, emits and
@@ -25,7 +25,8 @@ const itemTitle = (item: SearchFsItem) =>
     ? fileTitle(item.file)
     : item.kind === 'toc'
     ? `${item.book.title} · ${dotPath(item.tocPath)}`
-    : stripCommentaryTarget(item.book.title)
+    // Full title: in results the " על <book>" tail is often what tells look-alike books apart.
+    : item.book.title
 
 // Same shape as the search list row: author in the title, folder path below. Built per RENDERED
 // card, never for all hits: reading a hit's book (title, authors, path) is what asks for its
@@ -36,9 +37,9 @@ function cardAt(i: number): CardData {
   return {
     key: item.uid,
     title: itemTitle(item),
-    // A book's second line (info) is author · categories; its tooltip lists the same once, so path stays empty.
+    // A book's second line (info) is TAGS, not its full path: folders + author, minus what the title says (bookTagsLine). Path stays empty.
     path: item.kind === 'file' ? fileFolder(item.file) : '',
-    info: item.kind === 'file' ? undefined : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ') || undefined,
+    info: item.kind === 'file' ? undefined : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath) || undefined,
     tooltipExtra: item.kind === 'file' ? undefined : item.book.library?.trim() || undefined,
     icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
@@ -76,7 +77,7 @@ defineExpose({
 <template>
   <WindowedCardGrid ref="gridRef" class="catalog-cards" :count="props.source.count.value" view="cards" :list-key="props.source.listKey.value" :ensure-items="props.source.ensureRows" stretch @mousedown.prevent>
     <template #item="{ index }">
-      <HomeSuggestionCard :card="cardAt(index)" :class="{ 'is-focused': focusedIndex === index }" />
+      <HomeSuggestionCard :card="cardAt(index)" long-title-takes-info :class="{ 'is-focused': focusedIndex === index }" />
     </template>
   </WindowedCardGrid>
 </template>
@@ -92,6 +93,11 @@ defineExpose({
   white-space: normal;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+/* A long title takes the info line's room: up to 3 lines (HomeSuggestionCard longTitleTakesInfo). */
+.catalog-cards :deep(.card-title.is-long) {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 .is-focused :deep(.card) {
   background: color-mix(in srgb, var(--text-primary) 12%, var(--bg-primary));

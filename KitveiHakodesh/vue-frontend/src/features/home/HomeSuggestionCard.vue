@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
+import { measureContext } from './measureTextContext'
 import { IconPin12Filled, IconDelete16Filled, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { wantsNewTab, OPEN_IN_NEW_TAB_HINT } from '@/composables/useOpenInNewTab'
@@ -10,9 +12,42 @@ import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 
 // `layout` restyles the same card as a list row or an icon tile (home's view
 // dropdown); the catalog uses the default card look.
-const props = withDefaults(defineProps<{ card: HomeSuggestionCardData; layout?: CardsViewMode }>(), {
+// `longTitleTakesInfo` (catalog search): a title too long for its 2 lines takes the info line's
+// room too (3 lines at most, no info) and drops its " על " word, so look-alike results show what sets them apart.
+const props = withDefaults(defineProps<{ card: HomeSuggestionCardData; layout?: CardsViewMode; longTitleTakesInfo?: boolean }>(), {
   layout: 'cards',
+  longTitleTakesInfo: false,
 })
+
+// Measured with canvas text width (no layout): a line-clamped box's height never shows the cut text.
+// Once per rendered card, and again only when the card's width or title changes.
+const titleRef = ref<HTMLElement | null>(null)
+const isLongTitle = ref(false)
+const TITLE_LINES = 2
+// Wrapping at word ends loses part of each line; a little slack keeps borderline titles normal.
+const WRAP_SLACK = 0.9
+let lastWidth = -1
+function measureTitle() {
+  const el = titleRef.value
+  if (!el || !props.longTitleTakesInfo || props.layout !== 'cards') return void (isLongTitle.value = false)
+  if (lastWidth <= 0) return
+  const ctx = measureContext(el.ownerDocument)
+  if (!ctx) return
+  ctx.font = el.ownerDocument.defaultView!.getComputedStyle(el).font
+  isLongTitle.value = ctx.measureText(props.card.title).width > lastWidth * TITLE_LINES * WRAP_SLACK
+}
+// The window's own observer (app windows): reports the title's content width.
+useHostResizeObserver(titleRef, (entries) => {
+  const width = Math.round(entries[0]?.contentRect.width ?? 0)
+  // Long mode changes only the title's height; only a real width change re-measures.
+  if (width === lastWidth) return
+  lastWidth = width
+  measureTitle()
+})
+watch(() => props.card.title, measureTitle, { flush: 'post' })
+const shownTitle = computed(() =>
+  isLongTitle.value ? props.card.title.replace(/\s+על\s+/g, ' ') : props.card.title,
+)
 
 const actions = computed(() => !!props.card.pinning || !!props.card.remove)
 
@@ -160,8 +195,8 @@ function onRemove() {
         <component :is="card.icon" class="card-icon" :style="card.color ? { color: card.color } : undefined" />
       </span>
       <span class="card-text">
-        <span class="card-title">{{ card.title }}</span>
-        <span v-if="(card.info || card.path) && layout === 'cards'" class="card-path">{{ card.info || shortPath }}</span>
+        <span ref="titleRef" class="card-title" :class="{ 'is-long': isLongTitle }">{{ shownTitle }}</span>
+        <span v-if="(card.info || card.path) && layout === 'cards' && !isLongTitle" class="card-path">{{ card.info || shortPath }}</span>
       </span>
     </button>
     <div
@@ -413,8 +448,8 @@ function onRemove() {
   gap: 1px;
 }
 .layout-cards .card-title {
-  font-size: var(--item-title);
-  line-height: 18px;
+  font-size: var(--item-card-title);
+  line-height: 16px;
 }
 .layout-cards .card-path {
   font-size: var(--item-card-path);

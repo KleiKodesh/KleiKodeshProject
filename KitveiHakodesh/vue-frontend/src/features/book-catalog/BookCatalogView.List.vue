@@ -6,6 +6,7 @@ import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 import { dotPath } from './dotPath'
+import { bookTagsLine } from './bookTagsLine'
 import type { BookRow } from '@/webview-host/queries.types'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
@@ -43,11 +44,11 @@ function getTitle(item: FsItem) {
   return item.kind === 'folder' ? item.node.title : item.book.title
 }
 
-/** Second line, one dot-separated list: a book's author then its categories; a file's folder on disk. */
+/** Second line: a book's tags (bookTagsLine: tags, not the full path); a file's folder on disk. */
 function getInfo(item: FsItem): string {
   if (item.kind === 'file') return fileFolder(item.file)
   if (item.kind !== 'book') return ''
-  return [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
+  return bookTagsLine(item.book.title, item.book.authors, item.book.parentPath)
 }
 
 /** The extra library a book comes from, for the tooltip only; '' for the main library, folders and files. */

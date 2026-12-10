@@ -10,6 +10,7 @@ import { useWindowedListNav } from '@/composables/useWindowedListNav'
 import { wantsNewTab, withNewTabHint, OPEN_IN_NEW_TAB_HINT_HE } from '@/composables/useOpenInNewTab'
 import type { BooksView } from '@/stores/settingsStore'
 import { dotPath } from './dotPath'
+import { bookTagsLine } from './bookTagsLine'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
 import type { LocalFileItem } from './bookCatalogTree'
 
@@ -87,11 +88,11 @@ function onSelect(item: SearchFsItem, openInNewTab = false) {
   else emit('selectBook', item.book, openInNewTab)
 }
 
-/** Second line: the book's author and catalog folder (one dot-separated list), or the file's folder on disk. */
+/** Second line: the book's tags (bookTagsLine: tags, not the full path), or the file's folder on disk. */
 const itemPath = (item: SearchFsItem) =>
   item.kind === 'file'
     ? fileFolder(item.file)
-    : [item.book.authors?.trim(), dotPath(item.book.parentPath)].filter(Boolean).join(' · ')
+    : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath)
 
 /** The extra library a book comes from, for the tooltip only; '' for the main library and files. */
 const itemLibrary = (item: SearchFsItem) => (item.kind === 'file' ? '' : item.book.library?.trim() ?? '')
