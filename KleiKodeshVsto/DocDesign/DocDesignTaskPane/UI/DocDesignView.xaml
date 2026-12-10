@@ -571,7 +571,18 @@
                     <CheckBox Content="{x:Static p:Strings.FtnRunIn}" ToolTip="{x:Static p:Strings.TipFtnRunIn}"
                               IsChecked="{Binding FootnoteLayoutViewModel.RunIn}"
                               IsEnabled="{Binding FootnoteLayoutViewModel.IsRunInAvailable}" Margin="0,8,0,2"/>
-                    <TextBlock Text="{x:Static p:Strings.FtnRunInNote}" TextWrapping="Wrap" Opacity="0.65" Margin="0,0,0,0"/>
+                    <TextBlock Text="{x:Static p:Strings.FtnRunInNote}" TextWrapping="Wrap" Foreground="#B8860B" Margin="0,4,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.RunIn}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
 
                 </StackPanel>
             </StackPanel>
