@@ -32,8 +32,9 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      # Only the submodules Core builds from: others may be private (not reachable here).
+      - name: Core's submodules
+        run: git submodule update --init --recursive KitveiHakodesh/FastDocView KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - name: Build the index tool
