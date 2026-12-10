@@ -48,6 +48,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # the folder indexes' native libraries (fetched by their projects' builds) must sit beside the exe
           foreach ($dll in 'seforim_search_native.dll', 'pdfium.dll', 'onnxruntime.dll') { if (-not (Test-Path (Join-Path $out $dll))) { throw "missing $dll in the publish folder" } }
+          # onnxruntime.dll must be our /MT build (no VC++ redistributable), never a NuGet copy
+          if ((Get-FileHash (Join-Path $out 'onnxruntime.dll')).Hash -ne (Get-FileHash KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll).Hash) { throw "onnxruntime.dll in the publish folder is not KitveiHakodesh.Core/OnnxRuntime/onnxruntime.dll" }
           $exe = Get-Item (Join-Path $out "KitveiHakodeshService.exe")
           "Published $($exe.FullName): $([math]::Round($exe.Length / 1MB, 1)) MB, commit $env:GITHUB_SHA"
           Get-ChildItem $out -Directory | ForEach-Object { "  $($_.Name)\ ($((Get-ChildItem $_.FullName -Recurse -File | Measure-Object).Count) files)" }
