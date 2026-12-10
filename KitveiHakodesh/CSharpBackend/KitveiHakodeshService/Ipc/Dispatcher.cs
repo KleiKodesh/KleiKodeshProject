@@ -825,7 +825,7 @@ public sealed class Dispatcher(
                     var args = MsgPack.De<LocateDocumentsArgs>(req.Args);
                     // Max > 0: that many; 0 (not given): 200; below 0: every match (the file-search page lists them all, windowed).
                     int max = args.Max > 0 ? args.Max : args.Max < 0 ? int.MaxValue : 200;
-                    var result = await locator.LocateAsync(args.Query ?? "", max, ct);
+                    var result = await locator.LocateAsync(args.Query ?? "", args.Offset, max, args.Sort, ct);
                     return RpcResponse.Ok(
                         MsgPack.Ser(result));
                 }

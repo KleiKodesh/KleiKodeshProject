@@ -39,8 +39,8 @@ public sealed class LocalFileIndexService : IDisposable
 
     public global::KitveiHakodesh.Core.Common.IndexBuildReason? LastBuildReason => _coordinator.LastBuildReason;
 
-    public Task<LocateDocumentsResult> LocateAsync(string query, int max, CancellationToken ct) =>
-        _coordinator.LocateAsync(query, max, ct);
+    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct) =>
+        _coordinator.LocateAsync(query, offset, max, sort, ct);
 
     public Task ReindexAsync(CancellationToken ct) => _coordinator.ReindexAsync(ct);
 

@@ -37,8 +37,8 @@ const settingsStore = useSettingsStore()
 const { fileSearchSortOrder: sortOrder } = storeToRefs(settingsStore)
 
 const {
-  results, searching, showLoadingAnimation, indexBuilding,
-  totalCount, errorMessage,
+  results, rowsVersion, loadRow, searching, showLoadingAnimation, indexBuilding,
+  errorMessage,
 } = useLocalFileSearch(searchQuery, sortOrder)
 
 // A cold index build takes minutes, and a plain "searching" spinner for that long
@@ -117,7 +117,7 @@ function onSearchKeydown(event: KeyboardEvent) {
   if (resultsListElement.value?.onSearchInputKeydown(event)) return
   // An Enter the list did not consume (nothing highlighted) opens a lone result,
   // like the catalog's single-result shortcut.
-  if (event.code === 'Enter' && results.value.length === 1) {
+  if (event.code === 'Enter' && results.value.length === 1 && results.value[0]) {
     event.preventDefault()
     void onOpenFile(results.value[0]!, wantsNewTab(event))
   }
@@ -272,6 +272,8 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
           v-else-if="results.length"
           ref="resultsListElement"
           :items="results"
+          :rows-version="rowsVersion"
+          :load-row="loadRow"
           :searching="searching"
           @open-file="onOpenFile"
         />
@@ -282,11 +284,6 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
             <div class="opening-spinner" />
             <span class="opening-label">{{ $t('localFileSearch.openingFile') }}</span>
           </div>
-        </div>
-
-        <!-- Truncation notice -->
-        <div v-if="totalCount > results.length" class="truncation-notice">
-          {{ $t('localFileSearch.truncated', { shown: results.length, total: totalCount }) }}
         </div>
       </div>
     </div>
@@ -393,17 +390,6 @@ async function onOpenFile(item: LocalFileSearchResult, openInNewTab = false) {
 .opening-label {
   font-size: 13px;
   color: var(--text-secondary);
-}
-
-/* Truncation notice */
-.truncation-notice {
-  padding: 4px 12px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
-  text-align: center;
-  flex-shrink: 0;
 }
 
 /* Sort control */

@@ -17,7 +17,12 @@ import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
 import type { LocalFileSearchResult } from './useLocalFileSearch'
 
 const props = defineProps<{
-  items: LocalFileSearchResult[]
+  /** Every match's row; `undefined` until its window loads. */
+  items: (LocalFileSearchResult | undefined)[]
+  /** Bumps when loaded rows fill the same `items` array. */
+  rowsVersion: number
+  /** A drawn row is not loaded yet: fetch its window. */
+  loadRow: (index: number) => void
   searching: boolean
 }>()
 
@@ -28,16 +33,22 @@ const emit = defineEmits<{ openFile: [LocalFileSearchResult, boolean?] }>()
 const { scroller: windowedScroller, generation, activeIndex, onKeydown: onSearchInputKeydown } = useWindowedListNav({
   source: () => props.items,
   count: () => props.items.length,
-  onActivate: (index, openInNewTab) => onSelect(props.items[index]!, openInNewTab),
+  onActivate: (index, openInNewTab) => onSelect(props.items[index], openInNewTab),
 })
 
-function onSelect(item: LocalFileSearchResult, openInNewTab = false) {
-  emit('openFile', item, openInNewTab)
+function onSelect(item: LocalFileSearchResult | undefined, openInNewTab = false) {
+  if (item) emit('openFile', item, openInNewTab)
 }
 
 function selectItem(index: number, event?: MouseEvent) {
   activeIndex.value = index
-  onSelect(props.items[index]!, wantsNewTab(event))
+  onSelect(props.items[index], wantsNewTab(event))
+}
+
+/** Rendered for a row not loaded yet: asks its window (after this render, never during it). */
+function requestRow(index: number): string {
+  queueMicrotask(() => props.loadRow(index))
+  return ''
 }
 
 // Hand the file off to the OS's default program (Word for .docx, Acrobat for .pdf, …).
@@ -104,7 +115,7 @@ defineExpose({
       <template #row="{ index }">
         <div
           v-if="items[index]"
-          v-memo="[items[index], activeIndex === index]"
+          v-memo="[items[index], activeIndex === index, rowsVersion]"
           class="file-item"
           data-nav-item
           :class="{ 'is-focused': activeIndex === index }"
@@ -165,6 +176,8 @@ defineExpose({
             <span class="item-path" dir="ltr">{{ items[index]!.displayFolder || items[index]!.path }}</span>
           </span>
         </div>
+        <!-- Not loaded yet: an empty row of the same height while its window loads. -->
+        <div v-else :key="rowsVersion" class="file-item">{{ requestRow(index) }}</div>
       </template>
     </WindowedScroller>
   </div>

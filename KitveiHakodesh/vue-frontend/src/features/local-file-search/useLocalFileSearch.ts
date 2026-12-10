@@ -2,7 +2,8 @@
  * Local file search composable.
  *
  * Flow:
- * The user types a query → debounce fires → fileSystemSearch() is called.
+ * The user types a query → debounce fires → fileSystemSearch() is called for the first window of rows
+ * (the full count comes with it); further windows load as the list draws their rows (loadRow).
  * C# (or the Vite dev middleware) starts the DocumentLocator service on demand,
  * waits until the index is ready, then executes the search. The whole thing is
  * one blocking call from Vue's perspective — Vue's loading animation covers the
@@ -19,9 +20,9 @@
  */
 
 import { t } from '@/i18n'
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { ref, shallowRef, watch, computed, onUnmounted } from 'vue'
 import { refDebounced } from '@vueuse/core'
-import { fileSystemSearch, fileSystemSearchWarmup, localFileIndexStatus } from '@/webview-host/bridge'
+import { fileSystemSearch, fileSystemSearchWarmup, localFileIndexStatus, type FileSystemSearchHit } from '@/webview-host/bridge'
 import { reportLocalFileIndexState, reportLocalFileSearchFailure, reportSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { normalizeAddinQuery } from './otzariaAddins'
@@ -42,8 +43,11 @@ export type LocalFileSearchSortOrder = 'relevance' | 'fileName' | 'fullPath' | '
 
 const DEBOUNCE_MS = 0
 
-/** Every match: the page lists them in a windowed list, so nothing is cut off (a cap hid whole folders behind others). */
-const ALL_RESULTS = -1
+/**
+ * Rows per request. Every match is counted and listed (a cap hid whole folders behind others), but only
+ * the rows the windowed list draws are fetched: the first window with the search, the rest as they scroll in.
+ */
+const WINDOW_ROWS = 200
 const LOADING_ANIMATION_DELAY_MS = 200
 
 /**
@@ -57,7 +61,8 @@ export function useLocalFileSearch(
   searchQuery: ReturnType<typeof ref<string>>,
   sortOrder: ReturnType<typeof ref<LocalFileSearchSortOrder>>,
 ) {
-  const rawResults = ref<LocalFileSearchResult[]>([])
+  // Shallow: up to every file on the disk as row slots; filled windows bump rowsVersion.
+  const rawResults = shallowRef<(LocalFileSearchResult | undefined)[]>([])
   const searching = ref(false)
   const showLoadingAnimation = ref(false)
   const totalCount = ref(0)
@@ -130,9 +135,61 @@ export function useLocalFileSearch(
 
   const debouncedQuery = refDebounced(searchQuery, DEBOUNCE_MS)
   let generation = 0
-  type Shown = { total: number; items: typeof rawResults.value }
-  // Each answer shows as it lands (an older one is dropped by `generation`).
-  const show = (v: Shown) => { totalCount.value = v.total; rawResults.value = v.items }
+  // The query and sort of the shown list, for its further windows.
+  let shownQuery = ''
+  let shownSort: LocalFileSearchSortOrder = 'relevance'
+  /** Bumps when a window fills rows of the same list (the array stays the same object). */
+  const rowsVersion = ref(0)
+  const loadingWindows = new Set<number>()
+  const windowFailures = new Map<number, number>()
+
+  function toResult(item: FileSystemSearchHit): LocalFileSearchResult {
+    return {
+      fileName: item.fileName,
+      path: item.path,
+      fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
+      modifiedDate: item.modifiedDate ?? 0,
+      addinName: item.addinName ?? '',
+      displayName: item.displayName ?? '',
+      displayFolder: item.displayFolder ?? '',
+    }
+  }
+
+  /** A list of `total` rows holding the first window; the rest load as they are drawn (loadRow). */
+  function show(total: number, first: FileSystemSearchHit[]) {
+    const items: (LocalFileSearchResult | undefined)[] = new Array(Math.max(total, first.length))
+    first.forEach((item, i) => { items[i] = toResult(item) })
+    loadingWindows.clear()
+    windowFailures.clear()
+    totalCount.value = total
+    rawResults.value = items
+  }
+
+  /** The row at `index` is drawn but not loaded: fetch its window (once). */
+  function loadRow(index: number) {
+    const start = Math.floor(index / WINDOW_ROWS) * WINDOW_ROWS
+    if (loadingWindows.has(start)) return
+    loadingWindows.add(start)
+    const thisGeneration = generation
+    const items = rawResults.value
+    void fileSystemSearch(shownQuery, WINDOW_ROWS, start, shownSort).then((response) => {
+      if (thisGeneration !== generation || items !== rawResults.value) return
+      if (response.error) {
+        // Visible, and the window may be asked again when the row is drawn next.
+        console.error('[local-file-search] window load failed:', response.error)
+        // Asked again when its rows draw next (the bump redraws them): twice more at most.
+        const failed = (windowFailures.get(start) ?? 0) + 1
+        windowFailures.set(start, failed)
+        if (failed <= 2) {
+          loadingWindows.delete(start)
+          rowsVersion.value++
+        }
+        return
+      }
+      ;(response.results ?? []).forEach((item, i) => { items[start + i] = toResult(item) })
+      rowsVersion.value++
+    })
+  }
 
   async function runSearch(rawQuery: string) {
     const thisGeneration = ++generation
@@ -140,7 +197,7 @@ export function useLocalFileSearch(
 
     const trimmed = (rawQuery ?? '').trim()
     if (!trimmed) {
-      show({ total: 0, items: [] })
+      show(0, [])
       searching.value = false
       stopIndexStatusPolling()
       return
@@ -152,32 +209,27 @@ export function useLocalFileSearch(
     startLoadingAnimationTimer()
     startIndexStatusPolling(thisGeneration)
 
+    const sort = sortOrder.value ?? 'relevance'
     try {
-      const response = await fileSystemSearch(normalizedQuery, ALL_RESULTS)
+      const response = await fileSystemSearch(normalizedQuery, WINDOW_ROWS, 0, sort)
       if (thisGeneration !== generation) return
 
       if (response.error) {
         void reportLocalFileSearchFailure()
         errorMessage.value = response.error
-        show({ total: 0, items: [] })
+        show(0, [])
         return
       }
 
       reportSearchIndexStatus('localFiles', { kind: 'ready' })
-      show({ total: response.total ?? 0, items: (response.results ?? []).map((item) => ({
-        fileName: item.fileName,
-        path: item.path,
-        fullPath: item.path ? `${item.path}\\${item.fileName}` : item.fileName,
-        modifiedDate: item.modifiedDate ?? 0,
-        addinName: item.addinName ?? '',
-        displayName: item.displayName ?? '',
-        displayFolder: item.displayFolder ?? '',
-      })) })
+      shownQuery = normalizedQuery
+      shownSort = sort
+      show(response.total ?? 0, response.results ?? [])
     } catch (error) {
       if (thisGeneration !== generation) return
       void reportLocalFileSearchFailure()
       errorMessage.value = error instanceof Error ? error.message : t('localFileSearch.searchError')
-      show({ total: 0, items: [] })
+      show(0, [])
     } finally {
       if (thisGeneration === generation) {
         searching.value = false
@@ -188,39 +240,16 @@ export function useLocalFileSearch(
   }
 
   watch(debouncedQuery, (rawQuery) => runSearch(rawQuery ?? ''), { immediate: true })
+  // The service orders the rows (the page holds only the windows it drew): a new order is a new search.
+  watch(sortOrder, () => runSearch(debouncedQuery.value ?? ''))
 
-  // Sort the raw results according to the chosen sort order.
-  // "relevance" preserves the original index order (the index's natural order).
-  const results = computed<LocalFileSearchResult[]>(() => {
-    const order = sortOrder.value
-    if (order === 'relevance') return rawResults.value
-
-    const copy = rawResults.value.slice()
-    if (order === 'fileName') {
-      copy.sort((firstItem, secondItem) =>
-        firstItem.fileName.localeCompare(secondItem.fileName, 'he'),
-      )
-    } else if (order === 'fullPath') {
-      copy.sort((firstItem, secondItem) =>
-        firstItem.fullPath.localeCompare(secondItem.fullPath, 'he'),
-      )
-    } else if (order === 'date') {
-      // Most recent first
-      copy.sort((firstItem, secondItem) => secondItem.modifiedDate - firstItem.modifiedDate)
-    } else if (order === 'fileType') {
-      copy.sort((firstItem, secondItem) => {
-        const extensionOfFirst = firstItem.fileName.split('.').pop()?.toLowerCase() ?? ''
-        const extensionOfSecond = secondItem.fileName.split('.').pop()?.toLowerCase() ?? ''
-        const extensionComparison = extensionOfFirst.localeCompare(extensionOfSecond)
-        if (extensionComparison !== 0) return extensionComparison
-        return firstItem.fileName.localeCompare(secondItem.fileName, 'he')
-      })
-    }
-    return copy
-  })
+  /** Every match's row, `undefined` until its window loads (loadRow). */
+  const results = computed<(LocalFileSearchResult | undefined)[]>(() => rawResults.value)
 
   return {
     results,
+    rowsVersion,
+    loadRow,
     searching,
     showLoadingAnimation,
     indexBuilding,

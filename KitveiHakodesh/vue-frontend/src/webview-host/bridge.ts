@@ -1173,10 +1173,13 @@ export interface FileSystemSearchHit {
  * Search the file system using the DocumentLocator service.
  * Starts the service on demand if it has stopped and waits until the index is ready before returning results.
  * Vue's loading animation covers the wait. Returns up to `max` results (default 200); a negative `max` returns every match.
+ * `offset` > 0 asks a further window of the same query and `sort` (the service keeps its ordered matches).
  */
 export function fileSystemSearch(
   query: string,
   max = 200,
+  offset = 0,
+  sort?: string,
 ): Promise<{
   results?: FileSystemSearchHit[]
   total?: number
@@ -1186,7 +1189,7 @@ export function fileSystemSearch(
   return serviceCall<{
     results: FileSystemSearchHit[]
     total: number
-  }>('locateDocuments', { query, max }).catch((err) => ({
+  }>('locateDocuments', { query, max, offset, sort }).catch((err) => ({
     error: err instanceof Error ? err.message : 'Search error',
   }))
 }

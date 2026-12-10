@@ -27,6 +27,10 @@ public sealed class LocateDocumentsArgs
     public string? Query { get; set; }
     /// <summary>Results wanted: above 0 that many, 0 = 200, below 0 = every match.</summary>
     public int Max { get; set; }
+    /// <summary>First row wanted (0 = a new search; above 0 = a further window of the same query and sort).</summary>
+    public int Offset { get; set; }
+    /// <summary>Row order: null / "relevance", "fileName", "fullPath", "date", "fileType".</summary>
+    public string? Sort { get; set; }
 }
 
 /// <summary>Args for <c>openLocalFile</c> (a local file path to authorize for serving) and <c>cancelLocalFileConversion</c>.</summary>

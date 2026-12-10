@@ -418,37 +418,86 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
     private readonly LocalFileSearchTypingSession _typingSession = new();
 
-    public async Task<LocateDocumentsResult> LocateAsync(string query, int max, CancellationToken ct)
+    public Task<LocateDocumentsResult> LocateAsync(string query, int max, CancellationToken ct)
+        => LocateAsync(query, offset: 0, max, sort: null, ct, keepForWindows: false);
+
+    // The last search's every match, ordered (see LocateAsync): the page asks for its rows a
+    // window at a time, so only the first search of a query runs the engine.
+    private readonly object _lastMatchesGate = new();
+    private object? _lastMatchesIndex;
+    private string? _lastMatchesKey;
+    private List<PathEntry>? _lastMatches;
+    private int _lastMatchesTotal;
+
+    /// <summary>
+    /// Rows <paramref name="offset"/>.. (up to <paramref name="max"/>) of the files matching
+    /// <paramref name="query"/>, ordered by <paramref name="sort"/> (null / "relevance" = the
+    /// index's ranking; "fileName", "fullPath", "date" newest first, "fileType"), and the FULL
+    /// match count. Every match is matched and ordered; only the asked rows are shaped and sent,
+    /// so a one-letter query answers as fast as a long one. The ordered matches of the last
+    /// query stay for its next windows (a new query or sort replaces them).
+    /// </summary>
+    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct)
+        => LocateAsync(query, offset, max, sort, ct, keepForWindows: true);
+
+    // keepForWindows false: a one-shot caller (the quick search) leaves the file page's kept matches alone.
+    private async Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct, bool keepForWindows)
     {
         if (string.IsNullOrWhiteSpace(query))
             return new LocateDocumentsResult();
 
         var index = await AcquireIndexAsync(ct);
-        int total;
-        List<PathEntry> entries;
-        try
+        string key = (sort ?? "relevance") + "\n" + query;
+        List<PathEntry>? entries = null;
+        int total = 0;
+        lock (_lastMatchesGate)
         {
-            // Typing more of the last query: search only its matches (see LocalFileSearchTypingSession).
-            var candidates = _typingSession.CandidatesFor(index, query);
-            entries = candidates != null
-                ? index.SearchWithin(query, candidates, max, out total)
-                : index.Search(query, drive: null, limit: max, total: out total);
-            if (entries.Count == total) _typingSession.Remember(index, query, entries);
+            // Offset 0 is a new search (the index may have changed since): always searched afresh.
+            if (offset > 0 && ReferenceEquals(_lastMatchesIndex, index) && _lastMatchesKey == key)
+            {
+                entries = _lastMatches;
+                total = _lastMatchesTotal;
+            }
         }
-        finally
+        // A window of the last search: the index's own reference is enough, no search runs.
+        if (entries != null) lock (_useLock) _activeSearches--;
+        else
         {
-            lock (_useLock) _activeSearches--;
-        }
+            try
+            {
+                // Typing more of the last query: search only its matches (see LocalFileSearchTypingSession).
+                var candidates = _typingSession.CandidatesFor(index, query);
+                entries = candidates != null
+                    ? index.SearchWithin(query, candidates, int.MaxValue, out total)
+                    : index.Search(query, drive: null, limit: int.MaxValue, total: out total);
+                if (entries.Count == total) _typingSession.Remember(index, query, entries);
+            }
+            finally
+            {
+                lock (_useLock) _activeSearches--;
+            }
 
-        // Apply user-defined folder exclusions AFTER the index query, via the library so
-        // this matches the net48 host exactly. Adjusts `total` for the dropped entries.
-        entries = LocalFileIndexExcludedFolders.Filter(
-            entries, GetSearchExcludedFolders(), ref total);
+            // Apply user-defined folder exclusions AFTER the index query, via the library so
+            // this matches the net48 host exactly. Adjusts `total` for the dropped entries.
+            entries = LocalFileIndexExcludedFolders.Filter(
+                entries, GetSearchExcludedFolders(), ref total);
+            SortEntries(entries, sort);
+            if (keepForWindows) lock (_lastMatchesGate)
+            {
+                _lastMatchesIndex = index;
+                _lastMatchesKey = key;
+                _lastMatches = entries;
+                _lastMatchesTotal = total;
+            }
+        }
 
         var result = new LocateDocumentsResult { Total = total };
-        foreach (var entry in entries)
+        int from = Math.Clamp(offset, 0, entries.Count);
+        int count = (int)Math.Min((long)max, entries.Count - from);
+        for (int at = from; at < from + count; at++)
         {
             ct.ThrowIfCancellationRequested();
+            var entry = entries[at];
 
             // LocalFileIndex stores paths lower-cased; preserve that for display.
             string path = entry.Path ?? "";
@@ -478,6 +527,37 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
         if (result.Total <= 0) result.Total = result.Results.Count;
         return result;
+    }
+
+    /// <summary>The page's sort orders (relevance keeps the index's order). Stable: ties keep relevance order.</summary>
+    private static void SortEntries(List<PathEntry> entries, string? sort)
+    {
+        static string NameOf(string path) => path[(Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/')) + 1)..];
+        static string ExtensionOf(string path)
+        {
+            string name = NameOf(path);
+            int dot = name.LastIndexOf('.');
+            return dot >= 0 ? name[(dot + 1)..] : "";
+        }
+        static long DateOf(PathEntry e) => long.TryParse(e.DateMs, out long ms) ? ms : 0;
+
+        Comparison<PathEntry>? compare = sort switch
+        {
+            "fileName" => (a, b) => string.Compare(NameOf(a.Path ?? ""), NameOf(b.Path ?? ""), StringComparison.OrdinalIgnoreCase),
+            "fullPath" => (a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase),
+            "date" => (a, b) => DateOf(b).CompareTo(DateOf(a)),
+            "fileType" => (a, b) =>
+            {
+                int c = string.Compare(ExtensionOf(a.Path ?? ""), ExtensionOf(b.Path ?? ""), StringComparison.OrdinalIgnoreCase);
+                return c != 0 ? c : string.Compare(NameOf(a.Path ?? ""), NameOf(b.Path ?? ""), StringComparison.OrdinalIgnoreCase);
+            },
+            _ => null,
+        };
+        if (compare == null) return;
+        // List.Sort is unstable: the relevance position breaks ties.
+        var rank = new Dictionary<PathEntry, int>(entries.Count, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < entries.Count; i++) rank[entries[i]] = i;
+        entries.Sort((a, b) => { int c = compare(a, b); return c != 0 ? c : rank[a].CompareTo(rank[b]); });
     }
 
     /// <summary>
