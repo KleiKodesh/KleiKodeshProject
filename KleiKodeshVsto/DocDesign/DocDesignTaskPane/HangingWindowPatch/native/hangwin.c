@@ -30,6 +30,8 @@ typedef LONG (*PFN_CPMIN)(Q);                           // FLILS::CpMin
 typedef LONG (*PFN_QRY)(Q, LONG, int, DWORD, void*, LONG*, void*);   // LserrQueryLineCpPpointCore(FLILS*, cp, 1, depth, sub*, &depth, lscell*)
 static PFN_APL g_apl; static PFN_APLLEG g_aplLeg; static PFN_FP g_fp; static PFN_FPLEG g_fpLeg; static PFN_FR g_fr; static PFN_FLC g_flc;
 static PFN_CPMIN g_cpMin; static PFN_QRY g_query;
+typedef void (*PFN_DOD)(Q);                            // DOD::~DOD(this)
+static PFN_DOD g_dod;
 #define RVA_CPMIN 0x67188
 #define RVA_QUERY 0x4bff0
 static volatile LONG g_enabled = 1;
@@ -72,8 +74,8 @@ __declspec(dllexport) int HangWinDecide(int window, int isFirst, LONG cp, LONG* 
 // with), so no line is ever matched to a neighbouring or out-of-date paragraph.
 // cps = the first k line starts after line 1 (the window lines); w = native W in twips (0 = not measured yet).
 typedef struct { Q doc; LONG k, firstCp, n, cps[KMAX], w; } PARA;
-// Hash table, open addressing, grows (doubles) at 3/4 full: no limit, no entry is ever dropped. ~40 bytes a paragraph;
-// lives until Word exits (freed with the process).
+// Hash table, open addressing, grows (doubles) at 3/4 full: no limit, no live entry is ever dropped. ~40 bytes a
+// paragraph. A document's entries are removed when Word destroys its DOD (document closed), and the table shrinks.
 static PARA* g_para; static int g_cap, g_count; static SRWLOCK g_lock = SRWLOCK_INIT;
 static int Home(Q doc, LONG firstCp, int cap) { unsigned long long h = (doc ^ (doc >> 17)) * 0x9E3779B97F4A7C15ull ^ (unsigned)firstCp * 0x85EBCA6Bu; return (int)((h ^ (h >> 29)) & (unsigned)(cap - 1)); }
 
@@ -160,6 +162,28 @@ static void AfterLine(Q flils, Q restr, LONG cp) {
     if (flag) { *flags |= FIRSTLINE_BIT; InterlockedIncrement(&g_flagged); }
 }
 
+// Word destroys a document (DOD::~DOD): drop its entries; rebuild the table at a size fitting what is left.
+static void Forget(Q doc) {
+    AcquireSRWLockExclusive(&g_lock);
+    int gone = 0;
+    for (int j = 0; j < g_cap; j++) if (g_para[j].k && g_para[j].doc == doc) gone++;
+    if (gone) {
+        int left = g_count - gone, cap = 4096;
+        while (left * 4 > cap * 3 / 2) cap *= 2;                        // at most ~3/8 full after the rebuild
+        PARA* t = left ? (PARA*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)cap * sizeof(PARA)) : NULL;
+        if (t || !left) {
+            for (int j = 0; j < g_cap; j++)
+                if (g_para[j].k && g_para[j].doc != doc) t[Slot(t, cap, g_para[j].doc, g_para[j].firstCp)] = g_para[j];
+            HeapFree(GetProcessHeap(), 0, g_para);
+            g_para = t; g_cap = t ? cap : 0; g_count = left;
+        } else {                                                        // out of memory: mark dead entries harmlessly
+            for (int j = 0; j < g_cap; j++) if (g_para[j].k && g_para[j].doc == doc) g_para[j].doc = 0;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+static void HookDod(Q self) { Forget(self); g_dod(self); }
+
 // Before Word builds the lspap: put the measured W into the paraclient's twips (sum, i.e. k, unchanged).
 static void ApplyW(Q pc, LONG paraCp) {
     if (!pc || paraCp < 0 || !g_enabled) return;
@@ -240,9 +264,9 @@ static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10,
 
 // Called by the add-in. Returns 1 when the hooks are installed (Word build recognised), else 0.
 __declspec(dllexport) int WINAPI HangWinConfigure(int enabled) { InterlockedExchange(&g_enabled, enabled ? 1 : 0); return g_apl != NULL; }
-// Diagnostics: 0 lines seen, 1 flagged full width, 2 lines in window paragraphs, 3 W measured, 4 W applied.
+// Diagnostics: 0 lines seen, 1 flagged full width, 2 lines in window paragraphs, 3 W measured, 4 W applied, 5 entries in the table, 6 table slots.
 __declspec(dllexport) int WINAPI HangWinCount(int what) {
-    switch (what) { case 1: return g_flagged; case 2: return g_window; case 3: return g_measured; case 4: return g_applied; default: return g_calls; }
+    switch (what) { case 1: return g_flagged; case 2: return g_window; case 3: return g_measured; case 4: return g_applied; case 5: return g_count; case 6: return g_cap; default: return g_calls; }
 }
 
 // ---- install -------------------------------------------------------------------------------------------------------
@@ -260,6 +284,8 @@ static HOOKDEF g_defs[] = {
       (void*)HookFr, (void**)&g_fr },                                                       // LserrFetchRun
     { 0x006c120, 15, { 0x48,0x8b,0xc4, 0x55, 0x53, 0x56, 0x57, 0x41,0x54, 0x41,0x55, 0x41,0x56, 0x41,0x57 },
       (void*)HookFlc, (void**)&g_flc },                                                     // FormatLineCore
+    { 0x0f2ec80, 14, { 0x40,0x53, 0x55, 0x56, 0x57, 0x41,0x56, 0x48,0x83,0xec,0x20, 0x48,0x8b,0xd9 },
+      (void*)HookDod, (void**)&g_dod },                                                     // DOD::~DOD
 };
 #define NDEFS (sizeof g_defs / sizeof g_defs[0])
 
