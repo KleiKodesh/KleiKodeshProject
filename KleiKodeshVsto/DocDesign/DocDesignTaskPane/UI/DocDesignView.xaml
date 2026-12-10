@@ -187,6 +187,39 @@
                         </StackPanel>
                     </Grid>
 
+                    <!-- Window method: line-break hack (any Word) or clean (hangwin.dll, add-in only) -->
+                    <StackPanel Margin="0,0,0,4">
+                        <ComboBox ItemsSource="{Binding ParagraphsViewModel.HangingWindowModes}"
+                                  SelectedIndex="{Binding ParagraphsViewModel.HangingWindowMode}"
+                                  ToolTip="{x:Static p:Strings.TipHangingWindowMode}" Height="26"/>
+                        <TextBlock Text="{x:Static p:Strings.HangingWindowCleanNote}" TextWrapping="Wrap"
+                                   Foreground="#B8860B" Margin="0,4,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ParagraphsViewModel.HangingWindowIsClean}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{x:Static p:Strings.HangingWindowCleanUnavailable}" TextWrapping="Wrap"
+                                   Foreground="#DC3545" Margin="0,4,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ParagraphsViewModel.HangingWindowCleanUnavailable}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
                     <!-- ROW 3: מרכוז שורה אחרונה -->
                     <Grid Margin="0,0,0,4">
                         <Grid.ColumnDefinitions>

@@ -26,6 +26,11 @@ namespace DocDesignTaskPane.Properties
         public static string TipHanging => ResourceManager.GetString("TipHanging", resourceCulture);
         public static string TipDoubleHanging => ResourceManager.GetString("TipDoubleHanging", resourceCulture);
         public static string TipRemoveHanging => ResourceManager.GetString("TipRemoveHanging", resourceCulture);
+        public static string HangingWindowModeHack => ResourceManager.GetString("HangingWindowModeHack", resourceCulture);
+        public static string HangingWindowModeClean => ResourceManager.GetString("HangingWindowModeClean", resourceCulture);
+        public static string TipHangingWindowMode => ResourceManager.GetString("TipHangingWindowMode", resourceCulture);
+        public static string HangingWindowCleanNote => ResourceManager.GetString("HangingWindowCleanNote", resourceCulture);
+        public static string HangingWindowCleanUnavailable => ResourceManager.GetString("HangingWindowCleanUnavailable", resourceCulture);
         public static string TipCenterLastLine => ResourceManager.GetString("TipCenterLastLine", resourceCulture);
         public static string TipRemoveCenterLastLine => ResourceManager.GetString("TipRemoveCenterLastLine", resourceCulture);
         public static string CenterLastLineModeHack => ResourceManager.GetString("CenterLastLineModeHack", resourceCulture);

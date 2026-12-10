@@ -11,6 +11,11 @@
   <data name="TipHanging" xml:space="preserve"><value>Window design</value></data>
   <data name="TipDoubleHanging" xml:space="preserve"><value>Double window design</value></data>
   <data name="TipRemoveHanging" xml:space="preserve"><value>Remove window design</value></data>
+  <data name="HangingWindowModeHack" xml:space="preserve"><value>Works in any Word (adds a line break)</value></data>
+  <data name="HangingWindowModeClean" xml:space="preserve"><value>Clean, no text change (KleiKodesh only)</value></data>
+  <data name="TipHangingWindowMode" xml:space="preserve"><value>How the window is made</value></data>
+  <data name="HangingWindowCleanNote" xml:space="preserve"><value>Note: a clean window shows only where KleiKodesh is installed. On another computer, in Word Online, or in a PDF made without the add-in, the paragraph shows a hanging indent on every line after the first.</value></data>
+  <data name="HangingWindowCleanUnavailable" xml:space="preserve"><value>Clean mode is not available for this Word version; the line-break method is used.</value></data>
   <data name="TipCenterLastLine" xml:space="preserve"><value>Center last line</value></data>
   <data name="TipRemoveCenterLastLine" xml:space="preserve"><value>Remove last line centering</value></data>
   <data name="CenterLastLineModeHack" xml:space="preserve"><value>Works in any Word (adds a tab)</value></data>

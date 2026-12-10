@@ -45,6 +45,22 @@ namespace DocDesignTaskPane.Paragraphs
                 OnPropertyChanged(nameof(CenterLastLineCleanUnavailable));
             }
         }
+        // Window method: 0 = line-break hack (any Word), 1 = clean via hangwin.dll (needs this add-in).
+        public IList<string> HangingWindowModes { get; } = new[] { Properties.Strings.HangingWindowModeHack, Properties.Strings.HangingWindowModeClean };
+        public int HangingWindowMode
+        {
+            get => HangingWindowPatch.HangingWindowFix.Mode;
+            set
+            {
+                if (value < 0 || value == HangingWindowPatch.HangingWindowFix.Mode) return;
+                HangingWindowPatch.HangingWindowFix.Mode = value;   // saves and switches the hook
+                OnPropertyChanged(nameof(HangingWindowMode));
+                OnPropertyChanged(nameof(HangingWindowIsClean));
+                OnPropertyChanged(nameof(HangingWindowCleanUnavailable));
+            }
+        }
+        public bool HangingWindowIsClean => HangingWindowMode == HangingWindowPatch.HangingWindowFix.ModeClean;
+        public bool HangingWindowCleanUnavailable => HangingWindowIsClean && !HangingWindowPatch.HangingWindowFix.IsActive;
         public bool CenterLastLineIsClean => CenterLastLineMode == CenterLastLinePatch.CenterLastLineFix.ModeClean;
         public bool CenterLastLineCleanUnavailable => CenterLastLineIsClean && !CenterLastLinePatch.CenterLastLineFix.IsActive;
         public bool? CheckAllStyles { get => _checkAllStyles; set { if (SetProperty(ref _checkAllStyles, value)) CheckAllChanged(value); } }

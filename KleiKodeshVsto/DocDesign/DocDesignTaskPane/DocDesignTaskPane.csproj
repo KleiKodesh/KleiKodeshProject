@@ -84,6 +84,13 @@
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />
     <Compile Include="Helpers\Vsto.cs" />
+    <Compile Include="HangingWindowPatch\HangingWindowFix.cs" />
+    <Content Include="HangingWindowPatch\native\hangwin.dll">
+      <Link>hangwin.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="HangingWindowPatch\native\hangwin.c" />
+    <None Include="HangingWindowPatch\native\build.cmd" />
     <Compile Include="CenterLastLinePatch\CenterLastLineFix.cs" />
     <Content Include="CenterLastLinePatch\native\centerlast.dll">
       <Link>centerlast.dll</Link>

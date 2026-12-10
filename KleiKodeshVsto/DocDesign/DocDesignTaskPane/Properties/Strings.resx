@@ -11,6 +11,11 @@
   <data name="TipHanging" xml:space="preserve"><value>עיצוב חלון</value></data>
   <data name="TipDoubleHanging" xml:space="preserve"><value>עיצוב חלון כפול</value></data>
   <data name="TipRemoveHanging" xml:space="preserve"><value>הסר עיצוב חלון</value></data>
+  <data name="HangingWindowModeHack" xml:space="preserve"><value>תואם לכל וורד (מוסיף ירידת שורה)</value></data>
+  <data name="HangingWindowModeClean" xml:space="preserve"><value>נקי, בלי שינוי בטקסט (רק עם כלי קודש)</value></data>
+  <data name="TipHangingWindowMode" xml:space="preserve"><value>שיטת עיצוב החלון</value></data>
+  <data name="HangingWindowCleanNote" xml:space="preserve"><value>שימו לב: במצב הנקי החלון נראה רק במחשב שמותקן בו כלי קודש. במחשב אחר, בוורד אונליין או בקובץ PDF שנוצר בלי התוסף, הפסקה תיראה עם כניסה תלויה בכל השורות שאחרי הראשונה.</value></data>
+  <data name="HangingWindowCleanUnavailable" xml:space="preserve"><value>המצב הנקי אינו זמין בגרסת וורד זו; תשמש שיטת ירידת השורה.</value></data>
   <data name="TipCenterLastLine" xml:space="preserve"><value>מירכוז שורה אחרונה</value></data>
   <data name="TipRemoveCenterLastLine" xml:space="preserve"><value>הסר מירכוז שורה אחרונה</value></data>
   <data name="CenterLastLineModeHack" xml:space="preserve"><value>תואם לכל וורד (מוסיף טאב)</value></data>
