@@ -18,6 +18,9 @@ on:
       allocator:
         description: "With deep: the native library's allocator (system | mimalloc)"
         default: "system"
+      tantivy_ref:
+        description: "Optional tantivy branch/commit to build the engine with (builds the native library from source)"
+        default: ""
       profile:
         description: "Sample the C# build with dotnet-trace and replay its batches through the engine under perf on Linux (one build)"
         default: "false"
@@ -55,6 +58,12 @@ jobs:
           python .github/parity/CatalogIndexBench/patch_engine_timing.py \
             $engine/csharp/SeforimSearch.Engine/DocumentsIndex.cs
           native=""
+          if [ -n "${{ inputs.tantivy_ref }}" ]; then
+            git -C $engine/tantivy fetch -q origin "${{ inputs.tantivy_ref }}" && git -C $engine/tantivy checkout -q FETCH_HEAD
+            echo "tantivy at $(git -C $engine/tantivy log -1 --format='%h %s')"
+            (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
+            native="-p:SeforimFetchPrebuiltNative=false"
+          fi
           if [ "${{ inputs.deep }}" = "true" ]; then
             python .github/parity/CatalogIndexBench/patch_engine_deep_timing.py $engine ${{ inputs.allocator }}
             (cd $engine && cargo build --release -p engine-ffi 2>&1 | tail -3)
@@ -96,6 +105,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq linux-tools-common linux-tools-generic linux-tools-$(uname -r) >/dev/null || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          t=code/KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine/tantivy
+          if [ -n "${{ inputs.tantivy_ref }}" ]; then git -C $t fetch -q origin "${{ inputs.tantivy_ref }}" && git -C $t checkout -q FETCH_HEAD; fi
           cargo build --release --manifest-path .github/parity/CatalogBatchReplay/Cargo.toml 2>&1 | tail -3
           bin=.github/parity/CatalogBatchReplay/target/release/catalog-batch-replay
           $bin dump/spec.json dump/batches.bin /tmp/replay-index
