@@ -58,3 +58,9 @@ portable, dev). Registry settings and file associations are outside this rule; a
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,
   no background the user knows, no narration of steps. More detail only when asked.
+
+# GitHub issues (user, 2026-12-10)
+
+"Take care of issue #N" means the whole loop, no further asking: fix, test (targeted check that
+reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
+says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
