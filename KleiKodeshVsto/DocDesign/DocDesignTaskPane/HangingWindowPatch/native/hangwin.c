@@ -55,6 +55,9 @@ typedef struct { LONG left, first, firstCp, n, cps[KMAX]; } PARA;
 #define NPARA 128
 static PARA g_para[NPARA]; static int g_paraNext; static SRWLOCK g_lock = SRWLOCK_INIT;
 
+#ifdef HANGWIN_RESEARCH
+void ResearchFirstLine(LONG cp);
+#endif
 static void AfterLine(Q flils, Q restr, LONG cp) {
     InterlockedIncrement(&g_calls);
     if (!restr || !flils || !g_enabled) return;
@@ -70,6 +73,9 @@ static void AfterLine(Q flils, Q restr, LONG cp) {
     int flag = 0;
     AcquireSRWLockExclusive(&g_lock);
     if (*flags & FIRSTLINE_BIT) {
+#ifdef HANGWIN_RESEARCH
+        ResearchFirstLine(cp);
+#endif
         int i = 0; while (i < NPARA && !(g_para[i].firstCp == cp && g_para[i].left == left && g_para[i].first == first)) i++;
         if (i == NPARA) { i = g_paraNext; g_paraNext = (g_paraNext + 1) % NPARA; }
         g_para[i].left = left; g_para[i].first = first; g_para[i].firstCp = cp;
@@ -90,6 +96,58 @@ static void HookAplLeg(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9) {
     g_aplLeg(a1, a2, a3, a4, a5, a6, a7, a8, a9); AfterLine(a1, a3, (LONG)a4);
 }
 
+#ifdef HANGWIN_RESEARCH
+#include <stdio.h>
+typedef LONG (*PFN_FR)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);   // LserrFetchRun(ols*, paraclient*, recreate*, lsspan, cp, ul, int, lsstyle*, addinfo*, LSFETCHRESULT*)
+static PFN_FR g_fr;
+static char g_log[200000]; static volatile LONG g_logn;
+static void Log(const char* s) { LONG n = (LONG)strlen(s); LONG at = InterlockedExchangeAdd(&g_logn, n) ; if (at + n < (LONG)sizeof g_log) memcpy(g_log + at, s, n); }
+__declspec(dllexport) int WINAPI HangWinDump(int unused) {
+    (void)unused; FILE* f = fopen("C:\\Users\\Public\\Documents\\KleiKodeshProject\\KleiKodeshVsto\\MsWordPatch\\hangfirst\\probe.txt", "wb");
+    if (!f) return 0; LONG n = g_logn < (LONG)sizeof g_log ? g_logn : (LONG)sizeof g_log; fwrite(g_log, 1, n, f); fclose(f); return n;
+}
+typedef void (*PFN_FLC)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);   // FormatLineCore(..., TCntPtr<FLILS const>* out) - 16 args
+typedef LONG (*PFN_CPMIN)(Q);
+typedef LONG (*PFN_QRY)(Q, LONG, int, DWORD, void*, LONG*, void*);   // LserrQueryLineCpPpointCore
+static PFN_FLC g_flc;
+static __declspec(thread) LONG t_firstCp = -1, t_spaceCp = -1;
+void ResearchFirstLine(LONG cp) { t_firstCp = cp; t_spaceCp = -1; }
+static LONG HookFr(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10) {
+    LONG e = g_fr(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+    __try {
+        if (e || t_firstCp < 0 || t_spaceCp >= 0 || !a10) return e;
+        WCHAR* w = *(WCHAR**)a10; LONG n = *(LONG*)(a10 + 8), cp = (LONG)a5;
+        if (cp < t_firstCp || !w) return e;
+        for (LONG i = 0; i < n && i < 4096; i++) if (w[i] == 0x20) { t_spaceCp = cp + i; break; }
+    } __except (1) {}
+    return e;
+}
+static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15, Q a16) {
+    g_flc(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16);
+    __try {
+        if (t_spaceCp < 0 || !a16) return;
+        Q flils = *(Q*)a16; if (!flils) return;
+        BYTE* ww = (BYTE*)GetModuleHandleW(L"wwlib.dll");
+        LONG cpMin = ((PFN_CPMIN)(ww + 0x67188))(flils);
+        if (cpMin != t_firstCp) return;
+        static BYTE sub[16 * 0x100]; static BYTE cell[0x200]; LONG depth = 0;
+        memset(sub, 0, sizeof sub); memset(cell, 0, sizeof cell);
+        LONG e = ((PFN_QRY)(ww + 0x4bff0))(flils, t_spaceCp + 1, 1, 16, sub, &depth, cell);
+        char b[1500]; int n = sprintf(b, "Q first=%ld space=%ld e=%ld depth=%ld sub=", t_firstCp, t_spaceCp, e, depth);
+        for (int o = 0; o < 0x60; o += 4) n += sprintf(b + n, "%ld ", *(LONG*)(sub + o));
+        n += sprintf(b + n, " cell="); for (int o = 0; o < 0x40; o += 4) n += sprintf(b + n, "%ld ", *(LONG*)(cell + o));
+        if (a14) {
+            LONG* f = (LONG*)(a14 + 0x30); LONG* l = (LONG*)(a14 + 0x34);
+            n += sprintf(b + n, " fmt first=%ld left=%ld", *f, *l);
+            LONG u = *(LONG*)(cell + 8), sum = *f + *l;
+            if (u > *l / 3 && u < *l * 3) { *l = u; *f = sum - u; n += sprintf(b + n, " WROTE"); }
+        }
+        b[n++] = '\n'; b[n] = 0; Log(b);
+        t_spaceCp = -2;
+    } __except (1) { Log("Q exception\n"); }
+}
+#endif
+
 // Called by the add-in. Returns 1 when the hooks are installed (Word build recognised), else 0.
 __declspec(dllexport) int WINAPI HangWinConfigure(int enabled) { InterlockedExchange(&g_enabled, enabled ? 1 : 0); return g_apl != NULL; }
 // Diagnostics: 0 lines seen, 1 lines flagged full width, 2 lines in window paragraphs.
@@ -102,6 +160,10 @@ static HOOKDEF g_defs[] = {
       (void*)HookApl, (void**)&g_apl },                                                     // ApplyPapToLine
     { 0x00510a8, 16, { 0x48,0x89,0x5c,0x24,0x10, 0x55, 0x56, 0x57, 0x41,0x54, 0x41,0x55, 0x41,0x56, 0x41,0x57 },
       (void*)HookAplLeg, (void**)&g_aplLeg },                                               // ApplyPapToLineLegacy
+#ifdef HANGWIN_RESEARCH
+    { 0x006c120, 15, { 0x48,0x8b,0xc4, 0x55, 0x53, 0x56, 0x57, 0x41,0x54, 0x41,0x55, 0x41,0x56, 0x41,0x57 }, (void*)HookFlc, (void**)&g_flc },
+    { 0x0055860, 15, { 0x40,0x53, 0x55, 0x56, 0x57, 0x48,0x83,0xec,0x68, 0x49,0x8b,0xf1, 0x49,0x8b,0xe8 }, (void*)HookFr, (void**)&g_fr },
+#endif
 };
 #define NDEFS (sizeof g_defs / sizeof g_defs[0])
 
