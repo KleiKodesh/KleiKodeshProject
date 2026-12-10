@@ -1,0 +1,111 @@
+# OCR native for the service: kk_ocr.dll = Tesseract (latest 5.x) + Leptonica, both static, in ONE DLL with
+# static libgcc/libstdc++ - no runtime dependency besides Windows (no VC++ redistributable). Exports only the
+# C API that Core/Ocr/TesseractNative.cs binds (.github/scripts/ocr-native/kk_ocr.def).
+# Committed to the branch ocr-native (NetFree blocks Actions artifacts); from there it is committed beside
+# Core (Ocr/Native/kk_ocr.dll) and ships with the app.
+# Also lists onnxruntime.dll's imports (the other native DLL in the service) for the same rule.
+name: ocr-native
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ocr-native.yml'
+      - '.github/scripts/ocr-native/**'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf
+
+      - name: Sources (latest stable tags)
+        run: |
+          latest() { git ls-remote --tags --refs "$1" | sed 's#.*refs/tags/##' | grep -E "$2" | sort -V | tail -1; }
+          TESS=$(latest https://github.com/tesseract-ocr/tesseract '^5\.[0-9]+\.[0-9]+$')
+          LEPT=$(latest https://github.com/DanBloomberg/leptonica '^[0-9]+\.[0-9]+\.[0-9]+$')
+          echo "tesseract $TESS, leptonica $LEPT"
+          echo "- tesseract $TESS, leptonica $LEPT" >> $GITHUB_STEP_SUMMARY
+          git clone -q --depth 1 -b "$TESS" https://github.com/tesseract-ocr/tesseract src-tess
+          git clone -q --depth 1 -b "$LEPT" https://github.com/DanBloomberg/leptonica src-lept
+
+      - name: Leptonica (no image codecs - the service hands it raw gray pixels)
+        run: |
+          F="-O2 -ffunction-sections -fdata-sections"
+          cmake -S src-lept -B b-lept -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_PROG=OFF \
+            -DSW_BUILD=OFF -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
+            -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF -DCMAKE_C_FLAGS="$F" -DCMAKE_INSTALL_PREFIX="$PWD/lept"
+          cmake --build b-lept && cmake --install b-lept
+          # Leptonica's CMake may build a DLL whatever BUILD_SHARED_LIBS says: archive its objects instead.
+          find b-lept -path '*leptonica.dir*' \( -name '*.obj' -o -name '*.o' \) > objs.txt
+          wc -l objs.txt
+          ar rcs lept/libleptonica-static.a $(cat objs.txt)
+
+      - name: Tesseract (static library)
+        run: |
+          F="-O2 -ffunction-sections -fdata-sections"
+          cmake -S src-tess -B b-tess -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF -DDISABLE_ARCHIVE=ON -DDISABLE_CURL=ON -DDISABLE_TIFF=ON \
+            -DGRAPHICS_DISABLED=ON -DOPENMP_BUILD=OFF -DSW_BUILD=OFF -DENABLE_LTO=OFF \
+            -DLeptonica_DIR="$PWD/lept/lib/cmake/leptonica" \
+            -DCMAKE_C_FLAGS="$F" -DCMAKE_CXX_FLAGS="$F"
+          cmake --build b-tess --target libtesseract
+          find b-tess -maxdepth 2 -name 'libtesseract*.a'
+
+      - name: kk_ocr.dll
+        run: |
+          TESSLIB=$(find b-tess -maxdepth 2 -name 'libtesseract*.a' | head -1)
+          mkdir -p out
+          g++ -shared -static -static-libgcc -static-libstdc++ -s -Wl,--gc-sections \
+            .github/scripts/ocr-native/kk_ocr.def "$TESSLIB" lept/libleptonica-static.a -lws2_32 -o out/kk_ocr.dll
+
+      - name: Size and imports (fails on any C/C++ runtime DLL)
+        run: |
+          f=out/kk_ocr.dll
+          printf '%12s  %s  %s\n' "$(stat -c %s "$f")" "$f" "$(sha256sum "$f" | cut -c1-16)"
+          objdump -p "$f" | grep 'DLL Name' | tee imports.txt
+          objdump -p "$f" | sed -n '/Export Table/,/^$/p' | grep -c 'Tess\|pix' || true
+          echo "- kk_ocr.dll: $(stat -c %s "$f") bytes; imports: $(sed 's/.*: //' imports.txt | tr '\n' ' ')" >> $GITHUB_STEP_SUMMARY
+          if grep -iE 'vcruntime|msvcp|libstdc|libgcc|libwinpthread|leptonica|tesseract' imports.txt; then
+            echo "::error::kk_ocr.dll depends on a runtime DLL"; exit 1; fi
+
+      - name: onnxruntime.dll imports (the service's other native DLL)
+        run: |
+          V=$(grep -o 'Microsoft.ML.OnnxRuntime" Version="[^"]*' -r KitveiHakodesh/CSharpBackend --include=*.csproj | head -1 | sed 's/.*Version="//')
+          echo "onnxruntime $V"
+          curl -sSL -o ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$V"
+          unzip -q -o ort.nupkg 'runtimes/win-x64/native/*' -d ort
+          objdump -p ort/runtimes/win-x64/native/onnxruntime.dll | grep 'DLL Name' | tee ort-imports.txt
+          echo "- onnxruntime $V imports: $(sed 's/.*: //' ort-imports.txt | tr '\n' ' ')" >> $GITHUB_STEP_SUMMARY
+
+      - name: Smoke test (load, version)
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public static class K { [DllImport("kk_ocr.dll")] public static extern IntPtr TessVersion();
+            [DllImport("kk_ocr.dll")] public static extern IntPtr TessBaseAPICreate();
+            [DllImport("kk_ocr.dll")] public static extern void TessBaseAPIDelete(IntPtr h); }
+          '@
+          $env:PATH = "$PWD\out;$env:PATH"
+          Write-Host ("tesseract " + [Runtime.InteropServices.Marshal]::PtrToStringAnsi([K]::TessVersion()))
+          $h = [K]::TessBaseAPICreate(); if ($h -eq [IntPtr]::Zero) { exit 1 }; [K]::TessBaseAPIDelete($h)
+
+      - name: Publish DLL to branch ocr-native
+        run: |
+          git init -q pub && cd pub
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout -q --orphan ocr-native
+          cp ../out/kk_ocr.dll .
+          git add . && git commit -qm "kk_ocr.dll, run ${{ github.run_id }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ocr-native
