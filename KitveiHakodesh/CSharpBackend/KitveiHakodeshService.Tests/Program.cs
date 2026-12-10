@@ -86,6 +86,7 @@ for (int i = 0; i < args.Length; i++)
         case "--files-engine-smoke": return KitveiHakodeshService.Tests.FilesGoldenRig.EngineSmoke(args[++i]);
         case "--files-golden-synth":return KitveiHakodeshService.Tests.FilesGoldenRig.RunSynthetic(args[++i], args[++i]);
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
+        case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
         case "--index-order-selftest": return KitveiHakodeshService.Tests.IndexBookOrderCheck.Run() == 0 ? 0 : 1;

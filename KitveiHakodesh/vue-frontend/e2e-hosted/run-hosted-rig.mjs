@@ -27,6 +27,7 @@ import { chromium } from 'playwright'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
+import { runIssueChecks } from './issue-checks.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const frontendDir = path.resolve(here, '..')
@@ -49,6 +50,8 @@ const aot = flag('--aot')
 const api = flag('--api')
 // --pdf-only (with --api): only the PDF opening checks - for a machine without the library (GitHub Actions)
 const pdfOnly = flag('--pdf-only')
+// --issue-checks: after the other checks, live checks for closed GitHub issues (issue-checks.mjs)
+const issueChecks = flag('--issue-checks')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
 const apiBigPdf = option('--big-pdf', null)
 
@@ -425,6 +428,7 @@ async function main() {
     log(`attached to ${page.url()}`)
     if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
     else await runChecks(page, consoleErrors)
+    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
   } finally {
     await browser.close().catch(() => {})
   }

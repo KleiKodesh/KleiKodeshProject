@@ -8,6 +8,11 @@ on:
   push:
     branches: ['rig/**']
   workflow_dispatch:
+    inputs:
+      issue_checks:
+        description: 'Also run the live checks for closed GitHub issues (e2e-hosted/issue-checks.mjs)'
+        type: boolean
+        default: false
 
 jobs:
   rig:
@@ -49,7 +54,7 @@ jobs:
 
       - name: Run the rig (PDF opening)
         working-directory: KitveiHakodesh/vue-frontend
-        run: node e2e-hosted/run-hosted-rig.mjs --aot --api --pdf-only --keep
+        run: node e2e-hosted/run-hosted-rig.mjs --aot --api --pdf-only --keep ${{ inputs.issue_checks && '--issue-checks' || '' }}
 
       - name: Rig logs
         if: always()

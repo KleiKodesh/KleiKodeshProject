@@ -1607,6 +1607,12 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal const string IdMapBookCountByTitle = "SELECT count(*) FROM book WHERE title = @a";
         internal const string IdMapBookIdByTitle = "SELECT id FROM book WHERE title = @a";
 
+        /// <summary>Line id, book and lineIndex of up to <paramref name="count"/> lines (@p0..):
+        /// the place of each line in Otzaria's notes (UserAnnotations/OtzariaPersonalNotes).</summary>
+        internal static string LinePlacesOf(int count) =>
+            "SELECT id, bookId, lineIndex FROM line WHERE id IN (" +
+            string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, count), i => "@p" + i)) + ")";
+
         // ── Related books: connection types, forward rows (SeforimDbRelatedBooks.cs) ─────
 
         internal const string ConnectionTypeNames = "SELECT id, name FROM connection_type";

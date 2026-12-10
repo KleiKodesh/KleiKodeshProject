@@ -24,7 +24,8 @@ public sealed class UserSettingsService
         if (!string.IsNullOrWhiteSpace(seforimDbPath))
         {
             string dbPath = UserAnnotationStore.DeriveDatabasePath(seforimDbPath!);
-            _annotations = new UserAnnotationStore(dbPath);
+            // Otzaria's library with its notes file beside it: notes are shared with Otzaria (#412).
+            _annotations = new UserAnnotationStore(dbPath, OtzariaPersonalNotes.Locate(seforimDbPath));
             _editions = new UserEditionStore(dbPath);
         }
     }
@@ -47,6 +48,8 @@ public sealed class UserSettingsService
         Annotations.AddNote(bookId, lineId, startOffset, endOffset, quote);
     public long UpdateNoteText(long id, string text) => Annotations.UpdateNoteText(id, text);
     public void DeleteNote(long id) => Annotations.DeleteNote(id);
+    public OtzariaNotesState GetOtzariaNotesState() => _annotations?.GetOtzariaNotesState() ?? new();
+    public long MoveNotesToOtzaria() => Annotations.MoveNotesToOtzaria();
     public UserBookmarkList GetBookmarks(string owner) => _annotations?.GetBookmarks(owner) ?? new();
     public void ApplyBookmarkEdits(string owner, List<long> deleteIds, List<UserBookmark> upserts) =>
         Annotations.ApplyBookmarkEdits(owner, deleteIds, upserts);

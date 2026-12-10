@@ -73,6 +73,15 @@ namespace KitveiHakodesh.Core.UserAnnotations
     [MessagePack.MessagePackObject(keyAsPropertyName: true)]
     public sealed class UserBookmarkList { public List<UserBookmark> Bookmarks { get; set; } = new(); }
 
+    /// <summary>Otzaria's notes file: in use (the library is Otzaria's and the file is there),
+    /// and how many of our notes could still move into it.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class OtzariaNotesState
+    {
+        public bool Shared { get; set; }
+        public long NotesToMove { get; set; }
+    }
+
     /// <summary>How much of the user's own data sits on the books of one extra library.</summary>
     [MessagePack.MessagePackObject(keyAsPropertyName: true)]
     public sealed class UserDataCounts

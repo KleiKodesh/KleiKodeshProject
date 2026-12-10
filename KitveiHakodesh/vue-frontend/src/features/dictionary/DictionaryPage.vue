@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
-import { watch, ref, computed, onMounted, nextTick } from 'vue'
+import { watch, ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useDebounce } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { IconSearch20Regular } from '@iconify-prerendered/vue-fluent'
@@ -9,6 +9,7 @@ import DictionaryWordPage from './DictionaryWordPage.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useZoomHandler } from '@/composables/useZoom'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useTabStore } from '@/stores/tabStore'
 import { dictionaryCacheGet, dictionaryCacheSet, dictionaryCacheClear } from './dictionaryCache'
 import { dictLookup } from '@/webview-host/dictionaryDb'
 import { getWordSynonyms } from '@/webview-host/bridge'
@@ -40,6 +41,16 @@ onMounted(() => {
 })
 
 const debouncedQuery = useDebounce(searchQuery, 300)
+
+// The lookup saves the word after a pause in typing; a tab switch inside that pause kept the
+// older word (issue #416). Saved on unmount too, while the tab still shows this page.
+const dictionaryTabId = paneNavigation.activeTabId
+const dictionaryRoute = paneNavigation.activeTab?.route
+onBeforeUnmount(() => {
+  const tabStore = useTabStore()
+  if (tabStore.tabs.find((tab) => tab.id === dictionaryTabId)?.route !== dictionaryRoute) return
+  tabStore.updateTab(dictionaryTabId, { searchQuery: searchQuery.value.trim() || undefined })
+})
 
 const pageData    = ref<WordPageData | null>(null)
 const searching   = ref(false)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
@@ -326,6 +327,9 @@ const notesSearch = useFastDocViewSearch({
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
 })
 const searchMode = ref<SearchMode>('content')
+// The bar's text and open state survive a tab switch (issue #416); put back once the document opened.
+const findBar = useTabFindBar({ tabId, documentKey: filePath, query: search.query, visible: searchVisible,
+  mode: searchMode, panelQuery: notesSearch.query, canRestoreMode: (mode) => mode === 'content' || (notesVisible.value && hasNotes.value) })
 // Once the bar's text is no longer the opened query, the query language is dropped (retyping the same text later is a plain search).
 watch([() => search.query.value, () => notesSearch.query.value], ([text, notesText]) => {
   const opened = openedSearch.value
@@ -573,7 +577,7 @@ onMounted(async () => {
       notesSearch.query.value = openedSearch.value.query
     } else search.query.value = openedSearch.value.query
     searchVisible.value = true
-  }
+  } else findBar.restore()
   const pendingBookmark = fileState?.fastDocViewPendingBookmark
   if (pendingBookmark) {
     void patchTabState({ fastDocViewPendingBookmark: undefined })

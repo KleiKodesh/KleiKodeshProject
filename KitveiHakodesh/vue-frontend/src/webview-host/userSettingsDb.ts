@@ -109,3 +109,21 @@ export async function applyUserBookmarkEdits(owner: string, deleteIds: number[],
   if (deleteIds.length === 0 && upserts.length === 0) return
   await serviceCall('applyUserBookmarkEdits', { owner, deleteIds, upserts })
 }
+
+/** Otzaria's notes file: in use for this library (notes shared with Otzaria), and how many of
+ *  our notes could still move into it. */
+export interface OtzariaNotesState {
+  shared: boolean
+  notesToMove: number
+}
+
+export async function getOtzariaNotesState(): Promise<OtzariaNotesState> {
+  return serviceCall<OtzariaNotesState>('getOtzariaNotesState', {})
+}
+
+/** Moves our notes of main-library books into Otzaria's file; returns how many moved. */
+export async function moveNotesToOtzaria(): Promise<number> {
+  const result = await serviceCall<{ moved: number }>('moveNotesToOtzaria', {})
+  userNotesRevision.value++
+  return result.moved
+}

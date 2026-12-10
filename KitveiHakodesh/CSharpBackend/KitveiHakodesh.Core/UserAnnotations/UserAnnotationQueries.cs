@@ -264,6 +264,41 @@ namespace KitveiHakodesh.Core.UserAnnotations
             command.ExecuteNonQuery();
         }
 
+        public List<UserNote> ReadNotesInBookRange(long lo, long hi)
+        {
+            var list = new List<UserNote>();
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.NotesInBookRange;
+            command.Parameters.AddWithValue("@lo", lo);
+            command.Parameters.AddWithValue("@hi", hi);
+            using var r = command.ExecuteReader();
+            while (r.Read())
+                list.Add(new UserNote
+                {
+                    Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                    StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4),
+                    Note = r.GetString(5), Quote = r.GetString(6), CreatedAt = r.GetInt64(7), UpdatedAt = r.GetInt64(8),
+                });
+            return list;
+        }
+
+        /// <summary>Deletes the given notes in ONE transaction.</summary>
+        public void DeleteNotes(IReadOnlyList<long> ids)
+        {
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var tx = connection.BeginTransaction();
+            foreach (long id in ids)
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = tx;
+                command.CommandText = S.DeleteNote;
+                command.Parameters.AddWithValue("@id", id);
+                command.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+
         public void DeleteNote(long id)
         {
             using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);

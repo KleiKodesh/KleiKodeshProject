@@ -122,6 +122,13 @@ namespace KitveiHakodesh.Core.UserAnnotations
 
         internal const string DeleteNote = "DELETE FROM user_notes WHERE id = @id";
 
+        /// <summary>The notes on books of one id range (the main library: 1..SmallIdBand-1).</summary>
+        internal const string NotesInBookRange = @"
+            SELECT id, bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt
+            FROM user_notes
+            WHERE bookId BETWEEN @lo AND @hi
+            ORDER BY bookId, lineId, startOffset";
+
         // ── bookmarks ──
 
         internal const string BookmarksOfOwner = @"

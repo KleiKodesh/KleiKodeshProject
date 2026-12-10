@@ -211,7 +211,13 @@
   },
   {
     "AllowedUrls": [
-      "openathens.net"
+      "openathens.net",
+      "openai.com",
+      "chatgpt.com",
+      "accounts.google.com",
+      "login.live.com",
+      "login.microsoftonline.com",
+      "appleid.apple.com"
     ]
   }
 ]

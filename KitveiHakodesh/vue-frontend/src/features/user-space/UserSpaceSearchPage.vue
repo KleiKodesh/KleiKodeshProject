@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 import { ref, shallowRef, computed, nextTick, onMounted, watch } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
@@ -623,6 +624,11 @@ const startFresh = tabStore.consumeFreshSearch(tabId)
 restoring.value = !startFresh && !tabStore.tabs.find((t) => t.id === tabId)?.userSpaceSearchBlank
 // The searched text is in the input from the first frame (the saved results come after, asynchronously).
 if (restoring.value) searchQuery.value = lsGet<string>(queryMirrorKey) ?? ''
+// Text typed but not searched before a tab switch comes back too (issue #416); a fresh navigation starts blank.
+// Always registered: its unmount save also replaces a draft left from before a fresh navigation.
+const savedDraft = useTabText('folder-search', searchQuery, { restore: false, tabId })
+const typedDraft = startFresh ? undefined : savedDraft
+if (typedDraft) searchQuery.value = typedDraft
 
 async function restoreResults() {
   try {
@@ -645,7 +651,7 @@ async function restoreSavedResults() {
   else if (saved?.searchScrollIndex != null) restoredScroll.value = { i: saved.searchScrollIndex, o: saved.searchScrollOffset ?? 0 }
   const search = await folderSearch.restore()
   if (!search) { restoredScroll.value = null; return }
-  searchQuery.value = search.typed
+  searchQuery.value = typedDraft ?? search.typed
   searched.value = true
   const searchedScope = { folders: search.folders, skipped: search.skipped }
   restoredFilterKey = scopeKey(currentScope())

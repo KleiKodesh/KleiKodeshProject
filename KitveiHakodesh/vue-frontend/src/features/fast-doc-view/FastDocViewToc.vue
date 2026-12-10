@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
+import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import TocTreeLayout from '@/components/TocTreeLayout.vue'
 import TocTreeSection from '@/components/TocTreeSection.vue'
@@ -30,6 +32,7 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [node: FastDocViewOutlineNode] }>()
 
 const query = ref('')
+useTabText(`fast-doc-view-toc|${usePaneNavigation().activeTab.localFilePath ?? ''}`, query)
 const sectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
 const searchTree = computed(() => new SegmentSearchTree(props.outline))
 

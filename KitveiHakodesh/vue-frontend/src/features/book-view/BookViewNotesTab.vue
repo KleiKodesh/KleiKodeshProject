@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabText } from '@/composables/useTabText'
 import SideBarSortButton from '@/components/sideBar/SideBarSortButton.vue'
 import { useLocalStorage } from '@vueuse/core'
 import { IconEdit16Regular, IconDelete16Regular, IconChevronDown12Regular, IconChevronUp12Regular } from '@iconify-prerendered/vue-fluent'
@@ -67,6 +68,7 @@ async function load() {
 watch([() => props.bookId, userNotesRevision], () => void load(), { immediate: true })
 
 const filter = ref('')
+useTabText(`book-notes-filter|${props.bookId}`, filter)
 const filterDir = useInputDir(filter)
 /** The list's order (the sort button): position in the book (as the service returns them: line,
  *  then place in the line) - the default - or by date made. Remembered. */

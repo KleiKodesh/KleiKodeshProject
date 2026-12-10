@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
 import { useEventListener } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -444,6 +445,13 @@ watch(
   },
   { immediate: true },
 )
+// The bar's text and open state survive a tab switch (issue #416); put back once the document is loaded.
+const findBar = useTabFindBar({ tabId: props.tabId, documentKey: props.filePath ?? props.url, query, visible: searchVisible })
+const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
+  if (!doc) return
+  if (!props.initialSearch) findBar.restore()
+  queueMicrotask(() => stopFindBarRestore())
+}, { immediate: true })
 function closeSearch() {
   searchVisible.value = false
   docSearch.clear()
