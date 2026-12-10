@@ -12,7 +12,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// Data is windowed: only rendered windows of blocks leave here, never the whole document.
 /// Blocks and notes are rendered through the library's display path (RenderBlocksForDisplay: colours theme-aware).
 /// </summary>
-public sealed class FastDocViewOpenDocuments : IDisposable
+public sealed partial class FastDocViewOpenDocuments : IDisposable
 {
     public const int MaxBlocksPerRequest = 100;
     public const int MaxBlocksPerScan = 100_000;

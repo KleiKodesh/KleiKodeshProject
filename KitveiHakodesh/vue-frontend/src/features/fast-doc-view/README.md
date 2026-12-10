@@ -35,6 +35,13 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
 - `fastDocViewBookmark` `{ documentId, name }` -> `{ blockIndex: int | null }`: the block of an internal link's target (`<a href="#bookmark-<escaped name>">`); the page jumps there windowed.
 - `fastDocViewPicture` `{ documentId, pictureId }` -> `{ contentType, bytes }`, or an empty result (never an error) for an unknown picture or a document no longer open: the box stays empty and nothing is logged: one picture of a rendered block, by its `<img data-word-picture>` id - the hosted app's leg. In dev the `<img>` loads `GET /fast-doc-view-picture/<documentId>/<pictureId>` on the service's HTTP host directly (tokenless; the open document id is the capability). Block HTML never carries picture bytes; **useFastDocViewPictures.ts** sets each shown picture's `src` (one request per picture, bounded source map, object URLs revoked).
 - `fastDocViewClose` `{ documentId }` -> nothing.
+- Editing (notebooks, `webview-host/notebooksApi.ts`; a .docx only, Core `FastDocViewOpenDocuments.Editing.cs`):
+  - `fastDocViewEdit` `{ documentId, action, block, offset, length, text }` -> `{ blockCount, caretBlock, hasEdits, canUndo, canRedo, recovered }`.
+    `action`: `start` (attach the crash journal, replay unsaved edits), `text` (replace `length` characters of the paragraph's
+    text from `offset` with `text`), `split` (Enter at `offset`), `join` (with the next paragraph), `undo`, `redo`.
+  - `fastDocViewParagraphText` `{ documentId, block }` -> the paragraph's text as edit offsets count it.
+  - `fastDocViewSaveEdits` `{ documentId }` -> the saved file opened again (a summary with a new `documentId`).
+  - `notebookFile` `{ folder, categoryPath, title, create }` -> `{ path, exists }` (Core `Notebooks/NotebookFiles.cs`).
 - Errors: the file changed on disk, or an unknown / idle-closed `documentId`, must fail with a message containing `FastDocViewSourceChanged`; the page reopens the path and retries once.
 - `stylesheet` is plain CSS for the rendered blocks; the page scopes it, so it must not rely on `html` / `body` selectors.
 - **fastDocViewFontwork.ts** (`v-fast-doc-view-fontwork` on the block HTML): finishes WordArt text effects with the browser's font metrics, as LibreOffice's Fontwork does - the single-outline fit factor from measured text widths, and glyphs bent between paired outlines (drawn once in a canvas, copied column by column between the curves); the library marks each line with `data-fontwork-*` attributes.

@@ -4,5 +4,8 @@
   "chooseFolder": "בחר תיקייה",
   "chooseFolderTitle": "תיקייה להערות שלך",
   "backToCatalog": "חזרה למחברות",
-  "editorPlaceholder": "כתוב כאן את ההערות שלך..."
+  "editorPlaceholder": "כתוב כאן את ההערות שלך...",
+  "cannotEditHere": "לא ניתן לערוך כאן פסקה זו (יש בה מספור, שדה או תוכן מיוחד אחר). כדי לשנות אותה, פתחו את המחברת ב-Word.",
+  "saveFailed": "שמירת המחברת נכשלה: {message}",
+  "openFailed": "פתיחת המחברת נכשלה: {message}"
 }

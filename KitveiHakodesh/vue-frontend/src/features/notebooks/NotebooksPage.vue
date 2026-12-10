@@ -8,15 +8,18 @@
  * written until the user types in a notebook: no empty files, no empty folders.
  *
  * The open notebook is the tab's `bookId` (+ title), so Back, tab switches and a reload keep it.
- * For now the editor is a placeholder that saves nothing.
+ * The editor (NotebookEditor) edits the .docx itself through FastDocView and saves it as the user types.
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { IconArrowRight20Regular, IconFolderOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import BookCatalogPage from '@/features/book-catalog/BookCatalogPage.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { pickFolder } from '@/webview-host/bridge'
 import { documentIcon } from '@/utils/documentIcons'
+import { getBookById } from '@/webview-host/seforimApi'
+import NotebookEditor from './NotebookEditor.vue'
+import type { NotebookLocation } from './useNotebookDocument'
 import type { BookRow } from '@/webview-host/queries.types'
 import { t } from '@/i18n'
 
@@ -26,6 +29,16 @@ const notebookIcon = documentIcon('notebooks')
 
 const openBookId = computed(() => paneNavigation.activeTab.bookId)
 const openBookTitle = computed(() => paneNavigation.activeTab.title)
+
+// The notebook's place: the book's catalog folders and title, under the notebooks folder.
+const location = ref<NotebookLocation | null>(null)
+watch([openBookId, () => settings.notebooksFolder], async ([bookId, folder]) => {
+  location.value = null
+  if (bookId === undefined || !folder) return
+  const book = await getBookById(bookId)
+  if (bookId !== openBookId.value) return
+  location.value = { folder, categoryPath: book?.categoryPath ?? [], title: book?.title ?? openBookTitle.value }
+}, { immediate: true })
 
 async function chooseFolder() {
   const folder = await pickFolder(t('notebooks.chooseFolderTitle'))
@@ -53,7 +66,7 @@ function backToCatalog() {
     </button>
   </div>
 
-  <!-- A notebook: placeholder editor, saves nothing yet. -->
+  <!-- A notebook: the .docx, edited in place. -->
   <div v-else-if="openBookId !== undefined" class="notebook" dir="rtl">
     <div class="notebook-bar">
       <button class="bar-btn" :title="$t('notebooks.backToCatalog')" @click="backToCatalog">
@@ -63,7 +76,7 @@ function backToCatalog() {
       <span class="notebook-title">{{ openBookTitle }}</span>
     </div>
     <div class="notebook-page">
-      <div class="notebook-editor" contenteditable="plaintext-only" :data-placeholder="$t('notebooks.editorPlaceholder')" />
+      <NotebookEditor v-if="location" :location="location" />
     </div>
   </div>
 
@@ -138,23 +151,5 @@ function backToCatalog() {
   flex: 1;
   overflow: auto;
   padding: 16px var(--page-gutter, 16px);
-}
-.notebook-editor {
-  max-width: 760px;
-  min-height: 100%;
-  margin-inline: auto;
-  padding: 24px 32px;
-  font-size: 16px;
-  line-height: 1.8;
-  color: var(--text-primary);
-  background: var(--bg-primary, transparent);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  outline: none;
-  white-space: pre-wrap;
-}
-.notebook-editor:empty::before {
-  content: attr(data-placeholder);
-  color: var(--text-secondary);
 }
 </style>

@@ -228,6 +228,19 @@ public sealed class Dispatcher(
                     }
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Open(full, a.OpenId, ct)));
                 }
+                // Editing an open .docx (notebooks): edits, undo / redo, the crash journal, save (replies with the reopened document).
+                case "fastDocViewEdit":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Edit(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewEditArgs>(req.Args))));
+                case "fastDocViewParagraphText":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewParagraphTextArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.ParagraphText(a.DocumentId, a.Block)));
+                }
+                case "fastDocViewSaveEdits":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEdits(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
+                case "notebookFile":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));
                 case "fastDocViewCancelOpen":
                     fastDocViewDocuments.CancelOpen(MsgPack.De<FastDocViewCancelOpenArgs>(req.Args).OpenId);
                     return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
