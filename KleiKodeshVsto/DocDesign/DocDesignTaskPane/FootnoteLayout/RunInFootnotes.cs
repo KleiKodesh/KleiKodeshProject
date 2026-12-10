@@ -102,9 +102,9 @@ namespace DocDesignTaskPane.FootnoteLayout
             for (int i = 1; i <= n; i++) SetMark(doc, i, false);
         }
 
-        /// <summary>Gap before the next note's number when joined, as a share of the font size (about an em space).
+        /// <summary>Gap before the next note's number when joined, as a share of the font size (one em).
         /// Made by widening the note's last character (formatting only, no text added); taken off when not joined.</summary>
-        const float GapEm = 0.9f;
+        const float GapEm = 1.0f;   // typesetting standard for run-in notes: 1 em of the note font (LaTeX manyfoot \footglue, bigfoot)
 
         // Footnote i's final paragraph mark hidden (joined, with the gap) or shown (gap removed); true if it changed.
         static bool SetMark(Document doc, int i, bool hidden)
