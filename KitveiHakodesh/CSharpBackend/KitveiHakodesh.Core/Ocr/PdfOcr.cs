@@ -129,11 +129,38 @@ public static class PdfOcr
         finally { done(); }
     }
 
+    /// <summary>The ocr-temp folder beside the app. On first use in this process it is emptied: files left there were
+    /// written by a run that crashed mid-job (every writer goes through here; files newer than this process are skipped,
+    /// in case another process shares the folder). The cleanup never throws, so a failure is not cached by the Lazy.</summary>
+    private static readonly Lazy<string> TempDirPath = new(() =>
+    {
+        string dir = AppFileLocator.ResolveWritablePath("ocr-temp");
+        try
+        {
+            if (!Directory.Exists(dir)) return dir;
+            DateTime processStart = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+            foreach (string file in Directory.EnumerateFiles(dir))
+            {
+                try { if (File.GetLastWriteTimeUtc(file) < processStart) File.Delete(file); }
+                catch (Exception e) { HandledErrorLog.Report($"OCR: could not delete leftover {file}", e); }
+            }
+        }
+        catch (Exception e) { HandledErrorLog.Report($"OCR: could not clear leftovers in {dir}", e); }
+        return dir;
+    });
+
+    /// <summary>The ocr-temp folder, created when missing (each call, so a failure is retried next time).</summary>
+    private static string TempDir()
+    {
+        string dir = TempDirPath.Value;
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
     /// <summary>Tesseract's text-only PDF of one page image (its PDF renderer writes a file: one beside the app, deleted after).</summary>
     private static byte[]? TextOnlyPdf(TesseractLibrary.Lease engine, GrayImage image)
     {
-        string dir = AppFileLocator.ResolveWritablePath("ocr-temp");
-        Directory.CreateDirectory(dir);
+        string dir = TempDir();
         string outputBase = Path.Combine(dir, Guid.NewGuid().ToString("N"));
         nint pix = image.ToPix();
         nint renderer = 0;
@@ -177,8 +204,7 @@ public static class PdfOcr
         {
             if (!string.IsNullOrEmpty(source.Path)) return new OcrFile(source.Path, false);
             if (source.Bytes is not { Length: > 0 } bytes) throw new ArgumentException("No PDF to read: neither a path nor bytes");
-            string dir = AppFileLocator.ResolveWritablePath("ocr-temp");
-            Directory.CreateDirectory(dir);
+            string dir = TempDir();
             string path = System.IO.Path.Combine(dir, Guid.NewGuid().ToString("N") + ".pdf");
             File.WriteAllBytes(path, bytes);
             return new OcrFile(path, true);
