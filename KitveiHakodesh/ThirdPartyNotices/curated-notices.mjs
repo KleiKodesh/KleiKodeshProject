@@ -293,6 +293,14 @@ export const curatedGroups = [
         files: [L + 'Leptonica-BSD-2.txt'],
       },
       {
+        name: 'ONNX Runtime',
+        use: 'Offline nikud and the semantic search query model (onnxruntime.dll, built from source with the static MSVC runtime by .github/workflows/onnxruntime-native.yml)',
+        copyright: 'Copyright (c) Microsoft Corporation',
+        license: 'MIT (bundled components: see its ThirdPartyNotices)',
+        url: 'https://github.com/KleiKodesh/onnxruntime',
+        files: [L + 'onnxruntime-LICENSE.txt', L + 'onnxruntime-ThirdPartyNotices.txt'],
+      },
+      {
         name: 'PDF.js',
         use: 'The PDF viewer',
         copyright: 'Copyright Mozilla Foundation and contributors',
