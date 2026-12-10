@@ -414,6 +414,18 @@ ${updateItem.text}` : t('layout.menu')"
         key="history-forward"
       />
       <button class="bar-btn" tabindex="-1" :title="t('layout.home')" @click.stop="pane.goHome()"><IconHome20Regular /></button>
+      <!-- Workspaces beside home; a narrow bar folds it into the more menu (moreItems). -->
+      <button
+        v-if="!splitPane && !barNarrow"
+        ref="workspacesButtonEl"
+        class="bar-btn"
+        tabindex="-1"
+        :title="t('layout.workspaces')"
+        :aria-expanded="workspacesOpen"
+        @click.stop="workspacesSubmenu?.toggle()"
+      >
+        <component :is="workspacesIcon.icon24" />
+      </button>
     </div>
 
     <!-- Search mode — the title turns into an editable address-bar search. -->
@@ -481,17 +493,6 @@ ${updateItem.text}` : t('layout.menu')"
         @click.stop="widgetsOpen = !widgetsOpen"
       >
         <IconWrench20Regular />
-      </button>
-      <button
-        v-if="!splitPane && !barNarrow"
-        ref="workspacesButtonEl"
-        class="bar-btn"
-        tabindex="-1"
-        :title="t('layout.workspaces')"
-        :aria-expanded="workspacesOpen"
-        @click.stop="workspacesSubmenu?.toggle()"
-      >
-        <component :is="workspacesIcon.icon24" />
       </button>
       <ThemeToggle v-if="!splitPane && !barNarrow" tabindex="-1" />
       <button
