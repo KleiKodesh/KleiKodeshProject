@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { usePdfDocumentSearch } from './usePdfDocumentSearch'
 import PdfReaderToolbar from './PdfReaderToolbar.vue'
 import { usePdfScroller } from './usePdfScroller'
+import { CursorTool } from './usePdfViewHistory'
 import { disposeThumbnailEngine, thumbnailEngineFor } from './pdfThumbnailEngine'
 import { usePdfZoomInput } from './usePdfZoomInput'
 import { usePdfHandTool } from './usePdfHandTool'
@@ -288,6 +289,9 @@ pdf.viewHistory.onRestoreSidePanel((open) => {
   tocVisible.value = open
 })
 watch([tocVisible, sideMode], ([open, mode]) => pdf.viewHistory.saveSidePanel(open, mode), { flush: 'sync' })
+// The hand tool is part of the file's saved view too, as in the old viewer (select 0 / hand 1).
+pdf.viewHistory.onRestoreCursorTool((tool) => (handTool.enabled.value = tool === CursorTool.HAND))
+watch(handTool.enabled, (on) => pdf.viewHistory.saveCursorTool(on ? CursorTool.HAND : CursorTool.SELECT), { flush: 'sync' })
 const comments = usePdfComments(pdf, computed(() => tocVisible.value && sideMode.value === 'comments'), notes)
 /**
  * The in-document search: done wholly in the service (usePdfDocumentSearch - PDFium, its index beside the app), as

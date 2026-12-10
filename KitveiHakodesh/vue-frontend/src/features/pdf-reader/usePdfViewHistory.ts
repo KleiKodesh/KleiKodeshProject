@@ -32,7 +32,13 @@ export interface StoredView {
   sidePanelMode: string | null
   scrollMode: number
   spreadMode: number
+  /** PDF.js's CursorTool: SELECT 0, HAND 1. */
+  cursorTool: number | null
 }
+
+/** PDF.js's CursorTool numbers (web/ui_utils.js); ZOOM is not a tool here. */
+export const CursorTool = { SELECT: 0, HAND: 1 } as const
+const isValidCursorTool = (t: unknown) => t === CursorTool.SELECT || t === CursorTool.HAND
 
 /** One document's stored view, read and saved through the service (as PDF.js's ViewHistory: getMultiple / setMultiple). */
 export class ServiceViewHistory {
@@ -69,6 +75,8 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
   let suspended: () => boolean = () => false
   /** The side panel's restore (PdfReaderView). */
   let applySidePanel: ((open: boolean, mode: string | null) => void) | null = null
+  /** The cursor tool's restore (PdfReaderView). */
+  let applyCursorTool: ((tool: number) => void) | null = null
 
   const canSave = () => !!store && initialViewSet && !suspended()
   const write = (properties: Record<string, unknown>) => void store?.setMultiple(properties).catch(logged('usePdfViewHistory: store?.setMultiple'))
@@ -109,6 +117,11 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
     write({ sidebarView, sidePanelMode: mode })
   }
 
+  /** The user picked select or hand: saved for this document (as the old viewer's cursortoolchanged). */
+  function saveCursorTool(tool: number) {
+    if (canSave() && isValidCursorTool(tool)) write({ cursorTool: tool })
+  }
+
   /** A new document: its stored view (app.js getMultiple), read while its pages are set up. */
   function begin(doc: PDFDocumentProxy): Promise<StoredView | null> {
     flush()
@@ -125,6 +138,7 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
       sidePanelMode: null,
       scrollMode: -1,
       spreadMode: -1,
+      cursorTool: null,
     }).then((v) => v as unknown as StoredView, () => null)
   }
 
@@ -150,6 +164,7 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
       }
       const mode = stored.sidePanelMode ?? (stored.sidebarView === SidebarView.THUMBS ? 'thumbnails' : stored.sidebarView === SidebarView.OUTLINE ? 'outline' : null)
       if (stored.sidebarView !== SidebarView.UNKNOWN || mode) applySidePanel?.(stored.sidebarView !== SidebarView.NONE, mode)
+      if (stored.cursorTool != null && isValidCursorTool(stored.cursorTool | 0)) applyCursorTool?.(stored.cursorTool | 0)
     }
     // Scale was not set (nothing stored, or a bad entry): the default.
     if (!viewer.currentScaleValue) viewer.currentScaleValue = defaultScale
@@ -166,6 +181,8 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
     applyInitialView,
     markInitialViewSet,
     saveSidePanel,
+    saveCursorTool,
+    onRestoreCursorTool: (fn: (tool: number) => void) => void (applyCursorTool = fn),
     /** Presentation mode: its page-fit, page-by-page view is not saved as the reading state. */
     setSuspended: (fn: () => boolean) => void (suspended = fn),
     onRestoreSidePanel: (fn: (open: boolean, mode: string | null) => void) => void (applySidePanel = fn),
