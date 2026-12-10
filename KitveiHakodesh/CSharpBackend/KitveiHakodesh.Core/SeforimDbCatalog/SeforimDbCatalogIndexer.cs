@@ -273,13 +273,17 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
 
     // ── Build (in-place, searchable while building) ─────────────────────────────
 
-    /// <summary>How often (in indexed books) the build commits, so partial results appear
-    /// during a build.</summary>
+    /// <summary>How often (in indexed books) the build reports progress, and commits when
+    /// <see cref="MidBuildCommitInterval"/> has passed, so partial results appear during a build.</summary>
     private const int CommitEveryBooks = 1000;
+
+    /// <summary>The least time between two mid-build commits.</summary>
+    private static readonly TimeSpan MidBuildCommitInterval = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Rebuild the whole index from the seforim DB IN PLACE, keeping it searchable the
-    /// whole time: the build commits at every progress tick and each commit is searchable.
+    /// whole time: the build commits at progress ticks (at most every MidBuildCommitInterval)
+    /// and each commit is searchable.
     /// The final commit carries <paramref name="dbHash"/> as its payload, then the index is
     /// merged to one segment. Returns the number of documents written.
     /// (Name kept for API compatibility; there is no longer a slot swap.)
@@ -463,11 +467,20 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
             bookRank = new SeforimDbQueries(dbPath).GetMergedBookTreeOrder();
         }
 
-        // Every progress tick commits what was added so far: searches see it at once.
+        // A progress tick commits what was added so far, so searches see it during the build,
+        // but at most every MidBuildCommitInterval: each commit flushes small segments that the
+        // final merge must then rewrite.
+        var sinceCommit = System.Diagnostics.Stopwatch.StartNew();
+        void CommitIfDue()
+        {
+            if (sinceCommit.Elapsed < MidBuildCommitInterval) return;
+            stages.TimeCommit(writer.Commit);
+            sinceCommit.Restart();
+        }
         void Progress(int done, int total)
         {
             onProgress?.Invoke(done, total);
-            stages.TimeCommit(writer.Commit);
+            CommitIfDue();
         }
         stages.Mark("read catalog");
 
@@ -493,9 +506,6 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         foreach (var b in books)
         {
             ct.ThrowIfCancellationRequested();
-            // Refresh the live reader during the title pass too, so book titles are
-            // searchable long before the first 1000 TOC books are done.
-            if (docCount > 0 && docCount % 2000 == 0) stages.TimeCommit(writer.Commit);
             writer.Add(new CatalogDocInput(
                 catalogPath: catalogPathByBook.GetValueOrDefault(b.Id, ""),
                 authors: b.Authors,
@@ -510,6 +520,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 mainWork: mainWorkByBook.GetValueOrDefault(b.Id)));
             docCount++;
         }
+        // Book titles become searchable before the TOC pass starts.
+        stages.TimeCommit(writer.Commit);
+        sinceCommit.Restart();
         stages.Mark("book titles");
 
         // Regular TOC docs — one per entry, full root→leaf path prefixed by the title.
