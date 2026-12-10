@@ -11,7 +11,8 @@
     "userSpace": "UserSpace",
     "fileSearch": "File search",
     "kitveiHakodesh": "Kitvei Hakodesh",
-    "hebrewBooksSearch": "Search HebrewBooks books"
+    "hebrewBooksSearch": "Search HebrewBooks books",
+    "userNotes": "My notes"
   },
   "loadError": "Error loading data",
   "loadErrorNoServer": "Error loading data - cannot connect to the server",

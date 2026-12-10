@@ -11,7 +11,8 @@
     "userSpace": "אזור אישי",
     "fileSearch": "חיפוש קבצים",
     "kitveiHakodesh": "כתבי הקודש",
-    "hebrewBooksSearch": "חיפוש בספרי היברו בוקס"
+    "hebrewBooksSearch": "חיפוש בספרי היברו בוקס",
+    "userNotes": "הערות אישיות"
   },
   "loadError": "שגיאה בטעינת הנתונים",
   "loadErrorNoServer": "שגיאה בטעינת הנתונים — לא ניתן להתחבר לשרת",

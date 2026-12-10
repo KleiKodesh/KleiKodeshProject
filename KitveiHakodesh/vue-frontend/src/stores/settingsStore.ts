@@ -122,6 +122,7 @@ const KEYS = {
   SETTINGS_MIDOT_DISCLAIMER: 'midot.disclaimerAccepted',
   SETTINGS_TERMS_ACCEPTED: 'app.termsAccepted',
   SETTINGS_HB_LOCAL_FOLDER: 'hebrewBooks.localFolder',
+  SETTINGS_USER_NOTES_FOLDER: 'userNotes.folder',
   SETTINGS_HB_STORAGE_CHOSEN: 'hebrewBooks.storageChosen',
   SETTINGS_HB_FTS_ASKED: 'hebrewBooks.ftsAsked',
   SETTINGS_HB_OCR_VARIANTS: 'hebrewBooks.ocrVariants',
@@ -300,6 +301,8 @@ const DEFAULTS = {
   copyWithNotes: false,
   copyAsSourceWithQuotation: false,
   hebrewBooksLocalFolder: '',
+  // Where the user-notes notebooks (.docx per catalog book) are kept; asked on the notes page's first visit.
+  userNotesFolder: '',
   // Set once the user answered the HebrewBooks page's first-visit storage question.
   hebrewBooksStorageChosen: false,
   // Set once the HebrewBooks search page asked whether to build the folder's full-text index.
@@ -473,6 +476,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const copyWithNotes = ref(DEFAULTS.copyWithNotes)
   const copyAsSourceWithQuotation = ref(DEFAULTS.copyAsSourceWithQuotation)
   const hebrewBooksLocalFolder = ref(DEFAULTS.hebrewBooksLocalFolder)
+  const userNotesFolder = ref(DEFAULTS.userNotesFolder)
   const hebrewBooksStorageChosen = ref(DEFAULTS.hebrewBooksStorageChosen)
   const hebrewBooksFtsAsked = ref(DEFAULTS.hebrewBooksFtsAsked)
   const hebrewBooksOcrVariants = ref(DEFAULTS.hebrewBooksOcrVariants)
@@ -722,6 +726,7 @@ export const useSettingsStore = defineStore('settings', () => {
       copyAsSourceWithQuotation.value = repaired.copyAsSourceWithQuotation
     }
     loadSetting(KEYS.SETTINGS_HB_LOCAL_FOLDER, hebrewBooksLocalFolder)
+    loadSetting(KEYS.SETTINGS_USER_NOTES_FOLDER, userNotesFolder)
     loadSetting(KEYS.SETTINGS_HB_STORAGE_CHOSEN, hebrewBooksStorageChosen)
     loadSetting(KEYS.SETTINGS_HB_FTS_ASKED, hebrewBooksFtsAsked)
     loadSetting(KEYS.SETTINGS_HB_OCR_VARIANTS, hebrewBooksOcrVariants)
@@ -831,6 +836,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(copySourcePosition, KEYS.SETTINGS_COPY_SOURCE_POSITION)
   persistSetting(copyWithNotes, KEYS.SETTINGS_COPY_WITH_NOTES)
   persistSetting(copyAsSourceWithQuotation, KEYS.SETTINGS_COPY_AS_SOURCE_WITH_QUOTATION)
+  persistSetting(userNotesFolder, KEYS.SETTINGS_USER_NOTES_FOLDER)
   persistSetting(hebrewBooksLocalFolder, KEYS.SETTINGS_HB_LOCAL_FOLDER, () => {
     // Mirror the folder into the shared registry (dev only; hosted persists via the C# host),
     // so the hosted app and dev read the same HKCU value.
@@ -1048,6 +1054,7 @@ export const useSettingsStore = defineStore('settings', () => {
     copyWithNotes.value = DEFAULTS.copyWithNotes
     copyAsSourceWithQuotation.value = DEFAULTS.copyAsSourceWithQuotation
     hebrewBooksLocalFolder.value = DEFAULTS.hebrewBooksLocalFolder
+    userNotesFolder.value = DEFAULTS.userNotesFolder
     hebrewBooksStorageChosen.value = DEFAULTS.hebrewBooksStorageChosen
     hebrewBooksFtsAsked.value = DEFAULTS.hebrewBooksFtsAsked
     hebrewBooksOcrVariants.value = DEFAULTS.hebrewBooksOcrVariants
@@ -1106,6 +1113,7 @@ export const useSettingsStore = defineStore('settings', () => {
     copyWithNotes,
     copyAsSourceWithQuotation,
     hebrewBooksLocalFolder,
+    userNotesFolder,
     hebrewBooksStorageChosen,
     hebrewBooksFtsAsked,
     hebrewBooksOcrVariants,

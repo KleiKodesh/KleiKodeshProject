@@ -59,6 +59,10 @@
     "hbooksSearch": {
       "label": "Search HebrewBooks books",
       "description": "Searches the text inside the HebrewBooks books in your folder"
+    },
+    "userNotes": {
+      "label": "My notes",
+      "description": "A notebook for every book in the catalog, saved as Word files"
     }
   },
   "placeholderQuickSearch": "Quick search across all libraries...",

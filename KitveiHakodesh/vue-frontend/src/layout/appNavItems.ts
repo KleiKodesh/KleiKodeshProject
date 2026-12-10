@@ -47,6 +47,7 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
   navItem('חיפוש קבצים', 'fileSearch', 'Alt+5'),
   navItem('אזור אישי', 'userSpace', 'Alt+6'),
   navItem('חיפוש תוכן בקבצים אישיים', 'userSpaceSearch', 'Alt+7'),
+  navItem('הערות אישיות', 'userNotes', ''),
   // Dictionary, calendar and halachic units are not destinations any more: they are
   // widgets (features/widgets) and open from the title bar's widgets & tools menu.
   navItem('אתרים ותוספים', 'globe', 'Alt+9'),

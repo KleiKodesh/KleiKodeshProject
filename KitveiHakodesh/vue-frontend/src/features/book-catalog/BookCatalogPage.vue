@@ -23,7 +23,16 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { tHe } from '@/i18n'
 
+// The same catalog serves the user-notes page (features/user-notes): there a book opens its
+// notebook instead of the book, through `openBook`.
+const props = defineProps<{
+  /** Replaces opening the book (in this tab or a new one). A table-of-contents hit opens its book. */
+  openBook?: (book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean) => void
+}>()
+
 const paneNavigation = usePaneNavigation()
+// '/books', or the route of the page that reuses this one.
+const pageRoute = paneNavigation.activeTab.route
 // While the catalog index builds, the search spinner says so (with progress); when the
 // index is unavailable, the search area says why instead of spinning.
 const { statusText: catalogIndexStatusText, isUnavailable: isCatalogIndexUnavailable } =
@@ -88,7 +97,7 @@ onMounted(() => {
 })
 
 // Saved on the tab on unmount, cleared when a result opened in place (useTabSearchQuery).
-useTabSearchQuery({ route: '/books', field: 'booksSearchQuery', query: () => searchQuery.value })
+useTabSearchQuery({ route: pageRoute, field: 'booksSearchQuery', query: () => searchQuery.value })
 
 // Query pushed from the VSTO host ("חיפוש ספר בכתבי הקודש" context menu) arrives on
 // the tab as catalogQuery. Watch it (immediate) so it works both on first mount and
@@ -188,6 +197,7 @@ onMounted(() => {
 
 function onSelectBook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab = false) {
   editingSearch.value = false
+  if (props.openBook) return props.openBook(book, openInNewTab)
   paneNavigation.openOrUpdateActiveTab(
     {
       title: book.title,
@@ -199,6 +209,7 @@ function onSelectBook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab = false)
 }
 function onSelectToc(item: TocFsItem, openInNewTab = false) {
   editingSearch.value = false
+  if (props.openBook) return props.openBook(item.book, openInNewTab)
   paneNavigation.openOrUpdateActiveTab(
     {
       title: item.book.title,

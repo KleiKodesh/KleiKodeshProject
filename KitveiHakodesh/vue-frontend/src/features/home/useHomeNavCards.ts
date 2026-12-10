@@ -53,6 +53,7 @@ export function useHomeNavCards(navigate: (label: string) => unknown) {
       navDestination('fileSearch', 'חיפוש קבצים'),
       navDestination('userSpace', 'אזור אישי'),
       navDestination('userSpaceSearch', 'חיפוש תוכן בקבצים אישיים'),
+      navDestination('userNotes', 'הערות אישיות'),
       navDestination('globe', 'אתרים ותוספים'),
       navDestination('settings', 'הגדרות'),
     ]

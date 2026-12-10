@@ -32,6 +32,8 @@ import {
   IconDocumentSearch24Filled,
   IconFolderPerson20Filled,
   IconFolderPerson24Filled,
+  IconNotebook20Filled,
+  IconNotebook24Filled,
 } from '@iconify-prerendered/vue-fluent'
 import { IconSettings24 } from '@iconify-prerendered/vue-fluent-color'
 import IconWordDocument20 from '@/components/IconWordDocument20.vue'
@@ -72,6 +74,7 @@ export type DocumentIconKey =
   | 'fileSearch'
   | 'userSpace'
   | 'userSpaceSearch'
+  | 'userNotes'
   | 'hbooksSearch'
   | 'globe'
   | 'settings'
@@ -112,6 +115,8 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
+  // OneNote purple: the notebooks.
+  userNotes: { key: 'userNotes', color: '#7719AA', icon20: IconNotebook20Filled, icon24: IconNotebook24Filled },
   hbooksSearch: { key: 'hbooksSearch', color: '#D35230', icon20: IconHebrewBooksSearch, icon24: IconHebrewBooksSearch },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
@@ -168,6 +173,8 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'userSpace'
     case '/user-space-search':
       return 'userSpaceSearch'
+    case '/user-notes':
+      return 'userNotes'
     case '/hebrewbooks-search':
       return 'hbooksSearch'
     case '/settings':
