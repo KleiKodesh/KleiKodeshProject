@@ -36,8 +36,8 @@ public sealed class PdfDocumentSearchResult
 }
 
 /// <summary>
-/// The PDF reader's in-document search, in the service: the page texts come from <see cref="PdfSearchTextStore"/> (PDFium,
-/// read once per file version and saved beside the app), never from the reader's pdf.js, so a search never competes with
+/// The PDF reader's in-document search, in the service: the page texts are read with PDFium step by step (nothing saved
+/// or kept), never from the reader's pdf.js, so a search never competes with
 /// drawing the pages. One plain word: every occurrence as a substring, with the book view's normalization
 /// (<see cref="SeforimDbLineTextScan"/>); several words or operator signs: the library search's query language, the same
 /// compiled query as the folder search and FastDocView (<see cref="UserSpaceFolderSearchQuery"/>).
@@ -46,7 +46,7 @@ public static class PdfDocumentSearch
 {
     /// <summary>Most pages one step scans.</summary>
     public const int MaxPagesPerStep = 500;
-    /// <summary>Pages read from the index (or by PDFium) at a time.</summary>
+    /// <summary>Pages read by PDFium at a time.</summary>
     private const int PagesPerRead = 4;
     /// <summary>A step ends after this long (with at least one read done).</summary>
     private const int StepBudgetMs = 120;
@@ -54,7 +54,7 @@ public static class PdfDocumentSearch
     public static PdfDocumentSearchResult Search(string path, string query, bool matchCase, int fromPage, int maxPages,
                                                  bool language, int maxWordDistance, bool requireOrdered, CancellationToken cancel = default)
     {
-        int pageCount = PdfSearchTextStore.PageCount(path);
+        int pageCount = PdfiumOpenFiles.Use(path, PdfiumNative.GetPageCount);
         int first = Math.Clamp(fromPage, 0, pageCount);
         int end = Math.Min(pageCount, first + Math.Clamp(maxPages, 1, MaxPagesPerStep));
 
@@ -67,13 +67,12 @@ public static class PdfDocumentSearch
         if (!matchCase) needle = needle.ToLowerInvariant();
         SeforimDbLineTextScan.Matcher? matcher = needle.Length > 0 ? new SeforimDbLineTextScan.Matcher(needle) : null;
 
-        // Pages in small reads, the step ending after StepBudgetMs: the first answer (the page in view) comes back at
-        // once even when PDFium still has to read the pages; pages already in the index cost almost nothing.
+        // Pages in small reads, the step ending after StepBudgetMs: the first answer (the page in view) comes back at once.
         var clock = System.Diagnostics.Stopwatch.StartNew();
         int next = first;
         while (next < end && (compiled is not null || matcher is not null))
         {
-            string[] texts = PdfSearchTextStore.Pages(path, next, Math.Min(PagesPerRead, end - next), cancel);
+            string[] texts = ReadPages(path, next, Math.Min(PagesPerRead, end - next), cancel);
             for (int i = 0; i < texts.Length; i++)
             {
                 int n;
@@ -102,5 +101,17 @@ public static class PdfDocumentSearch
             Words = compiled?.TakeWords() ?? [],
             Language = compiled is not null,
         };
+    }
+
+    /// <summary>The raw text of the 0-based pages <paramref name="first"/>..+<paramref name="count"/>-1, read now with PDFium
+    /// ("" for a page it could not read). Nothing is kept: no file, no cache.</summary>
+    private static string[] ReadPages(string path, int first, int count, CancellationToken cancel)
+    {
+        var numbers = new List<int>(count);
+        for (int i = 0; i < count; i++) numbers.Add(first + i + 1);
+        string?[] read = PdfiumTextExtractor.ExtractPages(path, numbers, cancel);
+        var texts = new string[read.Length];
+        for (int i = 0; i < read.Length; i++) texts[i] = read[i] ?? "";
+        return texts;
     }
 }
