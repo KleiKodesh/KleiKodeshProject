@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 
 namespace KitveiHakodesh.Core.SeforimDb
@@ -44,7 +45,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public static List<SeforimDbLineTextScan.RangeHit> Search(
             SeforimDbFtsIndexCoordinator index, SeforimDbQueries queries,
-            string query, IReadOnlyList<FtsLineRange> ranges, int versionId)
+            string query, IReadOnlyList<FtsLineRange> ranges, int versionId, CancellationToken ct = default)
         {
             var asTuples = new List<(int BookId, int FirstLineIndex, int LastLineIndex)>(ranges.Count);
             long wantedLines = 0;
@@ -54,17 +55,34 @@ namespace KitveiHakodesh.Core.SeforimDb
                 if (r.LastLineIndex >= r.FirstLineIndex) wantedLines += r.LastLineIndex - r.FirstLineIndex + 1;
             }
             if (string.IsNullOrWhiteSpace(query) || asTuples.Count == 0) return new List<SeforimDbLineTextScan.RangeHit>();
+            // The query normalized and its KMP matcher built ONCE, for whichever path reads the lines.
+            string needle = SeforimDbLineTextScan.NormalizeQuery(query);
+            var matcher = new SeforimDbLineTextScan.Matcher(needle);
+            if (matcher.IsEmpty) return new List<SeforimDbLineTextScan.RangeHit>();
 
             // A single character expands to most of the dictionary: the index takes seconds just
             // to decline it, where the direct read answers in under one. Ask the index from two on.
-            if (versionId == 0 && wantedLines > DirectReadMaxLines
-                && SeforimDbLineTextScan.NormalizeQuery(query).Length >= MinIndexQueryLength)
+            if (versionId == 0 && wantedLines > DirectReadMaxLines && needle.Length >= MinIndexQueryLength)
             {
-                var candidates = index.LinesSearch(query, ranges);
-                if (candidates.Answered && candidates.LineIds.Length <= wantedLines * MaxCandidateShare)
-                    return Confirm(queries, query, candidates);
+                long maxCandidates = (long)(wantedLines * MaxCandidateShare);
+                // The engine counts lines over each book's SPAN of ranges, before reading any. With one range
+                // per book the span is the ranges, so a count past the share declines up front (no candidate
+                // list built and thrown away). With several ranges per book (a commentary panel) the span count
+                // over-states the wanted lines, so the exact share check below decides instead.
+                var cappedAtSource = OneRangePerBook(ranges) ? maxCandidates : long.MaxValue;
+                var candidates = index.LinesSearch(query, ranges, cappedAtSource, ct);
+                if (candidates.Answered && candidates.LineIds.Length <= maxCandidates)
+                    return Confirm(queries, matcher, candidates, ct);
             }
-            return SeforimDbLineTextScan.ScanRanges(queries, asTuples, versionId, query);
+            ct.ThrowIfCancellationRequested();
+            return SeforimDbLineTextScan.ScanRanges(queries, asTuples, versionId, matcher, ct);
+        }
+
+        private static bool OneRangePerBook(IReadOnlyList<FtsLineRange> ranges)
+        {
+            var seen = new HashSet<int>();
+            foreach (var r in ranges) if (!seen.Add(r.BookId)) return false;
+            return true;
         }
 
         /// <summary>
@@ -73,14 +91,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// book: 112 reads for a commentary panel's candidates.
         /// </summary>
         private static List<SeforimDbLineTextScan.RangeHit> Confirm(
-            SeforimDbQueries queries, string query, FtsLinesSearchResult candidates)
+            SeforimDbQueries queries, SeforimDbLineTextScan.Matcher matcher, FtsLinesSearchResult candidates, CancellationToken ct)
         {
             var result = new List<SeforimDbLineTextScan.RangeHit>();
-            var matcher = new SeforimDbLineTextScan.Matcher(SeforimDbLineTextScan.NormalizeQuery(query));
             if (matcher.IsEmpty || candidates.LineIds.Length == 0) return result;
             var countById = new Dictionary<long, int>(candidates.LineIds.Length);
             queries.ForEachLineByIds(candidates.LineIds, (id, _, _, content) =>
             {
+                ct.ThrowIfCancellationRequested();
                 int count = SeforimDbLineTextScan.CountIn(content, matcher);
                 if (count > 0) countById[id] = count;
             });

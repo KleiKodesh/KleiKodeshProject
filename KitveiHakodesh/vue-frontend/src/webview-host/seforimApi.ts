@@ -78,8 +78,15 @@ export async function linesSubstringSearch(
   query: string,
   ranges: LineRanges,
   versionId = 0,
-): Promise<{ bookIds: number[]; lineIndexes: number[]; counts: number[] }> {
-  return serviceCall('linesSubstringSearch', { query, rangeTriples: rangeTriplesOf(ranges), versionId })
+  /** Tags the search so `cancelLinesSubstringSearch(searchId)` can stop it at the service. */
+  searchId?: string,
+): Promise<{ bookIds: number[]; lineIndexes: number[]; counts: number[]; cancelled?: boolean }> {
+  return serviceCall('linesSubstringSearch', { query, rangeTriples: rangeTriplesOf(ranges), versionId, searchId })
+}
+
+/** Stops a running `linesSubstringSearch` tagged with `searchId`; it then answers `cancelled: true` with no lines. */
+export async function cancelLinesSubstringSearch(searchId: string): Promise<void> {
+  await serviceCall('linesSubstringSearchCancel', { searchId })
 }
 
 /** The library search's word distance / order options for an in-book language search. */

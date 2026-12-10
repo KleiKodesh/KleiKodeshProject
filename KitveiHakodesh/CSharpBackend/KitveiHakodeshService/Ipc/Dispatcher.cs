@@ -73,6 +73,8 @@ public sealed class Dispatcher(
     private readonly global::KitveiHakodesh.Core.QuickSearch.GlobalQuickSearchSessions globalSearchSessions = new();
     /// <summary>Lossless PDF compression jobs (Core PdfCompressJobs); the ops below only translate.</summary>
     private readonly global::KitveiHakodesh.Core.PdfCompress.PdfCompressJobs pdfCompress = new();
+    /// <summary>Running in-book / commentary substring searches by the page's search id (linesSubstringSearchCancel).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> runningSubstringSearches = new(StringComparer.Ordinal);
 
     /// <summary>Ops a host sends on a timer or to poll state, not because the user did
     /// something. They never touch the idle clock (see DispatchAsync).</summary>
@@ -1208,10 +1210,35 @@ public sealed class Dispatcher(
                     var ranges = new List<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsLineRange>(triples.Length / 3);
                     for (int i = 0; i + 2 < triples.Length; i += 3)
                         ranges.Add(new global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsLineRange { BookId = triples[i], FirstLineIndex = triples[i + 1], LastLineIndex = triples[i + 2] });
-                    var hits = seforim.SubstringSearch(fts.Coordinator, a.Query ?? "", ranges, a.VersionId);
+                    // A search the page tagged with an id can be stopped by linesSubstringSearchCancel (a newer
+                    // query made it stale); the request's own token (connection closed) stops it too.
+                    using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    string? searchId = string.IsNullOrEmpty(a.SearchId) ? null : a.SearchId;
+                    if (searchId != null) runningSubstringSearches[searchId] = searchCts;
+                    List<global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineTextScan.RangeHit> hits;
+                    try
+                    {
+                        hits = seforim.SubstringSearch(fts.Coordinator, a.Query ?? "", ranges, a.VersionId, searchCts.Token);
+                    }
+                    catch (OperationCanceledException) when (searchCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        return RpcResponse.Ok(MsgPack.Ser(new LinesSubstringSearchResult { Cancelled = true }));
+                    }
+                    finally
+                    {
+                        if (searchId != null) runningSubstringSearches.TryRemove(new KeyValuePair<string, CancellationTokenSource>(searchId, searchCts));
+                    }
                     var bookIds = new int[hits.Count]; var lineIndexes = new int[hits.Count]; var counts = new int[hits.Count];
                     for (int i = 0; i < hits.Count; i++) { bookIds[i] = hits[i].BookId; lineIndexes[i] = hits[i].LineIndex; counts[i] = hits[i].Count; }
                     return RpcResponse.Ok(MsgPack.Ser(new LinesSubstringSearchResult { BookIds = bookIds, LineIndexes = lineIndexes, Counts = counts }));
+                }
+
+                case "linesSubstringSearchCancel":
+                {
+                    var a = MsgPack.De<LinesSubstringSearchCancelArgs>(req.Args);
+                    bool found = runningSubstringSearches.TryGetValue(a.SearchId ?? "", out var running);
+                    if (found) running!.Cancel();
+                    return RpcResponse.Ok(MsgPack.Ser(new HbOkResult { Ok = found }));
                 }
 
                 // Texts the page read (a PDF's pages) matched in the library search's query language (Core).

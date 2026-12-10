@@ -105,8 +105,9 @@ public sealed class SeforimDbService(ILogger<SeforimDbService> logger)
     /// <summary>The in-book / commentary substring search, whole (Core decides index vs scan).</summary>
     public List<global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineTextScan.RangeHit> SubstringSearch(
         global::KitveiHakodesh.Core.SeforimDbFullTextSearch.SeforimDbFtsIndexCoordinator index,
-        string query, IReadOnlyList<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsLineRange> ranges, int versionId) =>
-        global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineSubstringSearch.Search(index, _queries, query, ranges, versionId);
+        string query, IReadOnlyList<global::KitveiHakodesh.Core.SeforimDbFullTextSearch.FtsLineRange> ranges, int versionId,
+        System.Threading.CancellationToken ct) =>
+        global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineSubstringSearch.Search(index, _queries, query, ranges, versionId, ct);
 
     /// <summary>The in-book search in the library search's query language; null when the query needs none (Core).</summary>
     public global::KitveiHakodesh.Core.SeforimDb.SeforimDbLineLanguageSearch.Result? LanguageSearch(

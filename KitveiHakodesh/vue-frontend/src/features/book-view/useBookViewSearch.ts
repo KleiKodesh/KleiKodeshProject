@@ -1,6 +1,6 @@
 import { ref, shallowRef, computed, watch, onScopeDispose, readonly } from 'vue'
 import { removeDiacriticsForSearch } from '@/utils/hebrewTextProcessing'
-import { linesLanguageSearch, linesSubstringSearch, type LinesSearchLanguageOptions } from '@/webview-host/seforimApi'
+import { cancelLinesSubstringSearch, linesLanguageSearch, linesSubstringSearch, type LinesSearchLanguageOptions } from '@/webview-host/seforimApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import { logged } from '@/utils/errorLog'
 import { needsSearchLanguage } from '@/utils/searchLanguage'
@@ -67,10 +67,22 @@ export function useBookViewSearch(options: {
 
   /**
    * A whole-book answer still in flight when its query was extended: the next search
-   * waits for it and narrows from it instead of searching the book again. The request
-   * itself is never cancelled — its answer is what the extended query needs.
+   * waits for it and narrows from it instead of searching the book again, so that request
+   * is kept. Any other query (a different word, a shorter one, another book or version, the
+   * bar closed) makes it stale: it is cancelled at the service (`searchId`), not left scanning.
    */
-  let pendingWholeSearch: { key: string; needle: string; answer: Promise<{ lineIndexes: number[] } | null> } | null = null
+  let pendingWholeSearch: { key: string; needle: string; searchId: string; answer: Promise<{ lineIndexes: number[] } | null> } | null = null
+  let nextSearchId = 0
+
+  /** Stops the pending whole-book search at the service unless `keepFor` (key + needle) extends it. */
+  function cancelStaleWholeSearch(keepFor?: { key: string; needle: string }) {
+    const pending = pendingWholeSearch
+    if (!pending) return
+    if (keepFor && pending.key === keepFor.key && pending.needle.length >= 2 && keepFor.needle.includes(pending.needle)) return
+    pendingWholeSearch = null
+    void cancelLinesSubstringSearch(pending.searchId).catch(logged('useBookViewSearch: cancelLinesSubstringSearch'))
+  }
+  onScopeDispose(() => cancelStaleWholeSearch())
 
   /** The previous search's matched lines, when the new needle can only match among them. */
   async function narrowingFor(key: string, needle: string): Promise<number[] | null> {
@@ -124,6 +136,7 @@ export function useBookViewSearch(options: {
     const total = options.lineCount()
 
     if (!needle || bookId == null || !total) {
+      cancelStaleWholeSearch()
       matches.value = SearchMatchIndex.EMPTY
       resultsQuery.value = ''
       resultsWords.value = null
@@ -132,6 +145,7 @@ export function useBookViewSearch(options: {
     }
     const key = searchKey(bookId)
     const versionId = options.activeVersionId() ?? 0
+    cancelStaleWholeSearch({ key, needle })
 
     // Several words or operator signs: the library search's query language over the whole
     // book (the service answers the lines, their matched-word counts and the matched words).
@@ -162,8 +176,12 @@ export function useBookViewSearch(options: {
     // The whole book, in one request: the service answers it from the index in tens of
     // milliseconds, so a first request for the lines around the reader only cost a second
     // round trip.
-    const answer = linesSubstringSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId).catch(logged('useBookViewSearch: linesSubstringSearch', null))
-    const pending = { key, needle, answer }
+    const searchId = `book-${bookId}-${++nextSearchId}`
+    // A cancelled answer (the search went stale) is no answer: never narrowed from, never shown.
+    const answer = linesSubstringSearch(scanQuery, [{ bookId, firstLineIndex: 0, lastLineIndex: total - 1 }], versionId, searchId)
+      .then((found) => (found.cancelled ? null : found))
+      .catch(logged('useBookViewSearch: linesSubstringSearch', null))
+    const pending = { key, needle, searchId, answer }
     pendingWholeSearch = pending
     const whole = await answer
     if (pendingWholeSearch === pending) pendingWholeSearch = null
@@ -177,10 +195,10 @@ export function useBookViewSearch(options: {
   watch(debouncedQuery, (newQuery) => { void runScan(newQuery) })
   watch(options.activeVersionId, () => {
     lastSearch = null
-    pendingWholeSearch = null
+    cancelStaleWholeSearch()
     if (debouncedQuery.value) void runScan(debouncedQuery.value)
   })
-  watch(options.bookId, () => { lastSearch = null; pendingWholeSearch = null })
+  watch(options.bookId, () => { lastSearch = null; cancelStaleWholeSearch() })
   // A query set before the book's lines were known (a library search's hit opened here) runs once they are.
   watch(options.lineCount, (count, previous) => { if (count && !previous && debouncedQuery.value.trim()) void runScan(debouncedQuery.value) })
 
@@ -227,7 +245,7 @@ export function useBookViewSearch(options: {
     query.value = ''
     currentScanToken++ // cancel any in-flight search
     lastSearch = null
-    pendingWholeSearch = null
+    cancelStaleWholeSearch()
     matches.value = SearchMatchIndex.EMPTY
     currentMatchIdx.value = 0
   }

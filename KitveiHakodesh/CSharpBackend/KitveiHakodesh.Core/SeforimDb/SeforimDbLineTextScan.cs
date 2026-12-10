@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace KitveiHakodesh.Core.SeforimDb
 {
@@ -50,6 +51,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                 _needle = normalizedNeedle;
                 _fail = BuildFailure(normalizedNeedle);
             }
+
+            private Matcher(string normalizedNeedle, int[] fail) { _needle = normalizedNeedle; _fail = fail; }
+
+            /// <summary>A matcher of the same needle sharing the built failure table, with its own state:
+            /// one per thread when pieces are scanned in parallel (the state is not thread-safe).</summary>
+            public Matcher CloneForThread() => new Matcher(_needle, _fail);
 
             public bool IsEmpty => _needle.Length == 0;
 
@@ -281,11 +288,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// Thousands of one-line ranges cost nothing extra. Output: books in first-seen order,
         /// each in reading order.
         /// </summary>
-        public static List<RangeHit> ScanRanges(SeforimDbQueries queries, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> ranges, int versionId, string query)
+        /// <remarks><paramref name="matcher"/> is built once by the caller from the normalized query; each
+        /// parallel piece takes its own <see cref="Matcher.CloneForThread"/>. <paramref name="ct"/> is checked
+        /// before each piece and on every line read (a stale search stops at the service).</remarks>
+        public static List<RangeHit> ScanRanges(SeforimDbQueries queries, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> ranges, int versionId, Matcher matcher, CancellationToken ct)
         {
             var result = new List<RangeHit>();
-            string needle = NormalizeQuery(query);
-            if (needle.Length == 0) return result;
+            if (matcher.IsEmpty) return result;
             var bookOrder = new List<int>();
             var wanted = new Dictionary<int, List<(int First, int Last)>>();
             foreach (var (bookId, first, last) in ranges)
@@ -331,20 +340,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             var scatteredHits = new Dictionary<(int BookId, int LineIndex), LineHit>();
             if (scattered != null && scattered.Count > 0)
             {
-                var matcher = new Matcher(needle);
+                ct.ThrowIfCancellationRequested();
                 queries.ForEachLineByBookIndexes(scattered, (id, bookId, lineIndex, content) =>
                 {
+                    ct.ThrowIfCancellationRequested();
                     int count = CountIn(content, matcher);
                     if (count > 0) scatteredHits[(bookId, lineIndex)] = new LineHit(lineIndex, checked((int)id), count);
                 });
             }
             var hitsPerPiece = new List<LineHit>[pieces.Count];
-            System.Threading.Tasks.Parallel.For(0, pieces.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Parallelism }, i =>
+            System.Threading.Tasks.Parallel.For(0, pieces.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct }, i =>
             {
+                ct.ThrowIfCancellationRequested();
                 var (bookId, first, last, indexes) = pieces[i];
+                var pieceMatcher = matcher.CloneForThread();
                 hitsPerPiece[i] = indexes == null
-                    ? Scan(queries, bookId, first, last, versionId, query)
-                    : ScanIndexes(queries, bookId, indexes, versionId, query);
+                    ? Scan(queries, bookId, first, last, versionId, pieceMatcher, ct)
+                    : ScanIndexes(queries, bookId, indexes, versionId, pieceMatcher, ct);
             });
             // The scattered hits in the order they were asked for, then the pieces' hits filtered
             // back to the exact ranges.
@@ -368,13 +380,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Like <see cref="Scan"/> for a sparse list of line indexes (ascending).</summary>
-        public static List<LineHit> ScanIndexes(SeforimDbQueries queries, int bookId, IReadOnlyList<int> lineIndexes, int versionId, string query)
+        private static List<LineHit> ScanIndexes(SeforimDbQueries queries, int bookId, IReadOnlyList<int> lineIndexes, int versionId, Matcher matcher, CancellationToken ct)
         {
             var hits = new List<LineHit>();
-            var matcher = new Matcher(NormalizeQuery(query));
             if (matcher.IsEmpty || lineIndexes.Count == 0) return hits;
             queries.ForEachLineByIndexes(bookId, lineIndexes, versionId, (id, lineIndex, content) =>
             {
+                ct.ThrowIfCancellationRequested();
                 int count = CountIn(content, matcher);
                 if (count > 0) hits.Add(new LineHit(lineIndex, id, count));
             });
@@ -385,13 +397,13 @@ namespace KitveiHakodesh.Core.SeforimDb
         /// Scans the lines of [firstLineIndex, lastLineIndex] of a book (through a version's
         /// overlay when versionId > 0) and returns the lines holding the query, in reading order.
         /// </summary>
-        public static List<LineHit> Scan(SeforimDbQueries queries, int bookId, int firstLineIndex, int lastLineIndex, int versionId, string query)
+        private static List<LineHit> Scan(SeforimDbQueries queries, int bookId, int firstLineIndex, int lastLineIndex, int versionId, Matcher matcher, CancellationToken ct)
         {
             var hits = new List<LineHit>();
-            var matcher = new Matcher(NormalizeQuery(query));
             if (matcher.IsEmpty || lastLineIndex < firstLineIndex) return hits;
             queries.ForEachLineInIndexRange(bookId, firstLineIndex, lastLineIndex, versionId, (id, lineIndex, content) =>
             {
+                ct.ThrowIfCancellationRequested();
                 int count = CountIn(content, matcher);
                 if (count > 0) hits.Add(new LineHit(lineIndex, id, count));
             });

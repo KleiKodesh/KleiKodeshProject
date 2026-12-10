@@ -950,9 +950,11 @@ public sealed class SeforimDbFtsIndexCoordinator
     /// that may hold <paramref name="query"/> as a substring, from the index — the book
     /// view's in-book search (one range: the book) and the commentary panel's (one range
     /// per commentator group). Not answered while the index is building or cannot answer
-    /// exactly — the caller then reads the lines itself.
+    /// exactly, or when more than <paramref name="maxCandidates"/> lines of the books' spans hold it
+    /// (counted before any is read) — the caller then reads the lines itself.
     /// </summary>
-    public FtsLinesSearchResult LinesSearch(string query, IReadOnlyList<FtsLineRange> ranges)
+    public FtsLinesSearchResult LinesSearch(string query, IReadOnlyList<FtsLineRange> ranges,
+        long maxCandidates = long.MaxValue, CancellationToken ct = default)
     {
         EnsureIndexing();
         var result = new FtsLinesSearchResult();
@@ -962,7 +964,7 @@ public sealed class SeforimDbFtsIndexCoordinator
         {
             var lineRanges = new List<(int, int, int)>(ranges.Count);
             foreach (var range in ranges) lineRanges.Add((range.BookId, range.FirstLineIndex, range.LastLineIndex));
-            var candidates = GetEngine().SubstringCandidates(query, lineRanges);
+            var candidates = GetEngine().SubstringCandidates(query, lineRanges, ct, maxCandidates);
             if (candidates == null) return result;
             result.Answered = true;
             result.BookIds = new int[candidates.Count];
@@ -971,6 +973,7 @@ public sealed class SeforimDbFtsIndexCoordinator
             for (int i = 0; i < candidates.Count; i++)
                 (result.BookIds[i], result.LineIndexes[i], result.LineIds[i]) = candidates[i];
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             _log(FtsIndexLogLevel.Error, "FTS scoped search failed", ex);

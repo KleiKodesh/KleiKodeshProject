@@ -654,10 +654,13 @@ namespace FtsLib.Index
         /// ranges, in FtsLib's order (fewer than 16 ranges: range by range, each ascending; more:
         /// one ascending pass, each row given to the first range by start not ending before it).
         /// Null whenever the index cannot answer exactly (incomplete build, no FM sidecar, a
-        /// fragment over <paramref name="maxTermsPerFragment"/> terms): the caller scans.
+        /// fragment over <paramref name="maxTermsPerFragment"/> terms, or more lines inside the
+        /// ranges than <paramref name="maxHits"/> - checked on the engine's hit count before any
+        /// hit is read): the caller scans.
         /// </summary>
         public List<(int Range, long Position, long LineId)> FindSubstringCandidates(
-            string query, IReadOnlyList<(long First, long Last)> ranges, int maxTermsPerFragment, CancellationToken ct = default)
+            string query, IReadOnlyList<(long First, long Last)> ranges, int maxTermsPerFragment, CancellationToken ct = default,
+            long maxHits = long.MaxValue)
         {
             if (!IsBuilt) return null;
             var state = ReadBuildState();
@@ -676,6 +679,8 @@ namespace FtsLib.Index
             };
             using var session = Engine().Search(options, ct);
             if (session.GetInfo().Declined) return null;
+            // Too many candidates: the caller reads the whole range faster - decline before reading them.
+            if (session.HitCount > maxHits) return null;
             var positions = new List<(long Position, long LineId)>((int)Math.Min(session.HitCount, int.MaxValue));
             for (long offset = 0; offset < session.HitCount; offset += 65536)
             {

@@ -168,10 +168,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// text may hold <paramref name="query"/> as a substring (a superset — the caller
         /// confirms on the text): as (book, lineIndex, line id), in range order then reading
         /// order. Null when the index cannot answer exactly (still building, a fragment
-        /// too common, or a requested book the index does not hold): the caller reads the lines itself.
+        /// too common, or a requested book the index does not hold, or more than <paramref name="maxHits"/>
+        /// lines inside the books' spans): the caller reads the lines itself.
         /// </summary>
         public List<(int BookId, int LineIndex, long LineId)>? SubstringCandidates(
-            string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> lineRanges, CancellationToken ct = default)
+            string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> lineRanges, CancellationToken ct = default,
+            long maxHits = long.MaxValue)
         {
             var books = BookPositions();
             // One index query per BOOK, over the span of that book's ranges, and the rows
@@ -209,7 +211,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 list.Sort((a, b) => a.First.CompareTo(b.First));
                 owners.Add((bookId, books[bookId].First, list));
             }
-            var found = Index.FindSubstringCandidates(query, ranges, MaxTermsPerSubstringFragment, ct);
+            var found = Index.FindSubstringCandidates(query, ranges, MaxTermsPerSubstringFragment, ct, maxHits);
             if (found == null) return null;
             var result = new List<(int, int, long)>(found.Count);
             foreach (var (range, position, lineId) in found)

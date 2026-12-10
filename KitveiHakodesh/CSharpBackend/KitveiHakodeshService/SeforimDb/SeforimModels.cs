@@ -69,6 +69,16 @@ public sealed class LinesSubstringSearchArgs
     public string? Query { get; set; }
     public int[]? RangeTriples { get; set; }
     public int VersionId { get; set; }
+    /// <summary>The page's id for this search (optional): <c>linesSubstringSearchCancel</c> with it stops the
+    /// search at the service when the page no longer wants the answer (a newer query).</summary>
+    public string? SearchId { get; set; }
+}
+
+/// <summary>Stops a running <c>linesSubstringSearch</c> by its <see cref="LinesSubstringSearchArgs.SearchId"/>.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class LinesSubstringSearchCancelArgs
+{
+    public string? SearchId { get; set; }
 }
 
 /// <summary>Parallel arrays: the lines holding the query, by book in first-seen order then
@@ -80,6 +90,8 @@ public sealed class LinesSubstringSearchResult
     public int[] BookIds { get; set; } = Array.Empty<int>();
     public int[] LineIndexes { get; set; } = Array.Empty<int>();
     public int[] Counts { get; set; } = Array.Empty<int>();
+    /// <summary>True when the page cancelled the search (linesSubstringSearchCancel): the arrays are empty.</summary>
+    public bool Cancelled { get; set; }
 }
 
 /// <summary>The in-book / commentary search in the library search's query language: the ranges as flat triples

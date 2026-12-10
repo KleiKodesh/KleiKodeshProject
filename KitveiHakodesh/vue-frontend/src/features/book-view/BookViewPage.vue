@@ -199,8 +199,10 @@ const contentSearchShown = computed(() => (searchVisible.value && searchMode.val
 const sideSearchResults = useBookViewSearchResults({
   matches: contentSearch.matches,
   resultsQuery: contentSearch.highlightQuery,
+  resultsWords: contentSearch.highlightWords,
   bookId: () => bookId,
   activeVersionId: () => activeVersionId.value,
+  loadedLine: (lineIndex) => (lines.value.hasText(lineIndex) ? lines.value.at(lineIndex) : undefined),
 })
 const sideSearchRef = ref<InstanceType<typeof SideBarSearchResults> | null>(null)
 function onToggleSearchPanel() {
