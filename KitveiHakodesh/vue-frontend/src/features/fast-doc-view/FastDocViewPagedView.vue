@@ -7,7 +7,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
-import type { FastDocViewApi, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
 import { FAST_DOC_VIEW_PICTURE_ATTRIBUTE } from './useFastDocViewPictures'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
@@ -21,6 +21,12 @@ import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMar
 
 const props = defineProps<{
   api: FastDocViewApi
+  /** The page's block cache (useFastDocViewDocument.readBlocks): the continuous view's blocks, fetched once for both views. */
+  readBlocks: (first: number, count: number) => Promise<FastDocViewBlock[]>
+  /** The page's notes cache (useFastDocViewNotes.readNotes): notes [first, first + count) in body order. */
+  readNotes: (first: number, count: number) => Promise<FastDocViewNote[]>
+  /** The notes of blocks [first, end) by block, from the same cache; `noteCounts`: the blocks with notes and how many. */
+  notesOfBlocks: (first: number, end: number, noteCounts: ReadonlyMap<number, number>) => Promise<ReadonlyMap<number, readonly FastDocViewNote[]>>
   summary: FastDocViewSummary
   /** The file's path: .docx keeps 5 % of a page for its text under footnotes, the other formats 20 % (LibreOffice). */
   filePath: string | null
@@ -82,6 +88,17 @@ const pictureSources = new Map<string, Promise<string | null>>()
 const PICTURE_PATTERN = new RegExp(`${FAST_DOC_VIEW_PICTURE_ATTRIBUTE}="([^"]*)"`, 'g')
 const decodeAttribute = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const encodeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+/**
+ * A block's or note's shown HTML, made once per object: the page's caches hand back the same block and note objects, so a
+ * block the paginator asks for again (its own cache let it go, a page drawn again) is not cleaned and scanned for pictures again.
+ */
+const shownHtml = new WeakMap<object, Promise<string>>()
+function shownHtmlOf(item: { html: string }): Promise<string> {
+  let html = shownHtml.get(item)
+  if (!html) shownHtml.set(item, (html = withPictures(item.html)))
+  return html
+}
+
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
 async function withPictures(raw: string): Promise<string> {
   // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
@@ -127,13 +144,17 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
       return props.summary.knownBlockCount
     },
     async renderBlocks(first: number, count: number) {
-      const blocks = []
-      for (let at = first; at < first + count; at += MAX_PER_CALL) blocks.push(...await reopenOnFailure(() => props.api.blocks(documentId, at, Math.min(MAX_PER_CALL, first + count - at))))
+      // the page's caches: a block (or note) the continuous view or the notes pane already has is not fetched again.
+      // A block carries its notes' keys only; their HTML comes from the notes cache, for the blocks that have notes.
+      const blocks = await props.readBlocks(first, count)
+      const noteCounts = new Map<number, number>()
+      for (const block of blocks) if (block.notes?.length) noteCounts.set(block.index, block.notes.length)
+      const notesByBlock = await props.notesOfBlocks(first, first + count, noteCounts)
       return Promise.all(blocks.map(async block => ({
         index: block.index,
-        html: await withPictures(block.html),
-        notes: block.notes && await Promise.all(block.notes.map(async note => ({
-          kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await withPictures(note.html),
+        html: await shownHtmlOf(block),
+        notes: await Promise.all((block.notes?.length ? notesByBlock.get(block.index) ?? [] : []).map(async note => ({
+          kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
         }))),
       })))
     },
@@ -169,14 +190,16 @@ function createEndnotes() {
     count: () => positions.length,
     async render(first: number, count: number) {
       const wanted = positions.slice(first, first + count)
-      const result: { label: string; html: string }[] = []
+      // the runs of consecutive notes, asked together (the page's notes cache), then their pictures together
+      const runs: Promise<FastDocViewNote[]>[] = []
       for (let i = 0; i < wanted.length;) {
         let j = i + 1
         while (j < wanted.length && j - i < MAX_PER_CALL && wanted[j] === wanted[j - 1]! + 1) j++
-        for (const note of await props.api.notes(documentId, wanted[i]!, j - i)) result.push({ label: note.label, html: await withPictures(note.html) })
+        runs.push(props.readNotes(wanted[i]!, j - i))
         i = j
       }
-      return result
+      const notes = (await Promise.all(runs)).flat()
+      return Promise.all(notes.map(async note => ({ label: note.label, html: await shownHtmlOf(note) })))
     },
   }
 }

@@ -1,3 +1,5 @@
+import type { VNode } from 'vue'
+import { isFastDocViewBlockUnchanged } from './fastDocViewBlockUnchanged'
 /**
  * Drawing-shape text of OpenDocument blocks finished with the browser's text metrics - what the library's HTML writer cannot
  * know. Laid out as LibreOffice lays it out (svx, master read 2026-11-04); the library marks the frames that need it
@@ -387,7 +389,7 @@ export function layoutShapeText(root: Element) {
 /** `v-fast-doc-view-shape-text` on the element that holds block HTML: lays out its shape texts after each render, once fonts are ready. */
 export const vFastDocViewShapeText = {
   mounted(element: HTMLElement) { schedule(element) },
-  updated(element: HTMLElement) { schedule(element) },
+  updated(element: HTMLElement, _binding: unknown, vnode: VNode, previous: VNode) { if (!isFastDocViewBlockUnchanged(vnode, previous)) schedule(element) },
 }
 
 function schedule(element: HTMLElement) {

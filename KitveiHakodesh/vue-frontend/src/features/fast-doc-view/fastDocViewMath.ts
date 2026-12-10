@@ -1,3 +1,5 @@
+import type { VNode } from 'vue'
+import { isFastDocViewBlockUnchanged } from './fastDocViewBlockUnchanged'
 /**
  * Equations finished with the browser's layout - what the library's HTML writer cannot know (FastDocView
  * Html/WordOfficeMathHtml.cs). Measurement is batched for all the blocks a render holds: writes, then one read of every
@@ -294,7 +296,7 @@ const observers = new WeakMap<HTMLElement, ResizeObserver>()
 /** `v-fast-doc-view-math` on the element that holds block HTML: finishes its equations after each render and on resize. */
 export const vFastDocViewMath = {
   mounted(element: HTMLElement) { schedule(element) },
-  updated(element: HTMLElement) { schedule(element) },
+  updated(element: HTMLElement, _binding: unknown, vnode: VNode, previous: VNode) { if (!isFastDocViewBlockUnchanged(vnode, previous)) schedule(element) },
   unmounted(element: HTMLElement) { observers.get(element)?.disconnect(); observers.delete(element) },
 }
 

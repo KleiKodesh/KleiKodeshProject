@@ -26,6 +26,14 @@ public sealed class FastDocViewDocumentArgs
     public string DocumentId { get; set; } = "";
 }
 
+/// <summary>fastDocViewNoteBlocks: the note -> block list from note <see cref="First"/> on (the notes the page does not know yet).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewNoteBlocksArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int First { get; set; }
+}
+
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewBlocksArgs
 {
@@ -211,7 +219,8 @@ public sealed class FastDocViewScanResult
     /// <summary>Note counts grow with the index, like the block count.</summary>
     public int FootnoteCount { get; set; }
     public int EndnoteCount { get; set; }
-    /// <summary>Page text width per section known so far - a scan can find new sections.</summary>
+    /// <summary>Page text width per section known so far - a scan can find new sections. Empty when unchanged since the
+    /// document's last open / scan reply (the page keeps the sections it has).</summary>
     public List<FastDocViewSection> Sections { get; set; } = [];
 }
 

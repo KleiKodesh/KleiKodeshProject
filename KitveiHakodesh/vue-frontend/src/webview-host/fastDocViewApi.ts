@@ -75,6 +75,8 @@ export interface FastDocViewBlock {
   index: number
   kind: string
   html: string
+  /** The block's notes, in reference order. The app's service sends their keys only (`html` empty): the HTML comes from
+   * `notes` (the page's notes cache); the DevServer rig may still fill it. */
   notes: FastDocViewNote[]
   /** Drawn before the index was final with something only the final index knows (an .odt connector
    * glued to shapes in other blocks): fetched again once the index is complete. */
@@ -88,7 +90,8 @@ export interface FastDocViewScanState {
   /** Note counts grow with the index, like the block count. */
   footnoteCount: number
   endnoteCount: number
-  /** Page text width per section known so far - a scan can find new sections. */
+  /** Page text width per section known so far - a scan can find new sections. Empty when unchanged since the last
+   * open / scan reply of this document (keep the sections already held). */
   sections?: FastDocViewSection[]
 }
 
@@ -147,8 +150,8 @@ export interface FastDocViewApi {
   headings(documentId: string): Promise<FastDocViewHeading[]>
   /** Notes [first, first + count) in body order (the notes pane's own windows over every note); at most 100. */
   notes(documentId: string, first: number, count: number): Promise<FastDocViewNote[]>
-  /** One Int32 per known note (body order): the block holding its reference. Grows with the index. */
-  noteBlocks(documentId: string): Promise<Int32Array>
+  /** One Int32 per known note from note `first` on (body order; default 0): the block holding its reference. Grows with the index. */
+  noteBlocks(documentId: string, first?: number): Promise<Int32Array>
   /**
    * Searches up to `maxBlocks` blocks from `fromBlock` (block indexes + match counts only; book-view
    * normalisation). The blocks' OWN text: a footnote's or endnote's text is never counted here.
@@ -301,8 +304,8 @@ export const fastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewBlock[]>('fastDocViewBlocks', { documentId, first, count })) ?? [],
   notes: async (documentId, first, count) =>
     (await serviceCall<FastDocViewNote[]>('fastDocViewNotes', { documentId, first, count })) ?? [],
-  noteBlocks: async (documentId) =>
-    decodeFastDocViewWeights(await serviceCall<Uint8Array>('fastDocViewNoteBlocks', { documentId })),
+  noteBlocks: async (documentId, first = 0) =>
+    decodeFastDocViewWeights(await serviceCall<Uint8Array>('fastDocViewNoteBlocks', { documentId, first })),
   headings: async (documentId) =>
     (await serviceCall<FastDocViewHeading[]>('fastDocViewHeadings', { documentId })) ?? [],
   search: async (documentId, query, matchCase, fromBlock, maxBlocks, language) =>

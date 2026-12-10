@@ -242,7 +242,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Notes(a.DocumentId, a.First, a.Count)));
                 }
                 case "fastDocViewNoteBlocks":
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteBlocks(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                {
+                    var a = MsgPack.De<FastDocViewNoteBlocksArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteBlocks(a.DocumentId, a.First)));
+                }
                 case "fastDocViewHeadings":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Headings(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewSearch":

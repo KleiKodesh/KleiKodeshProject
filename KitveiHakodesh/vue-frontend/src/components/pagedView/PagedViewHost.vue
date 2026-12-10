@@ -5,6 +5,7 @@
 // saved page index, search marks, read-aloud, Ctrl+A and the thumbnails' source. What a document type adds (its service
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
@@ -371,8 +372,10 @@ function isOnShownPage(mark: HTMLElement, page: HTMLElement): boolean {
   const rect = mark.getBoundingClientRect(), bodyRect = body.getBoundingClientRect()
   return rect.bottom > bodyRect.top && rect.top < bodyRect.bottom && rect.right > bodyRect.left && rect.left < bodyRect.right
 }
-// a new search or a new query: the pages are drawn again with the marks
-watch(() => [props.highlight?.query, props.highlight?.words] as const, () => view.value?.redraw())
+// a new search or a new query: the pages are drawn again with the marks - once the typing and the search's growing word list
+// (each step may add words) settle, not on every keystroke and step
+const redrawMarks = useDebounceFn(() => view.value?.redraw(), 200)
+watch(() => [props.highlight?.query, props.highlight?.words] as const, () => { void redrawMarks() })
 // the current match changed (new results, or a step): marked where it is drawn. The pages move only on a step (revealCurrentMatch),
 // as the lines view does: new results while typing leave the reader's place - and so the match the next step starts from - alone
 watch(() => props.currentMatch, () => { for (const page of view.value?.shownPages() ?? []) markCurrentMatch(page) })
@@ -491,7 +494,8 @@ defineExpose({
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),
   /** The thumbnails panel's source (drawing, page sizes, labels, the drawn-thumbnail cache). */
   thumbnailSource: () => thumbnailSource,
-  topBlock: () => view.value?.topBlock() ?? props.initialBlock,
+  // until the view has opened at the reading position (the layout still on its way there) that position is its initial block, not 0
+  topBlock: () => (opening.value != null && view.value ? view.value.topBlock() : props.initialBlock),
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value?.state(),

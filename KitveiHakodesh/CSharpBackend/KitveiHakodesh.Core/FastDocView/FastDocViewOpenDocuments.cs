@@ -65,6 +65,8 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         return Use(id, document =>
         {
             (int footnotes, int endnotes) = document.NoteCounts;
+            List<FastDocViewSection> sections = SectionsOf(document);
+            _sentSections[id] = sections;
             return new FastDocViewSummary
             {
                 DocumentId = id,
@@ -77,10 +79,13 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
                 Title = (document as global::FastDocView.IWordDocumentWithTitle)?.DocumentTitle,
-                Sections = SectionsOf(document),
+                Sections = sections,
             };
         });
     }
+
+    /// <summary>Per open document: the sections its last open / scan reply sent. A scan sends them again only when they changed.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<FastDocViewSection>> _sentSections = new(StringComparer.Ordinal);
 
     /// <summary>Per open document: the query language compiled for its last few searches, so a search's steps (and the
     /// provisional recount) reuse one compiled query instead of compiling it per call. Small and bounded; dropped on close.</summary>
@@ -111,17 +116,31 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         }
     }
 
+    private static bool SameSections(List<FastDocViewSection> first, List<FastDocViewSection> second)
+    {
+        if (first.Count != second.Count) return false;
+        for (int i = 0; i < first.Count; i++)
+        {
+            FastDocViewSection a = first[i], b = second[i];
+            if (a.FirstBlockIndex != b.FirstBlockIndex || a.TextWidthTwips != b.TextWidthTwips
+                || a.TopMarginTwips != b.TopMarginTwips || a.BottomMarginTwips != b.BottomMarginTwips) return false;
+        }
+        return true;
+    }
+
     public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
         Use(documentId, document =>
         {
             int start = Math.Max(0, first);
             int clampedCount = Math.Clamp(count, 0, MaxBlocksPerRequest);
             var blocks = new List<FastDocViewBlock>(clampedCount);
-            foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount))
+            foreach (WordDocumentBlockHtml block in document.RenderBlocksForDisplay(start, clampedCount, withNoteBodies: false))
             {
+                // The notes' KEYS only (kind, number, label): the page reads note HTML through its notes cache (Notes), shared
+                // by the notes pane, the reference tooltip and the Pages view - never sent twice.
                 var notes = new List<FastDocViewNote>(block.Notes.Count);
                 foreach (WordDocumentNoteHtml note in block.Notes)
-                    notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Html = note.Html, Provisional = note.IsProvisional });
+                    notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
             }
             return blocks;
@@ -139,16 +158,18 @@ public sealed class FastDocViewOpenDocuments : IDisposable
             return notes;
         });
 
-    /// <summary>Int32 little-endian per known note (body order): the block holding its reference. Index-time data.</summary>
-    public byte[] NoteBlocks(string documentId) =>
+    /// <summary>Int32 little-endian per known note from note <paramref name="first"/> on (body order): the block holding its reference.
+    /// Index-time data; the page asks from the count it knows, so a growing list is never sent again whole.</summary>
+    public byte[] NoteBlocks(string documentId, int first = 0) =>
         Use(documentId, document =>
         {
             IReadOnlyList<WordDocumentNoteReference> references = document.NoteReferences;
-            var bytes = new byte[references.Count * 4];
-            for (int i = 0; i < references.Count; i++)
+            int start = Math.Clamp(first, 0, references.Count);
+            var bytes = new byte[(references.Count - start) * 4];
+            for (int i = start; i < references.Count; i++)
             {
-                int block = references[i].BlockIndex;
-                bytes[i * 4] = (byte)block; bytes[i * 4 + 1] = (byte)(block >> 8); bytes[i * 4 + 2] = (byte)(block >> 16); bytes[i * 4 + 3] = (byte)(block >> 24);
+                int block = references[i].BlockIndex, at = (i - start) * 4;
+                bytes[at] = (byte)block; bytes[at + 1] = (byte)(block >> 8); bytes[at + 2] = (byte)(block >> 16); bytes[at + 3] = (byte)(block >> 24);
             }
             return bytes;
         });
@@ -374,13 +395,18 @@ public sealed class FastDocViewOpenDocuments : IDisposable
         {
             document.ScanFor(Math.Clamp(blocks, 1, MaxBlocksPerScan), ScanTimeBudget);
             (int footnotes, int endnotes) = document.NoteCounts;
+            // the sections only when they changed since the last reply (else empty: the page keeps what it has), so a
+            // scan step that found no new section redraws nothing on the page
+            List<FastDocViewSection> sections = SectionsOf(document);
+            bool changed = !_sentSections.TryGetValue(documentId, out List<FastDocViewSection>? sent) || !SameSections(sent, sections);
+            if (changed) _sentSections[documentId] = sections;
             return new FastDocViewScanResult
             {
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
-                Sections = SectionsOf(document),
+                Sections = changed ? sections : [],
             };
         });
 
@@ -423,6 +449,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
 
     public void Close(string documentId)
     {
+        _sentSections.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
     }

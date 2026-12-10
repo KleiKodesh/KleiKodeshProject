@@ -1,3 +1,5 @@
+import type { VNode } from 'vue'
+import { isFastDocViewBlockUnchanged } from './fastDocViewBlockUnchanged'
 /**
  * Text effects (WordArt / Fontwork) of FastDocView blocks, finished with the browser's font metrics - what the library's
  * HTML writer cannot know. The library writes each effect line as SVG text on a path with `data-fontwork-*` attributes
@@ -284,7 +286,7 @@ const watchers = new WeakMap<HTMLElement, () => void>()
 /** `v-fast-doc-view-fontwork` on the element that holds block HTML: lays out its text effects after each render, once fonts are ready, and again at a new resolution. */
 export const vFastDocViewFontwork = {
   mounted(element: HTMLElement) { schedule(element); watch(element) },
-  updated(element: HTMLElement) { schedule(element) },
+  updated(element: HTMLElement, _binding: unknown, vnode: VNode, previous: VNode) { if (!isFastDocViewBlockUnchanged(vnode, previous)) schedule(element) },
   unmounted(element: HTMLElement) { watchers.get(element)?.(); watchers.delete(element) },
 }
 

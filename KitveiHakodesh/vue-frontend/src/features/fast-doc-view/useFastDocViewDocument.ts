@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import {
   isFastDocViewSourceChangedError,
   type FastDocViewApi,
@@ -45,7 +45,13 @@ export interface FastDocViewDocumentOptions {
  */
 export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const { api } = options
-  const cache = new FastDocViewBlockCache(options.cacheCapacity ?? FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY)
+  // A reactive Map: a row reading block i (blockAt) wakes only when block i is stored, replaced or dropped - a read-ahead
+  // store of blocks off screen redraws nothing. Trimmed to 90 % of the capacity, so a full cache sorts once per many stores.
+  const cache = new FastDocViewBlockCache(
+    options.cacheCapacity ?? FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY,
+    shallowReactive(new Map<number, FastDocViewBlock>()),
+    0.9,
+  )
 
   const summary = shallowRef<FastDocViewSummary | null>(null)
   const blockCount = ref(0)
@@ -74,8 +80,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function refetchProvisionalBlocks() {
     if (cache.markStaleWhere((block) => block.provisional === true) > 0) refetchVersion.value++
   }
-  /** Bumped on every cache write so rows reading the cache re-render. */
-  const cacheRevision = ref(0)
+  /** Block fetches under way: a later ask for an overlapping range waits for them instead of asking again. */
+  type InFlightSpan = { start: number; end: number; documentId: string; blocks: Promise<FastDocViewBlock[]> }
+  const inFlight = new Set<InFlightSpan>()
 
   let openedPath: string | null = null
   let openGeneration = 0
@@ -175,13 +182,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // The margins come with the open reply, so the first paint already has them (no jump).
     if (opened.sections?.length) sections.value = opened.sections
     cache.clear()
-    cacheRevision.value++
   }
 
   async function loadOutline(documentId: string, generation: number) {
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
-      const [loadedHeadings, loadedWeights] = await Promise.all([api.headings(documentId), api.weights(documentId)])
+      // Weights only once the index is complete: rowWeights takes them only when they cover every block.
+      const withWeights = summary.value?.documentId === documentId && summary.value.isIndexComplete
+      const [loadedHeadings, loadedWeights] = await Promise.all([api.headings(documentId), withWeights ? api.weights(documentId) : Promise.resolve(null)])
       if (generation !== openGeneration || summary.value?.documentId !== documentId) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
@@ -197,7 +205,21 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * (a changed file reopens). On completion the outline and
    * weights are fetched again in full.
    */
+  function sameSections(first: readonly FastDocViewSection[], second: readonly FastDocViewSection[] | undefined): boolean {
+    if (!second || first.length !== second.length) return false
+    return first.every((section, i) => {
+      const other = second[i]!
+      return section.firstBlockIndex === other.firstBlockIndex && section.textWidthTwips === other.textWidthTwips &&
+        section.topMarginTwips === other.topMarginTwips && section.bottomMarginTwips === other.bottomMarginTwips
+    })
+  }
+
   function withScanState(current: FastDocViewSummary, state: FastDocViewScanState): FastDocViewSummary {
+    // nothing new (most scan steps of a big file add blocks only below the known count's next change): the same object,
+    // so nothing that reads the summary runs again
+    const sectionsChanged = !!state.sections?.length && !sameSections(state.sections, current.sections)
+    if (!sectionsChanged && state.knownBlockCount <= current.knownBlockCount && state.isIndexComplete === current.isIndexComplete &&
+        state.footnoteCount === current.footnoteCount && state.endnoteCount === current.endnoteCount) return current
     return {
       ...current,
       blockCount: Math.max(current.blockCount, state.knownBlockCount),
@@ -240,8 +262,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (!isCurrent()) return
       // The count only grows: never move it back for a stale answer. Note counts grow too.
       if (state.knownBlockCount > blockCount.value) blockCount.value = state.knownBlockCount
-      if (summary.value) summary.value = withScanState(summary.value, state)
-      if (state.sections?.length) sections.value = state.sections
+      if (summary.value) {
+        const next = withScanState(summary.value, state)
+        if (next !== summary.value) summary.value = next
+      }
+      // the service sends sections only when they changed since its last reply (else an empty list)
+      if (state.sections?.length && !sameSections(state.sections, sections.value)) sections.value = state.sections
       if (state.isIndexComplete) {
         isIndexComplete.value = true
         // Blocks drawn with what only the final index knows: marked stale, so the scroller asks for
@@ -302,26 +328,83 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     return true
   }
 
-  async function fetchSpan(first: number, end: number, focus: readonly [number, number]) {
+  /** Fetches [first, end) in requests of at most 100 blocks, all asked at once, each registered as in flight until it lands. Resolves to the fetched blocks. */
+  function fetchSpan(first: number, end: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
+    const documentId = summary.value?.documentId
+    if (!documentId) return Promise.reject(new FastDocViewStaleFetchError('FastDocView: document closed'))
+    const requests: Promise<FastDocViewBlock[]>[] = []
     for (let start = first; start < end; start += FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST) {
       const count = Math.min(FAST_DOC_VIEW_MAX_BLOCKS_PER_REQUEST, end - start)
-      const documentId = summary.value?.documentId
-      if (!documentId) throw new FastDocViewStaleFetchError('FastDocView: document closed')
-      beginFetch()
-      let fetched
-      try {
-        fetched = await api.blocks(documentId, start, count)
-      } finally {
-        endFetch()
-      }
-      // Reopened or closed meanwhile: these blocks belong to the old document. The
-      // reopen bumps contentVersion, so the scroller asks for its window again.
-      if (summary.value?.documentId !== documentId) throw new FastDocViewStaleFetchError('FastDocView: document replaced')
-      cache.store(fetched, focus, options.retainedRanges?.() ?? [])
-      cacheRevision.value++
-      // a fetch begun before the index completed may still bring provisional blocks: fetch them again
-      if (isIndexComplete.value) refetchProvisionalBlocks()
+      // every piece asked at once (a long span - the Pages view's - does not wait a round trip per piece), each in flight until it lands
+      const request = fetchRequest(documentId, start, count, focus)
+      const span: InFlightSpan = { start, end: start + count, documentId, blocks: request }
+      inFlight.add(span)
+      void request.then(() => inFlight.delete(span), () => inFlight.delete(span))
+      requests.push(request)
     }
+    return Promise.all(requests).then((parts) => parts.flat())
+  }
+
+  async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewBlock[]> {
+    beginFetch()
+    let fetched
+    try {
+      fetched = await api.blocks(documentId, start, count)
+    } finally {
+      endFetch()
+    }
+    // Reopened or closed meanwhile: these blocks belong to the old document. The
+    // reopen bumps contentVersion, so the scroller asks for its window again.
+    if (summary.value?.documentId !== documentId) throw new FastDocViewStaleFetchError('FastDocView: document replaced')
+    cache.store(fetched, focus, options.retainedRanges?.() ?? [])
+    // a fetch begun before the index completed may still bring provisional blocks: those (only) are fetched again
+    if (isIndexComplete.value) {
+      const provisional = fetched.filter((block) => block.provisional === true).map((block) => block.index)
+      if (provisional.length && cache.markStale(provisional) > 0) refetchVersion.value++
+    }
+    return fetched
+  }
+
+  /**
+   * The blocks [start, end) from the cache, the fetches already under way (waited for, never asked again) and new
+   * fetches for the rest. `found` receives every block (also one the cache trims before the caller reads it).
+   */
+  async function acquire(start: number, end: number, focus: readonly [number, number], found?: Map<number, FastDocViewBlock>) {
+    const documentId = summary.value?.documentId
+    const take = (blocks: readonly FastDocViewBlock[]) => {
+      if (found) for (const block of blocks) if (block.index >= start && block.index < end) found.set(block.index, block)
+    }
+    // A waited fetch that failed (a read-ahead) leaves its blocks missing: the next round fetches them itself.
+    for (let round = 0; round < 3; round++) {
+      const waits: Promise<FastDocViewBlock[]>[] = []
+      const own: [number, number][] = []
+      for (const [spanStart, spanEnd] of cache.missingSpans(start, end)) {
+        let at = spanStart
+        // the in-flight fetches overlapping this span, in order; the gaps between them are fetched here
+        const covering = [...inFlight].filter((span) => span.documentId === documentId && span.start < spanEnd && span.end > spanStart)
+          .sort((first, second) => first.start - second.start)
+        for (const span of covering) {
+          if (span.start > at) own.push([at, span.start])
+          waits.push(span.blocks)
+          at = Math.max(at, span.end)
+        }
+        if (at < spanEnd) own.push([at, spanEnd])
+      }
+      if (!waits.length && !own.length) {
+        if (found) for (let index = start; index < end; index++) if (!found.has(index)) { const block = cache.get(index); if (block) found.set(index, block) }
+        return
+      }
+      const fetches = own.map(([spanStart, spanEnd]) => fetchSpan(spanStart, spanEnd, focus).then(take))
+      // another ask's fetch failing is that ask's error; here it only means "fetch it yourself" on the next round
+      await Promise.all([...fetches, ...waits.map((wait) => wait.then(take, () => {}))])
+      if (summary.value?.documentId !== documentId) throw new FastDocViewStaleFetchError('FastDocView: document replaced')
+      if (found && found.size === end - start) return
+      // only another ask's fetch can have failed: with none waited for, what came is all there is (the service clamps to the
+      // blocks it knows) - no extra rounds
+      if (waits.length === 0) return
+    }
+    // still missing after three rounds (each fetch failed or was trimmed at once): one plain fetch, its error the caller's
+    take(await fetchSpan(start, end, focus))
   }
 
   /**
@@ -355,10 +438,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const aheadEnd = isGoingBack ? start : Math.min(blockCount.value, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS)
     if (aheadEnd <= aheadStart) return
     void (async () => {
-      for (const [spanStart, spanEnd] of cache.missingSpans(aheadStart, aheadEnd)) {
-        if (generation !== openGeneration) return
-        await fetchSpan(spanStart, spanEnd, focus)
-      }
+      if (generation !== openGeneration) return
+      await acquire(aheadStart, aheadEnd, focus)
     })().catch(logged('useFastDocViewDocument: read-ahead'))
   }
 
@@ -372,11 +453,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!summary.value) throw new FastDocViewStaleFetchError('FastDocView: no document open')
     const clampedEnd = Math.min(end, blockCount.value)
     const focus = [start, clampedEnd] as const
-    const fetchMissing = async () => {
-      for (const [spanStart, spanEnd] of cache.missingSpans(start, Math.min(end, blockCount.value))) {
-        await fetchSpan(spanStart, spanEnd, focus)
-      }
-    }
+    const fetchMissing = () => acquire(start, Math.min(end, blockCount.value), focus)
     const generation = openGeneration
     const isGoingBack = start < lastEnsureStart
     lastEnsureStart = start
@@ -424,9 +501,30 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     }
   }
 
+  /** Block `index` when cached; reactive per block (the cache's Map is), so a row wakes only when its own block changes. */
   function blockAt(index: number): FastDocViewBlock | undefined {
-    void cacheRevision.value
     return cache.get(index)
+  }
+
+  /**
+   * Blocks [first, first + count) for a reader other than the scroller (the Pages view, copy, read aloud): the SAME cache
+   * and in-flight fetches as the rows, so a block is fetched once whoever shows it. Clamped to the known blocks.
+   */
+  async function readBlocks(first: number, count: number): Promise<FastDocViewBlock[]> {
+    if (!summary.value) throw new FastDocViewStaleFetchError('FastDocView: no document open')
+    const start = Math.max(0, first)
+    const end = Math.min(first + count, blockCount.value)
+    if (end <= start) return []
+    const found = new Map<number, FastDocViewBlock>()
+    try {
+      await acquire(start, end, [start, end], found)
+    } catch (caught) {
+      if (isFastDocViewSourceChangedError(caught)) void reopenIfSourceChanged(caught, summary.value?.documentId)
+      throw caught
+    }
+    const blocks: FastDocViewBlock[] = []
+    for (let index = start; index < end; index++) { const block = found.get(index); if (block) blocks.push(block) }
+    return blocks
   }
 
   /** Heading starts by level, coarse first - the scrollbar's landmark tiers. */
@@ -512,6 +610,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     open,
     ensureBlocks,
     blockAt,
+    readBlocks,
     /** Opens the same file again (as after a change on disk) - diagnostics. */
     reopen,
     reopenIfSourceChanged,

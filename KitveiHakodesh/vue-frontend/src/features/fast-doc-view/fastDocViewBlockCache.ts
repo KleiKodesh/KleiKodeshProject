@@ -4,13 +4,18 @@ import type { FastDocViewBlock } from '@/webview-host/fastDocViewApi'
  * The blocks held near the reader's window - never the whole document. Bounded: past
  * `capacity`, the blocks farthest from the last requested range go first, except those
  * inside a retained range (the mounted window, a selection's ends).
+ * `blocks` may be a reactive Map (shallowReactive): then a row reading `get(index)` wakes only when THAT block changes.
  */
 export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBlock> {
-  private readonly blocks = new Map<number, T>()
   /** Blocks still shown but to be fetched again (drawn before the index was final): missing to a fetch, kept for the eye. */
   private readonly stale = new Set<number>()
 
-  constructor(private readonly capacity: number) {}
+  /** `trimTo`: the share of the capacity a trim keeps (below 1: a full cache sorts once per many stores, not on each). */
+  constructor(
+    private readonly capacity: number,
+    private readonly blocks: Map<number, T> = new Map(),
+    private readonly trimTo = 1,
+  ) {}
 
   get size(): number {
     return this.blocks.size
@@ -24,8 +29,13 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
     return this.blocks.has(index)
   }
 
+  /** Cached and not marked to be fetched again. */
+  isFresh(index: number): boolean {
+    return this.blocks.has(index) && !this.stale.has(index)
+  }
+
   clear(): void {
-    this.blocks.clear()
+    if (this.blocks.size) this.blocks.clear()
     this.stale.clear()
   }
 
@@ -45,12 +55,24 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
     return marked
   }
 
+  /** Marks the given cached blocks to be fetched again (no walk over the cache); returns how many. */
+  markStale(indexes: Iterable<number>): number {
+    let marked = 0
+    for (const index of indexes) {
+      if (this.blocks.has(index) && !this.stale.has(index)) {
+        this.stale.add(index)
+        marked++
+      }
+    }
+    return marked
+  }
+
   /** The contiguous spans of [start, end) not in the cache (or stale), each as [first, end). */
   missingSpans(start: number, end: number): [number, number][] {
     const spans: [number, number][] = []
     let spanStart = -1
     for (let index = start; index < end; index++) {
-      if (this.blocks.has(index) && !this.stale.has(index)) {
+      if (this.isFresh(index)) {
         if (spanStart >= 0) spans.push([spanStart, index])
         spanStart = -1
       } else if (spanStart < 0) spanStart = index
@@ -60,8 +82,8 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
   }
 
   /**
-   * Adds fetched blocks, then trims to capacity around `focus` (the range just asked for).
-   * Blocks inside `retained` ranges are never evicted.
+   * Adds fetched blocks, then trims around `focus` (the range just asked for) once past capacity - down to
+   * `trimTo` of it. Blocks inside `retained` ranges are never evicted.
    */
   store(
     blocks: readonly T[],
@@ -81,7 +103,7 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
     const candidates = [...this.blocks.keys()]
       .filter((index) => !isRetained(index))
       .sort((first, second) => distance(second) - distance(first))
-    let excess = this.blocks.size - this.capacity
+    let excess = this.blocks.size - Math.floor(this.capacity * this.trimTo)
     for (const index of candidates) {
       if (excess <= 0) break
       this.blocks.delete(index)

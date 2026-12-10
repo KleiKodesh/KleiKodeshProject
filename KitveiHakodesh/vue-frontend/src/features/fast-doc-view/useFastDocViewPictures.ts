@@ -139,5 +139,13 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     return documentId() === id ? withPictureSources(html) : html   // another document meanwhile: its sources do not apply
   }
 
-  return { withPictureSources, withLoadedPictureSources, sourceCount: () => sources.value.size }
+  /**
+   * What withPictureSources' result for `html` depends on beyond the HTML: the known sources while the HTML has a
+   * picture (read reactively), else null - a caller keeping its result knows when to make it again.
+   */
+  function sourcesFor(html: string): ReadonlyMap<string, string> | null {
+    return html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE) || (isBookPictures() && html.includes('<img src="')) ? sources.value : null
+  }
+
+  return { withPictureSources, withLoadedPictureSources, sourcesFor, sourceCount: () => sources.value.size }
 }

@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import { isFastDocViewSourceChangedError, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import type { FastDocViewPlacedNote } from './useFastDocViewDocument'
@@ -34,11 +34,16 @@ export interface FastDocViewNotesOptions {
  */
 export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   const { api } = options
-  const cache = new FastDocViewBlockCache<FastDocViewIndexedNote>(FAST_DOC_VIEW_NOTE_CACHE_CAPACITY)
+  // reactive per note (the text's block cache does the same): a stored note wakes only its own row
+  const cache = new FastDocViewBlockCache<FastDocViewIndexedNote>(FAST_DOC_VIEW_NOTE_CACHE_CAPACITY, shallowReactive(new Map()), 0.9)
   /** Per known note (body order): the block holding its reference. Non-decreasing. */
   const noteBlocks = shallowRef<Int32Array>(new Int32Array(0))
   const noteCount = ref(0)
-  const cacheRevision = ref(0)
+  /** Cached notes fetched before the note -> block list reached them (their blockIndex is not known yet). */
+  const unplacedNotes = new Set<number>()
+  /** Note fetches under way: an overlapping ask waits for them instead of asking again. */
+  type InFlightNotes = { start: number; end: number; documentId: string; notes: Promise<FastDocViewIndexedNote[]> }
+  const inFlight = new Set<InFlightNotes>()
   /** Bumped when the notes are replaced under the same indexes (a reopen) - the scroller's rowSourceVersion. */
   const contentVersion = ref(0)
   /** Bumped when provisional notes are marked stale (the text's refetchVersion): with contentVersion, the scroller's rowSourceVersion. */
@@ -56,13 +61,19 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
 
   async function refreshNoteBlocks(documentId: string) {
     try {
-      const blocks = await api.noteBlocks(documentId)
-      if (options.summary.value?.documentId !== documentId) return
-      // Known notes only grow while the index builds: never move the count back for a stale answer.
-      if (blocks.length >= noteBlocks.value.length) {
-        noteBlocks.value = blocks
-        noteCount.value = blocks.length
-      }
+      // only the notes not known yet (the list grows at its end while the index builds)
+      const known = noteBlocks.value
+      const added = await api.noteBlocks(documentId, known.length)
+      if (options.summary.value?.documentId !== documentId || noteBlocks.value !== known || added.length === 0) return
+      const blocks = new Int32Array(known.length + added.length)
+      blocks.set(known)
+      blocks.set(added, known.length)
+      noteBlocks.value = blocks
+      noteCount.value = blocks.length
+      // notes fetched before the list reached them carry no block yet: fetched again now that it is known (shown meanwhile)
+      const placed = [...unplacedNotes].filter((index) => index < blocks.length)
+      for (const index of placed) unplacedNotes.delete(index)
+      if (placed.length && cache.markStale(placed) > 0) refetchVersion.value++
     } catch (caught) {
       // The notes pane is a convenience: the text reads without it. A changed file reopens (the new summary reloads the list).
       void options.reopenIfSourceChanged?.(caught, documentId)
@@ -130,27 +141,129 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     noteBlocks.value = new Int32Array(0)
     noteCount.value = 0
     cache.clear()
-    cacheRevision.value++
+    unplacedNotes.clear()
   }
 
-  async function fetchSpan(first: number, end: number, focus: readonly [number, number]) {
+  /** Fetches notes [first, end) in requests of at most 100, each registered as in flight; resolves to the fetched notes. */
+  function fetchSpan(first: number, end: number, focus: readonly [number, number]): Promise<FastDocViewIndexedNote[]> {
+    const documentId = options.summary.value?.documentId
+    if (!documentId) return Promise.reject(new Error('FastDocView: document closed'))
+    const requests: Promise<FastDocViewIndexedNote[]>[] = []
+    let previous: Promise<FastDocViewIndexedNote[] | null> = Promise.resolve(null)
     for (let start = first; start < end; start += FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST) {
       const count = Math.min(FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST, end - start)
-      const documentId = options.summary.value?.documentId
-      if (!documentId) throw new Error('FastDocView: document closed')
-      const fetched = await api.notes(documentId, start, count)
-      if (options.summary.value?.documentId !== documentId) throw new Error('FastDocView: document replaced')
-      const blocks = noteBlocks.value
-      cache.store(
-        fetched.map((note, offset) => ({ ...note, index: start + offset, blockIndex: blocks[start + offset] ?? 0 })),
-        focus,
-        options.retainedRanges?.() ?? [],
-      )
-      cacheRevision.value++
-      // a fetch begun before the index completed may still bring provisional notes: fetch them again
-      if (options.summary.value?.isIndexComplete) refetchProvisionalNotes()
-      if (fetched.length < count) break   // clamped to the notes known so far
+      // the previous piece came back short (clamped to the notes known so far): nothing more to ask
+      const request = previous.then((before) => (before && before.length === 0 && start > first) ? [] : fetchRequest(documentId, start, count, focus))
+      previous = request.then((notes) => (notes.length < count ? [] : notes))
+      const span: InFlightNotes = { start, end: start + count, documentId, notes: request }
+      inFlight.add(span)
+      void request.then(() => inFlight.delete(span), () => inFlight.delete(span))
+      requests.push(request)
     }
+    return Promise.all(requests).then((parts) => parts.flat())
+  }
+
+  async function fetchRequest(documentId: string, start: number, count: number, focus: readonly [number, number]): Promise<FastDocViewIndexedNote[]> {
+    const fetched = await api.notes(documentId, start, count)
+    if (options.summary.value?.documentId !== documentId) throw new Error('FastDocView: document replaced')
+    const blocks = noteBlocks.value
+    const notes = fetched.map((note, offset) => ({ ...note, index: start + offset, blockIndex: blocks[start + offset] ?? 0 }))
+    for (const note of notes) {
+      if (blocks[note.index] === undefined) unplacedNotes.add(note.index)
+      else unplacedNotes.delete(note.index)
+    }
+    cache.store(notes, focus, options.retainedRanges?.() ?? [])
+    // a fetch begun before the index completed may still bring provisional notes: those (only) are fetched again
+    if (options.summary.value?.isIndexComplete) {
+      const provisional = notes.filter((note) => note.provisional === true).map((note) => note.index)
+      if (provisional.length && cache.markStale(provisional) > 0) refetchVersion.value++
+    }
+    return notes
+  }
+
+  /** Notes [start, end) from the cache, the fetches under way (waited for) and new fetches for the rest; `found` gets each. */
+  async function acquire(start: number, end: number, focus: readonly [number, number], found?: Map<number, FastDocViewIndexedNote>) {
+    const documentId = options.summary.value?.documentId
+    const take = (notes: readonly FastDocViewIndexedNote[]) => {
+      if (found) for (const note of notes) if (note.index >= start && note.index < end) found.set(note.index, note)
+    }
+    for (let round = 0; round < 2; round++) {
+      const waits: Promise<FastDocViewIndexedNote[]>[] = []
+      const own: [number, number][] = []
+      for (const [spanStart, spanEnd] of cache.missingSpans(start, end)) {
+        let at = spanStart
+        const covering = [...inFlight].filter((span) => span.documentId === documentId && span.start < spanEnd && span.end > spanStart)
+          .sort((first, second) => first.start - second.start)
+        for (const span of covering) {
+          if (span.start > at) own.push([at, span.start])
+          waits.push(span.notes)
+          at = Math.max(at, span.end)
+        }
+        if (at < spanEnd) own.push([at, spanEnd])
+      }
+      if (found) for (let index = start; index < end; index++) if (cache.isFresh(index)) found.set(index, cache.get(index)!)
+      if (!waits.length && !own.length) return
+      await Promise.all([
+        ...own.map(([spanStart, spanEnd]) => fetchSpan(spanStart, spanEnd, focus).then(take)),
+        ...waits.map((wait) => wait.then(take, () => {})),
+      ])
+      if (!waits.length) return
+    }
+  }
+
+  /** Notes [first, first + count) (body order) for a reader other than the pane (the Pages view): the same cache and fetches. */
+  async function readNotes(first: number, count: number): Promise<FastDocViewIndexedNote[]> {
+    const end = first + count
+    if (end <= first) return []
+    const found = new Map<number, FastDocViewIndexedNote>()
+    const documentId = options.summary.value?.documentId
+    try {
+      await acquire(first, end, [first, end], found)
+    } catch (caught) {
+      if (documentId) void options.reopenIfSourceChanged?.(caught, documentId)
+      throw caught
+    }
+    const notes: FastDocViewIndexedNote[] = []
+    for (let index = first; index < end; index++) { const note = found.get(index); if (note) notes.push(note) }
+    return notes
+  }
+
+  /**
+   * The notes of blocks [firstBlock, endBlock), grouped by block (body order). `noteCounts` (block -> how many note
+   * references the block's HTML holds, from its note keys): waits only for blocks that have notes, until the note list
+   * lists that many for each (or is final).
+   */
+  async function notesOfBlocks(firstBlock: number, endBlock: number, noteCounts: ReadonlyMap<number, number>): Promise<Map<number, FastDocViewIndexedNote[]>> {
+    const grouped = new Map<number, FastDocViewIndexedNote[]>()
+    if (noteCounts.size === 0) return grouped
+    const documentId = options.summary.value?.documentId
+    const isSettled = () => {
+      const summary = options.summary.value
+      if (summary?.documentId !== documentId) return true
+      if (summary?.isIndexComplete && !isRefreshing.value && refreshTimer == null) return true
+      for (const [block, count] of noteCounts) {
+        const [first, end] = notesOfBlock(block)
+        if (end - first < count) return false
+      }
+      return true
+    }
+    if (!isSettled()) {
+      await new Promise<void>((resolve) => {
+        const done = () => { stop(); pendingWaits.delete(done); resolve() }
+        const stop = watch(isSettled, (settled) => { if (settled) done() }, { flush: 'post' })
+        pendingWaits.add(done)
+      })
+    }
+    const first = firstNoteAtOrAfter(firstBlock)
+    const end = firstNoteAtOrAfter(endBlock)
+    for (const note of await readNotes(first, end - first)) {
+      // the list as known now (a note cached before the list reached it carries no block of its own)
+      const block = noteBlocks.value[note.index] ?? note.blockIndex
+      let list = grouped.get(block)
+      if (!list) grouped.set(block, (list = []))
+      list.push(note)
+    }
+    return grouped
   }
 
   /**
@@ -209,17 +322,12 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     const isGoingBack = start < lastEnsureStart
     lastEnsureStart = start
     try {
-      for (const [spanStart, spanEnd] of cache.missingSpans(start, clampedEnd)) await fetchSpan(spanStart, spanEnd, focus)
+      await acquire(start, clampedEnd, focus)
       // Read ahead in the reader's direction, without waiting: the next extension finds the notes cached.
       const aheadStart = isGoingBack ? Math.max(0, start - NOTES_READ_AHEAD) : clampedEnd
       const aheadEnd = isGoingBack ? start : Math.min(noteCount.value, clampedEnd + NOTES_READ_AHEAD)
-      if (aheadEnd > aheadStart) {
-        void (async () => {
-          for (const [spanStart, spanEnd] of cache.missingSpans(aheadStart, aheadEnd)) {
-            if (options.summary.value?.documentId !== documentId) return
-            await fetchSpan(spanStart, spanEnd, focus)
-          }
-        })().catch(logged('useFastDocViewNotes: read-ahead'))
+      if (aheadEnd > aheadStart && options.summary.value?.documentId === documentId) {
+        void acquire(aheadStart, aheadEnd, focus).catch(logged('useFastDocViewNotes: read-ahead'))
       }
     } catch (caught) {
       // A changed file reopens; the new summary resets these rows.
@@ -229,7 +337,6 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   }
 
   function noteAt(index: number): FastDocViewIndexedNote | undefined {
-    void cacheRevision.value
     return cache.get(index)
   }
 
@@ -277,6 +384,8 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     noteBlockAt: (index: number) => noteBlocks.value[index],
     firstNoteAtOrAfter,
     findNote,
+    readNotes,
+    notesOfBlocks,
     /** For tests and diagnostics: how many notes' HTML are held. */
     cachedNoteCount: () => cache.size,
   }

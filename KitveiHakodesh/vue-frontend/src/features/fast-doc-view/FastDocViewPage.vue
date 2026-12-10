@@ -437,8 +437,9 @@ function startReadAloud() {
     {
       // Read on each pass: the count grows while the document's index is still being built.
       get totalLines() { return fastDocument.blockCount.value },
+      // the page's own block cache (shared with the rows and the Pages view): a block on screen is not fetched again
       fetch: async (offset, count) =>
-        (await fastDocViewApi.blocks(documentId, offset, Math.min(count, 100))).map((block) => ({
+        (await fastDocument.readBlocks(offset, Math.min(count, 100))).map((block) => ({
           lineIndex: block.index,
           html: fastDocViewDisplayHtml(block.html ?? ''),
         })),
@@ -484,18 +485,39 @@ async function onSearchStep(direction: 'forward' | 'backward') {
 const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
   void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
 }, () => /toratemet/i.test(filePath ?? ''))   // a Torat Emet book's own pictures (relative to its install's Pics folder)
+/** What a block's shown HTML was made from, and the HTML: rebuilt only when one of them changed (blockHtml). */
+type ShownBlockHtml = {
+  cleanTextFlags: unknown; censorKey: unknown; query: string; words: readonly string[] | null
+  word: unknown; pictureSources: unknown; html: string
+}
+// Keyed by the block object itself: a new copy of the block (a fetch) makes its entry go with the old one.
+const shownBlockHtml = new WeakMap<object, ShownBlockHtml>()
 function blockHtml(index: number): string {
-  // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
-  // the picture sources last (never searched or cleaned).
-  const html = fastDocViewDisplayHtml(fastDocument.blockAt(index)?.html ?? '')
+  const block = fastDocument.blockAt(index)
+  if (!block) return ''
+  // Every reactive input is read on each call (so the row still follows them); the work runs only when one changed -
+  // the row's v-html and its directives then see the very same HTML.
+  const cleanTextFlags = settingsStore.cleanTextFlags
+  const censorKey = settingsStore.censorCacheKey
   // The query the shown results belong to (never the text still being typed), and only on a block that has matches.
   const resultsQuery = search.resultsQuery.value
   const query = resultsQuery.trim() && contentSearchShown.value && search.matches.value.has(index) ? resultsQuery : ''
-  const marked = query ? highlightFastDocViewSearchMatches(html, query, search.isLanguageSearch.value ? search.markWords.value : null) : html
+  const words = query && search.isLanguageSearch.value ? search.markWords.value : null
+  const spokenWord = readAloudWord.value
+  const word = spokenWord && spokenWord.lineIndex === index ? spokenWord : null
+  const pictureSources = pictures.sourcesFor(block.html)
+  const shown = shownBlockHtml.get(block)
+  if (shown && shown.cleanTextFlags === cleanTextFlags && shown.censorKey === censorKey && shown.query === query && shown.words === words &&
+      shown.word === word && shown.pictureSources === pictureSources) return shown.html
+  // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
+  // the picture sources last (never searched or cleaned).
+  const html = fastDocViewDisplayHtml(block.html ?? '')
+  const marked = query ? highlightFastDocViewSearchMatches(html, query, words) : html
   // The word being read aloud, as the book view marks it in its line.
-  const word = readAloudWord.value
-  const spoken = word && word.lineIndex === index ? markReadAloudWord(marked, word) : marked
-  return pictures.withPictureSources(spoken)
+  const spoken = word ? markReadAloudWord(marked, word) : marked
+  const result = pictures.withPictureSources(spoken)
+  shownBlockHtml.set(block, { cleanTextFlags, censorKey, query, words, word, pictureSources, html: result })
+  return result
 }
 
 onMounted(async () => {
@@ -587,7 +609,7 @@ useFastDocViewCopy({
   readBlocks: async (first, count) => {
     const documentId = fastDocument.summary.value?.documentId
     if (!documentId) return []
-    const blocks = await fastDocViewApi.blocks(documentId, first, count)
+    const blocks = await fastDocument.readBlocks(first, count)
     return blocks.map((block) => fastDocViewDisplayHtml(block.html ?? ''))
   },
 })
@@ -1016,6 +1038,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     /** The search bar's target: the text, or the notes pane (as its mode switch does). */
     searchNotes: (on: boolean) => { searchMode.value = on ? `commentary-${notesSearchSlot.value}` : 'content' },
     pictureSourceCount: () => pictures.sourceCount(),
+    /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
+    setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
     reopen: () => fastDocument.reopen(),
   }
   const target = window as unknown as { __fastDocViewTest?: typeof hook }
@@ -1069,12 +1093,18 @@ function openNoteFromReference(element: HTMLElement) {
     noteLandingNonce.value++
   })
 }
-/** The cleaned HTML of the note a reference in the text points at - from its own block's notes, no service call. */
-function noteHtmlForReference(element: HTMLElement): string | null {
-  const row = element.closest<HTMLElement>('[data-index]')
-  const key = referenceKey(element)
-  const html = fastDocument.blockAt(Number(row?.dataset.index ?? -1))?.notes.find((note) => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
+/** The cleaned HTML of note `key` of block `blockIndex`: from the notes cache the notes pane reads too (fetched once, on a miss). */
+async function noteHtmlOfBlock(blockIndex: number, occurrence: number, key: string): Promise<string | null> {
+  const index = await fastNotes.findNote(blockIndex, Math.max(0, occurrence), (note) => fastDocViewNoteKey(note.kind, note.number, note.label) === key)
+  const html = index == null ? null : fastNotes.noteAt(index)?.html
   return html == null ? null : fastDocViewDisplayHtml(html)
+}
+/** The cleaned HTML of the note a reference in the text points at (its block's notes carry keys only). */
+function noteHtmlForReference(element: HTMLElement): Promise<string | null> {
+  const row = element.closest<HTMLElement>('[data-index]')
+  if (!row) return Promise.resolve(null)
+  const occurrence = [...row.querySelectorAll<HTMLElement>('.note-reference[data-note-kind]')].indexOf(element)
+  return noteHtmlOfBlock(Number(row.dataset.index), occurrence, referenceKey(element))
 }
 /** The block (and its position among the block's references) a note reference in the Pages view belongs to. */
 function pagedReferenceBlock(element: HTMLElement): { block: number; ordinal: number; row: HTMLElement } | null {
@@ -1087,12 +1117,9 @@ function pagedReferenceBlock(element: HTMLElement): { block: number; ordinal: nu
 /** The Pages view's tooltip: the note's HTML from its block (the note is not mounted when it sits on a page not shown). */
 async function pagedNoteHtml(element: HTMLElement): Promise<string | null> {
   const found = pagedReferenceBlock(element)
-  const documentId = fastDocument.summary.value?.documentId
-  if (!found || !documentId) return null
-  const key = referenceKey(element)
-  const [block] = await fastDocViewApi.blocks(documentId, found.block, 1)
-  const html = block?.notes?.find(note => fastDocViewNoteKey(note.kind, note.number, note.label) === key)?.html
-  return html == null ? null : fastDocViewDisplayHtml(html)
+  if (!found) return null
+  const occurrence = [...found.row.querySelectorAll<HTMLElement>('.note-reference[data-note-kind]')].indexOf(element)
+  return noteHtmlOfBlock(found.block, occurrence, referenceKey(element))
 }
 /** A click on a reference in the Pages view: the page shows its footnote at its foot - scroll there and flash it. */
 function landPagedNote(element: HTMLElement) {
@@ -1138,7 +1165,7 @@ const {
   selector: '.note-reference[data-note-kind]',
   linkKey: (element) => referenceKey(element as HTMLElement),
   preview: async (element) => {
-    const html = pagesView.value ? await pagedNoteHtml(element as HTMLElement) : noteHtmlForReference(element as HTMLElement)
+    const html = pagesView.value ? await pagedNoteHtml(element as HTMLElement) : await noteHtmlForReference(element as HTMLElement)
     // the tooltip shows its HTML once: wait for the note's pictures' sources (a picture without one is an empty box)
     return html == null ? null : { bookTitle: '', tocPath: '', html: await pictures.withLoadedPictureSources(html) }
   },
@@ -1449,12 +1476,18 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
             <button type="button" class="fast-doc-view-banner-action" data-fast-doc-view-retry-open @click="retryOpen">{{ $t('fastDocView.retry') }}</button>
           </template>
         </MessageBanner>
-        <LoadingAnimation v-else-if="fastDocument.isLoading.value || !stateReady" />
+        <!-- The Pages view lays the document out once, from the final index: while a first open still builds it, blocks drawn
+             with what only the final index knows (fields, numbering) are provisional and the sections are not all known, so
+             pages measured then would break differently and have to be measured again. The continuous view reads meanwhile. -->
+        <LoadingAnimation v-else-if="fastDocument.isLoading.value || !stateReady || (pagesView && !fastDocument.isIndexComplete.value && !fastDocument.indexBuildFailed.value)" />
         <FastDocViewPagedView
           v-else-if="pagesView && fastDocument.summary.value"
           ref="pagedView"
           :key="`${fastDocument.summary.value.documentId}|${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`"
           :api="fastDocViewApi"
+          :read-blocks="fastDocument.readBlocks"
+          :read-notes="fastNotes.readNotes"
+          :notes-of-blocks="fastNotes.notesOfBlocks"
           :summary="fastDocument.summary.value"
           :file-path="filePath"
           :zoom="zoom"
