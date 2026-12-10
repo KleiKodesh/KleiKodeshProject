@@ -28,6 +28,10 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
 
   /** True while the page headers are being read: the outline is locked meanwhile. */
   const generating = shallowRef(false)
+  /** The header scan's progress (pages read of all), while it runs. */
+  const progress = shallowRef<{ done: number; total: number } | null>(null)
+  /** The "From page headers" row the running scan fills, if it made one (the panel opens it). */
+  const generatingGroupId = shallowRef<number | null>(null)
 
   /**
    * XFA documents: the save skips their outline, so edits would be silently lost. While the
@@ -175,19 +179,32 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
     const doc = pdfDocument.value
     if (!canEdit.value || !doc || generating.value) return null
     generating.value = true
+    progress.value = { done: 0, total: doc.numPages }
     const roots = outline.roots()
     const group = roots.length ? { ...newEntry(groupTitle), children: [] as PdfOutlineEntry[] } : null
     if (group) {
       roots.push(group)
+      generatingGroupId.value = group.id
       outline.commit()
     }
     /** The rows this scan added last time (replaced on each update). */
     let added: PdfOutlineEntry[] = []
-    const place = (found: HeaderOutlineEntry[]) => {
-      if (!found.length && !added.length) return
+    const sameRows = (entries: HeaderOutlineEntry[]) =>
+      entries.length === added.length && entries.every((e, i) => e.title === added[i]!.title && e.pageIndex === added[i]!.pageIndex)
+    const place = (found: HeaderOutlineEntry[], pagesDone: number) => {
+      progress.value = { done: pagesDone, total: doc.numPages }
+      if (sameRows(found)) return
       const list = group ? group.children : roots
       const start = list.indexOf(added[0]!)
-      const entries = found.map(({ title, pageIndex }) => ({ ...newEntry(title), pageIndex }))
+      // Rows that did not change keep their object (and id): the list redraws only what changed.
+      const previous = new Map(added.map((e) => [`${e.pageIndex}|${e.title}`, e]))
+      const entries = found.map(({ title, pageIndex }) => {
+        // Each kept row is used once (two equal entries must not share one row).
+        const key = `${pageIndex}|${title}`
+        const kept = previous.get(key)
+        previous.delete(key)
+        return kept ?? { ...newEntry(title), pageIndex }
+      })
       list.splice(start < 0 ? list.length : start, added.length, ...entries)
       added = entries
       if (group) group.pageIndex = entries[0]?.pageIndex ?? group.pageIndex
@@ -211,6 +228,8 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
       return null
     } finally {
       generating.value = false
+      progress.value = null
+      generatingGroupId.value = null
     }
   }
 
@@ -238,7 +257,7 @@ export function usePdfOutlineEdit(outline: PdfOutline, pdfDocument: Ref<PDFDocum
   }
 
   return {
-    dirty, canEdit, generating,
+    dirty, canEdit, generating, progress, generatingGroupId,
     rename, generateFromHeaders, addAfter, addChild, remove, retarget, moveSibling, indent, outdent, canDrop, moveTo,
     buildSaveOutline,
   }

@@ -135,11 +135,11 @@ function onlyRepeated(titles: (string | null)[]): (string | null)[] {
  * Turns each page's running header (null = none) into TOC entries.
  * 1. Seforim headers name the section ("perek X", "siman Y"): when enough pages do, that alone
  *    is the title - commentary names printed in the same line are ignored.
- * 2. Otherwise words on most pages (the book's name) and page numbers are dropped and the rest
+ * 2. Otherwise (only when `final`: it is unsteady on part of the book) words on most pages (the book's name) and page numbers are dropped and the rest
  *    is the title. Even and odd pages are judged apart (the name on one side, the section on
  *    the other).
  */
-export function headerOutlineFromHeaders(headers: (string | null)[]): HeaderOutlineEntry[] {
+export function headerOutlineFromHeaders(headers: (string | null)[], final = true): HeaderOutlineEntry[] {
   const split = headers.map((h) => (h ? words(h) : null))
   const withHeader = split.filter(Boolean).length
 
@@ -167,6 +167,8 @@ export function headerOutlineFromHeaders(headers: (string | null)[]): HeaderOutl
     const entries = confirmedEntries(parshaTitles)
     if (entries.length) return entries
   }
+  // The generic guess below changes its mind as pages arrive: only for the final result.
+  if (!final) return []
 
   const titles = split.map((w, i) => {
     if (!w) return null
@@ -185,22 +187,25 @@ type WithPageHeaders = PDFDocumentProxy & { streamPageHeaders(params?: { zone?: 
 
 /** How often (ms) the entries are rebuilt while headers stream in. */
 const UPDATE_EVERY_MS = 250
+/** Pages read before the first interim update. */
+const MIN_PAGES_FOR_UPDATE = 50
 
 /**
  * Builds the TOC from the running headers as they stream from the PDF.js worker (our fork's
  * streamPageHeaders: one page at a time, rendering served in between). `onUpdate` gets the
- * whole entry list so far, at most every UPDATE_EVERY_MS and once at the end. Stops (and
+ * whole entry list so far and the pages read, at most every UPDATE_EVERY_MS and once at the end. Stops (and
  * cancels the worker's scan) as soon as `isCurrent()` is false. Returns the final entries,
  * or null when stopped.
  */
 export async function streamHeaderOutline(
   doc: PDFDocumentProxy,
   isCurrent: () => boolean,
-  onUpdate: (entries: HeaderOutlineEntry[]) => void,
+  onUpdate: (entries: HeaderOutlineEntry[], pagesDone: number) => void,
 ): Promise<HeaderOutlineEntry[] | null> {
   const headers: (string | null)[] = new Array(doc.numPages).fill(null)
   const reader = (doc as WithPageHeaders).streamPageHeaders().getReader()
   let lastUpdate = performance.now()
+  let pagesDone = 0
   try {
     for (;;) {
       const { value, done } = await reader.read()
@@ -210,15 +215,17 @@ export async function streamHeaderOutline(
       }
       if (done) break
       headers[value.pageIndex] = value.header
-      if (performance.now() - lastUpdate >= UPDATE_EVERY_MS) {
+      pagesDone++
+      // Too few pages judge the book's name and sections badly (rows would come and go).
+      if (pagesDone >= MIN_PAGES_FOR_UPDATE && performance.now() - lastUpdate >= UPDATE_EVERY_MS) {
         lastUpdate = performance.now()
-        onUpdate(headerOutlineFromHeaders(headers))
+        onUpdate(headerOutlineFromHeaders(headers, false), pagesDone)
       }
     }
   } finally {
     reader.releaseLock()
   }
   const entries = headerOutlineFromHeaders(headers)
-  onUpdate(entries)
+  onUpdate(entries, pagesDone)
   return entries
 }

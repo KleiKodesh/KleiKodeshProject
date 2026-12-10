@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { IconRename20Regular, IconTarget20Regular, IconAdd20Regular, IconTextIndentIncreaseRtl20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
-import { computed, nextTick, ref, shallowRef, type Directive } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch, type Directive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
 import { IconAdd16Regular, IconDocumentHeader16Regular, IconMoreHorizontal16Regular } from '@iconify-prerendered/vue-fluent'
@@ -34,7 +34,14 @@ const hostWindow = useHostWindow()
 const query = ref('')
 const sectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
 const searchTree = computed(() => new SegmentSearchTree(props.outline))
-const editable = computed(() => !!props.edit?.canEdit.value)
+/** While the header scan fills the outline, rows keep their editable look but nothing can be changed. */
+const generating = computed(() => !!props.edit?.generating.value)
+const editable = computed(() => !!props.edit?.canEdit.value || generating.value)
+const locked = computed(() => !props.edit?.canEdit.value)
+const progressPercent = computed(() => {
+  const p = props.edit?.progress.value
+  return p && p.total ? Math.round((p.done / p.total) * 100) : 0
+})
 /** Once edited, new rows are the same tree changed in place (the reader's position stays). */
 const inPlace = computed(() => !!props.edit?.dirty.value)
 
@@ -60,7 +67,7 @@ const vFocusSelect: Directive<HTMLInputElement> = {
 }
 
 async function startRename(id: number) {
-  if (!editable.value) return
+  if (locked.value) return
   if (query.value) query.value = ''
   const node = props.outline.find((n) => n.id === id)
   if (!node) return
@@ -141,7 +148,7 @@ const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 const menuItems = shallowRef<ContextMenuItem[]>([])
 
 function openRowMenu(node: TreeNodeItem, x: number, y: number) {
-  if (!editable.value || !props.edit) return
+  if (locked.value || !props.edit) return
   const edit = props.edit
   menuItems.value = [
     { label: t('pdfReader.outline.rename'), icon: IconRename20Regular, shortcut: 'F2', action: () => void startRename(node.id) },
@@ -156,7 +163,7 @@ function openRowMenu(node: TreeNodeItem, x: number, y: number) {
 }
 
 function onRowContextMenu(event: MouseEvent, node: TreeNodeItem) {
-  if (!editable.value) return
+  if (locked.value) return
   event.preventDefault()
   event.stopPropagation()
   openRowMenu(node, event.clientX, event.clientY)
@@ -172,8 +179,22 @@ function onRowMenuButton(event: MouseEvent, node: TreeNodeItem) {
 /** Set when a scan found no headers: shown as the button's tooltip until the next try. */
 const noHeaders = ref(false)
 
+// The scan's group row opens (and comes into view) once, when its first entries land.
+let openedGroupId: number | null = null
+watch(
+  () => [props.edit?.generatingGroupId.value, props.outline] as const,
+  ([groupId]) => {
+    if (groupId == null || groupId === openedGroupId || !props.outline.some((n) => n.parentId === groupId)) return
+    openedGroupId = groupId
+    void nextTick(() => {
+      sectionRef.value?.expandNode(groupId)
+      sectionRef.value?.revealNode(groupId)
+    })
+  },
+)
+
 async function generateFromHeaders() {
-  if (!props.edit) return
+  if (!props.edit || generating.value) return
   query.value = ''
   try {
     const added = await props.edit.generateFromHeaders(t('pdfReader.outline.fromHeadersGroup'))
@@ -186,7 +207,7 @@ async function generateFromHeaders() {
 // ── Keyboard (from the search box or the list) ─────────────────────────────
 
 function onKeydown(event: KeyboardEvent) {
-  if (!editable.value || !props.edit || renamingId.value != null) return
+  if (locked.value || !props.edit || renamingId.value != null) return
   const edit = props.edit
   const inSearch = (event.target as Element | null)?.tagName === 'INPUT'
   const ctrl = event.ctrlKey || event.metaKey
@@ -226,7 +247,7 @@ const drop = ref<{ id: number; position: OutlineDropPosition } | null>(null)
 const indicator = ref<{ top: number; left: number; width: number } | null>(null)
 
 function onRowPointerDown(event: PointerEvent, node: TreeNodeItem) {
-  if (!editable.value || event.button !== 0 || renamingId.value != null || query.value) return
+  if (locked.value || event.button !== 0 || renamingId.value != null || query.value) return
   press = { id: node.id, x: event.clientX, y: event.clientY }
 }
 
@@ -293,7 +314,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <TocTreeLayout v-model:query="query" :data-ctrlb-enabled="editable && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+  <TocTreeLayout v-model:query="query" :data-ctrlb-enabled="!locked && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+    <div v-if="generating" class="header-scan-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100">
+      <span class="header-scan-label">{{ $t('pdfReader.outline.fromHeadersBusy') }} {{ edit?.progress.value?.done ?? 0 }} / {{ edit?.progress.value?.total ?? 0 }}</span>
+      <span class="header-scan-track"><span class="header-scan-fill" :style="{ width: `${progressPercent}%` }" /></span>
+    </div>
     <TocTreeSection
       ref="sectionRef"
       class="pdf-reader-toc-section"
@@ -343,7 +368,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
             <template v-else>{{ node.text }}</template>
           </TreeNode>
           <button
-            v-if="!header && renamingId !== node.id"
+            v-if="!header && !locked && renamingId !== node.id"
             type="button"
             class="outline-row-menu"
             :title="$t('pdfReader.outline.rowMenu')"
@@ -356,11 +381,11 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
         </div>
       </template>
     </TocTreeSection>
-    <template v-if="editable || edit?.generating.value" #actions>
+    <template v-if="editable" #actions>
       <button
         type="button"
         class="pill-btn"
-        :disabled="!editable"
+        :disabled="locked"
         :title="$t('pdfReader.outline.add')"
         :aria-label="$t('pdfReader.outline.add')"
         @click="addEntry()"
@@ -370,9 +395,9 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
       <button
         type="button"
         class="pill-btn"
-        :class="{ 'is-busy': edit?.generating.value }"
-        :disabled="edit?.generating.value"
-        :title="$t(edit?.generating.value ? 'pdfReader.outline.fromHeadersBusy' : noHeaders ? 'pdfReader.outline.fromHeadersNone' : 'pdfReader.outline.fromHeaders')"
+        :class="{ 'is-busy': generating }"
+        :disabled="locked"
+        :title="$t(generating ? 'pdfReader.outline.fromHeadersBusy' : noHeaders ? 'pdfReader.outline.fromHeadersNone' : 'pdfReader.outline.fromHeaders')"
         :aria-label="$t('pdfReader.outline.fromHeaders')"
         @click="generateFromHeaders()"
       >
@@ -443,9 +468,33 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   line-height: calc(var(--rh, 28px) - 6px);
   outline: none;
 }
+.pill-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+  pointer-events: none;
+}
 .pill-btn.is-busy {
   cursor: progress;
-  opacity: 0.5;
+}
+.header-scan-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.header-scan-track {
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  overflow: hidden;
+}
+.header-scan-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-color, #3478f6);
+  transition: width 0.2s linear;
 }
 .outline-drop-line {
   position: fixed;

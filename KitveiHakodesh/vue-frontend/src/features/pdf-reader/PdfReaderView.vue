@@ -278,7 +278,7 @@ const {
 // every PDF (and window) of the workspace; the table of contents until the reader picks another.
 const sideMode = useWorkspaceDisplayRef<PdfSideMode>('pdfReader.sidePanelMode', 'outline')
 const onSideModeChosen = () => {}
-const hasOutline = () => outline.nodes.value.length > 0 || outlineEdit.canEdit.value
+const hasOutline = () => outline.nodes.value.length > 0 || outlineEdit.canEdit.value || outlineEdit.generating.value
 // The panel's open state and mode are part of the file's saved view (usePdfViewHistory).
 // Only the open state is per file; the mode is the shared last-used one (above).
 pdf.viewHistory.onRestoreSidePanel((open) => {
