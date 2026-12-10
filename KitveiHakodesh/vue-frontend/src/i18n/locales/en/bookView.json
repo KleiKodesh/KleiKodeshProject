@@ -289,7 +289,7 @@
     "search": "Search (Ctrl+F)",
     "switchToScan": "Switch to the scanned page",
     "scanDownloadTitle": "Download the scanned Talmud Bavli?",
-    "scanDownloadDesc": "The scanned pages of the Talmud Bavli are not on this computer.\nDownloading them takes about 450 MB; they are saved beside the library and kept up to date.",
+    "scanDownloadDesc": "The scanned pages of the Talmud Bavli are not on this computer.\nDownloading them takes about 450 MB; the whole Talmud is downloaded once, saved beside the app and kept up to date.",
     "scanDownloadConfirm": "Download",
     "scanDownloading": "Downloading the scanned Talmud Bavli...",
     "scanDownloadFailed": "Downloading the scanned Talmud Bavli failed. Please try again later.",
