@@ -269,7 +269,7 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 const isVertical = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 /** What the top bar draws (and collapses into "more" when narrow). */
-const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['back-to-text', 'toc', 'commentaries', 'related', 'first-last', 'pages', 'search', 'hand', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['back-to-text', 'toc', 'commentaries', 'related', 'first-last', 'pages', 'search', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
 /** The file and layout controls: always in the "more" menu, never drawn on the bar. */
 const MORE_ONLY_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(TOOLBAR_ITEMS.map((it) => it.key).filter((k) => !TOP_BAR_KEYS.has(k)))
 const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k)
