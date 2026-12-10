@@ -25,6 +25,18 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
         [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
         static extern int VjFixConfigure(int on);
 
+        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
+        static extern int VjFixSuppress(int on);
+
+        /// <summary>While on, vertical "Justified" adds no space (lays out like "Top"), without touching the document's page
+        /// setup: the first page-setup change in a Word process can wait ~50s on an offline printer. Returns false when the
+        /// patch is not installed (then the caller must change the page setup itself). Never throws.</summary>
+        public static bool Suppress(bool on)
+        {
+            try { return IsActive && (VjFixSuppress(on ? 1 : 0) & 1) != 0; }
+            catch { return false; }   // an older vjfix.dll without the export
+        }
+
         public const int ModeHack = 0, ModeClean = 1;
 
         /// <summary>0 = hack (space after, any Word), 1 = clean (vertical Justified + this patch). The patch is on only

@@ -64,6 +64,9 @@ namespace KleiKodesh.Ribbon
 
         void UpdateRunIn();
         void עדכן_רצף_הערות();
+
+        void AlignColumns();
+        void יישור_טורים();
     }
 
     [ComVisible(true)]
@@ -137,5 +140,8 @@ namespace KleiKodesh.Ribbon
             try { DocDesignTaskPane.FootnoteLayout.RunInFootnotes.UpdateNow(Globals.ThisAddIn.Application.ActiveDocument); } catch { }
         });
         public void עדכן_רצף_הערות() => UpdateRunIn();
+
+        public void AlignColumns() => Post(() => DocDesignTaskPane.Columns.AlignColumns.ApplyFromMacro(Globals.ThisAddIn.Application));
+        public void יישור_טורים() => AlignColumns();
     }
 }

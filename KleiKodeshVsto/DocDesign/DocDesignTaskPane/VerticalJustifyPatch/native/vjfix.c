@@ -38,6 +38,7 @@ typedef int (*PFNQSD)(void* ctx, void* nm, int* out);
 static PFNQSD g_qsd;
 static __declspec(thread) int t_wdir;          // fswdir of the section B last queried on this thread
 static volatile LONG g_on = 1;                 // 0 = pass through (for A/B tests)
+static volatile LONG g_suppress;              // 1 = every band shift is 0: "Justified" lays out like "Top" (snap measures)
 static volatile LONG g_mirrored;               // count of bands mirrored (diagnostics)
 static int g_installed;
 
@@ -48,9 +49,12 @@ __declspec(dllexport) int WINAPI VjFixBand(int* rect, const int* sect, int wdir)
     return 1;
 }
 
-// Called from the K thunk with E's band rect (r9) and E's info struct (rdi; starts with the section rect).
-static void __cdecl FixBand(int* rect, const int* sect) {
+// Called from the K thunk with E's band rect (r9), E's info struct (rdi; starts with the section rect) and the band's
+// shift (r8d). Returns the shift K gets.
+static int __cdecl FixBand(int* rect, const int* sect, int shift) {
+    if (g_suppress) return 0;
     if (g_on && VjFixBand(rect, sect, t_wdir)) InterlockedIncrement(&g_mirrored);
+    return shift;
 }
 
 static int __cdecl QsdWrap(void* ctx, void* nm, int* out) {
@@ -59,10 +63,16 @@ static int __cdecl QsdWrap(void* ctx, void* nm, int* out) {
     return r;
 }
 
-// Returns: bit 0 = installed; with bit 1 set, the on/off switch; high word = bands mirrored so far.
+// on: 0 = off, 1 = fix, -1 = only read. Returns: bit 0 = installed; bit 1 = the on/off switch; bit 2 = suppress;
+// high word = bands mirrored so far.
 __declspec(dllexport) int WINAPI VjFixConfigure(int on) {
     if (on >= 0) InterlockedExchange(&g_on, on ? 1 : 0);
-    return (g_installed ? 1 : 0) | (g_on ? 2 : 0) | (int)((g_mirrored & 0x7FFF) << 16);
+    return (g_installed ? 1 : 0) | (g_on ? 2 : 0) | (g_suppress ? 4 : 0) | (int)((g_mirrored & 0x7FFF) << 16);
+}
+// 1 = vertical "Justified" adds no space anywhere (layout as "Top"); 0 = normal. Returns VjFixConfigure(-1).
+__declspec(dllexport) int WINAPI VjFixSuppress(int on) {
+    InterlockedExchange(&g_suppress, on ? 1 : 0);
+    return VjFixConfigure(-1);
 }
 __declspec(dllexport) DWORD WINAPI VjFixRemote(LPVOID p) { return (DWORD)VjFixConfigure((int)(INT_PTR)p); }
 
@@ -97,11 +107,12 @@ static BYTE* EmitJmpAbs(BYTE* p, void* to) {   // jmp [rip+0]; dq to
     p[0] = 0xFF; p[1] = 0x25; *(DWORD*)(p + 2) = 0; *(void**)(p + 6) = to; return p + 14;
 }
 
-// K thunk: keep rcx/rdx/r8/r9, call FixBand(r9, rdi), then jump to K.
+// K thunk: keep rcx/rdx/r9, call FixBand(r9, rdi, r8), r8d = its result, then jump to K.
 static BYTE* EmitKThunk(BYTE* p, void* k) {
     static const BYTE pre[] = { 0x51, 0x52, 0x41,0x50, 0x41,0x51, 0x48,0x83,0xEC,0x28,   // push rcx,rdx,r8,r9; sub rsp,28h
                                 0x4C,0x89,0xC9, 0x48,0x89,0xFA, 0x48,0xB8 };            // mov rcx,r9; mov rdx,rdi; mov rax,imm64
-    static const BYTE post[] = { 0xFF,0xD0, 0x48,0x83,0xC4,0x28, 0x41,0x59, 0x41,0x58, 0x5A, 0x59 };
+    static const BYTE post[] = { 0xFF,0xD0, 0x48,0x83,0xC4,0x28, 0x41,0x59, 0x41,0x58, 0x5A, 0x59,
+                                 0x41,0x89,0xC0 };                                       // mov r8d,eax
     memcpy(p, pre, sizeof pre); p += sizeof pre;
     *(void**)p = (void*)FixBand; p += 8;
     memcpy(p, post, sizeof post); p += sizeof post;

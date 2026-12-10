@@ -79,6 +79,13 @@ namespace DocDesignTaskPane.Columns
             }
         }
 
+        /// <summary>Entry for the add-in's macro command: works without the pane open (sets the pane's Application).</summary>
+        public static void ApplyFromMacro(Application app)
+        {
+            if (Vsto.Application == null) Vsto.Application = app;
+            new AlignColumns().Apply();
+        }
+
         public void Apply()
         {
             if (VerticalJustifyPatch.VerticalJustifyFix.Mode == VerticalJustifyPatch.VerticalJustifyFix.ModeClean)
@@ -123,14 +130,64 @@ namespace DocDesignTaskPane.Columns
             }
         }
 
-        /// <summary>Clean mode: only Word's own vertical alignment "Justified" on the selected sections; the native
-        /// patch (vjfix.dll) lays it out. Nothing is added to the text.</summary>
+        /// <summary>Clean mode: snap every page of the selection (or the whole document when nothing is selected) so
+        /// its columns end on one line (SnapColumns). Word's own vertical Justified is held off while the snap measures
+        /// (in memory by the vjfix patch, else by switching the sections to Top); kept on afterwards, it only fills the
+        /// last fraction of a point the snap leaves.</summary>
         public void ApplyClean()
         {
-            using (new UndoRecordHelper(Properties.Strings.UndoAlignColumns))
-                foreach (Section section in Vsto.Selection.Range.Sections)
-                    if (section.PageSetup.VerticalAlignment != WdVerticalAlignment.wdAlignVerticalJustify)
-                        section.PageSetup.VerticalAlignment = WdVerticalAlignment.wdAlignVerticalJustify;
+            Document document = Vsto.ActiveDocument;
+            Range scope = Vsto.Selection.Range;
+            if (scope.Start == scope.End) scope = document.Content;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // Word's vertical Justified must add nothing while the snap measures. The patch does that in memory; changing
+            // the page setup instead can wait ~50s (Word asks the default printer on the first page-setup change).
+            long valign = 0, balance = 0;
+            bool suppressed = VerticalJustifyPatch.VerticalJustifyFix.Suppress(true);
+            try
+            {
+                SnapColumns.Apply(document, scope, () =>   // one undo step for all of it
+                {
+                    if (!suppressed)
+                        foreach (Section section in document.Sections)   // not scope.Sections: PageSetup through a Range is far slower
+                        {
+                            if (section.Range.End <= scope.Start || section.Range.Start >= scope.End) continue;
+                            PageSetup ps = section.PageSetup;
+                            if (ps.VerticalAlignment == WdVerticalAlignment.wdAlignVerticalJustify)
+                                ps.VerticalAlignment = WdVerticalAlignment.wdAlignVerticalTop;
+                        }
+                    valign = sw.ElapsedMilliseconds;
+                    BalanceSectionEnds(document, scope);
+                    balance = sw.ElapsedMilliseconds;
+                });
+            }
+            finally { if (suppressed) VerticalJustifyPatch.VerticalJustifyFix.Suppress(false); }
+            SnapColumns.Log.Append((suppressed ? "suppressed; " : "pagesetup; ") + "valign " + valign + "ms; balance " + balance + "ms; total " + sw.ElapsedMilliseconds + "ms; ");
+        }
+
+        /// <summary>Word balances a section's columns on its last page only when a continuous section follows. Adds a
+        /// continuous section break at the end of every multi-column section in scope that has none (end of the
+        /// document, or before a section that starts a new page). Already-balanced sections are left alone, so running
+        /// again adds nothing.</summary>
+        static void BalanceSectionEnds(Document document, Range scope)
+        {
+            var targets = new List<int>();
+            foreach (Section section in scope.Sections)
+            {
+                if (section.PageSetup.TextColumns.Count < 2) continue;
+                if (section.Range.Text.Trim('\r', '\f', ' ', '\a').Length == 0) continue;   // the empty section an earlier run added
+                int idx = section.Index;
+                if (idx < document.Sections.Count)
+                {
+                    if (document.Sections[idx + 1].PageSetup.SectionStart == WdSectionStart.wdSectionContinuous) continue;
+                    targets.Add(section.Range.End - 1);              // before this section's own break
+                }
+                else
+                    targets.Add(document.Content.End - 1);           // end of the document
+            }
+            targets.Sort();
+            for (int i = targets.Count - 1; i >= 0; i--)             // from the end: earlier positions stay valid
+                document.Range(targets[i], targets[i]).InsertBreak(WdBreakType.wdSectionBreakContinuous);
         }
 
         List<ColumnObject> GetColumns(Document document, Range range)

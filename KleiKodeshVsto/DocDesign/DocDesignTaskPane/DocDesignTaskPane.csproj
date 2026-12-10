@@ -79,6 +79,7 @@
     <Compile Include="Helpers\DocDesignSettings.cs" />
     <Compile Include="Columns\ColumnsHelper.cs" />
     <Compile Include="Columns\ColumnsViewModel.cs" />
+    <Compile Include="Columns\SnapColumns.cs" />
     <!-- Helpers -->
     <Compile Include="Helpers\RangePageData.cs" />
     <Compile Include="Helpers\ScreenFreeze.cs" />
