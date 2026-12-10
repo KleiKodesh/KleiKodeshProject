@@ -50,6 +50,8 @@ portable, dev). Registry settings and file associations are outside this rule; a
   master, `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches
   -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there whenever possible,
   and say in the reply what was verified in CI and what was not.
+- Cloud sessions, when the task is done: end the reply with one line saying whether the session
+  can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
