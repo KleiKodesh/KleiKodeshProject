@@ -23,7 +23,7 @@ import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { tHe } from '@/i18n'
 
-// The same catalog serves the user-notes page (features/user-notes): there a book opens its
+// The same catalog serves the notebooks page (features/notebooks): there a book opens its
 // notebook instead of the book, through `openBook`.
 const props = defineProps<{
   /** Replaces opening the book (in this tab or a new one). A table-of-contents hit opens its book. */

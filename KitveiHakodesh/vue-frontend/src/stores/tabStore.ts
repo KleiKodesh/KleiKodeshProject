@@ -80,7 +80,7 @@ export type TabRoute =
   | '/widget'
   | '/user-space'
   | '/user-space-search'
-  | '/user-notes'
+  | '/notebooks'
   | '/hebrewbooks-search'
 
 export interface Tab {
@@ -937,7 +937,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/file-search',
     '/user-space',
     '/user-space-search',
-    '/user-notes',
+    '/notebooks',
     '/hebrewbooks-search',
   ]
   const DESTINATION_TITLES: Record<string, string> = {
@@ -948,7 +948,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/file-search': t('stores.tabTitle.fileSearch'),
     '/user-space': t('stores.tabTitle.userSpace'),
     '/user-space-search': t('stores.tabTitle.userSpaceSearch'),
-    '/user-notes': t('stores.tabTitle.userNotes'),
+    '/notebooks': t('stores.tabTitle.notebooks'),
     '/hebrewbooks-search': t('stores.tabTitle.hebrewBooksSearch'),
   }
 
@@ -1736,12 +1736,12 @@ export const useTabStore = defineStore('tabs', () => {
     // Entering a catalogue page by a fresh navigation (nav button, home tile) opens it at the top;
     // Back/Forward and tab switches never come through here, so they keep the saved folder.
     if (patch.route !== undefined && patch.route !== tab.route) {
-      if (patch.route === '/books' || patch.route === '/user-notes') delete tab.catalogBrowseCategoryId
+      if (patch.route === '/books' || patch.route === '/notebooks') delete tab.catalogBrowseCategoryId
       if (patch.route === '/user-space') delete tab.userSpaceBrowsePath
     }
-    // The notes page shows a notebook when the tab has a bookId: arriving without one (nav button, home tile, the
+    // The notebooks page shows a notebook when the tab has a bookId: arriving without one (nav button, home tile, the
     // notebook's back button - also from a notebook on the same route) opens the notebooks' catalog.
-    if (patch.route === '/user-notes' && patch.bookId === undefined) delete tab.bookId
+    if (patch.route === '/notebooks' && patch.bookId === undefined) delete tab.bookId
 
     Object.assign(tab, patch)
 

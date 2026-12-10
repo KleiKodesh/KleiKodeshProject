@@ -60,8 +60,8 @@
       "label": "Search HebrewBooks books",
       "description": "Searches the text inside the HebrewBooks books in your folder"
     },
-    "userNotes": {
-      "label": "My notes",
+    "notebooks": {
+      "label": "Notebooks",
       "description": "A notebook for every book in the catalog, saved as Word files"
     }
   },

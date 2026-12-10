@@ -41,6 +41,9 @@ import IconWordDocument24 from '@/components/IconWordDocument24.vue'
 import IconHebrewBooks from '@/components/IconHebrewBooks.vue'
 import IconHebrewBooksSearch from '@/components/IconHebrewBooksSearch.vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import IconNotebookRtl20 from '@/components/IconNotebookRtl20.vue'
+import IconNotebookRtl24 from '@/components/IconNotebookRtl24.vue'
+import { uiLanguage } from '@/i18n'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 
 /**
@@ -74,7 +77,7 @@ export type DocumentIconKey =
   | 'fileSearch'
   | 'userSpace'
   | 'userSpaceSearch'
-  | 'userNotes'
+  | 'notebooks'
   | 'hbooksSearch'
   | 'globe'
   | 'settings'
@@ -115,8 +118,10 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   folder:   { key: 'folder',   color: '#E3AC2A', icon20: IconFolder20Filled, icon24: IconFolder24Filled },
   userSpace: { key: 'userSpace', color: '#038387', icon20: IconFolderPerson20Filled, icon24: IconFolderPerson24Filled },
   userSpaceSearch: { key: 'userSpaceSearch', color: '#038387', icon20: IconDocumentSearch20Filled, icon24: IconDocumentSearch24Filled },
-  // OneNote purple: the notebooks.
-  userNotes: { key: 'userNotes', color: '#7719AA', icon20: IconNotebook20Filled, icon24: IconNotebook24Filled },
+  // OneNote purple: the notebooks. Mirrored in the Hebrew UI (rings on the left, as a Hebrew notebook opens).
+  notebooks: uiLanguage === 'he'
+    ? { key: 'notebooks', color: '#7719AA', icon20: IconNotebookRtl20, icon24: IconNotebookRtl24 }
+    : { key: 'notebooks', color: '#7719AA', icon20: IconNotebook20Filled, icon24: IconNotebook24Filled },
   hbooksSearch: { key: 'hbooksSearch', color: '#D35230', icon20: IconHebrewBooksSearch, icon24: IconHebrewBooksSearch },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
@@ -173,8 +178,8 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'userSpace'
     case '/user-space-search':
       return 'userSpaceSearch'
-    case '/user-notes':
-      return 'userNotes'
+    case '/notebooks':
+      return 'notebooks'
     case '/hebrewbooks-search':
       return 'hbooksSearch'
     case '/settings':

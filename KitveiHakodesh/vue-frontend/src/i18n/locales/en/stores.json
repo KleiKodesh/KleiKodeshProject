@@ -12,7 +12,7 @@
     "fileSearch": "File search",
     "kitveiHakodesh": "Kitvei Hakodesh",
     "hebrewBooksSearch": "Search HebrewBooks books",
-    "userNotes": "My notes"
+    "notebooks": "Notebooks"
   },
   "loadError": "Error loading data",
   "loadErrorNoServer": "Error loading data - cannot connect to the server",

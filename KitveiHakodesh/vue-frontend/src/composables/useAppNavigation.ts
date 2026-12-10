@@ -38,7 +38,7 @@ export function useAppNavigation() {
     'חיפוש תוכן בקבצים אישיים': '/user-space-search',
     'חיפוש בספרי היברו-בוקס': '/hebrewbooks-search',
     'אזור אישי': '/user-space',
-    'הערות אישיות': '/user-notes',
+    'מחברות': '/notebooks',
   }
 
   // ── Shared side-effect actions ────────────────────────────────────────────

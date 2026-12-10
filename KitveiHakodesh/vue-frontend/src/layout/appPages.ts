@@ -20,7 +20,7 @@ export const APP_PAGES: Record<string, Component> = {
   '/file-search': defineAsyncComponent(() => import('@/features/local-file-search/LocalFileSearchPage.vue')),
   '/user-space': defineAsyncComponent(() => import('@/features/user-space/UserSpacePage.vue')),
   '/user-space-search': defineAsyncComponent(() => import('@/features/user-space/UserSpaceSearchPage.vue')),
-  '/user-notes': defineAsyncComponent(() => import('@/features/user-notes/UserNotesPage.vue')),
+  '/notebooks': defineAsyncComponent(() => import('@/features/notebooks/NotebooksPage.vue')),
   '/hebrewbooks-search': defineAsyncComponent(() => import('@/features/hebrewbooks/HebrewBooksSearchPage.vue')),
   '/widget': defineAsyncComponent(() => import('@/features/widgets/WidgetTabPage.vue')),
 }

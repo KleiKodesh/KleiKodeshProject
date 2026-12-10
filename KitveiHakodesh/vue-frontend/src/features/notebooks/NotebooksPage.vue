@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * User notes: one notebook per catalog book, browsed and searched with the catalog itself
+ * Notebooks: one notebook per catalog book, browsed and searched with the catalog itself
  * (BookCatalogPage, whose `openBook` opens the notebook here instead of the book).
  *
  * Notebooks are .docx files in the folder the user picks on the first visit, laid out in the
@@ -22,48 +22,48 @@ import { t } from '@/i18n'
 
 const settings = useSettingsStore()
 const paneNavigation = usePaneNavigation()
-const notebookIcon = documentIcon('userNotes')
+const notebookIcon = documentIcon('notebooks')
 
 const openBookId = computed(() => paneNavigation.activeTab.bookId)
 const openBookTitle = computed(() => paneNavigation.activeTab.title)
 
 async function chooseFolder() {
-  const folder = await pickFolder(t('userNotes.chooseFolderTitle'))
-  if (folder) settings.userNotesFolder = folder
+  const folder = await pickFolder(t('notebooks.chooseFolderTitle'))
+  if (folder) settings.notebooksFolder = folder
 }
 
 function openNotebook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean) {
-  paneNavigation.openOrUpdateActiveTab({ route: '/user-notes', bookId: book.id, title: book.title }, openInNewTab)
+  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', bookId: book.id, title: book.title }, openInNewTab)
 }
 
 function backToCatalog() {
-  paneNavigation.openOrUpdateActiveTab({ route: '/user-notes', title: t('stores.tabTitle.userNotes') })
+  paneNavigation.openOrUpdateActiveTab({ route: '/notebooks', title: t('stores.tabTitle.notebooks') })
 }
 </script>
 
 <template>
   <!-- First visit: where the notebooks live. -->
-  <div v-if="!settings.userNotesFolder" class="notes-first-run" dir="rtl">
+  <div v-if="!settings.notebooksFolder" class="notes-first-run" dir="rtl">
     <component :is="notebookIcon.icon24" class="first-run-icon" :style="{ color: notebookIcon.color }" />
-    <h2 class="first-run-title">{{ $t('userNotes.firstRunTitle') }}</h2>
-    <p class="first-run-text">{{ $t('userNotes.firstRunText') }}</p>
-    <button class="first-run-btn" data-testid="user-notes-choose-folder" @click="chooseFolder">
+    <h2 class="first-run-title">{{ $t('notebooks.firstRunTitle') }}</h2>
+    <p class="first-run-text">{{ $t('notebooks.firstRunText') }}</p>
+    <button class="first-run-btn" data-testid="notebooks-choose-folder" @click="chooseFolder">
       <IconFolderOpen20Regular />
-      {{ $t('userNotes.chooseFolder') }}
+      {{ $t('notebooks.chooseFolder') }}
     </button>
   </div>
 
   <!-- A notebook: placeholder editor, saves nothing yet. -->
   <div v-else-if="openBookId !== undefined" class="notebook" dir="rtl">
     <div class="notebook-bar">
-      <button class="bar-btn" :title="$t('userNotes.backToCatalog')" @click="backToCatalog">
+      <button class="bar-btn" :title="$t('notebooks.backToCatalog')" @click="backToCatalog">
         <IconArrowRight20Regular />
       </button>
       <component :is="notebookIcon.icon20" class="notebook-bar-icon" :style="{ color: notebookIcon.color }" />
       <span class="notebook-title">{{ openBookTitle }}</span>
     </div>
     <div class="notebook-page">
-      <div class="notebook-editor" contenteditable="plaintext-only" :data-placeholder="$t('userNotes.editorPlaceholder')" />
+      <div class="notebook-editor" contenteditable="plaintext-only" :data-placeholder="$t('notebooks.editorPlaceholder')" />
     </div>
   </div>
 
