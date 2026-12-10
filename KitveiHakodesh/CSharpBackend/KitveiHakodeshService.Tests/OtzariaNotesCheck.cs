@@ -57,7 +57,7 @@ internal static class OtzariaNotesCheck
                 == "בראשית|2|אלהים|located|plain|[]", "Otzaria's row: title, lineIndex+1, words without nikud, first line only");
             store.UpdateNoteText(added.Id, "חדש");
             Check(Text(notesPath, $"SELECT content||'|'||content_plain FROM personal_notes WHERE rowid={added.Id - OtzariaPersonalNotes.IdBase}") == "חדש|חדש", "edit by our id");
-            X
+            Check(store.GetBookNotes(7).Notes.Count == 6, "book notes: our four + Otzaria's two placed");
 
             var state = store.GetOtzariaNotesState();
             Check(state.Shared && state.NotesToMove == 3, "three older notes to move (a note on a line not in the library is not counted)");
