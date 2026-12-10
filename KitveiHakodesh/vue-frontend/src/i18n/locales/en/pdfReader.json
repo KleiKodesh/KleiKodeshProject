@@ -161,7 +161,6 @@
     "editTools": "Editing bar: highlight / text / draw / image / signature",
     "undoRedo": "Undo / redo an edit (also a removed note)",
     "ocrScript": "Area text (OCR): change the script",
-    "findOptions": "Search options: highlight all / match case / whole words / diacritics",
     "zoom": "Zoom in / out",
     "closeBar": "Close the search or the editing bar",
     "saveAs": "Save as",

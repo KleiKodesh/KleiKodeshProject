@@ -1,16 +1,12 @@
-import { shallowReactive, shallowRef, ref, watch } from 'vue'
-import { useThrottleFn } from '@vueuse/core'
-import { FindState, type PdfScroller } from './usePdfScroller'
-import type { PDFPageProxy } from 'pdfjs-dist'
+import { computed, shallowReactive, watch } from 'vue'
+import type { PdfScroller } from './usePdfScroller'
+import type { PdfDocumentSearch } from './usePdfDocumentSearch'
 
-/** One match of the current search: its page and its place in PDF.js's find controller. */
+/** One match of the current search (the service's search: usePdfDocumentSearch): its page and which match on it. */
 export interface PdfSearchHit {
   pageIndex: number
-  /** The match's index on its page (findController.pageMatches[pageIndex]). */
+  /** The match's number on its page (0-based), as the service counted it. */
   matchIndex: number
-  /** Offset and length in the page's text as the find controller extracted it (before normalizing). */
-  pos: number
-  len: number
 }
 
 export interface PdfSearchSnippet {
@@ -106,85 +102,52 @@ const CONTEXT_AFTER = 300
 const COPY_LOOKBACK = 16
 
 /**
- * The search-results side panel's data: every match of the toolbar's current search, read from
- * PDF.js's find controller as it searches page by page, and a snippet of text around each.
+ * The search-results side panel's data: every match of the toolbar's current search (the service's search,
+ * usePdfDocumentSearch, in document order) and a snippet of text around each.
  *
- * The controller keeps each match as an offset into the page's ORIGINAL text (it maps the match
- * in its normalized text back through getOriginalIndex), and keeps only the normalized text. So
- * the snippets come from the page's text extracted as #queueExtractText does it (getTextContent
- * with disableNormalization). Its "\n" after each hasEOL item is NOT in the original offsets
- * (normalize() maps it out), so the text here is the items' text only, the line ends kept aside.
+ * Snippets are read only for the rows the panel shows: the find controller finds the match on that one page
+ * (ensurePageMatches - an offset into the page's ORIGINAL text, mapped back from its normalized text), and the
+ * page's text is read as the controller reads it (getTextContent with disableNormalization). Its "\n" after each
+ * hasEOL item is NOT in the original offsets (normalize() maps it out), so the text here is the items' text only,
+ * the line ends kept aside.
  *
- * Copies: some PDFs draw the same text several times a fraction of a point apart (a fake bold).
- * PDF.js's find controller (our fork) already leaves those copies out of its matches; the
- * snippets leave them out too (copyItemsOf, the same rule), so the context is not the same words
- * repeated.
+ * Copies: some PDFs draw the same text several times a fraction of a point apart (a fake bold). PDF.js's find
+ * controller (our fork) already leaves those copies out of its matches; the snippets leave them out too
+ * (copyItemsOf, the same rule), so the context is not the same words repeated.
  */
-export function usePdfSearchResults(pdf: PdfScroller) {
-  const fc = pdf.findController as unknown as FindControllerInternals
+export function usePdfSearchResults(pdf: PdfScroller, search: PdfDocumentSearch) {
   /** Every match of the current search, in document order. */
-  const hits = shallowRef<PdfSearchHit[]>([])
+  const hits = computed<PdfSearchHit[]>(() => {
+    const matches = search.matches.value
+    const out: PdfSearchHit[] = new Array(matches.total)
+    for (let k = 0; k < matches.total; k++) {
+      const m = matches.at(k)!
+      out[k] = { pageIndex: m.row, matchIndex: m.occurrence }
+    }
+    return out
+  })
   /** The search is still going through pages. */
-  const searching = ref(false)
-  /** A search is on (a query sent, the bar not closed). */
-  const hasQuery = ref(false)
+  const searching = computed(() => search.isSearching.value)
+  /** A search is on (a query typed). */
+  const hasQuery = computed(() => search.query.value.trim() !== '')
   /** Extracted page texts, by page index. */
   const pageTexts = shallowReactive(new Map<number, PageText>())
+  /** Pages whose matches the controller has found (their offsets readable), by page index. */
+  const matchedPages = shallowReactive(new Set<number>())
   const pending = new Set<number>()
   let textGeneration = 0
-
-  function collect() {
-    if (!hasQuery.value || fc._dirtyMatch) {
-      hits.value = []
-      return
-    }
-    const out: PdfSearchHit[] = []
-    const matches = fc.pageMatches
-    const lengths = fc.pageMatchesLength
-    for (let p = 0; p < matches.length; p++) {
-      const m = matches[p]
-      if (!m?.length) continue
-      const l = lengths[p]
-      for (let i = 0; i < m.length; i++) out.push({ pageIndex: p, matchIndex: i, pos: m[i] ?? 0, len: l?.[i] ?? 0 })
-    }
-    hits.value = out
-  }
-  // The controller reports a count after each page with matches: gather at most ~10 times a second.
-  const refresh = useThrottleFn(collect, 100, true, false)
-
-  pdf.eventBus.on('find', (e: Record<string, unknown>) => {
-    if (e.type === 'highlightallchange') return
-    const q = e.query
-    hasQuery.value = typeof q === 'string' ? q.trim() !== '' : Array.isArray(q) && q.length > 0
-    // A new search: the controller drops the old matches when it starts (after its short delay).
-    if (!e.type) hits.value = []
-  })
-  pdf.eventBus.on('findbarclose', () => {
-    hasQuery.value = false
-    searching.value = false
-    collect()
-  })
-  pdf.eventBus.on('updatefindmatchescount', () => void refresh())
-  pdf.eventBus.on('updatefindcontrolstate', (e: { state: number }) => {
-    searching.value = e.state === FindState.PENDING
-    void refresh()
-  })
 
   function resetTexts() {
     textGeneration++
     pageTexts.clear()
+    matchedPages.clear()
     pending.clear()
   }
   // Pages moved / deleted / pasted: page indexes change, and so does their text.
-  pdf.eventBus.on('pagesedited', () => {
-    resetTexts()
-    void refresh()
-  })
-  watch(pdf.pdfDocument, () => {
-    resetTexts()
-    hasQuery.value = false
-    hits.value = []
-  })
+  pdf.eventBus.on('pagesedited', resetTexts)
+  watch(pdf.pdfDocument, resetTexts)
+  // A new search (or more words to mark): the controller finds its matches anew.
+  watch(search.marksGeneration, () => matchedPages.clear())
 
   async function loadPageText(pageIndex: number) {
     const doc = pdf.pdfDocument.value
@@ -192,11 +155,10 @@ export function usePdfSearchResults(pdf: PdfScroller) {
     pending.add(pageIndex)
     const generation = textGeneration
     try {
-      // The find controller already read this page's text for its hits (our PDF.js fork keeps the
-      // last pages' text): reuse it instead of reading the page a second time.
-      const kept = (pdf.findController as unknown as { getPageTextContent?: (i: number) => Awaited<ReturnType<PDFPageProxy['getTextContent']>> | null })
-        .getPageTextContent?.(pageIndex)
-      const content = kept ?? (await (await doc.getPage(pageIndex + 1)).getTextContent({ disableNormalization: true }))
+      const [found, content] = await Promise.all([
+        search.marks.ensurePageMatches(pageIndex),
+        doc.getPage(pageIndex + 1).then((page) => page.getTextContent({ disableNormalization: true })),
+      ])
       if (generation !== textGeneration) return
       const out: PageText = { text: '', eols: [], starts: [], items: [] }
       for (const item of content.items) {
@@ -208,20 +170,34 @@ export function usePdfSearchResults(pdf: PdfScroller) {
         if (item.hasEOL) out.eols.push(out.text.length)
       }
       pageTexts.set(pageIndex, out)
-    } catch {
+      if (found) matchedPages.add(pageIndex)
+    } catch (error) {
+      console.error(`usePdfSearchResults: page ${pageIndex + 1}'s text or matches could not be read`, error)
       if (generation === textGeneration) pageTexts.set(pageIndex, { text: '', eols: [], starts: [], items: [] })
     } finally {
       if (generation === textGeneration) pending.delete(pageIndex)
     }
   }
 
+  /** The hit's offset and length in its page's text (the controller's match), or null when not found there. */
+  function placeOf(hit: PdfSearchHit): { pos: number; len: number } | null {
+    const matches = search.marks.pageMatches[hit.pageIndex]
+    const lengths = search.marks.pageMatchesLength[hit.pageIndex]
+    if (!matches?.length) return null
+    const i = Math.min(hit.matchIndex, matches.length - 1)
+    return { pos: matches[i] ?? 0, len: lengths?.[i] ?? 0 }
+  }
+
   /** The text around a hit (null until its page's text is in); line breaks as spaces. */
   function snippetOf(hit: PdfSearchHit): PdfSearchSnippet | null {
     const page = pageTexts.get(hit.pageIndex)
-    if (page === undefined) {
+    if (page === undefined || !matchedPages.has(hit.pageIndex)) {
       void loadPageText(hit.pageIndex)
       return null
     }
+    const place = placeOf(hit)
+    if (!place) return null
+    const { pos, len } = place
     const { text, eols, starts, items } = page
     const copies = copyItemsOf(page)
     const eolSet = new Set(eols)
@@ -256,55 +232,31 @@ export function usePdfSearchResults(pdf: PdfScroller) {
     // Context counted in CLEAN text: garbage and copies do not use it up, so read on past them
     // (in steps) until there are CONTEXT_BEFORE / CONTEXT_AFTER shown characters, or the page ends.
     const STEP = 24
-    const matchEnd = hit.pos + hit.len
-    let start = hit.pos
-    while (start > 0 && flat(start, hit.pos).trim().length < CONTEXT_BEFORE) start = Math.max(0, start - STEP)
+    const matchEnd = pos + len
+    let start = pos
+    while (start > 0 && flat(start, pos).trim().length < CONTEXT_BEFORE) start = Math.max(0, start - STEP)
     let end = matchEnd
     while (end < text.length && flat(matchEnd, end).trim().length < CONTEXT_AFTER) end = Math.min(text.length, end + STEP)
     // Whole words at the edges where there is room.
     if (start > 0) {
       const space = text.indexOf(' ', start)
-      if (space !== -1 && space < hit.pos) start = space + 1
+      if (space !== -1 && space < pos) start = space + 1
     }
     if (end < text.length) {
       const space = text.lastIndexOf(' ', end)
       if (space > matchEnd) end = space
     }
     return {
-      before: (start > 0 ? '…' : '') + flat(start, hit.pos) + (eolSet.has(hit.pos) ? ' ' : ''),
-      match: flat(hit.pos, matchEnd),
+      before: (start > 0 ? '…' : '') + flat(start, pos) + (eolSet.has(pos) ? ' ' : ''),
+      match: flat(pos, matchEnd),
       after: (eolSet.has(matchEnd) ? ' ' : '') + flat(matchEnd, end, true) + (end < text.length ? '…' : ''),
     }
   }
 
-  /**
-   * Make a hit the find controller's selected match and show it, as its own #updateMatch /
-   * #updatePage do: the selected and offset positions set (so Next / Previous continue from it),
-   * the page shown (linkService.page), the old and new pages' highlights redrawn - the text
-   * layer's highlighter then scrolls the selected match into view (scrollMatchIntoView, which
-   * acts only while _scrollMatches is set) - and the controller's count sent again.
-   */
+  /** Make a hit the current match and show it (later steps go on from it). */
   function select(hit: PdfSearchHit) {
-    const viewer = pdf.viewer.value
-    if (!viewer) return
-    pdf.jumpHistory.pushCurrentPosition()
-    const previousPage = fc._selected.pageIdx
-    fc._selected.pageIdx = fc._offset.pageIdx = hit.pageIndex
-    fc._selected.matchIdx = fc._offset.matchIdx = hit.matchIndex
-    fc._offset.wrapped = false
-    fc._highlightMatches = true
-    fc._scrollMatches = true
-    if (previousPage !== -1 && previousPage !== hit.pageIndex) {
-      pdf.eventBus.dispatch('updatetextlayermatches', { source: pdf.findController, pageIndex: previousPage })
-    }
-    viewer.currentPageNumber = hit.pageIndex + 1
-    pdf.eventBus.dispatch('updatetextlayermatches', { source: pdf.findController, pageIndex: hit.pageIndex })
-    let raw = hit.matchIndex + 1
-    for (let p = 0; p < hit.pageIndex; p++) raw += fc.pageMatches[p]?.length ?? 0
-    pdf.eventBus.dispatch('updatefindmatchescount', {
-      source: pdf.findController,
-      matchesCount: { current: raw, total: fc._matchesCountTotal },
-    })
+    const index = search.matches.value.indexOf(hit.pageIndex, hit.matchIndex)
+    if (index >= 0) search.select(index)
   }
 
   return { hits, searching, hasQuery, snippetOf, select }

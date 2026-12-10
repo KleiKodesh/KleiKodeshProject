@@ -5,12 +5,9 @@ import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
-import PdfFindOptions from './PdfFindOptions.vue'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { needsSearchLanguage } from '@/utils/searchLanguage'
-import { pdfLanguageSearch } from './pdfLanguageSearch'
-import { logged } from '@/utils/errorLog'
+import { usePdfDocumentSearch } from './usePdfDocumentSearch'
 import PdfReaderToolbar from './PdfReaderToolbar.vue'
 import { usePdfScroller } from './usePdfScroller'
 import { disposeThumbnailEngine, thumbnailEngineFor } from './pdfThumbnailEngine'
@@ -73,7 +70,7 @@ import { AnnotationEditorType } from './usePdfEditing'
 import { usePdfReaderOutput } from './usePdfReaderOutput'
 import { usePdfReaderContextMenu } from './usePdfReaderContextMenu'
 import { usePdfReaderShortcuts } from './usePdfReaderShortcuts'
-import { FindState, ScrollMode, SpreadMode, type ScalePreset } from './usePdfScroller'
+import { ScrollMode, SpreadMode, type ScalePreset } from './usePdfScroller'
 import { usePdfExternalLinks } from './usePdfExternalLinks'
 import PdfPasswordDialog from './PdfPasswordDialog.vue'
 import { usePdfSelectionActions } from './usePdfSelectionActions'
@@ -90,6 +87,8 @@ const props = defineProps<{
   url: string | null
   fileName?: string | null
   filePath?: string | null
+  /** The file the in-document search reads when there is no `filePath` (a HebrewBooks edition's downloaded copy). */
+  searchPath?: string | null
   /** Opens at the outline entry matching this breadcrumb path (a section, "A · B"), when given. */
   outlineTarget?: string | null
   /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
@@ -289,16 +288,19 @@ pdf.viewHistory.onRestoreSidePanel((open) => {
 })
 watch([tocVisible, sideMode], ([open, mode]) => pdf.viewHistory.saveSidePanel(open, mode), { flush: 'sync' })
 const comments = usePdfComments(pdf, computed(() => tocVisible.value && sideMode.value === 'comments'), notes)
-const searchResults = usePdfSearchResults(pdf)
-// The panel opened on its search results (or switched to them) with a query typed but no search
-// running (the bar closed, or a reopened file): run it again, so its results show. A search
-// that is already on is left as it is - running it again would only lose the current match.
-watch(
-  () => tocVisible.value && sideMode.value === 'search',
-  (shown) => {
-    if (shown && query.value.trim() && !searchResults.hasQuery.value) void runQuery(query.value)
-  },
-)
+/**
+ * The in-document search: done wholly in the service (usePdfDocumentSearch - PDFium, its index beside the app), as
+ * FastDocView's; pdf.js only marks the matches on the pages it draws. One plain word: a substring; several words or
+ * operator signs: the library search's query language (a folder search's hit opened here keeps that search's options).
+ */
+const docSearch = usePdfDocumentSearch(pdf, {
+  filePath: () => props.filePath ?? props.searchPath ?? null,
+  languageOptions: (text) =>
+    props.initialSearch && props.initialSearch.query.trim() === text.trim()
+      ? props.initialSearch
+      : { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered },
+})
+const searchResults = usePdfSearchResults(pdf, docSearch)
 const bookmarksOwner = computed(() => pdfBookmarksKey(props.filePath || props.url || ''))
 /** The top of the view: page and the y there in PDF units (PDF.js's view location). */
 let viewTop: { pageNumber: number; top?: number } | null = null
@@ -426,32 +428,11 @@ function onOrganizerSaved() {
   if (url) void pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
 }
 
-// Search: the book view's ReadingSearchBar, driving PDF.js's find controller.
+// Search: the book view's ReadingSearchBar, driving the service's search (docSearch).
 const searchVisible = ref(false)
-const query = ref('')
-/** Bumped by every query change and close: a language search still reading pages for an older one is dropped. */
-let languageGeneration = 0
-/** Runs the bar's query: several words or operator signs in the library search's query language, else PDF.js's find. */
-async function runQuery(q: string) {
-  const generation = ++languageGeneration
-  const doc = pdf.pdfDocument.value
-  if (!needsSearchLanguage(q) || !doc) {
-    pdf.setLanguageMatches(null)
-    pdf.find(q)
-    return
-  }
-  const opened = props.initialSearch && props.initialSearch.query.trim() === q.trim() ? props.initialSearch : null
-  const options = opened ?? { maxWordDistance: settingsStore.searchMaxWordDistance, requireOrdered: settingsStore.searchRequireOrdered }
-  const isCurrent = () => generation === languageGeneration && pdf.pdfDocument.value === doc
-  const matches = await pdfLanguageSearch(doc, q, options, isCurrent).catch(logged('PdfReaderView: pdfLanguageSearch', null))
-  if (!isCurrent()) return
-  pdf.setLanguageMatches(matches)
-  pdf.find(q)
-}
+const query = docSearch.query
 function onQueryChange(q: string) {
   query.value = q
-  if (q.trim()) void runQuery(q)
-  else { languageGeneration++; pdf.clearFind() }
 }
 // A folder search's hit opened here: its query in the open bar (like FastDocView), once the document is loaded.
 watch(
@@ -465,8 +446,7 @@ watch(
 )
 function closeSearch() {
   searchVisible.value = false
-  languageGeneration++
-  pdf.clearFind()
+  docSearch.clear()
   container.value?.focus({ preventScroll: true })
 }
 function toggleSearch() {
@@ -483,7 +463,7 @@ function openSearchWithSelection() {
 /** F3 / Shift+F3: the next / previous match of the current query. */
 function findAgain(previous: boolean): boolean {
   if (!searchVisible.value || !query.value.trim()) return false
-  pdf.find(query.value, true, previous)
+  docSearch.step(previous ? 'backward' : 'forward')
   return true
 }
 /** Why the document did not open, in the reader's words (pdfLoadErrors). */
@@ -496,15 +476,11 @@ const loadFailureText = computed(() => {
   if (f.kind === 'password') return t('pdfReader.load.passwordCancelled')
   return t('pdfReader.load.unknown', { message: f.message })
 })
-/** PDF.js's find state as a note in the search bar: nothing found, or the search wrapped. */
-const findStatus = computed<{ text: string; danger: boolean } | null>(() => {
-  if (!query.value.trim()) return null
-  if (pdf.findState.value === FindState.NOT_FOUND) return { text: t('pdfReader.findState.notFound'), danger: true }
-  if (pdf.findState.value === FindState.WRAPPED) {
-    return { text: t(pdf.findWrappedPrevious.value ? 'pdfReader.findState.wrappedTop' : 'pdfReader.findState.wrappedBottom'), danger: false }
-  }
-  return null
-})
+/** The search bar's note: nothing found once the whole document was searched. */
+const findStatus = computed<{ text: string; danger: boolean } | null>(() =>
+  query.value.trim() && !docSearch.isSearching.value && docSearch.matchCount.value === 0
+    ? { text: t('pdfReader.findState.notFound'), danger: true }
+    : null)
 
 // Right-click / long-press menu, print, save and the keyboard - the old PDF viewer's.
 const paneNavigation = usePaneNavigation()
@@ -864,10 +840,6 @@ usePdfReaderShortcuts(root, container, pdf, {
   cycleOcrScript: () => pdfOcrStore.setScript(cycle<OcrScript>(['hebrew', 'rashi', 'mixed', 'english'], pdfOcrStore.script)),
   toggleOcrForce: () => pdfOcrStore.toggleSkipExistingText(),
   searchVisible: () => searchVisible.value,
-  toggleFindOption: (option) => {
-    pdf.findOptions.value = { ...pdf.findOptions.value, [option]: !pdf.findOptions.value[option] }
-    if (query.value.trim()) void runQuery(query.value)
-  },
   // The toolbar dropdowns' order (PdfReaderToolbar).
   cycleFit: () => pdf.setPreset(cycle<ScalePreset>(['page-width', 'auto', 'page-actual', 'page-fit'], pdf.preset.value)),
   cycleScroll: () => pdf.setScrollMode(cycle([ScrollMode.VERTICAL, ScrollMode.PAGE, ScrollMode.HORIZONTAL, ScrollMode.WRAPPED], pdf.scrollMode.value)),
@@ -999,13 +971,13 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
           :hits="searchResults.hits.value"
           :searching="searchResults.searching.value"
           :has-query="searchResults.hasQuery.value"
-          :current-match="pdf.currentMatch.value"
+          :current-match="docSearch.matchCount.value ? docSearch.currentMatch.value + 1 : 0"
           :snippet-of="searchResults.snippetOf"
           :label-of="pdf.pageLabel"
           :query="query"
           @select="onSearchHitSelect"
           @query-change="onQueryChange"
-          @next="(previous) => query.trim() && pdf.find(query, true, previous)"
+          @next="(previous) => query.trim() && docSearch.step(previous ? 'backward' : 'forward')"
         />
         <PdfReaderThumbnails
           v-else-if="pdf.pdfDocument.value"
@@ -1026,8 +998,8 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
         history-key="pdf-reader-search"
         :visible="searchVisible"
         :toolbar-position="toolbarPosition"
-        :match-count="query.trim() ? pdf.matchCount.value : -1"
-        :current-match="Math.max(0, pdf.currentMatch.value - 1)"
+        :match-count="query.trim() && !docSearch.isSearching.value && docSearch.matchCount.value === 0 ? 0 : docSearch.matchCount.value || -1"
+        :current-match="docSearch.currentMatch.value"
         :status-message="findStatus?.text ?? null"
         :status-danger="findStatus?.danger ?? false"
         :commentary-visible="false"
@@ -1036,13 +1008,9 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
         :query="query"
         @close="closeSearch"
         @query-change="onQueryChange"
-        @next="pdf.find(query, true, false)"
-        @prev="pdf.find(query, true, true)"
-      >
-        <template #options>
-          <PdfFindOptions v-model="pdf.findOptions.value" @update:model-value="query.trim() && runQuery(query)" />
-        </template>
-      </ReadingSearchBar>
+        @next="docSearch.step('forward')"
+        @prev="docSearch.step('backward')"
+      />
       <!-- PDFViewer needs an absolutely positioned scroll container holding a .pdfViewer element. -->
       <div
         ref="container"

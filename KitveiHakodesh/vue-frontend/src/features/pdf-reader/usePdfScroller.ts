@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref, shallowRef, type Ref } from 'vue'
 import { AnnotationLayer, GlobalWorkerOptions, PDFWorker, PasswordResponses, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
-import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { classifyPdfLoadError, reportPdfLoadFailure, type PdfLoadFailure } from './pdfLoadErrors'
 import { createPdfJumpHistory } from './pdfJumpHistory'
 import 'pdfjs-dist/web/pdf_viewer.css'
@@ -13,7 +13,6 @@ import { usePdfPixelSnap } from './usePdfPixelSnap'
 import { usePdfPageMemory } from './usePdfPageMemory'
 import { usePdfViewHistory } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
-import { linkPdfSearchIndex } from './pdfSearchIndexLink'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
@@ -75,7 +74,7 @@ export const MIN_SCALE = 0.25
 export const MAX_SCALE = 5
 const SCALE_STEP = 1.1
 
-export { FindState, ScrollMode, SpreadMode }
+export { ScrollMode, SpreadMode }
 
 /** A reader's place in a document (usePdfScroller's viewState / open(source, keep)). */
 export interface ViewState {
@@ -100,22 +99,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   // system browser); link / outline jumps keep the reader's zoom.
   const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK, ignoreDestinationZoom: true })
   const findController = new PDFFindController({ eventBus, linkService })
-  /**
-   * A query-language search's answer (pdfLanguageSearch): PDF.js finds its matched WORDS, on the matching pages only -
-   * a page where the whole query does not hold shows and counts nothing, so the count, marks and next / prev agree.
-   * Null: PDF.js's own find of the typed text.
-   */
-  let languageMatches: { words: string[]; pages: Set<number> } | null = null
-  {
-    const controller = findController as unknown as { match: (query: unknown, content: string, pageIndex: number) => unknown }
-    const ownMatch = controller.match.bind(controller)
-    controller.match = (query, content, pageIndex) =>
-      languageMatches && !languageMatches.pages.has(pageIndex) ? [] : ownMatch(query, content, pageIndex)
-  }
-  /** Sets (or drops, null) the query-language answer the next find uses. */
-  function setLanguageMatches(matches: { words: string[]; pages: Set<number> } | null) {
-    languageMatches = matches
-  }
   // Page canvases on whole screen pixels: no browser resampling, text as sharp as drawn.
   usePdfPixelSnap(container, eventBus)
   /** Signature and comment managers for PDF.js's editors (dialogs: PdfEditDialogs.vue). */
@@ -146,8 +129,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const preset = ref<ScalePreset | null>('page-width')
   const scrollMode = ref<number>(ScrollMode.VERTICAL)
   const spreadMode = ref<number>(SpreadMode.NONE)
-  const matchCount = ref(0)
-  const currentMatch = ref(0)
   const loadError = ref<string | null>(null)
   /** The document's page labels (e.g. roman front matter), or null when they are just the page numbers. */
   const pageLabels = shallowRef<string[] | null>(null)
@@ -159,10 +140,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const loadProgress = ref(Number.NaN)
   /** A protected document waiting for its password (PdfPasswordDialog). */
   const passwordRequest = shallowRef<{ incorrect: boolean; submit: (password: string) => void; cancel: () => void } | null>(null)
-  /** PDF.js's find state (FindState) of the last search step, null before any. */
-  const findState = ref<number | null>(null)
-  /** The last step went past the end (or start, `findPrevious`) and wrapped. */
-  const findWrappedPrevious = ref(false)
   /** Back / forward between the places jumps left (pdfJumpHistory). */
   const jumpHistory = createPdfJumpHistory(eventBus, viewer)
   // Drawn pages kept: 3; idle cleanup after 5 s; a jump cancels draws left behind (the old viewer's tuning).
@@ -183,16 +160,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     applyHorizontalDirection()
   })
   eventBus.on('spreadmodechanged', (e: { mode: number }) => (spreadMode.value = e.mode))
-  eventBus.on('updatefindmatchescount', (e: { matchesCount: { current: number; total: number } }) => {
-    matchCount.value = e.matchesCount.total
-    currentMatch.value = e.matchesCount.current
-  })
-  eventBus.on('updatefindcontrolstate', (e: { state: number; previous?: boolean; matchesCount: { current: number; total: number } }) => {
-    findState.value = e.state
-    findWrappedPrevious.value = !!e.previous
-    matchCount.value = e.matchesCount.total
-    currentMatch.value = e.matchesCount.current
-  })
 
   function ensureViewer(): PDFViewer {
     if (viewer.value) return viewer.value
@@ -249,8 +216,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     pagesinit: 85,
     'first page drawn': 100,
   }
-  /** Detaches the open document's search index (pdfSearchIndexLink.ts). */
-  let unlinkSearchIndex: (() => void) | null = null
   /** The open document's range transport (file size, byte ranges); null when opened by url or bytes. */
   const rangeTransport = shallowRef<PdfRangeTransport | null>(null)
   /**
@@ -405,8 +370,6 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       scrollMode.value = v.scrollMode
       spreadMode.value = v.spreadMode
       linkService.setDocument(doc)
-      unlinkSearchIndex?.()
-      unlinkSearchIndex = linkPdfSearchIndex(doc, findController, () => generation === openGeneration && pdfDocument.value === doc, range?.size)
       void scriptingManager.setDocument(doc)
       const stored = keep ? null : viewHistory.begin(doc)
       if (keep) void viewHistory.begin(doc)
@@ -526,43 +489,10 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   }
   const setSpreadMode = (m: number) => viewer.value && (viewer.value.spreadMode = m)
 
-  /** Find with PDF.js's own highlighting; `again` steps to the next / previous match of the same query. */
-  /** PDF.js's find options (the search bar's options menu). */
-  const findOptions = ref({ highlightAll: true, caseSensitive: false, entireWord: false, matchDiacritics: false })
-  /** The first search step since the bar opened remembers the place for Back (pdfJumpHistory). */
-  let findPushedHistory = false
-  function find(query: string, again = false, previous = false) {
-    if (!findPushedHistory) {
-      findPushedHistory = true
-      jumpHistory.pushCurrentPosition()
-    }
-    if (!again) findState.value = null
-    eventBus.dispatch('find', {
-      source: null,
-      type: again ? 'again' : '',
-      // a language answer's words (none matched: the typed text, which every page then declines), each as a whole word
-      query: languageMatches ? (languageMatches.words.length ? languageMatches.words : [query]) : query,
-      caseSensitive: findOptions.value.caseSensitive,
-      entireWord: languageMatches ? true : findOptions.value.entireWord,
-      highlightAll: findOptions.value.highlightAll,
-      findPrevious: previous,
-      matchDiacritics: findOptions.value.matchDiacritics,
-    })
-  }
-  function clearFind() {
-    eventBus.dispatch('findbarclose', { source: null })
-    languageMatches = null
-    findPushedHistory = false
-    findState.value = null
-    matchCount.value = 0
-    currentMatch.value = 0
-  }
 
   onBeforeUnmount(() => {
     // An open still running is superseded: its destroyed loading task must not be reported as a failed load.
     openGeneration++
-    unlinkSearchIndex?.()
-    unlinkSearchIndex = null
     void scriptingManager.setDocument(null)
     pageMemory.dispose()
     viewer.value?.cleanup()
@@ -580,12 +510,12 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
 
   return {
     eventBus, viewer, pdfDocument, open, openedPassword: () => openedPassword, viewHistory, viewState, loadError, editManagers,
-    loadFailure, retryOpen, loading, loadProgress, passwordRequest, jumpHistory, findState, findWrappedPrevious,
+    loadFailure, retryOpen, loading, loadProgress, passwordRequest, jumpHistory,
     pageNumber, pageCount, goToPage, jumpToPage, goToDestination, pageLabels, pageLabel, goToPageLabel, scriptAlerts,
     scale, zoomIn, zoomOut, zoomBy, setScale, fitWidth, preset, setPreset,
     rotation, rotate,
     scrollMode, setScrollMode, horizontalDirection, setHorizontalDirection, spreadMode, setSpreadMode,
-    find, findOptions, clearFind, setLanguageMatches, matchCount, currentMatch, findController, rangeTransport,
+    findController, rangeTransport,
   }
 }
 

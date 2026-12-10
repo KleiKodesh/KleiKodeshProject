@@ -1,18 +1,17 @@
 import type { Ref } from 'vue'
-import { searchIndexKeysFor } from './pdfSearchIndexLink'
 import { onBeforeUnmount } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
-import { PDFSearchIndexStore } from 'pdfjs-dist/web/pdf_viewer.mjs'
-import { ViewHistory } from './pdfjs/view_history.js'
+import { serviceCall } from '@/webview-host/serviceClient'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { logged } from '@/utils/errorLog'
 
 /**
- * Every PDF reopens where it was left (the old viewer's behaviour): PDF.js's own ViewHistory
- * (localStorage "pdfjs.history", the last 20 files, keyed by the document fingerprint), with the
- * restore / save glue of PDF.js's web/app.js (load: getMultiple -> setInitialView; save:
+ * Every PDF reopens where it was left (the old viewer's behaviour): PDF.js's ViewHistory model,
+ * kept by the service beside the app (Core PdfViewHistoryStore, keyed by the document fingerprint),
+ * so every window, the desktop app and the Word add-in share it; with the restore / save glue of
+ * PDF.js's web/app.js (load: getMultiple -> setInitialView; save:
  * onUpdateViewarea, onViewerModesChanged, onSidebarViewChanged).
  *
  * Stored per file: page, zoom (percent or preset name), scrollLeft, scrollTop, rotation,
@@ -35,19 +34,27 @@ export interface StoredView {
   spreadMode: number
 }
 
-/**
- * The one place a document's ViewHistory is made. When the fork's sidecar index lands, its
- * ViewHistory constructor also prunes the stored sidecars (pdf_sidecar_store retainOnly), so the
- * sidecar code must share this instance / lifecycle: hook it here.
- */
-export function createViewHistory(fingerprint: string) {
-  const history = new ViewHistory(fingerprint)
-  // A file's search index (pdfSearchIndexLink.ts) lives as long as its view history entry.
-  void history._initializedPromise.then(() => {
-    const files = (history.database as { files?: { fingerprint: string }[] }).files ?? []
-    return PDFSearchIndexStore.retainOnly(searchIndexKeysFor(files.map((f) => f.fingerprint)))
-  }).catch(logged('usePdfViewHistory: createViewHistory'))
-  return history
+/** One document's stored view, read and saved through the service (as PDF.js's ViewHistory: getMultiple / setMultiple). */
+export class ServiceViewHistory {
+  private readonly loaded: Promise<Record<string, unknown>>
+  constructor(private readonly fingerprint: string) {
+    this.loaded = serviceCall<string | null>('pdfViewHistoryGet', { fingerprint })
+      .then((json) => (json ? (JSON.parse(json) as Record<string, unknown>) : {}))
+  }
+  async getMultiple(defaults: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const file = await this.loaded
+    const values: Record<string, unknown> = {}
+    for (const name in defaults) values[name] = file[name] !== undefined ? file[name] : defaults[name]
+    return values
+  }
+  async setMultiple(properties: Record<string, unknown>): Promise<void> {
+    const file = await this.loaded.catch((error: unknown) => {
+      console.error('usePdfViewHistory: the stored view could not be read', error)
+      return {} as Record<string, unknown>
+    })
+    Object.assign(file, properties)
+    await serviceCall('pdfViewHistorySet', { fingerprint: this.fingerprint, properties: JSON.stringify(properties) })
+  }
 }
 
 const isValidRotation = (a: unknown) => Number.isInteger(a) && (a as number) % 90 === 0
@@ -55,7 +62,7 @@ const isValidScrollMode = (m: number) => Number.isInteger(m) && m >= 0 && m <= 3
 const isValidSpreadMode = (m: number) => Number.isInteger(m) && m >= 0 && m <= 2
 
 export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: EventBus, linkService: PDFLinkService) {
-  let store: ViewHistory | null = null
+  let store: ServiceViewHistory | null = null
   /** As app.js isInitialViewSet: nothing is saved until the stored view was applied. */
   let initialViewSet = false
   /** True while the reading state is not the reader's own (presentation mode). */
@@ -107,7 +114,7 @@ export function usePdfViewHistory(container: Ref<HTMLElement | null>, eventBus: 
     flush()
     initialViewSet = false
     scrolling = false
-    store = createViewHistory(doc.fingerprints[0] as string)
+    store = new ServiceViewHistory(doc.fingerprints[0] as string)
     return store.getMultiple({
       page: null,
       zoom: 'auto',

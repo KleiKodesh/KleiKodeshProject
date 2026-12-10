@@ -1219,6 +1219,25 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.UserSpace.UserSpaceTextLanguageSearch.Search(
                         MsgPack.De<global::KitveiHakodesh.Core.UserSpace.TextLanguageSearchArgs>(req.Args))));
 
+                // The PDF reader's in-document search: one bounded step over the file's pages, read with PDFium (Core).
+                case "pdfDocumentSearch":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfDocumentSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfDocumentSearch.Search(
+                        a.Path, a.Query, a.MatchCase, a.FromPage, a.MaxPages, a.Language, a.MaxWordDistance ?? int.MaxValue, a.RequireOrdered, ct)));
+                }
+
+                // Where each PDF was left (page, zoom, modes): one store beside the app for every window and host (Core).
+                case "pdfViewHistoryGet":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfViewHistoryStore.Get(
+                        MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfViewHistoryArgs>(req.Args).Fingerprint)));
+                case "pdfViewHistorySet":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfViewHistoryArgs>(req.Args);
+                    global::KitveiHakodesh.Core.PdfText.PdfViewHistoryStore.Set(a.Fingerprint, a.Properties ?? "{}");
+                    return RpcResponse.Ok(MsgPack.Ser(true));
+                }
+
                 // The in-book search in the library search's query language (Core); Language=false: use the substring search.
                 case "linesLanguageSearch":
                 {

@@ -1426,7 +1426,7 @@ export function notifyTabIcons(icons: { key: string; png: string }[]): void {
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
 export type HbPdfFetchResult =
-  | { url: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
+  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
   | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; error?: undefined }
   | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; error?: string }
 
@@ -1452,7 +1452,7 @@ export async function fetchHbPdfUrl(
       detail?: string
     }>('triggerHbDownload', { bookId, localFolder: localFolder || '', isOnline: isOnline !== false })
     const url = await servedPdfUrl(r)
-    if (url) return { url }
+    if (url) return { url, path: r?.path || undefined }
     // The user aborted the download; nothing to show.
     if (r?.cancelled) return { cancelled: true }
     console.error(`[hb-download] book ${bookId} failed:

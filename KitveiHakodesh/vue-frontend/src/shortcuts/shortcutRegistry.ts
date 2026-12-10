@@ -181,7 +181,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'pdf.ocrScript', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyS'], label: P + 'shortcuts.ocrScript', fixed: true },
   { id: 'pdf.ocrForce', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyF'], label: 'pdfViewer.ocr.forceTitle', fixed: true },
   { id: 'pdf.closeBar', group: 'pdf', scope: 'pdfView', defaults: ['Escape'], label: P + 'shortcuts.closeBar', fixed: true },
-  { id: 'pdf.findOptions', group: 'pdf', scope: 'pdfView', defaults: ['Alt+KeyA', 'Alt+KeyC', 'Alt+KeyE', 'Alt+KeyM'], label: P + 'shortcuts.findOptions', fixed: true },
   { id: 'pdf.bookmark', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+Shift+KeyD'], label: P + 'panel.addBookmark', fixed: true },
   { id: 'pdf.organizer', group: 'pdf', scope: 'pdfView', defaults: ['KeyG'], label: 'pdfOrganizer.toggle', fixed: true },
   { id: 'pdf.pageManage', group: 'pdf', scope: 'pdfView', defaults: ['Ctrl+KeyC', 'Ctrl+KeyX', 'Delete'], label: P + 'shortcuts.pageManage', fixed: true },

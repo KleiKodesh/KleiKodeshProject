@@ -167,6 +167,25 @@ namespace KitveiHakodesh.Core.SeforimDb
             return sb.ToString();
         }
 
+        /// <summary>Plain text (no markup: a PDF page) as the search reads it - diacritics dropped, quotes / maqaf /
+        /// presentation forms folded as in <see cref="CountIn"/>. Matched with a <see cref="Matcher"/> of
+        /// <see cref="NormalizeQuery"/>.</summary>
+        public static string PlainSearchText(string text)
+        {
+            var sb = new System.Text.StringBuilder(text.Length);
+            foreach (char ch in text)
+                if (!IsIgnoredMark(ch)) sb.Append(FoldChar(ch));
+            return sb.ToString();
+        }
+
+        /// <summary>Occurrences of the matcher's needle in text already read by <see cref="PlainSearchText"/>.</summary>
+        public static int CountInPlain(string searchText, Matcher matcher)
+        {
+            matcher.Reset();
+            foreach (char ch in searchText) matcher.Feed(ch);
+            return matcher.Count;
+        }
+
         /// <summary>Hebrew diacritics and cantillation dropped by the search (the maqaf is kept).</summary>
         private static bool IsIgnoredMark(char c) => c >= '֑' && c <= 'ׇ' && c != '־';
 

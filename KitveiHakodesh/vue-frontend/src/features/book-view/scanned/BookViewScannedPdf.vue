@@ -50,6 +50,8 @@ const settings = useSettingsStore()
 
 // ── The PDF's address ────────────────────────────────────────────────────────
 const url = ref<string | null>(null)
+/** A HebrewBooks edition's file on disk (the service's copy): searched in place, never saved to. */
+const hbPath = ref<string | null>(null)
 const failure = ref<string | null>(null)
 /** The file registered with the host for this view: given back when it goes. */
 let registeredPath: string | null = null
@@ -136,13 +138,17 @@ async function resolve(source: ScannedPdfSource) {
   const token = ++resolveToken
   releaseFile()
   url.value = null
+  hbPath.value = null
   failure.value = null
   if (source.filePath) return openFile(source.filePath, token)
   if (source.talmudBookId) return downloadTalmudScan(source.talmudBookId, token)
   if (source.hbId) {
     const res = await fetchHbPdfUrl(source.hbId, settings.hebrewBooksLocalFolder || undefined, navigator.onLine)
     if (token !== resolveToken) return
-    if (res.url) url.value = res.url
+    if (res.url) {
+      url.value = res.url
+      hbPath.value = res.path ?? null
+    }
     else if (!res.cancelled) {
       failure.value = res.noInternet ? t('hebrewBooks.error.noInternet')
         : res.notFound ? t('hebrewBooks.error.notOnServer')
@@ -238,6 +244,7 @@ watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
         :url="url"
         :file-name="source.title"
         :file-path="source.filePath ?? null"
+        :search-path="hbPath"
         :outline-target="outlineTarget"
         :book="book"
         @loading="viewerLoading = $event"

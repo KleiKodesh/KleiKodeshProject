@@ -4,7 +4,6 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfSideMode } from './pdfSideModes'
-import type { PdfFindOptionsModel } from './PdfFindOptions.vue'
 
 /**
  * Every PDF view control's key, as its tooltip shows it (the book view's "Label (Key)").
@@ -53,7 +52,6 @@ export const PDF_KEYS = {
   editTool: { highlight: 'Alt+H', text: 'Alt+T', draw: 'Alt+D', image: 'Alt+I', signature: 'Alt+G', note: 'Alt+N' },
   ocrScript: 'Alt+S',
   ocrForce: 'Alt+F',
-  find: { highlightAll: 'Alt+A', caseSensitive: 'Alt+C', entireWord: 'Alt+E', matchDiacritics: 'Alt+M' } as Record<keyof PdfFindOptionsModel, string>,
 } as const
 
 /** "Label (Key)" - the book view's tooltip form; a label that already names its key is left as is. */
@@ -61,7 +59,6 @@ export const withKey = (label: string, key?: string) => (!key || label.includes(
 
 export type PdfEditTool = 'highlight' | 'text' | 'draw' | 'image' | 'signature' | 'note'
 const EDIT_KEYS: Record<string, PdfEditTool> = { KeyH: 'highlight', KeyT: 'text', KeyD: 'draw', KeyI: 'image', KeyG: 'signature', KeyN: 'note' }
-const FIND_KEYS: Record<string, keyof PdfFindOptionsModel> = { KeyA: 'highlightAll', KeyC: 'caseSensitive', KeyE: 'entireWord', KeyM: 'matchDiacritics' }
 
 /**
  * The PDF view's keyboard: PDF.js's own viewer keys (as the old viewer had them) plus the
@@ -100,7 +97,6 @@ export function usePdfReaderShortcuts(
     cycleOcrScript: () => void
     toggleOcrForce: () => void
     searchVisible: () => boolean
-    toggleFindOption: (option: keyof PdfFindOptionsModel) => void
     cycleFit: () => void
     cycleScroll: () => void
     cycleSpread: () => void
@@ -175,9 +171,7 @@ export function usePdfReaderShortcuts(
     } else if (!ctrl && e.altKey && !e.shiftKey) {
       // Alt+letter: also while typing (the search box, a text box on the page). Alt+digit is the app's (tabs).
       const tool = EDIT_KEYS[e.code]
-      const find = FIND_KEYS[e.code]
       if (tool && (tool === 'note' || actions.editVisible())) actions.editTool(tool)
-      else if (find && actions.searchVisible()) actions.toggleFindOption(find)
       else if (e.code === 'KeyS' && actions.ocrActive()) actions.cycleOcrScript()
       else if (e.code === 'KeyF' && actions.ocrActive()) actions.toggleOcrForce()
       else handled = false
