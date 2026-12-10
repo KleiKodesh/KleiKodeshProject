@@ -676,7 +676,8 @@ impl<'a> P<'a> {
             Align::Stretch,
             vec![
                 self.page_title(&format!("{}{}", self.tr("מה חדש בגרסה ", "What's new in version "), app.version), "", false),
-                Node::scroll(0, Node::vbox(4.0, NONE, Align::Stretch, lines)).vstretch(1.0),
+                // The scroll bar (14 px) sits on the right edge; wrapped lines keep clear of it.
+                Node::scroll(0, Node::vbox(4.0, [0.0, 0.0, 14.0, 0.0], Align::Stretch, lines)).vstretch(1.0),
             ],
         )
         .vstretch(1.0);
