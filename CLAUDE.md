@@ -40,6 +40,8 @@ portable, dev). Registry settings and file associations are outside this rule; a
 
 - Main folder: commit your own files only (`git commit -o <paths>`), promptly, on master;
   no pull/push unless outside the main tree or the user asks.
+- Cloud sessions: commit and push straight to master; never push the session's `claude/*`
+  branch, even when the stop hook reports unpushed commits on it (user, 2026-12-10).
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
