@@ -567,6 +567,12 @@
                         </TextBlock.Style>
                     </TextBlock>
 
+                    <!-- Run-in footnotes (FootnoteLayout\RunInFootnotes), per document -->
+                    <CheckBox Content="{x:Static p:Strings.FtnRunIn}" ToolTip="{x:Static p:Strings.TipFtnRunIn}"
+                              IsChecked="{Binding FootnoteLayoutViewModel.RunIn}"
+                              IsEnabled="{Binding FootnoteLayoutViewModel.IsRunInAvailable}" Margin="0,8,0,2"/>
+                    <TextBlock Text="{x:Static p:Strings.FtnRunInNote}" TextWrapping="Wrap" Opacity="0.65" Margin="0,0,0,0"/>
+
                 </StackPanel>
             </StackPanel>
 

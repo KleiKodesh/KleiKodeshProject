@@ -89,4 +89,7 @@ To edit its formatting, use Word's built-in style editor.</value></data>
   <data name="FtnGapPoints" xml:space="preserve"><value>Gap (pt)</value></data>
   <data name="FtnLayoutUnavailable" xml:space="preserve"><value>Not available for this Word version.</value></data>
   <data name="FtnGapNote" xml:space="preserve"><value>Note: the chosen gap shows only where KleiKodesh is installed. On another computer, in Word Online, or in a PDF made without the add-in, the footnote columns go back to Word's 0.5" gap.</value></data>
+  <data name="FtnRunIn" xml:space="preserve"><value>Run-in footnotes (this document)</value></data>
+  <data name="TipFtnRunIn" xml:space="preserve"><value>Footnotes on the same page follow one another in one paragraph, instead of a new line for each note.</value></data>
+  <data name="FtnRunInNote" xml:space="preserve"><value>Run-in shows only where KleiKodesh is installed (and in PDFs made there). The file is saved with ordinary footnotes, so elsewhere they look as usual. While formatting marks (¶) are shown, footnotes look as usual.</value></data>
 </root>
