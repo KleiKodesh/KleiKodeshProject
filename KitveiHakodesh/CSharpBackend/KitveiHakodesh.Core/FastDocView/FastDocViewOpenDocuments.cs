@@ -79,6 +79,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 BlockCount = document.BlockCount,
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
+                SettledBlockCount = SettledBlockCountOf(document),
                 IsRightToLeft = document.IsRightToLeft,
                 Stylesheet = document.Stylesheet,
                 HeadingCount = document.Headings.Count,
@@ -267,6 +268,11 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     /// <summary>Page text width and top / bottom margins per section (index-time data); the known ones while the index builds.</summary>
     public List<FastDocViewSection> Sections(string documentId) => Use(documentId, SectionsOf);
 
+    /// <summary>Blocks whose section is final (<see cref="global::FastDocView.IWordDocumentWithSectionReach"/>): the paged view lays out
+    /// none past it while the index builds. Formats that know a section where it begins: every known block.</summary>
+    private static int SettledBlockCountOf(IWordWindowedDocument document) =>
+        document is global::FastDocView.IWordDocumentWithSectionReach reach && !document.IsIndexComplete ? reach.SettledBlockCount : document.KnownBlockCount;
+
     private static List<FastDocViewSection> SectionsOf(IWordWindowedDocument document)
     {
         var sections = new List<FastDocViewSection>(document.Sections.Count);
@@ -429,6 +435,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             {
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
+                SettledBlockCount = SettledBlockCountOf(document),
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
                 Sections = sectionsVersion == version ? [] : sections,

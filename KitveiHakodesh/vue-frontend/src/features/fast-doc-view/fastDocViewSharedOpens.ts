@@ -101,12 +101,15 @@ export function summaryWithScanState(current: FastDocViewSummary, state: FastDoc
     ? state.sectionsVersion > current.sectionsVersion
     : !sameSections(state.sections, current.sections))
   if (!takeSections && state.knownBlockCount <= current.knownBlockCount && (current.isIndexComplete || !state.isIndexComplete) &&
-      state.footnoteCount <= current.footnoteCount && state.endnoteCount <= current.endnoteCount) return current
+      state.footnoteCount <= current.footnoteCount && state.endnoteCount <= current.endnoteCount &&
+      (state.settledBlockCount ?? 0) <= (current.settledBlockCount ?? 0)) return current
   return {
     ...current,
     blockCount: Math.max(current.blockCount, state.knownBlockCount),
     knownBlockCount: Math.max(current.knownBlockCount, state.knownBlockCount),
     isIndexComplete: current.isIndexComplete || state.isIndexComplete,
+    // blocks whose section is final (the Pages view lays out none past it while the index builds); only grows
+    settledBlockCount: state.settledBlockCount == null ? current.settledBlockCount : Math.max(current.settledBlockCount ?? 0, state.settledBlockCount),
     footnoteCount: Math.max(current.footnoteCount, state.footnoteCount),
     endnoteCount: Math.max(current.endnoteCount, state.endnoteCount),
     sections: takeSections ? state.sections : current.sections,
