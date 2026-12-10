@@ -120,6 +120,22 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// this many; past it the index is faster.</summary>
         private const int MaxNarrowCandidates = 5000;
 
+        /// <summary>
+        /// RULE (user, 2026-12-10): a fragment of 1-2 letters matches only the START of a word; 3+
+        /// letters match anywhere inside a word. Results are NEVER capped, for any length: a short
+        /// fragment is made fast by matching less (word starts), not by dropping results. The same
+        /// rule holds in the local file search (LocalFileIndex.EngineSearch).
+        /// </summary>
+        internal const int WordStartOnlyMaxLength = 2;
+
+        internal static bool IsWordStartOnly(string fragment) => fragment.Length <= WordStartOnlyMaxLength;
+
+        /// <summary>The fragment's match test on one index word (see <see cref="WordStartOnlyMaxLength"/>).</summary>
+        internal static bool WordMatches(string word, string fragment)
+            => IsWordStartOnly(fragment)
+                ? word.StartsWith(fragment, StringComparison.Ordinal)
+                : word.Contains(fragment, StringComparison.Ordinal);
+
         private readonly string _databasePath;
 
         public HebrewBooksCatalogDbQueries(string databasePath)
@@ -293,14 +309,25 @@ namespace KitveiHakodesh.Core.HebrewBooks
         private static bool AnyWordContains(List<string> words, string fragment)
         {
             foreach (var word in words)
-                if (word.Contains(fragment, StringComparison.Ordinal)) return true;
+                if (WordMatches(word, fragment)) return true;
             return false;
         }
 
-        /// <summary>Ranks of the books with an index word that contains <paramref name="fragment"/>.</summary>
+        /// <summary>Ranks of the books with an index word that contains <paramref name="fragment"/>
+        /// (starts with it, for 1-2 letters: <see cref="WordStartOnlyMaxLength"/>).</summary>
         private static HashSet<int> BooksWithWordContaining(SqliteConnection connection, string fragment)
         {
             var books = new HashSet<int>();
+            if (IsWordStartOnly(fragment))
+            {
+                // 1-2 letters: the words that START with it, one FTS5 prefix query.
+                using var prefix = connection.CreateCommand();
+                prefix.CommandText = SelectBooksMatchingSql;
+                prefix.Parameters.AddWithValue("@match", "\"" + fragment.Replace("\"", "\"\"") + "\"*");
+                using var prefixReader = prefix.ExecuteReader();
+                while (prefixReader.Read()) books.Add(prefixReader.GetInt32(0));
+                return books;
+            }
             var words = new List<string>();
             using (var command = connection.CreateCommand())
             {

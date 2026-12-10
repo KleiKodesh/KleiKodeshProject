@@ -57,11 +57,11 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             /// <summary>SearchUnderFolders on the latest view, every step of it on that one view.</summary>
             public List<PathEntry> SearchUnderFolders(string input, char? drive, IReadOnlyCollection<string>? folders,
-                IList<string>? excludedFolders, int limit, out int total)
+                IList<string>? excludedFolders, int limit, out int total, IReadOnlyCollection<string>? candidatePaths = null)
             {
                 Refresh();
                 _lock.EnterReadLock();
-                try { return EngineSearchUnderFolders(Index, input, drive, folders, excludedFolders, limit, out total); }
+                try { return EngineSearchUnderFolders(Index, input, drive, folders, excludedFolders, limit, out total, candidatePaths); }
                 finally { _lock.ExitReadLock(); }
             }
 
@@ -70,7 +70,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         private static List<PathEntry> EngineSearchUnderFolders(
             DocumentsIndex index, string input, char? drive, IReadOnlyCollection<string>? folders, IList<string>? excludedFolders,
-            int limit, out int total)
+            int limit, out int total, IReadOnlyCollection<string>? candidatePaths = null)
         {
             total = 0;
             var results = new List<PathEntry>();
@@ -83,9 +83,21 @@ namespace KitveiHakodesh.Core.LocalFiles
             // Words of 4+ chars: their trigrams can match a path that lacks the word itself,
             // so the path check re-checks those candidates.
             var checkWords = new List<string>();
-            foreach (var word in words)
+            if (candidatePaths != null)
+            {
+                // Typing narrowed the last search: only its matches can match, so the engine reads
+                // just those (one exact term each). The words are checked per match by the ranker
+                // instead (path substring, add-in name, alias terms: the word clause below, exactly).
+                must.Add("{\"type\":\"terms\",\"field\":\"" + FLD_PATH + "\",\"values\":[" + string.Join(",", candidatePaths.Select(JsonString)) + "]}");
+            }
+            foreach (var word in candidatePaths != null ? Array.Empty<string>() : words)
             {
                 string lower = word.ToLowerInvariant();
+                if (lower.Length <= WordStartOnlyMaxLength)
+                {
+                    must.Add(WordStartQuery(lower));
+                    continue;
+                }
                 var wordPattern = "*" + EscapeWildcard(lower) + "*";
                 // Each word must appear somewhere in the path, the addin_name OR an alias term.
                 must.Add(Bool(should: new[]
@@ -129,8 +141,13 @@ namespace KitveiHakodesh.Core.LocalFiles
             // (a folder above it, Torat Emet).
             var lowerWords = Array.ConvertAll(words, w => w.ToLowerInvariant());
 
+            if (candidatePaths != null)
+            {
+                checkWords.Clear();
+                checkWords.AddRange(lowerWords);
+            }
             var ranker = new EngineFolderRanker(input, SeforimDbCatalogTextNormalizer.TokenizeQuery(input), prefixes,
-                checkWords, lowerWords);
+                checkWords, lowerWords, wordsCheckedHere: candidatePaths != null);
             using (var matches = index.Search(Bool(must: must, mustNot: mustNot), ranker.RequestJson()))
             {
                 ranker.Collect(matches);
@@ -151,6 +168,32 @@ namespace KitveiHakodesh.Core.LocalFiles
                 }
             }
             return results;
+        }
+
+        /// <summary>
+        /// RULE (user, 2026-12-10): a typed word of 1-2 letters matches only the START of a word
+        /// (of the file name, a folder name, the add-in name or an alias); 3+ letters match anywhere
+        /// in the path. Results are NEVER capped, for any length: a short word is made fast by
+        /// matching less (word starts: a term-dictionary range instead of a scan of every path),
+        /// not by dropping results. The same rule holds in HebrewBooks
+        /// (HebrewBooksCatalogDbQueries.WordStartOnlyMaxLength).
+        /// </summary>
+        internal const int WordStartOnlyMaxLength = 2;
+
+        /// <summary>Docs with a word starting with <paramref name="lower"/>: the name and folder
+        /// words, and the add-in name / alias terms (whole names: at their start or after a space).</summary>
+        private static string WordStartQuery(string lower)
+        {
+            string afterSpace = "* " + EscapeWildcard(lower) + "*";
+            return Bool(should: new[]
+            {
+                Prefix(FLD_NAME_WORDS, lower),
+                Prefix(FLD_FOLDER_WORDS, lower),
+                Prefix(FLD_ADDIN_NAME, lower),
+                Wildcard(FLD_ADDIN_NAME, afterSpace),
+                Prefix(FLD_ALIAS_TERMS, lower),
+                Wildcard(FLD_ALIAS_TERMS, afterSpace),
+            });
         }
 
         private static string StoredPath(DocumentMatches matches, ulong address)
@@ -242,6 +285,10 @@ namespace KitveiHakodesh.Core.LocalFiles
             private int _doc;
             private bool OwnName(int w) => _flags.Holds(_doc, 2 * w);
             private bool Alias(int w) => _flags.Holds(_doc, 2 * w + 1);
+            // The word clause's own add-in test (addin_name only), read when the ranker checks the words itself.
+            private bool AddinName(int w) => _flags.Holds(_doc, 2 * _lowerSearchWords.Length + w);
+            /// <summary>The engine matched no word clauses (a narrowed search): every word is checked here.</summary>
+            private readonly bool _wordsCheckedHere;
 
             private readonly List<Entry> _entries = new List<Entry>();
 
@@ -253,8 +300,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             public int Count { get; private set; }
 
             public EngineFolderRanker(string query, List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, List<string> prefixes,
-                List<string> checkWords, string[] lowerSearchWords)
+                List<string> checkWords, string[] lowerSearchWords, bool wordsCheckedHere = false)
             {
+                _wordsCheckedHere = wordsCheckedHere;
                 _prefixKeys = prefixes.Select(p => Encoding.UTF8.GetBytes(p.ToUpperInvariant())).ToArray();
                 _checkWords = checkWords;
                 _upperCheckWords = checkWords.Select(w => w.ToUpperInvariant()).ToArray();
@@ -262,7 +310,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 // checkWords are the typed words longer than 3, in order.
                 _checkWordOf = new int[checkWords.Count];
                 for (int w = 0, cw = 0; w < lowerSearchWords.Length && cw < _checkWordOf.Length; w++)
-                    if (lowerSearchWords[w].Length > 3) _checkWordOf[cw++] = w;
+                    if (wordsCheckedHere || lowerSearchWords[w].Length > 3) _checkWordOf[cw++] = w;
                 _upperSearchWords = new byte[_lowerSearchWords.Length][];
                 _searchWordBit = new ulong[_lowerSearchWords.Length];
                 for (int i = 0; i < _lowerSearchWords.Length; i++)
@@ -341,6 +389,9 @@ namespace KitveiHakodesh.Core.LocalFiles
                     flags.Add(Bool(should: new[] { Wildcard(FLD_ADDIN_NAME, pattern), Wildcard(FLD_NAME_ALIAS_TERMS, pattern) }));
                     flags.Add(Wildcard(FLD_ALIAS_TERMS, pattern));
                 }
+                if (_wordsCheckedHere)
+                    foreach (var word in _lowerSearchWords)
+                        flags.Add(Wildcard(FLD_ADDIN_NAME, "*" + EscapeWildcard(word) + "*"));
                 return "{\"fast\":[\"" + FLD_PATH + "\",\"" + ENG_NAME_SHAPE + "\",\"" + FLD_DATE + "\"],\"positions\":["
                        + string.Join(",", positions) + "],\"presence\":[" + string.Join(",", presence)
                        + "],\"flags\":[" + string.Join(",", flags) + "]}";
@@ -451,7 +502,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 for (int i = 0; i < _checkWords.Count; i++)
                 {
                     int w = _checkWordOf[i];
-                    if (OwnName(w) || Alias(w)) continue;
+                    if (_wordsCheckedHere ? AddinName(w) || Alias(w) : OwnName(w) || Alias(w)) continue;
                     if (fromSortKey)
                     {
                         if (upperPath.IndexOf(_upperCheckWords[i], StringComparison.Ordinal) < 0) return false;

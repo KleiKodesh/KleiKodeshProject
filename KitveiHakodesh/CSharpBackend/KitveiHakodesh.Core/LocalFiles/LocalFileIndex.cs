@@ -656,6 +656,11 @@ namespace KitveiHakodesh.Core.LocalFiles
         public List<PathEntry> Search(string input, char? drive, int limit, out int total)
             => Search(input, drive, folders: null, limit, out total);
 
+        /// <summary><see cref="Search(string, char?, int, out int)"/> over <paramref name="candidatePaths"/>
+        /// only (lower-cased paths, the matches of a search this one narrows): the same matches and order.</summary>
+        public List<PathEntry> SearchWithin(string input, IReadOnlyCollection<string> candidatePaths, int limit, out int total)
+            => _view.SearchUnderFolders(input, drive: null, folders: null, excludedFolders: null, limit, out total, candidatePaths);
+
         /// <summary><see cref="Search(string, char?, int, out int)"/> scoped to files under any of
         /// <paramref name="folders"/> (null = unscoped; an empty list matches nothing).</summary>
         public List<PathEntry> Search(string input, char? drive, IReadOnlyCollection<string> folders, int limit, out int total)

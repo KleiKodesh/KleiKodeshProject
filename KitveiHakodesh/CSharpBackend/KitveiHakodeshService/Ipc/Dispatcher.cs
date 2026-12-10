@@ -1725,7 +1725,7 @@ public sealed class Dispatcher(
                         a.Query ?? "", string.IsNullOrWhiteSpace(a.FileQuery) ? a.Query ?? "" : a.FileQuery,
                         a.LocalFolder, order, a.SegmentMask == 0 ? 15 : a.SegmentMask,
                         catalogToc.Coordinator, locator.Coordinator,
-                        (query, localFolder, limit, token) => hebrewBooks.Search(query, localFolder, limit, supersedePrevious: false, token).Books,
+                        (query, localFolder, limit, token) => hebrewBooks.Search(query, localFolder, limit, supersedePrevious: false, token, quickSearch: true).Books,
                         globalSearchSessions, ct)));
                 }
 

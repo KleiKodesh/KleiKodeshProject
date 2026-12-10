@@ -416,6 +416,8 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
     // ── Public API ────────────────────────────────────────────────────────────
 
+    private readonly LocalFileSearchTypingSession _typingSession = new();
+
     public async Task<LocateDocumentsResult> LocateAsync(string query, int max, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -426,7 +428,12 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         List<PathEntry> entries;
         try
         {
-            entries = index.Search(query, drive: null, limit: max, total: out total);
+            // Typing more of the last query: search only its matches (see LocalFileSearchTypingSession).
+            var candidates = _typingSession.CandidatesFor(index, query);
+            entries = candidates != null
+                ? index.SearchWithin(query, candidates, max, out total)
+                : index.Search(query, drive: null, limit: max, total: out total);
+            if (entries.Count == total) _typingSession.Remember(index, query, entries);
         }
         finally
         {

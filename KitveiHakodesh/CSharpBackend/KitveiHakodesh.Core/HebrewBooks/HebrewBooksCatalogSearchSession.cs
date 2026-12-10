@@ -16,12 +16,33 @@ namespace KitveiHakodesh.Core.HebrewBooks
     ///
     /// Thread-safe: the service may run two searches at once for a moment (the older one is
     /// being cancelled); the last to finish is remembered.
+    ///
+    /// Lives only while the user types: <see cref="TypingPause"/> after the last search the hits
+    /// are dropped, so nothing is held between search sessions.
     /// </summary>
     public sealed class HebrewBooksCatalogSearchSession
     {
+        /// <summary>A pause this long ends the typing: the memory is released.</summary>
+        private static readonly System.TimeSpan TypingPause = System.TimeSpan.FromSeconds(3);
+
         private readonly object _gate = new();
         private List<SeforimDbCatalogTextNormalizer.QueryToken>? _tokens;
         private HashSet<int>? _hits;
+        private readonly System.Threading.Timer _release;
+
+        public HebrewBooksCatalogSearchSession()
+        {
+            _release = new System.Threading.Timer(_ => Forget(), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+        }
+
+        private void Forget()
+        {
+            lock (_gate)
+            {
+                _tokens = null;
+                _hits = null;
+            }
+        }
 
         /// <summary>The previous hits when <paramref name="tokens"/> narrows the previous query, else null.</summary>
         internal HashSet<int>? HitsNarrowedBy(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens)
@@ -47,6 +68,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 _tokens = tokens;
                 _hits = hits;
             }
+            _release.Change(TypingPause, System.Threading.Timeout.InfiniteTimeSpan);
         }
 
         /// <summary>True when every book matching <paramref name="next"/> also matches <paramref name="previous"/>.</summary>
@@ -68,7 +90,14 @@ namespace KitveiHakodesh.Core.HebrewBooks
             {
                 bool inside = false;
                 foreach (var other in within)
-                    if (other.Contains(word, System.StringComparison.Ordinal)) { inside = true; break; }
+                {
+                    // A 1-2 letter word matched word STARTS only (HebrewBooksCatalogDbQueries.WordStartOnlyMaxLength):
+                    // only a word still that short, starting with it, matches a subset of those books.
+                    bool implied = HebrewBooksCatalogDbQueries.IsWordStartOnly(word)
+                        ? HebrewBooksCatalogDbQueries.IsWordStartOnly(other) && other.StartsWith(word, System.StringComparison.Ordinal)
+                        : other.Contains(word, System.StringComparison.Ordinal);
+                    if (implied) { inside = true; break; }
+                }
                 if (!inside) return false;
             }
             return true;

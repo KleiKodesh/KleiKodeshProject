@@ -454,7 +454,8 @@ public sealed partial class SeforimDbCatalogIndex
         var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralQuery, pass.CoveredTitles,
             pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
         ct.ThrowIfCancellationRequested();
-        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants), pass.Scope, pass.Exclude), collector.Request(), ct);
+        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants, extraMust: fuzzy ? null : SurvivorFilter(pass.Tokens, pass.Variants)),
+            pass.Scope, pass.Exclude), collector.Request(), ct);
         sources.Add(matches);   // freed with the search's other match sets, whatever survives
         var entries = collector.Collect(matches);
         if (entries.Count == 0) return entries;
@@ -584,6 +585,29 @@ public sealed partial class SeforimDbCatalogIndex
     /// </summary>
     /// <summary>Words a query may drop: a title without them still matches.</summary>
     private static readonly HashSet<string> OptionalWords = new(StringComparer.Ordinal) { "פרשת" };
+
+    /// <summary>
+    /// The rows the per-structure truncation (RankPass) can keep, asked of the engine so it never
+    /// returns the rest: a title row, a row whose path ADDS a query word to its parent's path
+    /// words, or a row whose parent row is not indexed. Any other row has the same query words, in
+    /// the same order, as its parent, which matches too and sits shallower in the same structure (or is the title):
+    /// the truncation always drops it. A common title word otherwise matches every row of every
+    /// such book (hundreds of thousands), each read and ranked only to be dropped.
+    /// </summary>
+    private static string SurvivorFilter(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, VariantLookup variants)
+    {
+        // Every word the words query can match (WordClause): each alternative's words and their
+        // variants - more than the ranking's word set, which takes one alternative per token.
+        var words = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var token in tokens)
+            foreach (var alt in token.Alternatives)
+                foreach (var word in alt)
+                {
+                    words.Add(word);
+                    foreach (var variant in variants.Lookup(word)) words.Add(variant);
+                }
+        return Q.Bool(should: [Q.TermU64(FieldLevel, 0), Q.Terms(FieldAddedWords, words), Q.TermU64(FieldParentIndexed, 0)]);
+    }
 
     private static string BuildQuery(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, bool fuzzy, VariantLookup? variants, string? lastPrefix = null, string? extraMust = null)
     {

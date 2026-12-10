@@ -40,12 +40,15 @@ public sealed partial class SeforimDbCatalogIndex
         "{\"name\":\"bookTitleWordCount\",\"type\":\"u64\",\"fast\":true}," +
         "{\"name\":\"leafDistinctWords\",\"type\":\"u64\",\"fast\":true}," +
         "{\"name\":\"leafAddsTitleWord\",\"type\":\"u64\",\"fast\":true}," +
+        "{\"name\":\"parentIndexed\",\"type\":\"u64\",\"indexed\":true}," +
+        "{\"name\":\"addedWords\",\"type\":\"text\",\"indexed\":true}," +
         "{\"name\":\"docSeq\",\"type\":\"u64\",\"fast\":true}]}";
 
     /// <summary>One catalog document's inputs (what MakeDoc took).</summary>
     internal readonly record struct CatalogDocInput(
         string catalogPath, string? authors, int bookId, int lineIndex, string fullTocPath, int titleLength, int level,
-        long treeOrder, int structureId, int[] categoryAncestors, int mainWork);
+        long treeOrder, int structureId, int[] categoryAncestors, int mainWork, bool parentIndexed = false,
+        string? parentPath = null);
 
     /// <summary>Where the build writes its documents.</summary>
     internal interface ICatalogDocSink
@@ -94,6 +97,19 @@ public sealed partial class SeforimDbCatalogIndex
             writer.Add(_batch);
             EngineAddTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
             _batch.Clear();
+        }
+
+        /// <summary>The path words a row adds to its parent's path words: the words after the
+        /// parent's own (the path is tokenized as the parent's tokens continued). Every path word
+        /// when the parent is unknown or its words are not this path's prefix.</summary>
+        private List<string> AddedWords(List<string> pathWords, string? parentPath)
+        {
+            if (parentPath is null) return pathWords;
+            var parentWords = TokensOf(parentPath);
+            if (parentWords.Count > pathWords.Count) return pathWords;
+            for (int i = 0; i < parentWords.Count; i++)
+                if (!string.Equals(parentWords[i], pathWords[i], StringComparison.Ordinal)) return pathWords;
+            return pathWords.GetRange(parentWords.Count, pathWords.Count - parentWords.Count);
         }
 
         /// <summary>The joint between a path's segments ("title / chapter / section").</summary>
@@ -188,6 +204,8 @@ public sealed partial class SeforimDbCatalogIndex
             b.AddU64(FieldStructureDv, (ulong)d.structureId);
             b.AddU64(FieldBookIdDv, (ulong)d.bookId);
             b.AddU64(FieldDocSeq, seq);
+            b.AddU64(FieldParentIndexed, d.parentIndexed ? 1UL : 0UL);
+            if (d.level > 0) b.AddTokens(FieldAddedWords, "", AddedWords(pathWords, d.parentPath));
 
             // Skeleton terms of every indexed text, one value (docs-only: value bounds do not matter).
             var skeleton = _skeleton;

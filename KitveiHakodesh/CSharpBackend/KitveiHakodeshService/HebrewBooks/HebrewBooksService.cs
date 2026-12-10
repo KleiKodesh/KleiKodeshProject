@@ -107,15 +107,19 @@ public sealed class HebrewBooksService
     /// <summary>The search-as-you-type memory of those searches: typing more narrows the last hits.</summary>
     private readonly CoreHebrewBooks.HebrewBooksCatalogSearchSession _typingSession = new();
 
+    /// <summary>The same memory for the home / address bar quick search (it types too, apart from the page).</summary>
+    private readonly CoreHebrewBooks.HebrewBooksCatalogSearchSession _quickSearchTypingSession = new();
+
     /// <summary>
     /// Catalog search. With <paramref name="supersedePrevious"/> (the HebrewBooks page and the
     /// add-from-HebrewBooks dialog, which search on every keystroke) this search cancels the one
     /// still running, which then answers <see cref="HbSearchResult.Superseded"/>, and narrows the
-    /// previous hits when the new text only adds to them. The home
-    /// quick search has its own sessions and passes false.
+    /// previous hits when the new text only adds to them. The home quick search cancels its own
+    /// searches (GlobalQuickSearchSessions) and passes <paramref name="quickSearch"/>: it narrows
+    /// with its own typing memory.
     /// </summary>
     public HbSearchResult Search(string query, string? localFolder, int limit,
-        bool supersedePrevious = false, CancellationToken ct = default)
+        bool supersedePrevious = false, CancellationToken ct = default, bool quickSearch = false)
     {
         if (_catalog is null) return new HbSearchResult();
 
@@ -134,7 +138,8 @@ public sealed class HebrewBooksService
         {
             return new HbSearchResult
             {
-                Books = _catalog.Search(query, localFolder, limit, ct, supersedePrevious ? _typingSession : null),
+                Books = _catalog.Search(query, localFolder, limit, ct,
+                    quickSearch ? _quickSearchTypingSession : supersedePrevious ? _typingSession : null),
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -83,6 +83,12 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     private const string FieldBookIdDv = "bookIdValue";               // every row: book id as doc-values (per-book grouping; the title search reads level 0)
     private const string FieldBookTitleWordCountDv = "bookTitleWordCount"; // level 0 only: title word count WITH repeats (the title-length ranking key)
     private const string FieldQuotedKey = "quotedAbbreviationKey";    // every row: every quoted acronym key the stored texts carry, one untokenized term each (QuotedFormMatch)
+    /// <summary>Every row: 1 when the row right above it (its TOC parent, same structure; the book's
+    /// title row for a regular level-1 row) is itself indexed. The search's survivor filter
+    /// (SeforimDbCatalogSearcher.SurvivorFilter) reads it.</summary>
+    private const string FieldParentIndexed = "parentIndexed";
+    /// <summary>Level 1+: the path words the row adds to its parent's path words (the survivor filter).</summary>
+    private const string FieldAddedWords = "addedWords";
     private const string FieldLeafWords = "leafWords";                // level 1+ only: the entry's own (last) segment's words (LeafCovered)
     private const string FieldLeafDistinctWordsDv = "leafDistinctWords"; // level 1+ only: distinct leaf word count
     private const string FieldLeafAddsTitleWordDv = "leafAddsTitleWord"; // level 1+ only: 1 when the leaf has a word the title lacks (LeafAddsWord)
@@ -218,7 +224,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     // v33: authors' quoted acronyms also indexed bare (no glued he-prefix) in the author field.
     // v34: the index moves from Lucene to the search engine's documents API (same fields, plus
     //      docSeq; the DB hash is the final commit's payload, no ver file).
-    public const string IndexFormatVersion = "v35";
+    public const string IndexFormatVersion = "v37";
 
     /// <summary>Fingerprint of the seforim DB the index answers for — the shared
     /// <see cref="SeforimDbContentFingerprint"/>, prefixed with this index's format version so a
@@ -721,7 +727,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                         // together with it — a chapter hit outranks its verse hits.
                         structureId: RegularTocStructureId,
                         categoryAncestors: categoryAncestors,
-                        mainWork: mainWorkByBook.GetValueOrDefault(book.Id)));
+                        mainWork: mainWorkByBook.GetValueOrDefault(book.Id),
+                        parentIndexed: true,     // its chapter row, indexed by the regular pass
+                        parentPath: chapterPath));
                     added++;
                     expectedVerse++;
                 }
@@ -799,6 +807,13 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
         {
             if (row.DupOfRegular) continue;   // the regular TOC already indexed this address
             var (path, level) = GetChain(row);
+            // The row above it is indexed: a parent row of this tree that is not skipped as a
+            // duplicate of the regular TOC; for a top-level row, the title row (regular TOC only).
+            bool hasParent = row.ParentId is { } pid && byId.TryGetValue(pid, out _);
+            bool parentIndexed = hasParent
+                ? !byId[row.ParentId!.Value].DupOfRegular
+                : structureId == RegularTocStructureId;
+            string parentPath = hasParent ? GetChain(byId[row.ParentId!.Value]).Path : book.Title;
             writer.Add(new CatalogDocInput(
                 catalogPath: catalogPath,
                 authors: book.Authors,
@@ -810,7 +825,9 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
                 treeOrder: treeOrder(book.Id),
                 structureId: structureId,
                 categoryAncestors: categoryAncestors,
-                mainWork: mainWorkByBook.GetValueOrDefault(book.Id)));
+                mainWork: mainWorkByBook.GetValueOrDefault(book.Id),
+                parentIndexed: parentIndexed,
+                parentPath: parentPath));
             added++;
         }
         return added;
