@@ -81,14 +81,17 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
   })
 
   // ── PDF in-document search (service, PDFium per step, nothing saved) ─────────
-  // A whole-PDF scan in steps, as the reader does it; then a query typed on searched over the previous hit pages only
-  // (the `pages` narrowing) must give exactly the whole-PDF answer for the longer query.
+  // A generated 1200-page text PDF with known counts: "zqxmarker" once per page and twice on every 7th page (1372),
+  // "again" on every 7th page (172). A whole-PDF scan in steps, as the reader does it; then a query typed on, searched
+  // over the previous hit pages only (the `pages` narrowing), must give exactly the whole-PDF answer and the known count.
+  const searchPdf = path.join(root, 'pdfs', 'search-1200.pdf')
+  writeSearchTestPdf(searchPdf, 1200)
   const fullScan = async (query) => {
     const t0 = Date.now()
     const hits = new Map()
     let from = 0, firstMs = -1, pageCount = 0
     for (;;) {
-      const r = await call('pdfDocumentSearch', { path: bigPdf, query, matchCase: false, fromPage: from, maxPages: 500 })
+      const r = await call('pdfDocumentSearch', { path: searchPdf, query, matchCase: false, fromPage: from, maxPages: 500 })
       if (firstMs < 0) firstMs = Date.now() - t0
       pageCount = r.pageCount
       r.hitPages.forEach((p, i) => hits.set(p, r.hitCounts[i]))
@@ -98,19 +101,20 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
     return { hits, ms: Date.now() - t0, firstMs, pageCount }
   }
   const total = (hits) => [...hits.values()].reduce((a, b) => a + b, 0)
-  for (const [short, long] of [['ו', 'וה'], ['ש', 'של']]) {
-    await check(`PDF search: typed-on query narrowed to previous hit pages (${short.length}->${long.length} letters)`, async () => {
+  for (const [short, long, expected] of [['zqx', 'zqxmarker', 1372], ['again', 'again zqxm', 172]]) {
+    await check(`PDF search: "${short}" typed on to "${long}" searches only the previous hit pages`, async () => {
       const a = await fullScan(short)
       const b = await fullScan(long)
+      if (total(b.hits) !== expected) throw new Error(`whole PDF "${long}": ${total(b.hits)} hits, expected ${expected}`)
       const t0 = Date.now()
-      const n = await call('pdfDocumentSearch', { path: bigPdf, query: long, matchCase: false, fromPage: 0, maxPages: 0, pages: [...a.hits.keys()] })
+      const n = await call('pdfDocumentSearch', { path: searchPdf, query: long, matchCase: false, fromPage: 0, maxPages: 0, pages: [...a.hits.keys()] })
       const narrowMs = Date.now() - t0
       const narrowed = new Map(n.hitPages.map((p, i) => [p, n.hitCounts[i]]))
       if (narrowed.size !== b.hits.size || total(narrowed) !== total(b.hits))
         throw new Error(`narrowed ${narrowed.size} pages / ${total(narrowed)} hits, whole PDF ${b.hits.size} / ${total(b.hits)}`)
       for (const [p, c] of b.hits) if (narrowed.get(p) !== c) throw new Error(`page ${p}: narrowed ${narrowed.get(p)}, whole ${c}`)
-      return `${a.pageCount} pages; short: ${a.hits.size} pages ${total(a.hits)} hits, full ${a.ms} ms (first ${a.firstMs} ms); ` +
-             `long: full ${b.ms} ms, narrowed ${narrowMs} ms, ${b.hits.size} pages ${total(b.hits)} hits (equal)`
+      return `${a.pageCount} pages; "${short}": ${a.hits.size} pages ${total(a.hits)} hits, full ${a.ms} ms (first step ${a.firstMs} ms); ` +
+             `"${long}": full ${b.ms} ms, narrowed ${narrowMs} ms over ${a.hits.size} pages, ${b.hits.size} pages ${total(b.hits)} hits (equal, expected ${expected})`
     })
   }
 
@@ -207,4 +211,28 @@ export async function runApiChecks({ page, check, waitFor, root, launchPdf, bigP
     if (ours.length) throw new Error(ours.slice(0, 5).join(' | '))
     return 'none'
   })
+}
+
+/** A plain text PDF of `pageCount` pages (Helvetica): "Page N zqxmarker" on each, "again zqxmarker" too on every 7th (0-based). */
+function writeSearchTestPdf(file, pageCount) {
+  const objs = []
+  const add = (s) => { objs.push(s); return objs.length }
+  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  const contents = []
+  for (let i = 0; i < pageCount; i++) {
+    const text = `BT /F1 18 Tf 72 700 Td (Page ${i + 1} zqxmarker) Tj ET` + (i % 7 === 0 ? ' BT /F1 18 Tf 72 600 Td (again zqxmarker) Tj ET' : '')
+    contents.push(add(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`))
+  }
+  const pagesId = objs.length + pageCount + 1
+  const kids = contents.map((c) => add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${c} 0 R >>`))
+  add(`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${pageCount} >>`)
+  const catalog = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`)
+  let out = '%PDF-1.4\n'
+  const offsets = []
+  objs.forEach((o, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n` })
+  const xref = out.length
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')
+  out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, out, 'latin1')
 }
