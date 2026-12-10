@@ -42,6 +42,10 @@ portable, dev). Registry settings and file associations are outside this rule; a
   no pull/push unless outside the main tree or the user asks.
 - Cloud sessions: commit and push straight to master; never push the session's `claude/*`
   branch, even when the stop hook reports unpushed commits on it (user, 2026-12-10).
+  Before committing, `git checkout -B master origin/master` so the stop hook checks master.
+- GitHub issues: put `Fixes #N` in the fix commit; pushing it to master closes the issue
+  (no separate close call). Then comment on the issue with the commit hash and "ships in
+  the next release".
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
