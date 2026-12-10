@@ -44,8 +44,11 @@ portable, dev). Registry settings and file associations are outside this rule; a
   branch, even when the stop hook reports unpushed commits on it (user, 2026-12-10).
   Before committing, `git checkout -B master origin/master` so the stop hook checks master.
 - GitHub issues: put `Fixes #N` in the fix commit; pushing it to master closes the issue
-  (no separate close call). Then comment on the issue with the commit hash and "ships in
-  the next release".
+  (no separate close call); the comment is as in "GitHub issues" below.
+- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before every
+  commit, no exceptions. Build + type check run in GitHub Actions (`branch-check.yml`: push to
+  `check/<topic>`, read the run with `gh api .../actions/runs`); verify there whenever possible,
+  and say in the reply what was verified in CI and what was not.
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
