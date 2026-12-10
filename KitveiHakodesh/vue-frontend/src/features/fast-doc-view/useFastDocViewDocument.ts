@@ -203,6 +203,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       blockCount: Math.max(current.blockCount, state.knownBlockCount),
       knownBlockCount: Math.max(current.knownBlockCount, state.knownBlockCount),
       isIndexComplete: state.isIndexComplete,
+      settledBlockCount: state.settledBlockCount,
       footnoteCount: state.footnoteCount,
       endnoteCount: state.endnoteCount,
       sections: state.sections?.length ? state.sections : current.sections,

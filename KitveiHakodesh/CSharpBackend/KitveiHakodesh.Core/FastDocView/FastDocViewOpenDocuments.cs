@@ -71,6 +71,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
                 BlockCount = document.BlockCount,
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
+                SettledBlockCount = SettledBlockCountOf(document),
                 IsRightToLeft = document.IsRightToLeft,
                 Stylesheet = document.Stylesheet,
                 HeadingCount = document.Headings.Count,
@@ -340,6 +341,11 @@ public sealed class FastDocViewOpenDocuments : IDisposable
     /// <summary>Builds up to <paramref name="blocks"/> more of the index, stopping once
     /// <see cref="ScanTimeBudget"/> is spent; renders nothing, returns only counts. The page calls
     /// again until complete, and block fetches get the lock between calls.</summary>
+    /// <summary>Blocks whose section is final (<see cref="global::FastDocView.IWordDocumentWithSectionReach"/>): the paged view lays out
+    /// none past it while the index builds. Formats that know a section where it begins: every known block.</summary>
+    private static int SettledBlockCountOf(global::FastDocView.IWordWindowedDocument document) =>
+        document is global::FastDocView.IWordDocumentWithSectionReach reach && !document.IsIndexComplete ? reach.SettledBlockCount : document.KnownBlockCount;
+
     public FastDocViewScanResult Scan(string documentId, int blocks) =>
         Use(documentId, document =>
         {
@@ -349,6 +355,7 @@ public sealed class FastDocViewOpenDocuments : IDisposable
             {
                 KnownBlockCount = document.KnownBlockCount,
                 IsIndexComplete = document.IsIndexComplete,
+                SettledBlockCount = SettledBlockCountOf(document),
                 FootnoteCount = footnotes,
                 EndnoteCount = endnotes,
                 Sections = SectionsOf(document),

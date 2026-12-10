@@ -50,6 +50,8 @@ public sealed class FastDocViewSummary
     public int BlockCount { get; set; }
     public int KnownBlockCount { get; set; }
     public bool IsIndexComplete { get; set; }
+    /// <summary>Blocks whose section is final while the index builds (.docx reads a section's page setup at its end).</summary>
+    public int SettledBlockCount { get; set; }
     public bool IsRightToLeft { get; set; }
     public string Stylesheet { get; set; } = "";
     public int HeadingCount { get; set; }
@@ -208,6 +210,8 @@ public sealed class FastDocViewScanResult
 {
     public int KnownBlockCount { get; set; }
     public bool IsIndexComplete { get; set; }
+    /// <summary>Blocks whose section is final while the index builds (.docx reads a section's page setup at its end).</summary>
+    public int SettledBlockCount { get; set; }
     /// <summary>Note counts grow with the index, like the block count.</summary>
     public int FootnoteCount { get; set; }
     public int EndnoteCount { get; set; }

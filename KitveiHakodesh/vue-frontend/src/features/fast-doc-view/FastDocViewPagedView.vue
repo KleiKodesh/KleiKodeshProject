@@ -119,12 +119,16 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
     anchors: [] as PagedAnchor[],
     weights: new Int32Array(0) as Int32Array,
     footnoteBodyMinimum: /\.(docx|docm|dotx|dotm)$/i.test(props.filePath ?? '') ? 0.05 : 0.2,
-    knownBlockCount: () => props.summary.knownBlockCount,
-    isIndexComplete: () => props.summary.isIndexComplete,
+    // the count, completion and settled blocks as of the last refresh, together with the sections read then: a page is never
+    // measured with blocks the sections it was given do not cover yet (its breaks would depend on the index's timing)
+    knownBlockCount: () => indexState.known,
+    isIndexComplete: () => indexState.complete,
+    settledBlockCount: () => indexState.settled,
     /** Waits for the page's index build to go on (at most 2 s), then reads its new index data. */
     async scan() {
       if (!props.summary.isIndexComplete) await Promise.race([indexChange(), new Promise(resolve => setTimeout(resolve, 2000))])
-      return props.summary.knownBlockCount
+      await source.refresh()
+      return indexState.known
     },
     async renderBlocks(first: number, count: number) {
       const blocks = []
@@ -143,6 +147,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
     findBookmark: (name: string) => props.api.bookmark(documentId, name),
     /** Index data that grows with the index: weights, sections, saved page breaks. */
     async refresh() {
+      const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
+        settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
         props.api.weights(documentId),
         props.api.pageSections ? props.api.pageSections(documentId) : Promise.resolve([]),
@@ -151,8 +157,10 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void> } {
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
       source.anchors = anchors
+      indexState = state
     },
   }
+  let indexState = { known: 0, complete: false, settled: 0 }
   return source
 }
 
