@@ -7,8 +7,14 @@
           "he": "כתבי הקודש",
           "en": "Kitvei Hakodesh",
           "changes": [
-            { "he": "חיפוש בכל הספרייה מציג את התוצאות מהר יותר.", "en": "Searching the whole library shows results faster." },
-            { "he": "אפשר לפתוח ספר בחלון נפרד.", "en": "A book can open in its own window." }
+            {
+              "he": "חיפוש בכל הספרייה מציג את התוצאות מהר יותר.",
+              "en": "Searching the whole library shows results faster."
+            },
+            {
+              "he": "אפשר לפתוח ספר בחלון נפרד.",
+              "en": "A book can open in its own window."
+            }
           ]
         }
       ]
@@ -20,7 +26,10 @@
           "he": "תוכנת ההתקנה",
           "en": "Installer",
           "changes": [
-            { "he": "ההתקנה נפתחת מהר יותר.", "en": "Setup opens faster." }
+            {
+              "he": "ההתקנה נפתחת מהר יותר.",
+              "en": "Setup opens faster."
+            }
           ]
         }
       ]
@@ -32,7 +41,32 @@
           "he": "לוח שנה",
           "en": "Calendar",
           "changes": [
-            { "he": "זמני היום מוצגים נכון גם בחורף.", "en": "Zmanim show correctly in winter too." }
+            {
+              "he": "זמני היום מוצגים נכון גם בחורף.",
+              "en": "Zmanim show correctly in winter too."
+            }
+          ]
+        },
+        {
+          "he": "ספרייה",
+          "en": "Library",
+          "changes": [
+            {
+              "he": "ספרים עם שמות ארוכים מאוד מוצגים במלואם ברשימת הספרים, בלי שהשם ייחתך באמצע ובלי שהשורה תחרוג מהחלון.",
+              "en": "Books with very long names show in full in the book list, without the name cut off midway or the row spilling out of the window."
+            },
+            {
+              "he": "הסימניות נשמרות גם אחרי סגירה ופתיחה מחדש.",
+              "en": "Bookmarks are kept after closing and reopening."
+            },
+            {
+              "he": "החיפוש מוצא מילים עם ניקוד.",
+              "en": "Search finds words with nikud."
+            },
+            {
+              "he": "גלילה בספר ארוך חלקה יותר.",
+              "en": "Scrolling a long book is smoother."
+            }
           ]
         }
       ]
