@@ -89,6 +89,99 @@ function parshaTitle(w: string[], constant: Set<string>): string | null {
   return found
 }
 
+const LETTER_VALUES: Record<string, number> = {
+  'א': 1, 'ב': 2, 'ג': 3, 'ד': 4, 'ה': 5, 'ו': 6, 'ז': 7, 'ח': 8, 'ט': 9, 'י': 10, 'כ': 20, 'ך': 20, 'ל': 30,
+  'מ': 40, 'ם': 40, 'נ': 50, 'ן': 50, 'ס': 60, 'ע': 70, 'פ': 80, 'ף': 80, 'צ': 90, 'ץ': 90, 'ק': 100, 'ר': 200,
+}
+
+/** The value of a Hebrew letter-number up to 299 (letters in falling order; 15/16 as tet-vav / tet-zayin), else null. */
+function hebrewNumberValue(word: string): number | null {
+  word = word.replace(/["']/g, '') // OCR keeps the gershayim as a quote inside the number
+  if (!word || word.length > 3) return null
+  let total = 0
+  let last = Infinity
+  for (const letter of word) {
+    const value = LETTER_VALUES[letter]
+    if (value == null) return null
+    if (value > last || (value === last && value < 100)) return null
+    total += value
+    last = value
+  }
+  return total
+}
+
+function hebrewNumberText(value: number): string {
+  let out = ''
+  for (const [letter, v] of [['ר', 200], ['ק', 100]] as const) {
+    while (value >= v) {
+      out += letter
+      value -= v
+    }
+  }
+  if (value === 15) return `${out}טו`
+  if (value === 16) return `${out}טז`
+  for (const [letter, v] of [['ר', 200], ['ק', 100], ['צ', 90], ['פ', 80], ['ע', 70], ['ס', 60], ['נ', 50], ['מ', 40], ['ל', 30], ['כ', 20], ['י', 10], ['ט', 9], ['ח', 8], ['ז', 7], ['ו', 6], ['ה', 5], ['ד', 4], ['ג', 3], ['ב', 2], ['א', 1]] as const) {
+    while (value >= v) {
+      out += letter
+      value -= v
+    }
+  }
+  return out
+}
+
+/**
+ * Chapters numbered with no section word ("<book> <chapter> <page>"): follows numbers that
+ * step up by one (or two, past a misread start). A page starts chapter N+1 when it and the
+ * next page with a header both show N+1 (a page number, which changes on every page, is not
+ * taken for a chapter); the first chapter is a number on two pages in a row. Chapters averaging
+ * under four header pages are a leaf counter (daf books), not chapters. Returns one title per page, or null when
+ * the book does not read this way.
+ */
+function numberedChapterTitles(split: (string[] | null)[]): (string | null)[] | null {
+  const numbers = split.map((w) => new Set((w ?? []).map(hebrewNumberValue).filter((n): n is number => n != null && n > 0)))
+  const headerPages = split.flatMap((w, i) => (w ? [i] : []))
+  /** Chapter starts in page order. */
+  const starts: { chapter: number; page: number }[] = []
+  let current: number | null = null
+  headerPages.forEach((page, k) => {
+    const at = (j: number) => (headerPages[j] == null ? new Set<number>() : numbers[headerPages[j]!]!)
+    const here = numbers[page]!
+    const next = at(k + 1)
+    if (current == null) {
+      const first = [...here].filter((n) => next.has(n)).sort((a, b) => a - b)[0]
+      if (first != null) {
+        current = first
+        starts.push({ chapter: first, page })
+      }
+      return
+    }
+    // The next chapter (confirmed by the next page, or the one after it when that one is
+    // misread), or up to two further when the chapters in between were misread.
+    const step = here.has(current + 1) && (next.has(current + 1) || at(k + 2).has(current + 1))
+      ? current + 1
+      : [current + 2, current + 3].find((n) => here.has(n) && next.has(n))
+    if (step == null) return
+    // Chapters jumped over start where they were first seen, if they were seen at all.
+    const from = starts.at(-1)!.page
+    for (let skipped = current + 1; skipped < step; skipped++) {
+      const seen = headerPages.find((p) => p > from && p < page && numbers[p]!.has(skipped) && p > starts.at(-1)!.page)
+      if (seen != null) starts.push({ chapter: skipped, page: seen })
+    }
+    starts.push({ chapter: step, page })
+    current = step
+  })
+  // A leaf counter (both sides of a leaf show it) also steps by one: chapters that short
+  // are not chapters.
+  if (starts.length < 3 || starts.length > headerPages.length / 4) return null
+  const titles: (string | null)[] = split.map(() => null)
+  let s = 0
+  for (let page = starts[0]!.page; page < split.length; page++) {
+    while (s + 1 < starts.length && starts[s + 1]!.page <= page) s++
+    if (split[page]) titles[page] = `פרק ${hebrewNumberText(starts[s]!.chapter)}`
+  }
+  return titles
+}
+
 /** One entry per change of title; pages without a title keep the previous section. */
 function entriesFrom(titles: (string | null)[]): HeaderOutlineEntry[] | null {
   const entries: HeaderOutlineEntry[] = []
@@ -167,6 +260,13 @@ export function headerOutlineFromHeaders(headers: (string | null)[], final = tru
     const entries = confirmedEntries(parshaTitles)
     if (entries.length) return entries
   }
+  // Chapters given only as a number beside the book's name.
+  const chapterTitles = numberedChapterTitles(split)
+  if (chapterTitles) {
+    const entries = entriesFrom(chapterTitles)
+    if (entries) return entries
+  }
+
   // The generic guess below changes its mind as pages arrive: only for the final result.
   if (!final) return []
 
