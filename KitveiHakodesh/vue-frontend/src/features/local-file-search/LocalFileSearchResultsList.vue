@@ -110,8 +110,9 @@ defineExpose({
 
 <template>
   <div dir="rtl" class="scroller">
-    <!-- Windowed: only the rows near the viewport exist (5000 results = ~36 rows, not 120k nodes). -->
-    <WindowedScroller ref="windowedScroller" :key="generation" :count="items.length" class="windowed">
+    <!-- Windowed: only the rows near the viewport exist (5000 results = ~36 rows, not 120k nodes).
+         rowsVersion is read for the count: a window may change the length of the same array. -->
+    <WindowedScroller ref="windowedScroller" :key="generation" :count="rowsVersion >= 0 ? items.length : 0" class="windowed">
       <template #row="{ index }">
         <div
           v-if="items[index]"

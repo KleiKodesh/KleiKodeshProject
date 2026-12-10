@@ -58,7 +58,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             }
         }
 
-        /// <summary>Keeps a COMPLETE match list (every match, before any exclusion filter); a longer one is dropped.</summary>
+        /// <summary>Keeps a COMPLETE match list (every match; with the excluded folders left out or not - the
+        /// narrowed search filters them again); a longer one is dropped.</summary>
         internal void Remember(object index, string query, List<PathEntry> allMatches)
         {
             lock (_gate)

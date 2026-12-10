@@ -247,7 +247,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 public bool HasColumns; // path and name shape columns present (Lucene: both doc-values)
                 public bool HasDate;
                 public string Path;     // the path column, or the stored path when the column is missing
-                public byte[] SortKey;  // path_sort_dv: the upper-cased path's UTF-8
+                public byte[]? SortKey; // path_sort_dv: the upper-cased path's UTF-8 (null until an ordering tie needs it)
                 public long Shape;
                 public long Date;
                 public int Root;        // first matching folder's index in the caller's order (0xFF = none)
@@ -435,9 +435,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                     bool fromSortKey = hasPath && hasShape && (shape & ShapeStoredRead) == 0;
                     // The check on the upper-cased string: for a doc read from the sort key it is
                     // the same as the sort key's bytes (the key round-trips, else the flag is set).
-                    string upperPath = fromSortKey ? path.ToUpperInvariant() : "";
+                    // Built only when a step reads it: most matches never need it.
+                    string upperPath = fromSortKey && _checkWords.Count > 0 ? path.ToUpperInvariant() : "";
                     if (!PathContains(address, path, upperPath, fromSortKey)) continue;
-                    byte[] sortKey = Encoding.UTF8.GetBytes(fromSortKey ? upperPath : path.ToUpperInvariant());
+                    byte[]? sortKey = null;
 
                     ulong inName = 0, inFolders = 0;
                     for (int i = 0; i < bitWords; i++)
@@ -463,7 +464,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     bool everyWordPlaced = false;
                     int partlyMatched = 0;
                     if (!nameHoldsEveryWord)
-                        nameHoldsEveryWord = MeasureWordsInsideName(address, path, sortKey, fromSortKey, inName, inFolders, out partlyMatched, out everyWordPlaced);
+                        nameHoldsEveryWord = MeasureWordsInsideName(address, path, sortKey ??= SortKeyOf(path), fromSortKey, inName, inFolders, out partlyMatched, out everyWordPlaced);
 
                     var keys = new RankKeys
                     {
@@ -482,12 +483,18 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                     int root = 0xFF;
                     for (int i = 0; i < _prefixKeys.Length; i++)
-                        if (StartsWith(sortKey, _prefixKeys[i])) { root = Math.Min(i, 0xFF); break; }
+                        if (StartsWith(sortKey ??= SortKeyOf(path), _prefixKeys[i])) { root = Math.Min(i, 0xFF); break; }
 
+                    // SortKey stays null until an ordering tie reads it (SortKeyOf in Top).
                     _entries.Add(new Entry { Address = address, HasColumns = hasPath && hasShape, HasDate = hasDate, Path = path, SortKey = sortKey, Shape = shape, Date = date, Root = root, Keys = keys });
                     Count++;
                 }
             }
+
+            /// <summary>path_sort_dv: the upper-cased path's UTF-8.</summary>
+            private static byte[] SortKeyOf(string path) => Encoding.UTF8.GetBytes(path.ToUpperInvariant());
+
+            private static ReadOnlySpan<byte> SortKeyOf(ref Entry entry) => entry.SortKey ??= SortKeyOf(entry.Path);
 
             /// <summary>PathContainsCheck: every check word is in the path (as the sort key's
             /// upper-cased bytes, or the stored path when flagged) or reaches the doc through
@@ -607,13 +614,6 @@ namespace KitveiHakodesh.Core.LocalFiles
                 return c;
             }
 
-            private static int CompareBytes(byte[] a, byte[] b)
-            {
-                int n = Math.Min(a.Length, b.Length);
-                for (int i = 0; i < n; i++) if (a[i] != b[i]) return a[i] - b[i];
-                return a.Length - b.Length;
-            }
-
             /// <summary>The best <paramref name="cap"/> matches, best first: ranking keys, first
             /// matching folder, then the path's sort key bytes (Lucene: path ord in a segment,
             /// path bytes across segments - the same order).</summary>
@@ -622,10 +622,13 @@ namespace KitveiHakodesh.Core.LocalFiles
                 var all = _entries;
                 int Compare(int x, int y)
                 {
-                    var a = all[x]; var b = all[y];
+                    // By reference: an Entry (its RankKeys included) is too big to copy per comparison.
+                    var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(all);
+                    ref var a = ref span[x];
+                    ref var b = ref span[y];
                     int c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, _measureProximity);
                     if (c == 0) c = a.Root.CompareTo(b.Root);
-                    if (c == 0) c = CompareBytes(a.SortKey, b.SortKey);
+                    if (c == 0) c = SortKeyOf(ref a).SequenceCompareTo(SortKeyOf(ref b));
                     return c != 0 ? c : x.CompareTo(y);   // a total order: the same top whichever way it is selected
                 }
                 int[] order;

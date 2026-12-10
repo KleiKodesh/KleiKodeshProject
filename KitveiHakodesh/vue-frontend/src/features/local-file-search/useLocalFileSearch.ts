@@ -186,6 +186,12 @@ export function useLocalFileSearch(
         }
         return
       }
+      if (response.total !== undefined && response.total !== items.length) {
+        // The index changed since the first window (live updates while indexing): take the new count
+        // in place, so the list neither resets nor jumps and no row stays blank past the end.
+        items.length = response.total
+        totalCount.value = response.total
+      }
       ;(response.results ?? []).forEach((item, i) => { items[start + i] = toResult(item) })
       rowsVersion.value++
     })
