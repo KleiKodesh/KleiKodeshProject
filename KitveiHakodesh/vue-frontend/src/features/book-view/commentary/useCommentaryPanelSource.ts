@@ -7,10 +7,6 @@
  * line it was on at that moment - with its own commentary load. The book can then
  * move on without it, and the panel's own section buttons move its own anchor.
  *
- * A panel that does not follow the reading position by itself (its sync toggle off) while another
- * open panel does takes an anchor of its own too: the scroll then moves the book's line for the
- * following panels only. That anchor still takes every line the reader picks (doptLive).
- *
  * Everything a panel reads about "its line" comes through here, so nothing else
  * has to know which of the two it is on. `generation` changes on every switch:
  * the panel's view is keyed on it, because the list it shows is a different one.
@@ -49,8 +45,6 @@ export interface OwnCommentaryAnchor {
 interface OwnSource extends OwnCommentaryAnchor {
   scope: EffectScope
   data: ReturnType<typeof useCommentary>
-  /** Takes the book's line and section as they are now. */
-  adopt: () => void
 }
 
 export function useCommentaryPanelSource(
@@ -58,8 +52,6 @@ export function useCommentaryPanelSource(
   bookId: number | undefined,
   live: LiveCommentarySource,
   followsBook: Ref<boolean>,
-  /** The panel keeps its own line while other panels follow the reading position (it does not). */
-  keepsOwnLine: () => boolean,
 ) {
   const own = shallowRef<OwnSource | null>(null)
   const generation = ref(0)
@@ -84,13 +76,7 @@ export function useCommentaryPanelSource(
         sectionLineIds.value = null
         sectionRange.value = null
       }
-      function adopt() {
-        sectionLineIds.value = live.sectionLineIds()
-        sectionRange.value = live.sectionRange()
-        selectedLineId.value = live.selectedLineId.value
-        commentaryLineId.value = live.commentaryLineId.value
-      }
-      return { scope, selectedLineId, commentaryLineId, clearSection, adopt, data }
+      return { scope, selectedLineId, commentaryLineId, clearSection, data }
     })!
   }
 
@@ -101,28 +87,12 @@ export function useCommentaryPanelSource(
 
   // Sync: the panel's view is re-keyed in the same tick the source changes, so it
   // never renders one source's rows against the other's place.
-  // Its own line: told to stay on it (a detached panel), or not following while another panel does.
-  const usesOwn = computed(() => !followsBook.value || keepsOwnLine())
-  watch(usesOwn, (ownLine) => {
+  watch(followsBook, (follows) => {
     // The text this panel held in the source it is leaving is no longer needed there.
     trimLineContents(slot, null)
-    if (!ownLine) releaseOwnSource()
+    if (follows) releaseOwnSource()
     else own.value = createOwnSource()
     generation.value++
-  }, { flush: 'sync' })
-
-  /**
-   * The reader picked a line (a click, a section, a TOC entry): a panel on its own line because it
-   * does not follow the reading position takes it too. A panel told to stay on its line does not.
-   */
-  function adoptLive() {
-    if (own.value && followsBook.value) own.value.adopt()
-  }
-  // Already on its own line when the panel is made (the sync choices are app-wide), and an own line
-  // taken before the book had one (the session restore sets it later): it takes the book's first line.
-  if (usesOwn.value) own.value = createOwnSource()
-  watch(live.commentaryLineId, (lineId) => {
-    if (lineId != null && own.value && followsBook.value && own.value.commentaryLineId.value == null) own.value.adopt()
   }, { flush: 'sync' })
 
   onScopeDispose(releaseOwnSource)
@@ -143,7 +113,6 @@ export function useCommentaryPanelSource(
     commentaryLineId: computed(() => (own.value ? own.value.commentaryLineId.value : live.commentaryLineId.value)),
     ensureLineContents,
     trimLineContents,
-    adoptLive,
     /** The panel's own anchor while it does not follow the book, else null. */
     ownAnchor: computed<OwnCommentaryAnchor | null>(() => own.value),
     generation,

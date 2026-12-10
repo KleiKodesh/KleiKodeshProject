@@ -104,7 +104,7 @@ const KEYS = {
   SETTINGS_TOOLBAR: 'bookView.toolbarVisible',
   SETTINGS_TOOLBAR_POSITION: 'bookView.toolbarPosition',
   SETTINGS_PDF_TOOLBAR_POSITION: 'pdfReader.toolbarPosition',
-  SETTINGS_COMMENTARY_SYNC: 'bookView.commentarySync',
+  SETTINGS_AUTO_SELECT_TOP_LINE: 'bookView.autoSelectTopLine',
 
   // Per-feature preferences
   SETTINGS_BOOKS_VIEW: 'books.view',
@@ -179,18 +179,6 @@ export type ToolbarPosition = 'top' | 'bottom' | 'left' | 'right'
 
 /** Where a scanned edition opens from the book view: in the text's place, beside the book (split view), in a new tab. */
 export type EditionsOpenMode = 'switch' | 'split' | 'tab'
-
-/** Which commentary panels follow the reading position by themselves, by slot (bookViewTypes CommentarySlot). */
-export type CommentarySyncSlots = Record<'bottom' | 'side' | 'side-left', boolean>
-
-/** Every panel on `fallback`, except the panels a saved choice names. */
-function commentarySyncSlotsOf(fallback: boolean, saved?: Partial<CommentarySyncSlots> | null): CommentarySyncSlots {
-  return {
-    bottom: saved?.bottom ?? fallback,
-    side: saved?.side ?? fallback,
-    'side-left': saved?.['side-left'] ?? fallback,
-  }
-}
 /** Where a page shows its number in the PDF and Pages views. */
 export type PageNumberPlace = 'none' | 'top' | 'bottom' | 'left' | 'right'
 /** Where the Pages views (book view, FastDocView) put the page number: the footer (centre) or the header (odd pages on
@@ -333,7 +321,7 @@ const DEFAULTS = {
   pdfToolbarPosition: 'top' as ToolbarPosition,
   // Only a placeholder: both init() and reset() derive this from
   // defaultAutoSyncCommentary rather than reading this value.
-  commentarySync: { bottom: false, side: false, 'side-left': false } as CommentarySyncSlots,
+  autoSelectTopLine: false,
   // The always-on icon rail beside the page (AppNavSidebar). On by default in the standalone
   // desktop app, which has the width for it and no other chrome competing down that side; off in
   // the VSTO task pane (too narrow to give 44px away) and in the dev browser, which mirrors
@@ -499,8 +487,7 @@ export const useSettingsStore = defineStore('settings', () => {
   /** The edge the reading toolbar docks to: the book view's (FastDocView shares it) and the PDF viewer's own. */
   const toolbarPosition = ref<ToolbarPosition>(DEFAULTS.toolbarPosition)
   const pdfToolbarPosition = ref<ToolbarPosition>(DEFAULTS.pdfToolbarPosition)
-  /** Per commentary panel (bottom / side / left side): it follows the reading position by itself (the top line, a PDF's page). */
-  const commentarySync = ref<CommentarySyncSlots>({ ...DEFAULTS.commentarySync })
+  const autoSelectTopLine = ref(DEFAULTS.autoSelectTopLine)
   // The nav rail's visibility.
   const navSidebarVisible = ref(DEFAULTS.navSidebarVisible)
 
@@ -758,8 +745,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PDF_TOOLBAR_POSITION, pdfToolbarPosition)
     // No stored value means "follow the commentary default" rather than the bare
     // `false` — that fallback was bookViewStore.init()'s and has to survive the move.
-    const storedSync = lsGet<Partial<CommentarySyncSlots>>(KEYS.SETTINGS_COMMENTARY_SYNC)
-    commentarySync.value = commentarySyncSlotsOf(defaultAutoSyncCommentary.value, storedSync)
+    const storedAutoSelect = lsGet<boolean>(KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
+    autoSelectTopLine.value = storedAutoSelect ?? defaultAutoSyncCommentary.value
     loadSetting(KEYS.SETTINGS_NAV_SIDEBAR, navSidebarVisible)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN), navSidePanelOpen)
     loadSetting(inWorkspace(KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE), navSidePanelRoute)
@@ -859,7 +846,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(toolbarVisible, KEYS.SETTINGS_TOOLBAR)
   persistSetting(toolbarPosition, KEYS.SETTINGS_TOOLBAR_POSITION)
   persistSetting(pdfToolbarPosition, KEYS.SETTINGS_PDF_TOOLBAR_POSITION)
-  persistSetting(commentarySync, KEYS.SETTINGS_COMMENTARY_SYNC)
+  persistSetting(autoSelectTopLine, KEYS.SETTINGS_AUTO_SELECT_TOP_LINE)
   persistSetting(navSidebarVisible, KEYS.SETTINGS_NAV_SIDEBAR)
   persistInWorkspace(navSidePanelOpen, KEYS.SETTINGS_NAV_SIDE_PANEL_OPEN)
   persistInWorkspace(navSidePanelRoute, KEYS.SETTINGS_NAV_SIDE_PANEL_ROUTE)
@@ -1074,7 +1061,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // Mirrors the load-time rule (no stored value => follow defaultAutoSyncCommentary)
     // rather than the bare default, so the state right after a reset matches the state
     // after the reload that follows it. Assigned after defaultAutoSyncCommentary above.
-    commentarySync.value = commentarySyncSlotsOf(defaultAutoSyncCommentary.value)
+    autoSelectTopLine.value = defaultAutoSyncCommentary.value
     navSidebarVisible.value = DEFAULTS.navSidebarVisible
     navSidePanelOpen.value = false
     navSidePanelRoute.value = ''
@@ -1108,7 +1095,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
-    toolbarVisible, toolbarPosition, pdfToolbarPosition, commentarySync,
+    toolbarVisible, toolbarPosition, pdfToolbarPosition, autoSelectTopLine,
     defaultAutoSyncCommentary, setupDone, termsAccepted, midotDisclaimerAccepted, addressBarHintDone, searchContextMarginWords, searchSemantic,
     searchMaxWordDistance, searchRequireOrdered, searchExpandKetiv, searchExpandInflections, searchExpandSynonyms, searchWildcardPrefix, searchWildcardSuffix, searchGrammarPrefix, searchGrammarSuffix, searchFuzzy,
     copyStripNikkud, copyStripTeamim, copyStripModernPunctuation, copyCleanFlags,

@@ -120,6 +120,7 @@ const tabStore = useTabStore()
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
 const paneNavigation = usePaneNavigation()
+const { autoSelectTopLine } = storeToRefs(bookViewStore)
 const tabId = paneNavigation.activeTabId
 const bookId = paneNavigation.activeTab.bookId!
 const bookTitle = paneNavigation.activeTab.title
@@ -252,7 +253,7 @@ const { onScroll, onScrollerOpened, captureScrollPos, readCurrentPosition, cance
   useBookViewLinesScroll(
   scroller,
   props,
-  { tabStore, bookViewStore, zoom, tabId, bookId },
+  { tabStore, bookViewStore, autoSelectTopLine, zoom, tabId, bookId },
   (event, firstVisible, firstFull, isUserScroll) =>
     emit(event, firstVisible, firstFull, isUserScroll),
 )

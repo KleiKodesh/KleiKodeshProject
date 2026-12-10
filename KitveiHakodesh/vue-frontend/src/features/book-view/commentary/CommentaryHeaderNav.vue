@@ -12,8 +12,6 @@ import {
   IconLink20Regular,
   IconLinkDismiss20Regular,
   IconMoreHorizontal20Regular,
-  IconTimeline20Filled,
-  IconTimeline20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
@@ -36,8 +34,6 @@ const props = defineProps<{
   detached?: boolean
   /** A detached panel: whether it changes with the line picked in the book. */
   followsBook?: boolean
-  /** This panel follows the reading position by itself (the top line, a PDF's page). */
-  followsReading?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -47,7 +43,6 @@ const emit = defineEmits<{
   'open-book': [bookId: number, lineIndex: number]
   'toggle-detached': []
   'toggle-follows-book': []
-  'toggle-follows-reading': []
   close: []
 }>()
 
@@ -73,9 +68,9 @@ const contentWidth = computed(() => {
   const style = hostWindow.getComputedStyle(el)
   return el.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
 })
-type OverflowKey = 'detach' | 'follow' | 'sync' | 'open-book' | 'sections' | 'groups'
-const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'sync', 'open-book', 'sections', 'groups']
-const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, sync: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
+type OverflowKey = 'detach' | 'follow' | 'open-book' | 'sections' | 'groups'
+const COLLAPSE_ORDER: OverflowKey[] = ['detach', 'follow', 'open-book', 'sections', 'groups']
+const ITEM_WIDTH: Record<OverflowKey, number> = { detach: 26, follow: 26, 'open-book': 26, sections: 52 + 20, groups: 52 + 20 }
 const MIN_SEARCH = 70
 const FIXED_WIDTH = 26 + 20 // the filter button, its separator and gaps
 const MORE_WIDTH = 26 // the more button: only counted once something has to collapse
@@ -116,12 +111,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
     { icon: IconChevronLeft20Regular, label: t('bookView.commentary.nextSection'), disabled: !props.activePinnedGroup, action: () => props.activePinnedGroup && emit('navigate-section', 'next', props.activePinnedGroup.bookId) },
   ])
   if (collapsed.has('open-book')) group([{ icon: IconBookOpen20Regular, label: openBookTooltip.value, action: openActiveBook }])
-  if (collapsed.has('sync')) group([{ type: 'checkbox', icon: props.followsReading ? IconTimeline20Filled : IconTimeline20Regular, label: t('bookView.commentary.followReading'), title: followReadingTitle.value, checked: !!props.followsReading, onChange: () => emit('toggle-follows-reading') }])
   if (collapsed.has('follow')) group([{ icon: props.followsBook ? IconLink20Regular : IconLinkDismiss20Regular, label: props.followsBook ? t('bookView.commentary.followBookStop') : t('bookView.commentary.followBookStart'), action: () => emit('toggle-follows-book') }])
   if (collapsed.has('detach')) group([{ icon: DetachGlyph, label: props.detached ? t('bookView.commentary.attach') : t('bookView.commentary.detach'), action: () => emit('toggle-detached') }])
   return items
 })
-const followReadingTitle = computed(() => t(props.followsReading ? 'bookView.commentary.followReadingOnTitle' : 'bookView.commentary.followReadingOffTitle'))
 const componentId = Math.random().toString(36).slice(2)
 
 onMounted(() => nextTick(() => inputRef.value?.focus()))
@@ -294,17 +287,6 @@ function handleKeydown(e: KeyboardEvent) {
       @click.stop="openActiveBook()"
     >
       <IconBookOpen20Regular />
-    </button>
-    <button
-      v-if="!collapsedKeys.has('sync')"
-      class="btn c-pointer hover-bg"
-      :class="{ active: followsReading }"
-      :aria-pressed="!!followsReading"
-      :title="followReadingTitle"
-      @click.stop="emit('toggle-follows-reading')"
-    >
-      <IconTimeline20Filled v-if="followsReading" />
-      <IconTimeline20Regular v-else />
     </button>
     <button
       v-if="detached && !collapsedKeys.has('follow')"

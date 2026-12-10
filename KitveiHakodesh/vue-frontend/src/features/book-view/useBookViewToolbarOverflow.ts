@@ -37,6 +37,7 @@ export const TOOLBAR_OVERFLOW_ORDER = [
   'export-to-word',
   'print',
   'read-aloud',
+  'sync-commentaries',
   'scanned-pdf',
   'related-books',
   'clean-text',
@@ -69,6 +70,7 @@ export const TOOLBAR_ITEMS: readonly GroupedToolbarItem<ToolbarOverflowKey>[] = 
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'side-commentaries', group: 'commentary', zone: 'start', width: 2 },
   { key: 'bottom-commentary', group: 'commentary', zone: 'start' },
+  { key: 'sync-commentaries', group: 'commentary', zone: 'start' },
   // CENTRE: first / previous / next / last, then search, then zoom.
   { key: 'section-jump', group: 'navigation', zone: 'center', width: 2 },
   { key: 'line-step', group: 'navigation', zone: 'center', width: 2 },

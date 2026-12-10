@@ -7,8 +7,8 @@
  * The PDF is the PDF viewer (PdfReaderView) with the book's own controls on its toolbar: the way
  * back to the text, the book's commentary panels and its related books.
  *
- * When the PDF's outline is the book's TOC, entry for entry (same count, same titles in the same
- * order - Otzaria's Talmud scans are), this reports the TOC entry of the page shown (`section`),
+ * When the PDF's outline is the book's TOC (its titles in the same order, a few rows more or less
+ * on either side - Otzaria's Talmud scans are), this reports the TOC entry of the page shown (`section`),
  * so the book view can show that section's commentaries. Otherwise it reports null.
  */
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -113,15 +113,41 @@ const barPercent = computed(() => (url.value ? viewerPercent.value : downloadPer
 
 // ── The PDF's outline as the book's TOC ───────────────────────────────────────
 const view = shallowRef<InstanceType<typeof PdfReaderView> | null>(null)
-/** The outline row ids, index for index with the book's TOC entries; null when they are not the same list. */
-const matchedIds = computed<number[] | null>(() => {
+/** A title as both lists can agree on it: the Hebrew letters and the amud marks only (spaces, quotes, numbering dropped). */
+function titleKey(text: string): string {
+  return text.replace(/[^א-ת.:]/g, '')
+}
+function sameTitle(a: string, b: string): boolean {
+  if (!a || !b) return false
+  // one may carry more words (the tractate's name, "daf") before the same daf and amud
+  return a === b || (b.length >= 2 && a.endsWith(b)) || (a.length >= 2 && b.endsWith(a))
+}
+/** How far ahead an entry may find its row (a few rows one list has and the other has not). */
+const MATCH_LOOKAHEAD = 6
+/** The share of TOC entries that must find their row for the PDF to count as this book's. */
+const MATCH_MIN_SHARE = 0.9
+
+/** The outline row id of each TOC entry, index for index (null: no row); null when the PDF's outline is not the book's TOC. */
+const matchedIds = computed<(number | null)[] | null>(() => {
   const nodes = view.value?.outlineNodes ?? []
   const entries = props.tocEntries
-  if (!nodes.length || nodes.length !== entries.length) return null
-  for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i]!.text.trim() !== entries[i]!.text.trim()) return null
+  if (!nodes.length || !entries.length) return null
+  const nodeKeys = nodes.map((node) => titleKey(node.text))
+  const ids: (number | null)[] = []
+  let next = 0
+  let found = 0
+  for (const entry of entries) {
+    const key = titleKey(entry.text)
+    let hit = -1
+    for (let k = next; k < Math.min(nodes.length, next + MATCH_LOOKAHEAD); k++) {
+      if (sameTitle(nodeKeys[k]!, key)) { hit = k; break }
+    }
+    if (hit < 0) { ids.push(null); continue }
+    ids.push(nodes[hit]!.id as number)
+    next = hit + 1
+    found++
   }
-  return nodes.map((node) => node.id as number)
+  return found >= MATCH_MIN_SHARE * Math.min(entries.length, nodes.length) ? ids : null
 })
 const currentEntry = computed<TocEntry | null>(() => {
   const ids = matchedIds.value
@@ -131,23 +157,25 @@ const currentEntry = computed<TocEntry | null>(() => {
   return index < 0 ? null : props.tocEntries[index] ?? null
 })
 watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
+
 </script>
 
 <template>
   <div class="scanned-pdf">
-    <PdfReaderView
-      v-if="!failure"
-      ref="view"
-      :url="url"
-      :file-name="source.title"
-      :file-path="source.filePath ?? null"
-      :outline-target="outlineTarget"
-      :book="book"
-      @loading="viewerLoading = $event"
-      @progress="viewerPercent = $event"
-      @back-to-text="emit('backToText')"
-      @toggle-commentary="emit('toggleCommentary', $event)"
-    />
+    <div v-if="!failure" class="scanned-body">
+      <PdfReaderView
+        ref="view"
+        :url="url"
+        :file-name="source.title"
+        :file-path="source.filePath ?? null"
+        :outline-target="outlineTarget"
+        :book="book"
+        @loading="viewerLoading = $event"
+        @progress="viewerPercent = $event"
+        @back-to-text="emit('backToText')"
+        @toggle-commentary="emit('toggleCommentary', $event)"
+      />
+    </div>
     <div v-else class="scanned-failure" role="alert">
       <span>{{ failure }}</span>
       <button class="scanned-back" @click="emit('backToText')">{{ $t('pdfReader.backToText') }}</button>
@@ -162,6 +190,16 @@ watch(currentEntry, (entry) => emit('section', entry), { immediate: true })
   width: 100%;
   height: 100%;
   min-height: 0;
+}
+.scanned-body {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.scanned-body > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 .scanned-failure {
   display: flex;

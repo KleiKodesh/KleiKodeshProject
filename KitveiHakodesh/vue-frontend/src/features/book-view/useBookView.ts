@@ -207,9 +207,6 @@ export function useBookView(
   // Every call site runs after setup (a render, or a user action), so the holders are
   // always populated by the time they are read.
 
-  /** Some open panel follows the reading position (set once the panels exist, below). */
-  let followsReadingFn = (): boolean => false
-
   const annotationFns = {
     getHighlightsForLine: (_lineId: number): Highlight[] => [],
     getNotesForLine: (_lineId: number): Note[] => [],
@@ -271,8 +268,6 @@ export function useBookView(
     getNotesForLine: (lineId: number) => annotationFns.getNotesForLine(lineId),
     getWordLinkAnchorsForLine: (lineId: number) => annotationFns.getWordLinkAnchorsForLine(lineId),
     getLineNotesForLine: (lineId: number) => annotationFns.getLineNotesForLine(lineId),
-    // Read through the holder: the panels it asks about are made just below.
-    anyPanelFollowsReading: () => followsReadingFn(),
   }
 
   const panels = Object.fromEntries(
@@ -281,12 +276,6 @@ export function useBookView(
       useCommentaryPanelSlot(slot, tabId, commentaryViewRefs[slot], sharedCommentaryDeps),
     ]),
   ) as Record<CommentarySlot, CommentaryPanel>
-
-  /** Some open panel follows the reading position by itself: the scroll (or a PDF's page) moves the book's line. */
-  const anyPanelFollowsReading = computed(() =>
-    COMMENTARY_SLOTS.some((slot) => panels[slot].visible.value && panels[slot].followsReading.value),
-  )
-  followsReadingFn = () => anyPanelFollowsReading.value
 
   /** True when any panel shows commentary — gates line selection and the backfill hold. */
   const anyCommentaryVisible = computed(() =>
@@ -312,8 +301,6 @@ export function useBookView(
     // Re-clicking the already-selected line is a no-op: the panels keep their
     // scroll positions instead of being reset to their pinned group.
     if (!onLineSelectedRaw(lineId, isShiftClick)) return
-    // A panel on its own line because it does not follow the scroll still takes the reader's pick.
-    for (const slot of COMMENTARY_SLOTS) panels[slot].source.adoptLive()
     // The invalidation runs after the raw handler but in the same tick, before
     // the commentary reload watcher flushes.
     for (const slot of COMMENTARY_SLOTS) {
@@ -407,7 +394,6 @@ export function useBookView(
     getTocPath,
     () => linesContentRef()?.readCurrentPosition() ?? null,
     () => tocEntries.value,
-    () => anyPanelFollowsReading.value,
   )
 
   // The alt sections finish loading after the reader is already scrolled, and no
@@ -867,7 +853,6 @@ export function useBookView(
     hebrewBooksEditions, hebrewBooksTalmudPdfPath,
     // UI state
     selectedLineId,
-    commentaryLineId,
     searchMode: searchPanel.searchMode,
     activeTocEntryId,
     restoredTocState,
@@ -879,7 +864,6 @@ export function useBookView(
     // the two commentary panels
     panels,
     anyCommentaryVisible,
-    anyPanelFollowsReading,
     openCommentarySlots,
     commentaryPersistState,
     tocPersistState,

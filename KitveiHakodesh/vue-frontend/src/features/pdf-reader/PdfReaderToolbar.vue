@@ -29,7 +29,7 @@ import {
   IconFolderZip20Regular,
   IconSquare20Regular,
   IconSquareShadow20Regular,
-  IconTextDescription20Regular,
+  IconTextT20Regular,
   IconPanelRight20Regular,
   IconPanelRight20Filled,
   IconPanelLeft20Regular,
@@ -237,13 +237,16 @@ const OVERFLOW_ORDER = [
 ] as const
 type OverflowKey = (typeof OVERFLOW_ORDER)[number]
 /** The controls in the order the toolbar shows them, with their group, zone and width. */
+/** A book's scan (the book view's PDF): the bookmark and note buttons sit at the end, with the tools, and the hand tool is in the more menu. Fixed for the toolbar's life. */
+const bookScan = !!props.book
+const MARK_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
+  { key: 'bookmark', group: bookScan ? 'marks' : 'panels', zone: bookScan ? 'end' : 'start' },
+  { key: 'note', group: bookScan ? 'marks' : 'panels', zone: bookScan ? 'end' : 'start' },
+]
 const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
-  { key: 'back-to-text', group: 'book', zone: 'start' },
   { key: 'toc', group: 'panels', zone: 'start' },
   { key: 'commentaries', group: 'panels', zone: 'start', width: () => commentaryButtons.value.length || 1 },
-  { key: 'related', group: 'panels', zone: 'start' },
-  { key: 'bookmark', group: 'panels', zone: 'start' },
-  { key: 'note', group: 'panels', zone: 'start' },
+  ...(bookScan ? [] : MARK_ITEMS),
   { key: 'scroll', group: 'layout', zone: 'start' },
   { key: 'paper', group: 'layout', zone: 'start' },
   { key: 'page-numbers', group: 'layout', zone: 'start' },
@@ -252,10 +255,13 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
   { key: 'first-last', group: 'pages', zone: 'center', width: 2 },
   { key: 'pages', group: 'pages', zone: 'center', width: () => boxWidth('pages') },
   { key: 'search', group: 'panels', zone: 'center' },
+  { key: 'back-to-text', group: 'panels', zone: 'center' },
+  { key: 'related', group: 'panels', zone: 'center' },
   { key: 'hand', group: 'tools', zone: 'center' },
   { key: 'zoom', group: 'zoom', zone: 'center', width: () => boxWidth('zoom') },
   { key: 'preset', group: 'zoom', zone: 'center' },
-      { key: 'edit', group: 'tools', zone: 'end' },
+  ...(bookScan ? MARK_ITEMS : []),
+  { key: 'edit', group: 'tools', zone: 'end' },
   { key: 'ocr', group: 'tools', zone: 'end' },
   { key: 'organize', group: 'document', zone: 'end' },
   { key: 'save', group: 'document', zone: 'end' },
@@ -269,7 +275,8 @@ const TOOLBAR_ITEMS: GroupedToolbarItem<OverflowKey>[] = [
 const { isDragging, dropPreviewStyle, isOverBackground } = useToolbarDrag(toolbarEl, toolbarPosition, '.pdf-reader')
 const isVertical = computed(() => toolbarPosition.value === 'left' || toolbarPosition.value === 'right')
 /** What the top bar draws (and collapses into "more" when narrow). */
-const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['back-to-text', 'toc', 'commentaries', 'related', 'first-last', 'pages', 'search', 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
+// The hand tool is on the bar, except over a book's scan, where it lives in the more menu.
+const TOP_BAR_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(['back-to-text', 'toc', 'commentaries', 'related', 'first-last', 'pages', 'search', ...(bookScan ? [] : ['hand' as const]), 'preset', 'zoom', 'bookmark', 'note', 'edit', 'ocr'])
 /** The file and layout controls: always in the "more" menu, never drawn on the bar. */
 const MORE_ONLY_KEYS: ReadonlySet<OverflowKey> = new Set<OverflowKey>(TOOLBAR_ITEMS.map((it) => it.key).filter((k) => !TOP_BAR_KEYS.has(k)))
 const onThisBar = (k: OverflowKey) => TOP_BAR_KEYS.has(k)
@@ -373,7 +380,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       items.push({ icon: IconPdfLastPage, label: t('pdfReader.lastPage'), shortcut: K.lastPage, action: () => emit('jumpToPage', props.pageCount) })
     } else if (key === 'search') items.push({ type: 'checkbox', label: withKey(t('pdfReader.search'), K.search), icon: IconSearch20Regular, checked: props.searchVisible, onChange: () => { emit('toggleSearch'); moreMenu.value?.hide() } })
     else if (key === 'back-to-text') {
-      if (props.book) items.push({ icon: IconTextDescription20Regular, label: t('pdfReader.backToText'), action: () => emit('backToText') })
+      if (props.book) items.push({ icon: IconTextT20Regular, label: t('pdfReader.backToText'), action: () => emit('backToText') })
     } else if (key === 'commentaries') {
       for (const b of commentaryButtons.value) items.push({ type: 'checkbox', icon: b.open ? b.iconOn : b.iconOff, label: b.label, checked: b.open, onChange: () => { moreMenu.value?.hide(); emit('toggleCommentary', b.slot) } })
     } else if (key === 'related') {
@@ -437,11 +444,6 @@ function discardZoom(event: KeyboardEvent) {
     <!-- Three zones (RTL): view tools at the start (right), navigation / zoom / search in the centre,
          editing and file tools at the end (left). -->
     <div class="tb-zone tb-zone-start" data-toolbar-background>
-    <template v-if="book && shown('back-to-text')">
-    <button :title="$t('pdfReader.backToText')" @click="emit('backToText')">
-      <IconTextDescription20Regular />
-    </button>
-    </template>
     <template v-if="shown('toc')">
     <button
       :class="{ active: tocVisible }"
@@ -465,15 +467,7 @@ function discardZoom(event: KeyboardEvent) {
       <component :is="b.open ? b.iconOn : b.iconOff" />
     </button>
     </template>
-    <!-- Kept mounted while collapsed: the "more" menu's row uses it. -->
-    <BookViewRelatedBooksDropdown
-      v-if="sourceBookId != null"
-      v-show="shown('related')"
-      ref="relatedBooksRef"
-      :inert="!shown('related')"
-      :book-id="sourceBookId"
-      :current-scroll-line-index="sourceLineIndex"
-    />
+    <template v-if="!bookScan">
     <template v-if="shown('bookmark')">
     <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
       <IconBookmarkAdd20Regular />
@@ -483,6 +477,7 @@ function discardZoom(event: KeyboardEvent) {
     <button :class="{ active: noteActive }" :aria-pressed="noteActive" :title="withKey($t('pdfReader.notes.tool'), K.editTool.note)" @click="emit('addNote')">
       <IconComment20Regular />
     </button>
+    </template>
     </template>
     <template v-if="shown('scroll')">
     <PdfIconDropdown :menu-title="withKey($t('components.pagedView.viewMenu'), K.scrollCycle)" :options="displayOptions" :value="displayValue" @select="pickDisplay" />
@@ -549,6 +544,20 @@ function discardZoom(event: KeyboardEvent) {
       <IconSearch20Regular />
     </button>
     </template>
+    <template v-if="book && shown('back-to-text')">
+    <button :title="$t('pdfReader.backToText')" @click="emit('backToText')">
+      <IconTextT20Regular />
+    </button>
+    </template>
+    <!-- Kept mounted while collapsed: the "more" menu's row uses it. -->
+    <BookViewRelatedBooksDropdown
+      v-if="sourceBookId != null"
+      v-show="shown('related')"
+      ref="relatedBooksRef"
+      :inert="!shown('related')"
+      :book-id="sourceBookId"
+      :current-scroll-line-index="sourceLineIndex"
+    />
     <template v-if="shown('hand')">
     <button
       :aria-pressed="handTool"
@@ -597,6 +606,19 @@ function discardZoom(event: KeyboardEvent) {
     </template>
     </div>
     <div class="tb-zone tb-zone-end" data-toolbar-background>
+    <!-- A book's scan: the start belongs to the book's panels, the reader's own marks go with the tools. -->
+    <template v-if="bookScan">
+    <template v-if="shown('bookmark')">
+    <button data-pdf-bookmark-button :title="withKey($t('pdfReader.panel.addBookmark'), K.addBookmark)" @click="emit('addBookmark')">
+      <IconBookmarkAdd20Regular />
+    </button>
+    </template>
+    <template v-if="shown('note')">
+    <button :class="{ active: noteActive }" :aria-pressed="noteActive" :title="withKey($t('pdfReader.notes.tool'), K.editTool.note)" @click="emit('addNote')">
+      <IconComment20Regular />
+    </button>
+    </template>
+    </template>
     <template v-if="shown('edit')">
     <button data-pdf-edit-button :class="{ active: editVisible }" :aria-pressed="editVisible" :title="withKey($t('pdfReader.toggleEdit'), K.edit)" @click="emit('toggleEdit')">
       <IconEdit20Filled v-if="editVisible" />

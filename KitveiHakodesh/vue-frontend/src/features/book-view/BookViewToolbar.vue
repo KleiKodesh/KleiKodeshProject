@@ -5,7 +5,7 @@ import { useDebounceFn, useEventListener } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import {
   IconSearch20Regular,
-  IconScanText20Regular,
+  IconImage20Regular,
   IconInfo20Regular,
   IconPrint20Regular,
   IconLayoutRowTwo20Regular,
@@ -16,6 +16,8 @@ import {
   IconPanelLeft20Filled,
   IconZoomIn20Regular,
   IconZoomOut20Regular,
+  IconTimeline20Regular,
+  IconTimeline20Filled,
   IconChevronLeft20Regular,
   IconChevronRight20Regular,
   IconMoreHorizontal24Regular,
@@ -120,7 +122,7 @@ const emit = defineEmits<{ toggleReadAloud: []; toggleBottomCommentary: []; togg
 
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
-const { zoom, commentaryZoom, toolbarPosition } = storeToRefs(bookViewStore)
+const { zoom, commentaryZoom, toolbarPosition, autoSelectTopLine } = storeToRefs(bookViewStore)
 
 /** The export control's name - its tooltip on the toolbar, its text in the flyout. */
 const EXPORT_TO_WORD_LABEL = t('bookView.toolbar.exportToWord')
@@ -128,6 +130,13 @@ const EXPORT_RESTRICTED_LABEL = t('bookView.exportRestricted')
 
 /** The overflow button's name - the same word the nav rail's overflow button wears. */
 const MORE_LABEL = t('bookView.toolbar.more')
+
+/**
+ * The name the sync-commentaries row shows. It is the first line of that control's own
+ * tooltip - the tooltip carries the name followed by an explanation, and a row wants just
+ * the name.
+ */
+const SYNC_COMMENTARIES_LABEL = t('bookView.toolbar.syncCommentaries')
 
 /** Paragraph view: the lines between headings run on as one paragraph. One app-wide setting. */
 const flowText = computed(() => settingsStore.linesLayout === 'flow')
@@ -202,6 +211,12 @@ function startContinuousZoom(direction: 'in' | 'out') {
   zoomRepeat.start(() => zoomStep(direction))
 }
 const stopContinuousZoom = zoomRepeat.stop
+
+const autoSelectTopLineTitle = computed(() =>
+  autoSelectTopLine.value
+    ? t('bookView.toolbar.syncOnTitle')
+    : t('bookView.toolbar.syncOffTitle'),
+)
 
 // This tab's zoom percentages, read directly by tab and book id.
 const linesZoomPct = computed(() =>
@@ -318,6 +333,7 @@ function isRendered(key: ToolbarOverflowKey): boolean {
     case 'scanned-pdf': return scannedPdfSwitch != null && !!props.hebrewBooksTalmudPdfPath
     case 'side-commentaries': return props.hasCommentaries && !!props.canUseSidePanel
     case 'bottom-commentary': return props.hasCommentaries
+    case 'sync-commentaries': return props.hasCommentaries
     default: return true
   }
 }
@@ -421,7 +437,10 @@ const moreItems = computed<ContextMenuItem[]>(() => {
         items.push({ type: 'checkbox', icon: props.bottomCommentaryVisible ? IconLayoutRowTwoFocusBottom20Filled : IconLayoutRowTwo20Regular, label: bottomCommentaryTitle.value, checked: !!props.bottomCommentaryVisible, onChange: () => { hide(); emit('toggleBottomCommentary') } })
         break
       case 'scanned-pdf':
-        items.push({ icon: IconScanText20Regular, label: t('bookView.toolbar.switchToScan'), action: () => { hide(); switchToScan() } })
+        items.push({ icon: IconImage20Regular, label: t('bookView.toolbar.switchToScan'), action: () => { hide(); switchToScan() } })
+        break
+      case 'sync-commentaries':
+        items.push({ type: 'checkbox', icon: autoSelectTopLine.value ? IconTimeline20Filled : IconTimeline20Regular, label: SYNC_COMMENTARIES_LABEL, title: autoSelectTopLineTitle.value, checked: autoSelectTopLine.value, onChange: () => { bookViewStore.toggleAutoSelectTopLine(); hide() } })
         break
       case 'related-books':
         if (relatedBooksRef.value) items.push(relatedBooksRef.value.moreMenuRow())
@@ -518,6 +537,22 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       <IconPanelLeft20Filled v-if="sideLeftCommentaryVisible" />
       <IconPanelLeft20Regular v-else />
     </button>
+    <!--
+      Hidden with the panel toggles above, though it is one app-wide persisted
+      setting rather than a panel: it only ever syncs the commentary panel, so a
+      book with no commentaries has nothing for it to act on. Its default still
+      lives in the app settings, so it is not stranded while a plain book is open.
+    -->
+    <button
+      v-if="hasCommentaries"
+      v-bind="collapseAttrs('sync-commentaries')"
+      :class="{ active: autoSelectTopLine }"
+      :title="autoSelectTopLineTitle"
+      @click="bookViewStore.toggleAutoSelectTopLine()"
+    >
+      <IconTimeline20Filled v-if="autoSelectTopLine" />
+      <IconTimeline20Regular v-else />
+    </button>
     </div>
     <div class="tb-zone tb-zone-center" data-toolbar-background>
     <!-- As the PDF toolbar: first section, previous line, next line, last section (TOC entries). -->
@@ -575,7 +610,7 @@ defineExpose({ tocBtnRef, createBookmark, openCleanText })
       :title="$t('bookView.toolbar.switchToScan')"
       @click="switchToScan"
     >
-      <IconScanText20Regular />
+      <IconImage20Regular />
     </button>
     <BookViewRelatedBooksDropdown
       v-if="hasRelatedBooks"

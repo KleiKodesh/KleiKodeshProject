@@ -150,8 +150,11 @@ export function useBookViewSessionRestore(
     restoredPages.value = bookSaved?.pages ?? null
     // The tab's own choice only: a book opened anew shows its text.
     restoredScannedPdf.value = bookSaved?.scannedPdf ?? null
-    // Which panels follow the reading position (settings commentarySync) is app-wide per panel,
-    // never per tab: nothing of it is saved or restored here.
+    // autoSelectTopLine is deliberately NOT restored here. It is a single app-wide
+    // preference (one ref, persisted in localStorage, toggled from the toolbar) — there is
+    // no per-tab storage for it, so writing a per-(tab, book) snapshot into it does not
+    // restore anything, it flips the setting for every other tab and the other split pane.
+    // The field stays in the saved state as a record of what was in force at the time.
 
     // Per-panel state: the tab's own save wins, then the book's last-read save.
     // Merged per slot rather than per field so a panel never restores half of one

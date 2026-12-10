@@ -8,9 +8,7 @@
  * The auto-selected commentary (not the line highlight) loads once per scroll:
  * where a reader scroll stops (the lines scroller's moveend) or where a jump settles.
  *
- * Auto-select runs while an open commentary panel follows the reading position (its own toggle,
- * settings commentarySync); a panel that does not follow keeps its own line meanwhile
- * (useCommentaryPanelSource). It has two modes, chosen by what the commentary is anchored on when the
+ * Auto-select has two modes, chosen by what the commentary is anchored on when the
  * reader starts scrolling. There is no setting: the mode follows the reader's last selection.
  *
  *   SECTION mode - the anchor is a TOC entry's line (the reader selected a TOC line).
@@ -26,7 +24,9 @@
  * Lines above the first TOC entry have no section, so they are LINE behaviour.
  */
 import { onScopeDispose, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import type { Ref } from 'vue'
 import type { LinesTable } from './lines/linesTable'
 import type { TocEntry } from '@/webview-host/queries.types'
@@ -48,10 +48,10 @@ export function useBookViewScrollSync(
    */
   readLivePosition: () => { lineIndex: number; fullLineIndex: number } | null,
   tocEntries: () => TocEntry[],
-  /** Some open commentary panel follows the reading position: auto-select runs. */
-  followsReading: () => boolean,
 ) {
   const paneNavigation = usePaneNavigation()
+  const bookViewStore = useBookViewStore()
+  const { autoSelectTopLine } = storeToRefs(bookViewStore)
 
   const currentScrollLineIndex = ref(0)
   const currentFullLineIndex = ref(0)
@@ -65,7 +65,7 @@ export function useBookViewScrollSync(
   function commitPendingCommentary() {
     const lineId = pendingCommentaryLineId
     pendingCommentaryLineId = null
-    if (lineId == null || !followsReading()) return
+    if (lineId == null || !autoSelectTopLine.value) return
     commentaryLineId.value = lineId
   }
 
@@ -176,7 +176,7 @@ export function useBookViewScrollSync(
       activeAltTocEntryId.value = altEntry?.id
     }
 
-    if (!followsReading()) return
+    if (!autoSelectTopLine.value) return
 
     // The reader is following a TOC section (a TOC line is the commentary's anchor):
     // the commentary stays on that section until the text crosses into another entry,
@@ -287,10 +287,10 @@ export function useBookViewScrollSync(
    */
   function onTocEntryChosen(lineId: number | null) {
     followedLevel = null
-    if (lineId != null && followsReading()) pendingCommentaryLineId = lineId
+    if (lineId != null && autoSelectTopLine.value) pendingCommentaryLineId = lineId
   }
 
-  watch(followsReading, (enabled) => {
+  watch(autoSelectTopLine, (enabled) => {
     if (!enabled) cancelPendingCommentary()
   })
 

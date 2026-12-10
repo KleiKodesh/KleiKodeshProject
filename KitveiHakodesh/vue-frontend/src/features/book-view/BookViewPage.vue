@@ -124,11 +124,11 @@ const {
   searchHighlightLineIndex, searchHighlightOffset, searchHighlightMarks, searchHighlightTerms,
   openNoteIndex,
   searchVisible,
-  selectedLineId, commentaryLineId, searchMode,
+  selectedLineId, searchMode,
   activeTocEntryId, activeAltTocEntryId,
   tocVisible,
   sidePanelVisible, sidePanelToggleButtonEl,
-  panels, anyCommentaryVisible, anyPanelFollowsReading, openCommentarySlots, commentaryPersistState, tocPersistState,
+  panels, anyCommentaryVisible, openCommentarySlots, commentaryPersistState, tocPersistState,
   tabId, bookId, lines, linesRevision, lineDecorations, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc,
   bookHasTeamim,
   bookIsCommentary,
@@ -440,18 +440,21 @@ async function togglePagesView() {
 // The book view stays around it: its commentary panels (open ones stay open), their places and
 // filters. Kept per book in the tab (BookState.scannedPdf) until the reader switches back.
 const scannedPdf = ref<ScannedPdfSource | null>(bookId != null ? peekBookViewState(tabId, bookId)?.scannedPdf ?? null : null)
-watch(restoredScannedPdf, (saved) => { scannedPdf.value = saved ?? null }, { flush: 'sync' })
+/** Reopened on the PDF (a restore, not a switch): the first section keeps the panels' own saved places. */
+let scannedRestored = scannedPdf.value != null
+watch(restoredScannedPdf, (saved) => {
+  scannedPdf.value = saved ?? null
+  if (saved) scannedRestored = true
+}, { flush: 'sync' })
 /** The section the PDF opens at: the reader's section when they switched (none on a restore: the PDF's own saved place). */
 const scannedOutlineTarget = ref<string | null>(null)
 /** The book's TOC entry of the PDF's page; null when the PDF's outline is not the book's TOC. */
 const scannedSection = ref<TocEntry | null>(null)
-/** Just switched: the first section found opens every panel there (after that, only following panels move). */
-let scannedJustSwitched = false
 
 async function switchToScannedPdf(source: ScannedPdfSource) {
   if (bookId == null) return
   scannedOutlineTarget.value = tabStore.tabs.find((tab) => tab.id === tabId)?.tocPath ?? null
-  scannedJustSwitched = true
+  scannedRestored = false
   scannedSection.value = null
   scannedPdf.value = source
   // after the text view's own leaving save (it unmounts with this change)
@@ -476,7 +479,7 @@ function switchBackToText() {
   void tabStore.setBookViewState(tabId, bookId, { ...saved, ...(lineIndex != null ? { scrollIndex: lineIndex, scrollOffset: 0 } : {}) })
 }
 
-/** The PDF shows another section of the book: the TOC and the tab's breadcrumb follow it, and so do the panels that follow the reading. */
+/** The PDF shows another section of the book: the TOC, the tab's breadcrumb and every commentary panel follow it (always: the PDF has no line to click). */
 function onScannedSection(entry: TocEntry | null) {
   scannedSection.value = entry
   if (!entry) return
@@ -485,16 +488,12 @@ function onScannedSection(entry: TocEntry | null) {
     tabStore.updateTabWithoutHistory(tabId, { tocPath: getTocPath(entry) })
   }
   if (entry.lineId == null) return
-  if (scannedJustSwitched) {
-    // Opening the PDF opens the commentary at its section, in every panel: as a TOC line picked in the text.
-    scannedJustSwitched = false
-    onLineSelected(entry.lineId, false)
+  if (scannedRestored) {
+    scannedRestored = false
     return
   }
-  if (anyPanelFollowsReading.value && commentaryLineId.value !== entry.lineId) {
-    selectedLineId.value = entry.lineId
-    commentaryLineId.value = entry.lineId
-  }
+  // As a TOC line picked in the text (the same section again is a no-op).
+  onLineSelected(entry.lineId, false)
 }
 
 /** What the PDF toolbar adds for this book: the way back, the commentary panels, the related books. */

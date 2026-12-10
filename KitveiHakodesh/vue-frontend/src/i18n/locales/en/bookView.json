@@ -51,10 +51,7 @@
     "detachBlocked": "The separate window could not be opened",
     "detachedTitle": "{book} - Commentaries",
     "followBookStart": "Follow the book again",
-    "followBookStop": "Stop following the book (stay on this line)",
-    "followReading": "Follow the reading position",
-    "followReadingOffTitle": "Follow the reading position\nThis panel will follow the top line (in a scanned edition: the page)",
-    "followReadingOnTitle": "Follows the reading position\nClick to stop: the panel changes only with the line you pick"
+    "followBookStop": "Stop following the book (stay on this line)"
   },
   "copy": {
     "copy": "Copy",

@@ -76,6 +76,7 @@ export interface BookViewLinesScrollProps {
 export interface BookViewLinesScrollStoreRefs {
   tabStore: ReturnType<typeof useTabStore>
   bookViewStore: ReturnType<typeof useBookViewStore>
+  autoSelectTopLine: Ref<boolean>
   zoom: Ref<number>
   tabId: string
   bookId: number
@@ -98,7 +99,7 @@ export function useBookViewLinesScroll(
   ) => void,
 ) {
   const hostWindow = useHostWindow()
-  const { tabStore, bookViewStore, zoom, tabId, bookId } = storeRefs
+  const { tabStore, bookViewStore, autoSelectTopLine, zoom, tabId, bookId } = storeRefs
 
   // ── Scroll capture ──────────────────────────────────────────────────────────
 
@@ -261,6 +262,7 @@ export function useBookViewLinesScroll(
       zoom: zoom.value,
       cleanTextOptions,
       fontOverrides,
+      autoSelectTopLine: autoSelectTopLine.value,
       commentaryPanels,
       toc,
       versionTitle,
