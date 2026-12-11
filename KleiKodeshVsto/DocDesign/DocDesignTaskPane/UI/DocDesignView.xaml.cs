@@ -114,6 +114,11 @@ namespace DocDesignTaskPane
             };
         }
 
+        void WarningClose_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe && fe.TemplatedParent is WarningCard card) card.Dismiss();
+        }
+
         void OnLoaded(object sender, RoutedEventArgs e)
         {
             Loaded -= OnLoaded;

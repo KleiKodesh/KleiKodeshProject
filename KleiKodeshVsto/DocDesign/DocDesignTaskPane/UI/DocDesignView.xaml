@@ -105,6 +105,10 @@
     </UserControl.DataContext>
 
     <Grid>
+    <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="44,0,0,0">
         <Grid>
 
@@ -192,32 +196,6 @@
                         <ComboBox ItemsSource="{Binding ParagraphsViewModel.HangingWindowModes}"
                                   SelectedIndex="{Binding ParagraphsViewModel.HangingWindowMode}"
                                   ToolTip="{x:Static p:Strings.TipHangingWindowMode}" Height="26"/>
-                        <TextBlock Text="{x:Static p:Strings.HangingWindowCleanNote}" TextWrapping="Wrap"
-                                   Foreground="#B8860B" Margin="0,4,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ParagraphsViewModel.HangingWindowIsClean}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{x:Static p:Strings.HangingWindowCleanUnavailable}" TextWrapping="Wrap"
-                                   Foreground="#DC3545" Margin="0,4,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ParagraphsViewModel.HangingWindowCleanUnavailable}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
                     </StackPanel>
 
                     <!-- ROW 3: מרכוז שורה אחרונה -->
@@ -257,32 +235,6 @@
                         <ComboBox ItemsSource="{Binding ParagraphsViewModel.CenterLastLineModes}"
                                   SelectedIndex="{Binding ParagraphsViewModel.CenterLastLineMode}"
                                   ToolTip="{x:Static p:Strings.TipCenterLastLineMode}" Height="26"/>
-                        <TextBlock Text="{x:Static p:Strings.CenterLastLineCleanNote}" TextWrapping="Wrap"
-                                   Foreground="#B8860B" Margin="0,4,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ParagraphsViewModel.CenterLastLineIsClean}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{x:Static p:Strings.CenterLastLineCleanUnavailable}" TextWrapping="Wrap"
-                                   Foreground="#DC3545" Margin="0,4,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ParagraphsViewModel.CenterLastLineCleanUnavailable}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
                     </StackPanel>
 
                     <!-- Apply-to styles picker -->
@@ -550,17 +502,6 @@
                     <TextBlock Text="{x:Static p:Strings.FtnColumnsTitle}" FontWeight="SemiBold" Margin="0,2,0,2"/>
                     <CheckBox Content="{x:Static p:Strings.FtnGapEnabled}" ToolTip="{x:Static p:Strings.TipFtnGapEnabled}"
                               IsChecked="{Binding FootnoteLayoutViewModel.GapEnabled}" Margin="0,2,0,4"/>
-                    <TextBlock Text="{x:Static p:Strings.FtnLayoutUnavailable}" Foreground="#DC3545" Margin="0,0,0,4" TextWrapping="Wrap">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.IsAvailable}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
                     <Grid Margin="0,0,0,2" IsEnabled="{Binding FootnoteLayoutViewModel.GapEnabled}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -572,18 +513,6 @@
                                                      Value="{Binding FootnoteLayoutViewModel.GapPoints}"
                                                      Width="44" Height="26"/>
                     </Grid>
-                    <TextBlock Text="{x:Static p:Strings.FtnGapNote}" TextWrapping="Wrap" Foreground="#B8860B" Margin="0,4,0,0">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.GapEnabled}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
 
                     <!-- Run-in footnotes (FootnoteLayout\RunInFootnotes), per document -->
                     <TextBlock Text="{x:Static p:Strings.FtnRunInTitle}" FontWeight="SemiBold" Margin="0,12,0,2"/>
@@ -594,18 +523,12 @@
                             Command="{Binding FootnoteLayoutViewModel.UpdateRunInCommand}"
                             IsEnabled="{Binding FootnoteLayoutViewModel.RunIn}"
                             HorizontalAlignment="Left" Padding="8,2" Margin="20,2,0,2"/>
-                    <TextBlock Text="{x:Static p:Strings.FtnRunInNote}" TextWrapping="Wrap" Foreground="#B8860B" Margin="0,4,0,0">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding FootnoteLayoutViewModel.RunIn}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+
+                    <!-- Hebrew numbering of footnote marks (HebrewNumbering\HebrewNumberingViewModel) -->
+                    <TextBlock Text="{x:Static p:Strings.SectionHebrewNumbering}" FontWeight="SemiBold" Margin="0,12,0,2"/>
+                    <CheckBox Content="{x:Static p:Strings.HebNumFootnoteMarksNone}"
+                              IsChecked="{Binding HebrewNumberingViewModel.FootnoteMarksNone}"
+                              IsEnabled="{Binding HebrewNumberingViewModel.Enabled}" Margin="0,2,0,2"/>
 
                 </StackPanel>
             </StackPanel>
@@ -618,23 +541,10 @@
                 <StackPanel Margin="10,4,10,6">
                     <CheckBox Content="{x:Static p:Strings.HebNumEnabled}" ToolTip="{x:Static p:Strings.TipHebNumEnabled}"
                               IsChecked="{Binding HebrewNumberingViewModel.Enabled}" Margin="0,2,0,6"/>
-                    <TextBlock Text="{x:Static p:Strings.HebNumUnavailable}" Foreground="#DC3545" Margin="0,0,0,6" TextWrapping="Wrap">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HebrewNumberingViewModel.IsAvailable}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
                     <StackPanel IsEnabled="{Binding HebrewNumberingViewModel.Enabled}">
                         <TextBlock Text="{x:Static p:Strings.HebNumMarks}" Opacity="0.75"/>
                         <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.MarksOptions}"
-                                  SelectedIndex="{Binding HebrewNumberingViewModel.Marks}" Margin="0,2,0,4"/>
-                        <CheckBox Content="{x:Static p:Strings.HebNumFootnoteMarksNone}"
-                                  IsChecked="{Binding HebrewNumberingViewModel.FootnoteMarksNone}" Margin="0,0,0,6"/>
+                                  SelectedIndex="{Binding HebrewNumberingViewModel.Marks}" Margin="0,2,0,6"/>
                         <TextBlock Text="{x:Static p:Strings.HebNumThousands}" Opacity="0.75"/>
                         <ComboBox ItemsSource="{Binding HebrewNumberingViewModel.ThousandsOptions}"
                                   SelectedIndex="{Binding HebrewNumberingViewModel.Thousands}" Margin="0,2,0,6"/>
@@ -651,9 +561,67 @@
         </Grid>
     </ScrollViewer>
 
+    <!-- Warnings: all active ones stack at the bottom of the pane, each closable. -->
+    <StackPanel Grid.Row="1" Margin="50,0,6,6">
+        <StackPanel.Resources>
+            <Style TargetType="local:WarningCard">
+                <Setter Property="Margin" Value="0,4,0,0"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="local:WarningCard">
+                            <Border x:Name="Bd" CornerRadius="4" BorderThickness="1" Padding="8,6,4,6"
+                                    Background="#FFF8E1" BorderBrush="#E0B84B">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.18"/>
+                                </Border.Effect>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" TextWrapping="Wrap"
+                                               Foreground="#7A5A00" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1" Click="WarningClose_Click" Cursor="Hand"
+                                            Width="20" Height="20" Margin="4,0,0,0" VerticalAlignment="Top"
+                                            Background="Transparent" BorderThickness="0" Padding="0">
+                                        <Path Data="M0,0 L8,8 M8,0 L0,8" Stroke="#666" StrokeThickness="1.4"
+                                              Width="8" Height="8"/>
+                                    </Button>
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsError" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="#FDECEE"/>
+                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#E8A0A8"/>
+                                    <Setter TargetName="Txt" Property="Foreground" Value="#B02A37"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </StackPanel.Resources>
+        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanNote}"
+                           Show="{Binding ParagraphsViewModel.HangingWindowIsClean}"/>
+        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanUnavailable}" IsError="True"
+                           Show="{Binding ParagraphsViewModel.HangingWindowCleanUnavailable}"/>
+        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanNote}"
+                           Show="{Binding ParagraphsViewModel.CenterLastLineIsClean}"/>
+        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanUnavailable}" IsError="True"
+                           Show="{Binding ParagraphsViewModel.CenterLastLineCleanUnavailable}"/>
+        <local:WarningCard Content="{x:Static p:Strings.FtnLayoutUnavailable}" IsError="True"
+                           Show="{Binding FootnoteLayoutViewModel.IsAvailable, Converter={StaticResource ReverseBoolConverter}}"/>
+        <local:WarningCard Content="{x:Static p:Strings.FtnGapNote}"
+                           Show="{Binding FootnoteLayoutViewModel.GapEnabled}"/>
+        <local:WarningCard Content="{x:Static p:Strings.FtnRunInNote}"
+                           Show="{Binding FootnoteLayoutViewModel.RunIn}"/>
+        <local:WarningCard Content="{x:Static p:Strings.HebNumUnavailable}" IsError="True"
+                           Show="{Binding HebrewNumberingViewModel.IsAvailable, Converter={StaticResource ReverseBoolConverter}}"/>
+    </StackPanel>
+
     <!-- Side rail: icon tabs on the start edge; on hover it widens over the
          content and shows each section's caption. Click = open that section. -->
-    <Border Style="{StaticResource SideRail}" Width="44" HorizontalAlignment="Left" Panel.ZIndex="1">
+    <Border Grid.RowSpan="2" Style="{StaticResource SideRail}" Width="44" HorizontalAlignment="Left" Panel.ZIndex="1">
         <StackPanel Margin="0,6,0,0">
             <RadioButton x:Name="TabParagraph" Style="{StaticResource RailTab}" IsChecked="True"
                          Tag="{StaticResource Icon.FirstWordStyle}" Content="{x:Static p:Strings.SectionParagraph}"
