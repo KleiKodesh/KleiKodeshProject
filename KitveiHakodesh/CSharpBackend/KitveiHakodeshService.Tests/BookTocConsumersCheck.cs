@@ -110,7 +110,7 @@ public static class BookTocConsumersCheck
     private static long? OptLong(JsonElement e) => e.ValueKind == JsonValueKind.Null ? null : e.GetInt64();
     private static int? OptInt(JsonElement e) => e.ValueKind == JsonValueKind.Null ? null : e.GetInt32();
 
-    private static TocEntryRow Row(JsonElement e) => new()
+    internal static TocEntryRow Row(JsonElement e) => new()
     {
         Id = e.GetProperty("id").GetInt64(),
         ParentId = OptLong(e.GetProperty("parentId")),
@@ -122,7 +122,7 @@ public static class BookTocConsumersCheck
         AltStructureId = e.TryGetProperty("altStructureId", out var s) && s.ValueKind != JsonValueKind.Null ? s.GetInt32() : null,
     };
 
-    private static string FindGolden()
+    internal static string FindGolden()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {

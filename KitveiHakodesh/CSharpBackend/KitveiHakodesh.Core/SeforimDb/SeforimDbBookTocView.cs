@@ -379,6 +379,10 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         private static readonly HashSet<int> ForceStripBookIds = new() { 6036, 6037, 6042, 6043, 6044 };
 
+        /// <summary>Strip's rule for one root (the by-index TOC asks it of a book's single root).</summary>
+        internal static bool StripsRoot(string bookTitle, int bookId, string rootText) =>
+            ForceStripBookIds.Contains(bookId) || IsTitleVariant(bookTitle, rootText);
+
         private static string[] NormTitle(string s)
         {
             var sb = new StringBuilder(s.Length);

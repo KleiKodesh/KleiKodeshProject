@@ -1687,6 +1687,107 @@ namespace KitveiHakodesh.Core.SeforimDb
                     FROM link lk JOIN line ln ON ln.id = lk.targetLineId
                     WHERE lk.sourceLineId IN ({lineIdList}) AND lk.targetBookId = @reader";
 
+        // ── Book TOC by window (SeforimDbBookTocLazy.cs): every read by index ─────────────
+
+        /// <summary>The level of the book's first root by id (idx_toc_book walk, stops at the first root).
+        /// "+parentId" keeps SQLite off idx_toc_parent, whose NULL key holds every book's roots.</summary>
+        internal const string BookTocRootLevel = @"
+            SELECT level FROM tocEntry WHERE bookId = @b AND +parentId IS NULL ORDER BY id LIMIT 1";
+
+        private const string BookTocMainSelect = @"
+            SELECT te.id, te.parentId, te.level, te.lineId, te.hasChildren, tt.text, l.lineIndex
+            FROM tocEntry te JOIN tocText tt ON tt.id = te.textId LEFT JOIN line l ON l.id = te.lineId";
+
+        /// <summary>The book's roots (all at one level, checked library-wide by book-toc-bench.yml):
+        /// idx_tocentry_level_book (level, bookId). A book has at most a few hundred roots.</summary>
+        internal const string BookTocMainRoots = BookTocMainSelect + @"
+            WHERE te.level = @lvl AND te.bookId = @b AND +te.parentId IS NULL ORDER BY te.id";
+
+        internal const string BookTocMainChildren = BookTocMainSelect + @"
+            WHERE te.parentId = @p ORDER BY te.id LIMIT @n OFFSET @o";
+
+        internal const string BookTocMainChildCount = "SELECT COUNT(*) FROM tocEntry WHERE parentId = @p";
+
+        internal const string BookTocMainChildIndex = "SELECT COUNT(*) FROM tocEntry WHERE parentId = @p AND id < @id";
+
+        internal const string BookTocMainById = BookTocMainSelect + " WHERE te.id = @id AND +te.bookId = @b";
+
+        internal const string BookTocMainCount = "SELECT COUNT(*) FROM tocEntry WHERE bookId = @b";
+
+        internal const string BookTocMainOnLine = BookTocMainSelect + " WHERE te.lineId = @l AND +te.bookId = @b ORDER BY te.id";
+
+        /// <summary>The main entry on the last line at or before @L (one main entry per line), @skip left out.
+        /// Walks idx_line_book_index back from @L into idx_toc_line; "+te.bookId" keeps SQLite off
+        /// idx_toc_book (a scan of the whole TOC) - a book's lines only head its own entries.</summary>
+        internal const string BookTocMainAtLine = @"
+            SELECT te.id FROM line l JOIN tocEntry te ON te.lineId = l.id
+            WHERE l.bookId = @b AND +te.bookId = @b AND l.lineIndex <= @L AND te.id != @skip
+            ORDER BY l.lineIndex DESC, te.id DESC LIMIT 1";
+
+        internal const string BookTocMainInLineRange = BookTocMainSelect + @"
+            WHERE te.id IN (SELECT te2.id FROM line l2 JOIN tocEntry te2 ON te2.lineId = l2.id
+                            WHERE l2.bookId = @b AND +te2.bookId = @b AND l2.lineIndex BETWEEN @f AND @t)
+            ORDER BY te.id";
+
+        /// <summary>The scrollbar's landmarks: (level, lineIndex, id) of every main entry with a line - ints only.</summary>
+        internal const string BookTocMainLandmarks = @"
+            SELECT te.level, l.lineIndex, te.id FROM tocEntry te JOIN line l ON l.id = te.lineId WHERE te.bookId = @b";
+
+        /// <summary>A merged Seifim structure's simanim (alt id order) with their main twin - the LAST main
+        /// leaf on the siman's line (SeifimTocMerge) - and whether the twin's text is the siman's.</summary>
+        internal const string BookTocSeifimTwins = @"
+            SELECT a.id, e.id, CASE WHEN et.text = at.text THEN 1 ELSE 0 END
+            FROM alt_toc_entry a JOIN tocText at ON at.id = a.textId
+            LEFT JOIN tocEntry e ON e.id = (SELECT e2.id FROM tocEntry e2
+                WHERE e2.lineId = a.lineId AND +e2.bookId = @b AND e2.hasChildren = 0 ORDER BY e2.id DESC LIMIT 1)
+            LEFT JOIN tocText et ON et.id = e.textId
+            WHERE a.structureId = @s AND a.hasChildren = 1 ORDER BY a.id";
+
+        /// <summary>The merged seifim: (siman id, lineIndex) of each - ints only (the landmarks).</summary>
+        internal const string BookTocSeifimLines = @"
+            SELECT k.parentId, kl.lineIndex FROM alt_toc_entry k JOIN line kl ON kl.id = k.lineId
+            WHERE k.structureId = @s AND k.parentId IS NOT NULL";
+
+        internal const string BookTocSeifimCount = "SELECT COUNT(*) FROM alt_toc_entry WHERE structureId = @s AND parentId IS NOT NULL";
+
+        /// <summary>The merged seif on the last line at or before @L.</summary>
+        internal const string BookTocSeifAtLine = @"
+            SELECT k.id FROM line kl JOIN alt_toc_entry k ON k.lineId = kl.id
+            WHERE kl.bookId = @b AND k.structureId = @s AND k.parentId IS NOT NULL AND kl.lineIndex <= @L
+            ORDER BY kl.lineIndex DESC, k.id DESC LIMIT 1";
+
+        private const string BookTocAltSelect = @"
+            SELECT ae.id, ae.parentId, ae.level, ae.lineId, ae.hasChildren, tt.text, l.lineIndex, ae.structureId
+            FROM alt_toc_entry ae JOIN tocText tt ON tt.id = ae.textId LEFT JOIN line l ON l.id = ae.lineId";
+
+        /// <summary>A structure's roots: idx_alt_toc_entry_structure ("+parentId": not the shared NULL key).</summary>
+        internal const string BookTocAltRoots = BookTocAltSelect + @"
+            WHERE ae.structureId = @s AND +ae.parentId IS NULL ORDER BY ae.id";
+
+        internal const string BookTocAltChildren = BookTocAltSelect + @"
+            WHERE ae.parentId = @p ORDER BY ae.id LIMIT @n OFFSET @o";
+
+        internal const string BookTocAltChildCount = "SELECT COUNT(*) FROM alt_toc_entry WHERE parentId = @p";
+
+        internal const string BookTocAltChildIndex = "SELECT COUNT(*) FROM alt_toc_entry WHERE parentId = @p AND id < @id";
+
+        internal const string BookTocAltById = BookTocAltSelect + " WHERE ae.id = @id";
+
+        internal const string BookTocAltCount = "SELECT COUNT(*) FROM alt_toc_entry WHERE structureId = @s";
+
+        internal const string BookTocAltOnLine = BookTocAltSelect + " WHERE ae.lineId = @l AND ae.structureId = @s ORDER BY ae.id";
+
+        /// <summary>A structure's entry on the last line at or before @L (ties: the last by id).</summary>
+        internal const string BookTocAltAtLine = @"
+            SELECT ae.id FROM line l JOIN alt_toc_entry ae ON ae.lineId = l.id
+            WHERE l.bookId = @b AND ae.structureId = @s AND l.lineIndex <= @L
+            ORDER BY l.lineIndex DESC, ae.id DESC LIMIT 1";
+
+        internal const string BookTocAltInLineRange = BookTocAltSelect + @"
+            WHERE ae.id IN (SELECT ae2.id FROM line l2 JOIN alt_toc_entry ae2 ON ae2.lineId = l2.id
+                            WHERE l2.bookId = @b AND ae2.structureId = @s AND l2.lineIndex BETWEEN @f AND @t)
+            ORDER BY ae.id";
+
         // ── Related books: TOC sections (SeforimDbTocSectionLookup.cs) ────────────────
 
         internal const string TocSectionSeifimStructureId = "SELECT id FROM alt_toc_structure WHERE bookId = @b AND key = 'Seifim' LIMIT 1";

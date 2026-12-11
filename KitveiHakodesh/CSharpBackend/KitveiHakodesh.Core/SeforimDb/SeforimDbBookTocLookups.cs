@@ -410,15 +410,22 @@ namespace KitveiHakodesh.Core.SeforimDb
             var sections = new List<(int, IReadOnlyList<BookTocNode>)>();
             for (int i = 0; i < view.AltSections.Count; i++) sections.Add((view.AltStructures[i].Id, view.AltSections[i].Nodes));
             foreach (var (sid, rows) in MergedSections(view.Main.Nodes)) sections.Add((sid, rows));
+            return (sections, PrintingSections(sections, contents));
+        }
+
+        /// <summary>findStructuresPrintingNumbers over the label sections.</summary>
+        internal static HashSet<int> PrintingSections(
+            List<(int StructureId, IReadOnlyList<BookTocNode> Entries)> sections, Func<List<long>, IReadOnlyDictionary<long, string>> contents)
+        {
             var samples = sections.ConvertAll(s => (s.Item1, SampleNumberedLeaves(s.Item2)));
             var lineIds = new List<long>();
             var seen = new HashSet<long>();
             foreach (var (_, sample) in samples) foreach (var e in sample) if (seen.Add(e.LineId!.Value)) lineIds.Add(e.LineId!.Value);
             var printing = new HashSet<int>();
-            if (lineIds.Count == 0) return (sections, printing);
+            if (lineIds.Count == 0) return printing;
             var map = contents(lineIds);
             foreach (var (sid, sample) in samples) if (PrintsOwnNumbering(sample, map)) printing.Add(sid);
-            return (sections, printing);
+            return printing;
         }
 
         /// <summary>buildAltTocLineLabels: line → its labels, parents before children, sections in order.</summary>
@@ -470,6 +477,11 @@ namespace KitveiHakodesh.Core.SeforimDb
                     }
                 }
             }
+            return LabelsInRange(all, fromLine, toLine);
+        }
+
+        internal static List<BookTocLineLabels> LabelsInRange(Dictionary<int, BookTocLineLabels> all, int fromLine, int toLine)
+        {
             var result = new List<BookTocLineLabels>();
             foreach (var (li, labels) in all) if (li >= fromLine && li <= toLine) result.Add(labels);
             result.Sort((a, b) => a.LineIndex.CompareTo(b.LineIndex));
