@@ -45,6 +45,8 @@ import IconNotebookRtl20 from '@/components/IconNotebookRtl20.vue'
 import IconNotebookRtl24 from '@/components/IconNotebookRtl24.vue'
 import { uiLanguage } from '@/i18n'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
+import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
+import { isExtensionLibraryId } from '@/utils/extensionLibrary'
 
 /**
  * The one document-icon mapping — favicon-style glyph + brand color per kind of
@@ -61,6 +63,7 @@ import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
 /** Stable identifier per icon — also the cache key when rasterizing for the native strip. */
 export type DocumentIconKey =
   | 'book'
+  | 'extensionBook'
   | 'pdf'
   | 'html'
   | 'txt'
@@ -95,6 +98,8 @@ export interface DocumentIcon {
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // One filled book glyph, spine on the right, for every book.
   book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
+  // A book from an extra library (database added in Settings): the book with a green plus badge.
+  extensionBook: { key: 'extensionBook', color: '#B5451B', icon20: IconExtensionLibrary, icon24: IconExtensionLibrary },
   pdf:      { key: 'pdf',      color: '#F2564F', icon20: IconDocumentPdf20Regular,   icon24: IconDocumentPdf24Regular },
   html:     { key: 'html',     color: '#0097fb', icon20: IconDocumentGlobe20Regular, icon24: IconDocumentGlobe24Regular },
   txt:      { key: 'txt',      color: '#9e9e9e', icon20: IconDocumentText20Regular,  icon24: IconDocumentText24Regular },
@@ -194,8 +199,9 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
  * anything else its route's. One rule for home cards, history list and the tab strip.
  */
 export function iconKeyForEntry(
-  entry: { route: string; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string; localFileHbBookId?: string },
+  entry: { route: string; bookId?: number; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string; localFileHbBookId?: string },
 ): DocumentIconKey {
+  if (entry.route === '/book-view' && isExtensionLibraryId(entry.bookId)) return 'extensionBook'
   // A scan downloaded from HebrewBooks is a PDF file, but it is a HebrewBooks book to the reader.
   if (entry.localFileHbBookId) return 'hbooks'
   // The name can be a display title without its extension (a scanned edition added from the

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
@@ -74,7 +74,7 @@ defineExpose({ onSearchInputKeydown })
         >
           <button class="checkbox-col" :disabled="isChecked(books[index]!.id) === undefined" @click.stop="onBookRowCheckClick(index)">
             <span v-if="isChecked(books[index]!.id)" class="check-mark">✓</span>
-            <IconLibraryGradient v-else-if="isChecked(books[index]!.id) === false" class="book-icon" />
+            <BookGlyph v-else-if="isChecked(books[index]!.id) === false" :book-id="books[index]!.id" class="book-icon" />
           </button>
           <button class="book-title" :title="$t('fullTextSearch.filter.scrollToFirst')" @click.stop="onBookRowTitleClick(index)">
             <span class="title-line">

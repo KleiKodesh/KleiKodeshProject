@@ -215,6 +215,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
         msg.url as string,
         msg.bookTitle as string,
         msg.bookId as string,
+        msg.path as string | undefined,
       )
     }
     if (msg.event === 'hbPdfCancelled') {
@@ -371,12 +372,13 @@ export const useLocalFileStore = defineStore('localFile', () => {
       localFileLoadingType: 'downloading',
       localFileDownloadProgress: undefined,
       localFileVirtualUrl: undefined,
+      localFileHbPath: undefined,
     })
     if (bookId) startHbProgressPoll(tabId, bookId)
   }
 
   /** Called when hbPdfReady fires — ignored if tab was closed/navigated away. */
-  function finishHbDownload(tabId: string, url: string, bookTitle: string, bookId: string) {
+  function finishHbDownload(tabId: string, url: string, bookTitle: string, bookId: string, path?: string) {
     // The push event carries a tab id from when the download STARTED — the tab may
     // since have been retargeted (a second quick pick, a Word conversion). Stamp the
     // result only while the tab still shows this download: either the same book id,
@@ -409,6 +411,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
       route: '/pdf-view',
       title: bookTitle,
       localFileVirtualUrl: url,
+      localFileHbPath: path,
       localFileName: bookTitle,
       localFileHbBookId: bookId,
       localFileHbBookTitle: bookTitle,
@@ -483,6 +486,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
       route: '/pdf-view',
       title: bookTitle,
       localFileVirtualUrl: url,
+      localFileHbPath: undefined,
       localFileName: bookTitle,
       localFileHbBookId: bookId,
       localFileHbBookTitle: bookTitle,
@@ -537,6 +541,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
         _converting.delete(tabId)
         tabStore.updateTab(tabId, {
           localFileVirtualUrl: res.url,
+          localFileHbPath: res.path,
           localFileConverting: false,
           localFileLoadingType: undefined,
         })
@@ -595,6 +600,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
         localFileConverting: true,
         localFileLoadingType: 'downloading',
         localFileVirtualUrl: undefined,
+        localFileHbPath: undefined,
       })
       _converting.add(tabId)
       startHbProgressPoll(tabId, localFileHbBookId)
@@ -618,7 +624,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
       } else if ('url' in res) {
         stopHbProgressPoll(tabId)
         _converting.delete(tabId)
-        tabStore.updateTab(tabId, { localFileVirtualUrl: res.url, localFileConverting: false, localFileLoadingType: undefined })
+        tabStore.updateTab(tabId, { localFileVirtualUrl: res.url, localFileHbPath: res.path, localFileConverting: false, localFileLoadingType: undefined })
       }
       // redownload: true — poller runs, hbPdfReady push event will finish it
       return

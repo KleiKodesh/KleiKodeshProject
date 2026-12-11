@@ -561,6 +561,8 @@ public sealed class CatalogSearchArgs
     public int[]? CategoryIds { get; set; }
     /// <summary>Rows the page draws in its first window: that many come with the answer (0 = the default).</summary>
     public int FirstRows { get; set; }
+    /// <summary>Book titles only, no table-of-contents entries (the notebooks catalog).</summary>
+    public bool BooksOnly { get; set; }
 }
 
 /// <summary>Args for <c>globalSearchRows</c>: rows [From, To) of an open quick search, over the segments in Mask.</summary>

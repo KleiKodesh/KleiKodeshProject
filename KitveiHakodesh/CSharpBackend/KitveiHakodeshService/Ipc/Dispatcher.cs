@@ -1982,7 +1982,7 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<CatalogSearchArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.QuickSearch.CatalogQuickSearch.SearchAsync(
-                        a.Query ?? "", a.CategoryIds, a.FirstRows, catalogToc.Coordinator, globalSearchSessions, ct)));
+                        a.Query ?? "", a.CategoryIds, a.FirstRows, catalogToc.Coordinator, globalSearchSessions, ct, a.BooksOnly)));
                 }
 
                 // Rows [from, to) of an open quick search: read from its stored fields now, nothing cached.

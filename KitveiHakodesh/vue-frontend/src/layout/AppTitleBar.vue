@@ -85,8 +85,8 @@ const {
   rootPdfEntries: tocBreadcrumbRootPdfEntries,
   plainSegmentLabels: tocBreadcrumbPlainLabels,
 } = useAppTitleBarTocBreadcrumb(
-  () => activeTab.value?.route,
-  () => activeTab.value?.tocPath,
+  () => pane.activeTab.value?.route,
+  () => pane.activeTab.value?.tocPath,
   () => pane.activeTabId.value,
   (tabId) => bookViewStore.getTocBridge(tabId),
   (tabId) => bookViewStore.getOutlineBridge(tabId),

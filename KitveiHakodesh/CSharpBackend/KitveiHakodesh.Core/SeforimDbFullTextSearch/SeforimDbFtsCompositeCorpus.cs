@@ -26,7 +26,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     ///
     /// THINKING only: no SQL, no connection; the sources read their files.
     /// </summary>
-    internal sealed class SeforimDbFtsCompositeCorpus : ISeforimDbFtsSearchCorpus
+    internal sealed class SeforimDbFtsCompositeCorpus : ISeforimDbFtsSearchCorpus, IFtsSemanticRowsCorpus
     {
         private readonly SeforimDbFtsCorpus _main;
         private readonly string _mainPath;
@@ -82,6 +82,27 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             _extras[index] ??= new SeforimDbFtsCorpus(_libraries[index].Path, SeforimDbFtsBookOrder.Catalog, includeNotes: false);
 
         private ISeforimDbFtsSearchCorpus Source(int index) => index == -1 ? _main : Extra(index);
+
+        // ── Semantic rows ────────────────────────────────────────────────────────────
+        // Otzaria's vectors cover the main library only: its books and lines go to the main corpus;
+        // an extra library's book has no vectors (null) and its lines read as empty.
+
+        /// <inheritdoc/>
+        public IList<SeforimSearch.Engine.VectorRow>? SemanticRowsOfBook(long blockId) =>
+            SourceOfBook(blockId) == -1 ? _main.SemanticRowsOfBook(blockId) : null;
+
+        /// <inheritdoc/>
+        public IList<SeforimSearch.Engine.VectorRow> SemanticRows(IReadOnlyList<long> lineIds)
+        {
+            var mainIds = new List<long>(lineIds.Count);
+            foreach (long id in lineIds) if (SourceOfLine(id) == -1) mainIds.Add(id);
+            var rowOf = new Dictionary<long, SeforimSearch.Engine.VectorRow>(mainIds.Count);
+            foreach (var row in _main.SemanticRows(mainIds)) rowOf[row.LineId] = row;
+            var rows = new List<SeforimSearch.Engine.VectorRow>(lineIds.Count);
+            foreach (long id in lineIds)
+                rows.Add(rowOf.TryGetValue(id, out var r) ? r : new SeforimSearch.Engine.VectorRow { LineId = id });
+            return rows;
+        }
 
         private long LiftLine(int index, long localId)
         {

@@ -11,6 +11,7 @@ import {
   semanticStatus, semanticCheckUpdates, semanticInstall, semanticCancelInstall, semanticRemove, semanticProgressStream, semanticSetConsent, semanticSendFeedback, semanticDeleteFeedback,
   type SemanticSearchStatus, type SemanticPackProgress,
 } from '@/webview-host/semanticApi'
+import { listAdditionalLibraries } from '@/webview-host/seforimApi'
 
 /** The pack was deleted: the page goes back to search by words. */
 const emit = defineEmits<{ removed: [] }>()
@@ -45,8 +46,16 @@ async function watchProgress() {
   } catch { /* stream closed */ }
 }
 
+/** Added libraries exist: their books are outside search by meaning (Otzaria's vectors cover the main library only). */
+const hasExtraLibraries = ref(false)
+async function checkExtraLibraries() {
+  try { hasExtraLibraries.value = (await listAdditionalLibraries()).length > 0 }
+  catch (err) { console.error('[SemanticSearchTab] listAdditionalLibraries failed:', err) }
+}
+
 onMounted(() => {
   void refresh(true)
+  void checkExtraLibraries()
   void watchProgress()
 })
 
@@ -100,6 +109,7 @@ async function deleteSent() {
     <template v-if="status">
       <div v-if="status.unsupported" class="warn">{{ t(`fullTextSearch.semantic.unsupported.${status.unsupported}`) }}</div>
       <div v-else-if="status.pack.problem" class="warn">{{ status.pack.problem }}</div>
+      <div v-if="hasExtraLibraries && !status.unsupported" class="warn">{{ t('fullTextSearch.semantic.extraLibrariesNote') }}</div>
 
       <!-- Downloading: centered like the HebrewBooks download (PdfReaderPage): status, bar, cancel. -->
       <div v-if="busy" class="download">

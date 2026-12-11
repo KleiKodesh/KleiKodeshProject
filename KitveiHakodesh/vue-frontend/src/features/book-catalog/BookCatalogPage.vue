@@ -22,6 +22,10 @@ import { copyTextToClipboard } from '@/utils/clipboard'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { useSearchIndexStatus } from '@/composables/useSearchIndexStatus'
 import { tHe } from '@/i18n'
+import { IconDatabaseLink20Regular } from '@iconify-prerendered/vue-fluent'
+import { addAdditionalLibrary } from '@/webview-host/seforimApi'
+import { pickLocalFilePath } from '@/webview-host/bridge'
+import { EXTENSION_LIBRARY_COLOR } from '@/utils/extensionLibrary'
 
 // The same catalog serves the notebooks page (features/notebooks): there a book opens its
 // notebook instead of the book, through `openBook`.
@@ -48,13 +52,14 @@ const {
   searchCategoryIds,
   tocSearching,
   load,
+  reload,
   enter,
   openCategory,
   navigateTo,
   navigateToSibling,
   loadFolder,
   ROOT,
-} = useBookCatalog()
+} = useBookCatalog(!!props.openBook)
 
 // Root pills under the bar while searching (as on UserSpace): narrow the search to some
 // top-level shelves. None chosen = the whole catalog.
@@ -146,7 +151,8 @@ function onSearchKeydown(event: KeyboardEvent) {
   if (isSearching.value && event.code === 'Enter') onSearchEnter()
 }
 
-const PLACEHOLDERS = ['בראשית פרק ד', 'בבלי ברכות דף יד', 'רמב"ם משנה תורה']
+// The notebooks catalog (openBook) finds books only: book-title examples, no chapters or pages.
+const PLACEHOLDERS = props.openBook ? ['בראשית', 'בבלי ברכות', 'רמב"ם משנה תורה'] : ['בראשית פרק ד', 'בבלי ברכות דף יד', 'רמב"ם משנה תורה']
 const { placeholder } = useAnimatedPlaceholder(PLACEHOLDERS, () => searchQuery.value)
 
 // A category to open at, stamped on the tab by a home folder card. One-shot like
@@ -194,6 +200,24 @@ onMounted(() => {
   // the field has to be swapped in before there is anything to focus.
   openSearch()
 })
+
+// Add an extra book library (a .db like seforim.db) right here, as Settings > Library does; its
+// books then show in the catalog with the green database glyph.
+const addLibraryError = ref('')
+async function addLibrary() {
+  addLibraryError.value = ''
+  const picked = await pickLocalFilePath({ dbOnly: true })
+  if (!picked) return
+  try {
+    await addAdditionalLibrary(picked.filePath, '')
+    // The tree's open shelves belong to the old catalog: fold them before it reloads.
+    activeViewRef.value?.reset?.()
+    await reload()
+  } catch (e) {
+    console.error('[catalog] addAdditionalLibrary failed:', e)
+    addLibraryError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 
 function onSelectBook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab = false) {
   editingSearch.value = false
@@ -257,6 +281,17 @@ function onSearchEnter() {
           <!-- A running search shows in the field, like the address bar's - not in the content. -->
           <InputSpinner :active="isSearching && tocSearching" />
         </template>
+        <template v-if="!openBook" #actions>
+          <button
+            class="bar-btn pill-btn add-library-btn"
+            :title="$t('bookCatalog.titleBar.addLibrary')"
+            :style="{ color: EXTENSION_LIBRARY_COLOR }"
+            @mousedown.prevent
+            @click="addLibrary"
+          >
+            <IconDatabaseLink20Regular />
+          </button>
+        </template>
       </BookCatalogTitleBar>
     </template>
     <FilterPills
@@ -269,6 +304,7 @@ function onSearchEnter() {
       :all-label="$t('userSpace.allRoots')"
       item-test-id="catalog-root-pill"
     />
+    <MessageBanner v-if="addLibraryError" class="error-msg" :message="addLibraryError" @dismiss="addLibraryError = ''" />
     <div ref="contentRef" class="books-content" :class="{ 'is-opening': openingFolder }">
       <LoadingAnimation v-if="loading" />
       <div v-else-if="error" class="state error">
@@ -344,6 +380,12 @@ function onSearchEnter() {
 </template>
 
 <style scoped>
+/* Same scale as the view menu beside it (as UserSpace's add buttons). */
+.add-library-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
 /* Bar and content stay hidden while a saved folder is walked to, so the root never flashes first. */
 .is-opening {
   visibility: hidden;

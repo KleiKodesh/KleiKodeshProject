@@ -89,6 +89,7 @@ export interface Tab {
   route: TabRoute
   // Local file state (PDF, HTML, Word)
   localFileVirtualUrl?: string // in-memory only — not persisted, reconstructed on restore
+  localFileHbPath?: string // in-memory only — a HebrewBooks PDF's file on disk (the in-document search reads it)
   localFileName?: string
   localFilePath?: string // persisted — local file path (for local PDF / Word / HTML files)
   localFileHbBookId?: string // persisted — HebrewBooks book ID (for cache restore / re-download)
@@ -304,6 +305,7 @@ const TRANSIENT_FIELDS = [
   'catalogCategoryId',
   'userSpaceFolderPath',
   'localFileVirtualUrl',
+  'localFileHbPath',
   'localFileConverting',
   'localFileLoadingType',
   'localFileDownloadProgress',
@@ -1131,7 +1133,10 @@ export const useTabStore = defineStore('tabs', () => {
     const fileChanged =
       isFileRoute &&
       (tab.localFilePath !== patch.localFilePath || tab.localFileHbBookId !== patch.localFileHbBookId)
-    if (fileChanged) patch.localFileVirtualUrl = undefined
+    if (fileChanged) {
+      patch.localFileVirtualUrl = undefined
+      patch.localFileHbPath = undefined
+    }
     delete tab.userSpaceSearchBlank   // Back/Forward shows that frame's own search
     Object.assign(tab, patch)
     if (fileChanged) {

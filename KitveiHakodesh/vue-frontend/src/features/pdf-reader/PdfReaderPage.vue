@@ -136,6 +136,7 @@ useIntervalFn(() => {
     :tab-id="paneNavigation.activeTab.id"
     :file-name="paneNavigation.activeTab.localFileName ?? null"
     :file-path="paneNavigation.activeTab.localFilePath ?? null"
+    :search-path="paneNavigation.activeTab.localFileHbBookId ? (paneNavigation.activeTab.localFileHbPath ?? null) : null"
     :outline-target="outlineTarget"
     :initial-page="initialPage"
     :initial-search="initialSearch"
