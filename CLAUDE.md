@@ -59,6 +59,14 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
 
+# Lazy loading / windowed = all the way down (VITAL, user 2026-12-11)
+
+"Lazy loading" and "windowed" mean every layer: UI, service AND the database read. The service
+reads from SQLite only the rows the window needs (indexes such as `parentId`), never the whole
+list into memory to then serve windows from it - that is NOT lazy loading, do not call it that.
+Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
+data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
+
 # Shabbat (VITAL)
 
 - No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.
