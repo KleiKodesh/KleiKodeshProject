@@ -27,6 +27,11 @@ foreach (var (id, count) in books.Take(1).Concat(books))
     var db = new SeforimDbQueries(dbPath);
     BookTocView view = null;
     var open = Time("open (cold)", () => view = db.GetBookTocView(id, null));
+    var db2 = new SeforimDbQueries(dbPath); db2.GetBookById(id);
+    List<TocEntryRow> mainRows = null; List<AltTocStructureWithEntries> altRows = null;
+    var readMain = Time("open: read main rows", () => mainRows = db2.GetAllTocEntries(id));
+    var readAlt = Time("open: read alt rows", () => altRows = db2.GetAltTocForBook(id));
+    var build = Time("open: build view", () => BookTocView.Build(id, "x", mainRows, altRows, s => s.Key));
     var reopen = Time("reopen (cached)", () => db.GetBookTocView(id, null));
     var all = new HashSet<long>();
     var queue = new Queue<long?>(); queue.Enqueue(null);
@@ -41,7 +46,7 @@ foreach (var (id, count) in books.Take(1).Concat(books))
     foreach (var q in new[] { "א", "פרק", "הלכות שבת", "סימן ק" }) search = Math.Max(search, Time("search", () => view.Search(q, 100)));
     var land = Time("landmarks", () => BookTocLookups.Landmarks(view));
     if (warm) { warm = false; continue; }
-    Console.WriteLine($"BOOK {id} toc={count} open={open:F1}ms reopen={reopen:F2}ms window={rows:F2}ms mid={mid:F2}ms spans={spans:F2}ms atLine={at:F2}ms search={search:F1}ms landmarks={land:F1}ms");
+    Console.WriteLine($"BOOK {id} toc={count} open={open:F1}ms (main {readMain:F1} alt {readAlt:F1} build {build:F1}) reopen={reopen:F2}ms window={rows:F2}ms mid={mid:F2}ms spans={spans:F2}ms atLine={at:F2}ms search={search:F1}ms landmarks={land:F1}ms");
 }
 Console.WriteLine();
 foreach (var kv in worst) Console.WriteLine($"WORST {kv.Key}: {kv.Value:F2} ms");
