@@ -70,6 +70,9 @@ portable, dev). Registry settings and file associations are outside this rule; a
   each response"). First line = the answer. Then only the facts that matter, as short bullets
   or a small table; numbers, file:line and caveats kept, said once. No restating the question,
   no background the user knows, no narration of steps. More detail only when asked.
+- **"Short chat style"** (user, 2026-12-10): when the user asks for it, answer like a chat:
+  a few short sentences, each on its own line, no headings, no long bullet lists. Answer only
+  what was asked; the details come in follow-up questions. Keep it until the user says otherwise.
 
 # GitHub issues (user, 2026-12-10)
 
