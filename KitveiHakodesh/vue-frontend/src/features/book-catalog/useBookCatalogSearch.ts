@@ -82,7 +82,7 @@ function toItem(row: GlobalSearchRow): SearchFsItem | null {
  * The search runs on every keystroke (a newer search supersedes an older one). The service
  * answers with the match count and the first rows; nothing else is held here.
  */
-function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>): BookCatalogSearchSource {
+function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>, booksOnly = false): BookCatalogSearchSource & { rerun: () => void } {
   const count = ref(0)
   const listKey = ref(0)
   const searching = ref(false)
@@ -147,7 +147,7 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     try {
       // Retry while the index is still building - a newer search supersedes the loop.
       for (;;) {
-        const res = await catalogSearch(query, categoryIds?.value ?? [], firstWindowRows)
+        const res = await catalogSearch(query, categoryIds?.value ?? [], firstWindowRows, booksOnly)
         if (generation !== searchGeneration) return
         const catalog = res.catalog
         reportCatalogTocSearchResponse(catalog)
@@ -183,7 +183,9 @@ function useWindowedCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, c
     { immediate: true },
   )
 
-  return { count, itemAt: (index) => rows.get(index) ?? null, ensureRows, listKey, searching }
+  /** Runs the current query again (the catalog changed under it, e.g. a library was added). */
+  const rerun = () => { void run((searchQuery.value ?? '').trim()) }
+  return { count, itemAt: (index) => rows.get(index) ?? null, ensureRows, listKey, searching, rerun }
 }
 
 // ─── Composables ──────────────────────────────────────────────────────────────
@@ -196,8 +198,8 @@ export function arraySearchSource(items: Ref<SearchFsItem[]>, searching: Ref<boo
   return { count, itemAt: (index) => items.value[index] ?? null, ensureRows: async () => {}, listKey, searching }
 }
 
-export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>) {
+export function useBookCatalogSearch(searchQuery: ReturnType<typeof ref<string>>, categoryIds?: Ref<number[]>, booksOnly = false) {
   // Both modes run the SAME index, reached the same way: `serviceCall` to the KitveiHakodesh
   // service, which owns it. There is no other path (the old in-memory pipeline is deleted).
-  return useWindowedCatalogSearch(searchQuery, categoryIds)
+  return useWindowedCatalogSearch(searchQuery, categoryIds, booksOnly)
 }

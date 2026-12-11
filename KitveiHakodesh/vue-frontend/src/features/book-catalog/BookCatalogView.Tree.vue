@@ -9,7 +9,7 @@ import {
   IconArrowMove20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { useFolderReorder } from './useFolderReorder'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
 import type { BookRow } from '@/webview-host/queries.types'
@@ -194,7 +194,7 @@ function selectRow(index: number, event?: MouseEvent) {
             <IconFolderOpen20Filled v-if="row.expanded" />
             <IconFolder20Filled v-else />
           </template>
-          <IconLibraryGradient v-else />
+          <BookGlyph v-else :book-id="row.book.id" />
         </span>
         <span class="title" data-testid="tree-title">{{ getTitle(row) }}</span>
         <span

@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { dotPath } from './dotPath'
 import { useFolderReorder } from './useFolderReorder'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
@@ -111,7 +111,7 @@ function selectItem(i: number, event?: MouseEvent) {
           <component :is="fileIcon(item.file).icon20" />
         </div>
         <div v-else class="tile-icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
-        <IconFolder20Filled v-if="item.kind === 'folder'" /><IconLibraryGradient v-else />
+        <IconFolder20Filled v-if="item.kind === 'folder'" /><BookGlyph v-else :book-id="item.book.id" />
       </div>
       <span class="tile-label"><span class="tile-label-text">{{ getTitle(item) }}</span></span>
       <!-- A span, not a button: the tile itself is a <button>, and buttons cannot nest. -->
@@ -138,7 +138,7 @@ function selectItem(i: number, event?: MouseEvent) {
           <component :is="fileIcon(item.file).icon20" />
         </div>
         <div v-else class="tile-icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
-          <IconFolder20Filled v-if="item.kind === 'folder'" /><IconLibraryGradient v-else />
+          <IconFolder20Filled v-if="item.kind === 'folder'" /><BookGlyph v-else :book-id="item.book.id" />
         </div>
         <span class="tile-label"><span class="tile-label-text">{{ getTitle(item) }}</span></span>
       </span>

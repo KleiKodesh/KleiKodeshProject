@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { IconFolder20Filled, IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileFolder } from './fsItemFileIcon'
@@ -119,7 +119,7 @@ function selectItem(index: number, event?: MouseEvent) {
         </span>
         <span v-else class="icon" :class="item.kind === 'folder' ? 'folder-icon' : 'book-icon'">
           <IconFolder20Filled v-if="item.kind === 'folder'" />
-          <IconLibraryGradient v-else />
+          <BookGlyph v-else :book-id="item.book.id" />
         </span>
         <span class="item-text">
           <span class="title">{{ getTitle(item) }}</span>

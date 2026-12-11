@@ -26,7 +26,8 @@ function browseBook(id: number, categoryId: number): BookRow {
  * when it is opened (Core GetCategoryContents, thin), and book details load per rendered row.
  * Nothing but the folders the user has opened is held.
  */
-export function useBookCatalog() {
+/** booksOnly: the search finds book titles only (the notebooks catalog). */
+export function useBookCatalog(booksOnly = false) {
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -34,13 +35,18 @@ export function useBookCatalog() {
   const ROOT = shallowRef<CategoryNode>(rootNode)
 
   const folderLoads = new Map<number, Promise<void>>()
+  /** Bumped by reload(): folder fetches from before it are dropped when they land. */
+  let catalogGeneration = 0
 
   /** Fills a folder's subfolders and book ids once; the same promise answers every caller. */
   function fetchFolder(node: CategoryNode): Promise<void> {
     let load = folderLoads.get(node.id)
     if (!load) {
+      const generation = catalogGeneration
       load = (async () => {
         const contents = await getCategoryContents(node.id === ROOT_ID ? null : node.id)
+        // A reload started meanwhile: its own fetch fills the node, not this stale one.
+        if (generation !== catalogGeneration) return
         node.children = contents.folders.map((f) =>
           reactive<CategoryNode>({
             id: f.id,
@@ -54,7 +60,8 @@ export function useBookCatalog() {
         )
         node.books = contents.bookIds.map((id) => browseBook(id, node.id))
       })()
-      load.catch(() => folderLoads.delete(node.id))
+      const own = load
+      load.catch(() => { if (folderLoads.get(node.id) === own) folderLoads.delete(node.id) })
       folderLoads.set(node.id, load)
     }
     return load
@@ -86,6 +93,17 @@ export function useBookCatalog() {
 
   const path = shallowRef<CategoryNode[]>([rootNode])
 
+  /** Reads the catalog afresh from the top (after a library was added): every folder loads again. */
+  async function reload() {
+    catalogGeneration++
+    folderLoads.clear()
+    rootNode.children = []
+    rootNode.books = []
+    path.value = [rootNode]
+    await load()
+    searchSource.rerun()
+  }
+
   const searchQuery = ref('')
   const debouncedQuery = refDebounced(searchQuery, 0)
   const currentNode = computed(() => path.value[path.value.length - 1]!)
@@ -102,7 +120,7 @@ export function useBookCatalog() {
 
   /** Root shelves the search is narrowed to (the pills under the bar); empty = the whole catalog. */
   const searchCategoryIds = ref<number[]>([])
-  const searchSource = useBookCatalogSearch(searchQuery, searchCategoryIds)
+  const searchSource = useBookCatalogSearch(searchQuery, searchCategoryIds, booksOnly)
   const tocSearching = searchSource.searching
 
   const frequentFoldersStore = useFrequentFoldersStore()
@@ -170,6 +188,7 @@ export function useBookCatalog() {
     searchCategoryIds,
     tocSearching,
     load,
+    reload,
     loadFolder,
     enter,
     openCategory,

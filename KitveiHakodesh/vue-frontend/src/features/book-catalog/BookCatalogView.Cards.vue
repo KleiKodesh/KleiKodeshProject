@@ -3,6 +3,8 @@ import { t } from '@/i18n'
 import { ref, computed, watch, markRaw } from 'vue'
 import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
+import { isExtensionLibraryId } from '@/utils/extensionLibrary'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
 import type { FsItem } from './useBookCatalog'
@@ -37,6 +39,7 @@ const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
 const BOOK_ICON = markRaw(IconLibraryGradient)
+const EXTENSION_ICON = markRaw(IconExtensionLibrary)
 
 function activateIndex(index: number, openInNewTab = false) {
   const item = props.items[index]
@@ -76,7 +79,7 @@ const cards = computed((): CardData[] =>
     path: getSecondaryLine(item),
     info: getInfo(item) || undefined,
     tooltipExtra: item.kind === 'book' ? item.book.library?.trim() || undefined : undefined,
-    icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : BOOK_ICON,
+    icon: item.kind === 'folder' ? FOLDER_ICON : item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : isExtensionLibraryId(item.book.id) ? EXTENSION_ICON : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     remove: item.kind === 'folder' && props.canRemove?.(item.node) ? () => emit('removeFolder', item.node) : undefined,
     move:

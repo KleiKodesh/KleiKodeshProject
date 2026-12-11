@@ -15,7 +15,8 @@
     "tilesView": "תצוגת אריחים",
     "treeView": "תצוגת עץ",
     "viewMenu": "תצוגה",
-    "reset": "איפוס"
+    "reset": "איפוס",
+    "addLibrary": "הוסף מאגר ספרים (קובץ db)"
   },
   "bookCount": "{n} ספרים",
   "noItems": "אין פריטים"

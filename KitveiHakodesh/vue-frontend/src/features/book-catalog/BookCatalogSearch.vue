@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import BookCatalogSearchCards from './BookCatalogSearch.Cards.vue'
 import BookCatalogSearchTiles from './BookCatalogSearch.Tiles.vue'
@@ -127,7 +127,7 @@ function selectListItem(i: number, event?: MouseEvent) {
             <span v-if="source.itemAt(index)!.kind === 'file'" class="icon file-icon" :style="{ color: fileIcon((source.itemAt(index) as FileSearchFsItem).file).color }">
               <component :is="fileIcon((source.itemAt(index) as FileSearchFsItem).file).icon20" />
             </span>
-            <span v-else class="icon"><IconLibraryGradient /></span>
+            <span v-else class="icon"><BookGlyph :book-id="(source.itemAt(index) as Exclude<SearchFsItem, FileSearchFsItem>).book.id" /></span>
             <span class="item-text">
               <span class="item-title">{{ itemTitle(source.itemAt(index)!) }}<span v-if="itemToc(source.itemAt(index)!)" class="item-toc"> · {{ itemToc(source.itemAt(index)!) }}</span></span>
               <span v-if="itemPath(source.itemAt(index)!)" class="item-path">{{ itemPath(source.itemAt(index)!) }}</span>

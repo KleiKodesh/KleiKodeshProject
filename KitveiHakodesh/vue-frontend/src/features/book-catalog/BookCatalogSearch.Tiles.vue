@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
+import BookGlyph from '@/components/BookGlyph.vue'
 import type { BookCatalogSearchSource, FileSearchFsItem, SearchFsItem } from './useBookCatalogSearch'
 import { fileIcon, fileTitle } from './fsItemFileIcon'
 import { useInputListNavigation } from '@/composables/useInputListNavigation'
@@ -78,11 +78,11 @@ defineExpose({
       @auxclick.middle="selectItem(i, $event)"
     >
       <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
-        <div v-else class="tile-icon"><IconLibraryGradient /></div>
+        <div v-else class="tile-icon"><BookGlyph :book-id="(source.itemAt(i) as Exclude<SearchFsItem, { kind: 'file' }>).book.id" /></div>
       <span class="tile-label"><span class="tile-label-text">{{ itemTitle(source.itemAt(i)!) }}</span></span>
       <span v-if="focusedIndex === i" class="tile-expanded" aria-hidden="true">
         <div v-if="isFile(i)" class="tile-icon file-icon" :style="{ color: fileIcon(fileOf(i)).color }"><component :is="fileIcon(fileOf(i)).icon20" /></div>
-        <div v-else class="tile-icon"><IconLibraryGradient /></div>
+        <div v-else class="tile-icon"><BookGlyph :book-id="(source.itemAt(i) as Exclude<SearchFsItem, { kind: 'file' }>).book.id" /></div>
         <span class="tile-label"><span class="tile-label-text">{{ itemTitle(source.itemAt(i)!) }}</span></span>
       </span>
     </button>
