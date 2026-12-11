@@ -288,6 +288,9 @@ namespace KitveiHakodesh.Core.SeforimDb
         public int AltLevelOffset { get; }
         /// <summary>Per alt structure (preferred first): its own pane, for per-structure lookups.</summary>
         public List<BookTocPane> AltSections { get; }
+        /// <summary>The inline alt-TOC labels by line, built once (BookTocLookups.Labels).</summary>
+        internal Dictionary<int, BookTocLineLabels>? LabelsByLine;
+        internal readonly object LabelsLock = new();
 
         private BookTocView(int bookId, BookTocPane main, BookTocPane? alt, List<AltTocStructureRow> structures,
             int levelOffset, List<BookTocPane> sections)

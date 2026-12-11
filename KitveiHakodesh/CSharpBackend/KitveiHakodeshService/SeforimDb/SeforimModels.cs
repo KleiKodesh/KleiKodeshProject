@@ -637,3 +637,112 @@ public sealed class BookTocChildrenResult
 {
     public List<BookTocNode> Rows { get; set; } = new();
 }
+
+// ── TOC lookups (the book view's whole-TOC questions, asked of the service) ──
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLookupArgs : BookTocArgs
+{
+    public int Pane { get; set; }
+    public long? Id { get; set; }
+    public long? LineId { get; set; }
+    public int LineIndex { get; set; }
+    public long? AnchorLineId { get; set; }
+    public int? FollowedLevel { get; set; }
+    /// <summary>"next" or "previous".</summary>
+    public string Direction { get; set; } = "next";
+    public int FromLine { get; set; }
+    public int ToLine { get; set; }
+    public string[]? Labels { get; set; }
+    public string[]? OutlineTexts { get; set; }
+}
+
+/// <summary>One entry, or none (tocEntryById, tocEntryByLineId, tocAdjacent).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocEntryResult
+{
+    public BookTocNode? Entry { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocSectionAtResult
+{
+    public BookTocNode? Entry { get; set; }
+    public int? Level { get; set; }
+}
+
+/// <summary>tocHeadingSection: Found false when the line is no heading; ToIndex -1 = the book's end.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocHeadingSectionResult
+{
+    public bool Found { get; set; }
+    public int FromIndex { get; set; }
+    public int ToIndex { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocCommentaryCandidate
+{
+    public BookTocNode Entry { get; set; } = new();
+    public int SectionEnd { get; set; }
+}
+
+/// <summary>tocCommentaryCandidates: Found false when the selected line is no entry.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocCommentaryCandidatesResult
+{
+    public bool Found { get; set; }
+    public List<BookTocCommentaryCandidate> Candidates { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLandmarkTier
+{
+    public int Level { get; set; }
+    public List<int> LineIndexes { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLandmarksResult
+{
+    public List<BookTocLandmarkTier> Tiers { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocBreadcrumbSegmentWire
+{
+    public string Label { get; set; } = "";
+    public BookTocNode? Entry { get; set; }
+    public List<BookTocNode> Siblings { get; set; } = new();
+    public List<BookTocNode> Children { get; set; } = new();
+    public bool IsActive { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocBreadcrumbResult
+{
+    public List<BookTocBreadcrumbSegmentWire> Segments { get; set; } = new();
+    public List<BookTocNode> Roots { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLabelsResult
+{
+    public List<BookTocLineLabels> Lines { get; set; } = new();
+}
+
+/// <summary>tocScannedMatch: per outline row its entry (null: none); Matched false when the
+/// outline is not the book's TOC.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocScannedMatchResult
+{
+    public bool Matched { get; set; }
+    public List<BookTocNode?> Entries { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocPathResult
+{
+    public string? Path { get; set; }
+    public List<BookTocNode> Chain { get; set; } = new();
+}

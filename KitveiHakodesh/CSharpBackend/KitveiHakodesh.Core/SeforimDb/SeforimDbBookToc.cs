@@ -51,5 +51,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             return view;
         }
+
+        /// <summary>The inline alt-TOC labels of the lines in [fromLine, toLine] (BookTocLookups.Labels),
+        /// the printed-numbering check reading its sampled lines through GetLineContentsAcrossLibraries.</summary>
+        public List<BookTocLineLabels> GetBookTocLabels(BookTocView view, int fromLine, int toLine) =>
+            BookTocLookups.Labels(view, fromLine, toLine, ids =>
+            {
+                var map = new Dictionary<long, string>();
+                foreach (var row in GetLineContentsAcrossLibraries(ids)) map[row.Id] = row.Content;
+                return map;
+            });
     }
 }

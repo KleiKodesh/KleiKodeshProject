@@ -11,6 +11,8 @@
 // shape RPC calls rather than data.
 
 global using BookTocNode = KitveiHakodesh.Core.SeforimDb.BookTocNode;
+global using BookTocLineLabels = KitveiHakodesh.Core.SeforimDb.BookTocLineLabels;
+global using BookTocLookups = KitveiHakodesh.Core.SeforimDb.BookTocLookups;
 global using AltTocStructureRow = KitveiHakodesh.Core.SeforimDb.AltTocStructureRow;
 global using AltTocStructureWithEntries = KitveiHakodesh.Core.SeforimDb.AltTocStructureWithEntries;
 global using BookLineRow = KitveiHakodesh.Core.SeforimDb.BookLineRow;

@@ -426,9 +426,9 @@ export async function getBookTocAtLine(bookId: number, lineIndex: number, titles
 
 /** Rows whose line is in [fromLine, toLine]: the main TOC's and each alt structure's (preferred first). */
 export async function getBookTocInLineRange(
-  bookId: number, fromLine: number, toLine: number,
+  bookId: number, fromLine: number, toLine: number, titles?: BookTocTitles,
 ): Promise<{ main: TocEntry[]; alt: TocEntry[][] }> {
-  const r = await seforimOp<{ main: BookTocWireNode[]; alt: BookTocWireNode[][] }>('tocInLineRange', { bookId, fromLine, toLine })
+  const r = await seforimOp<{ main: BookTocWireNode[]; alt: BookTocWireNode[][] }>('tocInLineRange', { bookId, fromLine, toLine, ...titleArgs(titles) })
   return { main: r.main.map((n) => tocEntryFromWire(n, 0)), alt: r.alt.map((rows) => rows.map((n) => tocEntryFromWire(n, 1))) }
 }
 
@@ -438,6 +438,121 @@ export async function getBookTocChildren(
 ): Promise<TocEntry[]> {
   const r = await seforimOp<{ rows: BookTocWireNode[] }>('tocChildren', { bookId, pane, parentId, ...titleArgs(titles) })
   return r.rows.map((n) => tocEntryFromWire(n, pane))
+}
+
+// The book view's whole-TOC questions, answered by the service (Core BookTocLookups).
+
+function wireEntry(n: BookTocWireNode | null | undefined, pane: BookTocPane = 0): TocEntry | null {
+  return n ? tocEntryFromWire(n, pane) : null
+}
+
+/**
+ * The entry whose section holds `lineIndex` at the level a follower follows (the scroll
+ * sync's sectionAt): anchored on the line `anchorLineId` (its level, or `followedLevel`
+ * when the follower keeps one for that anchor), else the deepest entry at the line.
+ */
+export async function getBookTocSectionAt(
+  bookId: number, lineIndex: number, anchorLineId: number | null, followedLevel: number | null, titles?: BookTocTitles,
+): Promise<{ entry: TocEntry; level: number } | null> {
+  const r = await seforimOp<{ entry: BookTocWireNode | null; level: number | null }>(
+    'tocSectionAt', { bookId, lineIndex, anchorLineId, followedLevel, ...titleArgs(titles) })
+  return r.entry && r.level != null ? { entry: tocEntryFromWire(r.entry, 0), level: r.level } : null
+}
+
+/** The section a heading line opens, [fromIndex, toIndex); toIndex null = to the book's end. Null: no heading. */
+export async function getBookTocHeadingSection(
+  bookId: number, lineId: number, titles?: BookTocTitles,
+): Promise<{ fromIndex: number; toIndex: number | null } | null> {
+  const r = await seforimOp<{ found: boolean; fromIndex: number; toIndex: number }>('tocHeadingSection', { bookId, lineId, ...titleArgs(titles) })
+  return r.found ? { fromIndex: r.fromIndex, toIndex: r.toIndex < 0 ? null : r.toIndex } : null
+}
+
+/** An entry of a pane by id. */
+export async function getBookTocEntryById(bookId: number, pane: BookTocPane, id: number, titles?: BookTocTitles): Promise<TocEntry | null> {
+  return wireEntry((await seforimOp<{ entry: BookTocWireNode | null }>('tocEntryById', { bookId, pane, id, ...titleArgs(titles) })).entry, pane)
+}
+
+/** The first main entry on a line. */
+export async function getBookTocEntryByLineId(bookId: number, lineId: number, titles?: BookTocTitles): Promise<TocEntry | null> {
+  return wireEntry((await seforimOp<{ entry: BookTocWireNode | null }>('tocEntryByLineId', { bookId, lineId, ...titleArgs(titles) })).entry)
+}
+
+/** The next / previous main entry with a line from `entryId` (none: from before the first). */
+export async function getBookTocAdjacent(
+  bookId: number, entryId: number | null, direction: 'next' | 'previous', titles?: BookTocTitles,
+): Promise<TocEntry | null> {
+  return wireEntry((await seforimOp<{ entry: BookTocWireNode | null }>('tocAdjacent', { bookId, id: entryId, direction, ...titleArgs(titles) })).entry)
+}
+
+/**
+ * The commentary's TOC-section step: the entries at the level of the entry on `lineId`, after
+ * it (next) or before it nearest first (previous), each with its section's end line
+ * (999999999: the book's end). Null when the line is no entry.
+ */
+export async function getBookTocCommentaryCandidates(
+  bookId: number, lineId: number, direction: 'next' | 'previous', titles?: BookTocTitles,
+): Promise<{ entry: TocEntry & { lineIndex: number }; sectionEnd: number }[] | null> {
+  const r = await seforimOp<{ found: boolean; candidates: { entry: BookTocWireNode; sectionEnd: number }[] }>(
+    'tocCommentaryCandidates', { bookId, lineId, direction, ...titleArgs(titles) })
+  return r.found
+    ? r.candidates.map((c) => ({ entry: tocEntryFromWire(c.entry, 0) as TocEntry & { lineIndex: number }, sectionEnd: c.sectionEnd }))
+    : null
+}
+
+/** The scrollbar's landmark tiers: per level (coarse first) its entries' line indexes, ascending. */
+export async function getBookTocLandmarks(bookId: number, titles?: BookTocTitles): Promise<number[][]> {
+  const r = await seforimOp<{ tiers: { level: number; lineIndexes: number[] }[] }>('tocLandmarks', { bookId, ...titleArgs(titles) })
+  return r.tiers.map((t) => t.lineIndexes)
+}
+
+export interface BookTocBreadcrumbSegment {
+  label: string
+  tocEntry: TocEntry | null
+  siblings: TocEntry[]
+  children: TocEntry[]
+  isActive: boolean
+}
+
+/** The breadcrumb: each label of a TOC path resolved root to leaf, and the TOC's roots. */
+export async function getBookTocBreadcrumb(
+  bookId: number, labels: string[], titles?: BookTocTitles,
+): Promise<{ segments: BookTocBreadcrumbSegment[]; roots: TocEntry[] }> {
+  const r = await seforimOp<{
+    segments: { label: string; entry: BookTocWireNode | null; siblings: BookTocWireNode[]; children: BookTocWireNode[]; isActive: boolean }[]
+    roots: BookTocWireNode[]
+  }>('tocBreadcrumb', { bookId, labels, ...titleArgs(titles) })
+  const entry = (n: BookTocWireNode) => tocEntryFromWire(n, 0)
+  return {
+    segments: r.segments.map((s) => ({
+      label: s.label, tocEntry: s.entry ? entry(s.entry) : null, siblings: s.siblings.map(entry), children: s.children.map(entry), isActive: s.isActive,
+    })),
+    roots: r.roots.map(entry),
+  }
+}
+
+/** The alt-TOC labels drawn in the text for the lines in [fromLine, toLine] (see toc/altTocTextLabels). */
+export async function getBookTocLabels(
+  bookId: number, fromLine: number, toLine: number, titles?: BookTocTitles,
+): Promise<Map<number, { breaks: string[]; inlines: string[] }>> {
+  const r = await seforimOp<{ lines: { lineIndex: number; breaks: string[]; inlines: string[] }[] }>(
+    'tocLabels', { bookId, fromLine, toLine, ...titleArgs(titles) })
+  return new Map(r.lines.map((l) => [l.lineIndex, { breaks: l.breaks, inlines: l.inlines }]))
+}
+
+/** The scanned PDF's outline rows matched to the TOC: per outline row its entry (null: none); null when the outline is not the book's TOC. */
+export async function getBookTocScannedMatch(
+  bookId: number, outlineTexts: string[], titles?: BookTocTitles,
+): Promise<(TocEntry | null)[] | null> {
+  const r = await seforimOp<{ matched: boolean; entries: (BookTocWireNode | null)[] }>('tocScannedMatch', { bookId, outlineTexts, ...titleArgs(titles) })
+  return r.matched ? r.entries.map((n) => wireEntry(n)) : null
+}
+
+/** An entry's path ("root · parent · entry", as the tree shows it) and its chain, root first. */
+export async function getBookTocPath(
+  bookId: number, pane: BookTocPane, id: number, titles?: BookTocTitles,
+): Promise<{ path: string | null; chain: TocEntry[] }> {
+  const r = await seforimOp<{ path: string | null; chain: BookTocWireNode[] }>('tocPath', { bookId, pane, id, ...titleArgs(titles) })
+  return { path: r.path ?? null, chain: r.chain.map((n) => tocEntryFromWire(n, pane)) }
 }
 
 /** The book's alt TOCs, each with all its entries, in one call. */
