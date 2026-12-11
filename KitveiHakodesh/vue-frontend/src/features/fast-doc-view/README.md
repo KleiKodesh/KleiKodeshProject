@@ -36,13 +36,24 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
 - `fastDocViewPicture` `{ documentId, pictureId }` -> `{ contentType, bytes }`, or an empty result (never an error) for an unknown picture or a document no longer open: the box stays empty and nothing is logged: one picture of a rendered block, by its `<img data-word-picture>` id - the hosted app's leg. In dev the `<img>` loads `GET /fast-doc-view-picture/<documentId>/<pictureId>` on the service's HTTP host directly (tokenless; the open document id is the capability). Block HTML never carries picture bytes; **useFastDocViewPictures.ts** sets each shown picture's `src` (one request per picture, bounded source map, object URLs revoked).
 - `fastDocViewClose` `{ documentId }` -> nothing.
 - Editing (notebooks, `webview-host/notebooksApi.ts`; a .docx only, Core `FastDocViewOpenDocuments.Editing.cs`):
-  - `fastDocViewEdit` `{ documentId, action, block, offset, length, text, continuesUndoStep }` -> `{ blockCount, caretBlock, hasEdits, canUndo, canRedo, recovered }`.
-    `action`: `start` (attach the crash journal, replay unsaved edits), `text` (replace `length` characters of the paragraph's
+  - `fastDocViewEdit` `{ documentId, action, block, offset, length, text, continuesUndoStep, endBlock, endOffset, lines, ... }` -> `{ blockCount, caretBlock, hasEdits, canUndo, canRedo, recovered, droppedEdits, unformattedRuns, skippedTables }`.
+    `action`: `start` (attach the crash journal, replay unsaved edits; `droppedEdits`: they were dropped because the file changed outside), `text` (replace `length` characters of the paragraph's
     text from `offset` with `text`; `continuesUndoStep`: one undo takes it back with the previous text edit of the same
-    paragraph), `split` (Enter at `offset`), `join` (with the next paragraph), `undo`, `redo`, `flush` (the crash journal
-    forced to the disk).
+    paragraph), `split` (Enter at `offset`), `join` (with the next paragraph), `replace` (paste / typing over a selection:
+    `block`/`offset` .. `endBlock`/`endOffset` becomes `lines`, one paragraph each, one undo step), `undo`, `redo`, `flush`
+    (the crash journal forced to the disk), `revert` (drop the unsaved edits and the journal: take the file's version), `format` (`block`/`offset` .. `endBlock`/`endOffset`; `bold`, `italic`, `underline`, `color`,
+    `highlight`, `fontSizeHalfPoints` - null leaves a property alone; one undo step), `style` (`block` .. `endBlock`,
+    `styleId` `Heading1`-`Heading3`, null or `Normal` for the default; a missing heading style is added on save).
+    `format` also returns `unformattedRuns` (runs in the range left as they were: inside links, content controls) and
+    `skippedTables` (tables in the range, left as they were). A refused format/style throws `FastDocViewEditRefused:<Reason>: <detail>`
+    (`Field`, `TrackedChange`, `Style`, `Other`).
   - `fastDocViewParagraphText` `{ documentId, block }` -> the paragraph's text as edit offsets count it.
-  - `fastDocViewSaveEdits` `{ documentId }` -> the saved file opened again (a summary with a new `documentId`).
+  - `fastDocViewSaveEdits` `{ documentId, overwrite }` -> `{ summary, changedOutside, cannotOverwrite, historyKept }`: the saved file opened
+    again (`summary`, a new `documentId`), or `changedOutside` (nothing written: ask the user; `overwrite` writes over it, refused
+    with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save.
+  - `fastDocViewSaveEditsAsCopy` `{ documentId }` -> `{ path, textOnly }`: the rescue after `cannotOverwrite` - the held version written
+    to a new file beside the original ("<name> (my version).docx", numbered when taken), the original untouched, the edits still held;
+    `textOnly` when the file changed so the body no longer fits its other parts (text, tabs, breaks and direction kept, no formatting).
   - `notebookFile` `{ folder, categoryPath, title, create }` -> `{ path, exists }` (Core `Notebooks/NotebookFiles.cs`).
 - Errors: the file changed on disk, or an unknown / idle-closed `documentId`, must fail with a message containing `FastDocViewSourceChanged`; the page reopens the path and retries once.
 - `stylesheet` is plain CSS for the rendered blocks; the page scopes it, so it must not rely on `html` / `body` selectors.

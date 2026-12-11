@@ -12,6 +12,16 @@ public sealed class FastDocViewChangedOutsideException(string detail)
 }
 
 /// <summary>
+/// A format or style edit was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
+/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, Other), so the page can say why.
+/// </summary>
+public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
+    : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner)
+{
+    public const string Marker = "FastDocViewEditRefused";
+}
+
+/// <summary>
 /// The save could not write the file: another program (Word) holds it open without sharing. Nothing was written and the
 /// edits are kept; the message carries <see cref="Marker"/>, so the page tries again a little later.
 /// </summary>

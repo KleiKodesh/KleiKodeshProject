@@ -325,7 +325,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const blocks = view.blocks.value
     switch (action.action) {
       case 'text': case 'split': return action.block
-      case 'replace': return action.endBlock
+      case 'replace': case 'format': case 'style': return action.endBlock
       case 'join': {
         let next = action.block + 1
         while (blocks[next]?.kind === 'other') next++
@@ -373,7 +373,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!summary.value && (action.action === 'undo' || action.action === 'redo' || action.action === 'flush')) {
       // nothing to take back in a notebook not made yet: no file is made for it
       return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
-               recovered: false, droppedEdits: false }
+               recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
     if (!summary.value) {
       if (drawn) throw new Error('An edit was drawn before its notebook was made.')

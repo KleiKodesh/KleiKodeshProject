@@ -13,7 +13,10 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
-/// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change).
+/// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
+/// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
+/// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
+/// <see cref="StyleId"/> on paragraphs <see cref="Block"/>..<see cref="EndBlock"/>; null = Normal).
 /// </summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewEditArgs
@@ -31,6 +34,18 @@ public sealed class FastDocViewEditArgs
     public int EndOffset { get; set; }
     /// <summary>"replace": the new text, one paragraph per line (at least one; '' for a delete).</summary>
     public string[]? Lines { get; set; }
+    /// <summary>"format": true / false sets it on / off, null leaves it (the page toggles from what the selection shows).</summary>
+    public bool? Bold { get; set; }
+    public bool? Italic { get; set; }
+    public bool? Underline { get; set; }
+    /// <summary>"format": RRGGBB or "auto"; "" removes it.</summary>
+    public string? Color { get; set; }
+    /// <summary>"format": a Word highlight name (yellow, green, cyan, ... <see cref="DocxRunFormat.HighlightColors"/>); "" or "none" removes it.</summary>
+    public string? Highlight { get; set; }
+    /// <summary>"format": the size in half-points (24 = 12 pt); 0 removes it.</summary>
+    public int? FontSizeHalfPoints { get; set; }
+    /// <summary>"style": "Normal" or "Heading1".."Heading3" (the notebook's styles, found in the document by their Word names); null = Normal.</summary>
+    public string? StyleId { get; set; }
 }
 
 /// <summary>The document after an edit: the page lays it out again from <see cref="BlockCount"/> and puts the caret in <see cref="CaretBlock"/>.</summary>
@@ -47,6 +62,10 @@ public sealed class FastDocViewEditResult
     public bool Recovered { get; set; }
     /// <summary>"start": unsaved edits of an earlier session could not be applied (the file was changed outside since) and were dropped.</summary>
     public bool DroppedEdits { get; set; }
+    /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
+    public int UnformattedRuns { get; set; }
+    /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
+    public int SkippedTables { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -71,6 +90,21 @@ public sealed class FastDocViewSaveResult
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSaveCopyArgs
+{
+    public string DocumentId { get; set; } = "";
+}
+
+/// <summary>The rescue copy written beside the file: its path; <see cref="TextOnly"/> when only the text could be kept.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewSaveCopyResult
+{
+    public string Path { get; set; } = "";
+    /// <summary>The file changed outside so this body no longer fits its other parts: the copy holds the text, without formatting, pictures or notes.</summary>
+    public bool TextOnly { get; set; }
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewParagraphTextArgs
 {
     public string DocumentId { get; set; } = "";
@@ -82,19 +116,58 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>Crash journals of unsaved edits, beside the app (AppFileLocator), one per edited document.</summary>
     public static string EditJournalDirectory => Path.Combine(AppFileLocator.DataRoot, "FastDocViewEditJournals");
 
+    /// <summary>A format or style edit; a refusal goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable).</summary>
+    private static DocxEditOutcome Refusable(Func<DocxEditOutcome> edit)
+    {
+        try { return edit(); }
+        catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+    }
+
+    /// <summary>
+    /// "start" runs one at a time per file: closing the other editing copies and attaching the journal are one step, so two starts
+    /// on two copies of a file (two windows) never both try the journal - the later one takes the file over.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _startGates = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Blocks one index step scans under the document's lock: a reader's fetches on a shared copy go between steps.</summary>
+    private const int StartScanStepBlocks = 2000;
+
     public FastDocViewEditResult Edit(FastDocViewEditArgs args)
     {
-        // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
-        // copy takes the document over, and the journal brings back what the old one had not saved.
-        if (args.Action == "start") _documents.CloseOtherCopiesOf(args.DocumentId);
+        if (args.Action != "start") return ApplyEditAction(args);
+        // A copy shared with a reader tab may still be scanning its index: start finishes it (edits need the whole index)
+        // in steps, the document's lock let go between them, instead of refusing.
+        string path = "";
+        while (!Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            path = Path.GetFullPath(docx.FilePath);
+            if (!docx.IsIndexComplete) docx.ScanAhead(StartScanStepBlocks);
+            return docx.IsIndexComplete;
+        })) { }
+        lock (_startGates.GetOrAdd(path, _ => new object()))
+        {
+            // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
+            // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
+            // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
+            _documents.CloseOtherEditingCopiesOf(args.DocumentId);
+            return ApplyEditAction(args);
+        }
+    }
+
+    private FastDocViewEditResult ApplyEditAction(FastDocViewEditArgs args)
+    {
         FastDocViewEditResult edited = Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
             int caret = -1;
             bool recovered = false, dropped = false;
+            DocxEditOutcome outcome = default;
             switch (args.Action)
             {
                 case "start":
+                    // A copy already editing (the notebook reopened while a reader tab kept the copy) attaches nothing
+                    // again: Empty comes back, nothing is replayed, the held edits stay.
                     DocxEditJournalState state = docx.AttachJournal(EditJournalDirectory);
                     // Edits of another version of the file (it was changed outside, in Word, after a crash): the file wins.
                     // Told to the page: the user learns their old unsaved edits are gone (they cannot apply to another file).
@@ -114,6 +187,19 @@ public sealed partial class FastDocViewOpenDocuments
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
                     caret = args.Block + lines.Length - 1;
                     break;
+                case "format":
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphFormatRange(args.Offset, args.EndBlock, args.EndOffset,
+                        new DocxRunFormat(args.Bold, args.Italic, args.Underline, args.Color, args.Highlight, args.FontSizeHalfPoints))));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
+                case "style":
+                    // found by its Word name (a localized Word gives built-in styles other ids); a notebook made before its
+                    // template had the heading styles gets them with the edit (the save writes them)
+                    string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId))));
+                    caret = outcome.Changed ? args.Block : -1;
+                    break;
                 case "split":
                     (int run, int offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset);
                     docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
@@ -132,6 +218,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables,
             };
         });
         if (args.Action == "revert") Close(args.DocumentId);
@@ -179,6 +266,36 @@ public sealed partial class FastDocViewOpenDocuments
         }
         return new FastDocViewSaveResult { Summary = summary, HistoryKept = kept };
     }
+
+    /// <summary>
+    /// The rescue when this version cannot be saved over the file (CannotOverwrite): the held edited version is written to
+    /// a new file beside the notebook, "&lt;name&gt; (my version).docx" (a number added when that name is taken); the
+    /// original file is not touched and the edits stay held. User content, so it goes in the notebook's own folder.
+    /// </summary>
+    public FastDocViewSaveCopyResult SaveEditsAsCopy(FastDocViewSaveCopyArgs args) =>
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            string path = Path.GetFullPath(docx.FilePath);
+            string folder = Path.GetDirectoryName(path)!;
+            string name = Path.GetFileNameWithoutExtension(path);
+            string extension = Path.GetExtension(path);
+            for (int number = 1; ; number++)
+            {
+                string copy = Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
+                if (File.Exists(copy)) continue;
+                try
+                {
+                    bool textOnly = docx.SaveEditsAsCopy(copy);
+                    return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
+                }
+                catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
+                {
+                    throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
+                }
+                catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
+            }
+        });
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");
