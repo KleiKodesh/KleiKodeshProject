@@ -123,11 +123,11 @@ static int Insert(Q doc, LONG firstCp, LONG k) {        // lock held; not found 
 
 #ifdef HANGWIN_RESEARCH
 #include <stdio.h>
-static char g_log[400000]; static volatile LONG g_logn;
+static char g_log[64 << 20]; static volatile LONG g_logn;
 static void Logf(const char* fmt, ...) { char b[600]; va_list a; va_start(a, fmt); int n = vsprintf(b, fmt, a); va_end(a);
     LONG at = InterlockedExchangeAdd(&g_logn, n); if (at + n < (LONG)sizeof g_log) memcpy(g_log + at, b, n); }
 __declspec(dllexport) int WINAPI HangWinDump(int unused) {
-    (void)unused; FILE* f = fopen("C:\\Users\\Public\\Documents\\KleiKodeshProject\\KleiKodeshVsto\\MsWordPatch\\hangfirst\\probe.txt", "wb");
+    (void)unused; FILE* f = fopen("C:\\Users\\Admin\\AppData\\Local\\Temp\\claude\\s\\144392805684\\scratchpad\\probe.txt", "wb");
     if (!f) return 0; fwrite(g_log, 1, g_logn < (LONG)sizeof g_log ? g_logn : (LONG)sizeof g_log, f); fclose(f); return g_logn; }
 #define LOGF(...) Logf(__VA_ARGS__)
 #else
@@ -195,7 +195,7 @@ static void ApplyW(Q pc, LONG paraCp) {
         int i = Find(doc, paraCp);
         LONG w = i >= 0 ? g_para[i].w : 0;
         ReleaseSRWLockShared(&g_lock);
-        LOGF("A doc=%llx para=%ld k=%ld left=%ld first=%ld w=%ld\n", doc, paraCp, k, *l, *f, w);
+        LOGF("A t=%lu doc=%llx para=%ld k=%ld left=%ld first=%ld w=%ld\n", GetCurrentThreadId(), doc, paraCp, k, *l, *f, w);
         if (w > 0 && w != -*f) { *l = w + 2 * k; *f = -w; InterlockedIncrement(&g_applied); }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
@@ -237,7 +237,22 @@ static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10,
         static __declspec(thread) BYTE sub[16 * 0x100], cell[0x200];
         LONG depth = 0;
         memset(cell, 0, sizeof cell);
+#ifdef HANGWIN_RESEARCH
+        for (LONG c = spaceCp - 1; c <= spaceCp + 2; c++) {
+            LONG d2 = 0; memset(cell, 0, sizeof cell);
+            LONG e2 = g_query(flils, c, 1, 16, sub, &d2, cell); LONG* cl = (LONG*)cell;
+            LOGF("Q first=%ld cp=%ld e=%ld d=%ld cell=%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n", firstCp, c, e2, d2,
+                 cl[0], cl[1], cl[2], cl[3], cl[4], cl[5], cl[6], cl[7], cl[8], cl[9], cl[10], cl[11]);
+        }
+        depth = 0; memset(cell, 0, sizeof cell);
+#endif
         if (g_query(flils, spaceCp + 1, 1, 16, sub, &depth, cell) != 0) return;
+        // depth > 1: the first word sits in a nested run of the other direction (e.g. English in an RTL paragraph);
+        // u is then not the distance from the line start. Keep the add-in's W for such paragraphs.
+        if (depth != 1) {
+            AcquireSRWLockExclusive(&g_lock); int i = Find(DocOf(pc), firstCp); if (i >= 0) g_para[i].w = 0; ReleaseSRWLockExclusive(&g_lock);
+            return;
+        }
         LONG u = *(LONG*)(cell + 8);
         LOGF("U first=%ld u=%ld\n", firstCp, u);
         if (u < 5000) return;                                           // device-unit pass: page passes measure
@@ -246,7 +261,7 @@ static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10,
         AcquireSRWLockExclusive(&g_lock);
         int i = Find(DocOf(pc), firstCp);
         if (i >= 0) g_para[i].w = w;
-        LOGF("M doc=%llx first=%ld space=%ld u=%ld w=%ld slot=%d\n", DocOf(pc), firstCp, spaceCp, u, w, i);
+        LOGF("M t=%lu doc=%llx first=%ld space=%ld u=%ld w=%ld slot=%d\n", GetCurrentThreadId(), DocOf(pc), firstCp, spaceCp, u, w, i);
         ReleaseSRWLockExclusive(&g_lock);
         InterlockedIncrement(&g_measured);
         // Use it in this layout too: the paraclient (later passes) and the formatter's lspap copy (lines 2.. of this one).
