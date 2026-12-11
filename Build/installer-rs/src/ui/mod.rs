@@ -835,7 +835,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
         row.installed = installed;
     }
     app.calendar_installed = installed;
-    app.calendar_selected = installed;
+    app.calendar_selected = true;
     app.updating = scene.starts_with("welcome-") || scene == "whats-new";
     app.update_kind = match scene {
         "welcome-update" => 1,
@@ -845,7 +845,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.clean_install = scene == "welcome-major";
     app.confirm_uninstall = scene == "manage-remove";
     app.delete_kitvei_files = true;
-    (app.desktop_shortcut, app.file_associations, app.pdf_preview, app.seforim_db) = (false, true, false, String::new());
+    (app.desktop_shortcut, app.file_associations, app.pdf_preview, app.seforim_db) = (false, true, true, String::new());
     (app.installed_desktop_shortcut, app.installed_file_associations, app.installed_pdf_preview, app.installed_seforim_db) =
         (false, true, false, String::new());
     app.retranslate();
@@ -1239,7 +1239,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             kitvei_selected: false,
             kitvei_installed: false,
             delete_kitvei_files: true,
-            calendar_selected: calendar_installed,
+            calendar_selected: fresh || calendar_installed,
             calendar_installed,
             apps_selected: false,
             addin_selected: false,

@@ -52,7 +52,7 @@ impl Options {
     /// update keeps the user's choices.
     pub fn current(layout: &Layout, english: bool) -> Self {
         if state::installed(layout).is_empty() {
-            return Self { desktop_shortcut: false, open_with: true, pdf_preview: false, seforim_db: seforim_db::current(layout), english };
+            return Self { desktop_shortcut: false, open_with: true, pdf_preview: true, seforim_db: seforim_db::current(layout), english };
         }
         Self {
             desktop_shortcut: kitvei::has_desktop_shortcut(layout),
