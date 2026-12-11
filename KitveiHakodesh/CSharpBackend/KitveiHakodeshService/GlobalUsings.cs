@@ -10,6 +10,7 @@
 // and the search service. The *Args / *Result envelopes themselves stay in this project: they
 // shape RPC calls rather than data.
 
+global using BookTocNode = KitveiHakodesh.Core.SeforimDb.BookTocNode;
 global using AltTocStructureRow = KitveiHakodesh.Core.SeforimDb.AltTocStructureRow;
 global using AltTocStructureWithEntries = KitveiHakodesh.Core.SeforimDb.AltTocStructureWithEntries;
 global using BookLineRow = KitveiHakodesh.Core.SeforimDb.BookLineRow;
