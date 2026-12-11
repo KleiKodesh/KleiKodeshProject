@@ -90,4 +90,27 @@ for (int q = 0; q < queries.Count; q++)
     Console.WriteLine($"RESULT q{q}: {hits.Count} hits {Convert.ToHexString(SHA256.HashData(list))[..16]}");
 }
 Console.WriteLine($"RESULTS {queries.Count} queries, {totalHits} hits, all {Convert.ToHexString(all.GetHashAndReset())}");
+
+// ── The book view's TOC panel search: one book, the 20 biggest TOCs ───────────────
+var bigBooks = new List<int>();
+using (var db = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly"))
+{
+    db.Open();
+    using var cmd = db.CreateCommand();
+    cmd.CommandText = "SELECT bookId FROM tocEntry GROUP BY bookId ORDER BY COUNT(*) DESC LIMIT 20";
+    using var r = cmd.ExecuteReader();
+    while (r.Read()) bigBooks.Add(r.GetInt32(0));
+}
+index.SearchInBook("פרק", bigBooks[0]); // warm-up
+double worstInBook = 0;
+foreach (var book in bigBooks)
+    foreach (var q in new[] { "א", "פרק", "הלכות שבת", "סימן ק", "פרק ג משנה ב" })
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var hits = index.SearchInBook(q, book);
+        double ms = sw.Elapsed.TotalMilliseconds;
+        worstInBook = Math.Max(worstInBook, ms);
+        Console.WriteLine($"INBOOK book {book} q '{q}': {hits.Count} hits {ms:F1} ms");
+    }
+Console.WriteLine($"INBOOK worst {worstInBook:F1} ms");
 index.Dispose();
