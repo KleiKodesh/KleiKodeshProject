@@ -112,6 +112,7 @@ namespace FtsLib.Index
             var engine = Engine();
             var options = new OtzariaSemanticOptions { K = k, Books = books };
             var stats = new OtzariaSearchStats();
+            LastOtzariaSearchStats = null;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             for (int round = 0; round < 16; round++)
             {
@@ -119,6 +120,7 @@ namespace FtsLib.Index
                 long t0 = sw.ElapsedTicks;
                 var found = engine.SemanticSearch(vector, options);
                 stats.EngineMs += (sw.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                stats.Vectors = found.Vectors; stats.Unmapped = found.Unmapped;
                 if (found.NeedRows.Count == 0) { LastOtzariaSearchStats = stats; return found.Hits; }
                 stats.Rounds++;
                 stats.Rows += found.NeedRows.Count;
@@ -139,12 +141,15 @@ namespace FtsLib.Index
         public sealed class OtzariaSearchStats
         {
             public int Rounds, Rows;
+            public long Vectors, Unmapped;
             public double EngineMs, ReadMs, AddMs;
             public override string ToString() =>
-                $"rounds {Rounds}, rows {Rows}, engine {EngineMs:F0} ms, read {ReadMs:F0} ms, add {AddMs:F0} ms";
+                $"rounds {Rounds}, rows {Rows}, engine {EngineMs:F0} ms, read {ReadMs:F0} ms, add {AddMs:F0} ms, vectors {Vectors}, unmapped {Unmapped}";
         }
 
-        public static OtzariaSearchStats LastOtzariaSearchStats { get; private set; }
+        /// <summary>Per thread: the search runs on its caller's thread, so concurrent searches never see each other's.</summary>
+        [ThreadStatic] private static OtzariaSearchStats _lastOtzariaSearchStats;
+        public static OtzariaSearchStats LastOtzariaSearchStats { get => _lastOtzariaSearchStats; private set => _lastOtzariaSearchStats = value; }
 
         /// <summary>The library changed: rows read for Otzaria's search are dropped.</summary>
         public void OtzariaLibraryChanged()

@@ -122,7 +122,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// identity (<see cref="SeforimDbFtsLibrarySet.StampSuffix"/>; nothing when there are none,
         /// so an index without extra libraries keeps its stamp). Read per use: a library file that
         /// changes on disk changes it.</summary>
-        private string StampPrefix => _bookOrderPrefix + SeforimDbFtsLibrarySet.StampSuffix(_libraries);
+        private string StampPrefix => _bookOrderPrefix + MergedStampSuffix(_libraries);
+
+        /// <summary>The extra libraries' stamp, plus "|keyed" with any: the main library's books carry
+        /// Otzaria's chunk keys. A combined index built before the composite corpus gave semantic rows
+        /// has none, so each semantic search read the whole library's text (minutes): it rebuilds once.</summary>
+        private static string MergedStampSuffix(System.Collections.Generic.IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+        {
+            string suffix = SeforimDbFtsLibrarySet.StampSuffix(libraries);
+            return suffix.Length == 0 ? suffix : suffix + "|keyed";
+        }
 
         /// <param name="bookOrder">The order the index stores its books in; must match the
         /// engine's (<see cref="SeforimDbFtsEngine.BookOrder"/>). Null = catalog order.</param>

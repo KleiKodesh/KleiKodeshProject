@@ -32,6 +32,8 @@ public sealed class SemanticSearchResult
     public List<float> Scores { get; set; } = new();
     public double EmbedMs { get; set; }
     public double SearchMs { get; set; }
+    /// <summary>Where the search spent its time (engine rounds, rows read, vectors), for the console.</summary>
+    public string? Diagnostics { get; set; }
 }
 
 /// <summary>
@@ -156,6 +158,7 @@ public sealed class SemanticSearcher : IDisposable
             var hits = _otzaria(vector, k, request.BookIds);
             if (hits == null) return new SemanticSearchResult { Ready = false, Error = "indexBuilding" };
             result.SearchMs = sw.Elapsed.TotalMilliseconds;
+            result.Diagnostics = FtsLib.Index.FtsSeforimIndex.LastOtzariaSearchStats?.ToString();
             foreach (var hit in hits)
             {
                 ids.Add(hit.LineId);
