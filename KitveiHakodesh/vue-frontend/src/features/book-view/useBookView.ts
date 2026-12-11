@@ -31,7 +31,6 @@ import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useToc } from './toc/useBookViewToc'
-import { getBookTocBreadcrumb } from '@/webview-host/seforimApi'
 import { useLines } from './lines/useBookViewLinesTable'
 import { useCommentary } from './commentary/useCommentary'
 import { ensureConnectionTypeNamesLoaded } from './commentary/commentaryConnectionTypes'
@@ -163,13 +162,12 @@ export function useBookView(
 
   // ── Data loading ─────────────────────────────────────────────────────────
 
-  const toc = useToc(() => bookId, () => bookTitle)
   const {
     getActiveTocEntry, getActiveAltTocEntry, getTocPath, getAltTocPaths,
-    outline: tocOutline, titles: tocTitles, landmarkTiers: tocLandmarkTiers, headingLines: tocHeadingLines,
-    altTocLabelMap, ensureAtLine: ensureTocAtLine,
+    altTocSections, tocLabelSections, tocLabelPrintingNumbers, altTocPane,
+    tocEntries, tocSearchTree,
     loading: tocLoading, error: tocError, tocLoaded,
-  } = toc
+  } = useToc(() => bookId, () => bookTitle)
 
   const {
     lineDecorations,
@@ -196,7 +194,7 @@ export function useBookView(
     if (title && bookId != null) tabStore.recordBookDetails(bookId, title, bookCategoryPath.value)
   })
 
-  const hasToc = toc.hasToc
+  const hasToc = computed(() => tocLoaded.value && tocEntries.value.length > 0)
 
   // ── Core reactive state ───────────────────────────────────────────────────
 
@@ -227,7 +225,7 @@ export function useBookView(
     headingSectionRange, sectionLineIdsIn,
   } = useBookViewLineSelection(
     () => lines.value,
-    toc.headingSection,
+    () => tocEntries.value,
     commentaryLineId,
     selectedLineId,
     ensureLineIds,
@@ -267,7 +265,8 @@ export function useBookView(
     headingSectionRange,
     sectionLineIdsIn,
     ensureLineIds,
-    toc: { hasToc: () => toc.hasToc.value, titles: () => tocTitles.value, entryByLineId: toc.entryByLineId },
+    tocEntries: () => tocEntries.value,
+    tocSearchTree: () => tocSearchTree.value,
     bookId,
     hiddenOnScan: (group: { bookTitle: string }) =>
       showingScannedPdf.value && isPrintedOnScannedDaf(group.bookTitle, bookTitleFromLibrary.value ?? ''),
@@ -432,8 +431,12 @@ export function useBookView(
     activeAltTocEntryId,
     commentarySync,
     liveSyncFollower,
-    toc,
+    getActiveTocEntry,
+    (id) => tocEntries.value.find((e) => e.id === id) ?? null,
+    getActiveAltTocEntry,
+    getTocPath,
     () => linesContentRef()?.readCurrentPosition() ?? null,
+    () => tocEntries.value,
   )
 
   // The book's line got another mode (a mode chosen, a panel opened or closed): it moves
@@ -453,8 +456,8 @@ export function useBookView(
 
   // The alt sections finish loading after the reader is already scrolled, and no
   // scroll event follows, so resolve the active alt entry against the current position here.
-  watch(tocOutline, () => {
-    void ensureTocAtLine(currentScrollLineIndex.value).then((at) => { activeAltTocEntryId.value = at.alt?.id })
+  watch(altTocPane, () => {
+    activeAltTocEntryId.value = getActiveAltTocEntry(currentScrollLineIndex.value)?.id
   })
 
   // ── Commentary annotations (shared — hoisted above the panels' v-if) ─────
@@ -567,12 +570,17 @@ export function useBookView(
   // ── TOC navigation + keyboard shortcuts ──────────────────────────────────
 
   const {
-    onTocSelect: onTocSelectRaw, onAltTocSelect, navigateToAdjacentTocSection,
+    onTocSelect: onTocSelectRaw, onAltTocSelect, navigateToAdjacentTocSection, altTocLabelMap,
   } = useBookViewTocNavigation(
-    toc,
+    () => tocEntries.value,
     activeTocEntryId,
     activeAltTocEntryId,
     linesContentRef,
+    getActiveTocEntry,
+    getActiveAltTocEntry,
+    getTocPath,
+    tocLabelSections,
+    tocLabelPrintingNumbers,
     openTocEntryId,
   )
 
@@ -603,7 +611,7 @@ export function useBookView(
       slot,
       useCommentaryNavigation(
         bookId, selectedLineId, commentaryLineId, panels[slot].visible,
-        () => lines.value, toc.commentaryCandidates, linesContentRef,
+        () => lines.value, () => tocEntries.value, linesContentRef,
         () => manualSelectionLineIds.value,
         clearManualSelection,
         (_targetLineId, commentaryBookId, anchorChanges) =>
@@ -648,7 +656,7 @@ export function useBookView(
     if (!navigation) {
       navigation = useCommentaryNavigation(
         bookId, anchor.selectedLineId, anchor.commentaryLineId, panels[slot].visible,
-        () => lines.value, toc.commentaryCandidates, () => null,
+        () => lines.value, () => tocEntries.value, () => null,
         () => null,
         anchor.clearSection,
         (_targetLineId, commentaryBookId, anchorChanges) =>
@@ -813,8 +821,11 @@ export function useBookView(
     { immediate: true },
   )
 
-  // restoreSession() awaits IndexedDB, so a tab closed during that await runs
-  // onBeforeUnmount FIRST: the continuation checks this flag after the await.
+  // Stop handle for the post-restore TOC-sync watch created inside onMounted (below).
+  // `unmounted` matters as much as the handle: restoreSession() awaits IndexedDB, so a tab
+  // closed during that await runs onBeforeUnmount FIRST — with the handle still null — and
+  // the continuation then creates a watch nothing owns. Check the flag after the await.
+  let stopTocSyncWatch: (() => void) | null = null
   let unmounted = false
 
   onMounted(async () => {
@@ -826,18 +837,36 @@ export function useBookView(
 
     // After session restore the lines scroller opens on the saved line index, but
     // onLinesScrolled has not fired yet, so tocPath is empty and the breadcrumb
-    // shows nothing. Sync it now using the restored scroll index (the service answers).
+    // shows nothing. Sync it now using the restored scroll index.
+    // If TOC entries are already loaded (common case), this is synchronous.
+    // If not, watch for them to arrive (they load in parallel with session restore).
     const restoredLineIndex = initialScrollTop.value
-    if (restoredLineIndex != null) syncTocPathForLineIndex(restoredLineIndex)
+    if (restoredLineIndex != null) {
+      if (tocEntries.value.length > 0) {
+        syncTocPathForLineIndex(restoredLineIndex)
+      } else {
+        // Created after `await restoreSession()`, so this is outside the component's effect
+        // scope and Vue will never dispose it. It self-stops once entries arrive, but a book
+        // with no TOC leaves the count at 0 forever — hence the explicit handle, cleared by
+        // onBeforeUnmount below.
+        stopTocSyncWatch = watch(
+          () => tocEntries.value.length,
+          (count) => {
+            if (count === 0) return
+            stopTocSyncWatch?.()
+            stopTocSyncWatch = null
+            syncTocPathForLineIndex(restoredLineIndex)
+          },
+        )
+      }
+    }
   })
 
   // Register the TOC bridge synchronously at setup so the title bar breadcrumb
-  // can ask for its segments as soon as the tab becomes active, without waiting
+  // can read tocEntries immediately when the tab becomes active, without waiting
   // for onMounted (which runs after an async restoreSession await).
   const tocBridge: TocBridge = {
-    breadcrumb: async (labels) => (bookId == null
-      ? { segments: [], roots: [] }
-      : getBookTocBreadcrumb(bookId, labels, tocTitles.value)),
+    get tocEntries() { return tocEntries.value },
     navigateToEntry: (entry) => onTocSelect(entry),
   }
   bookViewStore.registerTocBridge(tabId, tocBridge)
@@ -853,6 +882,8 @@ export function useBookView(
     // the other half: if we unmount BEFORE the await resumes, there is no handle yet and
     // the continuation must not create the watch at all.
     unmounted = true
+    stopTocSyncWatch?.()
+    stopTocSyncWatch = null
 
     // Both the bridge and tocPath are keyed by tab, and an in-place navigation
     // mounts the next book before this one tears down — so only clear what we
@@ -906,8 +937,7 @@ export function useBookView(
     lineDecorations,
     lines, linesRevision, ensureLines, readLines, lineCharacterCounts, hasCommentaries, hasRelatedBooks, hasToc, tocLoaded,
     groups, filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
-    tocOutline, tocTitles, tocLandmarkTiers, tocHeadingLines, ensureTocAtLine, tocLoading, tocError,
-    scannedTocMatch: toc.scannedMatch,
+    tocEntries, tocSearchTree, altTocSections, altTocPane, tocLoading, tocError,
     altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
     // commentary annotation (hoisted — survive v-if toggle)
     getHighlightsForLine, applyHighlight, clearHighlight,

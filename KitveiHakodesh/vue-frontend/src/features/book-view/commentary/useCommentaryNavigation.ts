@@ -17,11 +17,12 @@
 import {
   findNextCommentarySection,
   findPrevCommentarySection,
-  findTocCommentarySection,
-  type TocSectionCandidate,
+  findNextTocCommentarySection,
+  findPrevTocCommentarySection,
 } from './commentaryNavigation'
 import type { Ref } from 'vue'
 import type { LinesTable } from '../lines/linesTable'
+import type { TocEntry } from '@/webview-host/queries.types'
 interface LinesContentRef {
   scrollToLineId: (
     lineId: number,
@@ -36,8 +37,7 @@ export function useCommentaryNavigation(
   commentaryLineId: Ref<number | null>,
   commentaryVisible: Ref<boolean>,
   lines: () => LinesTable,
-  /** The TOC entries at the level of the entry on a line, after / before it (the service's); null: the line is no entry. */
-  tocCandidates: (lineId: number, direction: 'next' | 'previous') => Promise<TocSectionCandidate[] | null>,
+  tocEntries: () => TocEntry[],
   linesContentRef: () => LinesContentRef | null,
   manualSelectionLineIds: () => number[] | null,
   onClearManualSelection: () => void,
@@ -127,9 +127,10 @@ export function useCommentaryNavigation(
     }
 
     // TOC mode: navigate to next/prev toc entry at same level that has commentary
-    const candidates = selectedLineId.value == null ? null : await tocCandidates(selectedLineId.value, direction === 'next' ? 'next' : 'previous')
-    if (candidates) {
-      const entry = await findTocCommentarySection(bookId, commentaryBookId, direction === 'next' ? 'next' : 'previous', candidates)
+    const currentTocEntry = tocEntries().find((e) => e.lineId === selectedLineId.value)
+    if (currentTocEntry) {
+      const fn = direction === 'next' ? findNextTocCommentarySection : findPrevTocCommentarySection
+      const entry = await fn(bookId, commentaryBookId, currentTocEntry, tocEntries())
       if (entry == null || entry.lineId == null) return
       afterNavigate(entry.lineId)
       return

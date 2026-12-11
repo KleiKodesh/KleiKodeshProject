@@ -23,7 +23,6 @@ namespace KitveiHakodesh.Core.SeforimDb
             }
             ForgetHiddenShelf();
             ForgetExternalLinkCaches();
-            ForgetBookTocViews();
         }
 
         /// <summary>The catalogue's commentary verdict for <paramref name="bookId"/> when it was

@@ -26,7 +26,7 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>The book's Seifim structure when it merges into the main TOC: it exists, no
         /// siman twin has children of its own, and the structure passes the mergeable check.</summary>
-        internal int? GetMergeableSeifimStructureId(int bookId)
+        private int? GetMergeableSeifimStructureId(int bookId)
         {
             if (ReadSeifimStructureId(bookId) is not int structureId) return null;
             if (ReadSeifimTwinHasChildren(bookId, structureId)) return null;

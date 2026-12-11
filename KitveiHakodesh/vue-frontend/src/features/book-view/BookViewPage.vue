@@ -125,7 +125,7 @@ const {
   versions, activeVersionId, selectVersion, versionPersistState,
   hebrewBooksEditions, hebrewBooksTalmudPdfPath, hebrewBooksTalmudPdfDownloadable, showingScannedPdf,
   filterGroups, commentaryLoading, commentaryLoadError, ensureLineContents, trimLineContents,
-  tocOutline, tocTitles, tocLandmarkTiers, tocHeadingLines, ensureTocAtLine, scannedTocMatch, tocLoading, tocError, restoredTocState,
+  tocEntries, tocSearchTree, altTocPane, tocLoading, tocError, restoredTocState, tocLoaded,
   altTocLabelMap, selectedSectionLineIds, manualSelectionLineIds,
   getHighlightsForLine, applyHighlight, clearHighlight,
   getNotesForLine, createNote, updateNote, deleteNote,
@@ -169,7 +169,13 @@ const SIDE_MODES: ReaderSideMode<BookViewSideMode>[] = [
 /** The Pages view adds the page thumbnails tab (the shared PagedThumbnails, as FastDocView's). */
 const THUMBNAILS_MODE: ReaderSideMode<BookViewSideMode> = { id: 'thumbnails', icon: IconPdfThumbnails, label: 'components.sideBar.thumbnails' }
 /** The Pages view's headings (the TOC's lines, in order), null until the TOC is in (none when it failed): kept with the text after them; two columns can set them across both. */
-const pagesHeadingLines = computed<readonly number[] | null>(() => (tocError.value ? [] : tocHeadingLines.value))
+const pagesHeadingLines = computed<readonly number[] | null>(() => {
+  if (tocError.value) return []
+  if (!tocLoaded.value) return null
+  const lines = new Set<number>()
+  for (const entry of tocEntries.value) if (entry.lineIndex != null) lines.add(entry.lineIndex)
+  return [...lines].sort((a, b) => a - b)
+})
 const sideModes = computed(() => (pagesView.value ? [...SIDE_MODES, THUMBNAILS_MODE] : SIDE_MODES))
 // back to lines on the thumbnails tab: the TOC instead (the tab is gone)
 watch(pagesView, (on) => { if (!on && sideMode.value === 'thumbnails') sideMode.value = 'toc' })
@@ -513,7 +519,6 @@ const print = usePrintBook({
   bookHasTeamim: () => !!bookHasTeamim.value,
   headingLines: () => pagesHeadingLines.value,
   getAltTocPaths,
-  ensureTocAtLine,
 })
 
 type PagesSettings = NonNullable<BookState['pages']>
@@ -899,7 +904,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :source="scannedPdf"
                     :outline-target="scannedOutlineTarget"
                     :book="scannedPdfControls"
-                    :match-outline="scannedTocMatch"
+                    :toc-entries="tocEntries"
                     @section="onScannedSection"
                     @back-to-text="switchBackToText"
                     @downloaded="keepDownloadedScan"
@@ -937,7 +942,6 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :heading-lines="pagesHeadingLines"
                     :get-alt-toc-paths="getAltTocPaths"
                     :alt-toc-label-map="altTocLabelMap"
-                    :ensure-toc-at-line="ensureTocAtLine"
                     @create-bookmark="createBookmark"
                     @ctrl-f="openContentSearch"
                   />
@@ -981,8 +985,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                     :get-active-alt-toc-entry="getActiveAltTocEntry"
                     :get-toc-path="getTocPath"
                     :get-alt-toc-paths="getAltTocPaths"
-                    :toc-landmark-tiers="tocLandmarkTiers"
-                    :ensure-toc-at-line="ensureTocAtLine"
+                    :toc-entries="tocEntries"
                     :selected-section-line-ids="selectedSectionLineIds"
                     :multi-select-line-ids="manualSelectionLineIds"
                     :book-has-teamim="bookHasTeamim"
@@ -1065,13 +1068,13 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
           >
             <template #default="{ mode }">
               <BookViewTocTree
-                v-if="mode === 'toc' && bookId != null"
+                v-if="mode === 'toc'"
                 ref="tocTreeRef"
                 :active-toc-entry-id="activeTocEntryId"
                 :active-alt-toc-entry-id="activeAltTocEntryId"
-                :book-id="bookId"
-                :outline="tocOutline"
-                :titles="tocTitles"
+                :toc-entries="tocEntries"
+                :toc-search-tree="tocSearchTree"
+                :alt-toc-pane="altTocPane"
                 :initial-state="restoredTocState"
                 :loading="tocLoading"
                 :error="tocError"

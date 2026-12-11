@@ -82,7 +82,7 @@ jobs:
           else
             rig/CatalogIndexBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/catalog-index' '${{ inputs.runs }}' 2>&1 | tee bench.txt
           fi
-          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE|WIREHASH|RESULTS|RUSTTIME|INTERN|INBOOK|CMP)' bench.txt
+          echo; echo "RESULTS"; grep -E '^(DB|BUILD|STAGES|ENGINE|WIREHASH|RESULTS|RUSTTIME|INTERN)' bench.txt
       - if: inputs.profile == 'true'
         uses: actions/upload-artifact@v4
         with: { name: catalog-batches, path: "C:/dump", retention-days: 1, compression-level: 1 }
