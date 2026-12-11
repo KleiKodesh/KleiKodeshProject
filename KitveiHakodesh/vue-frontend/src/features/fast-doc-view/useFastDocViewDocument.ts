@@ -11,6 +11,7 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
+import { acquireSharedOpen, cancelSharedOpen, releaseSharedOpen, retireSharedOpen } from './fastDocViewSharedOpens'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -85,6 +86,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const inFlight = new Set<InFlightSpan>()
 
   let openedPath: string | null = null
+  /** This view attached to a copy another view opened (fastDocViewSharedOpens). */
+  let attachedCopy = false
   let openGeneration = 0
   let reopening: Promise<void> | null = null
   /** Block fetches in flight: the index scan waits while any is pending, so the screen comes first. */
@@ -116,11 +119,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     pendingOpenId = openId
     try {
       try {
-        return await api.open(path, openId)
+        return await acquireSharedOpen(api, path, openId)
       } catch (caught) {
         // the file changed again while the open read it (a first lookup, e.g. its stylesheet): open it once more
         if (!isFastDocViewSourceChangedError(caught) || pendingOpenId !== openId) throw caught
-        return await api.open(path, openId)
+        return await acquireSharedOpen(api, path, openId)
       }
     } finally {
       if (pendingOpenId === openId) pendingOpenId = null
@@ -130,7 +133,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const openId = pendingOpenId
     if (!openId) return
     pendingOpenId = null
-    void api.cancelOpen?.(openId).catch(logged('useFastDocViewDocument: cancelPendingOpen'))
+    cancelSharedOpen(api, openId)
   }
 
   async function open(path: string, openOptions: { reachIndex?: number } = {}, isRetry = false): Promise<void> {
@@ -146,17 +149,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     try {
       const opened = await openInService(path)
       if (generation !== openGeneration) {
-        void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
+        void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
         return
       }
-      let summaryToShow = opened
+      let summaryToShow: FastDocViewSummary = opened
       const reachIndex = openOptions.reachIndex ?? 0
       let complete = opened.isIndexComplete
       let known = opened.blockCount
       while (!complete && known <= reachIndex) {
         const state = await api.scan(opened.documentId, FAST_DOC_VIEW_INDEX_BLOCKS_PER_SCAN)
         if (generation !== openGeneration) {
-          void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
+          void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
           return
         }
         complete = state.isIndexComplete
@@ -164,6 +167,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         summaryToShow = withScanState(summaryToShow, state)
       }
       applySummary(summaryToShow)
+      attachedCopy = opened.attached
+      if (attachedCopy) void loadSharedSections(opened.documentId, generation)
       void loadOutline(opened.documentId, generation)
       if (!summaryToShow.isIndexComplete) void buildIndexInBackground(opened.documentId, generation)
     } catch (caught) {
@@ -182,6 +187,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // The margins come with the open reply, so the first paint already has them (no jump).
     if (opened.sections?.length) sections.value = opened.sections
     cache.clear()
+  }
+
+  /** A shared copy: a scan tells new sections once per copy (to whichever view scanned), so each view asks for them. */
+  async function loadSharedSections(documentId: string, generation: number) {
+    try {
+      const loaded = await api.sections(documentId)
+      if (generation !== openGeneration || summary.value?.documentId !== documentId) return
+      if (loaded.length && !sameSections(loaded, sections.value)) sections.value = loaded
+    } catch (caught) {
+      void reopenIfSourceChanged(caught, documentId)
+    }
   }
 
   async function loadOutline(documentId: string, generation: number) {
@@ -273,6 +289,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         // Blocks drawn with what only the final index knows: marked stale, so the scroller asks for
         // the ones on screen again (only those - the rest are fetched when scrolled to).
         refetchProvisionalBlocks()
+        // the copy may be shared: another view's scans can have taken its section news, so every view asks for the final sections
+        void loadSharedSections(documentId, generation)
         await loadOutline(documentId, generation)
       }
     }
@@ -287,13 +305,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       try {
         if (!path) return
         const staleDocumentId = summary.value?.documentId
+        if (staleDocumentId) retireSharedOpen(api, staleDocumentId)
         const opened = await openInService(path)
         if (generation !== openGeneration) {
-          void api.close(opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
+          void releaseSharedOpen(api, opened.documentId).catch(logged('useFastDocViewDocument: api.close'))
           return
         }
-        if (staleDocumentId) void api.close(staleDocumentId).catch(logged('useFastDocViewDocument: api.close'))
+        if (staleDocumentId) void releaseSharedOpen(api, staleDocumentId).catch(logged('useFastDocViewDocument: api.close'))
         applySummary(opened)
+        attachedCopy = opened.attached
+        if (attachedCopy) void loadSharedSections(opened.documentId, generation)
         contentVersion.value++
         void loadOutline(opened.documentId, generation)
         if (!opened.isIndexComplete) void buildIndexInBackground(opened.documentId, generation)
@@ -580,7 +601,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     isIndexComplete.value = true
     indexBuildFailed.value = false
     cache.clear()
-    if (documentId) await api.close(documentId).catch(logged('useFastDocViewDocument: api.close'))
+    if (documentId) await releaseSharedOpen(api, documentId).catch(logged('useFastDocViewDocument: api.close'))
   }
 
   onScopeDispose(() => {

@@ -22,6 +22,7 @@
  */
 import { computed, ref, shallowRef, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
+import { acquireSharedOpen, releaseSharedOpen, replaceSharedOpenId, retireSharedOpen } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY,
@@ -162,7 +163,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         if (open) {
           const id = summary.value?.documentId ?? open.documentId     // a save reopens: a new id
           summary.value = null
-          await fastDocViewApi.close(id).catch((error) => console.error('[notebooks] closing the document failed', error))
+          await releaseSharedOpen(fastDocViewApi, id).catch((error) => console.error('[notebooks] closing the document failed', error))
         }
         located = false
         paragraphTexts.clear()
@@ -175,7 +176,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   const firstView = () => views.values().next().value as NotebookView | undefined
 
   async function openFile(filePath: string): Promise<void> {
-    const opened = await fastDocViewApi.open(filePath)
+    const previous = summary.value?.documentId
+    // a stale copy (changed on disk, service restarted): the open below must not attach to it
+    if (previous) retireSharedOpen(fastDocViewApi, previous)
+    // An editing copy: shared by the notebook's views (this registry), never with read-only FastDocView tabs of the file.
+    const opened = await acquireSharedOpen(fastDocViewApi, filePath, `notebook-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, 'notebook-edit')
+    if (previous && previous !== opened.documentId)
+      void releaseSharedOpen(fastDocViewApi, previous).catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened
     const started = await fastDocViewEdit(opened.documentId, { action: 'start' })
     if (started.droppedEdits) firstView()?.notify('droppedEdits')
@@ -393,6 +400,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The saved file opened again: its copy is the one edited now (the undo history went over to it). */
   function adoptSaved(saved: FastDocViewSaveResult): void {
+    const previous = summary.value?.documentId
+    if (previous) replaceSharedOpenId(fastDocViewApi, previous, saved.summary!.documentId)
     summary.value = saved.summary!
     hasUnsavedEdits.value = false      // the saved file holds the same paragraphs: their texts stay known
   }
