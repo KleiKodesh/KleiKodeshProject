@@ -30,6 +30,7 @@ import {
   getCatalogTree,
 } from '@/webview-host/seforimApi'
 import type { BookSummary, CatalogTreeNode } from '@/webview-host/seforimApi'
+import type { BookProtection } from '@/webview-host/queries.types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import {
   addinStorageGet,
@@ -167,6 +168,32 @@ async function findBooks(payload: Record<string, unknown>) {
   return books.map(toBookMeta)
 }
 
+/**
+ * The publisher's limits as Otzaria hands them to plugins (plugin_bridge_adapter.dart
+ * _protectionJson): what is allowed, not just the level. Null = no limit.
+ */
+function toAddinProtection(protection: BookProtection | null | undefined) {
+  const level = protection?.level ?? 0
+  return {
+    level,
+    textAvailable: level <= 0,
+    editableExport: protection?.allowsEditableExport ?? true,
+    pdfExport: protection?.allowsPdfExport ?? true,
+    copyLimit: protection?.maxCopyLines ?? null,
+    printLimit: protection?.maxPrintLines ?? null,
+  }
+}
+
+/**
+ * A book with a publisher restriction gives plugins none of its text - as Otzaria does
+ * (plugin_bridge_adapter.dart _ensureBookTextAvailable, error.forbidden).
+ */
+async function ensureBookTextAvailable(bookId: number): Promise<void> {
+  const bookInfo = await getBookById(bookId)
+  if ((bookInfo?.protection?.level ?? 0) > 0)
+    throw new OtzariaBridgeError('FORBIDDEN', "The publisher restricted access to this book's text")
+}
+
 async function getBookMetadata(payload: Record<string, unknown>) {
   const book = await resolveBook(payload)
   const bookInfo = await getBookById(book.id)
@@ -174,6 +201,7 @@ async function getBookMetadata(payload: Record<string, unknown>) {
     ...toBookMeta(book),
     categoryPath: book.categoryPath.join('/'),
     totalLines: bookInfo?.totalLines ?? null,
+    protection: toAddinProtection(bookInfo?.protection),
     ...(book.authors ? { author: book.authors } : {}),
   }
 }
@@ -186,6 +214,7 @@ async function getBookToc(payload: Record<string, unknown>) {
 
 async function getBookContent(payload: Record<string, unknown>) {
   const book = await resolveBook(payload)
+  await ensureBookTextAvailable(book.id)
   const offset = Math.max(Number(payload.offset) || 0, 0)
   const characterLimit = Math.min(Number(payload.limit) || 1000, MAX_CONTENT_CHARS)
   const lines = await getLinesPaged(book.id, MAX_CONTENT_LINES, offset)
