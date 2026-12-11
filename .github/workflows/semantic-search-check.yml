@@ -38,9 +38,15 @@ jobs:
 
   # End to end on an Otzaria library (the KHS seforim-db mirror): full-text index, Otzaria's model and vectors
   # installed the way the app does, then searches.
+  # merged: also attaches a small extra library (books cut from the same DB), so the index is a merged one.
+  # Otzaria's vectors cover only the main library: hits come from it alone; the leg measures merged-index speed.
   otzaria:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        merged: [false, true]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,9 +77,42 @@ jobs:
           Remove-Item $zst
           Get-Item (Join-Path $books 'seforim.db') | ForEach-Object { "seforim.db: $([math]::Round($_.Length / 1GB, 2)) GB" }
 
+      - name: Extra library
+        if: matrix.merged
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db'
+          $dst = Join-Path $env:RUNNER_TEMP 'extra/extra-books.db'
+          New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+          python -c @'
+          import sqlite3, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          s = sqlite3.connect(src); s.execute("VACUUM INTO ?", (dst,)); s.close()
+          c = sqlite3.connect(dst)
+          keep = [r[0] for r in c.execute("SELECT id FROM book ORDER BY id LIMIT 20")]
+          ks = ",".join(map(str, keep))
+          tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+          for t in tables:
+              cols = [r[1] for r in c.execute(f'PRAGMA table_info("{t}")')]
+              for col in cols:
+                  if t == "book" and col == "id" or col == "bookId" or col.endswith("BookId"):
+                      c.execute(f'DELETE FROM "{t}" WHERE "{col}" NOT IN ({ks})')
+          for t in tables:
+              if t == "line": continue
+              for col in [r[1] for r in c.execute(f'PRAGMA table_info("{t}")')]:
+                  if col == "lineId" or col.endswith("LineId"):
+                      c.execute(f'DELETE FROM "{t}" WHERE "{col}" NOT IN (SELECT id FROM line)')
+          c.commit()
+          c.execute("VACUUM")
+          print("extra library books:", c.execute("SELECT COUNT(*) FROM book").fetchone()[0])
+          '@ $src $dst
+          if ($LASTEXITCODE -ne 0) { throw 'extra library failed' }
+          "EXTRA_LIB=$dst" >> $env:GITHUB_ENV
+
       - name: Check
         shell: pwsh
         run: |
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          & $exe.FullName otzaria (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt
+          $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
+          & $exe.FullName otzaria (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') (Join-Path $env:RUNNER_TEMP 'fts-index') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra
           exit $LASTEXITCODE

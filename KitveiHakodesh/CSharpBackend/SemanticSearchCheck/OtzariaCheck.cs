@@ -7,8 +7,10 @@ using KitveiHakodesh.Core.SemanticSearch;
 /// </summary>
 static class OtzariaCheck
 {
-    public static async Task<int> Run(string dbPath, string indexDir, string queriesFile)
+    public static async Task<int> Run(string dbPath, string indexDir, string queriesFile, string? extraLibrary = null)
     {
+        // An extra library makes the index a merged one (the path users with added libraries take).
+        if (extraLibrary != null) Console.WriteLine($"extra library slot {KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.Add(extraLibrary, "extra").Slot}");
         int failures = 0;
         void Fail(string what) { failures++; Console.WriteLine("FAIL " + what); }
         var sw = System.Diagnostics.Stopwatch.StartNew();
