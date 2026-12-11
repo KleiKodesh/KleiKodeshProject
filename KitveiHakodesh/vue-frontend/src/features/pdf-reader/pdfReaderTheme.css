@@ -93,10 +93,10 @@
     color: transparent;
   }
 
-  /* Find highlights: all matches, and the current one stronger. */
+  /* Find highlights: the app's search-match colours (readingColumn.css mark.search-match), the current one stronger. */
   .pdf-reader-scroller .pdfViewer .textLayer .highlight {
-    --highlight-bg-color: color-mix(in srgb, var(--accent-color) 28%, transparent);
-    --highlight-selected-bg-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+    --highlight-bg-color: rgba(255, 165, 0, 0.4);
+    --highlight-selected-bg-color: rgba(255, 165, 0, 0.9);
   }
 
   /* The small toolbar PDF.js draws on a selected annotation (delete, colour, alt text). */
