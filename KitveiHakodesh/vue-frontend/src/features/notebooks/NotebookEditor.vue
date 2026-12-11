@@ -37,6 +37,19 @@ const isEmpty = computed(() => notebook.blocks.value.length === 1 && !notebook.s
 
 notebook.onSaveFailed((error) => reportSaveFailed(error))
 notebook.onBeforeRedraw(() => sendTyping(true))
+notebook.onChangedOutside(
+  () => hostWindow.confirm(t('notebooks.changedOutsideKeepMine')),
+  async () => {
+    const text = notebook.blocks.value.map((_, index) => { const element = blockElement(index); return element ? domText(element) : '' }).join('\n')
+    await hostWindow.navigator.clipboard.writeText(text)
+      .catch((error) => console.error('[notebooks] copying the notebook text to the clipboard failed', error))
+  },
+)
+notebook.onNotice((notice) => {
+  if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
+  else if (notice === 'cannotOverwrite') hostWindow.alert(t('notebooks.cannotOverwrite'))
+  else showToast(t('notebooks.fileBusy'), { duration: 6000 })
+})
 
 // Leaving the notebook / the app closing: saved now (the journal keeps the edits when this cannot finish).
 const reportSaveFailed = (error: unknown) => {
@@ -136,9 +149,13 @@ async function replaceLines(start: Place, end: Place, lines: string[]): Promise<
     : { block: start.block + lines.length - 1, offset: lines.at(-1)!.length }
 }
 
-/** Pasted text: its lines become paragraphs. */
+/**
+ * Pasted text: its lines become paragraphs. A vertical tab or a form feed (Word's line / page break in copied text)
+ * breaks a line too; other control characters but the tab are dropped (a .docx cannot hold them in text).
+ */
 function insertLines(start: Place, end: Place, text: string): Promise<Place> {
-  return replaceLines(start, end, text.replace(/\r\n?/g, '\n').split('\n'))
+  const clean = text.replace(/\r\n?|[\v\f\u2028\u2029]/g, '\n').replace(/[\u0000-\u0008\u000E-\u001F\u007F]/g, '')
+  return replaceLines(start, end, clean.split('\n'))
 }
 
 async function deleteBackward(at: Place): Promise<Place> {
@@ -425,9 +442,13 @@ function onKeyDown(event: KeyboardEvent) {
   if (control && (key === 'z' || key === 'y')) {
     event.preventDefault()
     const redo = key === 'y' || event.shiftKey
+    // the texts before, to put the caret where the undo changed the paragraph (after what came back, as VS Code)
+    const before = notebook.blocks.value.map((_, index) => { const element = blockElement(index); return element ? domText(element) : '' })
     run(async () => {
       const result = await notebook.edit({ action: redo ? 'redo' : 'undo' })
-      return result.caretBlock >= 0 ? { block: result.caretBlock, offset: 0 } : null
+      if (result.caretBlock < 0) return null
+      if (notebook.blocks.value[result.caretBlock]?.kind !== 'paragraph') return { block: result.caretBlock, offset: 0 }
+      return { block: result.caretBlock, offset: changeEnd(before[result.caretBlock] ?? '', await notebook.paragraphText(result.caretBlock)) }
     })
   } else if (control && key === 's') {
     event.preventDefault()
@@ -451,6 +472,16 @@ watch(() => [props.location.folder, props.location.title, props.location.categor
     showToast(t('notebooks.openFailed', { message: messageOf(error) }), { variant: 'error' })
   })
 }, { immediate: true })
+
+/** Where `after` stops differing from `before`: the end of the text that changed, in `after`. */
+function changeEnd(before: string, after: string): number {
+  let prefix = 0
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++
+  let suffix = 0
+  while (suffix < before.length - prefix && suffix < after.length - prefix
+         && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+  return after.length - suffix
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)

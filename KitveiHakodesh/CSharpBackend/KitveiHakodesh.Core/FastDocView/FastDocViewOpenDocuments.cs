@@ -513,6 +513,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     {
         try { return _documents.Use(documentId, action); }
         catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }
+        catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
     }
 
     private static string NoteKindName(WordDocumentNoteKind kind) => kind == WordDocumentNoteKind.Endnote ? "endnote" : "footnote";
