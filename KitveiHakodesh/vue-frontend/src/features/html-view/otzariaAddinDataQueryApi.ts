@@ -9,7 +9,7 @@
  *
  * Allowed surface and the permissions reported for it:
  *   app.info.read           app.getInfo / getTheme / getLocale / getGrantedPermissions / getConnectivity
- *   library.books.read      library.findBooks / getBookMetadata / getTree
+ *   library.books.read      library.findBooks / getBookMetadata / getBookProtections / getTree
  *   library.content.read    library.getBookToc / getBookContent
  *   settings.read           settings.get / getMany (safe read-only key allowlist)
  *   plugin.storage.read/write  storage.* — per-addin sandboxed IndexedDB, no app data access
@@ -206,6 +206,38 @@ async function getBookMetadata(payload: Record<string, unknown>) {
   }
 }
 
+const MAX_PROTECTION_ITEMS = 500
+
+/**
+ * library.getBookProtections: the publisher's limits of many books in one call, in order;
+ * null for a book not found - as Otzaria (plugin_bridge_adapter.dart getBookProtections).
+ * An item names its book by id, bookId (title or number), bookUid ('id:N') or title.
+ * categoryId is accepted but not matched: this catalog resolves a title to one book.
+ */
+async function getBookProtections(payload: Record<string, unknown>) {
+  const items = payload.items
+  if (!Array.isArray(items) || items.length > MAX_PROTECTION_ITEMS)
+    throw new OtzariaBridgeError('INVALID_PARAMS', `items must be an array with at most ${MAX_PROTECTION_ITEMS} entries`)
+  const results: (ReturnType<typeof toAddinProtection> | null)[] = []
+  for (const item of items) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item))
+      throw new OtzariaBridgeError('INVALID_PARAMS', 'items must be objects')
+    const fields = item as Record<string, unknown>
+    const uidMatch = typeof fields.bookUid === 'string' ? /^id:(\d+)$/.exec(fields.bookUid.trim()) : null
+    const numericId =
+      typeof fields.id === 'number' ? fields.id
+      : typeof fields.bookId === 'number' ? fields.bookId
+      : uidMatch ? Number(uidMatch[1])
+      : null
+    const titleField = typeof fields.bookId === 'string' ? fields.bookId : fields.title
+    const title = typeof titleField === 'string' ? titleField.trim() : ''
+    if (numericId === null && !title) { results.push(null); continue }
+    const book = await resolveCatalogBook(numericId, numericId !== null ? null : title)
+    results.push(book ? toAddinProtection((await getBookById(book.id))?.protection) : null)
+  }
+  return results
+}
+
 async function getBookToc(payload: Record<string, unknown>) {
   const book = await resolveBook(payload)
   const entries = await getAllTocEntries(book.id)
@@ -275,6 +307,8 @@ export async function routeDataQueryCall(
       return getBookToc(parameters)
     case 'library.getBookContent':
       return getBookContent(parameters)
+    case 'library.getBookProtections':
+      return getBookProtections(parameters)
     case 'library.getTree':
       return getTree(parameters)
 
