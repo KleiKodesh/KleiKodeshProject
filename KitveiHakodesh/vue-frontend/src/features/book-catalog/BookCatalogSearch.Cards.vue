@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, markRaw } from 'vue'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
-import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
+import { extensionLibraryIcon } from '@/components/extensionLibraryIcons'
 import { isExtensionLibraryId } from '@/utils/extensionLibrary'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
@@ -21,7 +21,6 @@ const emit = defineEmits<{ select: [SearchFsItem, boolean] }>()
 // Windowed: results are never capped, so only the lines of cards near the viewport exist.
 const gridRef = ref<InstanceType<typeof WindowedCardGrid> | null>(null)
 const BOOK_ICON = markRaw(IconLibraryGradient)
-const EXTENSION_ICON = markRaw(IconExtensionLibrary)
 
 const itemTitle = (item: SearchFsItem) =>
   item.kind === 'file'
@@ -44,7 +43,7 @@ function cardAt(i: number): CardData {
     path: item.kind === 'file' ? fileFolder(item.file) : '',
     info: item.kind === 'file' ? undefined : bookTagsLine(item.book.title, item.book.authors, item.book.parentPath) || undefined,
     tooltipExtra: item.kind === 'file' ? undefined : item.book.library?.trim() || undefined,
-    icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : isExtensionLibraryId(item.book.id) ? EXTENSION_ICON : BOOK_ICON,
+    icon: item.kind === 'file' ? markRaw(fileIcon(item.file).icon20) : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'file' ? fileIcon(item.file).color : '#B5451B',
     open: (openInNewTab) => {
       focusedIndex.value = i

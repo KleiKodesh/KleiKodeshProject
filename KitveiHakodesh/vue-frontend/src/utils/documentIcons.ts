@@ -45,8 +45,8 @@ import IconNotebookRtl20 from '@/components/IconNotebookRtl20.vue'
 import IconNotebookRtl24 from '@/components/IconNotebookRtl24.vue'
 import { uiLanguage } from '@/i18n'
 import IconSearchSparkleCalm from '@/components/IconSearchSparkleCalm.vue'
-import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
-import { isExtensionLibraryId } from '@/utils/extensionLibrary'
+import { EXTENSION_LIBRARY_ICONS } from '@/components/extensionLibraryIcons'
+import { EXTENSION_LIBRARY_COLORS, extensionLibraryColorIndex, extensionLibrarySlot, isExtensionLibraryId } from '@/utils/extensionLibrary'
 
 /**
  * The one document-icon mapping — favicon-style glyph + brand color per kind of
@@ -63,7 +63,7 @@ import { isExtensionLibraryId } from '@/utils/extensionLibrary'
 /** Stable identifier per icon — also the cache key when rasterizing for the native strip. */
 export type DocumentIconKey =
   | 'book'
-  | 'extensionBook'
+  | ExtensionBookIconKey
   | 'pdf'
   | 'html'
   | 'txt'
@@ -87,6 +87,12 @@ export type DocumentIconKey =
   | 'home'
   | 'search'
 
+/** One icon key per extra-library badge colour (EXTENSION_LIBRARY_COLORS has 8). */
+type ExtensionBookIconKey = `extensionBook${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
+// Fails to compile when the palette's length changes: update the key list above with it.
+const EXTENSION_BOOK_KEY_COUNT: 8 = EXTENSION_LIBRARY_COLORS.length
+void EXTENSION_BOOK_KEY_COUNT
+
 export interface DocumentIcon {
   key: DocumentIconKey
   /** Empty string means "no explicit color" — inherit the surrounding text color. */
@@ -98,8 +104,12 @@ export interface DocumentIcon {
 const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // One filled book glyph, spine on the right, for every book.
   book:     { key: 'book',     color: '#B5451B', icon20: IconLibraryGradient,       icon24: IconLibraryGradient },
-  // A book from an extra library (database added in Settings): the book with a green plus badge.
-  extensionBook: { key: 'extensionBook', color: '#B5451B', icon20: IconExtensionLibrary, icon24: IconExtensionLibrary },
+  // A book from an extra library (database added in Settings): the book with a plus badge in
+  // that library's colour, one key per colour (extensionBook1 = the first colour).
+  ...(Object.fromEntries(EXTENSION_LIBRARY_ICONS.map((icon, i) => {
+    const key = `extensionBook${i + 1}` as ExtensionBookIconKey
+    return [key, { key, color: '#B5451B', icon20: icon, icon24: icon }]
+  })) as Record<ExtensionBookIconKey, DocumentIcon>),
   pdf:      { key: 'pdf',      color: '#F2564F', icon20: IconDocumentPdf20Regular,   icon24: IconDocumentPdf24Regular },
   html:     { key: 'html',     color: '#0097fb', icon20: IconDocumentGlobe20Regular, icon24: IconDocumentGlobe24Regular },
   txt:      { key: 'txt',      color: '#9e9e9e', icon20: IconDocumentText20Regular,  icon24: IconDocumentText24Regular },
@@ -201,7 +211,9 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
 export function iconKeyForEntry(
   entry: { route: string; bookId?: number; isOtzariaAddin?: boolean; localFileName?: string; localFilePath?: string; localFileHbBookId?: string },
 ): DocumentIconKey {
-  if (entry.route === '/book-view' && isExtensionLibraryId(entry.bookId)) return 'extensionBook'
+  if (entry.route === '/book-view' && isExtensionLibraryId(entry.bookId)) {
+    return `extensionBook${extensionLibraryColorIndex(extensionLibrarySlot(entry.bookId!)) + 1}` as ExtensionBookIconKey
+  }
   // A scan downloaded from HebrewBooks is a PDF file, but it is a HebrewBooks book to the reader.
   if (entry.localFileHbBookId) return 'hbooks'
   // The name can be a display title without its extension (a scanned edition added from the

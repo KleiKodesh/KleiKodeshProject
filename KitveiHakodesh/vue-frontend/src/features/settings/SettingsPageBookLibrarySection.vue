@@ -3,6 +3,8 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { IconArrowSync20Regular, IconDatabaseLink20Regular, IconDelete20Regular } from '@iconify-prerendered/vue-fluent'
 import SettingRow from './SettingRow.vue'
+import IconExtensionLibrary from '@/components/IconExtensionLibrary.vue'
+import { extensionLibraryColor } from '@/utils/extensionLibrary'
 import SettingsPagePathField from './SettingsPagePathField.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -409,7 +411,8 @@ async function finishRemoval(deleteData: boolean) {
     <div class="libraries">
         <p v-if="!isLibrariesLoading && libraries.length === 0" class="libraries-empty">{{ $t('settings.libraries.empty') }}</p>
         <div v-for="library in libraries" :key="library.slot" class="libraries-item">
-          <IconDatabaseLink20Regular class="libraries-icon" />
+          <!-- The same mark its books carry everywhere: the book with this library's colour. -->
+          <IconExtensionLibrary class="libraries-icon" :badge-color="extensionLibraryColor(library.slot)" />
           <div class="libraries-text">
             <input
               v-if="renamingSlot === library.slot"
@@ -627,7 +630,7 @@ async function finishRemoval(deleteData: boolean) {
 .libraries-icon {
   width: 20px;
   height: 20px;
-  color: var(--text-secondary);
+  color: #B5451B; /* the book colour (documentIcons 'book') */
 }
 /* Buttons after the text share the last track, side by side. */
 .libraries-item > button:not(.libraries-add) {
