@@ -367,10 +367,11 @@
     }
   },
   "otzariaNotesMoveTitle": "העברת ההערות לאוצריא",
-  "otzariaNotesMoveDesc": "הספרייה שלך היא של אוצריא, וההערות נשמרות עכשיו בקובץ ההערות של אוצריא – כך כל הערה מופיעה בשתי התוכנות.\nיש לך {count} הערות ישנות שנשמרו רק כאן. להעביר אותן לאוצריא?\n(הצבעים של המרקר נשארים כאן: אין לאוצריא מרקר שמור.)",
+  "otzariaNotesMoveDesc": "הנך משתמש בספרייה של אוצריא, ולכן ההערות שלך נשמרות באוצריא. להעביר לשם {count} הערות ישנות?",
   "otzariaNotesMoveConfirm": "העברה",
   "otzariaNotesMoveLater": "לא עכשיו",
-  "otzariaNotesMoveNever": "לא לשאול שוב",
+  "otzariaNotesDiscard": "מחיקה",
+  "otzariaNotesDiscardFailed": "מחיקת ההערות הישנות נכשלה",
   "otzariaNotesMoved": "{count} הערות הועברו לאוצריא",
   "otzariaNotesMoveFailed": "העברת ההערות לאוצריא נכשלה; ההערות נשארו כאן"
 }

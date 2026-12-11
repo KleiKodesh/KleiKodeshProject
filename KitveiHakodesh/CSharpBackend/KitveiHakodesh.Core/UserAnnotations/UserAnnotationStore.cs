@@ -229,6 +229,17 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return moved.Count;
         }
 
+        /// <summary>Deletes our notes of main-library books (the ones the move would take), for a
+        /// user who chose not to keep them.</summary>
+        public void DiscardNotesNotInOtzaria()
+        {
+            _ = OtzariaNotes;   // only when Otzaria's notes file is in use
+            EnsureCreated();
+            var ours = _queries.ReadNotesInBookRange(1, SeforimDb.SeforimDbLibraryId.SmallIdBand - 1)
+                .Where(n => OtzariaPersonalNotes.Holds(n.BookId)).ToList();
+            _queries.DeleteNotes(ours.Select(n => n.Id).ToList());
+        }
+
         private OtzariaPersonalNotes OtzariaNotes =>
             _otzariaNotes ?? throw new InvalidOperationException("Otzaria's notes file is not in use for this library.");
 

@@ -1714,6 +1714,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new DoneResult()));
                 }
 
+                case "discardNotesNotInOtzaria":
+                    userSettings.DiscardNotesNotInOtzaria();
+                    return RpcResponse.Ok(MsgPack.Ser(new DoneResult()));
+
                 case "getUserBookmarks":
                 {
                     var a = MsgPack.De<UserBookmarksArgs>(req.Args);

@@ -50,6 +50,7 @@ public sealed class UserSettingsService
     public void DeleteNote(long id) => Annotations.DeleteNote(id);
     public OtzariaNotesState GetOtzariaNotesState() => _annotations?.GetOtzariaNotesState() ?? new();
     public long MoveNotesToOtzaria() => Annotations.MoveNotesToOtzaria();
+    public void DiscardNotesNotInOtzaria() => Annotations.DiscardNotesNotInOtzaria();
     public UserBookmarkList GetBookmarks(string owner) => _annotations?.GetBookmarks(owner) ?? new();
     public void ApplyBookmarkEdits(string owner, List<long> deleteIds, List<UserBookmark> upserts) =>
         Annotations.ApplyBookmarkEdits(owner, deleteIds, upserts);

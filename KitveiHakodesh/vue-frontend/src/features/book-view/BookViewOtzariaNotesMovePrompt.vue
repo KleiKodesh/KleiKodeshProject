@@ -2,16 +2,15 @@
 /**
  * Asked once, when the library is Otzaria's and its notes file is shared (issue #412), while
  * notes of its books are still only ours: move them into Otzaria's file, so they show in both
- * apps. "Not now" asks again next start; "Don't ask again" never asks (the notes stay ours,
- * still shown here).
+ * apps. "Not now" asks again next start; "Delete" deletes them here.
  */
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { showToast } from '@/composables/useToast'
-import { getOtzariaNotesState, moveNotesToOtzaria } from '@/webview-host/userSettingsDb'
+import { discardNotesNotInOtzaria, getOtzariaNotesState, moveNotesToOtzaria } from '@/webview-host/userSettingsDb'
 
-/** Disk name, namespaced by area (see settingsStore KEYS). */
+/** Set by the former "Don't ask again" button; still honored for users who clicked it. */
 const DECLINED_KEY = 'notes.otzariaMoveDeclined'
 /** Asked at most once per app run, whatever the windows and books opened. */
 let askedThisRun = false
@@ -41,9 +40,14 @@ async function move() {
   }
 }
 
-function neverAsk() {
-  localStorage.setItem(DECLINED_KEY, 'true')
+async function discard() {
   notesToMove.value = 0
+  try {
+    await discardNotesNotInOtzaria()
+  } catch (error) {
+    showToast(t('bookView.otzariaNotesDiscardFailed'))
+    console.error('discardNotesNotInOtzaria', error)
+  }
 }
 </script>
 
@@ -55,10 +59,10 @@ function neverAsk() {
     :title="t('bookView.otzariaNotesMoveTitle')"
     :desc="t('bookView.otzariaNotesMoveDesc', { count: notesToMove })"
     :confirm-label="t('bookView.otzariaNotesMoveConfirm')"
-    :extra-label="t('bookView.otzariaNotesMoveNever')"
+    :extra-label="t('bookView.otzariaNotesDiscard')"
     :cancel-label="t('bookView.otzariaNotesMoveLater')"
     @confirm="move"
-    @extra="neverAsk"
+    @extra="discard"
     @cancel="notesToMove = 0"
   />
 </template>

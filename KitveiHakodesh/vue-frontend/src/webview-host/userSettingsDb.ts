@@ -127,3 +127,9 @@ export async function moveNotesToOtzaria(): Promise<number> {
   userNotesRevision.value++
   return result.moved
 }
+
+/** Deletes our old notes of main-library books instead of moving them to Otzaria. */
+export async function discardNotesNotInOtzaria(): Promise<void> {
+  await serviceCall('discardNotesNotInOtzaria', {})
+  userNotesRevision.value++
+}
