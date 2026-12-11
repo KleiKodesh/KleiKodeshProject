@@ -358,7 +358,7 @@ const stripStyle = computed(() => ({
   font-size: 12.5px;
   color: var(--text-secondary);
   /* transform: a dropped tab glides into its slot. */
-  transition: background-color 0.18s, color 0.18s, box-shadow 0.18s, transform 0.2s ease;
+  transition: background-color 0.1s, color 0.1s, box-shadow 0.1s, transform 0.12s cubic-bezier(0.2, 0, 0, 1);
 }
 /* The dragged tab follows the pointer, above the tabs it passes. */
 .app-tab-strip-tab.dragging {
@@ -370,12 +370,12 @@ const stripStyle = computed(() => ({
 }
 /* Tabs moved by a reorder or by a tab opening / closing beside them slide to their new place. */
 .app-tab-move {
-  transition: transform 0.2s ease;
+  transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1);
 }
 .app-tab-enter-active,
 .app-tab-leave-active {
   overflow: hidden;
-  transition: max-width 0.18s ease, min-width 0.18s ease, padding 0.18s ease, opacity 0.18s ease;
+  transition: max-width 0.12s cubic-bezier(0.2, 0, 0, 1), min-width 0.12s cubic-bezier(0.2, 0, 0, 1), padding 0.12s cubic-bezier(0.2, 0, 0, 1), opacity 0.1s linear;
 }
 /* A real width to grow from / shrink to: max-width cannot animate to or from none. */
 .app-tab-enter-to,
