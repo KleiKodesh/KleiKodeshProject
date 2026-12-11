@@ -27,6 +27,8 @@ export type FastDocViewEditAction =
   | { action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean }
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
+  /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
 
 /** The book's notebook under `folder` (the catalog's folders, the book's title); `create` makes it (folders + empty notebook). */
 export async function notebookFile(folder: string, categoryPath: string[], title: string, create: boolean): Promise<NotebookFile> {

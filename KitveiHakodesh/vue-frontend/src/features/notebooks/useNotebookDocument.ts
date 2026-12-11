@@ -2,8 +2,9 @@
  * One notebook's document: the .docx under the notebooks folder, opened in FastDocView and edited through the
  * service (FastDocView docs/EDITING-PLAN.md). Nothing is written until the first edit: the file and its folders
  * are made then (`notebookFile` with create). Edits run one at a time, in order. Typing is drawn by the page first
- * and sent after (`edit` with the text the page shows): only edits the page cannot draw (Enter, joins, undo) draw
- * blocks again from the file. The file is saved 2 s after the last edit (Word-compatible package swapped in), at
+ * and sent after (`edit` with the text the page shows), and so are Enter and joins of known paragraphs (`drawLocally`).
+ * Edits the page does not draw (paste, a selection over paragraphs, undo) draw the blocks they changed again from the
+ * file - only those, except undo / redo, which draw all. The file is saved 2 s after the last edit (Word-compatible package swapped in), at
  * once on Ctrl+S and on close; the crash journal beside the app is forced to the disk 1 s after the last edit
  * (VS Code writes its backups 1 s after a change) and the next open replays it ("start").
  */
@@ -97,11 +98,24 @@ export function useNotebookDocument() {
     blocks.value = next
   }
 
-  async function reloadBlock(index: number): Promise<void> {
+  /** Blocks [first, oldLast] became [first, newLast]: only those are read and drawn again, the others keep their elements. */
+  async function redrawRange(first: number, oldLast: number, newLast: number): Promise<void> {
     beforeRedraw()
-    const [drawn] = await fastDocViewApi.blocks(summary.value!.documentId, index, 1)
-    paragraphTexts.delete(index)
-    if (drawn) blocks.value[drawn.index] = block(drawn.kind, drawn.html)
+    const count = newLast - first + 1
+    const drawn = count > 0 ? await fastDocViewApi.blocks(summary.value!.documentId, first, count) : []
+    if (newLast !== oldLast) paragraphTexts.clear()        // the blocks after moved: their numbers changed
+    else for (let index = first; index <= oldLast; index++) paragraphTexts.delete(index)
+    blocks.value.splice(first, oldLast - first + 1, ...drawn.map((one) => block(one.kind, one.html)))
+  }
+
+  /**
+   * The page draws an Enter or a join itself: blocks [first, first + removed) become `html`; `texts` are the new
+   * paragraphs' texts (block numbers after the change). The matching edit follows with `edit(..., drawn)`.
+   */
+  function drawLocally(first: number, removed: number, html: { kind: string; html: string }[], texts: [number, string][]): void {
+    paragraphTexts.clear()
+    for (const [index, text] of texts) paragraphTexts.set(index, text)
+    blocks.value.splice(first, removed, ...html.map((one) => block(one.kind, one.html)))
   }
 
   /**
@@ -135,17 +149,20 @@ export function useNotebookDocument() {
   }
 
   /**
-   * Applies one edit (making the notebook first when this is its first), then draws what changed. `drawnText`: a
-   * "text" edit the page has already drawn (typing), whose paragraph now shows this text: it is not drawn again.
+   * Applies one edit (making the notebook first when this is its first), then draws what changed. `drawn`: the page
+   * has drawn this edit already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`), so nothing
+   * is drawn again unless the file disagrees on the block count.
    */
-  function edit(action: FastDocViewEditAction, drawnText?: string): Promise<FastDocViewEditResult> {
-    if (drawnText !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawnText)
+  function edit(action: FastDocViewEditAction, drawn?: { text?: string }): Promise<FastDocViewEditResult> {
+    if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
+    // Counted now, not when the edit's turn comes: the page may draw later edits (an Enter, a join) before then.
+    const shape = { before: blocks.value.length, last: lastBlockOf(action) }
     return enqueue(async () => {
-      if (drawnText !== undefined && typingFailed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
+      if (drawn && typingFailed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
       try {
-        return await applyEdit(action, drawnText)
+        return await applyEdit(action, !!drawn, shape)
       } catch (error) {
-        if (drawnText !== undefined) {
+        if (drawn) {
           typingFailed = true
           paragraphTexts.clear()
         }
@@ -154,16 +171,37 @@ export function useNotebookDocument() {
     })
   }
 
-  async function applyEdit(action: FastDocViewEditAction, drawnText: string | undefined): Promise<FastDocViewEditResult> {
+  /** The last block an edit changes, counted before it: a join takes the next paragraph and the markup before it. */
+  function lastBlockOf(action: FastDocViewEditAction): number {
+    switch (action.action) {
+      case 'text': case 'split': return action.block
+      case 'replace': return action.endBlock
+      case 'join': {
+        let next = action.block + 1
+        while (blocks.value[next]?.kind === 'other') next++
+        return Math.min(next, blocks.value.length - 1)
+      }
+      default: return -1
+    }
+  }
+
+  /**
+   * `shape`: the block count and the edit's last block when it was made (for a drawn edit: after the page drew it, so
+   * the file must reach that count). Edits the page drew later are in `blocks` but not in the file yet, so `blocks`
+   * is not counted at this point.
+   */
+  async function applyEdit(action: FastDocViewEditAction, drawn: boolean, shape: { before: number; last: number }): Promise<FastDocViewEditResult> {
+    let { before, last } = shape
     if (!summary.value) {
       if (!location) throw new Error('No notebook is open.')
-      if (drawnText !== undefined) throw new Error('Typing was drawn before its notebook was made.')
+      if (drawn) throw new Error('An edit was drawn before its notebook was made.')
       const file = await notebookFile(location.folder, location.categoryPath, location.title, true)
       path = file.path
       await openFile(file.path)
+      before = blocks.value.length          // the notebook just made, drawn from its file
+      last = lastBlockOf(action)
     }
     let reopened = false
-    const before = blocks.value.length
     let result: FastDocViewEditResult
     try {
       result = await fastDocViewEdit(summary.value!.documentId, action)
@@ -176,8 +214,8 @@ export function useNotebookDocument() {
       result = await fastDocViewEdit(summary.value!.documentId, action)
     }
     hasUnsavedEdits.value = result.hasEdits
-    if (result.blockCount !== before || reopened || action.action === 'undo' || action.action === 'redo') await reloadBlocks(result.blockCount)
-    else if (result.caretBlock >= 0 && drawnText === undefined) await reloadBlock(result.caretBlock)
+    if (reopened || last < 0 || (drawn && result.blockCount !== before)) await reloadBlocks(result.blockCount)
+    else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
     return result
@@ -235,7 +273,7 @@ export function useNotebookDocument() {
 
   return {
     summary, blocks, hasUnsavedEdits, isLoading,
-    load, edit, save, close, paragraphText, knownText, reloadAll,
+    load, edit, drawLocally, save, close, paragraphText, knownText, reloadAll,
     filePath: () => path,
     onSaveFailed: (handler: (error: unknown) => void) => { onSaveError = handler },
     onBeforeRedraw: (handler: () => void) => { beforeRedraw = handler },

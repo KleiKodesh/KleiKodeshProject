@@ -16,7 +16,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { withoutEmbeddedFonts } from '@/features/fast-doc-view/useFastDocViewEmbeddedFonts'
 import { t } from '@/i18n'
-import { domOffset, domText, placeCaret } from './notebookDomText'
+import { domOffset, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph } from './notebookDomText'
+import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { NotebookTypingSkipped, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
 
 const props = defineProps<{ location: NotebookLocation }>()
@@ -103,46 +104,41 @@ function previousParagraph(block: number): number {
 }
 
 /** Replaces [start, end) (possibly across paragraphs) with `text`; returns where the caret goes. */
-async function replace(start: Place, end: Place, text: string): Promise<Place> {
-  if (start.block === end.block) {
+function replace(start: Place, end: Place, text: string): Promise<Place> {
+  return replaceLines(start, end, [text])
+}
+
+/**
+ * Replaces [start, end) with `lines`, one paragraph per line: within one paragraph one "text" edit, else one "replace"
+ * edit (a paste, a selection over paragraphs) - one change of the file, one undo step. Returns where the caret goes.
+ */
+async function replaceLines(start: Place, end: Place, lines: string[]): Promise<Place> {
+  if (start.block === end.block && lines.length === 1) {
     await checkEditable(start.block)
-    if (end.offset > start.offset || text.length > 0)
-      await notebook.edit({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text })
-    return { block: start.block, offset: start.offset + text.length }
+    if (end.offset > start.offset || lines[0]!.length > 0)
+      await notebook.edit({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]! })
+    return { block: start.block, offset: start.offset + lines[0]!.length }
   }
-  // Across paragraphs: every block between must be a paragraph (or markup the join passes over).
-  const paragraphs: number[] = []
+  // Every block in the range must be a paragraph shown as its text (or markup the service passes over).
+  let lastParagraph = start.block
   for (let block = start.block; block <= end.block; block++) {
     const kind = notebook.blocks.value[block]?.kind
     if (kind === 'other') continue
     if (kind !== 'paragraph') throw new RefusedEdit()
-    paragraphs.push(block)
+    await checkEditable(block)
+    lastParagraph = block
   }
-  const lengths = new Map<number, number>()
-  for (const block of paragraphs) lengths.set(block, await checkEditable(block))
   // A selection ending in body-level markup (the final section break) ends at the last paragraph's end.
-  if (notebook.blocks.value[end.block]?.kind === 'other') end = { block: paragraphs.at(-1)!, offset: lengths.get(paragraphs.at(-1)!)! }
-  if (end.block === start.block) return replace(start, end, text)
-  // Emptied from the last back, so earlier blocks keep their numbers; then the paragraphs joined into the first.
-  await notebook.edit({ action: 'text', block: end.block, offset: 0, length: end.offset, text: '' })
-  for (const block of paragraphs.slice(1, -1).reverse())
-    await notebook.edit({ action: 'text', block, offset: 0, length: lengths.get(block)!, text: '' })
-  await notebook.edit({ action: 'text', block: start.block, offset: start.offset, length: lengths.get(start.block)! - start.offset, text: '' })
-  for (let joins = paragraphs.length - 1; joins > 0; joins--) await notebook.edit({ action: 'join', block: start.block })
-  if (text.length > 0) await notebook.edit({ action: 'text', block: start.block, offset: start.offset, length: 0, text })
-  return { block: start.block, offset: start.offset + text.length }
+  if (notebook.blocks.value[end.block]?.kind === 'other') end = { block: lastParagraph, offset: await checkEditable(lastParagraph) }
+  await notebook.edit({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines })
+  return lines.length === 1
+    ? { block: start.block, offset: start.offset + lines[0]!.length }
+    : { block: start.block + lines.length - 1, offset: lines.at(-1)!.length }
 }
 
 /** Pasted text: its lines become paragraphs. */
-async function insertLines(start: Place, end: Place, text: string): Promise<Place> {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  let place = await replace(start, end, lines[0]!)
-  for (const line of lines.slice(1)) {
-    await notebook.edit({ action: 'split', block: place.block, offset: place.offset })
-    place = { block: place.block + 1, offset: 0 }
-    if (line.length > 0) place = await replace(place, place, line)
-  }
-  return place
+function insertLines(start: Place, end: Place, text: string): Promise<Place> {
+  return replaceLines(start, end, text.replace(/\r\n?/g, '\n').split('\n'))
 }
 
 async function deleteBackward(at: Place): Promise<Place> {
@@ -207,15 +203,17 @@ function sendTyping(redraw = false): void {
   notebook.edit({
     action: 'text', block, offset: start, length: sentText.length - start - end,
     text: text.slice(start, text.length - end), continuesUndoStep: continuesUndoStep && !redraw,
-  }, redraw ? undefined : text).catch((error) => {
-    if (error instanceof NotebookTypingSkipped) return     // the failed edit before it already redraws
-    // The page drew text the file does not hold: typing not sent is dropped and every block drawn from the file again.
-    console.error('[notebooks] typing could not be saved', error)
-    typing = null
-    showToast(messageOf(error), { variant: 'error', duration: 6000 })
-    lastTyping = null
-    void notebook.reloadAll()
-  })
+  }, redraw ? undefined : { text }).catch(drawnEditFailed)
+}
+
+/** An edit the page drew failed: the page shows what the file does not hold, so typing not sent is dropped and every block drawn from the file again. */
+function drawnEditFailed(error: unknown): void {
+  if (error instanceof NotebookTypingSkipped) return     // the failed edit before it already redraws
+  console.error('[notebooks] an edit could not be saved', error)
+  typing = null
+  lastTyping = null
+  showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
+  void notebook.reloadAll()
 }
 const sendTypingSoon = useDebounceFn(sendTyping, 100, { maxWait: 500 })
 
@@ -254,6 +252,58 @@ function typeInPage(type: string, text: string, start: Place | null, end: Place 
   if (typing && (typing.block !== block || !continues)) sendTyping()
   if (!typing) typing = { block, sentText: drawnTextKnown(block) ?? sentText, kind, continuesUndoStep: continues }
   lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+  return true
+}
+
+/**
+ * Enter, and Backspace / Delete that join two paragraphs, drawn by the page (the paragraphs known and shown as their
+ * text): the blocks change at once and the edit follows to the service, which draws nothing again. Returns false for
+ * the service path.
+ */
+function structureInPage(type: string, start: Place | null, end: Place | null): boolean {
+  if (pendingInputs > 0 || composing || !start || !end || start.block !== end.block || start.offset !== end.offset) return false
+  if (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteContentForward') return false
+  sendTyping()          // typing drawn before goes first: the texts below are then the file's
+  let first: number, second: number, offset: number
+  if (type === 'insertParagraph') first = second = start.block
+  else if (type === 'deleteContentBackward') {
+    if (start.offset !== 0) return false
+    first = previousParagraph(start.block)
+    second = start.block
+  } else {
+    first = start.block
+    second = first + 1
+    while (notebook.blocks.value[second]?.kind === 'other') second++
+  }
+  const firstText = first >= 0 ? drawnTextKnown(first) : null
+  const secondText = second < notebook.blocks.value.length ? drawnTextKnown(second) : null
+  const firstElement = blockElement(first), secondElement = blockElement(second)
+  if (firstText === null || secondText === null || !firstElement || !secondElement) return false
+  if (type === 'deleteContentForward' && start.offset !== firstText.length) return false
+  lastTyping = null
+  let caret: Place
+  let action: FastDocViewEditAction
+  if (type === 'insertParagraph') {
+    offset = start.offset
+    const halves = splitDrawnParagraph(firstElement, offset)
+    if (!halves) return false
+    notebook.drawLocally(first, 1, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }],
+                         [[first, firstText.slice(0, offset)], [first + 1, firstText.slice(offset)]])
+    action = { action: 'split', block: first, offset }
+    caret = { block: first + 1, offset: 0 }
+  } else {
+    const joined = joinDrawnParagraphs(firstElement, secondElement)
+    if (joined === null) return false
+    notebook.drawLocally(second, 1, [], [])          // the markup between stays, after the joined paragraph
+    notebook.drawLocally(first, 1, [{ kind: 'paragraph', html: joined }], [[first, firstText + secondText]])
+    action = { action: 'join', block: first }
+    caret = { block: first, offset: firstText.length }
+  }
+  notebook.edit(action, {}).catch(drawnEditFailed)
+  void nextTick(() => {
+    const element = blockElement(caret.block)
+    if (element) placeCaret(element, caret.offset)
+  })
   return true
 }
 
@@ -313,6 +363,9 @@ function onBeforeInput(event: InputEvent) {
   const typedAt = targetPlaces ?? (pendingInputs === 0 ? selectionPlaces() : null)
   if (typeInPage(type, text, typedAt?.[0] ?? null, typedAt?.[1] ?? null)) return      // the browser draws it
   event.preventDefault()
+  // the caret, not the target range: a Backspace at a paragraph's start targets the break between two paragraphs
+  const caretAt = pendingInputs === 0 ? selectionPlaces() : null
+  if (structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
   run(async () => {
     const places = targetPlaces?.[0] && targetPlaces[1] ? targetPlaces : selectionPlaces()
     const start = places?.[0], end = places?.[1]
@@ -324,11 +377,8 @@ function onBeforeInput(event: InputEvent) {
         return replace(start, end, text)
       case 'insertLineBreak':
         return replace(start, end, '\n')
-      case 'insertParagraph': {
-        const at = await replace(start, end, '')
-        await notebook.edit({ action: 'split', block: at.block, offset: at.offset })
-        return { block: at.block + 1, offset: 0 }
-      }
+      case 'insertParagraph':
+        return replaceLines(start, end, ['', ''])
       case 'insertFromPaste':
       case 'insertFromDrop':
         return insertLines(start, end, text)
@@ -415,7 +465,8 @@ function messageOf(error: unknown): string {
     :data-notebook-root="rootId"
     :data-placeholder="$t('notebooks.editorPlaceholder')"
     contenteditable="true"
-    spellcheck="false"
+    spellcheck="true"
+    lang="he"
     dir="rtl"
     @beforeinput="onBeforeInput"
     @compositionstart="onCompositionStart"
