@@ -7,5 +7,9 @@
   "editorPlaceholder": "Write your notes here...",
   "cannotEditHere": "This paragraph can't be edited here (it has a list number, a field or other special content). Open the notebook in Word to change it.",
   "saveFailed": "The notebook could not be saved: {message}",
-  "openFailed": "The notebook could not be opened: {message}"
+  "openFailed": "The notebook could not be opened: {message}",
+  "changedOutsideKeepMine": "This notebook was changed in another program (Word) while you had unsaved changes here.\n\nOK - keep your version (it replaces the file).\nCancel - take the file's version (your unsaved changes are dropped).",
+  "droppedEdits": "Unsaved changes from last time were dropped: the notebook was changed in another program since.",
+  "fileBusy": "The notebook is open in another program (Word). Saving will try again every few seconds.",
+  "cannotOverwrite": "Your version could not replace the file: images, lists or styles were changed in it too. The file's version is shown now; your text was copied to the clipboard, so you can paste what you need."
 }

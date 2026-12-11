@@ -613,5 +613,10 @@
     "remove": "Remove",
     "modified": "Changed",
     "noResults": "No shortcut matches the search."
+  },
+  "errorReports": {
+    "label": "Your error reports",
+    "hint": "Saved to send: {pending} · Sent: {sent}",
+    "open": "Manage reports"
   }
 }

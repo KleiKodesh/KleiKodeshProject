@@ -168,7 +168,8 @@
     "suggestedFix": "Suggested correction",
     "title": "Report a mistake in the book",
     "unverified": "The line could not be verified against the library, so the suggestion will be sent as a description only, not as a fix that can be applied automatically.",
-    "whatIsWrong": "What's wrong?"
+    "whatIsWrong": "What's wrong?",
+    "thanks": "Well done! The report was sent. This is report #{count} from you — thank you for helping fix the books!"
   },
   "search": {
     "placeholderCommentary": "Search commentaries...",
@@ -374,5 +375,23 @@
   "otzariaNotesDiscard": "Delete",
   "otzariaNotesDiscardFailed": "Deleting the old notes failed",
   "otzariaNotesMoved": "{count} notes moved to Otzaria",
-  "otzariaNotesMoveFailed": "Moving the notes to Otzaria failed; the notes stayed here"
+  "otzariaNotesMoveFailed": "Moving the notes to Otzaria failed; the notes stayed here",
+  "reports": {
+    "title": "Your reports",
+    "total": "Reports you sent in total: {count}",
+    "pendingTab": "Saved ({count})",
+    "sentTab": "Sent ({count})",
+    "noPending": "No saved reports",
+    "noSent": "No reports sent from this computer yet",
+    "edit": "Edit",
+    "save": "Save",
+    "cancelReport": "Cancel report",
+    "refusedOnce": "The server refused this report. You can edit it and send it again by hand.",
+    "clearSent": "Clear list",
+    "status": {
+      "sent": "Sent",
+      "duplicate": "Already reported",
+      "rejected": "Refused by the server"
+    }
+  }
 }

@@ -13,9 +13,26 @@ internal static class NotebookTemplate
 {
     private const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
+    /// <summary>Temporaries a crash left (older than an hour, so a write running now keeps its own); a held one stays.</summary>
+    private static void DeleteLeftoverTemporaries(string folder)
+    {
+        DateTime before = DateTime.UtcNow.AddHours(-1);
+        foreach (string leftover in Directory.EnumerateFiles(folder, "~nb*.tmp"))
+        {
+            try
+            {
+                if (File.GetLastWriteTimeUtc(leftover) < before) File.Delete(leftover);
+            }
+            catch (IOException) { }                  // held by another program: tried again next time
+            catch (UnauthorizedAccessException) { }  // read-only: left alone
+        }
+    }
+
     public static void Write(string path)
     {
-        string temporary = Path.Combine(Path.GetDirectoryName(path)!, "~nb" + Guid.NewGuid().ToString("N") + ".tmp");
+        string folder = Path.GetDirectoryName(path)!;
+        DeleteLeftoverTemporaries(folder);
+        string temporary = Path.Combine(folder, "~nb" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             using (var zip = new ZipArchive(File.Create(temporary), ZipArchiveMode.Create))
