@@ -39,6 +39,11 @@ namespace KitveiHakodesh.Core.UserAnnotations
                 ON user_notes (bookId, lineId);
             CREATE INDEX IF NOT EXISTS idx_user_notes_line
                 ON user_notes (lineId);
+            -- By creation time: the notes and highlights list (newest first, by pages).
+            CREATE INDEX IF NOT EXISTS idx_user_notes_created
+                ON user_notes (createdAt);
+            CREATE INDEX IF NOT EXISTS idx_user_highlights_created
+                ON user_highlights (createdAt);
 
             -- Bookmarks: owner = a library book id as text ('123') or 'pdf:<file path>'.
             -- bookmarkId is the frontend's id (creation time), unique within its owner.
@@ -128,6 +133,32 @@ namespace KitveiHakodesh.Core.UserAnnotations
             FROM user_notes
             WHERE bookId BETWEEN @lo AND @hi
             ORDER BY bookId, lineId, startOffset";
+
+        // ── the notes and highlights list (all books, newest first, one page at a time) ──
+
+        /// <summary>@from..@to = creation time (ms); @like = '%text%' or NULL for no search.</summary>
+        private const string NotesListWhere =
+            "WHERE createdAt BETWEEN @from AND @to " +
+            "AND (@like IS NULL OR note LIKE @like ESCAPE '\\' OR quote LIKE @like ESCAPE '\\')";
+
+        internal const string NotesListPage =
+            "SELECT id, bookId, lineId, startOffset, endOffset, note, quote, createdAt, updatedAt FROM user_notes " +
+            NotesListWhere + " ORDER BY createdAt DESC, id DESC LIMIT @limit OFFSET @offset";
+
+        internal const string NotesListCount = "SELECT count(*) FROM user_notes " + NotesListWhere;
+
+        /// <summary>@color = one color (ARGB) or NULL for every color.</summary>
+        private const string HighlightsListWhere =
+            "WHERE createdAt BETWEEN @from AND @to AND (@color IS NULL OR colorArgb = @color)";
+
+        internal const string HighlightsListPage =
+            "SELECT id, bookId, lineId, startOffset, endOffset, colorArgb, createdAt FROM user_highlights " +
+            HighlightsListWhere + " ORDER BY createdAt DESC, id DESC LIMIT @limit OFFSET @offset";
+
+        internal const string HighlightsListCount = "SELECT count(*) FROM user_highlights " + HighlightsListWhere;
+
+        /// <summary>The colors in use, for the list's color filter.</summary>
+        internal const string HighlightColors = "SELECT DISTINCT colorArgb FROM user_highlights ORDER BY colorArgb";
 
         // ── bookmarks ──
 

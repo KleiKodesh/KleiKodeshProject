@@ -238,6 +238,20 @@ public sealed class UserNotesArgs
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserBookNotesArgs { public long BookId { get; set; } }
 
+/// <summary>Args for <c>getUserAnnotationListPage</c>: Kind "notes" or "highlights"; From/To =
+/// creation time in ms (To 0 = no end); Search (notes) and Color (highlights, null = all).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserAnnotationListArgs
+{
+    public string? Kind { get; set; }
+    public string? Search { get; set; }
+    public long? Color { get; set; }
+    public long From { get; set; }
+    public long To { get; set; }
+    public int Offset { get; set; }
+    public int Limit { get; set; }
+}
+
 /// <summary>Args for <c>addUserNote</c>.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class AddUserNoteArgs

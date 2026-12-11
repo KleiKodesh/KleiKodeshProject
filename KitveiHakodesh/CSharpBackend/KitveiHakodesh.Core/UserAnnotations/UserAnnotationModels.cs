@@ -69,6 +69,35 @@ namespace KitveiHakodesh.Core.UserAnnotations
     [MessagePack.MessagePackObject(keyAsPropertyName: true)]
     public sealed class UserNoteList { public List<UserNote> Notes { get; set; } = new(); }
 
+    /// <summary>One row of the notes and highlights list: a note (Note, Quote) or a highlight
+    /// (ColorArgb, and LineContent: its line's HTML, the range is cut from it on the page).</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserAnnotationListRow
+    {
+        public long Id { get; set; }
+        public long BookId { get; set; }
+        public string BookTitle { get; set; } = "";
+        public long LineId { get; set; }
+        public long StartOffset { get; set; }
+        public long EndOffset { get; set; }
+        public string Note { get; set; } = "";
+        public string Quote { get; set; } = "";
+        public long ColorArgb { get; set; }
+        public string LineContent { get; set; } = "";
+        public long CreatedAt { get; set; }
+        public long UpdatedAt { get; set; }
+    }
+
+    /// <summary>One page of the notes and highlights list, and how many rows match in all.</summary>
+    [MessagePack.MessagePackObject(keyAsPropertyName: true)]
+    public sealed class UserAnnotationListPage
+    {
+        public List<UserAnnotationListRow> Rows { get; set; } = new();
+        public long Total { get; set; }
+        /// <summary>Highlights: the colors in use (the color filter). Empty for notes.</summary>
+        public List<long> Colors { get; set; } = new();
+    }
+
     /// <summary>The bookmarks of one owner.</summary>
     [MessagePack.MessagePackObject(keyAsPropertyName: true)]
     public sealed class UserBookmarkList { public List<UserBookmark> Bookmarks { get; set; } = new(); }

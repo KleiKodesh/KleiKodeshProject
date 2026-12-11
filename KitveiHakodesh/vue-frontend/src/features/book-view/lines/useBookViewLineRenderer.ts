@@ -300,6 +300,45 @@ export function annotationOffsetLength(content: string): number {
   return length
 }
 
+/**
+ * The text of an annotation range [start, end) of a line's HTML content, in the offset space
+ * annotationOffsetLength counts (tags skipped, an entity one position, diacritics not counted
+ * but kept in the text). For lists that show a highlight's words without rendering its line.
+ */
+export function annotationRangeText(content: string, start: number, end: number): string {
+  let offset = 0
+  let inTag = false
+  let text = ''
+  let i = 0
+  while (i < content.length && offset <= end) {
+    const ch = content[i]!
+    if (ch === '<') { inTag = true; i++; continue }
+    if (ch === '>') { inTag = false; i++; continue }
+    if (inTag) { i++; continue }
+    if (ch === '&') {
+      const semicolon = content.indexOf(';', i + 1)
+      if (semicolon !== -1 && semicolon <= i + 12 && !/[\s<]/.test(content.slice(i + 1, semicolon))) {
+        if (offset >= start && offset < end) text += decodeEntity(content.slice(i, semicolon + 1))
+        offset++
+        i = semicolon + 1
+        continue
+      }
+    }
+    if (isDiacriticChar(ch)) { if (offset > start && offset <= end) text += ch }
+    else { if (offset >= start && offset < end) text += ch; offset++ }
+    i++
+  }
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+function decodeEntity(entity: string): string {
+  const name = entity.slice(1, -1)
+  if (name.startsWith('#x') || name.startsWith('#X')) return String.fromCodePoint(parseInt(name.slice(2), 16) || 32)
+  if (name.startsWith('#')) return String.fromCodePoint(parseInt(name.slice(1), 10) || 32)
+  return NAMED_ENTITIES[name] ?? ' '
+}
+
 export function applyUserHighlights(content: string, highlights: Highlight[]): string {
   if (!highlights.length) return content
 

@@ -1877,6 +1877,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(userSettings.GetBookNotes(a.BookId)));
                 }
 
+                case "getUserAnnotationListPage":
+                {
+                    var a = MsgPack.De<UserAnnotationListArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(userSettings.GetListPage(
+                        a.Kind == "highlights", a.Search, a.Color, a.From, a.To, a.Offset, a.Limit, seforim.Queries)));
+                }
+
                 case "addUserNote":
                 {
                     var a = MsgPack.De<AddUserNoteArgs>(req.Args);

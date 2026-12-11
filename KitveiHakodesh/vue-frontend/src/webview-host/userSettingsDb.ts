@@ -80,6 +80,47 @@ export async function getUserBookNotes(bookId: number): Promise<UserNoteRow[]> {
   return (await serviceCall<{ notes: UserNoteRow[] }>('getUserBookNotes', { bookId })).notes
 }
 
+/** One row of the notes and highlights list (every book): a note, or a highlight with its line's HTML. */
+export interface UserAnnotationListRow {
+  id: number
+  bookId: number
+  bookTitle: string
+  lineId: number
+  startOffset: number
+  endOffset: number
+  note: string
+  quote: string
+  colorArgb: number
+  lineContent: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface UserAnnotationListPage {
+  rows: UserAnnotationListRow[]
+  total: number
+  /** Highlights: the colors in use. */
+  colors: number[]
+}
+
+export interface UserAnnotationListQuery {
+  kind: 'notes' | 'highlights'
+  /** Notes: words in the note or its quote. */
+  search?: string
+  /** Highlights: one color, or null for all. */
+  color?: number | null
+  /** Creation time range in ms; to 0 = no end. */
+  from: number
+  to: number
+  offset: number
+  limit: number
+}
+
+/** One page of the notes or highlights of every book, newest first - only that page is read. */
+export async function getUserAnnotationListPage(query: UserAnnotationListQuery): Promise<UserAnnotationListPage> {
+  return serviceCall<UserAnnotationListPage>('getUserAnnotationListPage', { ...query, search: query.search ?? '', color: query.color ?? null })
+}
+
 /** A new, empty note on a range of a line; Core sets its id and times. */
 export async function addUserNote(bookId: number, lineId: number, startOffset: number, endOffset: number, quote: string): Promise<UserNoteRow> {
   const row = await serviceCall<UserNoteRow>('addUserNote', { bookId, lineId, startOffset, endOffset, quote })

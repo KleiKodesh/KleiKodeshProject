@@ -34,6 +34,87 @@ namespace KitveiHakodesh.Core.UserAnnotations
             command.ExecuteNonQuery();
         }
 
+        // ── the notes and highlights list ──
+
+        private static void BindListFilter(SqliteCommand command, long from, long to)
+        {
+            command.Parameters.AddWithValue("@from", from);
+            command.Parameters.AddWithValue("@to", to);
+        }
+
+        /// <summary>One page of notes of every book, newest first, and how many match.</summary>
+        public (List<UserNote> Rows, long Total) ReadNotesListPage(string? search, long from, long to, int offset, int limit)
+        {
+            var rows = new List<UserNote>();
+            object like = string.IsNullOrEmpty(search) ? DBNull.Value
+                : "%" + search!.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            long total;
+            using (var count = connection.CreateCommand())
+            {
+                count.CommandText = S.NotesListCount;
+                BindListFilter(count, from, to);
+                count.Parameters.AddWithValue("@like", like);
+                total = Convert.ToInt64(count.ExecuteScalar());
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = S.NotesListPage;
+            BindListFilter(command, from, to);
+            command.Parameters.AddWithValue("@like", like);
+            command.Parameters.AddWithValue("@limit", limit);
+            command.Parameters.AddWithValue("@offset", offset);
+            using var r = command.ExecuteReader();
+            while (r.Read())
+                rows.Add(new UserNote
+                {
+                    Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                    StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4),
+                    Note = r.GetString(5), Quote = r.GetString(6), CreatedAt = r.GetInt64(7), UpdatedAt = r.GetInt64(8),
+                });
+            return (rows, total);
+        }
+
+        /// <summary>One page of highlights of every book, newest first, and how many match.</summary>
+        public (List<UserHighlight> Rows, long Total) ReadHighlightsListPage(long? color, long from, long to, int offset, int limit)
+        {
+            var rows = new List<UserHighlight>();
+            object colorValue = color is long c ? c : DBNull.Value;
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            long total;
+            using (var count = connection.CreateCommand())
+            {
+                count.CommandText = S.HighlightsListCount;
+                BindListFilter(count, from, to);
+                count.Parameters.AddWithValue("@color", colorValue);
+                total = Convert.ToInt64(count.ExecuteScalar());
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = S.HighlightsListPage;
+            BindListFilter(command, from, to);
+            command.Parameters.AddWithValue("@color", colorValue);
+            command.Parameters.AddWithValue("@limit", limit);
+            command.Parameters.AddWithValue("@offset", offset);
+            using var r = command.ExecuteReader();
+            while (r.Read())
+                rows.Add(new UserHighlight
+                {
+                    Id = r.GetInt64(0), BookId = r.GetInt64(1), LineId = r.GetInt64(2),
+                    StartOffset = r.GetInt64(3), EndOffset = r.GetInt64(4), ColorArgb = r.GetInt64(5), CreatedAt = r.GetInt64(6),
+                });
+            return (rows, total);
+        }
+
+        public List<long> ReadHighlightColors()
+        {
+            var list = new List<long>();
+            using var connection = SqliteConnectionFactory.OpenUserData(_databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = S.HighlightColors;
+            using var r = command.ExecuteReader();
+            while (r.Read()) list.Add(r.GetInt64(0));
+            return list;
+        }
+
         // ── highlights ──
 
         public List<UserHighlight> ReadHighlights(IReadOnlyList<long> bookIds)

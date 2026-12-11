@@ -44,6 +44,8 @@ public sealed class UserSettingsService
     public List<long> ApplyHighlightEdits(List<UserHighlightEdit> edits) => Annotations.ApplyHighlightEdits(edits);
     public UserNoteList GetNotes(List<long> bookIds, List<long> lineIds) => _annotations?.GetNotes(bookIds, lineIds) ?? new();
     public UserNoteList GetBookNotes(long bookId) => _annotations?.GetBookNotes(bookId) ?? new();
+    public UserAnnotationListPage GetListPage(bool highlights, string? search, long? color, long from, long to, int offset, int limit, KitveiHakodesh.Core.SeforimDb.SeforimDbQueries? library) =>
+        _annotations?.GetListPage(highlights, search, color, from, to, offset, limit, library) ?? new();
     public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote) =>
         Annotations.AddNote(bookId, lineId, startOffset, endOffset, quote);
     public long UpdateNoteText(long id, string text) => Annotations.UpdateNoteText(id, text);

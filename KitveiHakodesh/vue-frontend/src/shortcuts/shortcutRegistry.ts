@@ -114,6 +114,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'widget.learning', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit6'], label: 'layout.widgets.learning.label' },
   { id: 'widget.keepScreenOn', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit7'], label: 'settings.keepScreenOn.label' },
   { id: 'widget.biographies', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit8'], label: 'layout.widgets.biographies.label' },
+  { id: 'widget.annotations', group: 'widgets', scope: 'app', defaults: ['Ctrl+Shift+Digit9'], label: 'layout.widgets.annotations.label' },
 
   // ── Book view ──
   { id: 'book.commentaryBottom', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyJ'], label: L + 'showHideCommentariesBelow' },

@@ -133,6 +133,65 @@ namespace KitveiHakodesh.Core.UserAnnotations
             return new UserNoteList { Notes = notes };
         }
 
+        /// <summary>The largest page the notes and highlights list asks for.</summary>
+        public const int ListPageLimit = 200;
+
+        /// <summary>
+        /// One page of the notes and highlights list, every book, newest first (by creation time,
+        /// <paramref name="from"/>..<paramref name="to"/> in ms). Notes: <paramref name="search"/>
+        /// matches the note or its quote (a scan of the notes table - a search). Highlights:
+        /// <paramref name="color"/> picks one color; their line text is read for this page only.
+        /// Notes kept in Otzaria's file are not in this list (it is ours only).
+        /// </summary>
+        public UserAnnotationListPage GetListPage(
+            bool highlights, string? search, long? color, long from, long to, int offset, int limit,
+            KitveiHakodesh.Core.SeforimDb.SeforimDbQueries? library)
+        {
+            EnsureCreated();
+            offset = Math.Max(0, offset);
+            limit = Math.Clamp(limit, 1, ListPageLimit);
+            if (to <= 0) to = long.MaxValue;
+            var page = new UserAnnotationListPage();
+            if (highlights)
+            {
+                var (rows, total) = _queries.ReadHighlightsListPage(color, from, to, offset, limit);
+                page.Total = total;
+                page.Colors = _queries.ReadHighlightColors();
+                page.Rows = rows.Select(h => new UserAnnotationListRow
+                {
+                    Id = h.Id, BookId = h.BookId, LineId = h.LineId, StartOffset = h.StartOffset, EndOffset = h.EndOffset,
+                    ColorArgb = h.ColorArgb, CreatedAt = h.CreatedAt, UpdatedAt = h.CreatedAt,
+                }).ToList();
+                if (library is not null && page.Rows.Count > 0)
+                {
+                    var contentById = new Dictionary<long, string>();
+                    try { library.ForEachLineByIds(page.Rows.Select(r => r.LineId).Distinct().ToList(), (id, _, _, content) => contentById[id] = content); }
+                    catch (Exception) { /* the library cannot be read now: rows show without their text */ }
+                    foreach (var row in page.Rows)
+                        if (contentById.TryGetValue(row.LineId, out var content)) row.LineContent = content;
+                }
+            }
+            else
+            {
+                var (rows, total) = _queries.ReadNotesListPage(search?.Trim(), from, to, offset, limit);
+                page.Total = total;
+                page.Rows = rows.Select(n => new UserAnnotationListRow
+                {
+                    Id = n.Id, BookId = n.BookId, LineId = n.LineId, StartOffset = n.StartOffset, EndOffset = n.EndOffset,
+                    Note = n.Note, Quote = n.Quote, CreatedAt = n.CreatedAt, UpdatedAt = n.UpdatedAt,
+                }).ToList();
+            }
+            if (library is not null)
+                foreach (var bookId in page.Rows.Select(r => r.BookId).Distinct().ToList())
+                {
+                    string title = "";
+                    try { title = library.GetBookById((int)bookId)?.Title ?? ""; }
+                    catch (Exception) { /* no title: the page shows the row without it */ }
+                    foreach (var row in page.Rows.Where(r => r.BookId == bookId)) row.BookTitle = title;
+                }
+            return page;
+        }
+
         /// <summary>A new, empty note on a range of a line; returns it with its id and times.</summary>
         public UserNote AddNote(long bookId, long lineId, long startOffset, long endOffset, string quote)
         {

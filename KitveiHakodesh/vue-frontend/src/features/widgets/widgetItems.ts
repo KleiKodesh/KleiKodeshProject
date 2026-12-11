@@ -1,6 +1,6 @@
 import { defineAsyncComponent, type Component } from 'vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
-import { IconClock24Filled, IconWeatherSunnyLow24Filled, IconBookClock24Filled, IconLightbulb24Filled, IconInfo24Filled, IconPersonNote24Filled } from '@iconify-prerendered/vue-fluent'
+import { IconClock24Filled, IconWeatherSunnyLow24Filled, IconBookClock24Filled, IconLightbulb24Filled, IconInfo24Filled, IconPersonNote24Filled, IconNoteEdit24Filled } from '@iconify-prerendered/vue-fluent'
 import { documentIcon, type DocumentIconKey } from '@/utils/documentIcons'
 import { t } from '@/i18n'
 import type { TabRoute } from '@/stores/tabStore'
@@ -71,6 +71,12 @@ export const WIDGET_ITEMS: WidgetItem[] = [
     page: lazyPage(() => import('./KeepScreenOnWidget.vue')),
   },
   barWidget('biographies', IconPersonNote24Filled, '#8a5a2b', 'Ctrl+Shift+8', lazyPage(() => import('@/features/biographies/BiographiesPage.vue'))),
+  {
+    id: 'annotations', route: '/', shortcut: 'Ctrl+Shift+9', icon: IconNoteEdit24Filled, color: '#7a4fc4',
+    text: t('layout.widgets.annotations.label'),
+    description: t('layout.widgets.annotations.description'),
+    page: lazyPage(() => import('./UserAnnotationsWidget.vue')),
+  },
 ]
 
 /** Widgets opened from elsewhere (not in the widgets menu, no shortcut): About, from Settings. */
