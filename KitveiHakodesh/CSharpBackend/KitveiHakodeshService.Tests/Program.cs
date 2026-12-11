@@ -41,6 +41,7 @@ int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
 // Chronology rules (Core SeforimDbChronology): pure, no database needed.
 if (args.Length > 0 && args[0] == "--book-toc-selftest") return KitveiHakodeshService.Tests.BookTocSearchCheck.Run(args.Length > 1 ? args[1] : null);
 if (args.Length > 0 && args[0] == "--book-toc-consumers-selftest") return KitveiHakodeshService.Tests.BookTocConsumersCheck.Run(args.Length > 1 ? args[1] : null);
+if (args.Length > 0 && args[0] == "--book-toc-lazy-selftest") return KitveiHakodeshService.Tests.BookTocLazyCheck.Run(args.Length > 1 ? args[1] : null);
 if (args.Length > 0 && args[0] == "--chronology") return KitveiHakodeshService.Tests.ChronologyCheck.Run();
 // Daily-learning findBooksByName: old whole-catalog lookup vs new candidate-SQL lookup.
 // --daily-learning-parity --db <seforim.db> --groups <groups.json> [--all-titles]
