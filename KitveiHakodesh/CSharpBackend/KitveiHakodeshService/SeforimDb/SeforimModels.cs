@@ -481,3 +481,120 @@ public sealed class FtsSearchStreamArgs
     // Spelling variants / related forms are per word, in the query: '^' / '+'.
 }
 
+
+// ── TOC by window (the book view) ────────────────────────────────────────────
+
+/// <summary>Every book-TOC op: the book, and the pane title of each alt structure by id (the
+/// client's translated names; absent = the Hebrew title).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public class BookTocArgs
+{
+    public int BookId { get; set; }
+    public Dictionary<int, string>? StructureTitles { get; set; }
+}
+
+/// <summary><c>tocOutline</c>: the panes' sizes and the alt structures, preferred first.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocOutlineResult
+{
+    public int MainCount { get; set; }
+    public int AltCount { get; set; }
+    public int AltLevelOffset { get; set; }
+    public List<AltTocStructureRow> Structures { get; set; } = new();
+}
+
+/// <summary><c>tocRows</c> / <c>tocReveal</c>: pane 0 = main, 1 = alt; the open node ids.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocRowsArgs : BookTocArgs
+{
+    public int Pane { get; set; }
+    public long[] Expanded { get; set; } = [];
+    public int From { get; set; }
+    public int To { get; set; }
+    /// <summary><c>tocReveal</c> only: the node to show.</summary>
+    public long RevealId { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocVisibleRow
+{
+    public BookTocNode Node { get; set; } = new();
+    public bool Expanded { get; set; }
+}
+
+/// <summary><c>tocRows</c>: all visible rows and the window's rows. <c>tocReveal</c>: also the
+/// row index of the revealed node (-1: none) and the expand state with its ancestors open.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocRowsResult
+{
+    public int Total { get; set; }
+    public List<BookTocVisibleRow> Rows { get; set; } = new();
+    public int RevealIndex { get; set; } = -1;
+    public long[]? Expanded { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocSearchArgs : BookTocArgs
+{
+    public string Query { get; set; } = "";
+    public int Limit { get; set; } = 100;
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocSearchHit
+{
+    public int Pane { get; set; }
+    public BookTocNode Node { get; set; } = new();
+    public string Path { get; set; } = "";
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocSearchResult
+{
+    public List<BookTocSearchHit> Hits { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocAtLineArgs : BookTocArgs
+{
+    public int LineIndex { get; set; }
+}
+
+/// <summary><c>tocAtLine</c>: the main TOC's entry for the line and its path; the preferred alt
+/// structure's entry; every alt structure's path covering the line.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocAtLineResult
+{
+    public BookTocNode? Main { get; set; }
+    public List<BookTocNode> MainChain { get; set; } = new();
+    public BookTocNode? Alt { get; set; }
+    public List<string> AltPaths { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLineRangeArgs : BookTocArgs
+{
+    public int FromLine { get; set; }
+    public int ToLine { get; set; }
+}
+
+/// <summary><c>tocInLineRange</c>: per alt structure (preferred first), its rows in the line range.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocLineRangeResult
+{
+    public List<BookTocNode> Main { get; set; } = new();
+    public List<List<BookTocNode>> Alt { get; set; } = new();
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocChildrenArgs : BookTocArgs
+{
+    public int Pane { get; set; }
+    public long? ParentId { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class BookTocChildrenResult
+{
+    public List<BookTocNode> Rows { get; set; } = new();
+}

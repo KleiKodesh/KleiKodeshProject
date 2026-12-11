@@ -1345,6 +1345,87 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(AltTocForBookResult.From(seforim.Queries.GetAltTocForBook(a.BookId))));
                 }
 
+                // ── Seforim DB — TOC by window (the book view) ─────────────────
+                case "tocOutline":
+                {
+                    var a = MsgPack.De<BookTocArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    return RpcResponse.Ok(MsgPack.Ser(new BookTocOutlineResult
+                    {
+                        MainCount = view.Main.Count, AltCount = view.Alt?.Count ?? 0,
+                        AltLevelOffset = view.AltLevelOffset, Structures = view.AltStructures,
+                    }));
+                }
+
+                case "tocRows":
+                case "tocReveal":
+                {
+                    var a = MsgPack.De<BookTocRowsArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var pane = a.Pane == 0 ? view.Main : view.Alt;
+                    var result = new BookTocRowsResult();
+                    if (pane != null)
+                    {
+                        var expanded = new HashSet<long>(a.Expanded);
+                        int from = a.From, to = a.To;
+                        if (req.Op == "tocReveal")
+                        {
+                            result.RevealIndex = pane.RevealIndex(a.RevealId, expanded);
+                            result.Expanded = [.. expanded];
+                            int size = Math.Max(0, a.To - a.From);
+                            from = Math.Max(0, result.RevealIndex - size / 2);
+                            to = from + size;
+                        }
+                        var (total, rows) = pane.VisibleRows(expanded, from, to);
+                        result.Total = total;
+                        foreach (var r in rows) result.Rows.Add(new BookTocVisibleRow { Node = r.Node, Expanded = r.Expanded });
+                    }
+                    return RpcResponse.Ok(MsgPack.Ser(result));
+                }
+
+                case "tocSearch":
+                {
+                    var a = MsgPack.De<BookTocSearchArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var result = new BookTocSearchResult();
+                    foreach (var h in view.Search(a.Query, a.Limit <= 0 ? 100 : a.Limit))
+                        result.Hits.Add(new BookTocSearchHit { Pane = h.Pane, Node = h.Node, Path = h.Path });
+                    return RpcResponse.Ok(MsgPack.Ser(result));
+                }
+
+                case "tocAtLine":
+                {
+                    var a = MsgPack.De<BookTocAtLineArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var result = new BookTocAtLineResult { Main = view.Main.EntryAtLineInRowOrder(a.LineIndex) };
+                    if (result.Main != null) result.MainChain = view.Main.Chain(result.Main.Id);
+                    if (view.AltSections.Count > 0) result.Alt = view.AltSections[0].EntryAtLineSorted(a.LineIndex);
+                    foreach (var section in view.AltSections)
+                    {
+                        if (section.EntryAtLineSorted(a.LineIndex) is not { } e) continue;
+                        var parts = section.Chain(e.Id).ConvertAll(n => n.Text).FindAll(t => t.Length > 0);
+                        if (parts.Count > 0) result.AltPaths.Add(string.Join(" · ", parts));
+                    }
+                    return RpcResponse.Ok(MsgPack.Ser(result));
+                }
+
+                case "tocInLineRange":
+                {
+                    var a = MsgPack.De<BookTocLineRangeArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var result = new BookTocLineRangeResult { Main = view.Main.RowsInLineRange(a.FromLine, a.ToLine) };
+                    foreach (var section in view.AltSections) result.Alt.Add(section.RowsInLineRange(a.FromLine, a.ToLine));
+                    return RpcResponse.Ok(MsgPack.Ser(result));
+                }
+
+                case "tocChildren":
+                {
+                    var a = MsgPack.De<BookTocChildrenArgs>(req.Args);
+                    var view = seforim.Queries.GetBookTocView(a.BookId, a.StructureTitles);
+                    var pane = a.Pane == 0 ? view.Main : view.Alt;
+                    return RpcResponse.Ok(MsgPack.Ser(new BookTocChildrenResult { Rows = pane?.Children(a.ParentId) ?? new() }));
+                }
+
                 // ── Seforim DB — commentary/links ──────────────────────────────
                 // The commentary panel's text batch plus the user's notes and highlights on it (Core).
                 case "getCommentaryLineContents":
