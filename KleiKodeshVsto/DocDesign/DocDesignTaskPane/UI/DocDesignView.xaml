@@ -561,39 +561,41 @@
         </Grid>
     </ScrollViewer>
 
-    <!-- Warnings: all active ones stack at the bottom of the pane, each closable. -->
-    <StackPanel Grid.Row="1" Margin="50,0,6,6">
+    <!-- Warnings of the open tab: captions at the bottom of the pane, each closable. -->
+    <StackPanel Grid.Row="1" Margin="54,0,10,6">
         <StackPanel.Resources>
             <Style TargetType="local:WarningCard">
                 <Setter Property="Margin" Value="0,4,0,0"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="local:WarningCard">
-                            <Border x:Name="Bd" CornerRadius="4" BorderThickness="1" Padding="8,6,4,6"
-                                    Background="#FFF8E1" BorderBrush="#E0B84B">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.18"/>
-                                </Border.Effect>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" TextWrapping="Wrap"
-                                               Foreground="#7A5A00" VerticalAlignment="Center"/>
-                                    <Button Grid.Column="1" Click="WarningClose_Click" Cursor="Hand"
-                                            Width="20" Height="20" Margin="4,0,0,0" VerticalAlignment="Top"
-                                            Background="Transparent" BorderThickness="0" Padding="0">
-                                        <Path Data="M0,0 L8,8 M8,0 L0,8" Stroke="#666" StrokeThickness="1.4"
-                                              Width="8" Height="8"/>
-                                    </Button>
-                                </Grid>
-                            </Border>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="Txt" Text="{TemplateBinding Content}" TextWrapping="Wrap"
+                                           Foreground="#B8860B" VerticalAlignment="Top"/>
+                                <Button Grid.Column="1" Click="WarningClose_Click" Cursor="Hand"
+                                        Margin="6,0,0,0" VerticalAlignment="Top">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="XBd" Width="18" Height="18" CornerRadius="3" Background="Transparent">
+                                                <TextBlock Text="&#x2715;" FontSize="11" Foreground="#666"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="XBd" Property="Background" Value="#1A000000"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsError" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="#FDECEE"/>
-                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#E8A0A8"/>
-                                    <Setter TargetName="Txt" Property="Foreground" Value="#B02A37"/>
+                                    <Setter TargetName="Txt" Property="Foreground" Value="#DC3545"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -601,21 +603,21 @@
                 </Setter>
             </Style>
         </StackPanel.Resources>
-        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanNote}"
+        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanNote}" InSection="{Binding IsChecked, ElementName=TabParagraph}"
                            Show="{Binding ParagraphsViewModel.HangingWindowIsClean}"/>
-        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanUnavailable}" IsError="True"
+        <local:WarningCard Content="{x:Static p:Strings.HangingWindowCleanUnavailable}" IsError="True" InSection="{Binding IsChecked, ElementName=TabParagraph}"
                            Show="{Binding ParagraphsViewModel.HangingWindowCleanUnavailable}"/>
-        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanNote}"
+        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanNote}" InSection="{Binding IsChecked, ElementName=TabParagraph}"
                            Show="{Binding ParagraphsViewModel.CenterLastLineIsClean}"/>
-        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanUnavailable}" IsError="True"
+        <local:WarningCard Content="{x:Static p:Strings.CenterLastLineCleanUnavailable}" IsError="True" InSection="{Binding IsChecked, ElementName=TabParagraph}"
                            Show="{Binding ParagraphsViewModel.CenterLastLineCleanUnavailable}"/>
-        <local:WarningCard Content="{x:Static p:Strings.FtnLayoutUnavailable}" IsError="True"
+        <local:WarningCard Content="{x:Static p:Strings.FtnLayoutUnavailable}" IsError="True" InSection="{Binding IsChecked, ElementName=TabFootnotes}"
                            Show="{Binding FootnoteLayoutViewModel.IsAvailable, Converter={StaticResource ReverseBoolConverter}}"/>
-        <local:WarningCard Content="{x:Static p:Strings.FtnGapNote}"
+        <local:WarningCard Content="{x:Static p:Strings.FtnGapNote}" InSection="{Binding IsChecked, ElementName=TabFootnotes}"
                            Show="{Binding FootnoteLayoutViewModel.GapEnabled}"/>
-        <local:WarningCard Content="{x:Static p:Strings.FtnRunInNote}"
+        <local:WarningCard Content="{x:Static p:Strings.FtnRunInNote}" InSection="{Binding IsChecked, ElementName=TabFootnotes}"
                            Show="{Binding FootnoteLayoutViewModel.RunIn}"/>
-        <local:WarningCard Content="{x:Static p:Strings.HebNumUnavailable}" IsError="True"
+        <local:WarningCard Content="{x:Static p:Strings.HebNumUnavailable}" IsError="True" InSection="{Binding IsChecked, ElementName=TabNumbering}"
                            Show="{Binding HebrewNumberingViewModel.IsAvailable, Converter={StaticResource ReverseBoolConverter}}"/>
     </StackPanel>
 
