@@ -480,14 +480,14 @@ export async function restoreHbPdf(
   bookTitle: string,
   tabId: string,
   localFolder?: string,
-): Promise<{ url: string } | { redownload: true } | null> {
+): Promise<{ url: string; path?: string } | { redownload: true } | null> {
   try {
     const r = await serviceCall<{ handle?: string; path?: string; redownload?: boolean; error?: string }>(
       'restoreHbPdf',
       { bookId, localFolder: localFolder || '' },
     )
     const url = await servedPdfUrl(r)
-    if (url) return { url }
+    if (url) return { url, path: r?.path || undefined }
     if (r?.redownload) {
       triggerHbDownload(bookId, bookTitle, tabId, localFolder, navigator.onLine)
       return { redownload: true }
@@ -795,8 +795,9 @@ export async function globalSearch(
 }
 
 /** The book catalog page's own search: the catalog only, optionally narrowed to some shelves. Rows are read by range with `globalSearchRows`. */
-export async function catalogSearch(query: string, categoryIds: number[], firstRows = 0): Promise<GlobalSearchResponse> {
-  return serviceCall<GlobalSearchResponse>('catalogSearch', { query, categoryIds, firstRows })
+/** booksOnly: book titles only, no table-of-contents entries (the notebooks catalog). */
+export async function catalogSearch(query: string, categoryIds: number[], firstRows = 0, booksOnly = false): Promise<GlobalSearchResponse> {
+  return serviceCall<GlobalSearchResponse>('catalogSearch', { query, categoryIds, firstRows, booksOnly })
 }
 
 /** Rows [from, to) of an open quick search over the segments in `mask`; found = false once newer searches replaced it. */
@@ -1492,7 +1493,7 @@ export function triggerHbDownload(
   ;(async () => {
     const result = await fetchHbPdfUrl(bookId, localFolder, isOnline)
     if (result.url) {
-      emitWebviewEvent({ event: 'hbPdfReady', url: result.url, bookId, bookTitle, tabId })
+      emitWebviewEvent({ event: 'hbPdfReady', url: result.url, path: result.path, bookId, bookTitle, tabId })
     } else if (result.cancelled) {
       // The tab was already reset, nothing to show.
       emitWebviewEvent({ event: 'hbPdfCancelled', tabId, cancelled: true })
